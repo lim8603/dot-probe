@@ -167,7 +167,7 @@ def last_frame() -> dict:
 
 def last_frame_robots() -> dict:
     """The robots of the fleet's latest frame on its event stream, by serial."""
-    return {r["serial_number"]: r for r in last_frame().get("robots", [])}
+    return {r["serial_number"]: r for r in last_frame().get("robots", []) if r.get("serial_number")}
 
 
 def main() -> int:

@@ -497,12 +497,14 @@ test('monitor view - no active alarms reads as "all clear"', async ({ page }) =>
 
 test('monitor view - a deep link selects the robot by id, and a later pick stands', async ({ page }) => {
   // The linked robot drives, so every frame changes it.
+  let linkedPresent = true;
   await page.routeWebSocket(WS_URL, (ws) => {
     let tick = 0;
     const timer = setInterval(() => {
       tick += 1;
       const driving = { ...READY_ROBOT, x: READY_ROBOT.x + tick * 0.1 };
-      ws.send(frame({ sim_time_ms: 4200 + tick * 200, wall_time_ms: Date.now(), robots: [driving, FAULT_ROBOT] }));
+      const robots = linkedPresent ? [driving, FAULT_ROBOT] : [FAULT_ROBOT];
+      ws.send(frame({ sim_time_ms: 4200 + tick * 200, wall_time_ms: Date.now(), robots }));
     }, 200);
     ws.onClose(() => clearInterval(timer));
   });
@@ -516,6 +518,15 @@ test('monitor view - a deep link selects the robot by id, and a later pick stand
   // Frames keep coming; the link must not take the selection back.
   await page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number }).click();
   await page.waitForTimeout(1_000);
+  await expect(selected).toContainText(FAULT_ROBOT.serial_number);
+
+  // Nor when the linked robot drops out of the frame and comes back.
+  const linked = page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number });
+  linkedPresent = false;
+  await expect(linked).toHaveCount(0);
+  linkedPresent = true;
+  await expect(linked).toHaveCount(1);
+  await page.waitForTimeout(500);
   await expect(selected).toContainText(FAULT_ROBOT.serial_number);
 });
 
@@ -2089,6 +2100,8 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
     payload: frame({
       sim_time_ms: t,
       wall_time_ms: W + t,
+      // The robot has been renamed since the recording.
+      robots: [{ ...READY_ROBOT, serial_number: 'E2E-AMR-PAST' }, FAULT_ROBOT],
       events:
         t === 20_000
           ? [
@@ -2205,6 +2218,14 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
   await expect(page.locator('[data-rewind-pill]')).toBeVisible();
   await expect(page.locator('[data-ops-rewind]')).toBeVisible();
   await expect(page.locator('[data-hidden-ahead]')).toContainText('1');
+
+  // An order goes out now, so its dialog lists the robots by the serials they have now.
+  await page.locator('[data-primary-action]').click();
+  const order = page.getByRole('dialog');
+  await expect(order.locator(`[data-order-robot="${READY_ROBOT.serial_number}"]`)).toBeVisible();
+  await expect(order.locator('[data-order-robot="E2E-AMR-PAST"]')).toHaveCount(0);
+  await order.getByRole('button', { name: ko.order.cancel }).first().click();
+  await expect(order).toHaveCount(0);
 
   // Event markers can be turned off in display options (with 100 robots the timeline fills with markers).
   await expect(page.locator('[data-rewind-tick]')).toHaveCount(1);

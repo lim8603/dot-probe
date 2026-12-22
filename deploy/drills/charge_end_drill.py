@@ -190,6 +190,8 @@ def robots_with_alarms(frame: dict) -> dict:
     the fleet's about it, which the frame lists apart with the robot as their source."""
     robots = {}
     for r in frame.get("robots", []):
+        if not r.get("serial_number"):
+            continue
         source = str(r["robot_id"])
         robots[r["serial_number"]] = {
             **r, "alarms": [a for a in frame.get("alarms", []) if a.get("source") == source]}

@@ -3008,7 +3008,7 @@ impl FleetGrpc {
         fleet_id: &str,
         set: &probe_proto::fleet::OverrideSet,
     ) -> Result<Response<SyncFleetResponse>, Status> {
-        let overrides = overrides_from_wire(&set.overrides);
+        let overrides = overrides_from_wire(&set.overrides)?;
         let in_force = overrides.len();
         let Some(diff) = self
             .sync_overrides(scope, overrides, set.generation, false)
@@ -3144,6 +3144,8 @@ fn roster_from_configs(
     use probe_fleet_interface::capability;
 
     let mut roster = Vec::with_capacity(configs.len());
+    let mut named = std::collections::HashSet::with_capacity(configs.len());
+    let mut declared = std::collections::HashSet::with_capacity(configs.len());
     for config in configs {
         if config.serial_number.is_empty() {
             return Err(Status::invalid_argument(
@@ -3156,6 +3158,18 @@ fn roster_from_configs(
                 config.serial_number, config.robot_id,
             ))
         })?;
+        if !named.insert(config.serial_number.clone()) {
+            return Err(Status::invalid_argument(format!(
+                "two robots are named {}: an order naming it could go to either",
+                config.serial_number
+            )));
+        }
+        if !declared.insert(robot_id) {
+            return Err(Status::invalid_argument(format!(
+                "robot {}: id {robot_id} is declared twice",
+                config.serial_number
+            )));
+        }
         let mut capabilities = probe_fleet_interface::Capabilities::new();
         for id in &config.capabilities {
             if !capability::is_declarable(id, capability::Subject::Robot) {
@@ -3398,11 +3412,27 @@ fn templates_from_configs(
 /// Read the live `enabled` layer off the wire (ADR-068). Rows naming a kind
 /// this fleet does not know are dropped, not refused — see
 /// [`OverrideKind::parse`](crate::overrides::OverrideKind::parse).
-fn overrides_from_wire(rows: &[probe_proto::fleet::ObjectOverride]) -> crate::overrides::Overrides {
-    crate::overrides::Overrides::from_wire(
-        rows.iter()
-            .map(|r| (r.kind.as_str(), r.object_id.as_str(), r.enabled)),
-    )
+///
+/// # Errors
+/// `INVALID_ARGUMENT` when a robot row names no robot id, as one from a Solution
+/// that names robots by serial does. Taken without that row, the set would count
+/// as delivered while the robot it switches off goes on working.
+fn overrides_from_wire(
+    rows: &[probe_proto::fleet::ObjectOverride],
+) -> Result<crate::overrides::Overrides, Status> {
+    let robot = crate::overrides::OverrideKind::Robot.as_str();
+    if let Some(row) = rows
+        .iter()
+        .find(|r| r.kind == robot && Uuid::parse_str(&r.object_id).is_err())
+    {
+        return Err(Status::invalid_argument(format!(
+            "a robot override names `{}`, which is not a robot id",
+            row.object_id
+        )));
+    }
+    Ok(crate::overrides::Overrides::from_wire(rows.iter().map(
+        |r| (r.kind.as_str(), r.object_id.as_str(), r.enabled),
+    )))
 }
 
 /// The robot and release a software update's outcome is for.
@@ -3941,7 +3971,7 @@ impl FleetService for FleetGrpc {
         // The live layer comes through the same handover (ADR-068), and this is the
         // restart restore: the fleet may be a fresh process that remembers nothing,
         // and equipment under repair at that moment must come back still under repair.
-        let overrides = overrides_from_wire(&req.overrides);
+        let overrides = overrides_from_wire(&req.overrides)?;
         let override_count = overrides.len();
         let policy = crate::site_policy::AppliedPolicy::read(&req.policy_json)
             .map_err(Status::invalid_argument)?;
@@ -7839,13 +7869,34 @@ mod tests {
         }
     }
 
+    /// A name two robots share would let an order go to either, and an id declared
+    /// twice would mix the facts of the two entries.
+    #[test]
+    fn a_roster_naming_a_robot_twice_is_refused() {
+        let config = |id: uuid::Uuid, serial: &str| RobotConfig {
+            robot_id: id.to_string(),
+            serial_number: serial.to_string(),
+            ..Default::default()
+        };
+        let (a, b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        for (roster, twice) in [
+            (vec![config(a, "SIM-01"), config(b, "SIM-01")], "SIM-01"),
+            (vec![config(a, "SIM-01"), config(a, "SIM-02")], "SIM-02"),
+        ] {
+            let refused = roster_from_configs(roster).expect_err(twice);
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+            assert!(refused.message().contains(twice), "{refused:?}");
+        }
+        assert!(roster_from_configs(vec![config(a, "SIM-01"), config(b, "SIM-02")]).is_ok());
+    }
+
     /// The declaration carries the model's longer side in metres; a model with no
     /// size (0 on the wire) declares none.
     #[test]
     fn a_roster_declares_the_longer_side_of_the_model() {
         let config = |width_mm, depth_mm| RobotConfig {
             robot_id: uuid::Uuid::new_v4().to_string(),
-            serial_number: "SIM-01".to_string(),
+            serial_number: uuid::Uuid::new_v4().to_string(),
             width_mm,
             depth_mm,
             ..Default::default()
@@ -7864,7 +7915,7 @@ mod tests {
     fn a_roster_declares_the_deviation_limits_of_the_model() {
         let config = |path_deviation_mm, heading_deviation_deg| RobotConfig {
             robot_id: uuid::Uuid::new_v4().to_string(),
-            serial_number: "SIM-01".to_string(),
+            serial_number: uuid::Uuid::new_v4().to_string(),
             path_deviation_mm,
             heading_deviation_deg,
             ..Default::default()
@@ -7897,7 +7948,7 @@ mod tests {
         let config =
             |width_mm, depth_mm, field_side_margin_mm, field_front_margin_mm| RobotConfig {
                 robot_id: uuid::Uuid::new_v4().to_string(),
-                serial_number: "SIM-01".to_string(),
+                serial_number: uuid::Uuid::new_v4().to_string(),
                 width_mm,
                 depth_mm,
                 field_side_margin_mm,
@@ -9566,6 +9617,42 @@ mod tests {
             .expect("sync ok")
             .into_inner();
         assert!(!echoed.applied);
+    }
+
+    /// A robot row naming no id says a robot is off and not which one. The set is
+    /// refused whole, so the sender does not count it as delivered, and the layer
+    /// in force stands.
+    #[tokio::test]
+    async fn a_robot_override_naming_no_id_refuses_the_set() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        let grpc = FleetGrpc::new(handle.commands.clone(), None);
+        let down = uuid::Uuid::new_v4().to_string();
+        let good = || vec![("robot", down.as_str(), false)];
+        let by_serial = || vec![("link", "L1", false), ("robot", "AMR-1", false)];
+
+        open_session(&grpc, "sol-1").await;
+        let refused = grpc
+            .init_fleet(Request::new(init_with_overrides(by_serial())))
+            .await
+            .expect_err("the hand-over is refused");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        assert!(refused.message().contains("AMR-1"), "{refused:?}");
+
+        open_session(&grpc, "sol-1").await;
+        grpc.init_fleet(Request::new(init_with_overrides(good())))
+            .await
+            .expect("init ok");
+        let refused = grpc
+            .sync_fleet(Request::new(override_sync(by_serial())))
+            .await
+            .expect_err("the sync is refused");
+        assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        let echoed = grpc
+            .sync_fleet(Request::new(override_sync(good())))
+            .await
+            .expect("sync ok")
+            .into_inner();
+        assert!(!echoed.applied, "the layer in force stood");
     }
 
     /// QUIESCE is refused out loud for this scope too. An override exists to take

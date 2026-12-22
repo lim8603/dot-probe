@@ -2,7 +2,8 @@
 
 A drill on run-local-stack.ps1 needs more than the stack: the data tier up with
 its caps, the stack's ports free, the solution the drill's cells live in running
-as the one the fleet is handed, and no orders or held missions left from an
+as the one the fleet is handed, a stack already up running its robots under
+the ids Solution has for them, and no orders or held missions left from an
 earlier run to hold its robots. Each was a stop on the way to a drill (TASK-206
 S6, Pulse #522): Redis down, four fleet installs on one host so the fleet named
 none and was refused, a solution left Stopping by a fleet that was not there to
@@ -27,6 +28,9 @@ DATA_TIER = ("probe-postgres", "probe-redis", "probe-timescale")
 REDIS_CAP = 3 * 1024**3
 STACK_PORTS = {8080: "Solution", 8081: "fleet HTTP", 1883: "MQTT broker", 21061: "fleet gRPC", 5173: "vite"}
 FLEET_HTTP = "http://127.0.0.1:8081"
+# The dev robots, in the order run-local-stack.ps1 records their ids in stack.robots.
+SERIALS = ("CONDUIT-01", "CONDUIT-02")
+STACK_ROBOTS = REPO / "storages" / "local-stack" / "stack.robots"
 
 
 class Report:
@@ -208,6 +212,31 @@ def ledger(report: Report) -> None:
                 "-ResetLedger empties the ledger only with Forge's word")
 
 
+def robots(report: Report) -> None:
+    """Whether the running stack's robots are the ones Solution has under their serials.
+
+    The fleet gives an instance's name and declarations to the robot of its id alone,
+    so a stack started before the seed made the instances has no CONDUIT-01 to order.
+    """
+    running = STACK_ROBOTS.read_text(encoding="utf-8").split() if STACK_ROBOTS.exists() else []
+    if not running:
+        return
+    listed = ", ".join(f"'{s}'" for s in SERIALS)
+    rows = sql("probe-postgres", "probe_solution",
+               f"SELECT serial_number, id FROM robot_instances WHERE serial_number IN ({listed})")
+    if rows is None:
+        report.warn("robot instances unread", "is probe-postgres up?")
+        return
+    instance = dict(rows)
+    wrong = [f"{serial} runs as {robot}, Solution has {instance.get(serial, 'none')}"
+             for serial, robot in zip(SERIALS, running) if instance.get(serial) != robot]
+    if wrong:
+        report.stop(f"the stack's robots are not Solution's: {'; '.join(wrong)}",
+                    "seed the solution if it has none, then -Stop the stack and start it again")
+    else:
+        report.ok("the stack runs its robots under Solution's ids")
+
+
 def held(report: Report) -> None:
     try:
         from drive_limits_drill import http, token
@@ -245,6 +274,7 @@ def main() -> int:
         solutions(report, args.solution, args.solution_id)
         ledger(report)
     if ports(report):
+        robots(report)
         held(report)
     if args.models:
         models(report, args.models)

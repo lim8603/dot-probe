@@ -134,6 +134,9 @@
 # a new world only at its start, so restart the stack once the solution first goes
 # live. A fleet started later picks this solution at its handover: the install
 # carries this host's name, which passes over the solutions that name no install.
+# The stack runs its two robots under the ids of the robot instances this script
+# makes, which it looks up as it starts: a stack started before they were made runs
+# robots Solution does not know, and the script ends by saying so.
 # The script ends by printing an order per cell.
 
 param(
@@ -166,7 +169,7 @@ $scheme = if ($Plaintext) { "http" } else { "https" }
 
 $name = "dev-protocol-port"     # the background, model, conveyors and fleet install
 $solName = "dev-robot-cells"
-# The fleet names the robots CONDUIT_MQTT_ROBOTS lists CONDUIT-01, -02, ... (serve.rs).
+# The serials run-local-stack.ps1 looks its two robots' ids up by, in its order.
 $robotSerials = @("CONDUIT-01", "CONDUIT-02")
 # A cell per robot: where it starts, the port it picks at and the one it drops at.
 # Each port's node is a dock off the start node (ADR-094): marked dock and
@@ -814,3 +817,13 @@ foreach ($cell in $cells) {
 Write-Host "With -Fork, the first robot's order picks at the rack's lower level and drops at its upper one"
 Write-Host "(deploy/drills/robot_sim_orders.py --fork)."
 Write-Host "Watch storages/local-stack/fleet.log and robot-sim.log."
+# The fleet gives a robot instance's name and declarations to the robot of its id alone.
+$robotsFile = Join-Path $runtime "stack.robots"
+$running = @(if (Test-Path $robotsFile) { Get-Content $robotsFile | Where-Object { $_ } })
+$made = @($fleetRobots | ForEach-Object { $_.id })
+if ($running.Count -gt 0 -and (Compare-Object $running $made)) {
+    Write-Host ""
+    Write-Host "[seed] START THE STACK AGAIN before any order or drill (-Stop, then the same start command)." -ForegroundColor Yellow
+    Write-Host "[seed] Its robots run as $($running -join ', ')" -ForegroundColor Yellow
+    Write-Host "[seed] and Solution's $($robotSerials -join ', ') are $($made -join ', '): until then no robot of the fleet has these names." -ForegroundColor Yellow
+}

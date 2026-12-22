@@ -75,7 +75,8 @@ pub struct Overrides {
 impl Overrides {
     /// Build from the wire's `(kind, object_id, enabled)` triples. Rows naming
     /// an unknown kind are skipped (see [`OverrideKind::parse`]), and so is a
-    /// robot row whose `object_id` is not a UUID, with a warning.
+    /// robot row whose `object_id` is not a UUID, with a warning: the gRPC
+    /// entrance refuses a set holding one.
     pub fn from_wire<I, S>(rows: I) -> Self
     where
         I: IntoIterator<Item = (S, S, bool)>,
