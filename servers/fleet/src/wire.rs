@@ -543,6 +543,20 @@ impl RobotLive {
         }
     }
 
+    /// Show the software-update hold the fleet keeps the robot under as its
+    /// task. The robot is never sent it and reports none, so it would read as
+    /// ready for work it is not given.
+    #[must_use]
+    pub fn with_held_task(mut self, hold: Option<Uuid>) -> Self {
+        if let Some(hold) = hold {
+            self.current_task = Some(hold);
+            if self.status == RobotStatus::Ready {
+                self.status = RobotStatus::Working;
+            }
+        }
+        self
+    }
+
     /// Attach what the fleet itself holds the robot to, after its findings: a
     /// tripped circuit breaker (`circuit_breaker`) and a move of its own the
     /// robot is on or bound for (`fleet_move:park`, `fleet_move:wait` or
@@ -2068,6 +2082,23 @@ mod tests {
 
     fn envelope(ms: u64) -> EventEnvelope {
         EventEnvelope::new(SimTime::from_ms(ms), "test")
+    }
+
+    /// A robot held for an update reads as working on its hold, not as ready;
+    /// what says more than that about it still shows.
+    #[test]
+    fn a_held_update_reads_as_work_unless_something_says_more() {
+        let ticket = Uuid::new_v4();
+        let idle = snapshot(RobotRunState::Idle, 0.9);
+        let held = RobotLive::from_snapshot(&idle, None, false).with_held_task(Some(ticket));
+        assert_eq!(held.status, RobotStatus::Working);
+        assert_eq!(held.current_task, Some(ticket));
+        let free = RobotLive::from_snapshot(&idle, None, false).with_held_task(None);
+        assert_eq!(free.status, RobotStatus::Ready);
+
+        let faulted = faulted_snapshot(0.9);
+        let held = RobotLive::from_snapshot(&faulted, None, false).with_held_task(Some(ticket));
+        assert_eq!(held.status, RobotStatus::Fault);
     }
 
     /// The console decides whether to draw a robot from this flag, so it has to

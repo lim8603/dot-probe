@@ -324,7 +324,7 @@ fn a_wait_node_beside_one_another_robot_stands_on_is_passed_over() {
 
 /// When a robot reaches its service point and is held, the tick emits an
 /// update-ready signal for Solution — **once**. No signal while it is still
-/// driving there, and none repeated while its hold task waits to be confirmed.
+/// driving there, and none repeated on the next tick.
 #[test]
 fn a_parked_robot_signals_solution_once() {
     use probe_host_interface::{HostOrder, OrderIntent};
@@ -350,7 +350,7 @@ fn a_parked_robot_signals_solution_once() {
     let nav_task = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(nav_task, r1);
 
-    // Tick 2: arrived (nav started then completed) → hold dispatched → signal.
+    // Tick 2: arrived (nav started then completed) → held → signal.
     let d2 = core.begin_tick(&[with_serial(
         {
             let mut i = input(r1, -10.0, 0.0, true);
@@ -373,16 +373,15 @@ fn a_parked_robot_signals_solution_once() {
         vec![UpdateReadySignal {
             robot_id: r1,
             release_id: "rel-9".to_owned(),
-            hold_ticket: d2.dispatches[0].task_uuid,
+            hold_ticket: core.missions()[0].dag().tasks()[1].id().as_uuid(),
         }],
         "the ticket is the hold task's id"
     );
 
-    // Tick 3: the hold task is still pending (never confirmed), so it is
-    // offered again — but the readiness must not be announced twice.
+    // Tick 3: the robot stands held, and the readiness is not announced twice.
     let d3 = core.begin_tick(&[with_serial(input(r1, -10.0, 0.0, true), "AMR-1")]);
     assert!(
         d3.signals.is_empty(),
-        "the readiness is signalled once, not every tick the hold waits"
+        "the readiness is signalled once, not every tick the robot is held"
     );
 }

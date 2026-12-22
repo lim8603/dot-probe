@@ -241,7 +241,8 @@ impl FleetCore {
         self.weigh_the_way(inputs);
         lap.end(Phase::Congestion);
         let lap = Lap::start(self.tick_times.as_ref());
-        let (allocations, mut signals, left) = self.allocate(inputs, &mut dispatches, unroutable);
+        let (allocations, left) = self.allocate(inputs, &mut dispatches, unroutable);
+        let mut signals = Vec::new();
         lap.end(Phase::Allocate);
         // A robot charged and idle on its charger leaves it, as the site says,
         // after work had its turn: one called back for work takes the work, not

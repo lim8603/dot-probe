@@ -5,8 +5,8 @@ use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
     HeldOnStop, HeldOutcome, HostOrder, Interrupt, LayoutBundle, Mission, MissionId, OrderId,
     OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome, RecoveryPolicy, ReservedWorld,
-    RobotInput, RouteGraph, SwapBlockers, Task, TaskState, TaskView, UnclaimedWork,
-    UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for,
+    RobotInput, RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task, TaskState, TaskView,
+    UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone, recovery_policy_for,
 };
 
 /// Why restored work no robot reclaimed failed.
@@ -126,12 +126,15 @@ impl FleetCore {
     /// Note the restored missions under way. The robot holds their execution
     /// truth (ADR-051 D2); one that never reclaims them would leave them running
     /// forever. A mission that has not started is left out: an order that named
-    /// its robot pins it at intake and it rightly waits for that robot.
+    /// its robot pins it at intake and it rightly waits for that robot. So is an
+    /// update with only its hold left: the robot holds none of it to claim.
     fn watch_restored_missions(&mut self, restored: &HashSet<MissionId>) {
         let missions: HashMap<MissionId, Option<Uuid>> = self
             .missions
             .iter()
-            .filter(|m| restored.contains(&m.id()) && Self::under_way(m))
+            .filter(|m| {
+                restored.contains(&m.id()) && Self::under_way(m) && !Self::only_hold_left(m)
+            })
             .map(|m| {
                 let robot = self.mission_robot.get(&m.id()).copied().or_else(|| {
                     m.dag()
@@ -816,6 +819,9 @@ impl FleetCore {
                             !t.state().is_terminal()
                         }
                     })
+                    // An update hold drives nowhere: the robot stands where it is
+                    // whatever the world draws. Its drive names the same place.
+                    .filter(|t| t.task_type() != SOFTWARE_UPDATE)
                     .filter_map(Task::target)
                     .find(|place| !world.knows_place(place) || world.forbids_ending_at(place))
                     .map(|place| (m.id().as_uuid(), place.to_owned()))

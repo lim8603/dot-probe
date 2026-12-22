@@ -5,8 +5,8 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, FleetCore, HostOrder, Mission,
     MissionSpec, MissionState, NAVIGATE, OrderIntent, OrderSource, OrderSpec, ProbeEvent,
     ProcessOutcome, Reach, RejectionReason, RobotInput, SOFTWARE_UPDATE, SW_UPDATE_FAILED_CODE,
-    SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, Task, TaskDag, TaskId, TaskSpec, TaskState,
-    UpdateOutcome, UpdateReadySignal, UpdateWatch, Uuid, WorldContext, alarm_params, capability,
+    SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, Task, TaskDag, TaskId, TaskState, UpdateOutcome,
+    UpdateReadySignal, UpdateWatch, Uuid, WorldContext, alarm_params, capability, stands_still,
 };
 
 impl FleetCore {
@@ -60,11 +60,11 @@ impl FleetCore {
 
     /// The mission that parks one robot at its service point for a software
     /// update and then **holds** it there: a drive to `park`, then a
-    /// `software-update` task that never self-completes — once dispatched it keeps
-    /// the robot's `current_task` occupied, out of the dispatch pool, until
-    /// Solution reports the install finished
+    /// `software-update` task the fleet takes itself
+    /// ([`take_update_hold`](Self::take_update_hold)), which keeps the robot out
+    /// of the dispatch pool until Solution reports the install finished
     /// ([`complete_software_update`](Self::complete_software_update)). Pinned to the
-    /// robot by the caller, so `allocate_pinned` hands both legs to it and no other
+    /// robot by the caller, so `allocate_pinned` gives both legs to it and no other
     /// — the shape charging uses, without a second exclusion map.
     fn software_update_mission(release_id: &str, serial: &str, park: &str) -> Mission {
         let nav = Task::new(NAVIGATE)
@@ -181,28 +181,66 @@ impl FleetCore {
         }
     }
 
-    /// Build the update-ready signal for a dispatched `software-update` hold
-    /// task: the robot and the release the hold carries. `None` if the task
-    /// carries no release id (it always should — the mission builder sets it).
-    pub(super) fn update_ready_signal(
-        spec: &TaskSpec,
-        hold: Uuid,
-        robot_id: Uuid,
-    ) -> Option<UpdateReadySignal> {
-        let release_id = spec.parameters.get("release_id")?.as_str()?.to_owned();
-        Some(UpdateReadySignal {
-            robot_id,
-            release_id,
-            hold_ticket: hold,
-        })
+    /// Binds the update hold `task` to `robot` where it stands: the fleet keeps
+    /// the robot itself and sends it nothing.
+    ///
+    /// A robot could not keep the hold for the fleet: one holding a task refuses
+    /// the install it waits for, and the install restarts the software that
+    /// would hold it. The hold waits while the robot rolls or names anything but
+    /// a finished task of this mission, as readiness tells Solution the robot
+    /// stands with nothing to drive. See ADR-048.
+    pub(super) fn take_update_hold(&mut self, task: Uuid, robot: Uuid, inputs: &[RobotInput]) {
+        let mission = self.mission_of_task(task);
+        let stands = inputs.iter().any(|input| {
+            input.robot_id == robot
+                && stands_still(input)
+                && input.reported_executing.is_none_or(|running| {
+                    self.mission_of_task(running) == mission
+                        && self
+                            .find_task(running)
+                            .is_some_and(|t| t.state() == TaskState::Completed)
+                })
+        });
+        if stands {
+            self.confirm_dispatch(task, robot);
+        }
+    }
+
+    /// Whether `task` is an update hold, which the fleet keeps itself: no robot
+    /// is sent one, so none reports it, loses it or is told to cancel it.
+    pub(super) fn is_update_hold(&self, task: Uuid) -> bool {
+        self.find_task(task)
+            .is_some_and(|t| t.task_type() == SOFTWARE_UPDATE)
+    }
+
+    /// Whether only the hold of an update is left of `mission`: its drive is
+    /// done and no robot holds any of its work. The fleet keeps the robot, or
+    /// will, whatever the robot says of the mission.
+    pub(super) fn only_hold_left(mission: &Mission) -> bool {
+        let mut open = mission
+            .dag()
+            .tasks()
+            .iter()
+            .filter(|t| !t.state().is_terminal())
+            .peekable();
+        open.peek().is_some() && open.all(|t| t.task_type() == SOFTWARE_UPDATE)
+    }
+
+    /// The hold the fleet keeps `robot` under for a software update, while it
+    /// does.
+    #[must_use]
+    pub fn update_hold_of(&self, robot: Uuid) -> Option<Uuid> {
+        self.sw_updates
+            .values()
+            .find(|watch| watch.signal.robot_id == robot)
+            .map(|watch| watch.signal.hold_ticket)
     }
 
     /// The hold task of the software update holding `robot` for `release_id`, if
     /// one holds it now.
     ///
-    /// The hold task is the one still occupying the robot: `Dispatched` once it
-    /// arrived, `InProgress` once it reported the hold started. A robot that has
-    /// not begun holding has nothing to settle.
+    /// The hold task is the one still occupying the robot. A robot the fleet does
+    /// not hold yet has nothing to settle.
     ///
     /// Only the hold task of `ticket`'s id answers, and only while `robot` has it
     /// under a mission for the same release: an outcome for an earlier hold of
@@ -302,8 +340,7 @@ impl FleetCore {
 
     /// Cancel a held update's hold task and its mission because a person
     /// cancelled the update, the same way [`cancel_mission`](Self::cancel_mission)
-    /// cancels any mission: nothing fails. The robot returns to the pool. A robot
-    /// still reporting the hold task is told to cancel it by the reconnect check.
+    /// cancels any mission: nothing fails. The robot returns to the pool.
     fn cancel_update(&mut self, hold_id: Uuid) {
         self.end_update_watch(hold_id);
         let Some(mission) = self.mission_of_task(hold_id) else {
@@ -336,17 +373,18 @@ impl FleetCore {
         self.sw_update_timeout_ms = timeout_ms;
     }
 
-    /// Keep each held update moving: signal readiness again while no outcome has
-    /// come, raise [`SW_UPDATE_OVERDUE_CODE`] past the time limit, and drop the
-    /// watches whose hold ended. Returns the readiness signals to send again.
+    /// Keep each held update moving: signal readiness for it and again while no
+    /// outcome has come, raise [`SW_UPDATE_OVERDUE_CODE`] past the time limit,
+    /// and drop the watches whose hold ended. Returns the readiness signals to
+    /// send now.
     ///
-    /// A hold the fleet holds with no watch, as after a restart, is taken up again
-    /// and signalled at once: Solution answers a repeat for an update it already
-    /// has by reporting that update's outcome again, so a restarted fleet learns a
-    /// failure it forgot.
+    /// A hold with no watch, one just bound or brought back by a restart, is
+    /// taken up and signalled at once: Solution answers a repeat for an update it
+    /// already has by reporting that update's outcome again, so a restarted fleet
+    /// learns a failure it forgot.
     pub(super) fn watch_software_updates(&mut self) -> Vec<UpdateReadySignal> {
         let now_ms = self.clock.sim_time_ms();
-        self.adopt_held_updates(now_ms);
+        self.watch_new_holds(now_ms);
 
         let ended: Vec<Uuid> = self
             .sw_updates
@@ -391,10 +429,10 @@ impl FleetCore {
         resend
     }
 
-    /// Watch the held updates the fleet holds with no watch: after a restart
-    /// the hold came back from the ledger, the watch did not.
-    fn adopt_held_updates(&mut self, now_ms: u64) {
-        let mut adopted = Vec::new();
+    /// Watch the holds that have no watch yet: one just bound, or one a restart
+    /// brought back from the ledger without its watch.
+    fn watch_new_holds(&mut self, now_ms: u64) {
+        let mut new = Vec::new();
         for mission in self.missions.iter().filter(|m| !m.state().is_terminal()) {
             let source = &mission.spec().source;
             if source.get("kind").and_then(|v| v.as_str()) != Some("software_update") {
@@ -414,7 +452,7 @@ impl FleetCore {
                 ) else {
                     continue;
                 };
-                adopted.push((
+                new.push((
                     task_uuid,
                     UpdateWatch {
                         signal: UpdateReadySignal {
@@ -429,7 +467,7 @@ impl FleetCore {
                 ));
             }
         }
-        self.sw_updates.extend(adopted);
+        self.sw_updates.extend(new);
     }
 
     /// Raise [`SW_UPDATE_OVERDUE_CODE`] on each robot whose update is `late`, and
@@ -461,8 +499,7 @@ impl FleetCore {
     }
 
     /// Close the fleet's hold on a robot whose software update Solution finished
-    /// installing — the reverse of the readiness signal
-    /// (`update_ready_signal`). The signal handed the
+    /// installing — the reverse of the readiness signal. The signal handed the
     /// robot to Solution parked-and-held; this releases that hold so
     /// [`finish_tick`](Self::finish_tick) completes the mission and the robot
     /// returns to the dispatch pool.
@@ -488,12 +525,11 @@ impl FleetCore {
         };
 
         // Complete the hold exactly as a robot's `TaskCompleted` would
-        // (`apply_robot_event` parity): start it first if it is still
-        // `Dispatched`, so `complete()` is valid whether or not the robot
-        // reported the hold started, and note that start as the robot's report
-        // would have. The next `finish_tick` sees all tasks done, completes the
-        // mission, and `release_mission` drops the pin — the robot is back in
-        // the pool.
+        // (`apply_robot_event` parity): start it first, as no robot reports the
+        // hold started, and note that start so the history has one for every
+        // completed task. The next `finish_tick` sees all tasks done, completes
+        // the mission, and `release_mission` drops the pin — the robot is back
+        // in the pool.
         let task = self
             .find_task_mut(hold_id)
             .ok_or_else(|| "the hold task vanished before it could be released".to_owned())?;

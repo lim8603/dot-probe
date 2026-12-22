@@ -3402,6 +3402,13 @@ impl FleetRuntime {
             .collect()
     }
 
+    /// The software-update hold the fleet keeps `robot` under, for the console.
+    /// See [`FleetCore::update_hold_of`].
+    #[must_use]
+    pub fn update_hold_of(&self, robot: Uuid) -> Option<Uuid> {
+        self.core.update_hold_of(robot)
+    }
+
     /// Robots inside a fleet-managed charge cycle (any stage), for the console
     /// roster's charging group.
     #[must_use]
@@ -8913,5 +8920,83 @@ mod tests {
         assert_eq!(standing(&runtime), None, "a robot that does not say");
 
         runtime.shutdown().await;
+    }
+
+    /// A robot the fleet holds for a software update shows the hold on the
+    /// frame as its task, though it is never sent it.
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn a_held_update_shows_as_the_robots_task() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let park = probe_world::RouteNode {
+            enabled: true,
+            id: "SL".to_owned(),
+            label: None,
+            position: probe_world::Pose::new(0.0, 0.0, 0.0),
+            constraints: Vec::new(),
+            service_point: true,
+            wait_models: Vec::new(),
+            arrival_radius: None,
+        };
+        let mut away = park.clone();
+        away.id = "A".to_owned();
+        away.position = probe_world::Pose::new(10.0, 0.0, 0.0);
+        away.service_point = false;
+        let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
+            trajectory: None,
+            enabled: true,
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            cost: Some(10.0),
+            speed_limit: None,
+            drive: None,
+        };
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![park, away],
+            &[link("SLA", "SL", "A"), link("ASL", "A", "SL")],
+        );
+        let mut rt = FleetRuntime::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        rt.core.set_world(graph, Vec::new());
+        let robot = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 1));
+        rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("AMR-1"));
+        let mut input = rt.robot_states().remove(0);
+        input.available = true;
+        input.localized = true;
+        input.position = (0.0, 0.0);
+        input.battery = 1.0;
+        rt.core.submit_console_order(
+            HostOrder::from_intent(
+                "SW-1",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-9".to_owned(),
+                    robots: vec!["AMR-1".to_owned()],
+                },
+            ),
+            std::slice::from_ref(&input),
+        );
+        let drive = rt.core.begin_tick(std::slice::from_ref(&input)).dispatches[0].task_uuid;
+        rt.core.confirm_dispatch(drive, robot);
+        input.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: drive,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drive,
+            },
+        ];
+        let hold = rt.core.begin_tick(&[input]).signals[0].hold_ticket;
+
+        let frame = crate::serve::build_update(&rt, 0, Vec::new());
+
+        assert_eq!(frame.robots[0].current_task, Some(hold));
     }
 }

@@ -1588,10 +1588,10 @@ pub enum PayloadBusy {
 /// A robot the fleet parked for a software update is ready, for the I/O layer to
 /// hand to Solution. See ADR-048.
 ///
-/// Emitted once, when the robot's `software-update` hold task is first dispatched
-/// — that is the moment it has arrived at its service point and is held out of
-/// the pool. Carries only what the fleet knows and Solution needs: the robot's
-/// id and the release the order asked for.
+/// Emitted when the fleet takes the robot's `software-update` hold — the robot
+/// has arrived at its service point, stands with no task and is out of the
+/// pool — and again while no outcome comes. Carries only what the fleet knows
+/// and Solution needs: the robot's id and the release the order asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReadySignal {
     /// The robot's instance id (`robot_instances.id`).
@@ -2408,10 +2408,6 @@ pub struct FleetCore {
     /// A graceful stop under [`HeldOnStop::Wait`] is under way: it has not
     /// drained while anything is held.
     stop_waits_on_held: bool,
-    /// Software-update hold tasks already signalled ready to Solution, so a robot
-    /// parked for an update is announced once, not every tick its hold task waits
-    /// to be confirmed. Keyed on the hold task's uuid.
-    signaled_holds: HashSet<Uuid>,
     /// Software updates whose robot is held, by hold task.
     sw_updates: BTreeMap<Uuid, UpdateWatch>,
     /// How long (sim ms) a held update may go without an outcome before

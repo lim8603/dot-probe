@@ -7,14 +7,15 @@ use super::{
     Alarm, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, CancelKind, ENDED_TASK_RETENTION,
     EndReason, Ending, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState, LedgerStamp, Mission,
     MissionId, OrderId, OrderLedgerRow, OrderOutcome, OrderRecord, OrderState, OrderStatusReport,
-    PayloadPlace, ProbeEvent, ProcessOutcome, Redirect, Retirement, RobotInput,
+    PayloadPlace, ProbeEvent, ProcessOutcome, Redirect, Retirement, RobotInput, SOFTWARE_UPDATE,
     TERMINAL_ORDER_RETENTION, Uuid, alarm_params, order_alarm,
 };
 
 /// An order's bindings as its ledger row keeps them: the robot of each mission
 /// and task for the robots that cannot recover a binding on their own, the
-/// robot the order named for each of its missions whatever that robot's
-/// channel, the holds and redirects of its missions, and why it began to end.
+/// robot of each update hold, which no robot reports, the robot the order
+/// named for each of its missions whatever that robot's channel, the holds and
+/// redirects of its missions, and why it began to end.
 #[derive(Debug, serde::Serialize)]
 struct LedgerBindings<'a> {
     missions: BTreeMap<String, String>,
@@ -145,7 +146,9 @@ impl FleetCore {
                 let task_id = task.id().as_uuid();
                 self.task_robot
                     .get(&task_id)
-                    .filter(|robot| !self_recovering.contains(robot))
+                    .filter(|robot| {
+                        task.task_type() == SOFTWARE_UPDATE || !self_recovering.contains(robot)
+                    })
                     .map(|robot| (task_id.to_string(), robot.to_string()))
             })
             .collect();
@@ -251,7 +254,6 @@ impl FleetCore {
             for task in mission.dag().tasks() {
                 let task = task.id().as_uuid();
                 self.task_robot.remove(&task);
-                self.signaled_holds.remove(&task);
                 self.forget_task_notes(task);
                 self.note_ended_tasks([task]);
             }

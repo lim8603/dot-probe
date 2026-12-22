@@ -556,8 +556,7 @@ fn an_installed_update_releases_the_hold_and_returns_the_robot() {
     core.confirm_dispatch(nav_task, r1);
     let mission_id = core.missions()[0].id();
 
-    // Tick 2: arrived → the hold task is dispatched. Confirm it so the robot
-    // is holding (out of the pool).
+    // Tick 2: arrived → the fleet holds the robot (out of the pool).
     let d2 = core.begin_tick(&[with_serial(
         {
             let mut i = input(r1, -10.0, 0.0, true);
@@ -575,8 +574,7 @@ fn an_installed_update_releases_the_hold_and_returns_the_robot() {
         },
         "AMR-1",
     )]);
-    let hold_task = d2.dispatches[0].task_uuid;
-    core.confirm_dispatch(hold_task, r1);
+    let hold_task = d2.signals[0].hold_ticket;
     assert_eq!(
         core.mission_robot.get(&mission_id),
         Some(&r1),

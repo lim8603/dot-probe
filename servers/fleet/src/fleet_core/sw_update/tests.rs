@@ -1,14 +1,21 @@
 use super::super::tests::{
-    alarm_on, at_service_point, core_with_service_points, held_for_update, hold_ticks, input,
-    order_state, refusal, through_the_ledger, with_serial,
+    alarm_on, at_service_point, core_with_service_points, handed_over, held_for_update, hold_ticks,
+    input, line_world, link, nav_mission_to, node, on_boot, order_state, parts_of, refusal,
+    square_zone, through_the_ledger, two_way, with_serial,
 };
 use super::super::{
-    FleetCore, HostOrderState, OrderState, ProbeEvent, SW_UPDATE_FAILED_CODE,
-    SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, TaskBinding, UpdateOutcome, UpdateReadySignal,
-    Uuid,
+    CONTRACT_VERSION, ChargeDone, FleetCore, HostOrderState, OrderState, ProbeEvent,
+    REJOIN_AFTER_AUTO_MS, RobotInput, SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE,
+    SW_UPDATE_RESIGNAL_MS, SitePolicy, TaskBinding, TaskState, TickDecision, UpdateOutcome,
+    UpdateReadySignal, Uuid, WorkDone,
 };
-use probe_fleet_interface::RobotTaskEvent;
+use probe_charger::StubCharger;
+use probe_fleet_interface::{RobotTaskEvent, capability};
 use probe_host_interface::{HostRejectionReason, HostSystem};
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::{RouteGraph, ZoneTaxonomy};
 
 /// A software-update order fans out to **one pinned mission per target
 /// robot** (Order:Mission 1:N), and each robot is sent to *its* nearest
@@ -67,8 +74,8 @@ fn a_software_update_pins_each_target_to_its_nearest_service_point() {
 }
 
 /// A target parks and then **holds**: once it reaches the service point the
-/// mission does not complete — a `software-update` task is dispatched that
-/// keeps the robot occupied (out of the pool) until the install is done.
+/// mission does not complete — the fleet takes its `software-update` task,
+/// which keeps the robot occupied (out of the pool) until the install is done.
 /// This is the whole reason the mission is two tasks, not one.
 #[test]
 fn a_software_update_parks_then_holds_the_robot() {
@@ -94,8 +101,7 @@ fn a_software_update_parks_then_holds_the_robot() {
     core.confirm_dispatch(nav_task, r1);
 
     // Tick 2: the robot ran and arrived at SL (nav started then completed).
-    // The mission does not resolve — the hold task is dispatched to the same
-    // robot instead.
+    // The mission does not resolve — the fleet holds the same robot instead.
     let d2 = core.begin_tick(&[with_serial(
         {
             let mut i = input(r1, -10.0, 0.0, true);
@@ -113,9 +119,13 @@ fn a_software_update_parks_then_holds_the_robot() {
         },
         "AMR-1",
     )]);
-    assert_eq!(d2.dispatches.len(), 1, "the hold task is dispatched");
-    assert_eq!(d2.dispatches[0].spec.task_type, "software-update");
-    assert_eq!(d2.dispatches[0].robot_id, r1, "held by the same robot");
+    assert!(d2.dispatches.is_empty(), "the robot is sent no hold");
+    let hold = d2.signals[0].hold_ticket;
+    assert_eq!(
+        core.task_robot.get(&hold),
+        Some(&r1),
+        "held by the same robot"
+    );
     assert_eq!(
         core.missions().len(),
         1,
@@ -189,7 +199,7 @@ fn a_restarted_fleet_closes_a_hold_renamed_meanwhile() {
     );
 }
 
-/// A hold dispatched to a robot that has lost its name since the order is
+/// A hold taken on a robot that has lost its name since the order is
 /// still signalled: Solution knows the robot by its id.
 #[test]
 fn a_hold_is_signalled_for_a_robot_that_has_lost_its_name() {
@@ -228,7 +238,7 @@ fn a_hold_is_signalled_for_a_robot_that_has_lost_its_name() {
         vec![UpdateReadySignal {
             robot_id: robot,
             release_id: "rel-9".to_owned(),
-            hold_ticket: d2.dispatches[0].task_uuid,
+            hold_ticket: core.missions()[0].dag().tasks()[1].id().as_uuid(),
         }]
     );
 }
@@ -346,8 +356,8 @@ fn a_restarted_fleet_signals_a_held_update_again() {
     );
 }
 
-/// Submits a `rel-9` update `order` for `robot`, drives the robot to its
-/// service point and confirms the hold. Returns the hold task.
+/// Submits a `rel-9` update `order` for `robot` and drives the robot to its
+/// service point, where the fleet holds it. Returns the hold task.
 fn hold_for(
     core: &mut FleetCore,
     host: &crate::host_queue::QueuedHost,
@@ -378,11 +388,10 @@ fn hold_for(
         },
     ];
     let d2 = core.begin_tick(&[with_serial(arrived, "AMR-1")]);
-    let hold = d2.dispatches[0].task_uuid;
-    core.confirm_dispatch(hold, robot);
+    let hold = d2.signals[0].hold_ticket;
     assert_eq!(
-        d2.signals.iter().map(|s| s.hold_ticket).collect::<Vec<_>>(),
-        vec![hold],
+        core.task_robot.get(&hold),
+        Some(&robot),
         "the hold signals with its own ticket"
     );
     hold
@@ -471,4 +480,479 @@ fn a_software_update_naming_an_unknown_robot_is_refused() {
         HostRejectionReason::UnknownRobot
     );
     assert!(core.missions().is_empty());
+}
+
+/// A core whose `AMR-1` has just arrived at SL for release `rel-9` (order
+/// `SW-OWN`), its reports shaped by `as_robot`: the core, the robot and the
+/// arrival tick. Nothing was confirmed for the hold.
+fn arrived_for_update(
+    mut core: FleetCore,
+    as_robot: fn(RobotInput) -> RobotInput,
+) -> (FleetCore, Uuid, TickDecision) {
+    use probe_host_interface::{HostOrder, OrderIntent};
+
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::from_intent(
+        "SW-OWN",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["AMR-1".to_owned()],
+        },
+    ));
+    let robot = Uuid::new_v4();
+    let at = |x| as_robot(with_serial(input(robot, x, 0.0, true), "AMR-1"));
+    let nav_task = core.begin_tick(&[at(0.0)]).dispatches[0].task_uuid;
+    core.confirm_dispatch(nav_task, robot);
+    let mut arrived = at(-10.0);
+    arrived.task_events = drive_done(robot, nav_task);
+    let arrival = core.begin_tick(&[arrived]);
+    core.finish_tick();
+    (core, robot, arrival)
+}
+
+fn drive_done(robot: Uuid, task: Uuid) -> Vec<RobotTaskEvent> {
+    vec![
+        RobotTaskEvent::TaskStarted {
+            robot_id: robot,
+            task_id: task,
+        },
+        RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: task,
+        },
+    ]
+}
+
+fn plain(robot: RobotInput) -> RobotInput {
+    robot
+}
+
+/// A robot that reports all it runs, so the fleet keeps no binding of its own
+/// for it in the ledger and takes its silence on a task as the task lost.
+fn reports_all(mut robot: RobotInput) -> RobotInput {
+    robot.capabilities.add(capability::FULL_FIDELITY_STATE);
+    robot
+}
+
+/// `AMR-1` at SL, running nothing.
+fn idle_at_sl(robot: Uuid, as_robot: fn(RobotInput) -> RobotInput) -> RobotInput {
+    as_robot(with_serial(input(robot, -10.0, 0.0, true), "AMR-1"))
+}
+
+fn state_of(core: &FleetCore, task: Uuid) -> Option<TaskState> {
+    core.find_task(task).map(crate::task::Task::state)
+}
+
+/// The hold stands: out with the robot, its order open, and ended by the
+/// install's outcome.
+fn assert_held(core: &mut FleetCore, robot: Uuid, hold: Uuid) {
+    assert_eq!(state_of(core, hold), Some(TaskState::Dispatched));
+    assert_eq!(order_state(core, "SW-OWN"), OrderState::Processing);
+    assert_eq!(
+        core.complete_software_update(robot, "rel-9", hold),
+        Ok(true)
+    );
+    core.finish_tick();
+    assert_eq!(order_state(core, "SW-OWN"), OrderState::Completed);
+}
+
+/// The fleet keeps the hold itself: the robot is sent nothing, the hold is
+/// bound to it, and readiness goes to Solution once.
+#[test]
+fn an_update_hold_is_not_sent_to_the_robot() {
+    let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
+    assert!(arrival.dispatches.is_empty(), "{:?}", arrival.dispatches);
+    assert_eq!(arrival.signals.len(), 1);
+    let hold = arrival.signals[0].hold_ticket;
+    assert_eq!(state_of(&core, hold), Some(TaskState::Dispatched));
+    assert_eq!(core.task_robot.get(&hold), Some(&robot));
+
+    let next = core.begin_tick(&[idle_at_sl(robot, plain)]);
+    assert!(next.dispatches.is_empty(), "{:?}", next.dispatches);
+    assert!(next.signals.is_empty(), "{:?}", next.signals);
+}
+
+/// Readiness says the robot stands with nothing to drive: a robot still
+/// rolling, or running a task other than the drive it just ended, is not held
+/// yet.
+#[test]
+fn the_hold_starts_once_the_robot_stands_with_no_task() {
+    fn rolling(mut robot: RobotInput) -> RobotInput {
+        if robot.position.0 < 0.0 {
+            robot.drive.speed = 0.5;
+        }
+        robot
+    }
+    let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), rolling);
+    assert!(arrival.signals.is_empty(), "{:?}", arrival.signals);
+
+    let mut busy = idle_at_sl(robot, plain);
+    busy.reported_executing = Some(Uuid::new_v4());
+    let decision = core.begin_tick(&[busy]);
+    assert!(decision.signals.is_empty(), "{:?}", decision.signals);
+
+    // A robot that keeps naming the drive it ended holds no task.
+    let drive = core.missions()[0].dag().tasks()[0].id().as_uuid();
+    let mut done = idle_at_sl(robot, plain);
+    done.reported_executing = Some(drive);
+    let decision = core.begin_tick(&[done]);
+    assert_eq!(decision.signals.len(), 1, "{:?}", decision.signals);
+}
+
+/// Installed, failed and then cancelled, or cancelled from the console: the
+/// hold ends and the robot is sent nothing.
+#[test]
+fn the_end_of_a_hold_sends_the_robot_nothing() {
+    type End = fn(&mut FleetCore, Uuid, Uuid);
+    let installed: End = |core, robot, hold| {
+        assert_eq!(
+            core.complete_software_update(robot, "rel-9", hold),
+            Ok(true)
+        );
+    };
+    let failed_then_cancelled: End = |core, robot, hold| {
+        let failed = UpdateOutcome::Failed("x".to_owned());
+        assert!(core.settle_software_update(robot, "rel-9", hold, failed));
+        assert!(core.settle_software_update(robot, "rel-9", hold, UpdateOutcome::Cancelled));
+    };
+    let cancelled_here: End = |core, _, _| {
+        let mission = core.missions()[0].id().as_uuid();
+        assert_eq!(core.cancel_mission(mission).unwrap(), Vec::new());
+    };
+    let stopped: End = |core, _, _| assert!(core.begin_stop(true).is_empty());
+    for (end, ends_as) in [
+        (installed, OrderState::Completed),
+        (failed_then_cancelled, OrderState::Cancelled),
+        (cancelled_here, OrderState::Cancelled),
+        (stopped, OrderState::Cancelled),
+    ] {
+        let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
+        let hold = arrival.signals[0].hold_ticket;
+        end(&mut core, robot, hold);
+        core.finish_tick();
+        let next = core.begin_tick(&[idle_at_sl(robot, plain)]);
+        assert!(next.interrupts.is_empty(), "{:?}", next.interrupts);
+        assert!(next.dispatches.is_empty(), "{:?}", next.dispatches);
+        assert_eq!(order_state(&core, "SW-OWN"), ends_as);
+    }
+}
+
+/// An install restarts the robot's software: back on a new boot with no task,
+/// for longer than the claim window, it has lost nothing.
+#[test]
+fn a_rebooted_robot_keeps_its_hold() {
+    let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), reports_all);
+    let hold = arrival.signals[0].hold_ticket;
+    core.confirm_dispatch(hold, robot);
+
+    for boot in ["b1", "b2"] {
+        let back = on_boot(idle_at_sl(robot, reports_all), boot, None);
+        core.begin_tick(std::slice::from_ref(&back));
+        core.clock.advance(core.claim_window_ms).unwrap();
+        core.begin_tick(&[back]);
+        core.finish_tick();
+    }
+
+    assert_held(&mut core, robot, hold);
+}
+
+/// A restarted fleet stands the hold up from the ledger alone: the robot
+/// reports no task, or is away being installed, and claims nothing.
+#[test]
+fn a_restarted_fleet_keeps_a_hold_no_robot_claims() {
+    for as_robot in [plain as fn(RobotInput) -> RobotInput, reports_all] {
+        for heard in [true, false] {
+            let (mut before, robot, arrival) =
+                arrived_for_update(core_with_service_points(), as_robot);
+            let hold = arrival.signals[0].hold_ticket;
+            before.confirm_dispatch(hold, robot);
+            let mut after = core_with_service_points();
+            after.restore(through_the_ledger(&before, &[idle_at_sl(robot, as_robot)]));
+            let inputs: Vec<RobotInput> = if heard {
+                vec![idle_at_sl(robot, as_robot)]
+            } else {
+                Vec::new()
+            };
+
+            let first = after.begin_tick(&inputs);
+            let signalled: Vec<Uuid> = first.signals.iter().map(|s| s.hold_ticket).collect();
+            assert_eq!(signalled, vec![hold], "heard = {heard}");
+            after.clock.advance(after.claim_window_ms).unwrap();
+            let later = after.begin_tick(&inputs);
+            assert!(later.dispatches.is_empty(), "{:?}", later.dispatches);
+            after.finish_tick();
+
+            assert_held(&mut after, robot, hold);
+        }
+    }
+}
+
+/// A fleet that died with the drive ended and the hold not yet bound waits for
+/// no robot to claim the update: none holds any of it.
+#[test]
+fn a_restart_before_the_hold_was_bound_waits_for_no_claim() {
+    fn not_free(mut robot: RobotInput) -> RobotInput {
+        robot.available = robot.position.0 >= 0.0;
+        robot
+    }
+    let (before, robot, arrival) = arrived_for_update(core_with_service_points(), not_free);
+    assert!(arrival.signals.is_empty(), "{:?}", arrival.signals);
+    let mut after = core_with_service_points();
+    after.restore(through_the_ledger(&before, &[idle_at_sl(robot, not_free)]));
+
+    after.begin_tick(&[]);
+    after.clock.advance(after.claim_window_ms).unwrap();
+    after.begin_tick(&[]);
+    after.finish_tick();
+    assert_eq!(order_state(&after, "SW-OWN"), OrderState::Processing);
+
+    let back = after.begin_tick(&[idle_at_sl(robot, plain)]);
+    assert_eq!(back.signals.len(), 1, "{:?}", back.signals);
+    assert_held(&mut after, robot, back.signals[0].hold_ticket);
+}
+
+/// A tripped breaker does not end the hold: the install's outcome or a person
+/// does.
+#[test]
+fn a_tripped_breaker_leaves_the_hold() {
+    let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    core.confirm_dispatch(hold, robot);
+    let mut tripped = idle_at_sl(robot, plain);
+    tripped.tripped = true;
+
+    core.begin_tick(&[tripped]);
+    core.finish_tick();
+
+    assert_held(&mut core, robot, hold);
+}
+
+/// Orders held apart after the fleet kept dying leave an update's hold as it
+/// stands: cancelled, it would free a robot that may be being installed.
+#[test]
+fn a_quarantine_leaves_the_hold() {
+    let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    core.confirm_dispatch(hold, robot);
+    let order = core.orders()[0].order().id().as_uuid();
+
+    assert_eq!(core.quarantine_order(order), 0);
+
+    assert_held(&mut core, robot, hold);
+}
+
+/// A world with no such service point, taken in by a restarted fleet, does not
+/// end a hold: a held robot drives nowhere.
+#[test]
+fn a_world_without_the_service_point_leaves_the_hold() {
+    let (mut before, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    before.confirm_dispatch(hold, robot);
+    let (graph, zones) = line_world();
+    let mut after = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    );
+    after.restore(through_the_ledger(&before, &[idle_at_sl(robot, plain)]));
+    after.reserve_world(parts_of(graph, zones));
+    assert!(after.try_swap_world(&[idle_at_sl(robot, plain)]));
+    after.finish_tick();
+
+    assert_held(&mut after, robot, hold);
+}
+
+/// SL (service point) - A - M - B, a wait zone round M. A charger at B, or at
+/// SL with `charger_at_sl`. With `one_way` the SL link runs from A alone. SL
+/// is kept for another model to wait on, so a robot done there is moved off.
+fn update_world(charger_at_sl: bool, one_way: bool) -> FleetCore {
+    let mut park = node("SL", -10.0, 0.0);
+    park.service_point = true;
+    park.wait_models = vec!["another".to_owned()];
+    let nodes = vec![
+        park,
+        node("A", 0.0, 0.0),
+        node("M", 10.0, 0.0),
+        node("B", 20.0, 0.0),
+    ];
+    let mut links = vec![link("ASL", "A", "SL")];
+    if !one_way {
+        links.push(link("SLA", "SL", "A"));
+    }
+    links.extend(two_way("AM", "A", "M"));
+    links.extend(two_way("MB", "M", "B"));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let mut wait = square_zone("ZM", 5.0, 15.0);
+    wait.tags = vec![ZoneTaxonomy::Wait];
+    let charger_at = if charger_at_sl { -10.0 } else { 20.0 };
+    let charger = StubCharger::new("dock", (charger_at, 0.0), 7_000.0);
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, vec![wait])
+    .with_charger(Box::new(charger))
+    .with_energy_policy(0.3, 0.9);
+    core.set_site_policy(SitePolicy {
+        work_done: WorkDone::Stay,
+        charge_done: ChargeDone::Stay,
+        ..SitePolicy::default()
+    });
+    core
+}
+
+/// Ticks `core` with `inputs` for a few ticks and says what would move
+/// `robot`: a task sent to it, a task cancelled on it, or a move or charge the
+/// fleet holds for it.
+fn moves_of(core: &mut FleetCore, robot: Uuid, inputs: &[RobotInput]) -> Vec<String> {
+    let mut moves = Vec::new();
+    for _ in 0..3 {
+        let decision = core.begin_tick(inputs);
+        moves.extend(
+            decision
+                .dispatches
+                .iter()
+                .filter(|d| d.robot_id == robot)
+                .map(|d| format!("dispatch {}", d.spec.task_type)),
+        );
+        moves.extend(
+            decision
+                .interrupts
+                .iter()
+                .filter(|i| i.robot_id == robot)
+                .map(|i| format!("interrupt {:?}", i.interrupt)),
+        );
+        moves.extend(core.own_move_of(robot).map(str::to_owned));
+        if core.charging_robots().contains(&robot) {
+            moves.push("charge".to_owned());
+        }
+        core.finish_tick();
+    }
+    moves
+}
+
+fn assert_stays(core: &mut FleetCore, robot: Uuid, inputs: &[RobotInput]) {
+    assert_eq!(moves_of(core, robot, inputs), Vec::<String>::new());
+}
+
+/// Ends the hold, after which the same site moves the robot: what stood it
+/// still was the hold.
+fn assert_moved_once_installed(
+    core: &mut FleetCore,
+    robot: Uuid,
+    hold: Uuid,
+    inputs: &[RobotInput],
+) {
+    assert_eq!(
+        core.complete_software_update(robot, "rel-9", hold),
+        Ok(true)
+    );
+    core.finish_tick();
+    assert!(!moves_of(core, robot, inputs).is_empty());
+}
+
+/// New work, named for the robot or not, waits while the robot is held.
+#[test]
+fn a_held_robot_is_given_no_work() {
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    let (free, _) = nav_mission_to("B");
+    core.submit_mission(free).unwrap();
+    core.submit_console_order(
+        probe_host_interface::HostOrder::moving("MV-1", "B").pinned_to(Some("AMR-1".to_owned())),
+        &[idle_at_sl(robot, plain)],
+    );
+    let inputs = [idle_at_sl(robot, plain)];
+
+    assert_stays(&mut core, robot, &inputs);
+    assert_moved_once_installed(&mut core, robot, hold, &inputs);
+}
+
+#[test]
+fn a_held_robot_is_not_sent_to_charge() {
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    let mut low = idle_at_sl(robot, plain);
+    low.battery = 0.1;
+    let inputs = [low];
+
+    assert_stays(&mut core, robot, &inputs);
+    assert_moved_once_installed(&mut core, robot, hold, &inputs);
+}
+
+/// Sent to wait neither as a robot done with its work nor as one done
+/// charging on the charger it stands on.
+#[test]
+fn a_held_robot_is_not_sent_to_a_wait_node() {
+    for (work_done, charge_done) in [
+        (WorkDone::WaitNode, ChargeDone::Stay),
+        (WorkDone::Stay, ChargeDone::WaitNode),
+    ] {
+        let charged = charge_done == ChargeDone::WaitNode;
+        let (mut core, robot, arrival) = arrived_for_update(update_world(charged, false), plain);
+        let hold = arrival.signals[0].hold_ticket;
+        core.set_site_policy(SitePolicy {
+            charge_done,
+            work_done,
+            ..SitePolicy::default()
+        });
+        let inputs = [idle_at_sl(robot, plain)];
+
+        assert_stays(&mut core, robot, &inputs);
+        assert_moved_once_installed(&mut core, robot, hold, &inputs);
+    }
+}
+
+/// A new world that drops SL: the robot is not driven off it ahead of the
+/// swap.
+#[test]
+fn a_held_robot_is_not_moved_ahead_of_a_swap() {
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    let (graph, zones) = line_world();
+    core.reserve_world(parts_of(graph, zones));
+    let inputs = [idle_at_sl(robot, plain)];
+
+    assert_stays(&mut core, robot, &inputs);
+    assert_moved_once_installed(&mut core, robot, hold, &inputs);
+}
+
+/// Another robot's work ends where the held robot stands: the held robot is
+/// not moved aside for it.
+#[test]
+fn a_held_robot_is_not_moved_out_of_the_way() {
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), plain);
+    let hold = arrival.signals[0].hold_ticket;
+    let other = Uuid::new_v4();
+    let (to_park, _) = nav_mission_to("SL");
+    core.submit_mission(to_park).unwrap();
+    let inputs = [
+        idle_at_sl(robot, plain),
+        with_serial(input(other, 10.0, 0.0, true), "AMR-2"),
+    ];
+
+    assert_stays(&mut core, robot, &inputs);
+    assert_moved_once_installed(&mut core, robot, hold, &inputs);
+}
+
+/// Nudged off SL against its link, a held robot is not driven back onto the
+/// network.
+#[test]
+fn a_held_robot_is_not_brought_back_onto_the_network() {
+    fn announced(robot: RobotInput) -> RobotInput {
+        handed_over(robot, CONTRACT_VERSION, &[])
+    }
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, true), announced);
+    let hold = arrival.signals[0].hold_ticket;
+    let mut off = idle_at_sl(robot, announced);
+    off.position = (-9.4, 0.0);
+    off.theta = 0.0;
+    let inputs = [off];
+    core.begin_tick(&inputs);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+
+    assert_stays(&mut core, robot, &inputs);
+    assert_moved_once_installed(&mut core, robot, hold, &inputs);
 }

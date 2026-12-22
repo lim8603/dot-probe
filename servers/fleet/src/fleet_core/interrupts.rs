@@ -61,7 +61,8 @@ impl FleetCore {
 
     /// Mark a mission `Cancelled` and cancel its in-flight tasks, dropping their
     /// robots' bindings and traffic state. Returns the `(robot, task)` pairs to
-    /// interrupt; the order behind the mission is left to the caller.
+    /// interrupt, none for an update hold, which its robot was never sent; the
+    /// order behind the mission is left to the caller.
     ///
     /// A held mission is refused: it ends only where its hold is settled or
     /// its order withdrawn, which take the hold first. Ended here, the hold
@@ -99,15 +100,18 @@ impl FleetCore {
             in_flight.iter().map(TaskId::as_uuid).collect()
         };
 
-        let interrupts: Vec<(Uuid, Uuid)> = task_uuids
-            .into_iter()
-            .filter_map(|task| self.task_robot.remove(&task).map(|robot| (robot, task)))
-            .collect();
-        // Drop the cancelled robots' route / pause / grant state so the next
-        // tick doesn't run phantom per-hop traffic for a robot with no task
-        // (parity with the TaskCompleted / TaskFailed paths).
-        for (robot, _) in &interrupts {
-            self.clear_route(*robot);
+        let mut interrupts = Vec::new();
+        for task in task_uuids {
+            let Some(robot) = self.task_robot.remove(&task) else {
+                continue;
+            };
+            // Drop the cancelled robot's route / pause / grant state so the next
+            // tick doesn't run phantom per-hop traffic for a robot with no task
+            // (parity with the TaskCompleted / TaskFailed paths).
+            self.clear_route(robot);
+            if !self.is_update_hold(task) {
+                interrupts.push((robot, task));
+            }
         }
         Ok(interrupts)
     }
