@@ -2,8 +2,8 @@
 //! its end.
 
 use super::{
-    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, FleetCore, HostOrder, Mission,
-    MissionId, MissionSpec, MissionState, NAVIGATE, OrderIntent, OrderSource, OrderSpec,
+    Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, FleetCore, HashSet, HostOrder,
+    Mission, MissionId, MissionSpec, MissionState, NAVIGATE, OrderIntent, OrderSource, OrderSpec,
     ProbeEvent, ProcessOutcome, Reach, RejectionReason, RobotInput, SOFTWARE_UPDATE,
     SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, Task, TaskDag, TaskId,
     TaskState, UpdateOutcome, UpdateReadySignal, UpdateWatch, Uuid, WorldContext, alarm_params,
@@ -190,15 +190,40 @@ impl FleetCore {
     /// the install it waits for, and the install restarts the software that
     /// would hold it. The hold waits while the robot rolls or holds work (see
     /// [`Self::names_no_work`]), as readiness tells Solution the robot stands
-    /// with nothing to drive. See ADR-048.
+    /// with nothing to drive, and while it has yet to charge (see
+    /// [`Self::waits_for_power`]). See ADR-048.
     pub(super) fn take_update_hold(&mut self, task: Uuid, robot: Uuid, inputs: &[RobotInput]) {
         let mission = self.mission_of_task(task);
         let stands = inputs.iter().any(|input| {
-            input.robot_id == robot && stands_still(input) && self.names_no_work(input, mission)
+            input.robot_id == robot
+                && stands_still(input)
+                && self.names_no_work(input, mission)
+                && !self.waits_for_power(input)
         });
         if stands {
             self.confirm_dispatch(task, robot);
         }
+    }
+
+    /// Whether the update hold waits for `input`'s robot to charge: an install
+    /// needs power, the robot is low and the site has a charger it can use. The
+    /// fleet sends no robot with a payload to charge, so one that carries, or
+    /// says it does, is held as it is: it refuses the install, which calls a
+    /// person.
+    fn waits_for_power(&self, input: &RobotInput) -> bool {
+        self.needs_charging(input)
+            && input.reported_load != Some(true)
+            && !self.carrying_robots().contains(&input.robot_id)
+            && self.chargers.iter().any(|charger| {
+                let step = self
+                    .world
+                    .as_ref()
+                    .map_or(Ok(None), |w| w.charger_step(charger.id().as_str()));
+                step.is_ok_and(|step| {
+                    self.charger_fits(input, step.as_ref())
+                        && self.charger_open(charger.id(), step.as_ref())
+                })
+            })
     }
 
     /// Whether `input`'s report leaves its robot free to be held under
@@ -242,14 +267,42 @@ impl FleetCore {
         open.peek().is_some() && open.all(|t| t.task_type() == SOFTWARE_UPDATE)
     }
 
+    /// Whether a robot is held under `mission` for its update: the hold is
+    /// taken and not ended, so an install may be running on it.
+    pub(super) fn stands_for_update(mission: &Mission) -> bool {
+        mission.dag().tasks().iter().any(|t| {
+            t.task_type() == SOFTWARE_UPDATE
+                && matches!(t.state(), TaskState::Dispatched | TaskState::InProgress)
+        })
+    }
+
+    /// The robots with an update that has only its hold left to take.
+    pub(super) fn robots_awaiting_hold(&self) -> HashSet<Uuid> {
+        self.missions
+            .iter()
+            .filter(|m| {
+                !m.state().is_terminal() && Self::only_hold_left(m) && !Self::stands_for_update(m)
+            })
+            .filter_map(|m| self.mission_robot.get(&m.id()).copied())
+            .collect()
+    }
+
     /// The hold the fleet keeps `robot` under for a software update, while it
     /// does.
     #[must_use]
     pub fn update_hold_of(&self, robot: Uuid) -> Option<Uuid> {
-        self.sw_updates
-            .values()
-            .find(|watch| watch.signal.robot_id == robot)
-            .map(|watch| watch.signal.hold_ticket)
+        self.task_robot
+            .iter()
+            .find(|(task, bound)| **bound == robot && self.is_update_hold(**task))
+            .map(|(task, _)| *task)
+    }
+
+    /// Notes that the readiness signal of `hold` did not go out, so it goes on
+    /// a later tick.
+    pub(crate) fn signal_not_sent(&mut self, hold: Uuid) {
+        if let Some(watch) = self.sw_updates.get_mut(&hold) {
+            watch.signaled_ms = None;
+        }
     }
 
     /// The hold task of the software update holding `robot` for `release_id`, if
@@ -331,7 +384,7 @@ impl FleetCore {
                     Alarm::new(
                         SW_UPDATE_FAILED_CODE,
                         AlarmGrade::Warning,
-                        "the robot's software update failed and it stays at its service point — install again or cancel the update in Software, update history",
+                        "the robot's software update failed and it stays where it stands — install again or cancel the update in Software, update history",
                         &source,
                         now_ms,
                     )
@@ -496,7 +549,7 @@ impl FleetCore {
                     Alarm::new(
                         SW_UPDATE_OVERDUE_CODE,
                         AlarmGrade::Warning,
-                        "the robot has waited at its service point past the update time limit with no word from Solution — check Software, update history and the host agent",
+                        "the robot has waited where it stands past the update time limit with no word from Solution — check Software, update history and the host agent",
                         &source,
                         now_ms,
                     )

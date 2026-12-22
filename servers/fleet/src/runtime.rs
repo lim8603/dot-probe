@@ -104,8 +104,8 @@ enum CommitWait {
     Spent,
 }
 
-/// What a tick waits on before it sends robot commands: the ledger holding the
-/// tick's decision (ADR-077 Amendment 2).
+/// What a tick waits on before it sends robot commands and update-ready
+/// signals: the ledger holding the tick's decision (ADR-077 Amendment 2).
 pub trait DispatchGate: Send {
     /// Whether the ledger holds everything handed over before now.
     fn keeps_up(&self) -> bool;
@@ -3899,14 +3899,6 @@ impl FleetRuntime {
             self.forget_task(*robot, *task).await;
         }
 
-        // Hand any update-ready signals to Solution. Non-blocking and best-effort:
-        // a closed or absent channel drops the signal rather than stalling the tick —
-        // the direction is a report, not a gate.
-        if let Some(tx) = &self.signal_tx {
-            for signal in &decision.signals {
-                let _ = tx.send(FleetSignal::UpdateReady(signal.clone()));
-            }
-        }
         self.settle_stop();
 
         // Robots whose command channel stayed full this tick. Their Actor is wedged,
@@ -3920,8 +3912,17 @@ impl FleetRuntime {
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let lap = Lap::start(self.tick_times.as_ref());
-        let held = self.held_back(ledger, &decision.dispatches).await;
+        // A readiness signal waits for the ledger as a dispatch does.
+        let tasks: Vec<Uuid> = decision
+            .dispatches
+            .iter()
+            .map(|intent| intent.task_uuid)
+            .chain(decision.signals.iter().map(|signal| signal.hold_ticket))
+            .collect();
+        let mut held = self.held_back(ledger, &tasks).await;
+        let signals_held = held.split_off(decision.dispatches.len());
         lap.end(Phase::LedgerHold);
+        self.send_signals(&decision.signals, &signals_held);
         let held_long = self
             .dispatch_held_since
             .is_some_and(|since| since.elapsed() >= self.dispatch_hold_grace);
@@ -4258,9 +4259,25 @@ impl FleetRuntime {
         latched
     }
 
-    /// Which of `dispatches` wait for a later tick because `ledger` does not
-    /// hold their order yet. Tasks of no order never wait, and a tick with
-    /// none but those does not wait on the ledger at all.
+    /// Hands Solution the readiness `signals` whose hold the ledger holds;
+    /// `held` says which wait. An install starts on the signal, so a fleet that
+    /// restarts or is taken over must know the hold by then: one that waits goes
+    /// out on a later tick. Sending does not block: a closed or absent channel
+    /// drops the signal rather than stalling the tick.
+    fn send_signals(&mut self, signals: &[UpdateReadySignal], held: &[bool]) {
+        for (signal, held) in signals.iter().zip(held) {
+            if *held {
+                self.core.signal_not_sent(signal.hold_ticket);
+            } else if let Some(tx) = &self.signal_tx {
+                let _ = tx.send(FleetSignal::UpdateReady(signal.clone()));
+            }
+        }
+    }
+
+    /// Which of `tasks`, the work a tick dispatches and the update holds it
+    /// signals, wait for a later tick because `ledger` does not hold their
+    /// order yet. Tasks of no order never wait, and a tick with none but those
+    /// does not wait on the ledger at all.
     ///
     /// A ledger that did not commit in time is given no second wait until it
     /// has caught up: waiting on every tick would stretch the tick period for
@@ -4269,11 +4286,11 @@ impl FleetRuntime {
     async fn held_back<G: DispatchGate>(
         &mut self,
         ledger: Option<&mut G>,
-        dispatches: &[crate::fleet_core::DispatchIntent],
+        tasks: &[Uuid],
     ) -> Vec<bool> {
-        let orders: Vec<Option<Uuid>> = dispatches
+        let orders: Vec<Option<Uuid>> = tasks
             .iter()
-            .map(|intent| self.core.order_of_task(intent.task_uuid))
+            .map(|task| self.core.order_of_task(*task))
             .collect();
         let unwritten = match ledger {
             Some(ledger) if orders.iter().any(Option::is_some) => {
@@ -4306,7 +4323,7 @@ impl FleetRuntime {
         if holding != self.dispatch_held {
             if holding {
                 tracing::warn!(
-                    "robot commands held back: the ledger does not hold the orders they carry out yet"
+                    "robot commands and update signals held back: the ledger does not hold their orders yet"
                 );
             } else {
                 tracing::info!("robot commands flow again: the ledger holds their orders");
@@ -8998,5 +9015,144 @@ mod tests {
         let frame = crate::serve::build_update(&rt, 0, Vec::new());
 
         assert_eq!(frame.robots[0].current_task, Some(hold));
+    }
+
+    /// A gate whose ledger writes what it is handed only once `writes` is set.
+    struct SlowLedger {
+        writes: bool,
+    }
+
+    impl DispatchGate for SlowLedger {
+        fn keeps_up(&self) -> bool {
+            true
+        }
+
+        async fn settle(
+            &mut self,
+            offer: crate::fleet_core::LedgerOffer,
+            _: Duration,
+        ) -> HashSet<Uuid> {
+            if self.writes {
+                HashSet::new()
+            } else {
+                offer.rows.iter().map(|row| row.order_id).collect()
+            }
+        }
+    }
+
+    /// A runtime whose `AMR-1` has ended its drive to the service point for
+    /// release `rel-9` and is not held yet: the runtime, the robot and where its
+    /// signals arrive.
+    async fn runtime_at_its_service_point()
+    -> (FleetRuntime, Uuid, mpsc::UnboundedReceiver<FleetSignal>) {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let node = |id: &str, x: f64| probe_world::RouteNode {
+            enabled: true,
+            id: id.to_owned(),
+            label: None,
+            position: probe_world::Pose::new(x, 0.0, 0.0),
+            constraints: vec![],
+            service_point: id == "SL",
+            wait_models: Vec::new(),
+            arrival_radius: None,
+        };
+        let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
+            trajectory: None,
+            enabled: true,
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            speed_limit: None,
+            cost: None,
+            drive: None,
+        };
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("SL", 0.0), node("A", 10.0)],
+            &[link("SLA", "SL", "A"), link("ASL", "A", "SL")],
+        );
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut rt = FleetRuntime::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+        .with_signal_sink(tx);
+        let robot = Uuid::new_v4();
+        let config = StubAdapterConfig::new(robot, nav_caps(), 7).with_position(0.0, 0.0, 0.0);
+        rt.register_robot(
+            RobotSession::new(Box::new(StubAdapter::new(config))).with_serial_number("AMR-1"),
+        );
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let mut input = rt.robot_states().remove(0);
+        rt.core.submit_console_order(
+            HostOrder::from_intent(
+                "SW-1",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-9".to_owned(),
+                    robots: vec!["AMR-1".to_owned()],
+                },
+            ),
+            std::slice::from_ref(&input),
+        );
+        let drive = rt.core.begin_tick(std::slice::from_ref(&input)).dispatches[0].task_uuid;
+        rt.core.confirm_dispatch(drive, robot);
+        input.available = false;
+        input.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: drive,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drive,
+            },
+        ];
+        rt.core.begin_tick(&[input]);
+        rt.core.finish_tick();
+        (rt, robot, rx)
+    }
+
+    /// Readiness goes to Solution only once the ledger holds the hold, then once
+    /// under the hold's ticket.
+    #[tokio::test]
+    async fn readiness_waits_for_the_ledger_to_hold_the_hold() {
+        let (mut rt, robot, mut signals) = runtime_at_its_service_point().await;
+        let mut ledger = SlowLedger { writes: false };
+        for _ in 0..3 {
+            rt.tick_gated(Some(&mut ledger)).await;
+        }
+        let hold = rt.core.update_hold_of(robot).expect("the robot is held");
+        assert!(signals.try_recv().is_err(), "the ledger holds no hold yet");
+
+        ledger.writes = true;
+        rt.tick_gated(Some(&mut ledger)).await;
+        rt.tick_gated(Some(&mut ledger)).await;
+
+        assert!(
+            matches!(signals.try_recv(), Ok(FleetSignal::UpdateReady(s)) if s.hold_ticket == hold)
+        );
+        assert!(signals.try_recv().is_err(), "once");
+        rt.shutdown().await;
+    }
+
+    /// An immediate stop with a robot held for its update lets no next solution
+    /// start until the install's outcome.
+    #[tokio::test]
+    async fn an_immediate_stop_holds_off_the_next_solution_while_an_update_is_held() {
+        let (mut rt, robot, _signals) = runtime_at_its_service_point().await;
+        rt.tick().await;
+        let hold = rt.core.update_hold_of(robot).expect("the robot is held");
+
+        assert!(!rt.stop_for_solution("sol-1", true).await.released);
+        rt.tick().await;
+        assert!(rt.ready_for_service().is_err());
+
+        assert_eq!(rt.complete_software_update(robot, "rel-9", hold), Ok(true));
+        rt.tick().await;
+        rt.tick().await;
+        assert!(rt.ready_for_service().is_ok());
+        rt.shutdown().await;
     }
 }
