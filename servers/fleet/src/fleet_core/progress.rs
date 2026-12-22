@@ -545,7 +545,7 @@ impl FleetCore {
     /// for its own live task or a live one bound to no robot, `"ended"` for one
     /// that ended, `"taken"` for one another robot holds, `"unknown"` for one
     /// the fleet does not hold.
-    fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
+    pub(super) fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
         if self.is_own_task(robot_id, task) {
             return None;
         }
