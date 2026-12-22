@@ -14,7 +14,7 @@ import { payloadMark, robotPayload } from './payloadMemory';
 import { matchingRobots } from './robotSearch';
 import { STATUS_TONE, modeIsTrustworthy, modeMark } from './robotStatus';
 
-/** A robot an order can name: the server joins on the serial. */
+/** A robot an order can name: `POST /orders` takes the serial. */
 export type NamedRobot = Robot & { serialNumber: string };
 
 /**
@@ -189,9 +189,10 @@ export const RobotPinList = memo(function RobotPinList({
 }: {
   /** Names the group for assistive tech; the column heading shows it. */
   label: string;
-  /** The named serial; `''` = none. */
+  /** Id of the named robot; `''` = none. */
   value: string;
-  onChange: (serial: string) => void;
+  /** `null` = none named. */
+  onChange: (robot: NamedRobot | null) => void;
   roster: NamedRobot[];
   alarms: AlarmLive[];
   /** Why "none" cannot be chosen; the row then stays visible and disabled. */
@@ -205,39 +206,39 @@ export const RobotPinList = memo(function RobotPinList({
   const matches = matchingRobots(roster, query);
   const typed = query.trim();
   // The named robot stays in sight whatever is typed: an order never names a robot off screen.
-  const named = roster.find((r) => r.serialNumber === value);
+  const named = roster.find((r) => r.robotId === value);
   const shown = named && !matches.includes(named) ? [named, ...matches] : matches;
   const best = typed ? matches[0] : undefined;
   const rows: Array<NamedRobot | null> = [null, ...shown];
   const noneOpen = noneBlocked === undefined;
   // The group's one tab stop: the chosen row, or the first that can be chosen.
-  const chosen = (value !== '' || noneOpen) && rows.some((r) => (r?.serialNumber ?? '') === value);
-  const tabStop = chosen ? value : noneOpen ? '' : (shown[0]?.serialNumber ?? '');
+  const chosen = (value !== '' || noneOpen) && rows.some((r) => (r?.robotId ?? '') === value);
+  const tabStop = chosen ? value : noneOpen ? '' : (shown[0]?.robotId ?? '');
   return (
     <>
-      <RobotSearch query={query} onQuery={setQuery} onEnter={() => best && onChange(best.serialNumber)} list={list} />
+      <RobotSearch query={query} onQuery={setQuery} onEnter={() => best && onChange(best)} list={list} />
       <Box ref={list} role="radiogroup" aria-label={label} onKeyDown={(e) => moveFocusInList(e, 'radio')?.click()} sx={LIST_BOX}>
         {rows.map((robot) => {
-          const serial = robot?.serialNumber ?? '';
+          const id = robot?.robotId ?? '';
           const blocked = !robot && !noneOpen;
-          const on = value === serial && !blocked;
+          const on = value === id && !blocked;
           const mark = bestMark(best !== undefined && robot === best);
           return (
-            <Tooltip key={serial || '__none__'} title={blocked ? noneBlocked : ''}>
+            <Tooltip key={id || '__none__'} title={blocked ? noneBlocked : ''}>
               <Stack
                 role="radio"
                 aria-checked={on}
                 aria-disabled={blocked || undefined}
-                tabIndex={serial === tabStop ? 0 : -1}
-                {...{ [dataAttr]: serial || 'none' }}
+                tabIndex={id === tabStop ? 0 : -1}
+                {...{ [dataAttr]: robot?.serialNumber ?? 'none' }}
                 data-order-best={mark['data-order-best']}
                 direction="row"
                 alignItems="center"
                 spacing={1.125}
                 onClick={() => {
-                  if (!blocked) onChange(serial);
+                  if (!blocked) onChange(robot);
                 }}
-                onKeyDown={(e) => activateOnKey(e, () => !blocked && onChange(serial))}
+                onKeyDown={(e) => activateOnKey(e, () => !blocked && onChange(robot))}
                 sx={{
                   ...ROW,
                   cursor: blocked ? 'not-allowed' : 'pointer',
@@ -288,22 +289,23 @@ export const RobotCheckList = memo(function RobotCheckList({
   lineVersions,
 }: {
   label: string;
-  selected: string[];
-  onToggle: (serial: string) => void;
+  /** Ids of the checked robots. */
+  selected: ReadonlySet<string>;
+  onToggle: (robot: NamedRobot) => void;
   /** Takes a serial typed in that the roster does not hold. */
   onAdd: (serial: string) => void;
   roster: NamedRobot[];
   alarms: AlarmLive[];
-  /** Every version each robot runs, by serial: the search finds robots by them too. */
+  /** Every version each robot runs, by robot id: the search finds robots by them too. */
   versions?: ReadonlyMap<string, readonly string[]>;
-  /** The line in question: its name heads the version column, and its version by serial is drawn per row. */
-  lineVersions?: { name: string; bySerial: ReadonlyMap<string, string> };
+  /** The line in question: its name heads the version column, and its version by robot id is drawn per row. */
+  lineVersions?: { name: string; byRobot: ReadonlyMap<string, string> };
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const [query, setQuery] = useState('');
   const list = useRef<HTMLDivElement>(null);
-  const versionsOf = (r: NamedRobot) => versions?.get(r.serialNumber) ?? [];
+  const versionsOf = (r: NamedRobot) => versions?.get(r.robotId) ?? [];
   const matches = matchingRobots(roster, query, versionsOf);
   // Spaces around a serial are not part of it, and spaces alone are no search.
   const typed = query.trim().toUpperCase();
@@ -311,10 +313,10 @@ export const RobotCheckList = memo(function RobotCheckList({
   const unlisted =
     typed !== '' &&
     !roster.some((r) => r.serialNumber.toUpperCase() === typed || versionsOf(r).some((v) => v.toUpperCase().includes(typed)));
-  const unpicked = matches.filter((r) => !selected.includes(r.serialNumber));
+  const unpicked = matches.filter((r) => !selected.has(r.robotId));
   // Cleared once taken, so the next serial is typed straight away.
-  const take = (serial: string) => {
-    if (!selected.includes(serial)) onToggle(serial);
+  const take = (robot: NamedRobot) => {
+    if (!selected.has(robot.robotId)) onToggle(robot);
     setQuery('');
   };
   const add = () => {
@@ -322,7 +324,7 @@ export const RobotCheckList = memo(function RobotCheckList({
     setQuery('');
   };
   const takeAll = () => {
-    for (const r of unpicked) onToggle(r.serialNumber);
+    for (const r of unpicked) onToggle(r);
     setQuery('');
   };
   return (
@@ -330,7 +332,7 @@ export const RobotCheckList = memo(function RobotCheckList({
       <RobotSearch
         query={query}
         onQuery={setQuery}
-        onEnter={() => (matches[0] ? take(matches[0].serialNumber) : add())}
+        onEnter={() => (matches[0] ? take(matches[0]) : add())}
         list={list}
         placeholder={versions ? t('order.searchWithVersion') : undefined}
       />
@@ -346,7 +348,7 @@ export const RobotCheckList = memo(function RobotCheckList({
         {roster.length === 0 && <EmptyState variant="line" title={t('order.noRobots')} />}
         {typed && matches.length === 0 && <EmptyState variant="line" title={t('order.noMatch')} />}
         {matches.map((robot, i) => {
-          const on = selected.includes(robot.serialNumber);
+          const on = selected.has(robot.robotId);
           const mark = bestMark(typed !== '' && i === 0);
           return (
             <Stack
@@ -357,8 +359,8 @@ export const RobotCheckList = memo(function RobotCheckList({
               direction="row"
               alignItems="center"
               spacing={1.125}
-              onClick={() => onToggle(robot.serialNumber)}
-              onKeyDown={(e) => activateOnKey(e, () => onToggle(robot.serialNumber))}
+              onClick={() => onToggle(robot)}
+              onKeyDown={(e) => activateOnKey(e, () => onToggle(robot))}
               data-order-best={mark['data-order-best']}
               sx={{ ...ROW, cursor: 'pointer', bgcolor: on ? alpha(theme.palette.primary.main, 0.1) : 'transparent', ...mark.sx }}
             >
@@ -384,7 +386,7 @@ export const RobotCheckList = memo(function RobotCheckList({
               <RobotFacts
                 robot={robot}
                 alarms={alarms}
-                version={lineVersions ? (lineVersions.bySerial.get(robot.serialNumber) ?? null) : undefined}
+                version={lineVersions ? (lineVersions.byRobot.get(robot.robotId) ?? null) : undefined}
               />
             </Stack>
           );

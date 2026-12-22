@@ -1208,6 +1208,7 @@
       "bindingRequired": "Fill the slot — {{name}}.",
       "sameLocation": "Origin and destination are the same — pick different points.",
       "unknownRobot": "{{serial}} — no such robot in the fleet.",
+      "pickGone": "The robot you picked ({{serial}}) cannot be named now. Pick again.",
       "unknownRobotServer": "A target is not in the fleet.",
       "noServicePoint": "A target has no reachable service point.",
       "portDirectionMismatch": "A step's port runs its handshake only the other way — pick where the port hands payloads out, drop where it takes them in.",

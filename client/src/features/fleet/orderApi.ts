@@ -32,7 +32,7 @@ export function fleetHttpBase(wsUrl: string = activeFleetWsUrl()): string {
 export interface SwUpdateOrderRequest {
   /** The single release to install; the screen picks a line and then a version, yielding this id. */
   releaseId: string;
-  /** Serial numbers of the target robots (the master data join key); at least one. */
+  /** Serial numbers of the target robots as they are at sending; at least one. */
   robots: string[];
 }
 

@@ -1208,6 +1208,7 @@
       "bindingRequired": "请填写位点 — {{name}}。",
       "sameLocation": "起点与终点相同 — 请选择不同地点。",
       "unknownRobot": "{{serial}} — 机队中没有此机器人。",
+      "pickGone": "之前选择的机器人（{{serial}}）现在无法指定，请重新选择。",
       "unknownRobotServer": "有目标不在机队中。",
       "noServicePoint": "有目标没有可达的维护点。",
       "portDirectionMismatch": "该端口的协议只按相反方向交接 — 在送出货物的端口取货，在接收货物的端口放货。",

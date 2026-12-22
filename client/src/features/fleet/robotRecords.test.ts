@@ -96,9 +96,13 @@ describe('robotNameOf', () => {
     expect(robotNameOf(OTHER, robots, RECORDS)).toBe('AMR-002');
   });
 
-  it('falls back to the record, then to a short id', () => {
+  it('does not bring back the record name of a robot the fleet reports without one', () => {
     const robots = robotsOf(stateAfter(frame(1, ID, null)));
-    expect(robotNameOf(ID, robots, RECORDS)).toBe('AMR-001');
+    expect(robotNameOf(ID, robots, RECORDS)).toBe('11111111');
+  });
+
+  it('gives a robot known to neither a short id', () => {
+    const robots = robotsOf(stateAfter(frame(1, ID, null)));
     expect(robotNameOf('33333333-3333-3333-3333-333333333333', robots, RECORDS)).toBe('33333333');
   });
 });

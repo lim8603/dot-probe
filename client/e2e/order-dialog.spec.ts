@@ -38,17 +38,30 @@ const ROBOT = (id: string, serial: string, status: string, mode: string) => ({
   route: [] as string[],
 });
 
-function frame(extra = 0) {
+const ID_A = '11111111-1111-1111-1111-111111111111';
+const ID_B = '22222222-2222-2222-2222-222222222222';
+
+function roster(extra = 0) {
+  return [
+    ROBOT(ID_A, 'E2E-AMR-001', 'Ready', 'Automatic'),
+    ROBOT(ID_B, 'E2E-AMR-002', 'Working', 'Manual'),
+    ...Array.from({ length: extra }, (_, i) => {
+      const n = String(i + 3).padStart(3, '0');
+      return ROBOT(`33333333-3333-3333-3333-333333333${n}`, `E2E-AMR-${n}`, 'Ready', 'Automatic');
+    }),
+  ];
+}
+
+/** Robot A renamed, and its old name given to robot B: both under one frame, as a roster delivers it. */
+const RENAMED = [
+  ROBOT(ID_A, 'E2E-AMR-NEW', 'Ready', 'Automatic'),
+  ROBOT(ID_B, 'E2E-AMR-001', 'Working', 'Manual'),
+];
+
+function frame(robots: Array<ReturnType<typeof ROBOT>> = roster(), simTimeMs = 4200) {
   return JSON.stringify({
-    sim_time_ms: 4200,
-    robots: [
-      ROBOT('11111111-1111-1111-1111-111111111111', 'E2E-AMR-001', 'Ready', 'Automatic'),
-      ROBOT('22222222-2222-2222-2222-222222222222', 'E2E-AMR-002', 'Working', 'Manual'),
-      ...Array.from({ length: extra }, (_, i) => {
-        const n = String(i + 3).padStart(3, '0');
-        return ROBOT(`33333333-3333-3333-3333-333333333${n}`, `E2E-AMR-${n}`, 'Ready', 'Automatic');
-      }),
-    ],
+    sim_time_ms: simTimeMs,
+    robots,
     events: [],
     missions: [],
     orders: [],
@@ -110,8 +123,13 @@ async function stubOrders(page: Page, receipt: Record<string, unknown>): Promise
   return posts;
 }
 
+/** Opens the dialog and returns a sender of later frames, for what changes while it stands open. */
 async function openDialog(page: Page, extraRobots = 0) {
-  await page.routeWebSocket(WS_URL, (ws) => ws.send(frame(extraRobots)));
+  let socket: { send: (payload: string) => void } | undefined;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame(roster(extraRobots)));
+  });
   await page.route('**/sw-releases**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(RELEASES) }),
   );
@@ -119,11 +137,17 @@ async function openDialog(page: Page, extraRobots = 0) {
   // The default filter is "all"; the primary action (+ add order) opens the dialog.
   await page.locator('[data-primary-action]').click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  let simTimeMs = 4200;
+  return (robots: Array<ReturnType<typeof ROBOT>>) => {
+    simTimeMs += 200;
+    socket?.send(frame(robots, simTimeMs));
+  };
 }
 
 async function openSoftware(page: Page) {
-  await openDialog(page);
+  const send = await openDialog(page);
   await page.getByRole('dialog').locator('[data-order-kind="sw"]').click();
+  return send;
 }
 
 /** The first tab's choice between a transport and a move. */
@@ -198,7 +222,7 @@ async function openDialogJobs(page: Page) {
   await page.route(/\/job-templates/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(JOB_TEMPLATES) }),
   );
-  await openDialog(page);
+  return openDialog(page);
 }
 
 /** Mocks the live solution, its overlay (zones and equipment) and payloads (source of move and carry locations). */
@@ -220,7 +244,7 @@ async function openDialogLive(page: Page, extraRobots = 0) {
   await page.route(/\/payloads/, (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PAYLOADS) }),
   );
-  await openDialog(page, extraRobots);
+  return openDialog(page, extraRobots);
 }
 
 /**
@@ -760,10 +784,140 @@ test('order dialog - software targets are taken one after another from the searc
   await expect(dialog.locator('[data-order-target]')).toHaveText(['E2E-AMR-257', 'E2E-AMR-120', 'R-999']);
 });
 
+// A robot's serial can change while the dialog stands open, and another robot can be given the old
+// one. The order names robots by serial, so what was picked has to be followed by id until it is sent.
+
+test('order dialog - a robot renamed after it was named is ordered under its new serial, not handed to the robot that took the old one', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-8', mission_count: 1 });
+  const send = await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+  await haul(page, ko.order.kind.move).click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+  await dialog.locator('[data-order-robot="E2E-AMR-001"]').click();
+
+  send(RENAMED);
+  await expect(dialog.locator('[data-order-robot="E2E-AMR-NEW"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.locator('[data-order-robot="E2E-AMR-001"]')).toHaveAttribute('aria-checked', 'false');
+
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'move', destination: 'ZB', robot: 'E2E-AMR-NEW' }]);
+});
+
+test('order dialog - job tab: a renamed robot stays the one named', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-9', mission_count: 1 });
+  const send = await openDialogJobs(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-order-kind="job"]').click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: '반납 놓기' }).click();
+  await dialog.locator('[data-order-job-robot="E2E-AMR-001"]').click();
+
+  send(RENAMED);
+  await expect(dialog.locator('[data-order-job-robot="E2E-AMR-NEW"]')).toHaveAttribute('aria-checked', 'true');
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'job_template', template_id: 'jt-3', bindings: {}, robot: 'E2E-AMR-NEW' }]);
+});
+
+test('order dialog - a named robot that left the roster or lost its serial is not ordered: the dialog asks to pick again', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-10', mission_count: 1 });
+  const send = await openDialogLive(page);
+  const dialog = page.getByRole('dialog');
+  await haul(page, ko.order.kind.move).click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: /ZB 적재 B/ }).click();
+  await dialog.locator('[data-order-robot="E2E-AMR-001"]').click();
+
+  const asksAgain = ko.order.reject.pickGone.replace('{{serial}}', 'E2E-AMR-001');
+  // Gone, with its serial now on another robot.
+  send(RENAMED.slice(1));
+  await expect(dialog.locator('[data-order-robot]')).toHaveCount(2);
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toHaveText(asksAgain);
+
+  // Present, but the fleet has no serial to order it by.
+  send([{ ...RENAMED[0], serial_number: null as unknown as string }, RENAMED[1]]);
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toHaveText(asksAgain);
+  expect(posts).toHaveLength(0);
+
+  // Leaving the choice to the fleet is a pick too.
+  await dialog.locator('[data-order-robot="none"]').click();
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([{ kind: 'move', destination: 'ZB' }]);
+});
+
+test('order dialog - software: checked robots are followed through a rename, a typed serial stays as typed', async ({ page }) => {
+  const posts = await stubOrders(page, { accepted: true, order_id: 'o-11', mission_count: 2 });
+  await page.route(/\/sw-instances/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [
+          {
+            id: 'sw-a',
+            robot_instance_id: ID_A,
+            robot_serial_number: 'E2E-AMR-001',
+            package_id: 'p-drive',
+            package_name: 'robot-drive',
+            release_version: '4.1.6',
+          },
+        ],
+        page: 0,
+        page_size: 200,
+        total: 1,
+      }),
+    }),
+  );
+  const send = await openSoftware(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: 'robot-drive' }).click();
+  await dialog.getByRole('combobox').nth(1).click();
+  await page.getByRole('option', { name: '4.2.0' }).click();
+  await dialog.getByRole('option', { name: /E2E-AMR-001/ }).click();
+  const search = dialog.getByRole('textbox', { name: ko.order.searchWithVersion });
+  await search.fill('e2e-amr-typed');
+  await dialog.locator('[data-order-serial-add]').click();
+
+  const targets = dialog.locator('[data-order-target]');
+  // The typed serial comes to a robot; it is a name, so it means whichever robot has it.
+  const third = ROBOT('33333333-3333-3333-3333-333333333003', 'E2E-AMR-TYPED', 'Ready', 'Automatic');
+  send([...RENAMED, third]);
+  await expect(targets).toHaveText(['E2E-AMR-NEW', 'E2E-AMR-TYPED']);
+  const oldName = dialog.getByRole('option', { name: /E2E-AMR-001/ });
+  await expect(oldName).toHaveAttribute('aria-selected', 'false');
+  // The installed version was read with the robot, not with its name.
+  await expect(oldName.locator('[data-order-robot-version]')).toHaveText('—');
+  await expect(dialog.getByRole('option', { name: /E2E-AMR-NEW/ }).locator('[data-order-robot-version]')).toHaveText('4.1.6');
+
+  // A checked robot that is gone holds the order back until it is taken off.
+  send([RENAMED[1], third]);
+  await expect(targets).toHaveText(['E2E-AMR-001', 'E2E-AMR-TYPED']);
+  await page.locator('[data-order-submit]').click();
+  await expect(dialog.locator('[data-order-rejects]')).toHaveText(
+    ko.order.reject.pickGone.replace('{{serial}}', 'E2E-AMR-001'),
+  );
+  expect(posts).toHaveLength(0);
+
+  send([...RENAMED, third]);
+  await expect(targets).toHaveText(['E2E-AMR-NEW', 'E2E-AMR-TYPED']);
+  await page.locator('[data-order-submit]').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(posts).toEqual([
+    { kind: 'software_update', release_id: 'r-drive-420', robots: ['E2E-AMR-NEW', 'E2E-AMR-TYPED'] },
+  ]);
+});
+
 /** The robots still on an old version are found by typing it and taken together. */
 test('order dialog - software targets are found by the version they run', async ({ page }) => {
   const installed = (serial: string, packageId: string, version: string) => ({
     id: `sw-${serial}-${packageId}`,
+    robot_instance_id: roster(2).find((r) => r.serial_number === serial)!.robot_id,
     robot_serial_number: serial,
     package_id: packageId,
     package_name: packageId,

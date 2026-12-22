@@ -37,11 +37,11 @@ export function robotKind(
 }
 
 /**
- * Display name of a robot known only by id: the live name first, since a rename reaches the frame
- * before the records are read again, then the record's, then a short id.
+ * Display name of a robot known only by id. A robot in the frame goes by what the frame says, also
+ * when that is no name: the records are read once, and the name they hold may be another robot's by
+ * now. Only a robot that is not in the frame goes by its record.
  */
 export function robotNameOf(robotId: string, robots: readonly Robot[], entries: Entries): string {
-  const live = robots.find((r) => r.robotId === robotId)?.serialNumber;
-  const serialNumber = live ?? entries.get(robotId)?.serialNumber ?? null;
-  return robotLabel({ robotId, serialNumber });
+  const live = robots.find((r) => r.robotId === robotId);
+  return robotLabel(live ?? { robotId, serialNumber: entries.get(robotId)?.serialNumber ?? null });
 }
