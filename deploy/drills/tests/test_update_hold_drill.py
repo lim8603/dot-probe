@@ -5,8 +5,8 @@
 An install passes only when another process runs the new version's program and
 the robot was asked twice and never refused. A silence is told with its grade
 and how long it stood, one before the scene left out. What the fleet sent is
-counted only within the time asked for. The packed model starts the robot at
-its wait node.
+counted only within the time asked for, a release apart from a cancel. The packed
+model starts the robot at its wait node.
 """
 
 import io
@@ -49,8 +49,8 @@ class Silences(unittest.TestCase):
 class SentToTheRobot(unittest.TestCase):
     def test_only_what_was_sent_in_the_time_counts(self):
         sent = drill.Sent.__new__(drill.Sent)
-        sent.heard = [(1.0, "cmd", {}), (5.0, "interrupt", {}), (9.0, "cmd", {})]
-        self.assertEqual(sent.between(2.0, 8.0), {"cmd": 0, "interrupt": 1})
+        sent.heard = [(1.0, "cmd", {}), (5.0, "interrupt", {2: 1}), (6.0, "interrupt", {2: 5}), (9.0, "cmd", {})]
+        self.assertEqual(sent.between(2.0, 8.0), {"dispatch": 0, "release": 1, "other interrupt": 1})
 
 
 class Release(unittest.TestCase):

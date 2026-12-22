@@ -103,11 +103,19 @@ class Sent(Interrupts):
     """The work and the interrupts the fleet sends one robot."""
 
     LEAVES = {"cmd": "cmd", "interrupt": "interrupt"}
+    # `InterruptKind.RELEASE` of conduit.proto, which lets a task's drive on, and the
+    # field an interrupt's kind is in.
+    RELEASE, KIND = 5, 2
 
     def between(self, since: float, until: float) -> dict[str, int]:
-        """How many of each were sent in [since, until], monotonic s."""
-        sent = [what for t, what, _ in list(self.heard) if since <= t <= until]
-        return {what: sent.count(what) for what in self.LEAVES.values()}
+        """How many dispatches, releases and other interrupts were sent in
+        [since, until], monotonic s."""
+        counted = {"dispatch": 0, "release": 0, "other interrupt": 0}
+        for t, what, f in list(self.heard):
+            if since <= t <= until:
+                counted["dispatch" if what == "cmd" else
+                        "release" if f.get(self.KIND) == self.RELEASE else "other interrupt"] += 1
+        return counted
 
 
 @dataclass
@@ -356,12 +364,14 @@ def scene_cancelled(d: HoldDrill) -> None:
         ending = time.monotonic()
         cancel_update(held.signal)
         f += d.let_go(held, "cancelled", waiting)
-        if sent.between(ending, time.monotonic())["interrupt"]:
-            f.append("the fleet sent the robot an interrupt as the hold ended")
-        if not sent.between(ending, time.monotonic())["cmd"]:
+        # The order that waited is dispatched and released in the same time.
+        counted_after = sent.between(ending, time.monotonic())
+        if counted_after["other interrupt"]:
+            f.append(f"the fleet sent the robot {counted_after['other interrupt']} interrupt(s) as the hold ended")
+        if not counted_after["dispatch"]:
             f.append("the listener heard no dispatch of the order that waited: its count of none proves nothing")
         f += sent.lost()
-        w.say(f"sent while held: {counted}")
+        w.say(f"sent while held: {counted}; from its end on: {counted_after}")
         d.scene(name, f)
     finally:
         sent.stop(KEPT / "sent.log")
