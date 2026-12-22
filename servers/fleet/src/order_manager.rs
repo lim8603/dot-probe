@@ -31,8 +31,8 @@ use crate::task::{Task, TaskDag};
 pub(crate) const NAVIGATE: &str = "navigate";
 
 /// Task type for the **hold** leg of a software-update mission: the robot has
-/// parked at its service point and the fleet keeps it there, out of the
-/// dispatch pool, until the install reports it done. No robot is sent it; the
+/// driven to its service point and the fleet keeps it where it stands, out of
+/// the dispatch pool, until the install reports it done. No robot is sent it; the
 /// fleet builds it directly in `intake_software_update`, never through
 /// [`plan_missions`].
 pub(crate) const SOFTWARE_UPDATE: &str = "software-update";

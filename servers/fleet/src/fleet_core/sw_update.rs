@@ -3,10 +3,11 @@
 
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, FleetCore, HostOrder, Mission,
-    MissionSpec, MissionState, NAVIGATE, OrderIntent, OrderSource, OrderSpec, ProbeEvent,
-    ProcessOutcome, Reach, RejectionReason, RobotInput, SOFTWARE_UPDATE, SW_UPDATE_FAILED_CODE,
-    SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, Task, TaskDag, TaskId, TaskState, UpdateOutcome,
-    UpdateReadySignal, UpdateWatch, Uuid, WorldContext, alarm_params, capability, stands_still,
+    MissionId, MissionSpec, MissionState, NAVIGATE, OrderIntent, OrderSource, OrderSpec,
+    ProbeEvent, ProcessOutcome, Reach, RejectionReason, RobotInput, SOFTWARE_UPDATE,
+    SW_UPDATE_FAILED_CODE, SW_UPDATE_OVERDUE_CODE, SW_UPDATE_RESIGNAL_MS, Task, TaskDag, TaskId,
+    TaskState, UpdateOutcome, UpdateReadySignal, UpdateWatch, Uuid, WorldContext, alarm_params,
+    capability, stands_still,
 };
 
 impl FleetCore {
@@ -59,7 +60,7 @@ impl FleetCore {
     }
 
     /// The mission that parks one robot at its service point for a software
-    /// update and then **holds** it there: a drive to `park`, then a
+    /// update and then **holds** it: a drive to `park`, then a
     /// `software-update` task the fleet takes itself
     /// ([`take_update_hold`](Self::take_update_hold)), which keeps the robot out
     /// of the dispatch pool until Solution reports the install finished
@@ -182,27 +183,42 @@ impl FleetCore {
     }
 
     /// Binds the update hold `task` to `robot` where it stands: the fleet keeps
-    /// the robot itself and sends it nothing.
+    /// the robot itself and sends it nothing. That is at its service point, or
+    /// at the charger where a charge it left for first has ended.
     ///
     /// A robot could not keep the hold for the fleet: one holding a task refuses
     /// the install it waits for, and the install restarts the software that
-    /// would hold it. The hold waits while the robot rolls or names anything but
-    /// a finished task of this mission, as readiness tells Solution the robot
-    /// stands with nothing to drive. See ADR-048.
+    /// would hold it. The hold waits while the robot rolls or holds work (see
+    /// [`Self::names_no_work`]), as readiness tells Solution the robot stands
+    /// with nothing to drive. See ADR-048.
     pub(super) fn take_update_hold(&mut self, task: Uuid, robot: Uuid, inputs: &[RobotInput]) {
         let mission = self.mission_of_task(task);
         let stands = inputs.iter().any(|input| {
-            input.robot_id == robot
-                && stands_still(input)
-                && input.reported_executing.is_none_or(|running| {
-                    self.mission_of_task(running) == mission
-                        && self
-                            .find_task(running)
-                            .is_some_and(|t| t.state() == TaskState::Completed)
-                })
+            input.robot_id == robot && stands_still(input) && self.names_no_work(input, mission)
         });
         if stands {
             self.confirm_dispatch(task, robot);
+        }
+    }
+
+    /// Whether `input`'s report leaves its robot free to be held under
+    /// `mission`.
+    ///
+    /// A robot that reports all it runs is taken at its word, but for a
+    /// finished task of the mission, the drive it has just ended. Any other may
+    /// go on naming its last order after ending it, a charge among them, so a
+    /// task the fleet knows ended is no work it holds.
+    fn names_no_work(&self, input: &RobotInput, mission: Option<MissionId>) -> bool {
+        let Some(running) = input.reported_executing else {
+            return true;
+        };
+        if input.capabilities.has(capability::FULL_FIDELITY_STATE) {
+            self.mission_of_task(running) == mission
+                && self
+                    .find_task(running)
+                    .is_some_and(|t| t.state() == TaskState::Completed)
+        } else {
+            self.reported_task_variant(input.robot_id, running) == Some("ended")
         }
     }
 
@@ -500,7 +516,7 @@ impl FleetCore {
 
     /// Close the fleet's hold on a robot whose software update Solution finished
     /// installing — the reverse of the readiness signal. The signal handed the
-    /// robot to Solution parked-and-held; this releases that hold so
+    /// robot to Solution standing and held; this releases that hold so
     /// [`finish_tick`](Self::finish_tick) completes the mission and the robot
     /// returns to the dispatch pool.
     ///

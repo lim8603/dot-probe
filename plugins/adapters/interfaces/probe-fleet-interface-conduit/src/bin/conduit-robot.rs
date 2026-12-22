@@ -242,7 +242,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             };
                             println!(
                                 "conduit-robot dispatch received: task={} type={} mission={} \
-                                 external_id={} (acking accept, reporting executing_task)",
+                                 external_id={}",
                                 req.task_id, req.task_type, mission, req.external_id
                             );
                         }

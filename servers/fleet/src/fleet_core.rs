@@ -1589,9 +1589,10 @@ pub enum PayloadBusy {
 /// hand to Solution. See ADR-048.
 ///
 /// Emitted when the fleet takes the robot's `software-update` hold — the robot
-/// has arrived at its service point, stands with no task and is out of the
-/// pool — and again while no outcome comes. Carries only what the fleet knows
-/// and Solution needs: the robot's id and the release the order asked for.
+/// has driven to its service point, stands with no task, there or at the
+/// charger where a charge it needed first ended, and is out of the pool — and
+/// again while no outcome comes. Carries only what the fleet knows and Solution
+/// needs: the robot's id and the release the order asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReadySignal {
     /// The robot's instance id (`robot_instances.id`).

@@ -4,8 +4,8 @@
 use super::{
     CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission, MissionId,
     MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput, RobotView,
-    StepKind, Task, TaskId, TaskState, TaskView, TransferDirection, Uuid, WorldContext, dock_fit,
-    payload_fit,
+    SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskState, TaskView, TransferDirection, Uuid,
+    WorldContext, dock_fit, payload_fit,
 };
 
 impl FleetCore {
@@ -44,6 +44,12 @@ impl FleetCore {
         };
         for mission in &self.missions {
             if mission.state().is_terminal() || self.held.contains_key(&mission.id()) {
+                continue;
+            }
+            // A software update carries no payload, so its robot may leave to
+            // charge between the drive and the hold: an install needs power.
+            let tasks = mission.dag().tasks();
+            if tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE) {
                 continue;
             }
             if let Some(&robot) = self.mission_robot.get(&mission.id()) {

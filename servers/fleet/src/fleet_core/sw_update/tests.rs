@@ -388,11 +388,12 @@ fn hold_for(
         },
     ];
     let d2 = core.begin_tick(&[with_serial(arrived, "AMR-1")]);
+    assert_eq!(d2.signals.len(), 1, "one readiness signal for the hold");
     let hold = d2.signals[0].hold_ticket;
     assert_eq!(
         core.task_robot.get(&hold),
         Some(&robot),
-        "the hold signals with its own ticket"
+        "the signal names the hold bound to the robot"
     );
     hold
 }
@@ -592,6 +593,13 @@ fn the_hold_starts_once_the_robot_stands_with_no_task() {
     let decision = core.begin_tick(&[busy]);
     assert!(decision.signals.is_empty(), "{:?}", decision.signals);
 
+    // A task of this mission not yet finished is one it still holds.
+    let unfinished = core.missions()[0].dag().tasks()[1].id().as_uuid();
+    let mut holding = idle_at_sl(robot, plain);
+    holding.reported_executing = Some(unfinished);
+    let decision = core.begin_tick(&[holding]);
+    assert!(decision.signals.is_empty(), "{:?}", decision.signals);
+
     // A robot that keeps naming the drive it ended holds no task.
     let drive = core.missions()[0].dag().tasks()[0].id().as_uuid();
     let mut done = idle_at_sl(robot, plain);
@@ -644,7 +652,6 @@ fn the_end_of_a_hold_sends_the_robot_nothing() {
 fn a_rebooted_robot_keeps_its_hold() {
     let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), reports_all);
     let hold = arrival.signals[0].hold_ticket;
-    core.confirm_dispatch(hold, robot);
 
     for boot in ["b1", "b2"] {
         let back = on_boot(idle_at_sl(robot, reports_all), boot, None);
@@ -663,10 +670,8 @@ fn a_rebooted_robot_keeps_its_hold() {
 fn a_restarted_fleet_keeps_a_hold_no_robot_claims() {
     for as_robot in [plain as fn(RobotInput) -> RobotInput, reports_all] {
         for heard in [true, false] {
-            let (mut before, robot, arrival) =
-                arrived_for_update(core_with_service_points(), as_robot);
+            let (before, robot, arrival) = arrived_for_update(core_with_service_points(), as_robot);
             let hold = arrival.signals[0].hold_ticket;
-            before.confirm_dispatch(hold, robot);
             let mut after = core_with_service_points();
             after.restore(through_the_ledger(&before, &[idle_at_sl(robot, as_robot)]));
             let inputs: Vec<RobotInput> = if heard {
@@ -718,7 +723,6 @@ fn a_restart_before_the_hold_was_bound_waits_for_no_claim() {
 fn a_tripped_breaker_leaves_the_hold() {
     let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
     let hold = arrival.signals[0].hold_ticket;
-    core.confirm_dispatch(hold, robot);
     let mut tripped = idle_at_sl(robot, plain);
     tripped.tripped = true;
 
@@ -734,7 +738,6 @@ fn a_tripped_breaker_leaves_the_hold() {
 fn a_quarantine_leaves_the_hold() {
     let (mut core, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
     let hold = arrival.signals[0].hold_ticket;
-    core.confirm_dispatch(hold, robot);
     let order = core.orders()[0].order().id().as_uuid();
 
     assert_eq!(core.quarantine_order(order), 0);
@@ -746,9 +749,8 @@ fn a_quarantine_leaves_the_hold() {
 /// end a hold: a held robot drives nowhere.
 #[test]
 fn a_world_without_the_service_point_leaves_the_hold() {
-    let (mut before, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
+    let (before, robot, arrival) = arrived_for_update(core_with_service_points(), plain);
     let hold = arrival.signals[0].hold_ticket;
-    before.confirm_dispatch(hold, robot);
     let (graph, zones) = line_world();
     let mut after = FleetCore::new(
         Box::new(GreedyScheduler::new()),
@@ -955,4 +957,118 @@ fn a_held_robot_is_not_brought_back_onto_the_network() {
 
     assert_stays(&mut core, robot, &inputs);
     assert_moved_once_installed(&mut core, robot, hold, &inputs);
+}
+
+/// `AMR-1` low on charge as it reaches SL.
+fn low_on_arrival(mut robot: RobotInput) -> RobotInput {
+    if robot.position.0 < 0.0 {
+        robot.battery = 0.1;
+    }
+    robot
+}
+
+/// Runs the charge that took `robot` off as it arrived, up to the fleet ending
+/// it at B, with no readiness on the way. Returns the charge task and the
+/// frame in which the robot answers that the charge is ended.
+fn charge_to_full(
+    core: &mut FleetCore,
+    robot: Uuid,
+    arrival: &TickDecision,
+    as_robot: fn(RobotInput) -> RobotInput,
+) -> (Uuid, RobotInput) {
+    assert!(arrival.signals.is_empty(), "{:?}", arrival.signals);
+    let drive = arrival.dispatches[0].task_uuid;
+    core.confirm_dispatch(drive, robot);
+    let at_charger = |battery: f64| {
+        let mut at = as_robot(with_serial(input(robot, 20.0, 0.0, true), "AMR-1"));
+        at.battery = battery;
+        at
+    };
+
+    let mut docked = at_charger(0.1);
+    docked.task_events = drive_done(robot, drive);
+    let decision = core.begin_tick(&[docked]);
+    assert!(decision.signals.is_empty(), "{:?}", decision.signals);
+    let charge = decision.dispatches[0].task_uuid;
+    core.confirm_dispatch(charge, robot);
+
+    for battery in [0.5, 0.95] {
+        let mut charging = at_charger(battery);
+        charging.reported_executing = Some(charge);
+        let decision = core.begin_tick(&[charging]);
+        core.finish_tick();
+        assert!(decision.signals.is_empty(), "{:?}", decision.signals);
+    }
+
+    let mut ended = at_charger(0.95);
+    ended.task_events = vec![RobotTaskEvent::TaskFailed {
+        door: None,
+        robot_id: robot,
+        task_id: charge,
+        error: probe_fleet_interface::CANCELLED.into(),
+        handshake: None,
+        attempt: 0,
+    }];
+    (charge, ended)
+}
+
+/// The hold was taken where the robot stands, and it was sent nowhere else.
+fn assert_held_in_place(core: &mut FleetCore, robot: Uuid, decision: &TickDecision) {
+    assert_eq!(decision.signals.len(), 1, "{:?}", decision.signals);
+    assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+    assert_eq!(core.own_move_of(robot), None);
+    assert!(!core.charging_robots().contains(&robot));
+    let hold = decision.signals[0].hold_ticket;
+    assert_eq!(core.task_robot.get(&hold), Some(&robot));
+}
+
+/// An install needs power: a robot low as it arrives charges first, with no
+/// readiness meanwhile, and is held where the charge ends, whether or not the
+/// site sends a charged robot to wait.
+#[test]
+fn a_robot_low_on_arrival_charges_first_and_is_held_where_the_charge_ends() {
+    for charge_done in [ChargeDone::Stay, ChargeDone::WaitNode] {
+        let mut core = update_world(false, false);
+        core.set_site_policy(SitePolicy {
+            charge_done,
+            work_done: WorkDone::Stay,
+            ..SitePolicy::default()
+        });
+        let (mut core, robot, arrival) = arrived_for_update(core, low_on_arrival);
+        let (_, ended) = charge_to_full(&mut core, robot, &arrival, plain);
+
+        let decision = core.begin_tick(&[ended]);
+
+        assert_held_in_place(&mut core, robot, &decision);
+    }
+}
+
+/// A robot that names its last order after ending it, as a `VDA5050` one does,
+/// holds no task by that word once the fleet knows the task ended.
+#[test]
+fn a_robot_that_keeps_naming_its_ended_charge_is_held() {
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), low_on_arrival);
+    let (charge, mut ended) = charge_to_full(&mut core, robot, &arrival, plain);
+    ended.reported_executing = Some(charge);
+
+    let decision = core.begin_tick(&[ended]);
+
+    assert_held_in_place(&mut core, robot, &decision);
+}
+
+/// A robot that reports all it runs is taken at its word: one still naming the
+/// ended charge is not held until it lets go of it.
+#[test]
+fn a_robot_that_reports_all_and_still_names_its_charge_is_not_held_yet() {
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), low_on_arrival);
+    let (charge, mut ended) = charge_to_full(&mut core, robot, &arrival, reports_all);
+    ended.reported_executing = Some(charge);
+    let decision = core.begin_tick(&[ended.clone()]);
+    assert!(decision.signals.is_empty(), "{:?}", decision.signals);
+
+    ended.task_events = Vec::new();
+    ended.reported_executing = None;
+    let decision = core.begin_tick(&[ended]);
+
+    assert_held_in_place(&mut core, robot, &decision);
 }
