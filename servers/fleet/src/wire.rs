@@ -68,9 +68,10 @@ pub enum RobotStatus {
 pub struct RobotLive {
     /// Runtime robot id.
     pub robot_id: Uuid,
-    /// Master-data join key (`robot_instances.serial_number`), when the fleet
-    /// knows it. `None` for robots registered without one — the console then
-    /// falls back to the runtime id.
+    /// The serial the robot goes by (`robot_instances.serial_number`), for
+    /// people to read. `None` for a robot registered without one, or whose
+    /// serial a roster gave to another — the console then falls back to the
+    /// runtime id.
     pub serial_number: Option<String>,
     /// X (metres).
     pub x: f64,

@@ -3748,7 +3748,7 @@
               "string",
               "null"
             ],
-            "description": "Master-data join key (`robot_instances.serial_number`), when the fleet\nknows it. `None` for robots registered without one — the console then\nfalls back to the runtime id."
+            "description": "The serial the robot goes by (`robot_instances.serial_number`), for\npeople to read. `None` for a robot registered without one, or whose\nserial a roster gave to another — the console then falls back to the\nruntime id."
           },
           "speed_cap_mps": {
             "type": [

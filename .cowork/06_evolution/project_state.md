@@ -99,7 +99,7 @@
 **📨 Pulse (#373 마감 판 · Pulse 는 이 칸을 직접 읽는다 · 지시는 메인이 · Master #336 · #340)**: 〔#587 · 12-22〕 **다음 Pulse 일 = 없음 · 대기** — TASK-261 S6 드릴 2차 끝(#588 · 두 판 PASS · TASK-261 Done). 다음 후보 = TASK-233 S4 드릴(임무가 도는 · 꺼 둔 · 업데이트 보류 로봇의 시리얼을 고침) · TASK-259 S1 은 dot-logger 성능 공개 뒤. 〔지난 판 = state_archive §#587 하베스트 이관분〕
   〔지난 판 원문(#451 – #458 지시 · 보고) = state_archive §#458 하베스트 이관분〕
 
-**🖌 Lux (프런트엔드 좌석 · #439 신설 · Lux 는 이 칸을 직접 읽는다 · 지시는 메인이 · 좌석 규칙 = `members/lux/profile.md`)**: 〔#583 마감 · 12-20 17:5x〕 **다음 Lux 일 = 없음 · 대기** — Lux #581 마감(Master · 공개 전 메뉴 정리 `09c53b03` · Sage 리뷰 003 R3 대기 안내 `998dceb5` · 프로필 merge `4241187f`). TASK-261 의 콘솔 몫 = 알람 문구 둘(`robot_route_unconfirmed` · `robot_not_announced`)뿐이고 Forge 가 서버 변경과 함께 넣었다. 다음 콘솔 몫은 TASK-256 §5B 에서 Forge 가 지시. 〔지난 판 = state_archive §#583 하베스트 이관분〕
+**🖌 Lux (프런트엔드 좌석 · #439 신설 · Lux 는 이 칸을 직접 읽는다 · 지시는 메인이 · 좌석 규칙 = `members/lux/profile.md`)**: 〔#587 · 12-22〕 **지금 Lux 일 = TASK-233 S3**(콘솔이 로봇을 id 로 묶음 = 오버라이드 스위치 · 시드 자세 · 종류 표 · 기준정보 링크 · 시리얼 안내 문구 걷기 · 브랜치 `lux/task233-s3` ← `forge/task233` · S1 – S3 한 merge · 근거 = `TASK-233.md` §2). 〔지난 판 = 대기(#583)〕
 
 
 상시 —

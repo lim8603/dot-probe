@@ -18,8 +18,8 @@ import "common.proto";
 // `Install` on that robot's host with the fleet-prepared safety basis. Releasing
 // the fleet's hold when the install completes is not wired yet.
 service FleetSignalService {
-  // Robot `robot_serial` has parked at its service point and is ready to run
-  // `release_id`. Solution resolves the serial to its own master data and
+  // Robot `robot_id` has parked at its service point and is ready to run
+  // `release_id`. Solution looks the robot up in its own master data and
   // records the readiness; an unknown robot is refused (accepted = false).
   rpc RobotReadyForUpdate(RobotReadyForUpdateRequest)
       returns (RobotReadyForUpdateResponse);
@@ -238,16 +238,17 @@ message FleetReleasedResponse {
 
 message RobotReadyForUpdateRequest {
   probe.common.MessageEnvelope envelope = 1;
-  // The robot's master-data serial (`robot_instances.serial_number`) — the
-  // stable site name the fleet pins an order to, not the ephemeral session id.
-  string robot_serial = 2;
+  reserved 2;
+  reserved "robot_serial";
   // The release the order asked this robot to run.
   string release_id = 3;
+  // The robot's instance id (`robot_instances.id`).
+  string robot_id = 4;
 }
 
 message RobotReadyForUpdateResponse {
   probe.common.MessageEnvelope envelope = 1;
-  // Whether Solution took the readiness in. False when the serial names no
+  // Whether Solution took the readiness in. False when the id names no
   // robot Solution knows — the fleet and Solution disagree on the roster, which
   // is the operator's to fix, not a reason to record a signal about a phantom.
   bool accepted = 2;

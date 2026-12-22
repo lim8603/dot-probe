@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#587)** — S0 설계 끝 · 다음 = S1(TASK-261 을 닫은 뒤) |
+| 상태 | **In Progress (#587)** — S0 – S2 구현(브랜치 `forge/task233`) · S3 콘솔(Lux `lux/task233-s3`) · 남음 = 교차 검토 · e2e · S4 게이트 · 드릴 · Sage |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -52,7 +52,7 @@
 - **오버라이드 쓰기는 있는 로봇만 받는다** — kind = robot 의 `object_id` 는 `robot_instances` 에 있는 id 여야 하고 아니면 422. 관제는 UUID 가 아닌 로봇 행을 버리고 경고를 남긴다.
 - **마이그레이션** — `solution_overrides` 의 robot 행을 시리얼 → id 로 옮기고, 맞는 로봇이 없는 행은 지운다(어느 로봇도 가리키지 않음). `move_robot_overrides`(#350)는 걷는다.
 - **시리얼 없이 붙은 로봇도 끌 수 있게 된다** — ADR-068 결정 10 을 개정(시리얼 → id)하고 ADR-039 의 「serial 기준」 문장을 같은 개정에서 고친다. 새 ADR 은 만들지 않는다(원칙은 ADR-073 · ADR-091 이 이미 정했다).
-- **개발용 로봇** — `CONDUIT_MQTT_ROBOTS` · `FLEET_STUB_ROBOTS` 가 만드는 `CONDUIT-01` · `SIM-01` 은 로스터에 없을 때만 쓰는 이름이 된다. 지금 시리얼로 짝이 맞던 도구(`deploy/seed-protocol-port.ps1` · `client/e2e/seed-data.ts`)는 id 로 맞추거나 `-Roster` 경로로 옮긴다. stub 은 id 를 지정할 수 있게 한다.
+- **개발용 로봇** — `CONDUIT_MQTT_ROBOTS` · `FLEET_STUB_ROBOTS` 가 만드는 `CONDUIT-01` · `SIM-01` 은 로스터에 없을 때만 쓰는 이름이 된다. 지금 시리얼로 짝이 맞던 도구(`deploy/seed-protocol-port.ps1` · `client/e2e/seed-data.ts`)는 id 로 맞추거나 `-Roster` 경로로 옮긴다. stub 로봇은 시험용 대역이라 기준정보와 짝을 맞추지 않는다(ADR-070 · 짝이 필요한 시뮬레이션 = robot-sim).
 
 ### 2.4 조각
 

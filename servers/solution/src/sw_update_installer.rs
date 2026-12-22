@@ -233,6 +233,7 @@ async fn mark(
 struct Owed {
     id: Uuid,
     robot_serial: String,
+    robot_instance_id: Uuid,
     release_id: String,
     status: String,
     failure_reason: Option<String>,
@@ -242,8 +243,8 @@ struct Owed {
 }
 
 /// The columns and the condition every resend reads.
-const OWED: &str = "SELECT id, robot_serial, release_id, status, failure_reason, completed_at,
-                           hold_ticket
+const OWED: &str = "SELECT id, robot_serial, robot_instance_id, release_id, status,
+                           failure_reason, completed_at, hold_ticket
                       FROM sw_update_signals
                      WHERE status IN ('installed', 'failed', 'cancelled')
                        AND fleet_reported_at IS NULL";
@@ -309,7 +310,7 @@ async fn deliver(pool: &PgPool, row: &Owed) -> bool {
     };
     let taken = match deliver_update_outcome(
         pool,
-        &row.robot_serial,
+        row.robot_instance_id,
         &row.release_id,
         row.hold_ticket,
         outcome,
@@ -351,7 +352,7 @@ async fn deliver(pool: &PgPool, row: &Owed) -> bool {
 /// Resolution **reuses** the joins of [`sw_operations`] — whether a person clicks
 /// or the Fleet signals, the same join links an installation to its agent. Only
 /// the **starting point** differs: REST starts from an installation id, while
-/// this starts from (robot serial + release), finds **the installation of the
+/// this starts from (robot + release), finds **the installation of the
 /// same family that robot already runs**, and follows the same path from there.
 async fn drive(pool: &PgPool, signal: &Signal) -> Result<(), String> {
     let release_id = Uuid::parse_str(signal.release_id.trim())

@@ -3,7 +3,7 @@
 //! **What this suite can see is the state machine.** A real install that spawns an
 //! agent and reaches `Alive` needs a robot-host agent process, so it is gated on
 //! infrastructure. Everything before that (claiming the signal, **resolving**
-//! robot serial + release into that robot's install, its host agent and the OS
+//! robot + release into that robot's install, its host agent and the OS
 //! build, trying to connect to the agent and recording the result on the ledger)
 //! is visible with the database alone.
 //!
@@ -42,7 +42,8 @@ mod common;
 use common::stand_in_fleet::{StandIn, Updates, spawn_fleet};
 use common::{Opts, fixture, name, request, role_token};
 
-/// Seeds one robot and returns `(instance_id, serial)`; a signal names the robot by serial.
+/// Seeds one robot and returns `(instance_id, serial)`. The fleet names it by
+/// the id; a signal row also keeps the serial.
 async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
     let model_id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
@@ -453,11 +454,11 @@ async fn delivery(pool: &PgPool, id: Uuid) -> (String, Option<String>, bool) {
 }
 
 /// The outcomes the fleet heard about this robot.
-fn heard_for(fleet: &StandIn, serial: &str) -> Vec<String> {
+fn heard_for(fleet: &StandIn, robot_id: &str) -> Vec<String> {
     fleet
         .outcomes()
         .into_iter()
-        .filter(|h| h.contains(&format!(" {serial} ")))
+        .filter(|h| h.contains(&format!(" {robot_id} ")))
         .collect()
 }
 
@@ -501,8 +502,8 @@ async fn a_failed_install_tells_the_fleet_why() {
         "the fleet answered, so the failure is no longer owed"
     );
     assert_eq!(
-        heard_for(&fleet, &serial),
-        vec![format!("settled {serial} {release} FAILED {reason}")],
+        heard_for(&fleet, &robot_id.to_string()),
+        vec![format!("settled {robot_id} {release} FAILED {reason}")],
         "the fleet hears FAILED with the reason, once"
     );
     assert!(
@@ -597,10 +598,10 @@ async fn an_outcome_the_fleet_missed_is_sent_by_the_next_tick() {
         delivery(&pool, id).await.2,
         "the fleet answered for the failure"
     );
-    let heard = heard_for(&fleet, &serial);
+    let heard = heard_for(&fleet, &robot_id.to_string());
     assert_eq!(heard.len(), 1, "{heard:?}");
     assert!(
-        heard[0].starts_with(&format!("settled {serial} not-a-release FAILED ")),
+        heard[0].starts_with(&format!("settled {robot_id} not-a-release FAILED ")),
         "{heard:?}"
     );
 
@@ -674,10 +675,10 @@ async fn install_again_puts_a_failed_update_back_and_installs_it() {
     assert_eq!(status, "installed");
     assert_eq!(reason, None);
     assert!(reported, "the fleet answered for the install");
-    let heard = heard_for(&fleet, &serial);
+    let heard = heard_for(&fleet, &robot_id.to_string());
     assert_eq!(heard.len(), 2, "{heard:?}");
-    assert!(heard[0].starts_with(&format!("settled {serial} {release} FAILED ")));
-    assert_eq!(heard[1], format!("installed {serial} {release}"));
+    assert!(heard[0].starts_with(&format!("settled {robot_id} {release} FAILED ")));
+    assert_eq!(heard[1], format!("installed {robot_id} {release}"));
 
     // The history shows it, newest first, to every role.
     let operator = role_token(&fx, "operator", "Operator").await;
@@ -729,8 +730,8 @@ async fn cancelling_tells_the_fleet_and_spares_an_install_in_progress() {
     );
     assert!(report_outcome(&pool, waiting).await, "the worker sends it");
     assert_eq!(
-        heard_for(&fleet, &serial),
-        vec![format!("settled {serial} rel-waiting CANCELLED ")]
+        heard_for(&fleet, &robot_id.to_string()),
+        vec![format!("settled {robot_id} rel-waiting CANCELLED ")]
     );
     let (status, _) = act(&fx, &admin, waiting, "cancel").await;
     assert_eq!(status, StatusCode::CONFLICT, "a cancelled update is closed");
@@ -812,10 +813,10 @@ async fn an_outcome_carries_the_hold_ticket_it_ends() {
     assert!(report_outcome(&pool, cancelled).await);
 
     assert_eq!(
-        fleet.tickets_for(&serial),
+        fleet.tickets_for(&robot_id.to_string()),
         vec![failed_ticket.to_string(), cancelled_ticket.to_string()],
         "{:?}",
-        heard_for(&fleet, &serial)
+        heard_for(&fleet, &robot_id.to_string())
     );
     stop_suite_fleets(&pool).await;
 }

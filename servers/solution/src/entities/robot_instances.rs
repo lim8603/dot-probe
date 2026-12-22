@@ -937,12 +937,6 @@ async fn update(
     let expected = expected_updated_at(&headers)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
-    let mut tx = state.pool.begin().await?;
-    let serial_before: Option<String> =
-        sqlx::query_scalar("SELECT serial_number FROM robot_instances WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
     let updated = sqlx::query_scalar::<_, Uuid>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,
@@ -959,14 +953,8 @@ async fn update(
     .bind(&body.seed_pose)
     .bind(expected)
     .bind(body.organization_id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&state.pool)
     .await?;
-    if updated.is_some()
-        && let Some(before) = serial_before.filter(|s| *s != body.serial_number)
-    {
-        move_robot_overrides(&mut tx, &before, &body.serial_number).await?;
-    }
-    tx.commit().await?;
     match updated {
         Some(id) => {
             // A unit's declared capabilities just changed; a running fleet learns it now,
@@ -981,38 +969,6 @@ async fn update(
         }
         None => Err(stale_or_missing(&state.pool, "robot_instances", id).await),
     }
-}
-
-/// Moves the live solutions' robot overrides from `before` to `after`.
-///
-/// The fleet names a robot by its serial, and so do the overrides that take it out of
-/// service. Left on the old serial, a robot taken out for repair would come back into
-/// service without anyone saying so the moment its serial is corrected. A row already on the
-/// new serial belonged to a robot no longer here (serials are unique) and gives way.
-async fn move_robot_overrides(
-    tx: &mut sqlx::PgConnection,
-    before: &str,
-    after: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "DELETE FROM solution_overrides n
-          WHERE n.kind = 'robot' AND n.object_id = $2
-            AND EXISTS (SELECT 1 FROM solution_overrides o
-                         WHERE o.solution_id = n.solution_id
-                           AND o.kind = 'robot' AND o.object_id = $1)",
-    )
-    .bind(before)
-    .bind(after)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE solution_overrides SET object_id = $2 WHERE kind = 'robot' AND object_id = $1",
-    )
-    .bind(before)
-    .bind(after)
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
 }
 
 async fn delete(

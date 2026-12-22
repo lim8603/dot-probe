@@ -60,7 +60,7 @@ const SPEC: ListSpec = ListSpec {
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SwUpdateSignal {
     pub id: Uuid,
-    /// The serial the Fleet named the robot by.
+    /// The serial the robot went by when the signal was recorded.
     pub robot_serial: String,
     pub robot_instance_id: Uuid,
     /// The release the Fleet asked the robot to run, as the Fleet sent it.

@@ -2003,7 +2003,7 @@ async fn forward(report_addr: &str, signal: probe_fleet_server::runtime::FleetSi
         FleetSignal::UpdateReady(signal) => {
             if let Err(e) = report_ready(report_addr, &signal).await {
                 tracing::warn!(
-                    robot = %signal.robot_serial,
+                    robot = %signal.robot_id,
                     error = %e,
                     "could not report an update-ready signal to Solution"
                 );
@@ -2104,7 +2104,7 @@ async fn report_ready(
                     producer: "fleet".to_owned(),
                     ..Default::default()
                 }),
-                robot_serial: signal.robot_serial.clone(),
+                robot_id: signal.robot_id.to_string(),
                 release_id: signal.release_id.clone(),
             })
             .await?
@@ -2113,7 +2113,7 @@ async fn report_ready(
     .await?;
     if !resp.accepted {
         tracing::warn!(
-            robot = %signal.robot_serial,
+            robot = %signal.robot_id,
             reason = %resp.reason,
             "Solution refused an update-ready signal"
         );
@@ -2640,7 +2640,7 @@ mod tests {
             }
         });
         let signal = probe_fleet_server::fleet_core::UpdateReadySignal {
-            robot_serial: "r-1".to_owned(),
+            robot_id: uuid::Uuid::new_v4(),
             release_id: "rel-1".to_owned(),
             hold_ticket: uuid::Uuid::new_v4(),
         };
@@ -2689,7 +2689,7 @@ mod tests {
     async fn a_signal_report_to_a_solution_stalling_after_its_headers_ends() {
         let bound = super::SIGNAL_CONNECT_TIMEOUT + super::SIGNAL_CALL_TIMEOUT;
         let signal = probe_fleet_server::fleet_core::UpdateReadySignal {
-            robot_serial: "r-1".to_owned(),
+            robot_id: uuid::Uuid::new_v4(),
             release_id: "rel-1".to_owned(),
             hold_ticket: uuid::Uuid::new_v4(),
         };

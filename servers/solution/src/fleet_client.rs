@@ -866,7 +866,7 @@ pub enum UpdateOutcome<'a> {
 /// unreachable or refused the call.
 pub async fn deliver_update_outcome(
     pool: &PgPool,
-    robot_serial: &str,
+    robot_id: Uuid,
     release_id: &str,
     ticket: Uuid,
     outcome: UpdateOutcome<'_>,
@@ -874,7 +874,7 @@ pub async fn deliver_update_outcome(
     let fleets = running_fleets(pool).await?;
     if fleets.is_empty() {
         tracing::debug!(
-            robot = %robot_serial,
+            robot = %robot_id,
             ?outcome,
             "no running solution has a fleet to reach — a software update's outcome waits for one"
         );
@@ -885,7 +885,7 @@ pub async fn deliver_update_outcome(
     let answers = futures_util::future::join_all(
         fleets
             .iter()
-            .map(|endpoint| send_outcome(endpoint, robot_serial, release_id, ticket, outcome)),
+            .map(|endpoint| send_outcome(endpoint, robot_id, release_id, ticket, outcome)),
     )
     .await;
     let mut taken = false;
@@ -906,7 +906,7 @@ pub async fn deliver_update_outcome(
 /// One that has not answered within [`SYNC_DEADLINE`] is an error.
 async fn send_outcome(
     endpoint: &str,
-    robot_serial: &str,
+    robot_id: Uuid,
     release_id: &str,
     ticket: Uuid,
     outcome: UpdateOutcome<'_>,
@@ -917,7 +917,7 @@ async fn send_outcome(
             UpdateOutcome::Installed => client
                 .software_update_installed(SoftwareUpdateInstalledRequest {
                     envelope: Some(ticket_envelope(ticket)),
-                    robot_serial: robot_serial.to_owned(),
+                    robot_id: robot_id.to_string(),
                     release_id: release_id.to_owned(),
                 })
                 .await
@@ -930,7 +930,7 @@ async fn send_outcome(
                 client
                     .software_update_settled(SoftwareUpdateSettledRequest {
                         envelope: Some(ticket_envelope(ticket)),
-                        robot_serial: robot_serial.to_owned(),
+                        robot_id: robot_id.to_string(),
                         release_id: release_id.to_owned(),
                         outcome: code.into(),
                         reason: reason.to_owned(),
