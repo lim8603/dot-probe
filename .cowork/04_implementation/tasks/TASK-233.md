@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#350)** — Master 「권고대로」: 진행 중인 축(TASK-207 S4 · TASK-222) 뒤 첫 순서 · 그 전까지 콘솔 안내 |
+| 상태 | **In Progress (#587)** — S0 설계 끝 · 다음 = S1(TASK-261 을 닫은 뒤) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -15,15 +15,61 @@
 - 시리얼을 고치면 그 시리얼에 묶인 것(진행 중 고정 임무 · SW 업데이트 신호 · 관제 쪽 로봇 상태의 이름)이 알림 없이 떨어진다.
 - #350 임시 보완 = 시리얼을 고치는 `PUT` 이 같은 트랜잭션에서 그 로봇의 운영 오버라이드 행을 옮긴다(`f14e65cb`). 오버라이드만 막았다.
 
-## 2. 설계 (착수 때 S0 에서 확정)
+## 2. 설계 (S0 · #587 · develop `2666146b`)
 
-| 조각 | 내용 | 계약 |
+한 문장 = **관제 · Solution · 콘솔이 로봇을 묶는 열쇠는 `robot_instances.id` 하나이고, 시리얼은 사람이 읽는 이름과 상위 주문 입구에서 한 번 푸는 이름으로만 쓴다.** 근거 = ADR-073 · ADR-091(시리얼 = 고칠 수 있는 표시 값) · 로봇이 아는 식별자도 `ROBOT_ID`(= `robot_instances.id`) 하나.
+
+### 2.1 지금 코드가 시리얼을 열쇠로 쓰는 자리
+
+| 자리 | 지금 | 바꾼 뒤 |
 |---|---|---|
-| **S0** 실사 | 시리얼이 열쇠로 쓰이는 자리 전부(관제 `runtime.rs` · `serve.rs` · `fleet_core.rs` · `session.rs` · `wire.rs` · Solution `fleet_client.rs` · `sw_update_installer.rs` · `fleet_signal.rs` · `payload_instances.rs` · 오버라이드)와 상위 주문이 로봇을 시리얼로 지정하는 입구 | 없음 |
-| **S1** 관제 안 | 로스터 · 세션 · 고정 임무 · 상태의 열쇠 = 로봇 id(`robot_instances.id` = `ROBOT_ID` = conduit 테넌트). 시리얼은 표시와 상위 주문 입구에서 한 번 푸는 이름 | 관제 내부 |
-| **S2** Solution | 운영 오버라이드 `robot` 행 = 인스턴스 id(마이그레이션이 시리얼 행을 옮김 · #350 임시 보완 걷음) · SW 업데이트 신호 | 마이그레이션 |
-| **S3** 계약 | `fleet_signal.proto` 의 `robot_serial` 옆에 `robot_id` · 섞인 버전 한 판 | Protobuf |
-| **S4** 시험 · 드릴 | 진행 중 임무가 있는 로봇의 시리얼을 고쳐도 임무 · 오버라이드 · 업데이트가 이어진다 | 없음 |
+| 관제 로스터 선언 묶음(능력 · 설정 · 크기 · 윤곽 · 모델 · 운반 사실) `runtime.rs` `apply_robot_roster` · `rebuild_declared` · `rebuild_settings` · `payload_facts` | 시리얼 → 값 | 로봇 id → 값 |
+| 관제 세션의 이름 `session.rs` `with_serial_number` · `RobotActorHandle.serial_number` | 등록할 때 한 번 정해지고 다시 바뀌지 않음 | 표시 이름 · 로스터가 올 때마다 갱신 |
+| 로스터 필수 칸 `serve.rs` `roster_from_configs` | 시리얼 필수(「the join key」) · id 는 틀려도 받음 | id 필수(UUID 아니면 거절) · 시리얼은 이름 |
+| 로스터 해시 `fleet_client.rs` `roster_hash` | 시리얼 포함 · id 없음 | id 도 포함(없으면 id 만 바뀐 로스터가 「같음」으로 버려진다) |
+| 운영 오버라이드 `solution_overrides.object_id`(kind = robot) · 관제 `robot_in_service` · `serve.rs` 프레임 `enabled` | 시리얼 | 로봇 id |
+| SW 업데이트 준비 · 결과 `RobotReadyForUpdate` · `SoftwareUpdateInstalled` · `SoftwareUpdateSettled` · 임무 `source.robot` | 시리얼 | 로봇 id. 관제는 `task_robot[hold]` 로 로봇을 이미 알므로 `source.robot` 은 이름으로만 남는다 |
+| 콘솔 = 오버라이드 스위치(`FleetMap.tsx`) · 시드 자세(`useSeedPoses.ts`) · 로봇 종류 표(`FleetView.tsx`) · 기준정보 링크(`RobotInstancePanel.tsx`) | 시리얼 | 로봇 id(conduit 로봇의 프레임 `robot_id` 는 이미 `robot_instances.id`) |
+| 상위 주문 · 콘솔 주문의 로봇 지정(`order.proto` `robot` · `POST /orders` `robot` · `robots`) | 시리얼 | **그대로 시리얼** — 접수 때 `resolve_robot` 이 한 번 풀고, 그 뒤 묶음(`mission_robot` · `named_missions`)은 이미 id |
+
+열쇠가 아닌 자리(그대로 둠) = 알람 · 임무 이름 · 로그 · 이력(`sw_update_signals.robot_serial` = 그때의 이름) · 배터리 등 부품의 `serial` · 운반물 시리얼. 관제 원장의 로봇 칸은 이미 모두 uuid 다.
+
+### 2.2 지금 동작의 결함 (정적 확인 · 실행 확인은 S1 · S2 의 빨간 시험)
+
+연결된 로봇의 시리얼을 고치면 Solution 은 새 시리얼로 로스터를 다시 보낸다. 관제는 id 가 이미 등록돼 있어 다시 등록하지 않고(`unconnected_channels`), 세션은 옛 시리얼을 쥔 채라 새 선언을 찾지 못한다. 관제를 다시 켤 때까지:
+
+1. **수리로 내려 둔 로봇이 업무에 복귀할 수 있다** — #350 이 오버라이드 행을 새 시리얼로 옮기지만 관제 세션은 옛 시리얼로 찾는다. 행을 옮긴 뒤 다음 오버라이드 전달부터 「꺼짐 없음 = 사용 중」으로 읽힌다. 즉 #350 임시 보완은 돌고 있는 관제에서는 성립하지 않는다.
+2. **로봇 설정이 빈 값으로 나간다** — `send_settings` 가 선언을 못 찾으면 빈 설정을 보낸다(경로 이탈 한도 · 주행 프로파일이 로봇 자체 값으로 돌아감).
+3. **윤곽 · 크기 · 모델 선언이 빠진다** — 간섭 노드 쌍 · 경로망 밖 판정 · 대기 자리 판정이 그 로봇만 선언 없는 로봇처럼 돈다. 운반물 적합 판정은 「판정 안 함 = 나른다」가 된다.
+4. 새 시리얼로 지정한 주문은 `UnknownRobot` 으로 거절된다(조용하지는 않음).
+
+1 – 3 을 알리는 알람은 코드에서 찾지 못했다. 고치는 길은 이 Task(열쇠 = id)이고 따로 땜질하지 않는다. 그때까지는 §3 의 안내를 따르되, **내려 둔 로봇의 시리얼도 고치지 않는다**(고쳤으면 관제를 다시 켠다).
+
+### 2.3 결정 (AI · #587)
+
+- **계약은 옆에 더하지 않고 바꾼다** — `robot_serial` 칸을 `reserved` 로 닫고 `robot_id` 를 새 번호로 둔다. 섞인 버전 판은 두지 않는다. 원안(「옆에 `robot_id` · 섞인 버전 한 판」)은 #578 결정(출시 전 호환 경로는 지운다 · 계약을 깨는 변경은 공개 전)으로 대신한다. 틀리면 드는 비용 = 관제와 Solution 을 따로 올린 곳에서 업데이트 신호가 거절됨. conduit 계약 판 7 은 건드리지 않는다.
+- **시리얼로 지정하는 주문 입구는 남긴다** — 상위 시스템이 아는 이름은 시리얼뿐이다. 이름을 고친 뒤 옛 이름으로 온 주문은 `UnknownRobot` 으로 거절한다(다른 로봇으로 돌리지 않음 · 지금 규칙 그대로).
+- **오버라이드 쓰기는 있는 로봇만 받는다** — kind = robot 의 `object_id` 는 `robot_instances` 에 있는 id 여야 하고 아니면 422. 관제는 UUID 가 아닌 로봇 행을 버리고 경고를 남긴다.
+- **마이그레이션** — `solution_overrides` 의 robot 행을 시리얼 → id 로 옮기고, 맞는 로봇이 없는 행은 지운다(어느 로봇도 가리키지 않음). `move_robot_overrides`(#350)는 걷는다.
+- **시리얼 없이 붙은 로봇도 끌 수 있게 된다** — ADR-068 결정 10 을 개정(시리얼 → id)하고 ADR-039 의 「serial 기준」 문장을 같은 개정에서 고친다. 새 ADR 은 만들지 않는다(원칙은 ADR-073 · ADR-091 이 이미 정했다).
+- **개발용 로봇** — `CONDUIT_MQTT_ROBOTS` · `FLEET_STUB_ROBOTS` 가 만드는 `CONDUIT-01` · `SIM-01` 은 로스터에 없을 때만 쓰는 이름이 된다. 지금 시리얼로 짝이 맞던 도구(`deploy/seed-protocol-port.ps1` · `client/e2e/seed-data.ts`)는 id 로 맞추거나 `-Roster` 경로로 옮긴다. stub 은 id 를 지정할 수 있게 한다.
+
+### 2.4 조각
+
+| 조각 | 좌석 | 내용 | 끝 조건 |
+|---|---|---|---|
+| S0 | Forge | 이 설계 | 이 절 |
+| S1 | Forge | 관제 안 = 선언 묶음 · 운반 사실의 열쇠를 id 로 · 이름은 로스터가 갱신 · 로스터 id 필수 · `roster_hash` 에 id(Solution) · 개발용 로봇 이름 | 빨간 시험: 연결된 로봇의 시리얼을 바꾼 로스터 뒤에도 능력 · 설정 · 크기 · 윤곽 · 모델이 그대로 · 프레임 이름은 새 시리얼 · 새 시리얼로 지정한 주문이 접수됨 |
+| S2 | Forge | 계약 + Solution = proto 메시지 셋 · 오버라이드 열쇠(관제 · Solution) · 마이그레이션 · `move_robot_overrides` 걷기 · 개정(ADR-068 · ADR-039) · OpenAPI | 빨간 시험: 꺼 둔 로봇의 시리얼을 고친 뒤 오버라이드를 다시 보내도 꺼져 있음 · 보류 중 업데이트가 시리얼을 고친 뒤에도 끝남 · 마이그레이션 시험 |
+| S3 | Lux | 콘솔 = 스위치 · 시드 자세 · 종류 표 · 기준정보 링크를 id 로 · 시리얼 안내 문구(`serialChangeHint`) 걷기 | S2 브랜치 위에서 · **S2 와 한 merge**(따로 들어가면 콘솔이 끄는 요청이 거절된다) |
+| S4 | Forge + Pulse + Sage | 끝 게이트(Windows 서버 + WSL 전체 · 한 번) · 드릴(임무가 도는 로봇 · 꺼 둔 로봇 · 업데이트 보류 로봇의 시리얼을 고침) · 시드 도구 · Sage 리뷰 | 게이트 초록 · 드릴 기록 · 리뷰 처리 |
+
+순서 = S1 → S2 → S3 → S4. S1 만 먼저 develop 에 넣지 않는다 — 이름만 갱신되고 오버라이드가 시리얼로 남은 사이에는, 고치기 전 행을 쥔 관제가 새 이름으로 찾아 꺼진 로봇을 켜진 것으로 읽는다. S1 – S3 을 한 merge 창에 넣는다.
+
+### 2.5 미확인
+
+- §2.2 는 코드 읽기로만 확인했다.
+- `deploy/` 에는 `serial` 이 나오는 파일이 서른 남짓이다(부품 시리얼 포함). 이름으로 쓰는 것은 그대로 두고, 로스터 · 오버라이드 · 업데이트 신호를 시리얼로 맞추는 것만 S2 에서 고친다.
 
 ## 3. 그 전까지
 

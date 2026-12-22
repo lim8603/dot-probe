@@ -10,7 +10,7 @@ Fleet 프로세스가 죽었다 다시 뜰 때 잃는 상태를 **세 부류로 
 않고 되묻는 것**을 기본으로 하되, 되물을 로봇이 없는 큐 오더만 영속을 선택지로 둔다.
 
 ## 상태
-**Accepted (#165 · Amendment 1 — 되찾지 않은 작업 2026-09-25 #216 · Amendment 2 — 재접속 대조의 「다를 때」 가지 2026-09-29 #232 · Amendment 3 — 교통 상태 재구성 2026-10-03 #242 · Amendment 4 — 경로 진행은 로봇이 말한다 2026-10-20 #330 · Amendment 5 — 관제가 정한 사실은 원장에 2026-11-22 #480 · Amendment 6 — 원장에 경로가 없는 복원 주행 2026-12-09 #545 · Amendment 7 — 복원은 로봇이 말한 경로로 2026-12-20 #583 · 초안 — Sage 리뷰 뒤 확정)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
+**Accepted (#165 · Amendment 1 — 되찾지 않은 작업 2026-09-25 #216 · Amendment 2 — 재접속 대조의 「다를 때」 가지 2026-09-29 #232 · Amendment 3 — 교통 상태 재구성 2026-10-03 #242 · Amendment 4 — 경로 진행은 로봇이 말한다 2026-10-20 #330 · Amendment 5 — 관제가 정한 사실은 원장에 2026-11-22 #480 · Amendment 6 — 원장에 경로가 없는 복원 주행 2026-12-09 #545 · Amendment 7 — 복원은 로봇이 말한 경로로 2026-12-20 #583 · 확정 2026-12-22 #587)** — S0~S5 실증 완료: S3b durable 어댑터(SQLite+WAL) + S3 미션 재구성(로봇 보고 명시 진행도,
 conduit 실 gRPC 왕복) + S5 **실 프로세스 재시작이 인플라이트 오더 12건을 복구**(order-sim→실 gRPC→Fleet admit→
 kill mid-flight→재시작 "restored 12 orders, 12 missions"). **전 mTLS+도커 3서버 드릴도 실증(#175)** — `run-local-stack.ps1`
 3프로세스(mTLS mutual=true)에서 Fleet 만 mid-flight kill→동일 store 재시작 "restored 136 orders, 140 missions", 상위
@@ -251,7 +251,7 @@ Am.5 의 「적힌 경로 → 없으면 재계획」에서 **재계획**이 틀�
 
 - 구현 = TASK-260 S4 · S6(리뷰 004 · 커밋은 TASK-260 §4). 시험 = `a_route_planned_anew_on_restore_does_not_take_the_robots_old_index` · `a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach` · `a_drive_restored_with_no_route_recorded_goes_out_again` · `a_move_driven_with_no_route_held_is_sent_again` · `a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick`.
 
-## Amendment 7 — 복원은 로봇이 말한 경로로 (2026-12-20 #583, TASK-261 S4 · 리뷰 2026-12-09 005 R5 · AI 판단 · 초안)
+## Amendment 7 — 복원은 로봇이 말한 경로로 (2026-12-20 #583, TASK-261 S4 · 리뷰 2026-12-09 005 R5 · AI 판단 · 확정 2026-12-22 #587 — 리뷰 004 처리 · 드릴 2차 PASS)
 
 Am.6 은 「관제가 로봇이 받은 경로를 모른다」를 관제 쪽 처리(일시정지 → 선 뒤 취소 → 새 경로)로 메웠고, 리뷰를 돌 때마다 같은 자리에서 새 가장자리가 나왔다(리뷰 003 → 004 → 005). 뿌리는 「모른다」 하나이므로, 아는 쪽인 로봇에게 묻는다. 계약 모양은 [ADR-113](ADR-113_One_Contract_Version_Before_Going_Public.md) D3 · D8 이 이미 정했고(`held_route` · `SayRoute` · `RouteReport` · `route_hash`), 여기서 바뀌는 것은 복원 동작이다. **Am.6 의 일시정지 갈래는 쥔 경로를 말하지 않는 로봇과 「경로 미확인」 알람이 선 뒤로 좁아진다.**
 
