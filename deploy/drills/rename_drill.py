@@ -21,15 +21,6 @@ ADR-068). Each scene corrects one with something hanging on the robot:
     c-2 installed   its serial is corrected again, and the install's success
                     ends the hold and the alarm, and it works again
 
-Scene c needs a robot that takes the task an update holds it by. The robot server
-takes none (it refuses `software-update`), so with robot-sim's CONDUIT-01 no hold
-stands, Solution's outcomes find nothing to end and the scene says NOT REACHED.
-The update order then stays open, for nothing cancels a console's order the robot
-refuses, and keeps the robot from other work: start the next run with -ResetLedger.
-With --stand-in the drill runs the conduit stand-in (`conduit-robot`) as
-CONDUIT-01, which takes any task and reports it done after STAND_IN_TASK_S: a
-stack of its own, scene c alone.
-
 Scene c installs nothing. The robots run no software Solution knows of, so the
 install really fails, for that reason; its success the drill writes into
 Solution's update ledger itself (`installed`, still owed to the fleet), and from
@@ -47,18 +38,12 @@ Needs the plaintext conduit stack, its order ledger emptied, on the curve seed:
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -SwInstanceId <install id>
   python deploy/drills/rename_drill.py --sw-instance-id <install id>
 
-  cargo build -p probe-fleet-interface-conduit --bin conduit-robot
-  (the same stack with -FirstRobotOutside)
-  python deploy/drills/rename_drill.py --scenes c --stand-in
-
 What the fleet and CONDUIT-01 said of its settings is kept in
 storages/rename-drill/settings.log. Exit 0 = every expectation held.
 """
 
 import argparse
 import json
-import os
-import subprocess
 import sys
 import time
 import urllib.error
@@ -67,7 +52,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from door_drill import RobotLog
-from drill_common import BIN, psql, solution_sql, stack_robot_id
+from drill_common import psql, solution_sql, stack_robot_id
 from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from fleet_restart_drill import (
     RECLAIM_WATCH_S, AfterRestart, FleetLog, RestartWorld, Restarts, carry_named, completed,
@@ -75,7 +60,7 @@ from fleet_restart_drill import (
 )
 from handover_drill import Interrupts, fields_of
 from link_loss_drill import (
-    C1, C2, CELLS, NODES, carry, collisions, declared_payload, hold, home, move, settle, took_twice,
+    C1, C2, CELLS, carry, collisions, declared_payload, hold, home, move, settle, took_twice,
 )
 from link_switch_off_drill import bearer, live_solution
 from robot_sim_orders import ENDED, REPO, grpc
@@ -91,17 +76,13 @@ WAITS_AT = {C1: "W2", C2: "W1"}
 OTHER_LINK = "L-CH-C1A"
 RELEASE_OF = "dev-protocol-port-fleet"
 FAILED = "sw_update_failed"
-REFUSED = "fleet_dispatch_refused"
 UNKNOWN = "UNKNOWN_ROBOT"
-# How long the stand-in takes over each task, s: longer than scene c needs of the hold.
-STAND_IN_TASK_S = 40
 # How long a change made in Solution may take to show in the fleet's frames, s.
 HEARD_WITHIN_S = 15.0
 # How long a robot switched off is watched with an order waiting for it, s.
 STAYS_OFF_S = 20.0
-# How long an update may take from its order to the robot held, s: the stand-in's
-# drive there alone takes STAND_IN_TASK_S.
-HOLD_WITHIN_S = 120.0
+# How long an update may take from its order to the robot held, s.
+HOLD_WITHIN_S = 60.0
 # How long Solution's worker may take to end an update and tell the fleet, s: it
 # looks every 5 s.
 SETTLED_WITHIN_S = 30.0
@@ -439,16 +420,33 @@ def update_ended(w: RenameWorld, order: str) -> str:
     return state()
 
 
-def stand_in(rid: str) -> subprocess.Popen:
-    """The conduit stand-in as the robot `rid`, standing at CONDUIT-01's wait node."""
-    x, y = NODES[WAITS_AT[C1]]
-    exe = BIN / ("conduit-robot.exe" if os.name == "nt" else "conduit-robot")
-    env = {**os.environ, "CONDUIT_ROBOT_ID": rid, "CONDUIT_BROKER_HOST": "127.0.0.1",
-           "CONDUIT_BROKER_PORT": "1883", "CONDUIT_ROBOT_START_X": str(x), "CONDUIT_ROBOT_START_Y": str(y),
-           "CONDUIT_ROBOT_DRIVE_MS": str(STAND_IN_TASK_S * 1000)}
-    with (KEPT / "stand-in.log").open("wb") as log:
-        return subprocess.Popen([str(exe)], env=env, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT)
+def send_update(w: RenameWorld, serial: str, release_id: str) -> str:
+    """Orders a software update of `serial` as the console does; the order's id."""
+    answer = http("POST", f"{FLEET_HTTP}/orders", token(),
+                  {"kind": "software_update", "release_id": release_id, "robots": [serial]})
+    if not answer.get("accepted"):
+        sys.exit(f"FAIL: the update of {serial} was refused: {answer}")
+    w.say(f"update order {answer['order_id']} for {serial}")
+    return answer["order_id"]
+
+
+def signalled(rid: str, since: str) -> str | None:
+    """The update signal the fleet sent once it held the robot, `None` when none came
+    within `HOLD_WITHIN_S`. Read without a pause: what follows it is to come before
+    Solution's worker looks next, within 5 s."""
+    until = time.monotonic() + HOLD_WITHIN_S
+    while not (found := signal_of(rid, since)) and time.monotonic() < until:
+        pass
+    return found[0] if found else None
+
+
+def write_installed(w: RenameWorld, signal: str) -> bool:
+    """Writes the failed update installed, still owed to the fleet; whether it was failed."""
+    marked = solution_sql("UPDATE sw_update_signals SET status = 'installed', failure_reason = NULL, "
+                          "completed_at = now(), fleet_reported_at = NULL "
+                          f"WHERE id = '{signal}' AND status = 'failed' RETURNING id")
+    w.say(f"update {signal} {'written installed' if signal in marked else 'was no failed one'}")
+    return signal in marked
 
 
 def cancel_update(signal: str) -> None:
@@ -468,20 +466,10 @@ def scene_c(d: Drill) -> None:
     in_time = False
     for _ in range(UPDATE_TRIES):
         since = solution_sql("SELECT now()")
-        answer = http("POST", f"{FLEET_HTTP}/orders", token(),
-                      {"kind": "software_update", "release_id": release(), "robots": [was]})
-        if not answer.get("accepted"):
-            return d.scene(name, f + [f"the update order was refused: {answer}"])
-        order = answer["order_id"]
-        w.say(f"update order {order} for {was}")
-        # Read without a pause: the serial is to be corrected before the worker's
-        # next look, within 5 s.
-        until = time.monotonic() + HOLD_WITHIN_S
-        while not (found := signal_of(rid, since)) and time.monotonic() < until:
-            pass
-        if not found:
+        order = send_update(w, was, release())
+        signal = signalled(rid, since)
+        if not signal:
             return d.scene(name, f + [f"the robot was not signalled held within {HOLD_WITHIN_S:.0f} s"])
-        signal = found[0]
         f += d.rename(C1, other)
         renamed_at = solution_sql(f"SELECT updated_at FROM robot_instances WHERE id = '{rid}'")
         settle_until(w, lambda: signal_of(rid, since)[1] == "failed", SETTLED_WITHIN_S)
@@ -495,10 +483,7 @@ def scene_c(d: Drill) -> None:
         f += d.rename(C1, was)
     if not in_time:
         return d.scene(name, f, f"the install ended before the rename {UPDATE_TRIES} times")
-    settle_until(w, lambda: {FAILED, REFUSED} & w.alarms_on(rid), SETTLED_WITHIN_S)
-    if REFUSED in w.alarms_on(rid):
-        return d.scene(name, f, "the robot refuses the task the update holds it by")
-    if FAILED not in w.alarms_on(rid):
+    if not settle_until(w, lambda: FAILED in w.alarms_on(rid), SETTLED_WITHIN_S):
         f.append(f"{FAILED} never stood on the robot")
     if not settle_until(w, lambda: signal_of(rid, since)[2], SETTLED_WITHIN_S):
         f.append("the fleet never answered for the failure")
@@ -509,12 +494,8 @@ def scene_c(d: Drill) -> None:
 
     name = "c-2 installed"
     f = d.rename(C1, was)
-    marked = solution_sql("UPDATE sw_update_signals SET status = 'installed', failure_reason = NULL, "
-                          "completed_at = now(), fleet_reported_at = NULL "
-                          f"WHERE id = '{signal}' AND status = 'failed' RETURNING id")
-    if signal not in marked:
+    if not write_installed(w, signal):
         return d.scene(name, f, f"the update was no failed one any more: {signal_of(rid, since)}")
-    w.say(f"update {signal} written installed")
     ended = update_ended(w, order)
     if ended != "completed":
         f.append(f"the update order is {ended}, not completed")
@@ -558,26 +539,12 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
     parser.add_argument("--sw-instance-id", default="",
                         help="the install the stack's fleet names (-SwInstanceId), if it was given one")
-    parser.add_argument("--stand-in", action="store_true",
-                        help="run the conduit stand-in as CONDUIT-01 (scene c, a stack with -FirstRobotOutside)")
     args = parser.parse_args()
-    if args.stand_in and args.scenes != "c":
-        parser.error("--stand-in runs scene c alone: the stand-in drives no route")
     sys.stdout.reconfigure(line_buffering=True)
     held = http("GET", f"{FLEET_HTTP}/missions/held", token()) or []
     if held:
         sys.exit(f"FAIL: {len(held)} mission(s) held from before: settle them first")
     KEPT.mkdir(parents=True, exist_ok=True)
-    robot = stand_in(stack_robot_id(0)) if args.stand_in else None
-    try:
-        return run(args)
-    finally:
-        if robot:
-            robot.kill()
-            robot.wait()
-
-
-def run(args) -> int:
     d = Drill(args)
     w = d.w
 
