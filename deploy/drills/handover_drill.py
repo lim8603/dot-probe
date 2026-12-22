@@ -525,10 +525,12 @@ class Interrupts:
     heard.
     """
 
+    # The robot's topics listened to, by leaf, and what each one's messages are called.
+    LEAVES = {"interrupt": "sent", "interrupt_ack": "ack"}
+
     def __init__(self, robot_id: str):
         tenant = robot_id.replace("-", "")
-        self.topics = {f"/tenants/{tenant}/conduit/interrupt": "sent",
-                       f"/tenants/{tenant}/conduit/interrupt_ack": "ack"}
+        self.topics = {f"/tenants/{tenant}/conduit/{leaf}": what for leaf, what in self.LEAVES.items()}
         self.heard: list[tuple[float, str, dict]] = []
         self.sock = socket.create_connection(BROKER, timeout=5)
         connect = mqtt_str(b"MQTT") + bytes([4, 0x02]) + struct.pack(">H", 60) + mqtt_str(b"handover-drill-listen")
