@@ -102,6 +102,17 @@ fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
     }
 }
 
+/// A robot goes by its serial. The fleet refuses a roster with a nameless robot
+/// whole, so one saved blank would keep every other robot of it out too.
+fn validate_serial(serial_number: &str) -> ApiResult<()> {
+    if serial_number.trim().is_empty() {
+        return Err(ApiError::Validation(
+            "serial_number must not be empty".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// `/robot-instances` routes: CRUD, batch creation, the model swap and the
 /// robot's lifetime counters.
 pub fn routes() -> Router<AppState> {
@@ -907,6 +918,7 @@ async fn create(
     State(state): State<AppState>,
     Json(body): Json<UpsertRobotInstance>,
 ) -> ApiResult<(StatusCode, Json<RobotInstance>)> {
+    validate_serial(&body.serial_number)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
     let id = sqlx::query_scalar::<_, Uuid>(
@@ -935,6 +947,7 @@ async fn update(
     Json(body): Json<UpsertRobotInstance>,
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
+    validate_serial(&body.serial_number)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
     let updated = sqlx::query_scalar::<_, Uuid>(

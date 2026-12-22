@@ -550,7 +550,7 @@ message ObjectOverride {
   // forward-compatible extension into an outage.
   string kind = 1;
   // The object's id as the layout names it; for `robot`, the instance id
-  // (`robot_instances.id`). The fleet drops a robot row that is not a UUID.
+  // (`robot_instances.id`). The fleet refuses a set whose robot row is not a UUID.
   string object_id = 2;
   bool enabled = 3;
 }
@@ -569,8 +569,8 @@ message OverrideSet {
 
 message RobotConfig {
   // The robot's instance id (`robot_instances.id`): what the fleet keeps the
-  // declaration under and what everything else names the robot by. A roster
-  // entry without a UUID is refused.
+  // declaration under and what everything else names the robot by. A roster is
+  // refused when an entry has no UUID, or two entries share an id or a serial.
   string robot_id = 1;
   // The serial the robot goes by: what people read and an order names it by.
   // It can be corrected, and the next roster carries the new one.

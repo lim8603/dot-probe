@@ -486,6 +486,31 @@ async fn seed_robot(fx: &Fixture, label: &str) -> (Uuid, Uuid, String) {
     (model_id, robot, serial)
 }
 
+/// The fleet refuses a roster with a nameless robot whole, so master data does not
+/// take one.
+#[tokio::test]
+async fn a_robot_is_not_saved_without_a_serial() {
+    let Some((fx, _db)) = scratch_fixture().await else {
+        return;
+    };
+    let (model, robot, serial) = seed_robot(&fx, "nameless").await;
+    let one = format!("/api/v1/robot-instances/{robot}");
+    for blank in ["", "  "] {
+        for (method, uri) in [("POST", "/api/v1/robot-instances"), ("PUT", one.as_str())] {
+            let body = json!({ "model_id": model, "serial_number": blank });
+            let (status, body) = send(&fx.app, method, uri, Some(body)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{method} {body}");
+        }
+    }
+    let kept: String =
+        sqlx::query_scalar("SELECT serial_number FROM robot_instances WHERE id = $1")
+            .bind(robot)
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, serial);
+}
+
 /// Records that the fleet of `solution` has every change made so far.
 async fn mark_all_delivered(pool: &sqlx::PgPool, solution: &str) {
     sqlx::query(
