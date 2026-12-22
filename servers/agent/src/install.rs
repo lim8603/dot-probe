@@ -6,8 +6,9 @@
 //! # The order is the safety
 //!
 //! ```text
-//! safety query -> signature re-check -> unpack -> post-install -> start -> Alive -> pointer move
-//!                                                                   "installed" only from here ^
+//! safety query -> signature re-check -> unpack -> post-install -> safety query -> start
+//!              -> Alive -> pointer move
+//!                          ^ "installed" only from here
 //! ```
 //!
 //! The pointer moving last is the backbone of rollback. A failure before it leaves the old
@@ -252,6 +253,10 @@ pub async fn run(
 
     // (6) Start. Any failure from here on rolls back.
     //
+    // Asked again: steps 2 to 5 can take minutes, and the software may have taken work since.
+    if let Some(peer) = peers.get(&package) {
+        ask_before_replacing(peer, &package).await?;
+    }
     // The rollback material is taken now: the ledger's old line is overwritten below.
     let previous_entry = supervisor.registry().get(&package).cloned();
     report(progress, pb::InstallState::InstallStarting, "starting").await;
