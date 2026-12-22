@@ -93,7 +93,9 @@ message DispatchRequest {
   // 0 = it waits at route[0]; at least 1 with starts_on_link. Never inside a door
   // pass or a dock approach: the robot starts a door's or a dock's handshake only
   // once the release covers the node past the door or the dock node, and refuses a
-  // dispatch whose release ends inside a door pass. Absent = the whole route.
+  // dispatch whose release ends inside a door pass. Standing where its release ends,
+  // it does not turn toward the next link before a release covers it: the fleet may
+  // call its task off there. Absent = the whole route.
   optional uint32 released_until = 16;
   // The robot stands off `route`'s one node, within the rejoin reach of it, and
   // drives onto it from there without turning on the spot: the node is where it
