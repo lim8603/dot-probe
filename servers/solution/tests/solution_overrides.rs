@@ -486,6 +486,30 @@ async fn seed_robot(fx: &Fixture, label: &str) -> (Uuid, Uuid, String) {
     (model_id, robot, serial)
 }
 
+/// Records that the fleet of `solution` has every change made so far.
+async fn mark_all_delivered(pool: &sqlx::PgPool, solution: &str) {
+    sqlx::query(
+        "INSERT INTO solution_override_delivery (solution_id, generation, delivered)
+         VALUES ($1::uuid, 4, 4)",
+    )
+    .bind(solution)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The solutions whose fleet is to be sent the layer again, in id order.
+async fn solutions_behind(pool: &sqlx::PgPool) -> Vec<String> {
+    let mut behind: Vec<String> = sqlx::query_scalar(
+        "SELECT solution_id::text FROM solution_override_delivery WHERE generation > delivered",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    behind.sort();
+    behind
+}
+
 /// The robot rows an upgraded database holds: a serial becomes the robot's id,
 /// a serial row and an id row of one solution become one that stays off, a row
 /// naming no robot goes, and other kinds stand.
@@ -538,14 +562,7 @@ async fn the_upgrade_moves_robot_overrides_from_serials_to_ids() {
     // The fleet of `id` has everything sent so far; `quiet` has no robot row.
     let (_, quiet) = seed_solution(&fx, "ovr-upgrade-3").await;
     for solution in [&id, &quiet] {
-        sqlx::query(
-            "INSERT INTO solution_override_delivery (solution_id, generation, delivered)
-             VALUES ($1::uuid, 4, 4)",
-        )
-        .bind(solution)
-        .execute(&fx.pool)
-        .await
-        .unwrap();
+        mark_all_delivered(&fx.pool, solution).await;
     }
 
     let upgrade = probe_solution_server::MIGRATOR
@@ -557,16 +574,13 @@ async fn the_upgrade_moves_robot_overrides_from_serials_to_ids() {
         .await
         .expect("apply");
 
-    let mut behind: Vec<String> = sqlx::query_scalar(
-        "SELECT solution_id::text FROM solution_override_delivery WHERE generation > delivered",
-    )
-    .fetch_all(&fx.pool)
-    .await
-    .unwrap();
-    behind.sort();
     let mut concerned = [id.clone(), other.clone()];
     concerned.sort();
-    assert_eq!(behind, concerned, "their fleets are sent the layer again");
+    assert_eq!(
+        solutions_behind(&fx.pool).await,
+        concerned,
+        "their fleets are sent the layer again"
+    );
 
     let row = |kind: &str, object_id: &str, enabled: bool, reason: &str| {
         (
