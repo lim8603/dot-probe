@@ -200,8 +200,7 @@ setup('fixed demo seed gives every master view something to show', async () => {
     serial_number: SEED.robotSerial,
     organization_id: organizationId,
   });
-  // Simulated fleet wiring. Why the serial must match the fleet runner's simulated robot name
-  // is on `SIM_SERIALS` in `seed-data.ts`. Assignment uses the instance id (ADR-073).
+  // The demo solution's robots. Assignment uses the instance id (ADR-073).
   const simInstanceIds: string[] = [];
   for (const serial of SIM_SERIALS) {
     simInstanceIds.push(

@@ -38,12 +38,11 @@ export const SEED = {
 } as const;
 
 /**
- * Robot instance serials wired to the simulated fleet.
+ * Serials of the seeded robot instances assigned to the live demo solution; the only seed
+ * without the `demo-` prefix.
  *
- * The only seed without the `demo-` prefix: each serial must match, character for character,
- * the name the fleet runner gives its simulated robot (`SIM-01` / `SIM-02` in `fleet-serve`)
- * so the monitoring master-data join and the saved initial pose line up. A prefix marking
- * ownership would break that join.
+ * They are names in master data and nothing more. The fleet's stub robots go by the same names
+ * but are not these instances: a robot is matched by its id, and a stub has one of its own.
  */
 export const SIM_SERIALS = ['SIM-01', 'SIM-02'] as const;
 
