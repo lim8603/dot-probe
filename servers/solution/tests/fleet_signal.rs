@@ -23,7 +23,7 @@ use probe_proto::fleetsignal::RobotReadyForUpdateRequest;
 use probe_proto::fleetsignal::fleet_signal_service_client::FleetSignalServiceClient;
 use probe_proto::fleetsignal::fleet_signal_service_server::FleetSignalServiceServer;
 use probe_solution_server::fleet_signal::FleetSignal;
-use probe_solution_server::sw_update_installer::install_signal;
+use probe_solution_server::sw_update_installer::{InstallWatch, install_signal};
 use sqlx::PgPool;
 use tonic::transport::Channel;
 use uuid::Uuid;
@@ -365,7 +365,7 @@ async fn a_late_repeat_for_a_settled_hold_starts_no_install() {
         );
         assert_eq!(now[n].1, status, "the settled row stands");
         assert!(
-            !install_signal(&pool, row).await,
+            !install_signal(&pool, row, &mut InstallWatch::default()).await,
             "nothing to install after {status}"
         );
     }

@@ -324,6 +324,10 @@ message ManagedSoftware {
   // The start options the agent holds, so Solution sees a drift and sends them again. Absent
   // from an agent that predates them, which Solution reads as "not known", not as all off.
   AutostartOptions autostart = 7;
+  // The work the agent is doing on this package right now ("an install", "a rollback", "a run");
+  // empty when none. The work goes on after its caller disconnects, so a caller that lost the
+  // stream learns here whether it has ended.
+  string busy_with = 8;
 }
 
 // How the agent starts a managed program without being told to. It acts only on what is

@@ -7,8 +7,10 @@
 //! person who answers it acts here:
 //!
 //! - **Install again** puts a `failed` row back to `pending`; the worker picks it
-//!   up as if the Fleet had just signalled. An install a restart cut off is the
-//!   same failed row and takes the same action.
+//!   up as if the Fleet had just signalled. An install whose end the worker did
+//!   not hear (a restart, a lost link) stays `installing` while the host agent is
+//!   at it. Unless the agent then runs the release, it is the same failed row and
+//!   takes the same action.
 //! - **Cancel** closes a `failed` or `pending` row as `cancelled`; the worker
 //!   tells the Fleet, which cancels the update order and returns the robot.
 //!   A cancellation is final: doing the update after all is a new update order.

@@ -439,6 +439,11 @@ impl FleetCore {
         !(self.charge_assignments.contains_key(&input.robot_id)
             || self.waits_out_a_charge(input.robot_id, now)
             || carrying.contains(&input.robot_id)
+            // One that says it carries, with only its update hold to take,
+            // stays: the hold is taken and the robot refuses the install, which
+            // calls a person.
+            || (input.reported_load == Some(true)
+                && self.robots_awaiting_hold().contains(&input.robot_id))
             || input.tripped
             || !input.available
             || self.has_work_out(input.robot_id)

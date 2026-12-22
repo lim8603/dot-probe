@@ -313,7 +313,10 @@ impl FleetCore {
     /// reserved world swap is withdrawn. Graceful: missions under way and charge
     /// cycles finish; work that has not started is cancelled and reported, or held
     /// ([`UnstartedOnStop`]). Immediate: every mission is cancelled — the caller
-    /// also stops every robot. Returns the `(robot, task)` pairs to interrupt.
+    /// also stops every robot — but one that holds a robot for its software
+    /// update: an install may be running on it, so the stop waits for the
+    /// install's outcome or a person. Returns the `(robot, task)` pairs to
+    /// interrupt.
     pub fn begin_stop(&mut self, immediate: bool) -> Vec<(Uuid, Uuid)> {
         self.stopping = true;
         self.reserved_world = None;
@@ -328,6 +331,7 @@ impl FleetCore {
                 !m.state().is_terminal()
                     && !self.held.contains_key(&m.id())
                     && (immediate || !Self::under_way(m))
+                    && !Self::stands_for_update(m)
             })
             .map(Mission::id)
             .collect();
@@ -752,6 +756,12 @@ impl FleetCore {
         else {
             return false;
         };
+        // Nothing of an update whose hold is still to take is out with a robot,
+        // and one waiting for power is sent to charge only once no swap is
+        // reserved.
+        if Self::only_hold_left(mission) && !Self::stands_for_update(mission) {
+            return true;
+        }
         let tasks = mission.dag().tasks();
         tasks.iter().all(|t| {
             !matches!(
