@@ -41,6 +41,11 @@ use crate::page::json_with_etag;
 /// an agent that takes the call and does not answer.
 const CONFIGURE_BOUND: Duration = Duration::from_secs(5);
 
+/// How long an agent may stay silent on a stage or install before the call is given up. The
+/// agent goes on with what it was told; only the listening stops. Far past a slow step, so
+/// that a program stuck on one host does not hold up the installs behind it for good.
+const STREAM_QUIET_LIMIT: Duration = Duration::from_mins(15);
+
 /// Operations the screen may send. The vocabulary is closed: with free strings, a typo would
 /// become a request that silently does nothing.
 const VERBS: [&str; 3] = ["Start", "Stop", "Restart"];
@@ -266,26 +271,55 @@ async fn resolve_artifact(pool: &sqlx::PgPool, body: &InstallRequest, os: &str) 
     })
 }
 
-/// Reads a stream to its end. Failure is reported in the last frame.
+/// Reads a stream up to the first frame `fail` finds a failure in, or to its end.
 ///
-/// Both phases fail in the same shape, so the caller supplies only how to read a failure out of
-/// a frame.
+/// Both phases fail in the same shape, so the caller supplies only how to read a frame.
+/// Answers that failure, or `None` for a stream that ended without one.
+///
+/// # Errors
+///
+/// The stream broke off, or stayed silent past [`STREAM_QUIET_LIMIT`].
 async fn drain<T>(
     mut stream: tonic::Streaming<T>,
     phase: &str,
-    fail: impl Fn(&T) -> Option<ApiError>,
-) -> ApiResult<()> {
+    mut fail: impl FnMut(&T) -> Option<ApiError>,
+) -> ApiResult<Option<ApiError>> {
     loop {
-        let next = stream.message().await.map_err(|e| {
-            ApiError::Conflict(format!(
-                "the host agent broke off during {phase} ({:?}): {}",
-                e.code(),
-                e.message()
-            ))
-        })?;
-        let Some(frame) = next else { return Ok(()) };
+        let next = tokio::time::timeout(STREAM_QUIET_LIMIT, stream.message())
+            .await
+            .map_err(|_| quiet(phase))?
+            .map_err(|e| {
+                ApiError::Conflict(format!(
+                    "the host agent broke off during {phase} ({:?}): {}",
+                    e.code(),
+                    e.message()
+                ))
+            })?;
+        let Some(frame) = next else { return Ok(None) };
         if let Some(error) = fail(&frame) {
-            return Err(error);
+            return Ok(Some(error));
+        }
+    }
+}
+
+/// The error an agent silent past [`STREAM_QUIET_LIMIT`] stands for.
+fn quiet(phase: &str) -> ApiError {
+    ApiError::Conflict(format!("the host agent went silent during {phase}"))
+}
+
+/// Why [`stage_and_install`] did not see an install through.
+pub(crate) enum InstallBreak {
+    /// Nothing is left under way: `Install` was never sent, or the agent's last frame says the
+    /// install failed.
+    Ended(ApiError),
+    /// `Install` was sent and the agent never said how it ended: it may still be at it.
+    Unheard(ApiError),
+}
+
+impl From<InstallBreak> for ApiError {
+    fn from(broke: InstallBreak) -> Self {
+        match broke {
+            InstallBreak::Ended(error) | InstallBreak::Unheard(error) => error,
         }
     }
 }
@@ -300,63 +334,86 @@ async fn drain<T>(
 ///
 /// `Stage` only transfers bytes and does not install (it runs even while a robot works). Only
 /// `Install` requires the safety condition (ADR-048), and `safety_basis` says who established
-/// the control-plane part of it. Progress is not forwarded; failure is read from the last frame
-/// only.
+/// the control-plane part of it. Progress is not forwarded. An install counts only once the
+/// agent's frame says it completed.
+///
+/// # Errors
+///
+/// [`InstallBreak`], which also says whether the agent may still be installing.
 pub(crate) async fn stage_and_install(
     client: &mut ControlClient,
     artifact_id: Uuid,
     safety_basis: pb::SafetyBasis,
     instance_config: std::collections::HashMap<String, String>,
-) -> ApiResult<()> {
+) -> Result<(), InstallBreak> {
     // Download. Hash, signature and name are left empty: the stream carries them from the
     // ledger, and if the command filled them the agent would compare the two and refuse any
     // mismatch.
-    let staging = client
-        .stage(pb::StageCommand {
-            envelope: None,
-            release_id: artifact_id.to_string(),
-            package_hash: String::new(),
-            signature: String::new(),
-            package_name: String::new(),
-            version: String::new(),
-        })
+    let stage = client.stage(pb::StageCommand {
+        envelope: None,
+        release_id: artifact_id.to_string(),
+        package_hash: String::new(),
+        signature: String::new(),
+        package_name: String::new(),
+        version: String::new(),
+    });
+    let staging = tokio::time::timeout(STREAM_QUIET_LIMIT, stage)
         .await
+        .map_err(|_| InstallBreak::Ended(quiet("staging")))?
         .map_err(|e| {
-            ApiError::Conflict(format!(
+            InstallBreak::Ended(ApiError::Conflict(format!(
                 "the host agent refused to stage ({:?}): {}",
                 e.code(),
                 e.message()
-            ))
+            )))
         })?
         .into_inner();
-    drain(staging, "staging", |p: &pb::TransferProgress| {
+    let failed = drain(staging, "staging", |p: &pb::TransferProgress| {
         (!p.error_message.is_empty())
             .then(|| ApiError::Conflict(format!("staging failed: {}", p.error_message)))
     })
-    .await?;
+    .await
+    .map_err(InstallBreak::Ended)?;
+    if let Some(error) = failed {
+        return Err(InstallBreak::Ended(error));
+    }
 
     // Install. The manifest is left empty: the authoritative one is `probe-manifest.json` inside
     // the artifact, and the agent refuses a command whose manifest disagrees with it (ADR-048).
-    let installing = client
-        .install(pb::InstallCommand {
-            envelope: None,
-            release_id: artifact_id.to_string(),
-            manifest: None,
-            instance_config,
-            safety_basis: safety_basis as i32,
-        })
+    // An error from here on does not say the agent is not installing: a refusal and a link lost
+    // after the command arrived look alike.
+    let install = client.install(pb::InstallCommand {
+        envelope: None,
+        release_id: artifact_id.to_string(),
+        manifest: None,
+        instance_config,
+        safety_basis: safety_basis as i32,
+    });
+    let installing = tokio::time::timeout(STREAM_QUIET_LIMIT, install)
         .await
+        .map_err(|_| InstallBreak::Unheard(quiet("installing")))?
         .map_err(|e| {
-            ApiError::Conflict(format!(
+            InstallBreak::Unheard(ApiError::Conflict(format!(
                 "the host agent refused to install ({:?}): {}",
                 e.code(),
                 e.message()
-            ))
+            )))
         })?
         .into_inner();
-    drain(installing, "installing", install_failure).await?;
-
-    Ok(())
+    let mut completed = false;
+    let failed = drain(installing, "installing", |p: &pb::InstallProgress| {
+        completed |= p.state == pb::InstallState::InstallCompleted as i32;
+        install_failure(p)
+    })
+    .await
+    .map_err(InstallBreak::Unheard)?;
+    match failed {
+        Some(error) => Err(InstallBreak::Ended(error)),
+        None if completed => Ok(()),
+        None => Err(InstallBreak::Unheard(ApiError::Conflict(
+            "the host agent ended the install without saying how it went".to_owned(),
+        ))),
+    }
 }
 
 /// The error a failed install frame stands for. A safety refusal the software gave a code for

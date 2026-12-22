@@ -23,6 +23,7 @@
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use probe_proto::agent as agent_pb;
@@ -31,7 +32,7 @@ use probe_proto::agent::agent_control_service_server::{
 };
 use probe_solution_server::fleet_client::SYNC_DEADLINE;
 use probe_solution_server::sw_update_installer::{
-    install_signal, reclaim_orphaned, report_outcome, report_unreported,
+    InstallWatch, confirm_install, install_signal, report_outcome, report_unreported,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -155,9 +156,10 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
     // 1. A ready robot: resolution reaches the agent connect, which fails on the dead
     //    address with *"the agent did not answer"*, so release, install, agent and OS
     //    build all resolved.
+    let mut watch = InstallWatch::default();
     let ready = seed_signal(&pool, &serial, robot_id, &v2_release.to_string()).await;
     assert!(
-        install_signal(&pool, ready).await,
+        install_signal(&pool, ready, &mut watch).await,
         "a pending signal is claimed"
     );
     let (status, reason) = outcome(&pool, ready).await;
@@ -171,7 +173,7 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
     // 2. A robot that does not run this package stops earlier, **for another reason**.
     let (other_robot, other_serial) = seed_robot(&pool).await;
     let not_running = seed_signal(&pool, &other_serial, other_robot, &v2_release.to_string()).await;
-    assert!(install_signal(&pool, not_running).await);
+    assert!(install_signal(&pool, not_running, &mut watch).await);
     let (status, reason) = outcome(&pool, not_running).await;
     assert_eq!(status, "failed");
     assert!(
@@ -183,60 +185,244 @@ async fn resolution_reaches_the_agent_and_records_each_outcome() {
 
     // 3. The release is not a release (not even a UUID): refused for its own reason.
     let bad = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
-    assert!(install_signal(&pool, bad).await);
+    assert!(install_signal(&pool, bad, &mut watch).await);
     let (status, reason) = outcome(&pool, bad).await;
     assert_eq!(status, "failed");
     assert!(reason.expect("reason").contains("not a valid release"));
 
     // 4. An unknown signal has nothing to claim.
     assert!(
-        !install_signal(&pool, Uuid::new_v4()).await,
+        !install_signal(&pool, Uuid::new_v4(), &mut watch).await,
         "there is nothing to claim for an unknown id"
     );
 
     // 5. A signal already driven is not driven again (it is no longer pending).
     assert!(
-        !install_signal(&pool, ready).await,
+        !install_signal(&pool, ready, &mut watch).await,
         "a signal already driven is not pending, so it is not claimed again"
     );
 }
 
+// --- installs nobody heard the end of -----------------------------------------
+
+/// A restarted worker finds a row `installing` while the agent finishes on its
+/// own: nothing is told and nobody can cancel until the agent is done.
 #[tokio::test]
-async fn a_restart_closes_an_orphaned_install() {
+async fn a_restart_keeps_an_install_open_until_its_agent_is_done() {
     let Some(fx) = fixture().await else {
         return; // TEST_DATABASE_URL unset — skip.
     };
     let pool = fx.pool.clone();
-    // The reclaim closes every `installing` row, so it waits for the tests that
-    // hold one open.
     let _turn = FLEET.lock().await;
-
-    // A signal that was driving an install just before the restart is a row left in
-    // `installing`. The process driving it died, so it never moves again.
-    let (robot_id, serial) = seed_robot(&pool).await;
-    let orphan = seed_signal(&pool, &serial, robot_id, &Uuid::new_v4().to_string()).await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (agent, address) = spawn_agent().await;
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    agent.reports(&pool, robot_id, "an install").await;
+    let id = seed_signal(&pool, &serial, robot_id, &release).await;
     sqlx::query(
         "UPDATE sw_update_signals SET status = 'installing', attempted_at = now() WHERE id = $1",
     )
-    .bind(orphan)
+    .bind(id)
     .execute(&pool)
     .await
     .expect("mark the signal as mid-install");
+    let admin = role_token(&fx, "admin", "Administrator").await;
 
-    let closed = reclaim_orphaned(&pool).await.expect("reclaim runs");
-    assert!(closed >= 1, "at least this suite's orphan is closed");
+    let mut watch = InstallWatch::default();
+    confirm_install(&pool, id, &mut watch).await;
+    assert_eq!(delivery(&pool, id).await.0, "installing");
+    let (status, body) = act(&fx, &admin, id, "cancel").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!report_outcome(&pool, id).await, "nothing is owed yet");
+    assert!(heard_for(&fleet, &robot_id.to_string()).is_empty());
 
-    let (status, reason) = outcome(&pool, orphan).await;
-    assert_eq!(
-        status, "failed",
-        "an orphaned install is closed, not left hanging"
-    );
+    agent.reports(&pool, robot_id, "").await;
+    confirm_install(&pool, id, &mut watch).await;
+    let (status, reason, reported) = delivery(&pool, id).await;
+    assert_eq!(status, "failed");
+    let reason = reason.expect("reason");
     assert!(
-        reason
-            .expect("reason")
-            .contains("interrupted by a Solution restart"),
-        "the reason names the restart so an operator does not read it as a real install failure"
+        reason.contains("interrupted by a Solution restart"),
+        "{reason}"
     );
+    assert!(reported, "the fleet is told at once");
+
+    let (status, body) = act(&fx, &admin, id, "cancel").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(report_outcome(&pool, id).await);
+    let heard = heard_for(&fleet, &robot_id.to_string());
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    assert!(heard[0].starts_with(&format!("settled {robot_id} {release} FAILED ")));
+    assert_eq!(heard[1], format!("settled {robot_id} {release} CANCELLED "));
+    stop_suite_fleets(&pool).await;
+}
+
+/// A stream that breaks off, or ends without saying how the install went, makes
+/// the update neither failed nor installed while the agent is at it.
+#[tokio::test]
+async fn an_install_nobody_heard_the_end_of_waits_for_its_agent() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (agent, address) = spawn_agent().await;
+
+    for (how, cause) in [
+        (Installs::BreaksOff, "broke off during installing"),
+        (Installs::EndsWordless, "without saying how it went"),
+    ] {
+        agent.installs(how);
+        let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+        agent.reports(&pool, robot_id, "an install").await;
+        let id = seed_signal(&pool, &serial, robot_id, &release).await;
+
+        let mut watch = InstallWatch::default();
+        assert!(install_signal(&pool, id, &mut watch).await);
+        assert_eq!(delivery(&pool, id).await.0, "installing", "{cause}");
+        confirm_install(&pool, id, &mut watch).await;
+        assert_eq!(delivery(&pool, id).await.0, "installing", "{cause}");
+        assert!(heard_for(&fleet, &robot_id.to_string()).is_empty());
+
+        agent.reports(&pool, robot_id, "").await;
+        confirm_install(&pool, id, &mut watch).await;
+        let (status, reason, reported) = delivery(&pool, id).await;
+        assert_eq!(status, "failed");
+        let reason = reason.expect("reason");
+        assert!(reason.contains(cause), "{reason}");
+        assert!(reported);
+    }
+    stop_suite_fleets(&pool).await;
+}
+
+/// Once the agent is done with an install nobody heard the end of, it counts as
+/// installed only if the agent runs the release: another version, or one that
+/// does not run, is a failed update. While the agent is at it, running the
+/// release says nothing yet.
+#[tokio::test]
+async fn a_lost_install_is_installed_only_if_the_agent_runs_the_release() {
+    use agent_pb::SoftwareState::{SoftwareRunning, SoftwareStopped};
+
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let (agent, address) = spawn_agent().await;
+    agent.installs(Installs::BreaksOff);
+
+    for (version, state, ends) in [
+        ("2.0.0", SoftwareRunning, "installed"),
+        ("1.0.0", SoftwareRunning, "failed"),
+        ("2.0.0", SoftwareStopped, "failed"),
+    ] {
+        let case = format!("{version} {state:?}");
+        let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+        agent
+            .reports_software(&pool, robot_id, "an install", version, state)
+            .await;
+        let id = seed_signal(&pool, &serial, robot_id, &release).await;
+        let mut watch = InstallWatch::default();
+        assert!(install_signal(&pool, id, &mut watch).await);
+        assert_eq!(delivery(&pool, id).await.0, "installing", "{case}");
+
+        agent
+            .reports_software(&pool, robot_id, "", version, state)
+            .await;
+        confirm_install(&pool, id, &mut watch).await;
+        let (status, reason, reported) = delivery(&pool, id).await;
+        assert_eq!(status, ends, "{case}: {reason:?}");
+        assert!(reported, "{case}");
+        let heard = heard_for(&fleet, &robot_id.to_string());
+        assert_eq!(heard.len(), 1, "{case}: {heard:?}");
+        if ends == "installed" {
+            assert_eq!(reason, None, "{case}");
+            assert_eq!(heard[0], format!("installed {robot_id} {release}"));
+        } else {
+            assert!(
+                heard[0].starts_with(&format!("settled {robot_id} {release} FAILED ")),
+                "{case}: {heard:?}"
+            );
+        }
+    }
+    stop_suite_fleets(&pool).await;
+}
+
+/// The agent turning the command away is its own word at once, unless it names
+/// work on the software: that work may still change the robot.
+#[tokio::test]
+async fn a_refused_install_fails_once_the_agent_is_not_at_work_on_the_software() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    stop_suite_fleets(&pool).await;
+    let (agent, address) = spawn_agent().await;
+    agent.installs(Installs::Refuses);
+    let mut watch = InstallWatch::default();
+
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    agent.reports(&pool, robot_id, "").await;
+    let idle = seed_signal(&pool, &serial, robot_id, &release).await;
+    assert!(install_signal(&pool, idle, &mut watch).await);
+    let (status, reason) = outcome(&pool, idle).await;
+    assert_eq!(status, "failed");
+    let reason = reason.expect("reason");
+    assert!(reason.contains("refused to install"), "{reason}");
+
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    agent.reports(&pool, robot_id, "an install").await;
+    let busy = seed_signal(&pool, &serial, robot_id, &release).await;
+    assert!(install_signal(&pool, busy, &mut watch).await);
+    assert_eq!(outcome(&pool, busy).await.0, "installing");
+    agent.reports(&pool, robot_id, "").await;
+    confirm_install(&pool, busy, &mut watch).await;
+    assert_eq!(outcome(&pool, busy).await.0, "failed");
+}
+
+/// An agent that does not answer is not waited for past the limit, and an answer
+/// starts the count again. Another host at the agent's address is no answer.
+#[tokio::test]
+async fn an_agent_silent_past_the_limit_ends_the_wait() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    stop_suite_fleets(&pool).await;
+    let (agent, address) = spawn_agent().await;
+    agent.installs(Installs::BreaksOff);
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    let id = seed_signal(&pool, &serial, robot_id, &release).await;
+    // Well above what two questions in a row take on a loaded machine.
+    let limit = Duration::from_secs(3);
+    let past_limit = limit + Duration::from_millis(100);
+    let mut watch = InstallWatch::with_silent_limit(limit);
+
+    assert!(install_signal(&pool, id, &mut watch).await);
+    assert_eq!(outcome(&pool, id).await.0, "installing");
+
+    tokio::time::sleep(past_limit).await;
+    agent.reports(&pool, robot_id, "an install").await;
+    confirm_install(&pool, id, &mut watch).await;
+    agent.goes_silent();
+    confirm_install(&pool, id, &mut watch).await;
+    assert_eq!(
+        outcome(&pool, id).await.0,
+        "installing",
+        "the silence is counted from the last answer"
+    );
+
+    tokio::time::sleep(past_limit).await;
+    agent.reports_as("another-host");
+    confirm_install(&pool, id, &mut watch).await;
+    let (status, reason) = outcome(&pool, id).await;
+    assert_eq!(status, "failed");
+    let reason = reason.expect("reason");
+    assert!(reason.contains("no answer from the host agent"), "{reason}");
 }
 
 // --- outcomes owed to the fleet, and a person's two ways out ------------------
@@ -247,11 +433,93 @@ static FLEET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 type Progress<T> = Pin<Box<dyn tokio_stream::Stream<Item = Result<T, Status>> + Send>>;
 
-/// A host agent that stages anything and installs it, or fails the install
-/// while `fail` is set.
+/// How the fake agent's `Install` goes.
+#[derive(Clone, Copy, Default)]
+enum Installs {
+    #[default]
+    Completes,
+    /// The agent's last frame says it failed.
+    Fails,
+    /// The call is turned away.
+    Refuses,
+    /// The stream errors part way.
+    BreaksOff,
+    /// The stream closes cleanly with no last word.
+    EndsWordless,
+}
+
+/// A host agent that stages anything and installs as `installs` says.
+/// `GetStatus` answers `status`, and errors while that is `None`.
 #[derive(Clone, Default)]
 struct FakeAgent {
-    fail: Arc<Mutex<bool>>,
+    installs: Arc<Mutex<Installs>>,
+    status: Arc<Mutex<Option<agent_pb::AgentStatus>>>,
+}
+
+/// A status from the agent `agent_id` managing `managed`.
+fn status_of(agent_id: &str, managed: Vec<agent_pb::ManagedSoftware>) -> agent_pb::AgentStatus {
+    agent_pb::AgentStatus {
+        identity: Some(agent_pb::AgentAnnouncement {
+            agent_id: agent_id.to_owned(),
+            ..Default::default()
+        }),
+        managed,
+        ..Default::default()
+    }
+}
+
+impl FakeAgent {
+    fn installs(&self, how: Installs) {
+        *self.installs.lock().unwrap() = how;
+    }
+
+    fn goes_silent(&self) {
+        *self.status.lock().unwrap() = None;
+    }
+
+    /// Answers `GetStatus` as some other agent with nothing to report.
+    fn reports_as(&self, agent_id: &str) {
+        *self.status.lock().unwrap() = Some(status_of(agent_id, Vec::new()));
+    }
+
+    /// Answers `GetStatus` as this robot's agent, with `work` going on for its
+    /// software (empty = none), which does not run.
+    async fn reports(&self, pool: &PgPool, robot_id: Uuid, work: &str) {
+        let stopped = agent_pb::SoftwareState::SoftwareStopped;
+        self.reports_software(pool, robot_id, work, "1.0.0", stopped)
+            .await;
+    }
+
+    /// [`Self::reports`] with the version and state of the software.
+    async fn reports_software(
+        &self,
+        pool: &PgPool,
+        robot_id: Uuid,
+        work: &str,
+        version: &str,
+        state: agent_pb::SoftwareState,
+    ) {
+        let (agent_id, package_name): (String, String) = sqlx::query_as(
+            "SELECT si.agent_id, p.name
+               FROM sw_instances si
+               JOIN sw_release_artifacts a ON a.id = si.artifact_id
+               JOIN sw_releases r ON r.id = a.release_id
+               JOIN sw_packages p ON p.id = r.package_id
+              WHERE si.robot_instance_id = $1",
+        )
+        .bind(robot_id)
+        .fetch_one(pool)
+        .await
+        .expect("the robot's agent and package");
+        let managed = vec![agent_pb::ManagedSoftware {
+            package_name,
+            version: version.to_owned(),
+            state: state as i32,
+            busy_with: work.to_owned(),
+            ..Default::default()
+        }];
+        *self.status.lock().unwrap() = Some(status_of(&agent_id, managed));
+    }
 }
 
 #[tonic::async_trait]
@@ -271,17 +539,24 @@ impl AgentControlService for FakeAgent {
         &self,
         _: Request<agent_pb::InstallCommand>,
     ) -> Result<Response<Self::InstallStream>, Status> {
-        let state = if *self.fail.lock().unwrap() {
-            agent_pb::InstallState::InstallFailed
-        } else {
-            agent_pb::InstallState::InstallCompleted
-        };
-        let frame = agent_pb::InstallProgress {
+        let frame = |state: agent_pb::InstallState| agent_pb::InstallProgress {
             state: state as i32,
             message: "post script exited 3, rolled back".to_owned(),
             ..Default::default()
         };
-        Ok(Response::new(Box::pin(tokio_stream::iter(vec![Ok(frame)]))))
+        let working = agent_pb::InstallState::InstallExtracting;
+        let frames = match *self.installs.lock().unwrap() {
+            Installs::Completes => vec![Ok(frame(agent_pb::InstallState::InstallCompleted))],
+            Installs::Fails => vec![Ok(frame(agent_pb::InstallState::InstallFailed))],
+            Installs::Refuses => {
+                return Err(Status::failed_precondition(
+                    "the package is busy with an install",
+                ));
+            }
+            Installs::BreaksOff => vec![Ok(frame(working)), Err(Status::unavailable("link lost"))],
+            Installs::EndsWordless => vec![Ok(frame(working))],
+        };
+        Ok(Response::new(Box::pin(tokio_stream::iter(frames))))
     }
     async fn exec(
         &self,
@@ -293,7 +568,12 @@ impl AgentControlService for FakeAgent {
         &self,
         _: Request<agent_pb::GetStatusRequest>,
     ) -> Result<Response<agent_pb::AgentStatus>, Status> {
-        Err(Status::unimplemented("fake"))
+        self.status
+            .lock()
+            .unwrap()
+            .clone()
+            .map(Response::new)
+            .ok_or_else(|| Status::unavailable("silent"))
     }
     async fn get_host_info(
         &self,
@@ -487,11 +767,12 @@ async fn a_failed_install_tells_the_fleet_why() {
     let _turn = FLEET.lock().await;
     let fleet = running_fleet(&pool, Updates::Holds).await;
     let (agent, address) = spawn_agent().await;
-    *agent.fail.lock().unwrap() = true;
+    agent.installs(Installs::Fails);
     let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
     let id = seed_signal(&pool, &serial, robot_id, &release).await;
 
-    assert!(install_signal(&pool, id).await);
+    // The agent's own word settles it, without asking what it is doing.
+    assert!(install_signal(&pool, id, &mut InstallWatch::default()).await);
 
     let (status, reason, reported) = delivery(&pool, id).await;
     assert_eq!(status, "failed");
@@ -539,7 +820,7 @@ async fn a_fleet_that_never_answers_an_outcome_does_not_hold_the_worker() {
         async move {
             let installing = tokio::spawn({
                 let pool = pool.clone();
-                async move { install_signal(&pool, id).await }
+                async move { install_signal(&pool, id, &mut InstallWatch::default()).await }
             });
             tokio::time::timeout(reach, fleet.outcome_entered())
                 .await
@@ -581,7 +862,7 @@ async fn an_outcome_the_fleet_missed_is_sent_by_the_next_tick() {
     let id = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
 
     // The fleet is down when the install fails: the failure stays owed.
-    assert!(install_signal(&pool, id).await);
+    assert!(install_signal(&pool, id, &mut InstallWatch::default()).await);
     let (status, _, reported) = delivery(&pool, id).await;
     assert_eq!(status, "failed");
     assert!(!reported, "an unreachable fleet did not hear the failure");
@@ -636,10 +917,11 @@ async fn install_again_puts_a_failed_update_back_and_installs_it() {
     let _turn = FLEET.lock().await;
     let fleet = running_fleet(&pool, Updates::Holds).await;
     let (agent, address) = spawn_agent().await;
-    *agent.fail.lock().unwrap() = true;
+    agent.installs(Installs::Fails);
     let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
     let id = seed_signal(&pool, &serial, robot_id, &release).await;
-    assert!(install_signal(&pool, id).await);
+    let mut watch = InstallWatch::default();
+    assert!(install_signal(&pool, id, &mut watch).await);
     assert_eq!(delivery(&pool, id).await.0, "failed");
 
     // A Manager runs the line but does not install on hosts.
@@ -666,9 +948,9 @@ async fn install_again_puts_a_failed_update_back_and_installs_it() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 
     // The worker picks it up again; this time the agent installs it.
-    *agent.fail.lock().unwrap() = false;
+    agent.installs(Installs::Completes);
     assert!(
-        install_signal(&pool, id).await,
+        install_signal(&pool, id, &mut watch).await,
         "the pending row is claimed again"
     );
     let (status, reason, reported) = delivery(&pool, id).await;
@@ -744,7 +1026,7 @@ async fn cancelling_tells_the_fleet_and_spares_an_install_in_progress() {
 
     // A failed update can be cancelled too.
     let failed = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
-    assert!(install_signal(&pool, failed).await);
+    assert!(install_signal(&pool, failed, &mut InstallWatch::default()).await);
     let (status, body) = act(&fx, &admin, failed, "cancel").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(delivery(&pool, failed).await.0, "cancelled");
@@ -796,7 +1078,7 @@ async fn an_outcome_carries_the_hold_ticket_it_ends() {
     let failed_ticket = Uuid::new_v4();
     let failed = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
     set_ticket(&pool, failed, failed_ticket).await;
-    assert!(install_signal(&pool, failed).await);
+    assert!(install_signal(&pool, failed, &mut InstallWatch::default()).await);
     assert!(delivery(&pool, failed).await.2, "the fleet answered");
 
     // A cancelled update, sent by the worker.
