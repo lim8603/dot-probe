@@ -246,6 +246,8 @@ impl FleetCore {
         let free = free_tasks
             .into_iter()
             .filter(|t| !planned.contains(&t.task_id))
+            // Sent, its answer awaited: a robot may have it already.
+            .filter(|t| !self.awaited_answers.contains(&t.task_id))
             .collect();
         (allocations.len(), LeftWaiting { free, named })
     }
@@ -397,6 +399,8 @@ impl FleetCore {
                         && cycle.stage == ChargeStage::Charging
                         && input.battery.is_finite()
                         && input.battery >= lowest
+                        // At or below it, the robot would go back to charge first.
+                        && input.battery > self.low_soc
                         && !input.silent
                         && !input.tripped
                 })

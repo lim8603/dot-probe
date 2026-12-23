@@ -3398,3 +3398,20 @@ fn a_restarted_fleet_takes_up_what_the_robot_holds() {
         "numbered past the number held"
     );
 }
+
+/// What a person settled about a robot's payload before a late ledger was
+/// reached stands over what that ledger still holds, both ways.
+#[test]
+fn a_late_restore_leaves_what_a_person_settled_since_boot() {
+    let (emptied, loaded, untouched) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut core = core_with_world();
+    core.settle_payload(emptied, false).unwrap();
+    core.settle_payload(loaded, true).unwrap();
+    core.restore(FleetPersistSnapshot {
+        laden: vec![emptied, untouched],
+        confirmed_empty: vec![loaded],
+        ..FleetPersistSnapshot::default()
+    });
+    assert_eq!(core.laden, [loaded, untouched].into());
+    assert_eq!(core.confirmed_empty, [emptied].into());
+}

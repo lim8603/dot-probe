@@ -46,6 +46,17 @@ impl FleetCore {
             fleet_state,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
+        // A ledger reached after boot holds older news than what was settled since.
+        let (laden, confirmed_empty): (Vec<_>, Vec<_>) = (
+            laden
+                .into_iter()
+                .filter(|robot| !self.confirmed_empty.contains(robot))
+                .collect(),
+            confirmed_empty
+                .into_iter()
+                .filter(|robot| !self.laden.contains(robot))
+                .collect(),
+        );
         self.laden.extend(laden);
         self.confirmed_empty.extend(confirmed_empty);
         for external_id in withdrawals {
