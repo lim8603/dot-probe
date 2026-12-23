@@ -193,7 +193,7 @@ def bearer() -> str:
 
 
 def live_solution() -> str:
-    live = [s for s in items(http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100", bearer()))
+    live = [s for s in items(http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100&filter[lifecycle]=live", bearer()))
             if s.get("name") == SEED_SOLUTION and s.get("lifecycle") == "live"
             and str(s.get("state", "")).startswith("Running")]
     if not live:
