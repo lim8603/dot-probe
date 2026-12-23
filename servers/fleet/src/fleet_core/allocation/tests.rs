@@ -35,6 +35,28 @@ fn a_transport_pinned_to_a_robot_drops_from_that_robot() {
     assert!(!core.carrying_robots().contains(&robot));
 }
 
+/// With fewer robots than orders, the more urgent order gets the free robot
+/// whenever it came in, and of two alike the one received first.
+#[test]
+fn waiting_orders_go_out_by_urgency_then_as_they_came_in() {
+    use probe_host_interface::{HostOrder, URGENT_PRIORITY};
+    let mut core = core_with_service_points();
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::moving("first", "A"));
+    host.submit(HostOrder::moving("low", "A").with_priority(0));
+    host.submit(HostOrder::moving("second", "A"));
+    host.submit(HostOrder::moving("urgent", "A").with_priority(URGENT_PRIORITY));
+    host.submit(HostOrder::moving("third", "A"));
+
+    let sent = run_dispatches(&mut core, &[input(Uuid::new_v4(), 10.0, 0.0, true)]);
+    let went: Vec<_> = sent
+        .iter()
+        .filter_map(|d| d.spec.external_id.as_deref())
+        .collect();
+    assert_eq!(went, ["urgent", "first", "second", "third", "low"]);
+}
+
 /// A robot the fleet remembers laden whose sensor reads it empty takes no
 /// work, not even a drop pinned to it: a person finds the payload first.
 /// Once the sensor reads it aboard again, the drop goes out.

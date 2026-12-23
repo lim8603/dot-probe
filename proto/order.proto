@@ -27,7 +27,7 @@ service OrderService {
 
 // How urgent an order is beside the others. Among orders waiting for a robot the more
 // urgent goes first, and of two alike the one received first. It takes no robot off
-// work it has. Between two robots on orders that stand in each other's way, the one on
+// work it has, and an order does not grow more urgent by waiting. Between two robots on orders that stand in each other's way, the one on
 // the less urgent order gives way (ADR-114).
 enum OrderPriority {
   ORDER_PRIORITY_LOW = 0;
