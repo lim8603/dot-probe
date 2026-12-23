@@ -112,6 +112,7 @@ const PERMISSION_LABEL_KEYS = {
   'fleet:read': 'users.permissions.fleet_read',
   'fleet:manualTask': 'users.permissions.fleet_manualTask',
   'fleet:override': 'users.permissions.fleet_override',
+  'fleet:changePriority': 'users.permissions.fleet_changePriority',
   'fleet:configRetention': 'users.permissions.fleet_configRetention',
   'fleet:configComms': 'users.permissions.fleet_configComms',
   'fleet:configSwUpdate': 'users.permissions.fleet_configSwUpdate',

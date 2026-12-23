@@ -20,7 +20,9 @@ import type { EquipmentLiveState, LiveZoneShape, RobotMarker, ZoneOccupancy } fr
 import { sharedLabelHead } from '../layout/mapLabels';
 import { useRobotModels } from '../layout/useRobotModels';
 import { DOOR_LEFT_OPEN_CODE, confirmDoorClosed } from './doors';
+import { usePermission } from '../auth/usePermission';
 import { releaseBreaker } from './breaker';
+import { changeOrderPriority, type PriorityLevel } from './orderPriority';
 import { notificationEnqueued } from '../ui/uiSlice';
 import FleetMap from './FleetMap';
 import OperationsPanel from './OperationsPanel';
@@ -128,7 +130,7 @@ import { robotTopAlarm } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { speedCapMark } from './speedCap';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
-import { robotFromLive, type ConnectionStatus, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
+import { robotFromLive, type ConnectionStatus, type OrderLive, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 import { CRASH_LOOP_STATE, useCrashLoops } from './crashLoops';
 import { useFleetSilence } from './fleetSilence';
@@ -1181,6 +1183,22 @@ export default function FleetView() {
     },
     [refreshOpsSoon],
   );
+  // The row takes its new level from the next frame, which says who set it too.
+  const canChangePriority = usePermission('fleet:changePriority');
+  const changePriority = useCallback(
+    async (order: OrderLive, priority: PriorityLevel) => {
+      const token = currentFleetToken();
+      if (!token) throw new Error(t('fleetSettings.noSession'));
+      const result = await changeOrderPriority(order.order_id, priority, token);
+      dispatch(
+        notificationEnqueued(
+          t(`orderList.result.${result}`, { order: order.external_id, level: t(`orderList.level.${priority}`) }),
+          result === 'changed' ? 'success' : 'warning',
+        ),
+      );
+    },
+    [dispatch, t],
+  );
   const withdrawSwap = useCallback(async () => {
     const token = currentFleetToken();
     if (!token) throw new Error('no session');
@@ -1533,6 +1551,7 @@ export default function FleetView() {
             allRobots={displayRobots}
             missions={displayMissions}
             orders={displayOrders}
+            onChangePriority={canChangePriority ? changePriority : undefined}
             activeAlarms={displayAlarms}
             nowMs={stripNowMs}
             unreadAlarms={unreadAlarms}

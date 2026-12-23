@@ -547,6 +547,33 @@
       "settled_by_person": "人工处理"
     }
   },
+  "orderList": {
+    "priority": "优先级",
+    "level": {
+      "0": "低",
+      "1": "普通",
+      "2": "高",
+      "3": "紧急"
+    },
+    "levelLabel": "优先级 {{level}}",
+    "by": {
+      "order": "由订单指定",
+      "upstream": "上位系统已更改",
+      "person": "人工已更改",
+      "waiting": "因等待自动提升"
+    },
+    "change": "更改优先级",
+    "submit": "更改",
+    "failed": "无法更改：{{reason}}",
+    "raisedLine": "该优先级因等待而自动提升。更改后，等待时间从现在重新计算。",
+    "rewindBlocked": "回放期间无法更改",
+    "noneWaiting": "没有等待机器人的订单",
+    "noneAssigned": "没有已分配给机器人的订单",
+    "result": {
+      "changed": "{{order}} 优先级：{{level}}",
+      "unrecorded": "{{order}} 优先级：{{level}} — 已生效，记录随后写入"
+    }
+  },
   "held": {
     "stat": "异常等待",
     "empty": "没有异常等待的订单",
@@ -1121,6 +1148,11 @@
     "info": "信息"
   },
   "export": {
+    "order": "订单",
+    "origin": "起点",
+    "destination": "目的地",
+    "payload": "载货",
+    "prioritySetBy": "优先级设定方",
     "serial": "机器人",
     "status": "状态",
     "battery": "电量(%)",

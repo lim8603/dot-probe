@@ -547,6 +547,33 @@
       "settled_by_person": "사람이 정리"
     }
   },
+  "orderList": {
+    "priority": "우선순위",
+    "level": {
+      "0": "낮음",
+      "1": "보통",
+      "2": "높음",
+      "3": "긴급"
+    },
+    "levelLabel": "우선순위 {{level}}",
+    "by": {
+      "order": "주문이 정함",
+      "upstream": "상위 시스템이 바꿈",
+      "person": "사람이 바꿈",
+      "waiting": "기다려서 저절로 올라감"
+    },
+    "change": "우선순위 바꾸기",
+    "submit": "바꾸기",
+    "failed": "바꾸지 못했습니다: {{reason}}",
+    "raisedLine": "기다려서 저절로 올라간 우선순위입니다. 바꾸면 기다린 시간을 지금부터 다시 셉니다.",
+    "rewindBlocked": "되감기 중에는 바꿀 수 없습니다",
+    "noneWaiting": "로봇을 기다리는 주문이 없습니다",
+    "noneAssigned": "로봇에 배정된 주문이 없습니다",
+    "result": {
+      "changed": "{{order}} 우선순위: {{level}}",
+      "unrecorded": "{{order}} 우선순위: {{level}} — 적용됐고, 기록은 뒤따릅니다"
+    }
+  },
   "held": {
     "stat": "예외 대기",
     "empty": "예외 대기 주문이 없습니다",
@@ -1121,6 +1148,11 @@
     "info": "정보"
   },
   "export": {
+    "order": "주문",
+    "origin": "출발지",
+    "destination": "목적지",
+    "payload": "운반물",
+    "prioritySetBy": "우선순위를 정한 쪽",
     "serial": "로봇",
     "status": "상태",
     "battery": "배터리(%)",

@@ -1,0 +1,237 @@
+import { memo, useCallback, useState } from 'react';
+import { Alert, Box, Button, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
+import { useTranslation } from 'react-i18next';
+
+import { Schedule as ClockIcon } from '../../components/icons';
+import EmptyState from '../../components/EmptyState';
+import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import { fs } from '../../theme/tokens';
+import type { OrderLive } from './fleetTypes';
+import { PRIORITY_LEVELS, priorityLevel, type PriorityLevel } from './orderPriority';
+
+export interface OrderListProps {
+  /** Open orders to list, in the order to show them. */
+  orders: OrderLive[];
+  /** Whether these wait for a robot, whose priority can still change. */
+  waiting: boolean;
+  /** Changes an order's priority; absent for a role that may not. Rejects with the fleet's reason. */
+  onChangePriority?: (order: OrderLive, priority: PriorityLevel) => Promise<void>;
+  /** Why no priority can be changed now (rewind); the buttons stay visible and disabled. */
+  blockedReason?: string;
+}
+
+/** Orders under the order tab's "assigned" and "unassigned" cells: what is open now, not a timeline. */
+export default function OrderList({ orders, waiting, onChangePriority, blockedReason }: OrderListProps) {
+  const { t } = useTranslation('fleet');
+  const [changing, setChanging] = useState<OrderLive | null>(null);
+  const label = t(waiting ? 'stats.unassigned' : 'stats.assigned');
+  const pick = useCallback((order: OrderLive) => setChanging(order), []);
+
+  return (
+    <>
+      {orders.length === 0 ? (
+        <EmptyState variant="line" title={t(waiting ? 'orderList.noneWaiting' : 'orderList.noneAssigned')} />
+      ) : (
+        <Stack spacing={0.75} role="list" aria-label={label}>
+          {orders.map((order) => (
+            <OrderRow
+              key={order.order_id}
+              order={order}
+              onChange={waiting && onChangePriority ? pick : undefined}
+              blockedReason={blockedReason}
+            />
+          ))}
+        </Stack>
+      )}
+      {/* Kept apart from the rows: a robot may take the order while the question is on screen. */}
+      {changing && onChangePriority && (
+        <ChangePriorityDialog order={changing} onClose={() => setChanging(null)} onChange={onChangePriority} />
+      )}
+    </>
+  );
+}
+
+/** Whether two frames draw one order's row alike; frames replace every order several times a second. */
+function drawsAlike(a: OrderLive, b: OrderLive): boolean {
+  return (
+    a.order_id === b.order_id &&
+    a.external_id === b.external_id &&
+    a.origin === b.origin &&
+    a.destination === b.destination &&
+    a.payload_type === b.payload_type &&
+    a.priority === b.priority &&
+    a.priority_by === b.priority_by
+  );
+}
+
+const OrderRow = memo(
+  function OrderRow({
+    order,
+    onChange,
+    blockedReason,
+  }: {
+    order: OrderLive;
+    onChange?: (order: OrderLive) => void;
+    blockedReason?: string;
+  }) {
+    const { t } = useTranslation('fleet');
+    const route = [order.origin, order.destination].filter(Boolean).join(' → ');
+    // A recording made before the fleet said who set it leaves it out.
+    const setBy = order.priority_by && order.priority_by !== 'order' ? order.priority_by : null;
+    return (
+      <Stack
+        role="listitem"
+        data-order={order.external_id}
+        spacing={0.5}
+        sx={{ px: 1.25, py: 1, borderRadius: 2, border: '1px solid', borderColor: 'divider' }}
+      >
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+          <Typography noWrap title={order.external_id} sx={{ fontSize: fs.label, fontWeight: 700, minWidth: 0, flex: 1 }}>
+            {order.external_id}
+          </Typography>
+          <PriorityMark priority={order.priority} />
+        </Stack>
+        {(route || order.payload_type) && (
+          <Typography noWrap title={route} sx={{ fontSize: fs.help, color: 'text.secondary' }}>
+            {[route, order.payload_type].filter(Boolean).join(' · ')}
+          </Typography>
+        )}
+        {(setBy || onChange) && (
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+            <Stack
+              direction="row"
+              spacing={0.5}
+              alignItems="center"
+              data-priority-by={order.priority_by}
+              sx={{ flex: 1, minWidth: 0, color: 'text.secondary' }}
+            >
+              {/* The clock sets a level waiting raised apart from one somebody chose. */}
+              {setBy === 'waiting' && <ClockIcon sx={{ fontSize: 13, flex: 'none' }} />}
+              {setBy && (
+                <Typography noWrap sx={{ fontSize: fs.help }}>
+                  {t(`orderList.by.${setBy}`)}
+                </Typography>
+              )}
+            </Stack>
+            {onChange && (
+              // A disabled button receives no pointer events, so the span carries the tooltip.
+              <Tooltip placement="top" title={blockedReason ?? ''}>
+                <Box component="span" sx={{ flex: 'none' }}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={blockedReason !== undefined}
+                    data-change-priority
+                    onClick={() => onChange(order)}
+                    sx={{ fontSize: fs.help, whiteSpace: 'nowrap' }}
+                  >
+                    {t('orderList.change')}
+                  </Button>
+                </Box>
+              </Tooltip>
+            )}
+          </Stack>
+        )}
+      </Stack>
+    );
+  },
+  (a, b) => drawsAlike(a.order, b.order) && a.onChange === b.onChange && a.blockedReason === b.blockedReason,
+);
+
+/**
+ * How urgent an order is, in words with a heavier frame for each level up. No status colour: an
+ * urgent order is not something gone wrong, and red here would hide what is.
+ */
+function PriorityMark({ priority }: { priority: number }) {
+  const { t } = useTranslation('fleet');
+  const level = priorityLevel(priority);
+  const word = level === null ? String(priority) : t(`orderList.level.${level}`);
+  return (
+    <Box
+      component="span"
+      data-priority={priority}
+      aria-label={t('orderList.levelLabel', { level: word })}
+      sx={{
+        flex: 'none',
+        px: 0.75,
+        height: 18,
+        display: 'inline-flex',
+        alignItems: 'center',
+        borderRadius: 1,
+        fontSize: fs.badge,
+        fontWeight: priority >= 2 ? 700 : 500,
+        border: '1px solid',
+        borderColor: priority >= 2 ? 'text.primary' : priority === 1 ? 'divider' : 'transparent',
+        color: priority >= 3 ? 'background.paper' : priority === 2 ? 'text.primary' : 'text.secondary',
+        bgcolor: priority >= 3 ? 'text.primary' : 'transparent',
+      }}
+    >
+      {word}
+    </Box>
+  );
+}
+
+function ChangePriorityDialog({
+  order,
+  onClose,
+  onChange,
+}: {
+  order: OrderLive;
+  onClose: () => void;
+  onChange: (order: OrderLive, priority: PriorityLevel) => Promise<void>;
+}) {
+  const { t } = useTranslation('fleet');
+  const [level, setLevel] = useState<PriorityLevel | null>(priorityLevel(order.priority));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const raised = order.priority_by === 'waiting';
+  // Choosing the level waiting raised it to is a change as well: it becomes the person's own.
+  const unchanged = level === null || (level === order.priority && !raised);
+  return (
+    <FormDialogFrame
+      open
+      narrow
+      title={t('orderList.change')}
+      subtitle={order.external_id}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (level === null) return;
+        setBusy(true);
+        setError(null);
+        onChange(order, level)
+          .then(onClose)
+          .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+          .finally(() => setBusy(false));
+      }}
+      onClose={onClose}
+      busy={busy}
+      submitDisabled={unchanged}
+      submitLabel={t('orderList.submit')}
+      banner={
+        error ? (
+          <Alert severity="error" data-priority-failed sx={{ mb: 2 }}>
+            {t('orderList.failed', { reason: error })}
+          </Alert>
+        ) : undefined
+      }
+    >
+      <ToggleButtonGroup
+        exclusive
+        fullWidth
+        value={level}
+        aria-label={t('orderList.priority')}
+        onChange={(_, next: PriorityLevel | null) => next !== null && setLevel(next)}
+      >
+        {PRIORITY_LEVELS.map((l) => (
+          <ToggleButton key={l} value={l}>
+            {t(`orderList.level.${l}`)}
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+      {raised && (
+        <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('orderList.raisedLine')}</Typography>
+      )}
+    </FormDialogFrame>
+  );
+}

@@ -458,6 +458,7 @@
       "solution_package_register": "Register software packages and releases",
       "solution_forceStop": "Force-stop software",
       "fleet_override": "Turn fleet objects off and on",
+      "fleet_changePriority": "Change order priority",
       "fleet_configRetention": "Fleet retention settings",
       "fleet_configComms": "Fleet offline threshold",
       "fleet_configSwUpdate": "Fleet software-update time limit",
@@ -1613,6 +1614,19 @@
             "label": "Least charge for work",
             "hint": "When work no other robot can take is waiting, a charging robot is sent to it from this charge on"
           },
+          "release_for_urgent": {
+            "label": "Stop charging for urgent orders",
+            "hint": "For an urgent order no other robot can take, a charging robot is let go before it reaches the least charge for work. A priority raised by waiting does not count",
+            "values": {
+              "off": "Off",
+              "urgent": "Urgent only",
+              "high": "High and urgent"
+            }
+          },
+          "release_for_urgent_soc": {
+            "label": "Least charge for urgent orders",
+            "hint": "A charging robot is let go for urgent orders from this charge on. Must be above the charge start"
+          },
           "when_done": {
             "label": "After charging, with no work",
             "hint": "Moving to a wait node frees the charger for the next robot. A site with a charger per robot can stay",
@@ -1670,6 +1684,20 @@
             "id": "IDs only"
           }
         },
+        "orders": {
+          "waiting": {
+            "label": "Priority of waiting orders",
+            "hint": "Raising keeps less urgent orders from being passed over for good while urgent ones keep coming. It goes up to urgent",
+            "values": {
+              "keep": "Leave as it is",
+              "raise": "Raise one level at a time"
+            }
+          },
+          "raise_after_s": {
+            "label": "Time per level",
+            "hint": "Each time an order has waited this long for a robot at one priority, it goes up one level"
+          }
+        },
         "stop": {
           "unstarted": {
             "label": "Unstarted work on stop",
@@ -1725,7 +1753,9 @@
       },
       "invalid": {
         "range": "Must be between 0 and 100 %",
+        "aboveStart": "Must be above the charge start",
         "belowTarget": "Must be below Charge to",
+        "raiseSeconds": "Must be a whole number from 1 to 86400",
         "wholeSeconds": "Must be a whole number, 0 or more"
       },
       "applied": "In effect on the fleet: {{value}}",
