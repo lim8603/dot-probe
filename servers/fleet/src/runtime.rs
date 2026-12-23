@@ -2397,8 +2397,10 @@ impl FleetRuntime {
     }
 
     /// Whether the fleet knows what each robot is declared: a roster has come in,
-    /// and no handover is under way that has yet to bring the payloads the
-    /// settings are worked out from.
+    /// and the boot's wait for a handover is over, which ends once the payloads
+    /// the settings are worked out from are in too. A handover that comes after
+    /// that wait was given up brings the payloads a moment after the roster, and
+    /// the settings go out again with them.
     fn settings_known(&self) -> bool {
         self.roster_heard && !self.core.awaiting_handover()
     }
