@@ -2829,7 +2829,7 @@ test('monitor view - fleet settings without recording still set the offline thre
   await page.route('**/config/retention', (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill(SETTINGS_PREFLIGHT)
-      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'off' }),
+      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, json: { error: 'off', reason_code: 'fleet.recording_off' } }),
   );
   let commsPut: Record<string, number> | null = null;
   await page.route('**/config/comms', (route) => {
@@ -2870,7 +2870,7 @@ test('monitor view - fleet settings set the robot clock thresholds, the warning 
   await page.route('**/config/retention', (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill(SETTINGS_PREFLIGHT)
-      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, body: 'off' }),
+      : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, json: { error: 'off', reason_code: 'fleet.recording_off' } }),
   );
 
   await page.goto('/fleet');
@@ -2905,7 +2905,7 @@ test('monitor view - a fleet settings read that fails leaves the dialog unreacha
   await page.route('**/config/clock-tolerance', (route) =>
     route.request().method() === 'OPTIONS'
       ? route.fulfill(SETTINGS_PREFLIGHT)
-      : route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: 'failed' }),
+      : route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, json: { error: 'failed' } }),
   );
   await page.goto('/fleet');
   await page.locator('[data-fleet-settings]').click();
@@ -3183,7 +3183,7 @@ async function mockUnreadable(page: Page, rows: typeof UNREADABLE_ROWS, status =
     rows.splice(rows.findIndex((r) => path.includes(r.order_id)), 1);
     return status === 200
       ? route.fulfill({ status, headers: CORS, contentType: 'application/json', body: JSON.stringify({ place: { kind: 'destination' } }) })
-      : route.fulfill({ status, headers: CORS, body: 'not an unreadable order' });
+      : route.fulfill({ status, headers: CORS, json: { error: 'not an unreadable order', reason_code: 'fleet.order_not_unreadable' } });
   });
   return acts;
 }

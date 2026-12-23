@@ -1,5 +1,5 @@
 import type { components } from '../../api/generatedFleet';
-import { fetchWithSession } from '../../api/sessionFetch';
+import { fleetRequest } from './fleetRest';
 import { activeFleetWsUrl } from './fleetSocket';
 
 type SubmitOrderBody = components['schemas']['SubmitOrderBody'];
@@ -65,7 +65,7 @@ export interface SubmitOrderReceipt {
 /**
  * Submits a console order to Fleet.
  *
- * @throws `Error` carrying the response text on a network failure or a non-2xx status (a 401
+ * @throws `Error` on a network failure, {@link FleetRequestError} on a non-2xx status (a 401
  *   only once the session could not be recovered).
  *   A 200 covers both admission and rejection: a rejection is the world's verdict, not a bad
  *   request (ADR-034), so it is read from `accepted` / `rejection`.
@@ -75,15 +75,11 @@ export async function submitOrder(
   token: string,
 ): Promise<SubmitOrderReceipt> {
   const wire: SubmitOrderBody = body;
-  const response = await fetchWithSession(`${fleetHttpBase()}/orders`, token, {
+  const response = await fleetRequest('/orders', token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(wire),
   });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(detail || `HTTP ${response.status}`);
-  }
   const raw = (await response.json()) as WireReceipt;
   return {
     accepted: raw.accepted,

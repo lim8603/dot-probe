@@ -55,7 +55,7 @@ async function mockEndings(page: Page, status = 200, heldSince = 0): Promise<num
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const days = Number(new URL(route.request().url()).searchParams.get('days'));
     asked.push(days);
-    if (status !== 200) return route.fulfill({ status, headers: CORS, body: 'ledger off' });
+    if (status !== 200) return route.fulfill({ status, headers: CORS, json: { error: 'ledger off', reason_code: 'fleet.ledger_not_reached' } });
     const body = { held_since_ms: heldSince, ...(TALLIES[days] ?? { days, acts: [], endings: [] }) };
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
   });

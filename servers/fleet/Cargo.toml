@@ -16,6 +16,8 @@ probe-event = { path = "../../core/probe-event" }
 probe-motion = { path = "../../core/probe-motion" }
 probe-world = { path = "../../core/probe-world" }
 probe-clock = { path = "../../core/probe-clock" }
+# The REST error body (ADR-076). Ungated: the OpenAPI export names it.
+probe-rest = { path = "../../core/probe-rest" }
 # Standing active-alarm store, the robot fault axis (ADR-054). Pulls
 # probe-robot for `AlarmGrade`; the fleet translates the contract's own
 # `AlarmGrade` into it when folding a robot report into the manager.
@@ -98,6 +100,7 @@ serve = [
     "dep:probe-proto",
     "dep:tonic",
     "dep:axum",
+    "probe-rest/axum",
     "dep:futures-util",
     "dep:jsonwebtoken",
     "dep:probe-auth",

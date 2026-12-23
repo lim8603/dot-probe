@@ -3052,6 +3052,7 @@ dependencies = [
  "probe-motion",
  "probe-orchestration",
  "probe-proto",
+ "probe-rest",
  "probe-router-astar",
  "probe-scheduler-greedy",
  "probe-tls",
@@ -3203,6 +3204,7 @@ dependencies = [
  "probe-auth",
  "probe-clock",
  "probe-proto",
+ "probe-rest",
  "probe-tls",
  "serde",
  "serde_json",
@@ -3252,6 +3254,17 @@ dependencies = [
  "async-trait",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "probe-rest"
+version = "0.1.0"
+dependencies = [
+ "axum 0.8.8",
+ "serde",
+ "serde_json",
+ "tokio",
+ "utoipa",
 ]
 
 [[package]]

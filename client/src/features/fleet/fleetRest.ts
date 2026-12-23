@@ -1,14 +1,22 @@
+import { readRefusal } from '../../api/problemText';
 import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
+import type { ProblemDetail } from '../../api/types';
+import i18n from '../../i18n';
 import { fleetHttpBase } from './orderApi';
 
-/** A non-2xx answer from Fleet: the server's text as the message, with the status beside it. */
+/**
+ * A non-2xx answer from Fleet. The message is in the operator's language where the fleet gave a
+ * code for it, and the server's sentence otherwise; `problem` is the error body. See ADR-076.
+ */
 export class FleetRequestError extends Error {
   readonly status: number;
+  readonly problem?: ProblemDetail;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, problem?: ProblemDetail) {
     super(message);
     this.name = 'FleetRequestError';
     this.status = status;
+    this.problem = problem;
   }
 }
 
@@ -17,8 +25,7 @@ export class FleetRequestError extends Error {
  * through the refresh every REST call shares.
  *
  * @param base - Fleet HTTP base; defaults to the fleet the monitoring socket targets.
- * @throws {@link FleetRequestError} carrying the server's text (or `HTTP <status>`) on a non-2xx
- *   status.
+ * @throws {@link FleetRequestError} on a non-2xx status.
  */
 export async function fleetRequest(
   path: string,
@@ -28,8 +35,8 @@ export async function fleetRequest(
 ): Promise<Response> {
   const response = await fetchWithSession(`${base}${path}`, token, init);
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new FleetRequestError(detail || `HTTP ${response.status}`, response.status);
+    const { message, problem } = await readRefusal(response, i18n.getFixedT(null, 'fleet'));
+    throw new FleetRequestError(message, response.status, problem);
   }
   return response;
 }

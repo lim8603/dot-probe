@@ -1472,17 +1472,6 @@ pub struct RobotPayloadSettled {
     pub aboard: bool,
 }
 
-/// `POST /robots/{id}/payload` refusal (409): the robot's own work says where
-/// its payload is, and which work that is.
-#[derive(Clone, Debug, serde::Serialize, ToSchema)]
-pub struct PayloadSettleRefused {
-    /// Why, in English.
-    pub error: String,
-    /// `held` when a mission of the robot is held, so the hold is settled on
-    /// the hold; `under_way` when it has work under way.
-    pub reason_code: String,
-}
-
 /// Which console order a `POST /orders` body carries, one per tab of the
 /// console's add-order dialog. Each becomes an order intent and goes through the
 /// same admission as an upstream order.

@@ -18,8 +18,10 @@ use axum::body::{Body, Bytes};
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::middleware::map_response;
+use axum::response::Response;
 use axum::routing::get;
+use probe_rest::{ErrorBody, json_errors};
 use probe_tls::TlsPeer;
 use uuid::Uuid;
 
@@ -38,6 +40,7 @@ struct Files {
 pub fn router(shelf: Arc<BundleShelf>, robots_only: bool) -> Router {
     Router::new()
         .route("/files/v1/{kind}/{hash}", get(fetch))
+        .layer(map_response(json_errors))
         .with_state(Files { shelf, robots_only })
 }
 
@@ -92,11 +95,14 @@ async fn fetch(
         .and_then(|tenant| Uuid::parse_str(&tenant).ok());
     if files.robots_only && robot.is_none() {
         tracing::warn!(peer = %peer.addr, %kind, %hash, "bundle fetch refused: the certificate names no robot");
-        return StatusCode::FORBIDDEN.into_response();
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "the client certificate names no robot",
+        );
     }
     let Some(bytes) = files.shelf.get(&kind, &hash) else {
         tracing::info!(?robot, peer = %peer.addr, %kind, %hash, "bundle fetch of a bundle not held");
-        return StatusCode::NOT_FOUND.into_response();
+        return refuse(StatusCode::NOT_FOUND, "the bundle is not held");
     };
 
     let len = bytes.len() as u64;
@@ -120,8 +126,13 @@ async fn fetch(
     };
     tracing::info!(?robot, peer = %peer.addr, %kind, %hash, status = status.as_u16(), "bundle served");
 
-    let mut response = Response::new(Body::from(body));
-    *response.status_mut() = status;
+    let mut response = if status == StatusCode::RANGE_NOT_SATISFIABLE {
+        refuse(status, "the range names no byte of the bundle")
+    } else {
+        let mut response = Response::new(Body::from(body));
+        *response.status_mut() = status;
+        response
+    };
     let out = response.headers_mut();
     out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     if status != StatusCode::RANGE_NOT_SATISFIABLE {
@@ -141,6 +152,11 @@ async fn fetch(
         out.insert(header::CONTENT_RANGE, range);
     }
     response
+}
+
+/// The error body under `status`; only a robot's agent reads these.
+fn refuse(status: StatusCode, sentence: &str) -> Response {
+    probe_rest::response(status, ErrorBody::new(sentence))
 }
 
 /// A `Range` that names no byte of the bundle: answered 416.

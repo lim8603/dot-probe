@@ -27,6 +27,8 @@ uuid = { workspace = true, optional = true }
 # Server's HS256 access tokens, same contract as the Fleet's (ADR-029).
 axum = { workspace = true, optional = true }
 probe-auth = { path = "../../core/probe-auth", optional = true }
+# The REST error body (ADR-076).
+probe-rest = { path = "../../core/probe-rest", features = ["axum"], optional = true }
 # `OrderWithdrawer` is a `dyn` trait with an async method — the HTTP layer must
 # stay free of tonic, so the runner supplies the gRPC half.
 async-trait = { workspace = true, optional = true }
@@ -46,6 +48,7 @@ serve = [
     "dep:uuid",
     "dep:axum",
     "dep:probe-auth",
+    "dep:probe-rest",
     "dep:async-trait",
     "dep:probe-tls",
 ]

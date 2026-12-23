@@ -186,5 +186,14 @@
     "pause": "Pause",
     "resume": "Resume",
     "edit": "Edit"
+  },
+  "server": {
+    "order_sim": {
+      "token_refused": "The order simulator did not accept your sign-in — sign in again",
+      "role_required": "The order simulator takes the Developer or Administrator role",
+      "not_started": "No solution has started this simulator yet — start one in simulation mode",
+      "withdrawal_not_taken": "The fleet did not take the cancellation",
+      "fleet_unreachable": "The fleet could not be reached, so the order was not cancelled — check that it is running"
+    }
   }
 }

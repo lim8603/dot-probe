@@ -91,7 +91,7 @@ describe('fleetOpsHistory — fetchTimelineThroughput', () => {
     expect(fetchMock).toHaveBeenLastCalledWith('http://host/timeline/throughput?window_minutes=120', expect.anything());
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response));
-    await expect(fetchTimelineThroughput('http://host', 'tok')).rejects.toThrow('timeline:503');
+    await expect(fetchTimelineThroughput('http://host', 'tok')).rejects.toMatchObject({ status: 503 });
   });
 });
 
@@ -138,7 +138,7 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
 
   it('getRetention throws with the status on a non-ok response (503 = recording off)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response));
-    await expect(getRetention('http://host', 'tok')).rejects.toThrow('retention:503');
+    await expect(getRetention('http://host', 'tok')).rejects.toMatchObject({ status: 503 });
   });
 
   it('putRetention PUTs the two values as JSON with the bearer token', async () => {
@@ -162,7 +162,7 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 } as Response));
     await expect(
       putRetention('http://host', 'tok', { ops_history_retention_days: 7, rewind_retention_hours: 12 }),
-    ).rejects.toThrow('retention:403');
+    ).rejects.toMatchObject({ status: 403 });
   });
 });
 

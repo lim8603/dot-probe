@@ -9,8 +9,10 @@
 //! feature (`crate::serve`), while the contract must export from the default
 //! build. Their doc comments become the operation descriptions.
 
+use probe_rest::ErrorBody;
 use utoipa::OpenApi;
 
+use crate::message_codes::MessageCode;
 use crate::wire;
 
 /// `GET /rewind/manifest` — the recording's shape (ADR-042).
@@ -28,9 +30,9 @@ use crate::wire;
                            tail exists past the last one.",
             body = wire::RewindManifest
         ),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 500, description = "The recording could not be read"),
-        (status = 503, description = "Rewind recording not configured")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The recording could not be read", body = ErrorBody),
+        (status = 503, description = "Rewind recording not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -70,10 +72,10 @@ fn rewind_manifest_doc() {}
                            A wall-clock request no run was recording at is empty.",
             body = wire::RewindWindow
         ),
-        (status = 400, description = "Neither or both of `at_ms` and `at_wall_ms`"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 500, description = "The recording could not be read"),
-        (status = 503, description = "Rewind recording not configured")
+        (status = 400, description = "Neither or both of `at_ms` and `at_wall_ms`", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The recording could not be read", body = ErrorBody),
+        (status = 503, description = "Rewind recording not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -104,10 +106,10 @@ fn rewind_window_doc() {}
                            and the event that stands for each.",
             body = wire::RewindMarks
         ),
-        (status = 400, description = "`to_wall_ms` is not after `from_wall_ms`"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 500, description = "The index could not be read"),
-        (status = 503, description = "Ops-history indexing not configured")
+        (status = 400, description = "`to_wall_ms` is not after `from_wall_ms`", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The index could not be read", body = ErrorBody),
+        (status = 503, description = "Ops-history indexing not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -126,9 +128,9 @@ fn rewind_marks_doc() {}
     ),
     responses(
         (status = 200, description = "Per-(category, grade) counts within the day window.", body = wire::TimelineSummary),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 500, description = "The ops-history query failed"),
-        (status = 503, description = "Ops-history indexing not configured")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The ops-history query failed", body = ErrorBody),
+        (status = 503, description = "Ops-history indexing not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -149,9 +151,9 @@ fn timeline_summary_doc() {}
     ),
     responses(
         (status = 200, description = "A page of events newest-first plus `next_cursor` (null on the last page).", body = wire::TimelineList),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 500, description = "The ops-history query failed"),
-        (status = 503, description = "Ops-history indexing not configured")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The ops-history query failed", body = ErrorBody),
+        (status = 503, description = "Ops-history indexing not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -170,9 +172,9 @@ fn timeline_list_doc() {}
     ),
     responses(
         (status = 200, description = "The window's received orders and completed order/mission/task counts plus the window.", body = wire::TimelineThroughput),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 500, description = "The ops-history query failed"),
-        (status = 503, description = "Ops-history indexing not configured")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 500, description = "The ops-history query failed", body = ErrorBody),
+        (status = 503, description = "Ops-history indexing not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -186,8 +188,8 @@ fn timeline_throughput_doc() {}
     path = "/config/retention",
     responses(
         (status = 200, description = "The two retention axes and the read-only calendar-day boundary.", body = wire::RetentionSettings),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 503, description = "Recording (and thus retention config) not configured")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -202,11 +204,11 @@ fn config_retention_get_doc() {}
     request_body = wire::RetentionUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::RetentionSettings),
-        (status = 400, description = "A value below 1 (both must be at least 1 of their unit), or a malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 500, description = "Applied for this run but could not be persisted"),
-        (status = 503, description = "Recording (and thus retention config) not configured")
+        (status = 400, description = "A value below 1 (both must be at least 1 of their unit), or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Applied for this run but could not be persisted", body = ErrorBody),
+        (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -219,7 +221,7 @@ fn config_retention_put_doc() {}
     path = "/config/comms",
     responses(
         (status = 200, description = "The offline threshold and its range, in seconds.", body = wire::CommsSettings),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -233,7 +235,7 @@ fn config_comms_get_doc() {}
     path = "/config/sw-update",
     responses(
         (status = 200, description = "The software-update time limit and its range, in minutes.", body = wire::SwUpdateSettings),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -249,8 +251,8 @@ fn config_sw_update_get_doc() {}
     path = "/policy/applied",
     responses(
         (status = 200, description = "The policy applied now and where it came from.", body = wire::AppliedPolicyBody),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -265,11 +267,11 @@ fn policy_applied_doc() {}
     request_body = wire::SwUpdateSettingsUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::SwUpdateSettings),
-        (status = 400, description = "A value outside the range, or a malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 500, description = "Not saved; nothing changed"),
-        (status = 503, description = "The fleet database is configured but not reached")
+        (status = 400, description = "A value outside the range, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -283,7 +285,7 @@ fn config_sw_update_put_doc() {}
     path = "/config/drive-stall",
     responses(
         (status = 200, description = "The drive-stall limit and its range, in seconds.", body = wire::DriveStallSettings),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -298,11 +300,11 @@ fn config_drive_stall_get_doc() {}
     request_body = wire::DriveStallSettingsUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::DriveStallSettings),
-        (status = 400, description = "A value outside the range, or a malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 500, description = "Not saved; nothing changed"),
-        (status = 503, description = "The fleet database is configured but not reached")
+        (status = 400, description = "A value outside the range, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -316,7 +318,7 @@ fn config_drive_stall_put_doc() {}
     path = "/config/clock-tolerance",
     responses(
         (status = 200, description = "The clock thresholds and their range.", body = wire::ClockToleranceSettings),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -331,11 +333,11 @@ fn config_clock_tolerance_get_doc() {}
     request_body = wire::ClockToleranceSettingsUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::ClockToleranceSettings),
-        (status = 400, description = "A threshold outside the range, the warning one past the error one, or a malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 500, description = "Not saved; nothing changed"),
-        (status = 503, description = "The fleet database is configured but not reached")
+        (status = 400, description = "A threshold outside the range, the warning one past the error one, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -349,7 +351,7 @@ fn config_clock_tolerance_put_doc() {}
     path = "/config/layout-rollout",
     responses(
         (status = 200, description = "The layout rollout and its ranges.", body = wire::LayoutRolloutSettings),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -364,11 +366,11 @@ fn config_layout_rollout_get_doc() {}
     request_body = wire::LayoutRolloutSettingsUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::LayoutRolloutSettings),
-        (status = 400, description = "A value outside its range, or a malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 500, description = "Not saved; nothing changed"),
-        (status = 503, description = "The fleet database is configured but not reached")
+        (status = 400, description = "A value outside its range, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -382,11 +384,11 @@ fn config_layout_rollout_put_doc() {}
     request_body = wire::CommsUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::CommsSettings),
-        (status = 400, description = "A value outside the range, or a malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 500, description = "Not saved; nothing changed"),
-        (status = 503, description = "The fleet database is configured but not reached")
+        (status = 400, description = "A value outside the range, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -399,8 +401,8 @@ fn config_comms_put_doc() {}
     path = "/world",
     responses(
         (status = 200, description = "Current and reserved world, and the missions and charge cycles the swap waits for.", body = wire::WorldSwapStatus),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -413,10 +415,10 @@ fn world_get_doc() {}
     path = "/world/withdraw",
     responses(
         (status = 200, description = "Withdrawn; the status after (same shape as the GET).", body = wire::WorldSwapStatus),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "Authenticated but below Administrator"),
-        (status = 409, description = "No world swap is reserved"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 409, description = "No world swap is reserved", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -429,8 +431,8 @@ fn world_withdraw_doc() {}
     path = "/missions/held",
     responses(
         (status = 200, description = "Every held mission.", body = Vec<wire::HeldMission>),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -445,10 +447,10 @@ fn held_missions_doc() {}
     responses(
         (status = 200, description = "Resumed.", body = wire::HeldMissionResumed),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "The mission is not held"),
-        (status = 409, description = "Withdrawn or overdue: settle it instead"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "The mission is not held", body = ErrorBody),
+        (status = 409, description = "Withdrawn or overdue: settle it instead", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -464,10 +466,10 @@ fn resume_held_doc() {}
     responses(
         (status = 200, description = "Settled; where the payload is.", body = wire::HeldMissionSettled),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
-        (status = 400, description = "Unknown outcome, or `elsewhere` without a place"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "The mission is not held"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 400, description = "Unknown outcome, or `elsewhere` without a place", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "The mission is not held", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -484,11 +486,11 @@ fn settle_held_doc() {}
     responses(
         (status = 200, description = "Settled; what the fleet now remembers.", body = wire::RobotPayloadSettled),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
-        (status = 400, description = "Malformed body"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "No such robot in this fleet"),
-        (status = 409, description = "The robot has work under way or held: settle that work instead", body = wire::PayloadSettleRefused),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 400, description = "Malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "No such robot in this fleet", body = ErrorBody),
+        (status = 409, description = "The robot has work under way or held: settle that work instead", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -503,9 +505,9 @@ fn settle_payload_doc() {}
     responses(
         (status = 200, description = "Cleared and recorded.", body = wire::DoorClosed),
         (status = 202, description = "Cleared, but the fleet database has not recorded who did it", body = wire::DoorClosed),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 409, description = "No door_left_open alarm stands against the door"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 409, description = "No door_left_open alarm stands against the door", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -522,10 +524,10 @@ fn confirm_door_closed_doc() {}
     responses(
         (status = 200, description = "Released and recorded.", body = wire::BreakerReleased),
         (status = 202, description = "Released, but the fleet database has not recorded who did it", body = wire::BreakerReleased),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "No such robot in this fleet"),
-        (status = 409, description = "The robot's circuit breaker has not tripped"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "No such robot in this fleet", body = ErrorBody),
+        (status = 409, description = "The robot's circuit breaker has not tripped", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -540,9 +542,9 @@ fn release_breaker_doc() {}
     params(("id" = String, Path, description = "Robot id")),
     responses(
         (status = 200, description = "What the robot last reported; `reported` is null from a robot that does not report them.", body = wire::RobotDriveLimits),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "No such robot in this fleet"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "No such robot in this fleet", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -560,11 +562,11 @@ fn drive_limits_doc() {}
     responses(
         (status = 200, description = "Sent on.", body = wire::HeldMissionResumed),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
-        (status = 400, description = "No place, or one the running world does not have"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "The mission is not held"),
-        (status = 409, description = "More than one drive is left: settle it instead"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 400, description = "No place, or one the running world does not have", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "The mission is not held", body = ErrorBody),
+        (status = 409, description = "More than one drive is left: settle it instead", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -578,7 +580,7 @@ fn redirect_held_doc() {}
     path = "/orders/unreadable",
     responses(
         (status = 200, description = "Oldest first; empty without a ledger.", body = [wire::UnreadableOrder]),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -596,10 +598,10 @@ fn unreadable_orders_doc() {}
     responses(
         (status = 200, description = "Settled; where the payload is.", body = wire::HeldMissionSettled),
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
-        (status = 400, description = "Unknown outcome, or `elsewhere` without a place"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 404, description = "Not an unfinished order this fleet cannot read"),
-        (status = 503, description = "The fleet loop is not running")
+        (status = 400, description = "Unknown outcome, or `elsewhere` without a place", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "Not an unfinished order this fleet cannot read", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -614,8 +616,8 @@ fn settle_unreadable_doc() {}
     params(("days" = Option<u32>, Query, description = "Days back from now; 7 when absent, at most 90")),
     responses(
         (status = 200, description = "The tally.", body = wire::OrderEndingTally),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 503, description = "The order ledger is off or not reached")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 503, description = "The order ledger is off or not reached", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -628,7 +630,7 @@ fn order_endings_doc() {}
     path = "/status",
     responses(
         (status = 200, description = "Boot phase, epoch, host and the solution served.", body = wire::FleetRunStatus),
-        (status = 401, description = "Missing, invalid, or non-access bearer token")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -641,9 +643,9 @@ fn status_doc() {}
     path = "/estop/release",
     responses(
         (status = 200, description = "Released: dispatch resumes once each robot is released at the vehicle"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "The role is below Administrator"),
-        (status = 409, description = "No emergency stop is latched")
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "The role is below Administrator", body = ErrorBody),
+        (status = 409, description = "No emergency stop is latched", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -659,10 +661,10 @@ fn estop_release_doc() {}
     request_body = wire::SubmitOrderBody,
     responses(
         (status = 200, description = "Judged: accepted with its order id, or refused with the reason.", body = wire::SubmitOrderReceipt),
-        (status = 400, description = "Malformed: a field its kind needs is missing, or the body is not JSON"),
-        (status = 401, description = "Missing, invalid, or non-access bearer token"),
-        (status = 403, description = "A software update below Administrator"),
-        (status = 503, description = "The fleet is on standby, starting, stopping or shutting down")
+        (status = 400, description = "Malformed: a field its kind needs is missing, or the body is not JSON", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "A software update below Administrator", body = ErrorBody),
+        (status = 503, description = "The fleet is on standby, starting, stopping or shutting down", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -674,7 +676,7 @@ fn submit_order_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header.",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
         version = "0.1.0"
     ),
     paths(
@@ -796,7 +798,8 @@ fn submit_order_doc() {}
         wire::HeldActCount,
         wire::HeldMissionSettled,
         wire::RobotPayloadSettled,
-        wire::PayloadSettleRefused,
+        ErrorBody,
+        MessageCode,
         wire::DoorClosed,
         wire::BreakerReleased,
         wire::HeldMissionResumed,
@@ -873,7 +876,8 @@ mod tests {
             "HeldActCount",
             "HeldMissionSettled",
             "RobotPayloadSettled",
-            "PayloadSettleRefused",
+            "ErrorBody",
+            "MessageCode",
             "DoorClosed",
             "HeldMissionResumed",
             "UnreadableOrder",
@@ -881,6 +885,25 @@ mod tests {
             "FleetRunStatus",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
+        }
+    }
+
+    /// Every error the contract names answers with the error body.
+    #[test]
+    fn every_documented_error_answers_the_error_body() {
+        let doc = serde_json::to_value(ApiDoc::openapi()).expect("json");
+        for (path, operations) in doc["paths"].as_object().expect("paths") {
+            for (method, operation) in operations.as_object().expect("operations") {
+                for (status, answer) in operation["responses"].as_object().expect("responses") {
+                    if status.starts_with('4') || status.starts_with('5') {
+                        assert_eq!(
+                            answer["content"]["application/json"]["schema"]["$ref"],
+                            "#/components/schemas/ErrorBody",
+                            "{method} {path} {status}"
+                        );
+                    }
+                }
+            }
         }
     }
 

@@ -1326,5 +1326,34 @@
       "robotClock": "Robot clock"
     },
     "inEffect": "In effect {{applied}} {{unit}}"
+  },
+  "server": {
+    "held": "The robot's work is on hold — settle the hold instead",
+    "under_way": "The robot has work under way — settle it on that work",
+    "fleet": {
+      "token_refused": "The fleet did not accept your sign-in — sign in again. If it keeps happening, check the server clocks and the token secret",
+      "administrator_required": "Only Administrator and above can do this",
+      "not_answering": "The fleet loop is not answering — the fleet may be stopping. Check the fleet and try again",
+      "standby": "A standby fleet takes no orders — send it to the active fleet",
+      "starting": "The fleet is starting and waits for its solution's handover — send it again shortly",
+      "stopping": "The fleet is stopping — send it again once it is back up",
+      "no_estop_latched": "No emergency stop is latched, so there is nothing to release",
+      "mission_not_held": "The mission is not on hold — it has already been dealt with. Check the list again",
+      "mission_not_resumable": "The order is not wanted any more, so it cannot be resumed — settle it by saying where the payload is",
+      "mission_not_redirectable": "The work left is not a single drive, so it cannot be sent elsewhere — settle it instead",
+      "unknown_place": "The place is not one to stand on in the running world — choose another destination; pass-through nodes and charging spots cannot be chosen",
+      "unknown_robot": "This fleet holds no such robot — check which solution the fleet is serving",
+      "breaker_not_tripped": "This robot's breaker has not tripped, so there is nothing to release",
+      "door_not_left_open": "No door-left-open alarm stands for this door — it has closed or someone confirmed it already",
+      "no_world_swap_reserved": "No world swap is reserved — it has already happened or was withdrawn",
+      "order_not_unreadable": "Not an unfinished order this fleet cannot read — it has been settled or the fleet has taken it back",
+      "ledger_not_reached": "The order ledger is off or not reached — check the fleet database",
+      "database_not_reached": "The fleet database is not reached, so the setting was not kept — check the database and save again",
+      "setting_not_saved": "The setting could not be saved; nothing changed — save again",
+      "retention_not_saved": "Retention applies for this run but could not be saved — save again",
+      "retention_not_saved_for_pair": "Retention applies on this host but is not saved for the pair — check the fleet database and save again",
+      "recording_off": "Recording is not configured, so rewind and retention are unavailable",
+      "history_off": "Operations history is not configured"
+    }
   }
 }

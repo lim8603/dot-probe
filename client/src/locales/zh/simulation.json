@@ -186,5 +186,14 @@
     "pause": "暂停",
     "resume": "恢复",
     "edit": "编辑"
+  },
+  "server": {
+    "order_sim": {
+      "token_refused": "订单模拟器未接受登录信息 — 请重新登录",
+      "role_required": "订单模拟器仅限 Developer 或 Administrator 角色使用",
+      "not_started": "尚无解决方案启动此模拟器 — 请以模拟模式启动一个解决方案",
+      "withdrawal_not_taken": "管控未受理取消请求",
+      "fleet_unreachable": "无法连接管控，订单未取消 — 请确认管控正在运行"
+    }
   }
 }
