@@ -15,12 +15,14 @@ export type AppliedPolicyBody = fleetComponents['schemas']['AppliedPolicyBody'];
  * - `other`: the fleet answered, but its policy came from another solution's handover (or none
  *   yet), so its values say nothing about this one.
  * - `failed`: the fleet's address or its answer could not be read; `reason` is the server's text.
+ * - `noSession`: there is no fleet token to ask with.
  */
 export type AppliedPolicy =
   | { state: 'idle' }
   | { state: 'loading' }
   | { state: 'ok'; body: AppliedPolicyBody }
   | { state: 'other' }
+  | { state: 'noSession' }
   | { state: 'failed'; reason: string };
 
 /**
@@ -40,13 +42,14 @@ export function useAppliedPolicy(solutionId: string, running: boolean): AppliedP
       if (!signal.aborted) setResult({ key, value });
     };
     (async () => {
-      const answer = await apiClient
-        .get<FleetConsole>(`/solutions/${encodeURIComponent(solutionId)}/fleet-console`, { signal })
-        .catch(() => null);
-      const urls = consoleUrlsOf(answer);
+      const answer = await apiClient.get<FleetConsole>(
+        `/solutions/${encodeURIComponent(solutionId)}/fleet-console`,
+        { signal },
+      );
+      const urls = consoleUrlsOf(answer) ?? [];
       const token = currentFleetToken();
-      if (urls === null || urls.length === 0 || !token) {
-        settle({ state: 'failed', reason: urls === null ? 'fleet-console' : 'token' });
+      if (!token) {
+        settle({ state: 'noSession' });
         return;
       }
       const isOurs = (body: AppliedPolicyBody) =>

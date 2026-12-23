@@ -133,6 +133,8 @@ export interface OperationsPanelProps {
   onLoadMore?: () => void;
   moreAvailable?: boolean;
   moreLoading?: boolean;
+  /** Why the last page could not be read; said above the button, which tries again. */
+  moreError?: string | null;
   /** Display time in sim ms for active alarm elapsed times (live = latest, rewind = playhead). */
   nowMs: number | null;
   unreadAlarms: number;
@@ -213,6 +215,7 @@ export default function OperationsPanel({
   onLoadMore,
   moreAvailable = false,
   moreLoading = false,
+  moreError = null,
   nowMs,
   unreadAlarms,
   selectedRobotId,
@@ -693,7 +696,12 @@ export default function OperationsPanel({
              * disappears once everything is pulled, and count and list then match.
              */}
             {onLoadMore && moreAvailable && (
-              <Box sx={{ display: 'flex', justifyContent: 'center', pt: 1 }}>
+              <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', pt: 1 }}>
+                {moreError && (
+                  <Typography data-ops-more-failed sx={{ fontSize: fs.help, color: 'probe.errorText', textAlign: 'center' }}>
+                    {t('control.loadMoreFailed', { detail: moreError })}
+                  </Typography>
+                )}
                 <Button
                   variant="text"
                   onClick={onLoadMore}

@@ -1092,6 +1092,7 @@ export default function FleetMap({
         rows={overrides.rows}
         delivery={overrides.delivery}
         deliveryUnknown={overrides.deliveryUnknown}
+        deliveryError={overrides.deliveryError}
         canWrite={canOverride}
         waitingReason={
           overrideBlock === 'override.waitingForFleet' ? t('override.waitingForFleet') : undefined

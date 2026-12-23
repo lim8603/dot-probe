@@ -340,6 +340,7 @@ function UserActivityPanel({ userId }: { userId: string }) {
   // A user change remounts this section through its `key`, so nothing is reset here.
   const requestKey = `${kind}:${page}`;
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const loading = loadedKey !== requestKey;
   const selectKind = (next: ActivityKind) => {
     setKind(next);
@@ -354,11 +355,14 @@ function UserActivityPanel({ userId }: { userId: string }) {
       .get<Paged<UserActivity>>(`/users/${userId}/activities?${qs}`)
       .then((paged) => {
         if (cancelled) return;
+        setLoadError(null);
         setTotal(paged.total);
         setRows((prev) => (page === 0 ? paged.items : [...prev, ...paged.items]));
       })
-      .catch(() => {
-        if (!cancelled) setTotal(0);
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setTotal(0);
+        setLoadError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
         if (!cancelled) setLoadedKey(requestKey);
@@ -427,14 +431,22 @@ function UserActivityPanel({ userId }: { userId: string }) {
             ))}
             {!loading && rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} sx={{ color: 'probe.textFaint', textAlign: 'center', py: 2.5 }}>
-                  {t('users.activity.empty')}
+                <TableCell
+                  colSpan={5}
+                  sx={{ color: loadError ? 'error.main' : 'probe.textFaint', textAlign: 'center', py: 2.5 }}
+                >
+                  {loadError ? t('users.activity.loadFailed', { detail: loadError }) : t('users.activity.empty')}
                 </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </Box>
+      {rows.length > 0 && loadError && (
+        <Typography variant="caption" color="error" sx={{ display: 'block', mt: 1 }}>
+          {t('users.activity.loadFailed', { detail: loadError })}
+        </Typography>
+      )}
       {rows.length < total && (
         <Button sx={{ mt: 1 }} disabled={loading} onClick={() => setPage((p) => p + 1)}>
           {t('users.activity.more', { shown: rows.length, total })}

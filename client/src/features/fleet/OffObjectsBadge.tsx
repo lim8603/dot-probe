@@ -50,6 +50,8 @@ export interface OffObjectsBadgeProps {
    * instead of repeating the last answer, which may no longer hold.
    */
   deliveryUnknown?: boolean;
+  /** Why that read failed, said under the warning. */
+  deliveryError?: string | null;
 }
 
 const SLOT_SELECTOR = '[data-rewind-off-slot]';
@@ -71,6 +73,7 @@ export default function OffObjectsBadge({
   onPick,
   delivery = null,
   deliveryUnknown = false,
+  deliveryError = null,
 }: OffObjectsBadgeProps) {
   const { t } = useTranslation('fleet');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -176,6 +179,9 @@ export default function OffObjectsBadge({
                 ? t(behindKey)
                 : `${t(behindKey)} ${t('override.delivery.retrying')}`}
             </Typography>
+            {deliveryUnknown && deliveryError && (
+              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{deliveryError}</Typography>
+            )}
             {!deliveryUnknown && delivery?.attempted_at && (
               <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
                 {t('override.delivery.lastAttempt', {

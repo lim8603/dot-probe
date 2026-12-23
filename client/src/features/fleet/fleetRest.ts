@@ -21,6 +21,18 @@ export class FleetRequestError extends Error {
 }
 
 /**
+ * How a fleet request failed, for a screen to word: the fleet's own reason, no answer at all, or
+ * no fleet token to ask with.
+ */
+export type FleetFailure = { kind: 'refused'; detail: string } | { kind: 'noAnswer' } | { kind: 'noSession' };
+
+/** Tells a fleet that said why from one that did not answer (`fetch` rejects with a `TypeError`). */
+export function fleetFailureOf(error: unknown): FleetFailure {
+  if (error instanceof TypeError || error instanceof DOMException) return { kind: 'noAnswer' };
+  return { kind: 'refused', detail: error instanceof Error ? error.message : String(error) };
+}
+
+/**
  * One request to Fleet's REST surface with the bearer token, reviving an expired access token once
  * through the refresh every REST call shares.
  *

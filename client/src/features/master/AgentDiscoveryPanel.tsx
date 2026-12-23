@@ -18,7 +18,7 @@ import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
-import { type components } from '../../api/types';
+import { ApiError, type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
 import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
@@ -78,7 +78,10 @@ interface ApproveDraft {
   hostAddress: string;
   /** Manual registration only; on the discovery path the ledger picks the build from the OS the candidate reported. */
   artifactId: string;
-  /** Move a host another server holds to this one; the agent refuses otherwise (ADR-047 Amendment 2). */
+  /**
+   * Enroll a host that is already enrolled: with another server, or with this one by an approval
+   * whose row is gone. The agent refuses otherwise (ADR-047 Amendment 2).
+   */
   takeOver: boolean;
 }
 
@@ -92,6 +95,7 @@ type BlockedReason =
   | 'robot'
   | 'equipment'
   | 'takeOver'
+  | 'enrollAgain'
   | 'rebindTarget';
 
 interface Props {
@@ -134,6 +138,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const [draft, setDraft] = useState<ApproveDraft | null>(null);
   const [approving, setApproving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The candidate list could not be read, or the last scan failed; what is listed may be old. */
+  const [listError, setListError] = useState<{ key: 'listFailed' | 'scanFailed'; detail: string } | null>(null);
+  /**
+   * The server refused the approval because this host is enrolled with it already, by an approval
+   * whose row is gone. The candidate carries no sign of it, so the choice to enroll it again opens
+   * only on that refusal.
+   */
+  const [enrolledBefore, setEnrolledBefore] = useState(false);
 
   /** Releases offered as the build installed on this host (every package, newest first). */
   const [agentReleases, setAgentReleases] = useState<SwRelease[]>([]);
@@ -170,8 +182,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const loadCandidates = useCallback(() => {
     void apiClient
       .get<AgentCandidate[]>('/agent-discovery/candidates')
-      .then(setCandidates)
-      .catch(() => setCandidates([]));
+      .then((rows) => {
+        setCandidates(rows);
+        setListError(null);
+      })
+      .catch((e: Error) => {
+        setCandidates((held) => held ?? []);
+        setListError({ key: 'listFailed', detail: e.message });
+      });
   }, []);
 
   useEffect(() => {
@@ -193,11 +211,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   function rescan() {
     setScanning(true);
-    setError(null);
+    setListError(null);
     void apiClient
       .post<AgentCandidate[]>('/agent-discovery/scan', {})
       .then(setCandidates)
-      .catch((e: Error) => setError(e.message))
+      .catch((e: Error) => setListError({ key: 'scanFailed', detail: e.message }))
       .finally(() => setScanning(false));
   }
 
@@ -286,6 +304,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   function pick(candidate: AgentCandidate) {
     setSelectedId(candidate.agent_id);
     setError(null);
+    setEnrolledBefore(false);
     setRebindTo(null);
     // Prefill; machines built from a cloned image may all report the same name.
     setDraft(emptyDraft(candidate.host_name, false));
@@ -294,6 +313,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   function openManual() {
     setSelectedId(null);
     setError(null);
+    setEnrolledBefore(false);
     setRebindTo(null);
     setDraft(emptyDraft('', true));
   }
@@ -358,7 +378,13 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
     void request
       .then(finish)
-      .catch((e: Error) => setError(e.message))
+      .catch((e: Error) => {
+        if (e instanceof ApiError && e.problem?.reason_code === 'agent.enrolled_here_before') {
+          setEnrolledBefore(true);
+        } else {
+          setError(e.message);
+        }
+      })
       .finally(() => setApproving(false));
   }
 
@@ -373,6 +399,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     if (draft.hostKind === 'Robot' && !draft.robotInstanceId) return 'robot';
     if (draft.hostKind === 'Equipment' && !draft.equipmentId) return 'equipment';
     if (!draft.manual && selected?.owned_elsewhere && !draft.takeOver) return 'takeOver';
+    if (!draft.manual && enrolledBefore && !draft.takeOver) return 'enrollAgain';
     return null;
   })();
   const rebindBlocked: BlockedReason | null = approving ? 'busy' : !rebindTo ? 'rebindTarget' : null;
@@ -395,11 +422,17 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               )}
             </Stack>
 
+            {listError && (
+              <Alert severity="error" variant="outlined" sx={{ flex: 'none', fontSize: fs.body }}>
+                {t(`software.discovery.${listError.key}`, { detail: listError.detail })}
+              </Alert>
+            )}
+
             {candidates === null ? (
               <Typography variant="body2" color="text.secondary">
                 {t('swPackages.detail.familyLoading')}
               </Typography>
-            ) : shown.length === 0 ? (
+            ) : candidates.length === 0 && listError ? null : shown.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ px: 0.5, py: 1 }}>
                 {t('software.discovery.empty')}
               </Typography>
@@ -569,6 +602,27 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                   </Stack>
                 )}
 
+                {/* Enrolled here by an approval whose row is gone: enrolling it again is the way through. */}
+                {!draft.manual && enrolledBefore && !selected?.owned_elsewhere && (
+                  <Stack spacing={1}>
+                    <Alert severity="warning" variant="outlined" sx={{ fontSize: fs.body }}>
+                      {t('software.discovery.enrolledBeforeTitle')}
+                    </Alert>
+                    <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.7 }}>
+                      {t('software.discovery.enrolledBeforeBody')}
+                    </Typography>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={draft.takeOver}
+                          onChange={(e) => setDraft({ ...draft, takeOver: e.target.checked })}
+                        />
+                      }
+                      label={t('software.discovery.enrollAgain')}
+                    />
+                  </Stack>
+                )}
+
                 {/* Hardware facts of this host. Approval does not require them; they inform the decision. */}
                 {!draft.manual && (hostInfo || hostInfoError) && (
                   <Box>
@@ -577,7 +631,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     </Typography>
                     {hostInfoError ? (
                       <Typography sx={{ fontSize: fs.label, color: 'text.secondary', lineHeight: 1.6 }}>
-                        {t('software.discovery.hostInfoUnavailable')}
+                        {t('software.discovery.hostInfoUnavailable', { detail: hostInfoError })}
                       </Typography>
                     ) : (
                       hostInfo && (

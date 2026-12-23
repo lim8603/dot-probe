@@ -386,14 +386,14 @@ function RunStatus({ snapshot, error }: { snapshot: SimSnapshot; error: OrderSim
  */
 function RunControls({ url, snapshot }: Run) {
   const { t } = useTranslation('simulation');
-  const { busy, failed, reason, send } = useRunControl(url);
+  const { busy, failure, send } = useRunControl(url);
   // No scenario to start. Shipped builds have no file path (ADR-070), so `none` means no solution
   // has started this simulator yet. A stopped scenario does not count: it must be resumable.
   const cannotStart = !snapshot.running && snapshot.config_source === 'none';
   return (
     <>
-      {failed && (
-        <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>{reason ?? t('runBar.controlFailed')}</Typography>
+      {failure !== null && (
+        <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>{t('runBar.controlFailed', { detail: failure })}</Typography>
       )}
       <Button variant="outlined" color="inherit" disabled={busy} onClick={() => send('reset')}>
         {t('runBar.reset')}

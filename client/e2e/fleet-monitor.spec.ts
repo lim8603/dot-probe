@@ -2909,9 +2909,57 @@ test('monitor view - a fleet settings read that fails leaves the dialog unreacha
   );
   await page.goto('/fleet');
   await page.locator('[data-fleet-settings]').click();
-  await expect(page.locator('[data-settings-unavailable="unreachable"]')).toBeVisible();
+  // The fleet answered, so its reason is said rather than that it cannot be reached.
+  await expect(page.locator('[data-settings-unavailable="unreachable"]')).toHaveText(
+    ko.fleetSettings.readFailed.replace('{{detail}}', 'failed'),
+  );
   await expect(page.locator('[data-settings-field="offline"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+});
+
+test('monitor view - a fleet settings save that fails says why', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  let answers = true;
+  await page.route('**/config/sw-update', (route) => {
+    const method = route.request().method();
+    if (method === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (method !== 'PUT') return route.fulfill(settingsReply(SW_UPDATE));
+    if (!answers) return route.abort('connectionrefused');
+    return route.fulfill(settingsReply({ error: 'not saved', reason_code: 'fleet.setting_not_saved' }, 503));
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await page.locator('[data-settings-field="swUpdate"]').fill('45');
+  const save = page.getByRole('button', { name: ko.fleetSettings.save });
+  await save.click();
+  const failed = page.locator('[data-settings-save-failed]');
+  await expect(failed).toHaveText(
+    ko.fleetSettings.saveFailed.replace('{{detail}}', ko.server.fleet.setting_not_saved),
+  );
+  // Only a fleet that gave no answer is said to give none.
+  answers = false;
+  await save.click();
+  await expect(failed).toHaveText(ko.fleetSettings.saveNoAnswer);
+});
+
+test('monitor view - rewind and earlier records that cannot be read say why', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  const refuse = (pattern: string, status: number, body: Record<string, string>) =>
+    page.route(pattern, (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill(SETTINGS_PREFLIGHT)
+        : route.fulfill(settingsReply(body, status)),
+    );
+  await refuse('**/rewind/**', 500, { error: 'segment 3 is damaged' });
+  await refuse('**/timeline/list**', 503, { error: 'no history', reason_code: 'fleet.history_off' });
+  await page.goto('/fleet');
+
+  await expect(page.locator('[data-ops-more-failed]')).toHaveText(
+    ko.control.loadMoreFailed.replace('{{detail}}', ko.server.fleet.history_off),
+  );
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect(page.getByText(ko.rewind.loadFailed.replace('{{detail}}', 'segment 3 is damaged'))).toBeVisible();
 });
 
 test('monitor map - toolbar search finds by name and goes to that spot', async ({ page }) => {

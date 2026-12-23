@@ -46,6 +46,8 @@ export interface LiveSolution {
   mapVersionId: string | null;
   /** Console WS URLs of this floor's fleet, main first; null when the lookup failed. */
   consoleUrls: readonly string[] | null;
+  /** Why the address lookup failed; null when it answered. */
+  consoleError: string | null;
 }
 
 export interface LiveSolutionsState {
@@ -120,7 +122,10 @@ export function useLiveSolutions(): LiveSolutionsState {
         running.map((s) =>
           apiClient
             .get<FleetConsole>(`/solutions/${encodeURIComponent(s.id)}/fleet-console`, { signal })
-            .catch(() => null),
+            .then(
+              (answer) => ({ answer, error: null }),
+              (err: unknown) => ({ answer: null, error: err instanceof Error ? err.message : String(err) }),
+            ),
         ),
       );
       if (signal.aborted) return;
@@ -131,7 +136,8 @@ export function useLiveSolutions(): LiveSolutionsState {
           lifecycle: s.lifecycle,
           mapId: s.map_id,
           mapVersionId: s.map_version_id ?? null,
-          consoleUrls: consoleUrlsOf(consoles[i]),
+          consoleUrls: consoleUrlsOf(consoles[i].answer),
+          consoleError: consoles[i].error,
         })),
       );
       setError(null);

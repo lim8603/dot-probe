@@ -189,6 +189,8 @@ export function useProtocolCatalog(organizationId: string | null | undefined): P
 export interface ProtocolReferences {
   references: ProtocolReference[];
   loading: boolean;
+  /** Why the last read failed; `references` is then empty without meaning there are none. */
+  error: string | null;
 }
 
 /**
@@ -198,10 +200,11 @@ export interface ProtocolReferences {
  */
 export function useProtocolReferences(protocolId: string | null | undefined): ProtocolReferences {
   const key = protocolId ?? '';
-  const [state, setState] = useState<{ references: ProtocolReference[]; loadedFor: string | null }>({
-    references: [],
-    loadedFor: '',
-  });
+  const [state, setState] = useState<{
+    references: ProtocolReference[];
+    loadedFor: string | null;
+    error: string | null;
+  }>({ references: [], loadedFor: '', error: null });
 
   useEffect(() => {
     if (!key) return undefined;
@@ -209,10 +212,10 @@ export function useProtocolReferences(protocolId: string | null | undefined): Pr
     void apiClient
       .get<ProtocolReference[]>(`/protocols/${key}/pins`)
       .then((references) => {
-        if (!cancelled) setState({ references, loadedFor: key });
+        if (!cancelled) setState({ references, loadedFor: key, error: null });
       })
-      .catch(() => {
-        if (!cancelled) setState({ references: [], loadedFor: key });
+      .catch((err: unknown) => {
+        if (!cancelled) setState({ references: [], loadedFor: key, error: err instanceof Error ? err.message : String(err) });
       });
     return () => {
       cancelled = true;
@@ -221,7 +224,11 @@ export function useProtocolReferences(protocolId: string | null | undefined): Pr
 
   // No key: empty list and no request. A new key hides the previous list.
   const current = key !== '' && state.loadedFor === key;
-  return { references: current ? state.references : [], loading: key !== '' && !current };
+  return {
+    references: current ? state.references : [],
+    loading: key !== '' && !current,
+    error: current ? state.error : null,
+  };
 }
 
 /** What an equipment-to-robot signal must be in a stage: on (`expect`), off (`expect_off`) or either. */

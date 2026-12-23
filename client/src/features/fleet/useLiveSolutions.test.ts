@@ -62,6 +62,7 @@ describe('remembered floor pick', () => {
     mapId: 'm',
     mapVersionId: null,
     consoleUrls: [],
+    consoleError: null,
   });
 
   it('returns to the floor picked last, and falls back when it no longer runs', () => {

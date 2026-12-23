@@ -149,9 +149,13 @@ export default function LoginPage() {
             }}
           />
 
-          {status === 'error' && (
-            <Typography variant="caption" color="error" sx={{ display: 'block', mt: 2, mb: 1 }}>
-              {authError === 'invalidCredentials' ? t('invalidCredentials') : t('error')}
+          {status === 'error' && authError && (
+            <Typography role="alert" variant="caption" color="error" sx={{ display: 'block', mt: 2, mb: 1 }}>
+              {authError.kind === 'refused'
+                ? authError.message
+                : authError.kind === 'failed'
+                  ? t('failed', { detail: authError.message })
+                  : t('error')}
             </Typography>
           )}
 

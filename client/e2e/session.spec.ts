@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { apiToken } from './helpers';
 
 /**
  * The session against a real Solution when the access token has expired. The server refuses the
@@ -53,4 +54,40 @@ test('a refresh the server refuses ends the session', async ({ page }) => {
   await page.reload();
   await page.waitForURL('**/login');
   expect(await savedToken(page)).toBeUndefined();
+});
+
+test('a locked account reads why it cannot sign in', async ({ browser, request, cleanup }) => {
+  const username = 'e2e-locked-login';
+  const password = 'e2e-locked-login-pw-1';
+  cleanup.track('users', username);
+  await cleanup.reclaim();
+  const token = await apiToken(request);
+  const created = await request.post('/api/v1/users', {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { username, password, role: 'Operator' },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  try {
+    await page.goto('/login');
+    const signIn = async (secret: string) => {
+      await page.getByLabel('아이디').fill(username);
+      await page.getByLabel('비밀번호', { exact: true }).fill(secret);
+      await page.getByRole('button', { name: '로그인', exact: true }).click();
+    };
+    const said = page.getByRole('alert');
+    await signIn('wrong');
+    await expect(said).toHaveText('아이디 또는 비밀번호가 맞지 않습니다');
+    // The rest of the allowed failures go through the API; the last one locks the account.
+    await expect
+      .poll(async () => (await request.post('/api/v1/auth/login', { data: { username, password: 'wrong' } })).status())
+      .toBe(423);
+    // The right password is refused as well, and the page says the account is locked.
+    await signIn(password);
+    await expect(said).toContainText('계정이 잠겼습니다');
+  } finally {
+    await context.close();
+  }
 });

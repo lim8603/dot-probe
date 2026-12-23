@@ -95,7 +95,7 @@
     "detail": {
       "placeholderTitle": "조직을 선택하세요",
       "dataTitle": "이 조직의 데이터",
-      "dataError": "참조 수를 불러오지 못했습니다"
+      "dataError": "참조 수를 불러오지 못했습니다: {{detail}}"
     },
     "field": {
       "label": "조직",
@@ -403,6 +403,7 @@
       "kinds": { "all": "전체", "login": "로그인", "action": "조작", "permission": "권한" },
       "results": { "ok": "성공", "failed": "실패" },
       "empty": "해당 구분의 이력이 없습니다",
+      "loadFailed": "활동 이력을 불러오지 못했습니다: {{detail}}",
       "more": "더 보기 ({{shown}} / {{total}})",
       "targets": { "user": "사용자", "solution": "솔루션", "map": "배경", "work_instruction": "작업지시서", "simulation_job": "시뮬레이션 잡", "simulation_reservation": "시뮬레이션 예약" },
       "actions": {
@@ -762,7 +763,7 @@
     "tab": "참조",
     "title": "참조 솔루션",
     "loading": "불러오는 중…",
-    "error": "참조 솔루션을 불러오지 못했습니다",
+    "error": "참조 솔루션을 불러오지 못했습니다: {{detail}}",
     "empty": "참조하는 솔루션이 없습니다",
     "solution": "솔루션",
     "lifecycle": "상태",
@@ -1004,7 +1005,7 @@
     "preview": "예: {{sample}}",
     "save": "저장",
     "saved": "설정을 저장했습니다.",
-    "saveUnknown": "저장이 중간에 끊겼고 서버의 설정을 다시 읽지 못해, 지금 저장된 값을 알 수 없습니다. 다시 시도해 설정을 읽어 오면 저장할 수 있습니다.",
+    "saveUnknown": "저장이 중간에 끊겼고 서버의 설정을 다시 읽지 못해({{detail}}), 지금 저장된 값을 알 수 없습니다. 다시 시도해 설정을 읽어 오면 저장할 수 있습니다.",
     "category": {
       "label": "설정 분류",
       "general": "일반",
@@ -1210,7 +1211,7 @@
       "title": "주행 제한값",
       "notReported": "로봇이 보고한 제한값이 없습니다",
       "withoutSettings": "주행 설정을 받지 않아 하드웨어 · 현장 튜닝 제한값으로 달립니다",
-      "failed": "관제에서 읽지 못했습니다"
+      "failed": "관제에서 읽지 못했습니다: {{detail}}"
     },
     "payload": {
       "tabInstances": "개체",
@@ -1540,7 +1541,7 @@
     },
     "referenceSheet": "참조표 내보내기",
     "referenceSheetHint": "초안이라 승격 전 값이 실립니다",
-    "referenceSheetFailed": "참조표를 내려받지 못했습니다",
+    "referenceSheetFailed": "참조표를 내려받지 못했습니다: {{detail}}",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "tabs": {
       "composition": "구성",
@@ -1736,6 +1737,7 @@
       "appliedAt": "관제가 {{time}}에 받은 정책으로 운영 중입니다",
       "appliedOther": "관제가 이 솔루션을 운영하고 있지 않아 적용 값과 비교하지 않습니다",
       "appliedFailed": "관제 적용 값을 읽지 못했습니다: {{reason}}",
+      "appliedNoSession": "관제 적용 값을 읽지 못했습니다: 관제에 쓸 로그인 정보가 없습니다 — 다시 로그인하세요",
       "ignored": "관제가 읽지 않은 키: {{keys}}",
       "unknownStored": "옵션이 아닌 키: {{keys}} — 관제는 읽지 않습니다",
       "unknownEditing": "옵션이 아닌 키: {{keys}} — 저장하면 빠집니다",
@@ -2083,7 +2085,7 @@
       "redo": "다시 실행",
       "save": "저장",
       "loading": "배경을 불러오는 중…",
-      "loadFailed": "배경을 열지 못했습니다",
+      "loadFailed": "배경을 열지 못했습니다: {{detail}}",
       "calibrateOnly": "보정만",
       "rasterNote": "래스터 원본 — 선분 편집은 없습니다",
       "noVersion": "발행된 버전이 없습니다",
@@ -2378,7 +2380,7 @@
     "newZoneName": "새 영역",
     "save": "저장",
     "saved": "오버레이를 저장했습니다",
-    "saveFailed": "오버레이 저장에 실패했습니다",
+    "saveFailed": "오버레이 저장에 실패했습니다: {{detail}}",
     "unitWriteFailed": "설비에 쓰지 못했습니다 — {{detail}}",
     "savedState": "저장됨",
     "unsaved": "변경사항 있음",
@@ -2840,6 +2842,8 @@
       "rescan": "다시 검색",
       "scanning": "검색 중…",
       "empty": "답한 호스트가 없습니다",
+      "listFailed": "후보 목록을 읽지 못했습니다: {{detail}}",
+      "scanFailed": "검색하지 못했습니다: {{detail}}",
       "registered": "등록됨",
       "unregistered": "미등록",
       "pickTitle": "등록할 호스트를 고르세요",
@@ -2866,6 +2870,9 @@
       "ownedElsewhereTitle": "이 호스트는 다른 서버 「{{server}}」에 등록돼 있습니다.",
       "ownedElsewhereBody": "그대로는 승인할 수 없습니다. 이 서버로 가져오면 그 서버는 더 이상 이 호스트를 제어할 수 없습니다.",
       "takeOver": "이 서버로 가져온다",
+      "enrolledBeforeTitle": "이 호스트는 예전 승인으로 이미 이 서버에 등록돼 있는데, 설치본 목록에는 없습니다.",
+      "enrolledBeforeBody": "그대로는 승인할 수 없습니다. 다시 등록하면 예전 등록의 제어 권한이 바로 무효가 되고, 되돌릴 수 없습니다. 이 서버의 데이터베이스를 복사해 쓰는 다른 서버가 있으면 그 서버는 이 호스트를 더 이상 제어할 수 없습니다. 호스트에서 실행 중인 소프트웨어는 바뀌지 않습니다.",
+      "enrollAgain": "이 서버에 다시 등록한다",
       "clonedTitle": "이 정체를 여러 대가 나눠 쓰고 있습니다 — 등록할 수 없습니다",
       "clonedBody": "같은 식별자가 서로 다른 주소에서 답했습니다. 세팅을 마친 디스크를 복제해 만든 기계들이고, 식별자 파일이 그 복제에 함께 실려 갔습니다. 이대로 한 대를 등록하면 나머지는 다음 검색부터 「등록됨」으로 보이고, 그 뒤로는 어느 기계에 명령이 가는지 알 수 없습니다.",
       "clonedAddresses": "답한 주소",
@@ -2878,7 +2885,7 @@
       "rebind": "이 설치본에 잇기",
       "rebindNote": "디스크를 갈거나 식별자 파일을 잃으면 에이전트가 새 식별자를 만듭니다 — 같은 기계인데 알아보지 못하는 상태입니다. 새로 등록하면 옛 설치본은 연결이 끊긴 채 남고, 여기서 이으면 그 아래 설치본까지 다시 살아납니다.",
       "hostInfoTitle": "이 호스트는 무슨 기계인가",
-      "hostInfoUnavailable": "사양을 물어보지 못했습니다 — 스캔 뒤 꺼졌을 수 있습니다. 승인은 그대로 할 수 있습니다.",
+      "hostInfoUnavailable": "사양을 읽지 못했습니다: {{detail}}. 승인은 그대로 할 수 있습니다.",
       "arch": "OS · 아키텍처",
       "osName": "OS 판",
       "cpu": "CPU",
@@ -2898,6 +2905,7 @@
         "robot": "로봇을 고르세요",
         "equipment": "설비를 고르세요",
         "takeOver": "다른 서버 소속 호스트입니다 — 「이 서버로 가져온다」를 체크하세요",
+        "enrollAgain": "예전에 이 서버에 등록된 호스트입니다 — 「이 서버에 다시 등록한다」를 체크하세요",
         "rebindTarget": "이을 설치본을 고르세요"
       },
       "reason": {

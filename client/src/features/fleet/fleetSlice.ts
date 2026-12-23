@@ -182,8 +182,7 @@ export interface RewindState {
   /** Whether timeline event markers are shown; with many robots they cover the track, so they can be hidden. */
   showEventMarks: boolean;
   loading: boolean;
-  /** `unavailable` = recording not configured on the server (503), `error` = any other failure. */
-  error: 'unavailable' | 'error' | null;
+  error: RewindError | null;
 }
 
 const initialRewind: RewindState = {
@@ -202,6 +201,9 @@ const initialRewind: RewindState = {
   error: null,
 };
 
+/** `unavailable` = recording not configured on the server (503); any other failure carries its reason. */
+export type RewindError = 'unavailable' | { detail: string };
+
 /** State of "show more" on today's list: accumulated `/timeline/list` pages. See ADR-056. */
 export interface OpsMoreState {
   /** Older events of today behind `timeline`, pulled from server pages. */
@@ -213,6 +215,8 @@ export interface OpsMoreState {
   /** Nothing more to pull (the last page arrived). */
   exhausted: boolean;
   loading: boolean;
+  /** Why the last page could not be read; `null` once another is asked for. */
+  error: string | null;
 }
 
 const initialOpsMore: OpsMoreState = {
@@ -221,6 +225,7 @@ const initialOpsMore: OpsMoreState = {
   initialized: false,
   exhausted: false,
   loading: false,
+  error: null,
 };
 
 /** How far back from the right end rewind starts; "that scene just now" is why people rewind. */
@@ -587,6 +592,7 @@ const fleetSlice = createSlice({
     /** Starts a "show more" request; the button prevents duplicates. */
     opsMoreLoading(state) {
       state.opsMore.loading = true;
+      state.opsMore.error = null;
     },
 
     /**
@@ -610,9 +616,10 @@ const fleetSlice = createSlice({
       state.opsMore.loading = false;
     },
 
-    /** "Show more" failed or is not configured: only loading clears; the button stays for a retry. */
-    opsMoreFailed(state) {
+    /** "Show more" failed or is not configured: the reason stands and the button stays for a retry. */
+    opsMoreFailed(state, action: PayloadAction<string>) {
       state.opsMore.loading = false;
+      state.opsMore.error = action.payload;
     },
 
     robotSelected(state, action: PayloadAction<string | null>) {
@@ -678,7 +685,7 @@ const fleetSlice = createSlice({
       state.rewind.events = events;
     },
 
-    rewindLoadFailed(state, action: PayloadAction<'unavailable' | 'error'>) {
+    rewindLoadFailed(state, action: PayloadAction<RewindError>) {
       state.rewind.loading = false;
       state.rewind.error = action.payload;
     },
