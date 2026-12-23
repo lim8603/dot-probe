@@ -2554,6 +2554,167 @@ fn a_robot_charging_in_a_dock_keeps_its_entry_node_clear() {
     assert!(held.is_none(), "stayed on the contact: {held:?}");
 }
 
+/// A one-way aisle `P`, `E1` to `E5`, `G`, with a charger's dock `D1` to `D5` off
+/// each of the nodes between.
+fn aisle_of_docks() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let aisle = ["P", "E1", "E2", "E3", "E4", "E5", "G"];
+    let mut nodes: Vec<RouteNode> = (0..7u8)
+        .zip(aisle)
+        .map(|(i, id)| at(id, f64::from(i), 0.0))
+        .collect();
+    let mut links: Vec<RouteLink> = aisle
+        .windows(2)
+        .map(|pair| link(&pair.concat(), pair[0], pair[1]))
+        .collect();
+    for (i, (entry, dock)) in (1..6u8).zip([
+        ("E1", "D1"),
+        ("E2", "D2"),
+        ("E3", "D3"),
+        ("E4", "D4"),
+        ("E5", "D5"),
+    ]) {
+        nodes.push(RouteNode {
+            constraints: vec![node_constraint::DOCK.to_owned()],
+            ..at(dock, f64::from(i), 1.0)
+        });
+        links.push(link(&format!("{entry}{dock}"), entry, dock));
+        links.push(link(&format!("{dock}{entry}"), dock, entry));
+    }
+    (nodes, links)
+}
+
+const AISLE: [&str; 7] = ["P", "E1", "E2", "E3", "E4", "E5", "G"];
+const DOCKS: [&str; 5] = ["D1", "D2", "D3", "D4", "D5"];
+
+/// TC-32: robots kept on their chargers keep the entry nodes in the aisle clear,
+/// to be driven through but not stood on. A robot drives by however many of them
+/// lie in a row, more than a release window is long, and one behind it too.
+#[test]
+fn a_robot_drives_by_a_row_of_occupied_chargers() {
+    let (nodes, links) = aisle_of_docks();
+    for occupied in 1..=DOCKS.len() {
+        let mut scene = Scene::new(nodes.clone(), &links, Vec::new()).robot("A", &AISLE);
+        for (name, dock) in ["C1", "C2", "C3", "C4", "C5"]
+            .into_iter()
+            .zip(DOCKS)
+            .take(occupied)
+        {
+            scene = scene.idle(name, dock);
+        }
+        for reversed in [false, true] {
+            let outcome = scene.run(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "{occupied} in a row: {outcome:#?}"
+            );
+        }
+    }
+}
+
+/// Nodes robots only pass, more in a row than a release window is long, are
+/// driven through as the entry nodes of occupied chargers are.
+#[test]
+fn a_robot_drives_through_a_row_of_nodes_it_may_not_stop_on() {
+    let (mut nodes, links) = aisle_of_docks();
+    for node in nodes.iter_mut().filter(|n| n.id.starts_with('E')) {
+        node.constraints = vec![node_constraint::NO_STOP.to_owned()];
+    }
+    assert_clear(&Scene::new(nodes, &links, Vec::new()).robot("A", &AISLE));
+}
+
+/// Two zones apart lie over a row of occupied chargers, with no node to stand on
+/// between them: they are asked for as one, so a robot in the second holds
+/// another short of the first, and one after the other drives by.
+#[test]
+fn zones_over_a_row_of_occupied_chargers_are_taken_as_one() {
+    let (mut nodes, mut links) = aisle_of_docks();
+    nodes.push(at("S", 4.0, -1.0));
+    nodes.push(at("T", 4.0, -2.0));
+    links.extend(two_way("E4S", "E4", "S"));
+    links.extend(two_way("ST", "S", "T"));
+    let zones = vec![columns("Z1", 1.5, 2.5), columns("Z2", 3.5, 4.5)];
+    let mut scene = Scene::new(nodes, &links, zones)
+        .robot("A", &AISLE)
+        .legs("B", &[(6, &["S", "T"])]);
+    for (name, dock) in [("C1", "D1"), ("C2", "D2"), ("C3", "D3"), ("C5", "D5")] {
+        scene = scene.idle(name, dock);
+    }
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    for bot in &mut bots {
+        bot.start(&mut core, &places, 0);
+    }
+    let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    core.gate_traffic(&inputs);
+    let a = bots.iter().find(|bot| bot.name == "A").expect("A").id;
+    assert_eq!(core.releases[&a].until, 0, "Z2 is taken");
+    assert_eq!(
+        core.traffic_waits[&a]
+            .iter()
+            .map(|wait| wait.zone.as_str())
+            .collect::<Vec<_>>(),
+        ["Z1", "Z2"],
+        "and A waits for both as one"
+    );
+}
+
+/// A robot leaves its charger into an aisle whose next chargers are all
+/// occupied: it drives by them rather than stand on its own entry node.
+#[test]
+fn a_robot_leaves_its_charger_past_a_row_of_occupied_ones() {
+    let (nodes, links) = aisle_of_docks();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .robot("A", &["D1", "E1", "E2", "E3", "E4", "E5", "G"])
+        .idle("C2", "D2")
+        .idle("C3", "D3")
+        .idle("C4", "D4")
+        .idle("C5", "D5");
+    assert_clear(&scene);
+}
+
+/// With a robot standing past the row, no node of it is let to one that would
+/// have to stop there: it waits short of the first.
+#[test]
+fn a_row_of_occupied_chargers_is_not_entered_while_its_end_is_held() {
+    let (nodes, links) = aisle_of_docks();
+    let outcome = Scene::new(nodes, &links, Vec::new())
+        .robot("A", &AISLE)
+        .idle("B", "G")
+        .idle("C1", "D1")
+        .idle("C2", "D2")
+        .idle("C3", "D3")
+        .idle("C4", "D4")
+        .run(false);
+    assert!(outcome.clash.is_none(), "{outcome:#?}");
+    // E5 has no robot at its dock: the row ends there and A may stand on it.
+    assert!(
+        outcome
+            .stuck
+            .get("A")
+            .is_some_and(|at| at.starts_with("at E5")),
+        "{outcome:#?}"
+    );
+    let outcome = {
+        let (nodes, links) = aisle_of_docks();
+        let mut scene = Scene::new(nodes, &links, Vec::new())
+            .robot("A", &AISLE)
+            .idle("B", "G");
+        for (name, dock) in ["C1", "C2", "C3", "C4", "C5"].into_iter().zip(DOCKS) {
+            scene = scene.idle(name, dock);
+        }
+        scene.run(false)
+    };
+    assert!(outcome.clash.is_none(), "{outcome:#?}");
+    assert!(
+        outcome
+            .stuck
+            .get("A")
+            .is_some_and(|at| at.starts_with("at P")),
+        "{outcome:#?}"
+    );
+}
+
 /// A charge at its target is ended only once no other robot holds the dock's
 /// entry node `E`: ended, the robot backs out onto it on its own. While a
 /// robot let drive through `E` holds it, the charge goes on.

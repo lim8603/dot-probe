@@ -397,12 +397,41 @@ impl WorldContext {
         }
     }
 
+    /// Where no node of `route` past `release`'s end and up to `window` is one
+    /// `robot` may stand on, the first past `window` that is; `None` where one is,
+    /// or none is to the route's end. Robots only pass such nodes (see
+    /// [`Self::release_end`]) and those robots on their chargers keep clear (see
+    /// [`NodeHolds::take_charging`]). A row of them longer than the window would
+    /// otherwise pull every release back to where it stands, for as long as the
+    /// row lasts. See ADR-103.
+    fn past_a_row(
+        &self,
+        route: &[String],
+        release: &RouteRelease,
+        window: usize,
+        robot: Uuid,
+        holds: &NodeHolds,
+    ) -> Option<usize> {
+        let stands = |i: &usize| {
+            self.release_end(route, *i, 0, &release.doors) == *i
+                && holds.keepers_of(&route[*i], robot).is_empty()
+        };
+        if window <= release.until || (release.until + 1..=window).any(|i| stands(&i)) {
+            return None;
+        }
+        (window + 1..route.len()).find(stands)
+    }
+
     /// One robot's way ahead this tick, as it drives `route` by `release`: the
     /// zones the release already reaches into, which are the robot's (a release
     /// is never taken back, so no other robot may be let in), the window it may
     /// have where nothing stops it, and the zones ahead in that window it asks
-    /// for next. `known`: whether the graph holds every node of the route
-    /// ([`Self::knows`]); a route it does not enters no zone. See ADR-103.
+    /// for next. Where the window reaches past a row of nodes it may not stand on
+    /// (see [`Self::past_a_row`]), it asks for every zone up to the window's end
+    /// as one, and goes in only with its way there clear. `known`: whether the
+    /// graph holds every node of the route ([`Self::knows`]); a route it does not
+    /// enters no zone. See ADR-103.
+    #[expect(clippy::too_many_arguments, reason = "one robot's step reads them all")]
     pub(super) fn release_step(
         &self,
         input: &RobotInput,
@@ -411,6 +440,7 @@ impl WorldContext {
         release: &RouteRelease,
         progress: RouteProgress,
         current: &[&str],
+        holds: &NodeHolds,
     ) -> ReleaseStep {
         let (x, y) = input.position;
         let next = match progress {
@@ -418,6 +448,8 @@ impl WorldContext {
             RouteProgress::Unsaid { .. } => release.floor,
         };
         let window = self.release_window(route, next).max(release.until);
+        let past_row = self.past_a_row(route, release, window, input.robot_id, holds);
+        let window = past_row.unwrap_or(window);
         let entries = if known {
             self.known_route_entries(route, x, y, current, next, window)
         } else {
@@ -431,13 +463,21 @@ impl WorldContext {
         let mut ahead = entries
             .into_iter()
             .filter(|(stop, _)| *stop >= release.until && *stop < window);
-        let first = ahead.next();
+        let mut first = ahead.next();
+        if let (Some(_), Some((_, zones))) = (past_row, first.as_mut()) {
+            for zone in ahead.by_ref().flat_map(|(_, more)| more) {
+                if !zones.contains(&zone) {
+                    zones.push(zone);
+                }
+            }
+        }
         let beyond = ahead.next().map(|(stop, _)| stop);
         let exit = first.as_ref().map_or(0, |(stop, zones)| {
             let last = route.len().saturating_sub(1);
             (stop + 1..=last)
                 .find(|&i| self.clear_of(route, i, zones))
                 .unwrap_or(last)
+                .max(past_row.unwrap_or(0))
         });
         ReleaseStep {
             robot: input.robot_id,

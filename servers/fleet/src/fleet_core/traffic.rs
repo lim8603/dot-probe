@@ -273,12 +273,13 @@ impl FleetCore {
     /// one the fleet reads from no route may yet drive (see
     /// [`Self::may_reach`]); the turn
     /// each robot on a route takes, its release step or the zones of its next
-    /// hop; and the robots on a route that ask for no zone ahead. `None` with
-    /// no world.
+    /// hop; and the robots on a route that ask for no zone ahead. `holds`: what
+    /// robots hold as the tick begins. `None` with no world.
     pub(super) fn traffic_requests(
         &self,
         inputs: &[RobotInput],
         progress: &HashMap<Uuid, RouteProgress>,
+        holds: &NodeHolds,
     ) -> Option<(Vec<ZoneOccupancy>, Vec<TrafficTurn>, Vec<Uuid>)> {
         let world = self.world.as_ref()?;
         let mut occupancy = Vec::new();
@@ -323,7 +324,8 @@ impl FleetCore {
                     .get(&input.robot_id)
                     .copied()
                     .unwrap_or_else(|| world.knows(route));
-                let step = world.release_step(input, route, known, release, progress, &current);
+                let step =
+                    world.release_step(input, route, known, release, progress, &current, holds);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -358,7 +360,9 @@ impl FleetCore {
         self.place_robots(inputs, &progress);
         let lap = Lap::start(self.tick_times.as_ref());
         // Phase 1 — build occupancy + per-hop requests.
-        let Some((occupancy, turns, clear_ahead)) = self.traffic_requests(inputs, &progress) else {
+        let Some((occupancy, turns, clear_ahead)) =
+            self.traffic_requests(inputs, &progress, &holds)
+        else {
             lap.end(Phase::TrafficRequests);
             // The parts a tick with no world skips are timed as runs that did
             // nothing: a tick report times every part of every pass.
