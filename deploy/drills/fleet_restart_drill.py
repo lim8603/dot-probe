@@ -1066,6 +1066,28 @@ def priority_events(order: str) -> list[dict]:
     return [json.loads(line) for line in psql("probe-timescale", "probe_fleet", query).splitlines() if line]
 
 
+def ask_after_restart(w: RestartWorld, second: str, third: str, message: str) -> tuple[list[str], list[str]]:
+    """The upstream's two requests of the new run: the level the third has asked anew,
+    and its message about the second sent again. What was refused, and what was not sent.
+
+    The third's is sent whether or not it still waits: a level an order has already is
+    granted a robot's order too. The second's says nothing of an order a robot has."""
+    refused, unsent = [], []
+    answer = ask_priority(third, URGENT)
+    w.say(f"the upstream's change asked again after the restart: {answer}"
+          + (" (a robot had it by then)" if third in w.went else ""))
+    if not answer.get("accepted"):
+        refused.append(f"the upstream's change asked again was refused: {answer}")
+    if second in w.went:
+        unsent.append("the second went to a robot before the upstream's message was sent again after the restart")
+        return refused, unsent
+    answer = ask_priority(second, HIGH, message)
+    w.say(f"the upstream's message about the second sent again after the restart: {answer}")
+    if not answer.get("accepted"):
+        refused.append(f"the upstream's message sent again after the restart was refused: {answer}")
+    return refused, unsent
+
+
 def run_priority(d: Drill) -> int:
     w = d.w
     f = d.home()
@@ -1147,18 +1169,8 @@ def priority_scene(d: Drill, f: list[str], payload: str, manager: Manager) -> in
                 "third": (URGENT, "upstream"), "fourth": (HIGH, "person")}
     f += [f"the new run reads the {n} at {read[n][:2]}, not {want}" for n, want in expected.items()
           if n in read and read[n][:2] != want]
-    again = ask_priority(third, URGENT) if third not in w.went else None
-    w.say(f"the upstream's change asked again after the restart: {again}")
-    if again is not None and not again.get("accepted"):
-        f.append(f"the upstream's change asked again was refused: {again}")
-    unsent: list[str] = []
-    if second in w.went:
-        unsent.append("the second went to a robot before the upstream's message was sent again after the restart")
-    else:
-        answer = ask_priority(second, HIGH, message)
-        w.say(f"the upstream's message about the second sent again after the restart: {answer}")
-        if not answer.get("accepted"):
-            f.append(f"the upstream's message sent again after the restart was refused: {answer}")
+    refused, unsent = ask_after_restart(w, second, third, message)
+    f += refused
 
     ends = d.settle(every)
     f += after.failures() + completed(ends)
