@@ -93,7 +93,7 @@
 **📨 Pulse (#373 마감 판 · Pulse 는 이 칸을 직접 읽는다 · 지시는 메인이 · Master #336 · #340)**: 〔#597 · 12-24〕 **지금 Pulse 일 = 없음** — 재시작 드릴 charge · memory 통과(기록 = pulse worktree `storages/drill-597`). RT PC(미니PC)를 쓸 일은 그 PC 의 dot-logger 세션과 먼저 논의한다(Master 12-23). 다음 후보 = TASK-259 S1(dot-logger 성능 공개 뒤). 〔지난 판 = state_archive §#587 하베스트 이관분〕
   〔지난 판 원문(#451 – #458 지시 · 보고) = state_archive §#458 하베스트 이관분〕
 
-**🖌 Lux (프런트엔드 좌석 · #439 신설 · Lux 는 이 칸을 직접 읽는다 · 지시는 메인이 · 좌석 규칙 = `members/lux/profile.md`)**: 〔#597 · 12-24〕 **지금 Lux 일 = 없음** — TASK-192 가 남긴 화면 셋과 까닭 없는 실패 문장은 끝남(#598). 다음 후보 = TASK-215 S2 의 콘솔 몫(주문 목록에서 우선순위 바꾸기 · 서버 계약 뒤).
+**🖌 Lux (프런트엔드 좌석 · #439 신설 · Lux 는 이 칸을 직접 읽는다 · 지시는 메인이 · 좌석 규칙 = `members/lux/profile.md`)**: 〔#600 · 12-24〕 **지금 Lux 일 = TASK-215 S2 · S3 의 콘솔 몫**(브랜치 `lux/order-priority` · 밑 = `forge/order-priority` · 설계 = ADR-114 D6) — ① 주문 목록에 우선순위와 「누가 정했나」(`priority_by` · waiting = 기다려서 저절로 올라감) ② 배정을 기다리는 주문의 우선순위 바꾸기(`POST /orders/{id}/priority` · Manager 이상 · 거절 문장은 `server.fleet.*` 에 있음) ③ 정책 폼에 `orders.waiting` · `orders.raise_after_s` ④ 시험 자료의 `priority_by`(지금 `tsc` 가 여기서 멈춤). 끝나면 `merge_ready` 메일.
 
 
 상시 —

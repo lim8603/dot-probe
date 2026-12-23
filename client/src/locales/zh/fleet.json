@@ -1340,6 +1340,7 @@
     "fleet": {
       "token_refused": "管控未接受登录信息 — 请重新登录。若持续出现，请检查服务器时钟和令牌密钥设置",
       "administrator_required": "仅管理员（Administrator）及以上可以执行",
+      "manager_required": "仅经理（Manager）及以上可以执行",
       "not_answering": "管控运行循环无响应 — 管控可能正在停止。请检查管控状态后重试",
       "standby": "备用管控不接受订单 — 请发送到主用管控",
       "starting": "管控正在启动，等待解决方案移交 — 请稍后重新发送",
@@ -1354,6 +1355,10 @@
       "door_not_left_open": "该门没有未关闭报警 — 门已关闭或他人已确认",
       "no_world_swap_reserved": "没有预约的世界替换 — 已经替换或已撤回",
       "order_not_unreadable": "这不是管控无法读取的未完成订单 — 已处理完毕或管控已重新接手",
+      "unknown_order": "管控中没有该订单 — 请重新查看列表",
+      "order_not_taken_in": "管控仍在接收该订单 — 请稍后重试",
+      "order_ended": "该订单已结束，无法更改优先级",
+      "order_assigned": "该订单已分配给机器人，无法更改优先级",
       "ledger_not_reached": "订单台账未启用或无法连接 — 请检查管控数据库",
       "database_not_reached": "无法连接管控数据库，设置未保存 — 请检查数据库后重新保存",
       "setting_not_saved": "设置保存失败，未做任何更改 — 请重新保存",

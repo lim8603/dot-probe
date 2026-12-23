@@ -2512,6 +2512,9 @@ pub struct FleetCore {
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.
     payload_marks: Vec<PayloadMark>,
+    /// Orders waiting raised since the last
+    /// [`take_priority_raises`](Self::take_priority_raises), for the order ledger.
+    priority_raises: Vec<PriorityChange>,
     /// Robots known to be empty on evidence, not memory alone: their last drop
     /// ran the equipment's handshake, or a person said nothing is aboard. Only
     /// these start a task told they are empty. See ADR-099.
@@ -2682,6 +2685,8 @@ mod lifecycle;
 mod node_holds;
 mod order_end;
 mod parking;
+mod priority;
+pub use priority::{OrderKey, PriorityChange, PriorityRefusal};
 mod progress;
 mod rejoin;
 mod restart_state;

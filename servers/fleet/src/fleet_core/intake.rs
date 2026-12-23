@@ -58,7 +58,7 @@ impl FleetCore {
         // `OrderReceived` was appended above.
         let deadline_ms = self.order_deadline(&order);
         self.orders.accept(order, external_id, deadline_ms);
-        self.orders.anchor_deadline(order_id, self.clock_reading());
+        self.orders.anchor_clocks(order_id, self.clock_reading());
 
         let mut mission_ids = Vec::with_capacity(missions.len());
         for mission in missions {

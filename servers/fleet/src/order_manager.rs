@@ -23,7 +23,9 @@ use crate::error::FleetDomainError;
 use crate::fleet_core::alarm_params;
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
-use crate::order::{CancelKind, Order, OrderIntent, OrderState, RejectionReason};
+use crate::order::{
+    CancelKind, Order, OrderIntent, OrderPriority, OrderState, PrioritySetBy, RejectionReason,
+};
 use crate::stamped::Stamped;
 use crate::task::{Task, TaskDag};
 
@@ -132,10 +134,10 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     // ⚠ **The whole intent rides along**, not per-kind fields copied out: a
     // per-kind field list would split with every new kind. `OrderIntent` serializes
     // with its `kind` tag, so a reader also learns **what kind of order it was**.
+    // The priority does not: it may change while the order waits.
     let mut source = serde_json::json!({
         "order_id": order.id().to_string(),
         "intent": spec.intent,
-        "priority": spec.priority,
     });
     if let (Some(extra), Some(map)) = (spec.extra_json.as_ref(), source.as_object_mut()) {
         map.insert(HOST_EXTRA_KEY.to_string(), extra.clone());
@@ -239,10 +241,40 @@ pub struct OrderRecord {
     /// before it was kept.
     #[serde(default)]
     deadline_wall_ms: Option<u64>,
+    /// Who set the priority the order has.
+    #[serde(default)]
+    priority_by: PrioritySetBy,
+    /// How long the order has stood at the priority it has. `None` before the
+    /// first anchor, or in a row written before it was kept.
+    #[serde(default)]
+    level_wait: Option<LevelWait>,
+}
+
+/// How long an order has stood at one level of urgency: what it had stood by
+/// the instant `since`, which is kept on both clocks for a restart, whose sim
+/// clock starts over.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct LevelWait {
+    stood_ms: u64,
+    since: ClockReading,
+}
+
+impl LevelWait {
+    fn from(now: ClockReading) -> Self {
+        Self {
+            stood_ms: 0,
+            since: now,
+        }
+    }
+
+    fn at(&self, sim_ms: u64) -> u64 {
+        self.stood_ms
+            .saturating_add(sim_ms.saturating_sub(self.since.sim_ms))
+    }
 }
 
 /// The sim clock and the wall clock read at one instant, with the sim rate.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ClockReading {
     /// Sim time (ms).
     pub sim_ms: u64,
@@ -303,15 +335,41 @@ impl OrderRecord {
         self.deadline_ms
     }
 
-    /// Record the wall instant the deadline falls on at `now`.
-    fn anchor_deadline(&mut self, now: ClockReading) {
+    /// Who set the priority the order has.
+    #[must_use]
+    pub fn priority_by(&self) -> PrioritySetBy {
+        self.priority_by
+    }
+
+    /// How long (sim ms) the order has stood at the priority it has.
+    pub(crate) fn stood_at_level_ms(&self, sim_ms: u64) -> u64 {
+        self.level_wait.map_or(0, |wait| wait.at(sim_ms))
+    }
+
+    /// Record the wall instants that go with this record's sim instants at `now`.
+    fn anchor_clocks(&mut self, now: ClockReading) {
         self.deadline_wall_ms = self.deadline_ms.map(|deadline| now.wall_of(deadline));
+        let stood_ms = self.stood_at_level_ms(now.sim_ms);
+        self.level_wait = Some(LevelWait {
+            stood_ms,
+            since: now,
+        });
     }
 
     /// Move a record read back after a restart onto this process's sim clock,
-    /// keeping its deadline's wall instant. A record that kept no wall instant
-    /// is left as it is and `false` returned.
-    pub(crate) fn rebase_deadline(&mut self, now: ClockReading) -> bool {
+    /// keeping its deadline's wall instant and counting the downtime as time
+    /// waited. A record whose deadline kept no wall instant is left with it as
+    /// it is and `false` returned.
+    pub(crate) fn rebase_clocks(&mut self, now: ClockReading) -> bool {
+        let stood_ms = self.level_wait.map_or(0, |wait| {
+            let down = now.wall_ms.saturating_sub(wait.since.wall_ms);
+            wait.stood_ms
+                .saturating_add(ClockReading::scale(down, now.rate))
+        });
+        self.level_wait = Some(LevelWait {
+            stood_ms,
+            since: now,
+        });
         match (self.deadline_ms, self.deadline_wall_ms) {
             (None, _) => true,
             (Some(_), Some(wall)) => {
@@ -392,24 +450,45 @@ impl OrderManager {
             cancelled_in_flight: false,
             deadline_ms,
             deadline_wall_ms: None,
+            priority_by: PrioritySetBy::Order,
+            level_wait: None,
         });
     }
 
-    /// Record the wall instant of `order_id`'s deadline, read at `now`.
-    pub fn anchor_deadline(&mut self, order_id: OrderId, now: ClockReading) {
+    /// Record the wall instants of `order_id`'s deadline and wait, read at `now`.
+    pub fn anchor_clocks(&mut self, order_id: OrderId, now: ClockReading) {
         if let Ok(record) = self.record_mut(order_id) {
-            record.anchor_deadline(now);
+            record.anchor_clocks(now);
         }
     }
 
-    /// Re-anchor every live deadline after the sim clock's relation to the wall
-    /// clock changed (a new rate, or a resume after a pause).
-    pub fn anchor_deadlines(&mut self, now: ClockReading) {
+    /// Re-anchor every live order's deadline and wait after the sim clock's
+    /// relation to the wall clock changed (a new rate, or a resume after a pause).
+    pub fn anchor_all_clocks(&mut self, now: ClockReading) {
         for place in 0..self.records.len() {
             if !self.records[place].order.state().is_terminal() {
-                self.records[place].anchor_deadline(now);
+                self.records[place].anchor_clocks(now);
             }
         }
+    }
+
+    /// Set how urgent `order_id` is from `now` on, and who set it. Its wait at
+    /// the new level starts at `now`.
+    ///
+    /// # Errors
+    /// [`FleetDomainError::OrderNotFound`] if no such order is held.
+    pub(crate) fn set_priority(
+        &mut self,
+        order_id: OrderId,
+        priority: OrderPriority,
+        by: PrioritySetBy,
+        now: ClockReading,
+    ) -> Result<(), FleetDomainError> {
+        let record = self.record_mut(order_id)?;
+        record.order.set_priority(priority);
+        record.priority_by = by;
+        record.level_wait = Some(LevelWait::from(now));
+        Ok(())
     }
 
     /// Link the missions an order was converted into and move it to

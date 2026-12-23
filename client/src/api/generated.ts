@@ -1319,6 +1319,19 @@ export interface components {
              */
             url?: string | null;
         };
+        /** @description `orders`: how orders waiting for a robot are ranked. */
+        Orders: {
+            /**
+             * Format: int64
+             * @description How long (whole seconds, 1 – 86400) an order waits at one level of
+             *     urgency before it goes up to the next. Read only where `waiting` is
+             *     `raise`.
+             * @default 1800
+             */
+            raise_after_s: number;
+            /** @default keep */
+            waiting: components["schemas"]["WaitingOrders"];
+        };
         /** @description An organization as the list and detail reads return it. */
         Organization: {
             code?: string | null;
@@ -1641,6 +1654,13 @@ export interface components {
             charge: components["schemas"]["Charge"];
             /** @default auto */
             order_targets: components["schemas"]["TargetNaming"];
+            /**
+             * @default {
+             *       "raise_after_s": 1800,
+             *       "waiting": "keep"
+             *     }
+             */
+            orders: components["schemas"]["Orders"];
             /**
              * @default {
              *       "exception_report": "silent",
@@ -3888,6 +3908,11 @@ export interface components {
             layers: components["schemas"]["VectorLayer"][];
             segments: components["schemas"]["VectorSegment"][];
         };
+        /**
+         * @description What becomes of an order's urgency while it waits for a robot. See ADR-114.
+         * @enum {string}
+         */
+        WaitingOrders: "keep" | "raise";
         /** @description `PUT /solutions/{id}/gate-waivers/{key}` body. */
         WaiveCheck: {
             reason: string;

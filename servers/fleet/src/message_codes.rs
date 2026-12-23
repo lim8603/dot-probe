@@ -10,6 +10,8 @@ use utoipa::openapi::{RefOr, Schema};
 pub const TOKEN_REFUSED: &str = "fleet.token_refused";
 /// The act takes Administrator.
 pub const ADMINISTRATOR_REQUIRED: &str = "fleet.administrator_required";
+/// The act takes Manager.
+pub const MANAGER_REQUIRED: &str = "fleet.manager_required";
 /// The fleet loop takes no command or gave no answer.
 pub const NOT_ANSWERING: &str = "fleet.not_answering";
 /// An order reached the standby of a redundant pair.
@@ -42,6 +44,14 @@ pub const DOOR_NOT_LEFT_OPEN: &str = "fleet.door_not_left_open";
 pub const NO_WORLD_SWAP_RESERVED: &str = "fleet.no_world_swap_reserved";
 /// The order is not an unfinished one this fleet cannot read.
 pub const ORDER_NOT_UNREADABLE: &str = "fleet.order_not_unreadable";
+/// This fleet holds no order with that id.
+pub const UNKNOWN_ORDER: &str = "fleet.unknown_order";
+/// The order is accepted and still on its way into the fleet.
+pub const ORDER_NOT_TAKEN_IN: &str = "fleet.order_not_taken_in";
+/// The order has ended.
+pub const ORDER_ENDED: &str = "fleet.order_ended";
+/// A robot has the order, so its priority no longer changes.
+pub const ORDER_ASSIGNED: &str = "fleet.order_assigned";
 /// The order ledger is off or not reached.
 pub const LEDGER_NOT_REACHED: &str = "fleet.ledger_not_reached";
 /// The fleet database is not reached, so a setting could not be kept.
@@ -61,6 +71,7 @@ pub const HISTORY_OFF: &str = "fleet.history_off";
 pub const ALL: &[&str] = &[
     TOKEN_REFUSED,
     ADMINISTRATOR_REQUIRED,
+    MANAGER_REQUIRED,
     NOT_ANSWERING,
     STANDBY,
     STARTING,
@@ -77,6 +88,10 @@ pub const ALL: &[&str] = &[
     DOOR_NOT_LEFT_OPEN,
     NO_WORLD_SWAP_RESERVED,
     ORDER_NOT_UNREADABLE,
+    UNKNOWN_ORDER,
+    ORDER_NOT_TAKEN_IN,
+    ORDER_ENDED,
+    ORDER_ASSIGNED,
     LEDGER_NOT_REACHED,
     DATABASE_NOT_REACHED,
     SETTING_NOT_SAVED,

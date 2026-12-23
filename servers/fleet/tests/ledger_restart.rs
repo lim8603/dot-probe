@@ -1344,10 +1344,10 @@ async fn a_person_settling_a_payload_after_a_hold_is_the_ledgers_last_word() {
             robot_id: robot,
             aboard: true,
             record: Some(ActRecord {
-                actor: probe_fleet_server::ledger::Actor {
+                actor: Some(probe_fleet_server::ledger::Actor {
                     sub: "person-1".to_owned(),
                     role: "Operator".to_owned(),
-                },
+                }),
                 done,
             }),
             reply: payload_tx,

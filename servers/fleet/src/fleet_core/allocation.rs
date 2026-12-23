@@ -170,6 +170,7 @@ impl FleetCore {
         // reach the scheduler — first-fit would hand them to whichever robot is
         // listed first, and the payload would be left behind.
         let part = Lap::start(self.tick_times.as_ref());
+        self.raise_waiting_orders();
         let views = if self.awaiting_handover {
             Vec::new()
         } else {
@@ -186,7 +187,7 @@ impl FleetCore {
         // the robots. The sort is stable and the missions stand as they came in,
         // after a restart too, so of two alike the one received first goes first.
         free_tasks.sort_by_cached_key(|view| Reverse(self.task_priority(view.task_id)));
-        let pinned_tasks = self.hold_back_pinned(pinned_tasks);
+        let pinned_tasks = self.hold_back_pinned(self.pinned_by_urgency(pinned_tasks));
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let named = self.named_while_waiting(&pinned_tasks);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();

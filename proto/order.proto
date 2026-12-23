@@ -21,13 +21,19 @@ service OrderService {
   // reports that back as CancelKind — the caller cannot know whether a mission
   // went out between its send and our tick.
   rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+
+  // Change how urgent an order waiting for a robot is. The answer is the
+  // verdict: once it says accepted, the change is in effect and written to the
+  // order ledger. A request sent again after its answer was lost is safe.
+  rpc ChangeOrderPriority(ChangeOrderPriorityRequest) returns (ChangeOrderPriorityResponse);
 }
 
 // ── Enums ───────────────────────────────────────────────────────────
 
 // How urgent an order is beside the others. Among orders waiting for a robot the more
 // urgent goes first, and of two alike the one received first. It takes no robot off
-// work it has, and an order does not grow more urgent by waiting. Between two robots on orders that stand in each other's way, the one on
+// work it has. An order grows more urgent by waiting only where the site's policy
+// says so. Between two robots on orders that stand in each other's way, the one on
 // the less urgent order gives way (ADR-114).
 enum OrderPriority {
   ORDER_PRIORITY_LOW = 0;
@@ -373,4 +379,33 @@ message CancelOrderResponse {
   // still cancellable is answered by the status report, not here — the verdict
   // belongs to the tick that acts on it.
   bool accepted = 2;
+}
+
+message ChangeOrderPriorityRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The upstream's own identifier, the one it submitted the order under.
+  string external_id = 2;
+  // How urgent the order is to be. Required.
+  optional OrderPriority priority = 3;
+}
+
+message ChangeOrderPriorityResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The order has the priority asked for, now or already.
+  bool accepted = 2;
+  // Why not; set iff `accepted` is false.
+  PriorityRefusal refusal = 3;
+}
+
+// Why an order's priority was not changed.
+enum PriorityRefusal {
+  PRIORITY_REFUSAL_UNSPECIFIED = 0;
+  // The fleet holds no order under that identifier from this upstream.
+  PRIORITY_REFUSAL_UNKNOWN_ORDER = 1;
+  // The order has ended.
+  PRIORITY_REFUSAL_ENDED = 2;
+  // The order is already assigned to a robot, so it waits in no queue.
+  PRIORITY_REFUSAL_ASSIGNED = 3;
+  // The order is accepted but not taken in yet; send the change again.
+  PRIORITY_REFUSAL_NOT_TAKEN_IN = 4;
 }

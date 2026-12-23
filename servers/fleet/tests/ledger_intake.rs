@@ -1638,13 +1638,15 @@ async fn a_persons_act_is_confirmed_only_once_it_is_committed() {
     let (done, mut confirmed) = tokio::sync::oneshot::channel();
     outbox.act(ledger_outbox::Act {
         order_id,
-        kind: probe_fleet_server::ledger::EVENT_PAYLOAD_SETTLED,
-        body: serde_json::json!({ "settlement": { "outcome": "unknown" } }),
-        actor: probe_fleet_server::ledger::Actor {
-            sub: "u-7".to_owned(),
-            role: "Operator".to_owned(),
-        },
-        done,
+        event: Some(ledger_outbox::ActEvent {
+            kind: probe_fleet_server::ledger::EVENT_PAYLOAD_SETTLED,
+            body: serde_json::json!({ "settlement": { "outcome": "unknown" } }),
+            actor: Some(probe_fleet_server::ledger::Actor {
+                sub: "u-7".to_owned(),
+                role: "Operator".to_owned(),
+            }),
+        }),
+        done: Some(done),
     });
     // The tick that carried it out ends.
     outbox.offer(Vec::new());
@@ -2211,4 +2213,135 @@ async fn a_database_lost_while_idle_stands_as_an_alarm_until_it_answers() {
     }
     assert!(!stalled(&rt));
     rt.shutdown().await;
+}
+
+/// A waiting order's priority changed by the upstream and then by a person is
+/// in the ledger by the time each is answered: the order's row has the level,
+/// and an event says from what to what and who. An order the tick has not taken
+/// in is told apart from one the fleet never had.
+#[tokio::test]
+async fn a_changed_priority_is_written_with_who_before_it_is_answered() {
+    use probe_fleet_server::fleet_core::OrderKey;
+    use probe_fleet_server::order::{OrderPriority, PrioritySetBy};
+    use probe_fleet_server::serve::{ActRecord, ServerCommand};
+    use probe_proto::order::{ChangeOrderPriorityRequest, OrderPriority as Wire, PriorityRefusal};
+
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    let fleet = fleet(&pool, true);
+    let grpc = fleet.grpc.with_commands(fleet.handle.commands.clone());
+    let (taken, waiting) = (external_id(PREFIX), external_id(PREFIX));
+    for ext in [&taken, &waiting] {
+        assert!(submit(&grpc, transport(ext, "B")).await.success);
+    }
+    wait_until("both orders to be taken in", || {
+        fleet.host.status_of(&taken).is_some() && fleet.host.status_of(&waiting).is_some()
+    })
+    .await;
+    let order_id = fleet.host.status_of(&waiting).unwrap().order_id;
+
+    let ask = async |grpc: &OrderGrpc, ext: &str, to: Option<Wire>| {
+        grpc.change_order_priority(Request::new(ChangeOrderPriorityRequest {
+            envelope: None,
+            external_id: ext.to_owned(),
+            priority: to.map(i32::from),
+        }))
+        .await
+    };
+    assert_eq!(
+        ask(&grpc, &waiting, None).await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    // Twice: the second is the first sent again.
+    for _ in 0..2 {
+        let answer = ask(&grpc, &waiting, Some(Wire::High)).await.unwrap();
+        assert!(answer.into_inner().accepted);
+    }
+    let stored = async || -> i64 {
+        sqlx::query_scalar(
+            "SELECT (record #>> '{order,spec,priority}')::bigint FROM ledger.orders \
+              WHERE order_id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(stored().await, 2);
+
+    let (done, recorded) = tokio::sync::oneshot::channel();
+    let (reply, verdict) = tokio::sync::oneshot::channel();
+    fleet
+        .handle
+        .commands
+        .send(ServerCommand::ChangePriority {
+            order: OrderKey::Id(order_id),
+            to: OrderPriority::Urgent,
+            by: PrioritySetBy::Person,
+            record: Some(ActRecord {
+                actor: Some(probe_fleet_server::ledger::Actor {
+                    sub: "u-9".to_owned(),
+                    role: "Manager".to_owned(),
+                }),
+                done,
+            }),
+            reply,
+        })
+        .await
+        .unwrap();
+    assert!(verdict.await.unwrap().unwrap().changed);
+    recorded.await.unwrap();
+    assert_eq!(stored().await, 3);
+
+    let changes: Vec<(serde_json::Value, Option<String>, bool)> = sqlx::query_as(
+        "SELECT body, actor_sub, upstream_sent_at IS NOT NULL FROM ledger.order_events \
+          WHERE order_id = $1 AND kind = 'PriorityChanged' ORDER BY seq",
+    )
+    .bind(order_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        changes,
+        [
+            (
+                serde_json::json!({"from": 1, "to": 2, "by": "upstream"}),
+                None,
+                true
+            ),
+            (
+                serde_json::json!({"from": 2, "to": 3, "by": "person"}),
+                Some("u-9".to_owned()),
+                true
+            ),
+        ]
+    );
+
+    let refused = async |grpc: &OrderGrpc, ext: &str| {
+        let answer = ask(grpc, ext, Some(Wire::Low)).await.unwrap().into_inner();
+        assert!(!answer.accepted);
+        answer.refusal()
+    };
+    assert_eq!(
+        refused(&grpc, &external_id(PREFIX)).await,
+        PriorityRefusal::UnknownOrder
+    );
+    // Written to the ledger and queued where no tick drains it.
+    let undrained = OrderGrpc::new(
+        QueuedHost::new("order-sim", HostSystem::Simulator),
+        fleet.intake.clone(),
+    )
+    .with_commands(fleet.handle.commands.clone());
+    let early = external_id(PREFIX);
+    assert!(submit(&undrained, transport(&early, "B")).await.success);
+    assert_eq!(
+        refused(&undrained, &early).await,
+        PriorityRefusal::NotTakenIn
+    );
+    sqlx::query("DELETE FROM ledger.orders WHERE external_id = $1")
+        .bind(&early)
+        .execute(&pool)
+        .await
+        .unwrap();
 }

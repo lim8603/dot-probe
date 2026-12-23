@@ -60,7 +60,7 @@ impl FleetCore {
     /// Propagates [`probe_clock::ClockError`] for a non-positive rate.
     pub fn set_rate(&mut self, rate: f64) -> Result<(), probe_clock::ClockError> {
         self.clock.set_rate(rate)?;
-        self.orders.anchor_deadlines(self.clock_reading());
+        self.orders.anchor_all_clocks(self.clock_reading());
         Ok(())
     }
 
@@ -78,7 +78,7 @@ impl FleetCore {
     /// Propagates [`probe_clock::ClockError`] if not paused.
     pub fn resume(&mut self) -> Result<(), probe_clock::ClockError> {
         self.clock.resume()?;
-        self.orders.anchor_deadlines(self.clock_reading());
+        self.orders.anchor_all_clocks(self.clock_reading());
         Ok(())
     }
 

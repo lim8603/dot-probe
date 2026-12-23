@@ -2125,6 +2125,26 @@ impl FleetRuntime {
         Ok((order, hold.cause))
     }
 
+    /// Change how urgent a waiting order is. See
+    /// [`FleetCore::change_priority`].
+    ///
+    /// # Errors
+    /// See [`crate::fleet_core::PriorityRefusal`].
+    pub fn change_priority(
+        &mut self,
+        order: &crate::fleet_core::OrderKey,
+        to: crate::order::OrderPriority,
+        by: crate::order::PrioritySetBy,
+    ) -> Result<crate::fleet_core::PriorityChange, crate::fleet_core::PriorityRefusal> {
+        self.core.change_priority(order, to, by)
+    }
+
+    /// The orders waiting raised since the last call. See
+    /// [`FleetCore::take_priority_raises`].
+    pub fn take_priority_raises(&mut self) -> Vec<crate::fleet_core::PriorityChange> {
+        self.core.take_priority_raises()
+    }
+
     /// The changes ending orders made to the robots' payload memory since the
     /// last call. See [`FleetCore::take_payload_marks`].
     pub fn take_payload_marks(&mut self) -> Vec<crate::fleet_core::PayloadMark> {

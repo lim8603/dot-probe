@@ -130,6 +130,13 @@ pub fn role_at_least_administrator(role: &str) -> bool {
     role_rank(role) <= role_rank("Administrator")
 }
 
+/// Whether `role` is at least Manager, the rung a change to the order of the
+/// work takes.
+#[must_use]
+pub fn role_at_least_manager(role: &str) -> bool {
+    role_rank(role) <= role_rank("Manager")
+}
+
 /// Verifier for `/ws` handshakes, built once from the shared HMAC secret.
 pub struct WsAuth {
     verifier: TokenVerifier,

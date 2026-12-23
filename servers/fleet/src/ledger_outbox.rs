@@ -77,20 +77,27 @@ pub struct Committed {
     pub held: Arc<HashSet<Uuid>>,
 }
 
-/// A person's act on an order — resuming, sending on or settling a held one —
-/// with who did it. Not a status for the upstream, so it is written as
-/// delivered.
+/// An act on an order — a person resuming, sending on or settling a held one,
+/// or a change of its priority. Not a status for the upstream, so it is written
+/// as delivered.
 pub struct Act {
     /// The order acted on.
     pub order_id: Uuid,
+    /// What to write. `None` when the act changed nothing: it only waits, for
+    /// `done`, behind what the ledger is still to write of the order.
+    pub event: Option<ActEvent>,
+    /// Hears once the act and the tick that carried it out are committed.
+    pub done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// What an [`Act`] writes.
+pub struct ActEvent {
     /// The event kind ([`crate::ledger::EVENT_PAYLOAD_RESUMED`], …).
     pub kind: &'static str,
     /// What was done.
     pub body: serde_json::Value,
-    /// Who did it.
-    pub actor: Actor,
-    /// Hears once the act and the tick that carried it out are committed.
-    pub done: tokio::sync::oneshot::Sender<()>,
+    /// The person who did it; `None` for the upstream or the fleet itself.
+    pub actor: Option<Actor>,
 }
 
 /// A change to what the fleet remembers aboard a robot, made by an order's
@@ -220,7 +227,7 @@ impl OutboxHandle {
     pub fn act(&mut self, act: Act) {
         self.backlog.fetch_add(1, Ordering::Relaxed);
         if self.tx.send(Message::Act(Box::new(act))).is_err() {
-            tracing::warn!("order ledger writer stopped; a person's act is not recorded");
+            tracing::warn!("order ledger writer stopped; an act on an order is not recorded");
         }
     }
 
@@ -541,7 +548,7 @@ struct Batch {
     rows: BTreeMap<Uuid, RowPatch>,
     /// Reports in the order the core made them.
     events: Vec<OrderStatusReport>,
-    /// People's acts, in the order they were carried out.
+    /// Acts on orders, in the order they were carried out.
     acts: Vec<Act>,
     /// Robot payload memory changes, in the order they were made. They belong
     /// to no order, so a per-order retry commits them on their own.
@@ -686,7 +693,9 @@ impl Batch {
     /// Tell each act's author that it is committed.
     fn confirm_acts(&mut self) {
         for act in self.acts.drain(..) {
-            let _ = act.done.send(());
+            if let Some(done) = act.done {
+                let _ = done.send(());
+            }
         }
         for row in self.payloads.drain(..) {
             if let Some(done) = row.done {
@@ -802,7 +811,17 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         seqs.push(seq);
     }
     for act in &batch.acts {
-        crate::ledger::insert_act(&mut tx, act.order_id, act.kind, &act.body, &act.actor).await?;
+        let Some(event) = &act.event else {
+            continue;
+        };
+        crate::ledger::insert_act(
+            &mut tx,
+            act.order_id,
+            event.kind,
+            &event.body,
+            event.actor.as_ref(),
+        )
+        .await?;
     }
     for row in &batch.payloads {
         sqlx::query(

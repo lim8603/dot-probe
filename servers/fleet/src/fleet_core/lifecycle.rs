@@ -57,7 +57,7 @@ impl FleetCore {
         // clock started over, so it is moved to the same wall instant.
         let now = self.clock_reading();
         for record in &mut orders {
-            if !record.rebase_deadline(now) {
+            if !record.rebase_clocks(now) {
                 tracing::warn!(
                     "restored order {} keeps its old exposure deadline: the ledger row has no \
                      wall instant for it",

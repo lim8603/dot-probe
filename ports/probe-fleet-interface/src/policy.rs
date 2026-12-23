@@ -158,6 +158,20 @@ pub enum UnstartedOnStop {
     Hold,
 }
 
+/// What becomes of an order's urgency while it waits for a robot. See ADR-114.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum WaitingOrders {
+    /// It stays as asked: a less urgent order waits as long as more urgent
+    /// ones keep coming.
+    #[default]
+    Keep,
+    /// It goes up one level each time the order has waited
+    /// [`Orders::raise_after_s`] at the level it has, up to the most urgent.
+    Raise,
+}
+
 /// Whether a fleet that died young twice in a row holds the orders that were
 /// under way both times, for a person to look at, rather than run them again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +273,37 @@ pub struct Traffic {
     pub speed_cap: SpeedCapMode,
 }
 
+/// `orders`: how orders waiting for a robot are ranked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Orders {
+    /// See [`WaitingOrders`].
+    pub waiting: WaitingOrders,
+    /// How long (whole seconds, 1 – 86400) an order waits at one level of
+    /// urgency before it goes up to the next. Read only where `waiting` is
+    /// `raise`.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(minimum = 1, maximum = 86400, default = 1800)
+    )]
+    pub raise_after_s: u64,
+}
+
+impl Default for Orders {
+    fn default() -> Self {
+        Self {
+            waiting: WaitingOrders::default(),
+            raise_after_s: DEFAULT_RAISE_AFTER_S,
+        }
+    }
+}
+
+/// Default [`Orders::raise_after_s`].
+pub const DEFAULT_RAISE_AFTER_S: u64 = 1_800;
+/// Highest [`Orders::raise_after_s`]: a day.
+const MAX_RAISE_AFTER_S: u64 = 86_400;
+
 /// `stop`: what a graceful stop does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -293,6 +338,8 @@ pub struct PolicyDocument {
     pub work: Work,
     /// See [`Traffic`].
     pub traffic: Traffic,
+    /// See [`Orders`].
+    pub orders: Orders,
     /// See [`Stop`].
     pub stop: Stop,
     /// See [`Restart`].
@@ -318,6 +365,7 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
         "traffic",
         &["reroute_after_s", "laden", "give_way_to", "speed_cap"],
     ),
+    ("orders", &["waiting", "raise_after_s"]),
     ("stop", &["unstarted"]),
     ("restart", &["quarantine"]),
 ];
@@ -412,6 +460,15 @@ impl PolicyDocument {
                 ),
             });
         }
+        if !(1..=MAX_RAISE_AFTER_S).contains(&self.orders.raise_after_s) {
+            return Err(PolicyError::OutOfRange {
+                key: "orders.raise_after_s".to_owned(),
+                why: format!(
+                    "must be between 1 and {MAX_RAISE_AFTER_S}, got {}",
+                    self.orders.raise_after_s
+                ),
+            });
+        }
         Ok(())
     }
 }
@@ -457,6 +514,7 @@ mod tests {
         "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7},
         "work": {"when_done": "stay"},
         "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node", "speed_cap": "on"},
+        "orders": {"waiting": "raise", "raise_after_s": 600},
         "stop": {"unstarted": "hold"},
         "restart": {"quarantine": "off"}
     }"#;
@@ -510,6 +568,10 @@ mod tests {
                     laden: LadenYield::Holds,
                     give_way_to: GiveWayTo::WaitNode,
                     speed_cap: SpeedCapMode::On,
+                },
+                orders: Orders {
+                    waiting: WaitingOrders::Raise,
+                    raise_after_s: 600,
                 },
                 stop: Stop {
                     unstarted: UnstartedOnStop::Hold,

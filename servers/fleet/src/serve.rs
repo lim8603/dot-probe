@@ -296,6 +296,21 @@ pub enum ServerCommand {
         /// Done, or why not.
         reply: oneshot::Sender<Result<(), crate::runtime::SettlePayloadError>>,
     },
+    /// Change how urgent a waiting order is.
+    ChangePriority {
+        /// Which order.
+        order: crate::fleet_core::OrderKey,
+        /// The priority it is to have.
+        to: crate::order::OrderPriority,
+        /// Who asks.
+        by: crate::order::PrioritySetBy,
+        /// For the ledger, when this fleet keeps one.
+        record: Option<ActRecord>,
+        /// What changed, or why not.
+        reply: oneshot::Sender<
+            Result<crate::fleet_core::PriorityChange, crate::fleet_core::PriorityRefusal>,
+        >,
+    },
     /// A person releases a robot's tripped circuit breaker.
     ReleaseBreaker {
         /// The robot.
@@ -765,10 +780,12 @@ pub fn spawn_fleet_loop(
             }
             loop_reached.fetch_max(report.sim_time_ms, std::sync::atomic::Ordering::Relaxed);
             let lap = Lap::start(tick_times.as_ref());
-            match &mut outbox {
-                Some(outbox) => offer_tick(outbox, &mut runtime),
-                // No ledger: the payload memory lives in the core alone.
-                None => drop(runtime.take_payload_marks()),
+            if let Some(outbox) = &mut outbox {
+                offer_tick(outbox, &mut runtime);
+            } else {
+                // No ledger: what these would record lives in the core alone.
+                drop(runtime.take_payload_marks());
+                drop(runtime.take_priority_raises());
             }
             lap.end(Phase::LedgerOffer);
             publish_status(&runtime);
@@ -1181,6 +1198,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
             .map(|(_, _, p)| p.to_owned())
             .unwrap_or_default(),
         priority: spec.priority.into(),
+        priority_by: record.priority_by(),
         mission_ids: record
             .missions()
             .iter()
@@ -1228,11 +1246,11 @@ fn waits_for_robot(mission: &Mission) -> bool {
         .any(|t| t.state() == TaskState::Pending && t.dependencies().iter().all(done))
 }
 
-/// A person's act on a held mission, for the ledger: who acts, and who hears
-/// once it is committed.
+/// An act on an order or a robot, for the ledger: who acts, and who hears once
+/// it is committed.
 pub struct ActRecord {
-    /// Who acts.
-    pub actor: crate::ledger::Actor,
+    /// The person who acts; `None` for the upstream.
+    pub actor: Option<crate::ledger::Actor>,
     /// Hears once the act and the tick that carried it out are committed.
     pub done: oneshot::Sender<()>,
 }
@@ -1249,12 +1267,53 @@ fn hand_over_act(
     if let (Some(outbox), Some(ActRecord { actor, done })) = (outbox, record) {
         outbox.act(crate::ledger_outbox::Act {
             order_id,
-            kind,
-            body,
-            actor,
-            done,
+            event: Some(crate::ledger_outbox::ActEvent { kind, body, actor }),
+            done: Some(done),
         });
     }
+}
+
+/// The ledger event of `change`, set by `by`.
+fn priority_event(
+    change: &crate::fleet_core::PriorityChange,
+    by: crate::order::PrioritySetBy,
+    actor: Option<crate::ledger::Actor>,
+) -> crate::ledger_outbox::ActEvent {
+    crate::ledger_outbox::ActEvent {
+        kind: crate::ledger::EVENT_PRIORITY_CHANGED,
+        body: serde_json::json!({ "from": change.from, "to": change.to, "by": by }),
+        actor,
+    }
+}
+
+/// Change an order's priority and hand the change to the ledger writer, to
+/// commit with the order's row.
+fn apply_priority_command(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
+    let ServerCommand::ChangePriority {
+        order,
+        to,
+        by,
+        record,
+        reply,
+    } = command
+    else {
+        return;
+    };
+    let done = runtime.change_priority(&order, to, by);
+    if let (Ok(change), Some(outbox), Some(ActRecord { actor, done })) = (&done, outbox, record) {
+        // An asker told of a priority already in effect hears it only once the
+        // ledger holds it: the change that made it may still be on its way there.
+        outbox.act(crate::ledger_outbox::Act {
+            order_id: change.order,
+            event: change.changed.then(|| priority_event(change, by, actor)),
+            done: Some(done),
+        });
+    }
+    let _ = reply.send(done);
 }
 
 /// The held-mission commands and the site's payload-hold options.
@@ -1388,7 +1447,7 @@ fn apply_settle_command(
                     robot_id,
                     aboard,
                     order_id: None,
-                    actor: Some(actor),
+                    actor,
                     done: Some(done),
                 });
             }
@@ -1396,6 +1455,9 @@ fn apply_settle_command(
         }
         ServerCommand::ConfirmDoorClosed { door, reply } => {
             let _ = reply.send(runtime.confirm_door_closed(&door));
+        }
+        command @ ServerCommand::ChangePriority { .. } => {
+            apply_priority_command(runtime, command, outbox);
         }
         _ => {}
     }
@@ -1637,6 +1699,7 @@ async fn apply_command(
         command @ (ServerCommand::SettleHeld { .. }
         | ServerCommand::SettleUnreadable { .. }
         | ServerCommand::SettlePayload { .. }
+        | ServerCommand::ChangePriority { .. }
         | ServerCommand::ConfirmDoorClosed { .. }) => {
             apply_settle_command(runtime, command, outbox);
         }
@@ -1802,10 +1865,10 @@ use probe_proto::fleet::{
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
     CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse,
-    EndReason as ProtoEndReason, GetOrderStatusRequest, OrderKind as ProtoOrderKind,
-    OrderState as ProtoOrderState, OrderStatus as ProtoOrderStatus,
-    RejectionReason as ProtoRejectionReason, StreamOrderStatusRequest, SubmitOrderRequest,
-    SubmitOrderResponse,
+    ChangeOrderPriorityRequest, ChangeOrderPriorityResponse, EndReason as ProtoEndReason,
+    GetOrderStatusRequest, OrderKind as ProtoOrderKind, OrderState as ProtoOrderState,
+    OrderStatus as ProtoOrderStatus, PriorityRefusal, RejectionReason as ProtoRejectionReason,
+    StreamOrderStatusRequest, SubmitOrderRequest, SubmitOrderResponse,
 };
 use tonic::service::interceptor::InterceptedService;
 use tonic::{Request, Response, Status};
@@ -1834,6 +1897,9 @@ pub struct OrderGrpc {
     /// The boot phase; orders are refused `UNAVAILABLE` before the handover.
     /// `None` takes orders from the start.
     status: Option<watch::Receiver<crate::runtime::RunState>>,
+    /// The tick loop, which judges what is answered with a verdict. `None`
+    /// leaves those calls `UNAVAILABLE`.
+    commands: Option<mpsc::Sender<ServerCommand>>,
 }
 
 impl OrderGrpc {
@@ -1845,7 +1911,15 @@ impl OrderGrpc {
             intake,
             fleet_epoch: Uuid::new_v4().to_string(),
             status: None,
+            commands: None,
         }
+    }
+
+    /// The same, asking the tick loop behind `commands` for verdicts.
+    #[must_use]
+    pub fn with_commands(mut self, commands: mpsc::Sender<ServerCommand>) -> Self {
+        self.commands = Some(commands);
+        self
     }
 
     /// The same, taking orders only once the boot phase does.
@@ -2534,6 +2608,89 @@ impl OrderService for OrderGrpc {
         Ok(Response::new(CancelOrderResponse {
             envelope: None,
             accepted: true,
+        }))
+    }
+
+    async fn change_order_priority(
+        &self,
+        request: Request<ChangeOrderPriorityRequest>,
+    ) -> Result<Response<ChangeOrderPriorityResponse>, Status> {
+        use crate::fleet_core::PriorityRefusal as Refusal;
+
+        let req = request.into_inner();
+        if req.external_id.is_empty() {
+            return Err(Status::invalid_argument("external_id is required"));
+        }
+        if req.priority.is_none() {
+            return Err(Status::invalid_argument("priority is required"));
+        }
+        let to = order_priority(req.priority)?;
+        let ledger = match self.intake.current() {
+            crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+                return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+            }
+            crate::ledger::Intake::Volatile => None,
+            crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        };
+        let system = probe_host_interface::HostInterfacePort::system(&self.host);
+        let on_its_way = self.host.is_pending(&req.external_id);
+        let (record, recorded) = if ledger.is_some() {
+            let (done, recorded) = oneshot::channel();
+            (Some(ActRecord { actor: None, done }), Some(recorded))
+        } else {
+            (None, None)
+        };
+        let (reply, verdict) = oneshot::channel();
+        let not_answering = || Status::unavailable("the fleet loop is not answering");
+        self.commands
+            .as_ref()
+            .ok_or_else(not_answering)?
+            .send(ServerCommand::ChangePriority {
+                order: crate::fleet_core::OrderKey::External {
+                    source: crate::order::OrderSource::from(system),
+                    external_id: req.external_id.clone(),
+                },
+                to,
+                by: crate::order::PrioritySetBy::Upstream,
+                record,
+                reply,
+            })
+            .await
+            .map_err(|_| not_answering())?;
+        let refusal = match verdict.await.map_err(|_| not_answering())? {
+            Ok(change) => {
+                // Acknowledged only once written, like an order. The change is in
+                // effect all the same, and the same request again waits for it.
+                if recorded_status(recorded, change.order).await != StatusCode::OK {
+                    return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+                }
+                None
+            }
+            Err(Refusal::Unknown) => {
+                let open = match &ledger {
+                    Some(ledger) => ledger
+                        .has_open_order(&crate::ledger::snake_name(&system), &req.external_id)
+                        .await
+                        .map_err(|e| {
+                            tracing::warn!("order {} not looked up: {e}", req.external_id);
+                            Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
+                        })?,
+                    None => on_its_way,
+                };
+                Some(if open {
+                    PriorityRefusal::NotTakenIn
+                } else {
+                    PriorityRefusal::UnknownOrder
+                })
+            }
+            Err(Refusal::NotTakenIn) => Some(PriorityRefusal::NotTakenIn),
+            Err(Refusal::Ended) => Some(PriorityRefusal::Ended),
+            Err(Refusal::Assigned) => Some(PriorityRefusal::Assigned),
+        };
+        Ok(Response::new(ChangeOrderPriorityResponse {
+            envelope: None,
+            accepted: refusal.is_none(),
+            refusal: refusal.unwrap_or_default() as i32,
         }))
     }
 }
@@ -4500,6 +4657,10 @@ pub fn ws_router(
             "/orders/{id}/settle-unreadable",
             post(settle_unreadable_handler).options(orders_preflight),
         )
+        .route(
+            "/orders/{id}/priority",
+            post(change_order_priority_handler).options(orders_preflight),
+        )
         .route("/world", get(world_get_handler).options(world_preflight))
         .route(
             "/world/withdraw",
@@ -4586,12 +4747,24 @@ async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap)
 }
 
 /// Hand the ledger what the commands and ticks since the last offer changed:
-/// the robots' payload memory, then the order rows, which mark the tick's end.
+/// the robots' payload memory, the orders waiting raised, then the order rows,
+/// which mark the tick's end.
 fn offer_tick(
     outbox: &mut crate::ledger_outbox::OutboxHandle,
     runtime: &mut crate::runtime::FleetRuntime,
 ) {
     hand_over_payload_marks(outbox, runtime);
+    for raise in runtime.take_priority_raises() {
+        outbox.act(crate::ledger_outbox::Act {
+            order_id: raise.order,
+            event: Some(priority_event(
+                &raise,
+                crate::order::PrioritySetBy::Waiting,
+                None,
+            )),
+            done: None,
+        });
+    }
     let offer = runtime.ledger_offer(|stamps| outbox.wants(stamps));
     outbox.offer_stamped(offer);
 }
@@ -4848,10 +5021,10 @@ fn act_record(
         return (None, None);
     }
     let (done, recorded) = oneshot::channel();
-    let actor = crate::ledger::Actor {
+    let actor = Some(crate::ledger::Actor {
         sub: claims.sub.to_string(),
         role: claims.role.clone(),
-    };
+    });
     (Some(ActRecord { actor, done }), Some(recorded))
 }
 
@@ -5400,6 +5573,82 @@ async fn settle_unreadable_handler(
                 .into_response(),
         ),
         Ok(Err(_)) => not_unreadable(),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `POST /orders/{id}/priority` — changes how urgent a waiting order is. Manager
+/// and above.
+async fn change_order_priority_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(order_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::ChangeOrderPriorityBody>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    use crate::fleet_core::PriorityRefusal;
+
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return token_refused(e),
+    };
+    if !crate::ws_auth::role_at_least_manager(&claims.role) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            ErrorBody::coded(
+                codes::MANAGER_REQUIRED,
+                "changing an order's priority requires Manager",
+            ),
+        );
+    }
+    let level = match body {
+        Ok(axum::Json(body)) => i32::try_from(body.priority).unwrap_or(i32::MAX),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    };
+    let to = match order_priority(Some(level)) {
+        Ok(to) => to,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.message())),
+    };
+    let (record, recorded) = act_record(&state.intake, &claims);
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::ChangePriority {
+            order: crate::fleet_core::OrderKey::Id(order_id),
+            to,
+            by: crate::order::PrioritySetBy::Person,
+            record,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Ok(change)) => with_cors(
+            (
+                recorded_status(recorded, order_id).await,
+                axum::Json(crate::wire::OrderPriorityChanged {
+                    order_id,
+                    from: change.from.into(),
+                    priority: change.to.into(),
+                }),
+            )
+                .into_response(),
+        ),
+        Ok(Err(refusal)) => {
+            let (status, code) = match refusal {
+                PriorityRefusal::Unknown => (StatusCode::NOT_FOUND, codes::UNKNOWN_ORDER),
+                PriorityRefusal::NotTakenIn => (StatusCode::CONFLICT, codes::ORDER_NOT_TAKEN_IN),
+                PriorityRefusal::Ended => (StatusCode::CONFLICT, codes::ORDER_ENDED),
+                PriorityRefusal::Assigned => (StatusCode::CONFLICT, codes::ORDER_ASSIGNED),
+            };
+            refuse(status, ErrorBody::coded(code, refusal.to_string()))
+        }
         Err(_) => not_answering("fleet loop is not running"),
     }
 }
@@ -7096,7 +7345,8 @@ pub async fn serve(
             OrderServiceServer::new(
                 OrderGrpc::new(orders.queue, orders.intake.clone())
                     .with_epoch(orders.epoch)
-                    .with_status(handle.status.clone()),
+                    .with_status(handle.status.clone())
+                    .with_commands(handle.commands.clone()),
             ),
             probe_tls::caller::admit(probe_tls::caller::Callers::Orders),
         ))
@@ -7227,6 +7477,7 @@ mod order_stream_tests {
             intake: crate::ledger::Intake::Volatile,
             fleet_epoch: Uuid::new_v4().to_string(),
             status: None,
+            commands: None,
         };
         (host, service)
     }

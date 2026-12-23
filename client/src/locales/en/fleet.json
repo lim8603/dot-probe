@@ -1340,6 +1340,7 @@
     "fleet": {
       "token_refused": "The fleet did not accept your sign-in — sign in again. If it keeps happening, check the server clocks and the token secret",
       "administrator_required": "Only Administrator and above can do this",
+      "manager_required": "Only Manager and above can do this",
       "not_answering": "The fleet loop is not answering — the fleet may be stopping. Check the fleet and try again",
       "standby": "A standby fleet takes no orders — send it to the active fleet",
       "starting": "The fleet is starting and waits for its solution's handover — send it again shortly",
@@ -1354,6 +1355,10 @@
       "door_not_left_open": "No door-left-open alarm stands for this door — it has closed or someone confirmed it already",
       "no_world_swap_reserved": "No world swap is reserved — it has already happened or was withdrawn",
       "order_not_unreadable": "Not an unfinished order this fleet cannot read — it has been settled or the fleet has taken it back",
+      "unknown_order": "This fleet holds no such order — check the list again",
+      "order_not_taken_in": "The fleet is still taking this order in — try again in a moment",
+      "order_ended": "The order has ended, so its priority cannot be changed",
+      "order_assigned": "The order is already assigned to a robot, so its priority cannot be changed",
       "ledger_not_reached": "The order ledger is off or not reached — check the fleet database",
       "database_not_reached": "The fleet database is not reached, so the setting was not kept — check the database and save again",
       "setting_not_saved": "The setting could not be saved; nothing changed — save again",
