@@ -337,7 +337,7 @@ class WayRoundTest(unittest.TestCase):
                 raise TimeoutError("timed out")
             if url.endswith("/auth/login"):
                 return {"access_token": "t"}
-            if url.endswith("/solutions?page_size=100"):
+            if url.endswith("/solutions?page_size=100&filter[lifecycle]=live"):
                 return {"items": [{"id": "s1", "name": "dev-robot-cells", "lifecycle": "live"}]}
             if url.endswith("/delivery"):
                 return {"pending": self.pending.pop(0) if self.pending else False}

@@ -129,7 +129,7 @@ def developer() -> str:
 
 
 def named(bearer: str, lifecycle: str) -> dict | None:
-    listing = http("GET", f"{API}/solutions?page_size=500", bearer)
+    listing = http("GET", f"{API}/solutions?page_size=100&filter[lifecycle]={lifecycle}", bearer)
     rows = listing["items"] if isinstance(listing, dict) else listing
     return next((s for s in rows if s["name"] == SEED_SOLUTION and s.get("lifecycle") == lifecycle), None)
 

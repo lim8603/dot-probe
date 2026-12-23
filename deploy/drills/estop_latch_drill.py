@@ -69,13 +69,14 @@ def login() -> str:
     return http("POST", f"{API}/auth/login", body={"username": "developer", "password": "developer"})["access_token"]
 
 
-def listing(bearer: str, path: str) -> list[dict]:
-    got = http("GET", f"{API}{path}?page=0&page_size=500", bearer)
+def listing(bearer: str, path: str, only: str = "") -> list[dict]:
+    """The first page of `path`, at most 100 rows: `only` narrows a list that outgrows it."""
+    got = http("GET", f"{API}{path}?page=0&page_size=100{only}", bearer)
     return got["items"] if isinstance(got, dict) else got
 
 
 def solution(bearer: str, name: str, lifecycle: str) -> dict | None:
-    return next((s for s in listing(bearer, "/solutions")
+    return next((s for s in listing(bearer, "/solutions", f"&filter[lifecycle]={lifecycle}")
                  if s["name"] == name and s.get("lifecycle") == lifecycle), None)
 
 

@@ -216,7 +216,7 @@ class WayRound:
         self.links, self.name = links, name
         self.bearer = http("POST", f"{SOLUTION}/api/v1/auth/login",
                            body={"username": "developer", "password": "developer"})["access_token"]
-        listing = http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100", self.bearer)
+        listing = http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100&filter[lifecycle]=live", self.bearer)
         live = [s["id"] for s in listing.get("items", [])
                 if s.get("name") == seed_solution and s.get("lifecycle") == "live"]
         if not live:
