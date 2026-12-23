@@ -65,7 +65,7 @@ The low run, on the charge seed; start it as soon as the stack is up, for the
 robot loses charge standing:
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node -DriveLimits
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-low-arrival.toml,dev-amr.toml -RobotStarts ",3:20" -SwInstanceId <install id>
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-low-arrival.toml,dev-amr-contactor.toml -RobotStarts ",3:20" -SwInstanceId <install id>
   python deploy/drills/update_hold_drill.py --run low
 
 The stopped run, on the curve seed, by the emergency stop drill's draft
@@ -770,6 +770,14 @@ def report(w: RenameWorld, results: list[tuple[str, str, list[str]]]) -> int:
     return 0 if passed else 1
 
 
+def stood_or_touched(w: RenameWorld, before: int) -> list[str]:
+    """What went wrong through the whole run: a robot that stood on its task with no alarm,
+    or a collision past the `before` ones robot-sim had when the run began."""
+    f = [f"{serial} stood {s:.0f} s on its task with no alarm" for _, serial, s in w.unexplained]
+    touched = collisions(token())[before:]
+    return f + ([f"{len(touched)} collision(s): {touched}"] if touched else [])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run", choices=("host", "low", "stopped"), default="host",
@@ -792,9 +800,12 @@ def main() -> int:
         sys.exit(f"FAIL: {len(held)} mission(s) held from before: settle them first")
     if args.run == "stopped":
         w = RenameWorld(still_s=60.0)
+        touched = len(collisions(token()))
         f, gap = run_stopped(w)
         verdict = "FAIL" if f else "NOT REACHED" if gap else "PASS"
-        return report(w, [("stopped at once", verdict, f + ([f"not reached: {gap}"] if gap else []))])
+        whole = stood_or_touched(w, touched)
+        return report(w, [("stopped at once", verdict, f + ([f"not reached: {gap}"] if gap else [])),
+                          ("whole run", "FAIL" if whole else "PASS", whole)])
     d = HoldDrill(args)
     w = d.w
     try:
@@ -812,10 +823,7 @@ def main() -> int:
         finally:
             f = put_back(d)
         hold(w, 3.0)
-        f += [f"{serial} stood {s:.0f} s on its task with no alarm" for _, serial, s in w.unexplained]
-        touched = collisions(token())[d.touched:]
-        if touched:
-            f.append(f"{len(touched)} collision(s): {touched}")
+        f += stood_or_touched(w, d.touched)
         f += [f"restart {i + 1} printed no recovery banner" for i, b in enumerate(d.restarts.banners) if not b]
         d.scene("whole run", f)
     finally:
