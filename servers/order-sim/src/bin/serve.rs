@@ -836,7 +836,7 @@ fn banner(schedules: &ScheduleSet, source: ConfigSource, url: &str, rate: f64) {
             s.origin,
             s.destination,
             s.period_secs,
-            if s.paused { " [일시정지]" } else { "" }
+            if s.paused { " [paused]" } else { "" }
         );
     }
 }

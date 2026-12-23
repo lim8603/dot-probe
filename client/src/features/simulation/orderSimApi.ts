@@ -1,6 +1,9 @@
 import { apiClient } from '../../api/client';
 import type { components } from '../../api/generated';
-import { fetchWithSession } from '../../api/sessionFetch';
+import { readRefusal } from '../../api/problemText';
+import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
+import type { ProblemDetail } from '../../api/types';
+import i18n from '../../i18n';
 import type { SimSnapshot } from './orderSimTypes';
 
 /**
@@ -12,6 +15,33 @@ export const ORDER_SIM_URL: string =
   import.meta.env.VITE_ORDER_SIM_URL ?? 'http://127.0.0.1:21071';
 
 type OrderSimConsole = components['schemas']['OrderSimConsole'];
+
+/**
+ * A non-2xx answer from the order simulator. The message is in the operator's language where the
+ * simulator gave a code for it, and the server's sentence otherwise; `problem` is the error body.
+ * See ADR-076.
+ */
+export class OrderSimRequestError extends Error {
+  readonly status: number;
+  readonly problem?: ProblemDetail;
+
+  constructor(message: string, status: number, problem?: ProblemDetail) {
+    super(message);
+    this.name = 'OrderSimRequestError';
+    this.status = status;
+    this.problem = problem;
+  }
+}
+
+/** One request to the order simulator; a non-2xx status is thrown as {@link OrderSimRequestError}. */
+async function simRequest(url: string, token: string, init?: SessionRequestInit): Promise<Response> {
+  const response = await fetchWithSession(url, token, init);
+  if (!response.ok) {
+    const { message, problem } = await readRefusal(response, i18n.getFixedT(null, 'simulation'));
+    throw new OrderSimRequestError(message, response.status, problem);
+  }
+  return response;
+}
 
 /**
  * Where a solution's order simulator console is (`GET /solutions/{id}/order-sim-console`): its
@@ -33,13 +63,10 @@ export async function fetchOrderSimConsole(solutionId: string, signal?: AbortSig
  * One read is one snapshot. Fetching schedules, recent publications and the tally
  * separately would report the lag between them as a tally mismatch.
  *
- * @throws `orderSim:<status>`, so the caller can tell 401 (token) from anything else.
+ * @throws {@link OrderSimRequestError}, whose status tells 401 (token) from anything else.
  */
 export async function fetchSimState(url: string, token: string): Promise<SimSnapshot> {
-  const response = await fetchWithSession(`${url}/state`, token);
-  if (!response.ok) {
-    throw new Error(`orderSim:${response.status}`);
-  }
+  const response = await simRequest(`${url}/state`, token);
   return (await response.json()) as SimSnapshot;
 }
 
@@ -53,7 +80,7 @@ export type SimControl = 'start' | 'stop' | 'reset';
  * `/state`, which is already polled; returning a snapshot here would add a copy of the
  * same fact that goes stale immediately.
  *
- * @throws `orderSim:<status>`: 403 (permission), 404 (unknown action), 409 (no solution has
+ * @throws {@link OrderSimRequestError}: 403 (permission), 404 (unknown action), 409 (no solution has
  * started the simulator) or other.
  */
 export async function controlSim(
@@ -61,10 +88,7 @@ export async function controlSim(
   token: string,
   action: SimControl,
 ): Promise<void> {
-  const response = await fetchWithSession(`${url}/control/${action}`, token, { method: 'POST' });
-  if (!response.ok) {
-    throw new Error(`orderSim:${response.status}`);
-  }
+  await simRequest(`${url}/control/${action}`, token, { method: 'POST' });
 }
 
 /**
@@ -74,7 +98,7 @@ export async function controlSim(
  * order had got (`cancel_kind`) is judged by the fleet on its tick and sent on the status
  * stream (ADR-034). So this returns nothing: the row is where the result shows.
  *
- * @throws `orderSim:<status>`, so the caller can tell 403 (permission), 409 (the fleet did
+ * @throws {@link OrderSimRequestError}, whose status tells 403 (permission), 409 (the fleet did
  * not take it) and 502 (fleet unreachable) apart.
  */
 export async function cancelSimOrder(
@@ -82,8 +106,5 @@ export async function cancelSimOrder(
   token: string,
   externalId: string,
 ): Promise<void> {
-  const response = await fetchWithSession(`${url}/orders/${encodeURIComponent(externalId)}/cancel`, token, { method: 'POST' });
-  if (!response.ok) {
-    throw new Error(`orderSim:${response.status}`);
-  }
+  await simRequest(`${url}/orders/${encodeURIComponent(externalId)}/cancel`, token, { method: 'POST' });
 }

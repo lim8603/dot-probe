@@ -13,6 +13,8 @@ members = [
     "core/probe-runtime",
     "core/probe-handshake",
     "core/probe-system",
+    # The body every server's REST errors answer with (ADR-076).
+    "core/probe-rest",
     # Outbound TCP connects that fail the same way on every OS (ADR-092): every server and the
     # robot dial through it, so a refusal and a silent peer read the same on a Windows site
     # server and a Linux robot.

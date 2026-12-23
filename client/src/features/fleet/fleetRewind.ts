@@ -1,8 +1,9 @@
-import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
+import type { SessionRequestInit } from '../../api/sessionFetch';
 import { color } from '../../theme/tokens';
 import type { components } from '../../api/generatedFleet';
 import { formatDate } from '../../lib/dateFormat';
 import { opsRowToEvent, placedOnFrameWall } from './fleetOpsHistory';
+import { FleetRequestError, fleetRequest } from './fleetRest';
 import {
   REWIND_FRAME_KIND,
   parseFleetUpdate,
@@ -185,17 +186,14 @@ export async function fetchRewindManifest(
   token: string,
   init: SessionRequestInit = {},
 ): Promise<RewindManifest> {
-  const response = await fetchWithSession(`${url}/manifest`, token, init);
-  if (!response.ok) {
-    throw new Error(`rewind:${response.status}`);
-  }
+  const response = await fleetRequest('/manifest', token, init, url);
   const body = (await response.json()) as RewindManifest;
   return { ...body, current_run: body.current_run ?? null, retention_secs: body.retention_secs ?? null };
 }
 
 /** Whether a rewind read failed because the fleet keeps no recording (503), not because it failed. */
 export function isRecordingOff(error: unknown): boolean {
-  return error instanceof Error && error.message === 'rewind:503';
+  return error instanceof FleetRequestError && error.status === 503;
 }
 
 /**
@@ -210,13 +208,8 @@ export async function fetchRewindWindow(
   atMs: number,
   spanSecs: number,
 ): Promise<RewindWindow> {
-  const query = `${url}/window?at_ms=${Math.max(0, Math.floor(atMs))}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
-  const response = await fetchWithSession(query, token);
-  if (!response.ok) {
-    // 503 = recording not configured: an absent feature rather than an error, so the status is
-    // included for the caller to tell apart.
-    throw new Error(`rewind:${response.status}`);
-  }
+  const query = `/window?at_ms=${Math.max(0, Math.floor(atMs))}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
+  const response = await fleetRequest(query, token, {}, url);
   const body = (await response.json()) as { entries?: RewindEntry[]; truncated?: boolean };
   return windowFromEntries(
     Array.isArray(body.entries) ? body.entries : [],
@@ -243,11 +236,8 @@ export async function fetchRewindWindowAtWall(
   spanSecs: number,
 ): Promise<WallWindow> {
   const at = Math.max(0, Math.floor(atWallMs));
-  const query = `${url}/window?at_wall_ms=${at}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
-  const response = await fetchWithSession(query, token);
-  if (!response.ok) {
-    throw new Error(`rewind:${response.status}`);
-  }
+  const query = `/window?at_wall_ms=${at}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
+  const response = await fleetRequest(query, token, {}, url);
   const body = (await response.json()) as { entries?: RewindEntry[]; truncated?: boolean; run_id?: number | null };
   const window = windowFromEntries(Array.isArray(body.entries) ? body.entries : [], Boolean(body.truncated));
   return { ...window, runId: typeof body.run_id === 'number' ? body.run_id : null };
@@ -268,11 +258,8 @@ export async function fetchRewindMarks(
   init: SessionRequestInit = {},
 ): Promise<MarkBucket[]> {
   const from = Math.floor(fromMs);
-  const query = `${url}/marks?from_wall_ms=${from}&to_wall_ms=${from + bucketMs * buckets}&buckets=${buckets}`;
-  const response = await fetchWithSession(query, token, init);
-  if (!response.ok) {
-    throw new Error(`rewind:${response.status}`);
-  }
+  const query = `/marks?from_wall_ms=${from}&to_wall_ms=${from + bucketMs * buckets}&buckets=${buckets}`;
+  const response = await fleetRequest(query, token, init, url);
   const body = (await response.json()) as Partial<RewindMarks>;
   return (Array.isArray(body.buckets) ? body.buckets : []).map((b) => {
     const event = opsRowToEvent(b.event);

@@ -61,6 +61,7 @@ pub mod link_drops;
 pub mod link_grid;
 #[cfg(feature = "serve")]
 pub mod managed;
+pub mod message_codes;
 pub mod mission;
 pub mod mission_book;
 pub mod node_grid;
