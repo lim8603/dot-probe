@@ -170,7 +170,7 @@ async fn a_handlers_refusal_is_the_error_body_with_its_code() {
 async fn the_frameworks_own_refusals_are_the_error_body_too() {
     let port = serve_console().await;
     for (line, status) in [("GET /nowhere", 404), ("DELETE /state", 405)] {
-        let (got, code, _) = refused(port, line, Some("Developer")).await;
-        assert_eq!((got, code), (status, None), "{line}");
+        let got = refused(port, line, Some("Developer")).await;
+        assert_eq!(got, (status, None, true), "{line}");
     }
 }

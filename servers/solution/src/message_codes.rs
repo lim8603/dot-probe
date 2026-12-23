@@ -670,9 +670,80 @@ pub fn listed<T: Clone + Into<Item>>(items: &[T]) -> Listed {
     Listed { value, text }
 }
 
-/// Every code worded under `server.<code>`, exported as a schema. A code outside it
-/// comes from the managed software a request was passed to, or is worded only by the
-/// view that asks for it.
+/// A live solution names no main fleet install.
+pub const FLEET_MISSING: &str = "fleet_missing";
+/// The chosen install is another background's live fleet. Params: `solution`,
+/// `background`, `host`.
+pub const FLEET_LIVE_RESERVED: &str = "fleet_live_reserved";
+/// Another solution runs on the chosen install. Params: `solution`, `install`,
+/// `stopping`.
+pub const FLEET_SERVING: &str = "fleet_serving";
+/// Both installs of a pair are on one host. Params: `host`.
+pub const FLEET_SAME_HOST: &str = "fleet_same_host";
+/// The install is another solution's single fleet.
+pub const FLEET_USED_ALONE: &str = "fleet_used_alone";
+/// The install belongs to a pair and cannot serve alone.
+pub const FLEET_IN_PAIR_ALONE: &str = "fleet_in_pair_alone";
+/// The install belongs to another pair.
+pub const FLEET_IN_OTHER_PAIR: &str = "fleet_in_other_pair";
+/// The pair's main is the other install. Params: `install`.
+pub const FLEET_PAIR_MAIN: &str = "fleet_pair_main";
+/// The solution's fleet takes no operating change yet.
+pub const FLEET_NOT_READY: &str = "fleet_not_ready";
+/// The robot does not carry counters writes.
+pub const ROBOT_COUNTERS_UNSUPPORTED: &str = "robot_counters_unsupported";
+/// No running solution holds the robot.
+pub const ROBOT_COUNTERS_NO_FLEET: &str = "robot_counters_no_fleet";
+/// The robot is not heard now.
+pub const ROBOT_COUNTERS_NOT_CONNECTED: &str = "robot_counters_not_connected";
+/// No earlier counters are kept to restore.
+pub const ROBOT_COUNTERS_NO_COPY: &str = "robot_counters_no_copy";
+/// The kept counters cannot be put on this robot.
+pub const ROBOT_COUNTERS_NOT_RESTORABLE: &str = "robot_counters_not_restorable";
+/// The robot's software takes no restore.
+pub const ROBOT_COUNTERS_RESTORE_TARGET_UNSUPPORTED: &str =
+    "robot_counters_restore_target_unsupported";
+/// The restored copy lacked rows that arrived late.
+pub const ROBOT_COUNTERS_COPY_STALE: &str = "robot_counters_copy_stale";
+/// The robot wrote, and the record would not take its row. Params: `reason`.
+pub const ROBOT_COUNTERS_ROW_REFUSED: &str = "robot_counters_row_refused";
+/// The robot reported that the write failed part way.
+pub const ROBOT_COUNTERS_FAILED: &str = "robot_counters_failed";
+/// The robot answered for another write.
+pub const ROBOT_COUNTERS_ANSWER_MISMATCH: &str = "robot_counters_answer_mismatch";
+/// The request was made under the old restore contract.
+pub const ROBOT_COUNTERS_REQUEST_OUTDATED: &str = "robot_counters_request_outdated";
+/// Another controller than the one asked answered.
+pub const ROBOT_COUNTERS_WRONG_CONTROLLER: &str = "robot_counters_wrong_controller";
+
+/// The codes above that only the view asking words, in the terms of its own fields,
+/// so none is under `server`.
+pub const VIEW_WORDED: &[&str] = &[
+    FLEET_MISSING,
+    FLEET_LIVE_RESERVED,
+    FLEET_SERVING,
+    FLEET_SAME_HOST,
+    FLEET_USED_ALONE,
+    FLEET_IN_PAIR_ALONE,
+    FLEET_IN_OTHER_PAIR,
+    FLEET_PAIR_MAIN,
+    FLEET_NOT_READY,
+    ROBOT_COUNTERS_UNSUPPORTED,
+    ROBOT_COUNTERS_NO_FLEET,
+    ROBOT_COUNTERS_NOT_CONNECTED,
+    ROBOT_COUNTERS_NO_COPY,
+    ROBOT_COUNTERS_NOT_RESTORABLE,
+    ROBOT_COUNTERS_RESTORE_TARGET_UNSUPPORTED,
+    ROBOT_COUNTERS_COPY_STALE,
+    ROBOT_COUNTERS_ROW_REFUSED,
+    ROBOT_COUNTERS_FAILED,
+    ROBOT_COUNTERS_ANSWER_MISMATCH,
+    ROBOT_COUNTERS_REQUEST_OUTDATED,
+    ROBOT_COUNTERS_WRONG_CONTROLLER,
+];
+
+/// Every code this server answers with, exported as a schema. A `reason_code` outside
+/// it comes from the managed software a request was passed to.
 pub struct MessageCode;
 
 impl utoipa::PartialSchema for MessageCode {
@@ -682,7 +753,13 @@ impl utoipa::PartialSchema for MessageCode {
             .description(Some(
                 "The code of a message worded in the operator's language. See ADR-076.",
             ))
-            .enum_values(Some(ERRORS.iter().chain(detail_codes::ALL).copied()))
+            .enum_values(Some(
+                ERRORS
+                    .iter()
+                    .chain(VIEW_WORDED)
+                    .chain(detail_codes::ALL)
+                    .copied(),
+            ))
             .into()
     }
 }
@@ -904,7 +981,11 @@ mod tests {
             })
             .collect();
         let listed: Vec<&str> = declared.iter().map(|(_, code)| *code).collect();
-        assert_eq!(listed, ERRORS, "every constant stands in ERRORS, in order");
+        let expected: Vec<&str> = ERRORS.iter().chain(VIEW_WORDED).copied().collect();
+        assert_eq!(
+            listed, expected,
+            "every constant stands in its list, in order"
+        );
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         rust_files(&src, &mut files);

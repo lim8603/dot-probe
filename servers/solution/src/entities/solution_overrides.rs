@@ -414,7 +414,7 @@ pub(crate) fn fleet_not_ready() -> ApiError {
         message: "the fleet is not ready for this solution: it is not running, or its start \
                   has not finished"
             .to_owned(),
-        code: "fleet_not_ready".to_owned(),
+        code: codes::FLEET_NOT_READY.to_owned(),
         params: std::collections::BTreeMap::new(),
         retry_after_secs: 0,
     }))

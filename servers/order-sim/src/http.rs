@@ -248,6 +248,7 @@ pub fn router(
         )
         // What the framework refuses is the same body as a handler's refusal.
         .layer(map_response(json_errors))
+        .layer(map_response(readable_errors))
         .with_state(AppState {
             source,
             withdrawer,
@@ -265,6 +266,16 @@ fn with_cors(mut response: Response) -> Response {
         axum::http::HeaderValue::from_static("*"),
     );
     response
+}
+
+/// Lets the console, served from another origin, read an error no handler answered.
+async fn readable_errors(answer: Response) -> Response {
+    let status = answer.status();
+    if status.is_client_error() || status.is_server_error() {
+        with_cors(answer)
+    } else {
+        answer
+    }
 }
 
 /// The `Authorization` header makes the browser preflight the request.

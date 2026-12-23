@@ -4472,6 +4472,7 @@ pub fn ws_router(
             post(world_withdraw_handler).options(world_preflight),
         )
         .layer(map_response(json_errors))
+        .layer(map_response(readable_errors))
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(WsState {
             frames,
@@ -4589,6 +4590,16 @@ fn with_cors(mut response: AxumResponse) -> AxumResponse {
         axum::http::HeaderValue::from_static("*"),
     );
     response
+}
+
+/// Lets the console, served from another origin, read an error no handler answered.
+async fn readable_errors(answer: AxumResponse) -> AxumResponse {
+    let status = answer.status();
+    if status.is_client_error() || status.is_server_error() {
+        with_cors(answer)
+    } else {
+        answer
+    }
 }
 
 /// An error answered as the error body under `status`, readable by the console.
@@ -7149,6 +7160,7 @@ pub async fn serve_standby_status(
     let app = axum::Router::new()
         .route("/status", get(standby_status).options(rewind_preflight))
         .layer(map_response(json_errors))
+        .layer(map_response(readable_errors))
         .with_state((auth, epoch, phase));
     match transport {
         probe_tls::ServerTransport::Tls(material) => {

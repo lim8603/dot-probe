@@ -292,7 +292,7 @@ async fn restore(
         && restore_recorded_before(&state, id, request_id).await?
     {
         return Err(refused(
-            "robot_counters_request_outdated",
+            codes::ROBOT_COUNTERS_REQUEST_OUTDATED,
             "the restore was asked before restores named the controller they are meant for: ask a new one",
             0,
         ));
@@ -309,28 +309,28 @@ async fn restore(
         }
         Err(AskRefusal::NoCopy) => {
             return Err(refused(
-                "robot_counters_no_copy",
+                codes::ROBOT_COUNTERS_NO_COPY,
                 "no counters of the robot are held to restore from",
                 0,
             ));
         }
         Err(AskRefusal::NotConnected) => {
             return Err(refused(
-                "robot_counters_not_connected",
+                codes::ROBOT_COUNTERS_NOT_CONNECTED,
                 "the robot is not heard, so the controller to restore is not known",
                 5,
             ));
         }
         Err(AskRefusal::NeedsUpdate) => {
             return Err(refused(
-                "robot_counters_restore_target_unsupported",
+                codes::ROBOT_COUNTERS_RESTORE_TARGET_UNSUPPORTED,
                 "the robot's software does not carry restores aimed at a controller: update it first",
                 0,
             ));
         }
         Err(AskRefusal::NotRestorable) => {
             return Err(refused(
-                "robot_counters_not_restorable",
+                codes::ROBOT_COUNTERS_NOT_RESTORABLE,
                 "the controller connected is not one waiting for a restore",
                 0,
             ));
@@ -338,7 +338,7 @@ async fn restore(
     };
     let Some(head) = restores::copy_row(&state.pool, id, &asked).await? else {
         return Err(refused(
-            "robot_counters_no_copy",
+            codes::ROBOT_COUNTERS_NO_COPY,
             "the row the restore copies is no longer held",
             0,
         ));
@@ -451,13 +451,13 @@ async fn counters_write(
     if !restore && target_of(&detail).is_none() && !write_recorded(state, request_id).await? {
         return Err(match why_unnamed {
             Some(Unnamed::NeedsUpdate) => refused(
-                "robot_counters_unsupported",
+                codes::ROBOT_COUNTERS_UNSUPPORTED,
                 "the robot's software is older than writes aimed at a controller: update it first"
                     .to_owned(),
                 0,
             ),
             _ => refused(
-                "robot_counters_not_connected",
+                codes::ROBOT_COUNTERS_NOT_CONNECTED,
                 "the robot is not heard, so the controller the write is meant for is not known"
                     .to_owned(),
                 5,
@@ -468,7 +468,7 @@ async fn counters_write(
     if !restore {
         let Some(target) = target_of(&held) else {
             return Err(refused(
-                "robot_counters_request_outdated",
+                codes::ROBOT_COUNTERS_REQUEST_OUTDATED,
                 "the write was recorded before writes named the controller they are meant for: ask a new one"
                     .to_owned(),
                 0,
@@ -499,38 +499,38 @@ async fn counters_write(
             if restore {
                 crate::robot_counters::restores::wrong_controller(&state.pool, request_id).await?;
             }
-            return Err(refused("robot_counters_wrong_controller", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_WRONG_CONTROLLER, why, 0));
         }
         Err(WriteError::RowRefused { message, reason }) => {
             return Err(ApiError::Refused(Box::new(crate::error::Refusal {
                 status: axum::http::StatusCode::CONFLICT,
                 message,
-                code: "robot_counters_row_refused".to_owned(),
+                code: codes::ROBOT_COUNTERS_ROW_REFUSED.to_owned(),
                 params: std::collections::BTreeMap::from([("reason".to_owned(), reason)]),
                 retry_after_secs: 0,
             })));
         }
         Err(WriteError::NoFleet) => {
             return Err(refused(
-                "robot_counters_no_fleet",
+                codes::ROBOT_COUNTERS_NO_FLEET,
                 "no running solution holds the robot".to_owned(),
                 0,
             ));
         }
         Err(WriteError::NotConnected(why)) => {
-            return Err(refused("robot_counters_not_connected", why, 5));
+            return Err(refused(codes::ROBOT_COUNTERS_NOT_CONNECTED, why, 5));
         }
         Err(WriteError::Unsupported(why)) => {
-            return Err(refused("robot_counters_unsupported", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_UNSUPPORTED, why, 0));
         }
         Err(WriteError::Failed(why) | WriteError::Fleet(why)) => {
-            return Err(refused("robot_counters_failed", why, 5));
+            return Err(refused(codes::ROBOT_COUNTERS_FAILED, why, 5));
         }
         Err(WriteError::AnswerMismatch(why)) => {
-            return Err(refused("robot_counters_answer_mismatch", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_ANSWER_MISMATCH, why, 0));
         }
         Err(WriteError::CopyStale(why)) => {
-            return Err(refused("robot_counters_copy_stale", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_COPY_STALE, why, 0));
         }
         Err(WriteError::Database(why)) => return Err(ApiError::Internal(why)),
     };

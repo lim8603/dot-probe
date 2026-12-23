@@ -221,7 +221,7 @@ async fn alone(conn: &mut PgConnection, main: Uuid) -> ApiResult<()> {
         )
     };
     Err(refused(
-        "fleet_in_pair_alone",
+        codes::FLEET_IN_PAIR_ALONE,
         format!(
             "{host} is the redundancy {} of pair {} — {redo}, or stop using it there first{}",
             member.role(),
@@ -262,7 +262,7 @@ async fn pair_for(
             return Ok(());
         }
         return Err(refused(
-            "fleet_pair_main",
+            codes::FLEET_PAIR_MAIN,
             format!(
                 "{main_host} and {backup_host} are pair {pair}, and the pair's main is \
                  {backup_host} — choose it as the main"
@@ -278,7 +278,7 @@ async fn pair_for(
     for (field, install, host) in [("main", main, &main_host), ("backup", backup, &backup_host)] {
         if let Some(member) = membership(conn, install).await? {
             return Err(refused(
-                "fleet_in_other_pair",
+                codes::FLEET_IN_OTHER_PAIR,
                 format!(
                     "{host} is the redundancy {} of pair {} with {} — a fleet install belongs to \
                      one pair{}",
@@ -315,7 +315,7 @@ async fn pair_for(
     if let Some((install, host, other)) = alone {
         let field = if install == main { "main" } else { "backup" };
         return Err(refused(
-            "fleet_used_alone",
+            codes::FLEET_USED_ALONE,
             format!(
                 "{host} is the fleet of solution {other}, which runs on it without redundancy — \
                  a pair cannot be made from it; turn redundancy on there or choose another install"
@@ -330,7 +330,7 @@ async fn pair_for(
     }
     if main_host.eq_ignore_ascii_case(&backup_host) {
         return Err(refused(
-            "fleet_same_host",
+            codes::FLEET_SAME_HOST,
             format!(
                 "both fleet installs are on host {main_host} — a redundant pair needs two hosts"
             ),
@@ -401,7 +401,7 @@ async fn live_reserved(
     for &(field, install) in installs {
         if let Some(owner) = live_owner(conn, solution, install).await? {
             return Ok(Some(refused(
-                "fleet_live_reserved",
+                codes::FLEET_LIVE_RESERVED,
                 format!(
                     "{} is the live fleet of background {} (solution {}) — choose another \
                      fleet install",
@@ -426,7 +426,7 @@ async fn live_reserved(
 #[must_use]
 pub fn fleet_missing(solution: &str) -> ApiError {
     refused(
-        "fleet_missing",
+        codes::FLEET_MISSING,
         format!(
             "the live solution {solution} names no main fleet install — choose one while it \
              is stopped"
@@ -760,7 +760,7 @@ pub async fn serving_elsewhere(
             format!("{fleet} is serving solution {other}")
         };
         refused(
-            "fleet_serving",
+            codes::FLEET_SERVING,
             message,
             &[
                 (

@@ -133,11 +133,31 @@ export function useRunControl(url: string): RunControlState {
  */
 export type WithdrawError = 'forbidden' | 'refused' | 'unreachable';
 
+/** A cancel that did not go through: which way, and the fleet's own reason where it gave one. */
+export interface WithdrawFailure {
+  kind: WithdrawError;
+  words?: string;
+}
+
+/**
+ * Tells how a cancel failed. The simulator answers one status for a fleet it could not reach and for
+ * one that answered it cannot, so the code tells the two apart: the second reached the fleet, and
+ * its reason is what the person has to act on.
+ */
+export function withdrawFailure(error: unknown): WithdrawFailure {
+  if (!(error instanceof OrderSimRequestError)) return { kind: 'unreachable' };
+  if (error.problem?.reason_code === 'order_sim.withdrawal_refused') {
+    return { kind: 'refused', words: error.message };
+  }
+  if (error.status === 403) return { kind: 'forbidden' };
+  return { kind: error.status === 409 ? 'refused' : 'unreachable' };
+}
+
 export interface WithdrawState {
   /** `external_id`s waiting for a response. */
   pending: Record<string, true>;
   /** Last failure; cleared on success or on the next press. */
-  failed: Record<string, WithdrawError>;
+  failed: Record<string, WithdrawFailure>;
   withdraw: (externalId: string) => void;
 }
 
@@ -162,7 +182,7 @@ function forget<T>(map: Record<string, T>, key: string): Record<string, T> {
 export function useWithdraw(url: string): WithdrawState {
   const token = useAppSelector((s) => s.auth.fleetToken);
   const [pending, setPending] = useState<Record<string, true>>({});
-  const [failed, setFailed] = useState<Record<string, WithdrawError>>({});
+  const [failed, setFailed] = useState<Record<string, WithdrawFailure>>({});
 
   const withdraw = useCallback(
     (externalId: string) => {
@@ -171,10 +191,7 @@ export function useWithdraw(url: string): WithdrawState {
       setFailed((f) => forget(f, externalId));
       void cancelSimOrder(url, token, externalId)
         .catch((e: unknown) => {
-          const status = e instanceof OrderSimRequestError ? e.status : undefined;
-          const reason: WithdrawError =
-            status === 403 ? 'forbidden' : status === 409 ? 'refused' : 'unreachable';
-          setFailed((f) => ({ ...f, [externalId]: reason }));
+          setFailed((f) => ({ ...f, [externalId]: withdrawFailure(e) }));
         })
         .finally(() => {
           setPending((p) => forget(p, externalId));

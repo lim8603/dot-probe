@@ -3481,7 +3481,7 @@
       "no_build_for_os": "This release has no build for {{os}} (available: {{available}})",
       "no_builds": "This release has no build at all — upload one first",
       "hash_mismatch": "The stored package file no longer matches its hash — it is damaged; upload it again",
-      "signature_invalid": "Signature verification failed — check the file was signed with a trusted key"
+      "signature_invalid": "The signature does not match — check the file was signed with a trusted key"
     },
     "user": {
       "username_taken": "This username is taken (deleted accounts keep theirs) — use another name",

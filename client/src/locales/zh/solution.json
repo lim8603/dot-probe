@@ -3481,7 +3481,7 @@
       "no_build_for_os": "此版本没有 {{os}} 构建（现有：{{available}}）",
       "no_builds": "此版本没有任何构建——请先上传",
       "hash_mismatch": "存储的软件包文件哈希与记录不符——文件已损坏，请重新上传",
-      "signature_invalid": "签名验证失败——请确认文件使用受信任的密钥签名"
+      "signature_invalid": "签名不匹配——请确认文件使用受信任的密钥签名"
     },
     "user": {
       "username_taken": "该用户名已被使用（包括已删除账户）——请使用其他名称",

@@ -177,7 +177,7 @@ async fn the_frameworks_own_refusals_are_the_error_body_too() {
         ("DELETE /status", 405),
         ("GET /ws", 400),
     ] {
-        let (got, code, _) = refused(port, line, Some("Operator"), "").await;
-        assert_eq!((got, code), (status, None), "{line}");
+        let got = refused(port, line, Some("Operator"), "").await;
+        assert_eq!(got, (status, None, true), "{line}");
     }
 }
