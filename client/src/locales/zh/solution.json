@@ -2645,6 +2645,7 @@
     "picker": {
       "placing": "{{name}} — 请在图面上点击放置位置",
       "loading": "正在加载设备列表…",
+      "loadFailed": "无法加载设备列表：{{detail}}",
       "empty": "没有已登记的设备 — 请先在基础数据中登记",
       "unplaced": "未布置",
       "placedHere": "已在本图纸",

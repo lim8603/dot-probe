@@ -207,8 +207,9 @@ export default function LayoutEditorView() {
   const [transformOpen, setTransformOpen] = useState(false);
   // Port row filter in the equipment card: all, or ports without a contact node.
   const [portFilter, setPortFilter] = useState<'all' | 'noContact'>('all');
-  // null = not loaded yet · [] = none, or the request failed.
+  // null = not loaded yet · [] = none, or the request failed for the reason in `unitsError`.
   const [units, setUnits] = useState<EquipmentUnit[] | null>(null);
+  const [unitsError, setUnitsError] = useState<string | null>(null);
   // Single place to switch tools: the equipment tool opens the place tab, and any other tool drops
   // the picked instance.
   const chooseTool = useCallback((next: CanvasTool) => {
@@ -263,10 +264,14 @@ export default function LayoutEditorView() {
     let alive = true;
     void fetchAllPages<EquipmentUnit>('/equipments', { sort: 'name:asc' })
       .then((rows) => {
-        if (alive) setUnits(rows);
+        if (!alive) return;
+        setUnits(rows);
+        setUnitsError(null);
       })
-      .catch(() => {
-        if (alive) setUnits([]);
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setUnits([]);
+        setUnitsError(err instanceof Error ? err.message : String(err));
       });
     return () => {
       alive = false;
@@ -1239,6 +1244,10 @@ export default function LayoutEditorView() {
               {units === null ? (
                 <Typography variant="caption" color="probe.textFaint">
                   {t('layoutEditor.picker.loading')}
+                </Typography>
+              ) : unitsError !== null ? (
+                <Typography variant="caption" color="error">
+                  {t('layoutEditor.picker.loadFailed', { detail: unitsError })}
                 </Typography>
               ) : units.length === 0 ? (
                 <Typography variant="caption" color="probe.textFaint">

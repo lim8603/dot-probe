@@ -1182,6 +1182,7 @@
       "template": "작업양식",
       "selectTemplate": "작업양식 선택",
       "noTemplates": "등록된 작업양식이 없습니다.",
+      "templatesError": "작업양식 목록을 불러오지 못했습니다: {{detail}}",
       "bindings": "자리 채우기",
       "noBindings": "이 양식은 채울 자리가 없습니다 — 그대로 제출됩니다.",
       "pickTemplateFirst": "작업양식을 먼저 고르세요.",
@@ -1210,6 +1211,7 @@
     "addSerial": "{{serial}} 직접 추가",
     "selectLocation": "지점 선택",
     "noLocations": "라이브 솔루션에 영역·설비가 없습니다.",
+    "locationsError": "라이브 솔루션의 영역·설비를 불러오지 못했습니다: {{detail}}",
     "loc": {
       "zone": "영역",
       "equipment": "설비"
@@ -1226,7 +1228,8 @@
       "selectDest": "도착 지점",
       "payload": "운반물",
       "selectPayload": "운반물 선택",
-      "noPayloads": "등록된 운반물이 없습니다."
+      "noPayloads": "등록된 운반물이 없습니다.",
+      "payloadsError": "운반물 목록을 불러오지 못했습니다: {{detail}}"
     },
     "notice": {
       "sw": "{{line}} {{version}} 업데이트 주문을 추가했습니다 · 임무 {{count}}건",

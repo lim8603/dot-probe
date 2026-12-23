@@ -1182,6 +1182,7 @@
       "template": "作业模板",
       "selectTemplate": "选择作业模板",
       "noTemplates": "尚未登记作业模板。",
+      "templatesError": "无法加载作业模板列表：{{detail}}",
       "bindings": "填写位点",
       "noBindings": "此模板没有需要填写的位点 — 直接提交。",
       "pickTemplateFirst": "请先选择作业模板。",
@@ -1210,6 +1211,7 @@
     "addSerial": "直接添加 {{serial}}",
     "selectLocation": "选择地点",
     "noLocations": "当前实时方案没有区域或设备。",
+    "locationsError": "无法加载当前实时方案的区域和设备：{{detail}}",
     "loc": {
       "zone": "区域",
       "equipment": "设备"
@@ -1226,7 +1228,8 @@
       "selectDest": "终点地点",
       "payload": "搬运物",
       "selectPayload": "选择搬运物",
-      "noPayloads": "尚未登记搬运物。"
+      "noPayloads": "尚未登记搬运物。",
+      "payloadsError": "无法加载搬运物列表：{{detail}}"
     },
     "notice": {
       "sw": "已添加 {{line}} {{version}} 更新订单 · {{count}} 个任务",

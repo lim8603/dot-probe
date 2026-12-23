@@ -165,6 +165,7 @@ function LocationSelect({
   options,
   placeholder,
   emptyHint,
+  readError,
   dataAttr,
   name = placeholder,
 }: {
@@ -173,6 +174,8 @@ function LocationSelect({
   options: LocationOption[];
   placeholder: string;
   emptyHint: string;
+  /** Said instead of `emptyHint` when the list could not be read. */
+  readError?: string;
   dataAttr: string;
   /** What a reader hears the field called; the label drawn above it is not tied to it. */
   name?: string;
@@ -186,7 +189,8 @@ function LocationSelect({
       name={name}
       placeholder={placeholder}
       noOptionsText={t('order.noPick')}
-      helperText={options.length === 0 ? emptyHint : undefined}
+      error={readError !== undefined}
+      helperText={readError ?? (options.length === 0 ? emptyHint : undefined)}
       dataAttr={dataAttr}
     />
   );
@@ -266,6 +270,9 @@ function OrderDialog({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [payloads, setPayloads] = useState<Payload[]>([]);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
+  /** Why each list could not be read: an empty one then does not mean none are registered. */
+  const [payloadsError, setPayloadsError] = useState<string | null>(null);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [recentTemplates, setRecentTemplates] = useState<string[]>(storedRecentTemplates);
   // Installed software on robot hosts, read only for the software update tab.
   const [robotSw, setRobotSw] = useState<SwInstance[]>([]);
@@ -285,6 +292,9 @@ function OrderDialog({
     }));
     return [...zones, ...equips];
   }, [overlay.doc, t]);
+  const locationsError = overlay.loadError
+    ? t('order.locationsError', { detail: overlay.loadError })
+    : undefined;
   const locLabel = useCallback(
     (id: string) => locations.find((l) => l.id === id)?.label ?? id,
     [locations],
@@ -331,6 +341,8 @@ function OrderDialog({
     if (!open) return;
     reset();
     setLoadError(null);
+    setPayloadsError(null);
+    setTemplatesError(null);
     let alive = true;
     fetchAllPages<SwRelease>('/sw-releases', { sort: 'created_at:desc' })
       .then((releases) => {
@@ -354,8 +366,10 @@ function OrderDialog({
       .then((rows) => {
         if (alive) setPayloads(rows);
       })
-      .catch(() => {
-        if (alive) setPayloads([]);
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setPayloads([]);
+        setPayloadsError(err instanceof Error ? err.message : String(err));
       });
     // Job template master data: each row carries its derived `placeholders` (extracted by the server;
     // the console never parses). One input appears per placeholder of the chosen template.
@@ -363,8 +377,10 @@ function OrderDialog({
       .then((rows) => {
         if (alive) setJobTemplates(rows);
       })
-      .catch(() => {
-        if (alive) setJobTemplates([]);
+      .catch((err: unknown) => {
+        if (!alive) return;
+        setJobTemplates([]);
+        setTemplatesError(err instanceof Error ? err.message : String(err));
       });
     // Robot hosts' installed software, so the software update tab can find robots by version. A
     // failed read only loses the versions: the serial search and the order itself do not need them.
@@ -658,6 +674,7 @@ function OrderDialog({
                 options={locations}
                 placeholder={t('order.carry.selectOrigin')}
                 emptyHint={t('order.noLocations')}
+                readError={locationsError}
                 dataAttr="data-order-origin"
               />
             </Field>
@@ -671,6 +688,7 @@ function OrderDialog({
                 options={locations}
                 placeholder={t('order.carry.selectDest')}
                 emptyHint={t('order.noLocations')}
+                readError={locationsError}
                 dataAttr="data-order-dest"
               />
               {carrySameLocation && (
@@ -694,7 +712,14 @@ function OrderDialog({
                 name={t('order.carry.payload')}
                 placeholder={t('order.carry.selectPayload')}
                 noOptionsText={t('order.noPick')}
-                helperText={payloads.length === 0 ? t('order.carry.noPayloads') : undefined}
+                error={payloadsError !== null}
+                helperText={
+                  payloadsError !== null
+                    ? t('order.carry.payloadsError', { detail: payloadsError })
+                    : payloads.length === 0
+                      ? t('order.carry.noPayloads')
+                      : undefined
+                }
                 dataAttr="data-order-payload"
               />
             </Field>
@@ -711,6 +736,7 @@ function OrderDialog({
               placeholder={t('order.selectLocation')}
               name={t('order.move.destination')}
               emptyHint={t('order.noLocations')}
+              readError={locationsError}
               dataAttr="data-order-dest"
             />
           </Field>
@@ -743,7 +769,14 @@ function OrderDialog({
             name={t('order.job.template')}
             placeholder={t('order.job.selectTemplate')}
             noOptionsText={t('order.noPick')}
-            helperText={jobTemplates.length === 0 ? t('order.job.noTemplates') : undefined}
+            error={templatesError !== null}
+            helperText={
+              templatesError !== null
+                ? t('order.job.templatesError', { detail: templatesError })
+                : jobTemplates.length === 0
+                  ? t('order.job.noTemplates')
+                  : undefined
+            }
             dataAttr="data-order-template"
           />
         </Field>
