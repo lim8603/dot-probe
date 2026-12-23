@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#594)** — S0 · S1 끝 · S2 host · low 통과(판 `d6a7ff0ba`) · 리뷰 002 · 003 고침 · 교차 검토 끝 · 남은 것 = 고친 판의 재드릴 · 확인 리뷰 · 게이트 · merge |
+| 상태 | **Done (#595)** — S0 – S2 끝 · merge `e2a6d4344` · 리뷰 2026-12-22 002 · 003 · 2026-12-23 001 처리 · 드릴 통과(판 `fd1eaa981`) · 게이트 초록 |
 | 담당 | Forge + Pulse + Sage |
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
@@ -131,3 +131,4 @@
 - #596 S2 셋째 판(Pulse · 판 `fd1eaa981` · 기록 `dot-probe-pulse/storages/drill-264/` 의 g-host · g-stopped · g-stopped-2 · g-low) = fleet again · solution again · stopped(두 번) · low 모두 통과. 취소하면 주문 `cancelled` · 솔루션 `Stopped`(N1 고침 확인) · 충돌 0 · 알람 없이 멈춘 로봇 0 · host 와 low 의 `deviation=None` 0 줄(N4 고침 확인). Forge 가 기록과 대조. §2.6 의 고침은 이 판에 없다.
 - #596 `robot_capability_missing` 경고 = 충전 시드의 드릴에서 충전하지 않는 로봇이 접점 없는 모델로 떴다(알람 인자 `charge_contactor`) → 접점을 단 모델 `dev-amr-contactor.toml` · 같은 증상의 드릴 판 셋을 함께 고침 `ee7f24baa` · low 판에서 새 스택 뒤 0 건.
 - #595 §2.6 의 새 시험 6 은 모두 고치기 전 실패를 확인.
+- #595 게이트 = Windows 서버(fmt · clippy 둘 0 · Solution 829 · agent 198 · 관제 1,627 · `probe-system` 48 · 드릴 단위 시험 283 · 실패 0) · WSL 전체(clippy 셋 0 · Solution 829 · agent 202 · 관제 1,627 · workspace 5,727 · tsc · eslint 0 · vitest 997 · 실패 0) @`2e490fdc0`(뒤의 `d9704cd5e` 는 주석과 문서만).
