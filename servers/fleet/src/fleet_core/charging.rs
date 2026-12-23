@@ -19,8 +19,20 @@ const CHARGER_STAND_M: f64 = 0.5;
 
 /// How many free chargers, the nearest by straight line, are routed to find
 /// the one a robot reaches soonest: a farther one is rarely sooner, and each
-/// route is a search.
+/// route is a search. More are only where none of these can be gone to.
 const CHARGERS_ROUTED: usize = 4;
+
+/// Which of the chargers `soonest` holds the seconds to is gone to: the soonest a
+/// route reaches (its seconds finite), before one no route does, and among each
+/// one the robot's last charge did not end at (`ended`) before one it did.
+fn soonest_to_go_to(soonest: &[f64], ended: impl Fn(usize) -> bool) -> Option<usize> {
+    (0..soonest.len()).min_by(|&a, &b| {
+        let rank = |i: usize| (!soonest[i].is_finite(), ended(i));
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| soonest[a].total_cmp(&soonest[b]))
+    })
+}
 
 /// How long a charge due to end may be held for the entry node its robot backs
 /// out onto before the hold is logged (sim ms): a robot driving through the
@@ -644,7 +656,7 @@ impl FleetCore {
     /// The free charger [`reserve_free_charger`](Self::reserve_free_charger)
     /// would reserve for `input`'s robot, without reserving it: its id, the
     /// step at its port, and the seconds the robot takes to reach it (infinite
-    /// for one past the few routed, or none routed to).
+    /// where no route reaches any).
     ///
     /// A charger [handed](Self::hand_over_charger) to another robot is not
     /// free. One handed to this robot is the one it takes while the robot that
@@ -752,24 +764,25 @@ impl FleetCore {
         }
         // The charger it stands on first; then the one it reaches soonest. The
         // few nearest by straight line are routed, as the rest are rarely
-        // sooner and each route is a search.
+        // sooner and each route is a search. Where a route reaches none of them
+        // but those its last charge ended at, the search goes on to the first
+        // one that can be gone to, or the robot would try the near ones in turn
+        // and never that one.
         let (x, y) = input.position;
         let line = |xy: (f64, f64)| (xy.0 - x).hypot(xy.1 - y);
         free.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| line(a.4).total_cmp(&line(b.4))));
-        let routed = free.len().min(CHARGERS_ROUTED);
-        let soonest: Vec<f64> = free[..routed]
-            .iter()
-            .map(|(_, _, here, node, _)| eta_of(*here, node.as_ref()))
-            .collect();
-        let mut order: Vec<usize> = (0..routed).collect();
-        order.sort_by(|a, b| soonest[*a].total_cmp(&soonest[*b]));
-        let order: Vec<usize> = order.into_iter().chain(routed..free.len()).collect();
-        let pick = order
-            .iter()
-            .copied()
-            .find(|i| !ended_at.contains(&free[*i].0.id()))
-            .or_else(|| order.first().copied())?;
-        let eta = soonest.get(pick).copied().unwrap_or(f64::INFINITY);
+        let mut soonest: Vec<f64> = Vec::with_capacity(CHARGERS_ROUTED);
+        let mut found = false;
+        for (charger, _, here, node, _) in &free {
+            if found && soonest.len() >= CHARGERS_ROUTED {
+                break;
+            }
+            let eta = eta_of(*here, node.as_ref());
+            found |= eta.is_finite() && !ended_at.contains(&charger.id());
+            soonest.push(eta);
+        }
+        let pick = soonest_to_go_to(&soonest, |i| ended_at.contains(&free[i].0.id()))?;
+        let eta = soonest[pick];
         let (charger, step, ..) = free.swap_remove(pick);
         Some((charger.id().clone(), step, eta))
     }

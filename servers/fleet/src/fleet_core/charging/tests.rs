@@ -177,6 +177,41 @@ fn a_robot_is_sent_to_the_charger_it_reaches_soonest_and_the_lowest_first() {
     assert_eq!(sent, [lower], "the lowest first");
 }
 
+/// However many chargers stand nearer with no route to them, the robot is sent
+/// to the one a route reaches.
+#[test]
+fn a_robot_passes_over_the_near_chargers_no_route_reaches() {
+    let cut_off: Vec<(String, f64)> = (0..=super::CHARGERS_ROUTED)
+        .zip([2.0, 4.0, 6.0, 8.0, 10.0])
+        .map(|(i, y)| (format!("X{i}"), y))
+        .collect();
+    assert!(cut_off.len() > super::CHARGERS_ROUTED);
+    let mut nodes = vec![node("A", 0.0, 0.0), node("B", 40.0, 0.0)];
+    nodes.extend(cut_off.iter().map(|(id, y)| node(id, 0.0, *y)));
+    let graph = RouteGraph::from_nodes_and_links(nodes, &two_way("AB", "A", "B"));
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new())
+    .with_energy_policy(0.3, 0.9);
+    for (id, y) in &cut_off {
+        core = core.with_charger(Box::new(StubCharger::new(id.as_str(), (0.0, *y), 7_000.0)));
+    }
+    let mut core = core.with_charger(Box::new(StubCharger::new("dock", (40.0, 0.0), 7_000.0)));
+    let robot = Uuid::new_v4();
+
+    let d = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+
+    let to = d
+        .dispatches
+        .iter()
+        .find(|i| i.robot_id == robot)
+        .and_then(|i| i.spec.target.as_ref().map(TaskBinding::place));
+    assert_eq!(to, Some("B"), "{:?}", d.dispatches);
+}
+
 /// Above [`CHARGE_HELD_DANGER_SOC`] a free charger goes to the robot that
 /// reaches it soonest, not the lowest, so it does not stand idle while a
 /// robot crosses the site to it; time already waited counts against the

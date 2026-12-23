@@ -992,6 +992,9 @@ pub struct FleetRuntime {
     /// changes any robot's settings, so a robot takes an update above the
     /// handover it holds and leaves a late one. See ADR-088.
     settings_generation: u64,
+    /// Whether any solution's roster has come in since this fleet booted. Until
+    /// one has, the fleet knows nothing of what a robot is declared.
+    roster_heard: bool,
     /// Which robots were sent settings they have not reported back yet.
     settings_syncs: SettingsTracker,
     /// Which robots fetch the reserved layout, and whether the swap waits on
@@ -1501,6 +1504,7 @@ impl FleetRuntime {
             declared_footprints: HashMap::new(),
             declared_settings: HashMap::new(),
             settings_generation: 1,
+            roster_heard: false,
             settings_syncs: SettingsTracker::default(),
             layout_rollout: LayoutRollout::default(),
             layout_plan: RolloutPlan::default(),
@@ -1719,6 +1723,7 @@ impl FleetRuntime {
             );
         }
 
+        self.roster_heard = true;
         self.rebuild_declared();
         self.rebuild_settings();
         for handle in &mut self.handles {
@@ -2391,13 +2396,19 @@ impl FleetRuntime {
         }
     }
 
-    /// The settings scope of the handover of `handle`'s robot. Before the
-    /// solution's handover no roster is in, so it leaves the settings open and
-    /// the robot keeps those it holds, under a generation below any the fleet
-    /// sends after. From then on it says them, set to nothing for a robot no
-    /// roster declares.
+    /// Whether the fleet knows what each robot is declared: a roster has come in,
+    /// and no handover is under way that has yet to bring the payloads the
+    /// settings are worked out from.
+    fn settings_known(&self) -> bool {
+        self.roster_heard && !self.core.awaiting_handover()
+    }
+
+    /// The settings scope of the handover of `handle`'s robot. Before those are
+    /// known ([`Self::settings_known`]) it leaves the settings open and the robot
+    /// keeps those it holds, under a generation below any the fleet sends after.
+    /// From then on it says them, set to nothing for a robot no roster declares.
     fn settings_notice(&self, handle: &RobotActorHandle) -> SettingsNotice {
-        if self.core.awaiting_handover() {
+        if !self.settings_known() {
             return SettingsNotice {
                 settings: None,
                 generation: 0,
@@ -2423,11 +2434,11 @@ impl FleetRuntime {
     ///
     /// A robot no roster declares is set nothing, and one still holding the
     /// settings of a roster that dropped it is sent that: it runs on its own
-    /// values like a robot never declared. Before the solution's handover no
-    /// roster is in, which says nothing of what a robot is declared: nothing is
-    /// sent, and a robot keeps the settings it holds.
+    /// values like a robot never declared. Before the settings are known
+    /// ([`Self::settings_known`]), as on a fleet that went on with its boot
+    /// world, nothing is sent and a robot keeps the settings it holds.
     fn send_settings(&mut self) {
-        if self.core.awaiting_handover() {
+        if !self.settings_known() {
             return;
         }
         let robots: HashSet<Uuid> = self.handles.iter().map(|h| h.robot_id).collect();
@@ -8888,6 +8899,74 @@ mod tests {
         let init = inits.lock().unwrap().first().cloned().expect("handed over");
         assert_eq!(init.robot_settings, Some(RobotSettings::default()));
         runtime.shutdown().await;
+    }
+
+    /// A fleet that goes on with its boot world has heard no roster, whether the
+    /// handover did not come or no solution runs: a robot that holds its
+    /// settings keeps them until a roster is in.
+    #[tokio::test]
+    async fn a_fleet_on_its_boot_world_says_nothing_of_the_settings() {
+        use probe_fleet_interface::{HandoverReport, RobotSettings, SyncScope};
+
+        for overdue in [true, false] {
+            let robot = Uuid::new_v4();
+            let inits = Arc::new(Mutex::new(Vec::new()));
+            let syncs = Arc::new(Mutex::new(Vec::new()));
+            let mut runtime = runtime();
+            if overdue {
+                runtime.await_handover(Duration::ZERO, Some(demo_world("boot")));
+                runtime.tick().await;
+            } else {
+                runtime.await_handover(Duration::from_secs(30), Some(demo_world("boot")));
+                runtime.no_handover();
+            }
+            assert_eq!(runtime.world_hash(), Some("boot"));
+            let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+            let state = inner.senders.0.clone();
+            runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+                inner,
+                syncs: Arc::clone(&syncs),
+            })));
+
+            ticks(&mut runtime).await;
+            let init = inits.lock().unwrap().first().cloned().expect("handed over");
+            assert_eq!(init.robot_settings, None, "overdue = {overdue}");
+
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover = HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                robot_settings_hash: Some("held".to_owned()),
+                ..HandoverReport::default()
+            };
+            state.send(frame).unwrap();
+            ticks(&mut runtime).await;
+            assert!(
+                syncs.lock().unwrap().is_empty(),
+                "overdue = {overdue}: {:?}",
+                syncs.lock().unwrap()
+            );
+
+            runtime.apply_robot_roster("sol-1", Vec::new(), None);
+            runtime.begin_service("sol-1").expect("sol-1 starts");
+            ticks(&mut runtime).await;
+            let sent = syncs.lock().unwrap().clone();
+            assert_eq!(
+                sent.first().map(|s| s.scope.clone()),
+                Some(SyncScope::RobotSettings {
+                    settings: RobotSettings::default()
+                }),
+                "overdue = {overdue}"
+            );
+            assert!(sent[0].generation > init.robot_settings_generation);
+            runtime.shutdown().await;
+        }
     }
 
     /// Settings the robot does not report taking are sent again and stand an

@@ -1440,6 +1440,43 @@ fn a_stop_that_holds_unstarted_work_keeps_an_update_not_yet_held() {
     assert_eq!(next.signals.len(), 1, "{:?}", next.signals);
 }
 
+/// Where a stop holds work not started, an update whose robot is still busy
+/// does not set off once the robot is free: it is kept, and its drive goes out
+/// when the fleet serves again.
+#[test]
+fn a_stop_that_holds_unstarted_work_sends_no_robot_to_its_update() {
+    use probe_host_interface::{HostOrder, OrderIntent};
+
+    let mut core = core_with_service_points();
+    core.set_unstarted_on_stop(UnstartedOnStop::Hold);
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    let robot = Uuid::new_v4();
+    let at_start = |free| with_serial(input(robot, 0.0, 0.0, free), "AMR-1");
+    host.submit(HostOrder::from_intent(
+        "SW-OWN",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["AMR-1".to_owned()],
+        },
+    ));
+    let taken = core.begin_tick(&[at_start(false)]);
+    core.finish_tick();
+    assert!(taken.dispatches.is_empty(), "{:?}", taken.dispatches);
+
+    assert!(core.begin_stop(false).is_empty());
+    for _ in 0..3 {
+        let free = core.begin_tick(&[at_start(true)]);
+        core.finish_tick();
+        assert!(free.dispatches.is_empty(), "{:?}", free.dispatches);
+    }
+    assert!(core.stop_drained());
+
+    core.resume_service();
+    let next = core.begin_tick(&[at_start(true)]);
+    assert_eq!(next.dispatches.len(), 1, "{:?}", next.dispatches);
+}
+
 /// A charger no route reaches is none to wait for: the robot is held as on a
 /// site with no charger.
 #[test]

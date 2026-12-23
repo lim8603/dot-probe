@@ -872,8 +872,8 @@ pub async fn deliver_update_outcome(
     ticket: Uuid,
     outcome: UpdateOutcome<'_>,
 ) -> Result<Option<bool>, String> {
-    let fleets = fleets_at_work(pool).await?;
-    if fleets.is_empty() {
+    let (fleets, mut failures) = fleets_at_work(pool).await?;
+    if fleets.is_empty() && failures.is_empty() {
         tracing::debug!(
             robot = %robot_id,
             ?outcome,
@@ -890,7 +890,6 @@ pub async fn deliver_update_outcome(
     )
     .await;
     let mut taken = false;
-    let mut failures = Vec::new();
     for answer in answers {
         match answer {
             Ok(took) => taken |= took,
@@ -1189,23 +1188,24 @@ pub async fn list_robot_counters(
         .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
 }
 
-/// The distinct fleets of the solutions running or stopping.
-async fn fleets_at_work(pool: &PgPool) -> Result<Vec<String>, String> {
+/// The distinct fleets of the solutions running or stopping, and why any other
+/// of those solutions' fleets has no address to reach it at.
+async fn fleets_at_work(pool: &PgPool) -> Result<(Vec<String>, Vec<String>), String> {
     let ids: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM solutions WHERE state LIKE 'Running%' OR state = 'Stopping'",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| format!("could not list the solutions at work: {e}"))?;
-    let mut fleets = Vec::new();
+    let (mut fleets, mut unreachable) = (Vec::new(), Vec::new());
     for id in ids {
-        if let Some(addresses) = fleet_addresses(pool, id).await?
-            && !fleets.contains(&addresses)
-        {
-            fleets.push(addresses);
+        match fleet_addresses(pool, id).await {
+            Ok(Some(addresses)) if !fleets.contains(&addresses) => fleets.push(addresses),
+            Ok(_) => {}
+            Err(e) => unreachable.push(e),
         }
     }
-    Ok(fleets)
+    Ok((fleets, unreachable))
 }
 
 /// The job templates the fleet expands a `JobTemplate` order into, delivered

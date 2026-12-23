@@ -776,6 +776,19 @@ impl FleetCore {
             .collect()
     }
 
+    /// [`Self::hold_back_unstarted`] for work already bound to its robot, while
+    /// the fleet stops and holds what has not started. Under any other stop the
+    /// unstarted work was cancelled as it began, so what stands bound and
+    /// unstarted since is work a person had go on: it runs, and the stop waits
+    /// for it.
+    pub(super) fn hold_back_pinned(&self, pinned_tasks: Vec<TaskView>) -> Vec<TaskView> {
+        if self.stopping && self.unstarted_on_stop == UnstartedOnStop::Hold {
+            self.hold_back_unstarted(pinned_tasks)
+        } else {
+            pinned_tasks
+        }
+    }
+
     /// Whether `mission` stands still only for want of a protocol body or a port
     /// pose, in a way the reserved world can end: nothing of it is out with a
     /// robot, a task of it is held back for the body or the pose, and the

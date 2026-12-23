@@ -180,6 +180,7 @@ impl FleetCore {
             .filter(|view| !self.held_for_giving_way(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
+        let pinned_tasks = self.hold_back_pinned(pinned_tasks);
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let named = self.named_while_waiting(&pinned_tasks);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();

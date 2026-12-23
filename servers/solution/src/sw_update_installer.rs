@@ -311,20 +311,24 @@ async fn ask_agent(pool: &PgPool, signal: &Signal) -> Answer {
 }
 
 /// The address the agent `agent_id` is reached at now, and the package and version
-/// `signal`'s release is. `None` when the ledger no longer has either.
+/// `signal`'s release is. `None` when the ledger no longer has either. The
+/// release id is read as the install reads it ([`target_of`]).
 async fn asked_after(
     pool: &PgPool,
     signal: &Signal,
     agent_id: &str,
 ) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    let Ok(release_id) = Uuid::parse_str(signal.release_id.trim()) else {
+        return Ok(None);
+    };
     sqlx::query_as(
         "SELECT ag.host_address, p.name, r.version
            FROM sw_instances ag, sw_releases r
            JOIN sw_packages p ON p.id = r.package_id
-          WHERE ag.agent_id = $1 AND ag.host_address IS NOT NULL AND r.id::text = lower($2)",
+          WHERE ag.agent_id = $1 AND ag.host_address IS NOT NULL AND r.id = $2",
     )
     .bind(agent_id)
-    .bind(signal.release_id.trim())
+    .bind(release_id)
     .fetch_optional(pool)
     .await
 }
@@ -469,33 +473,33 @@ struct Owed {
     hold_ticket: Uuid,
 }
 
-/// The columns and the condition every resend reads.
-const OWED: &str = "SELECT id, robot_serial, robot_instance_id, release_id, status,
-                           failure_reason, completed_at, hold_ticket
-                      FROM sw_update_signals
-                     WHERE status IN ('installed', 'failed', 'cancelled')
-                       AND fleet_reported_at IS NULL";
+/// The rows whose outcome is owed to the Fleet.
+const OWED: &str = "FROM sw_update_signals
+                    WHERE status IN ('installed', 'failed', 'cancelled')
+                      AND fleet_reported_at IS NULL";
 
 /// Sends every outcome the Fleet has not answered for, oldest first. Returns
 /// how many the Fleet answered. One step of the worker's tick.
 ///
 /// A send that fails is only logged: the row stays owed and the next tick sends
-/// it again.
+/// it again. Each row is read as its turn comes, for a send ahead of it may take
+/// its whole deadline and the row be installed again meanwhile.
 pub async fn report_unreported(pool: &PgPool) -> usize {
-    let owed: Vec<Owed> =
-        match sqlx::query_as(&format!("{OWED} ORDER BY completed_at, signaled_at"))
-            .fetch_all(pool)
-            .await
-        {
-            Ok(owed) => owed,
-            Err(err) => {
-                tracing::error!(%err, "could not read the update outcomes owed to the fleet");
-                return 0;
-            }
-        };
+    let owed: Vec<Uuid> = match sqlx::query_scalar(&format!(
+        "SELECT id {OWED} ORDER BY completed_at, signaled_at"
+    ))
+    .fetch_all(pool)
+    .await
+    {
+        Ok(owed) => owed,
+        Err(err) => {
+            tracing::error!(%err, "could not read the update outcomes owed to the fleet");
+            return 0;
+        }
+    };
     let mut heard = 0;
-    for row in owed {
-        if deliver(pool, &row).await {
+    for id in owed {
+        if report_outcome(pool, id).await {
             heard += 1;
         }
     }
@@ -506,10 +510,13 @@ pub async fn report_unreported(pool: &PgPool) -> usize {
 /// whether the Fleet answered now. Targets one row the way [`install_signal`]
 /// does, so a test can drive its own row without sending other suites' rows.
 pub async fn report_outcome(pool: &PgPool, id: Uuid) -> bool {
-    let owed: Option<Owed> = match sqlx::query_as(&format!("{OWED} AND id = $1"))
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+    let owed: Option<Owed> = match sqlx::query_as(&format!(
+        "SELECT id, robot_serial, robot_instance_id, release_id, status,
+                failure_reason, completed_at, hold_ticket {OWED} AND id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
     {
         Ok(owed) => owed,
         Err(err) => {

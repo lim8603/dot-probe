@@ -1224,6 +1224,133 @@ async fn an_install_is_asked_after_at_the_agent_it_was_sent_to() {
     stop_suite_fleets(&pool).await;
 }
 
+/// A release id is a UUID in whatever form the order wrote it: what the install
+/// takes, the question after it reads the same.
+#[tokio::test]
+async fn an_install_is_asked_after_whatever_form_its_release_id_has() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    stop_suite_fleets(&pool).await;
+    let (agent, address) = spawn_agent().await;
+    agent.installs(Installs::BreaksOff);
+    let (robot_id, serial, release) = robot_on_agent(&pool, &address).await;
+    agent.reports(&pool, robot_id, "an install").await;
+    let unhyphenated = release.replace('-', "");
+    let id = seed_signal(&pool, &serial, robot_id, &unhyphenated).await;
+    let mut watch = InstallWatch::with_silent_limit(Duration::ZERO);
+    assert!(install_signal(&pool, id, &mut watch).await);
+
+    confirm_install(&pool, id, &mut watch).await;
+    assert_eq!(outcome(&pool, id).await, ("installing".to_owned(), None));
+
+    agent.finishes("2.0.0");
+    confirm_install(&pool, id, &mut watch).await;
+    assert_eq!(outcome(&pool, id).await, ("installed".to_owned(), None));
+}
+
+/// A solution whose fleet has no address keeps no other fleet from hearing how
+/// an update ended. Where no fleet took it in, the outcome stays owed: the one
+/// without an address may be the one that holds the robot.
+#[tokio::test]
+async fn a_fleet_without_an_address_keeps_no_other_from_an_outcome() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Holds).await;
+    let unreachable = common::seed_sw_instance(&pool, "fleet").await;
+    sqlx::query("UPDATE sw_instances SET service_url = NULL, host_address = NULL WHERE id = $1")
+        .bind(unreachable)
+        .execute(&pool)
+        .await
+        .expect("a fleet install with no address");
+    sqlx::query(
+        "INSERT INTO solutions (name, map_id, robot_assignments, state, fleet_sw_instance_id)
+         SELECT $1, map_id, '[]', 'Stopping', $2 FROM solutions
+          WHERE name LIKE $3 AND state LIKE 'Running%' LIMIT 1",
+    )
+    .bind(name("sol"))
+    .bind(unreachable)
+    .bind(format!("t-{}-%", common::SUITE))
+    .execute(&pool)
+    .await
+    .expect("a stopping solution on it");
+    let (robot_id, serial) = seed_robot(&pool).await;
+
+    let taken = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
+    assert!(install_signal(&pool, taken, &mut InstallWatch::default()).await);
+    assert_eq!(heard_for(&fleet, &robot_id.to_string()).len(), 1);
+    assert!(delivery(&pool, taken).await.2, "the fleet took it in");
+
+    fleet.updates(Updates::HoldsNothing);
+    let not_taken = seed_signal(&pool, &serial, robot_id, "not-a-release").await;
+    assert!(install_signal(&pool, not_taken, &mut InstallWatch::default()).await);
+    assert_eq!(heard_for(&fleet, &robot_id.to_string()).len(), 2);
+    assert!(!delivery(&pool, not_taken).await.2, "still owed");
+    stop_suite_fleets(&pool).await;
+}
+
+/// A resend goes out as the row stands when its turn comes: one put back and
+/// failed again while the resend waited on another row is not sent as it was.
+#[tokio::test]
+async fn a_resend_that_waited_sends_the_outcome_that_stands_now() {
+    let Some(fx) = fixture().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let pool = fx.pool.clone();
+    let _turn = FLEET.lock().await;
+    let fleet = running_fleet(&pool, Updates::Mute).await;
+    let owed = |reason: &'static str, settled: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let (robot_id, serial) = seed_robot(&pool).await;
+            let id = seed_signal(&pool, &serial, robot_id, "rel-owed").await;
+            sqlx::query(
+                "UPDATE sw_update_signals SET status = 'failed', failure_reason = $2,
+                        completed_at = $3::timestamptz WHERE id = $1",
+            )
+            .bind(id)
+            .bind(reason)
+            .bind(settled)
+            .execute(&pool)
+            .await
+            .expect("an outcome owed");
+            (id, robot_id)
+        }
+    };
+    // Older than what any other suite owes, so the resend begins with them.
+    let (_, _) = owed("ahead", "2000-01-01T00:00:00Z").await;
+    let (id, robot_id) = owed("the first try", "2000-01-02T00:00:00Z").await;
+
+    let resending = tokio::spawn({
+        let pool = pool.clone();
+        async move { report_unreported(&pool).await }
+    });
+    tokio::time::timeout(SYNC_DEADLINE * 6, fleet.outcome_entered())
+        .await
+        .expect("the row ahead reached the fleet");
+    sqlx::query(
+        "UPDATE sw_update_signals SET failure_reason = 'the second try', completed_at = now()
+          WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .expect("installed again, failed again");
+    fleet.updates(Updates::Holds);
+    resending.await.expect("the resend ends");
+
+    let heard = heard_for(&fleet, &robot_id.to_string());
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("the second try"), "{heard:?}");
+    assert!(delivery(&pool, id).await.2, "the fleet answered for it");
+    stop_suite_fleets(&pool).await;
+}
+
 /// A restart before anything was sent leaves no agent to ask: the update fails
 /// at once.
 #[tokio::test]
