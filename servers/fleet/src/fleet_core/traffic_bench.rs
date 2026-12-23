@@ -3944,6 +3944,56 @@ fn a_ring_of_a_zone_wait_and_a_node_wait_gives_way() {
     }
 }
 
+/// A ring of three with a zone wait in it: `A` at `N3` waits for the zone `B`
+/// stands in, `B` for the node `C` stands at, and `C` for `N3`. None has a way
+/// round, so one gives way, once, and all three drive to their ends.
+#[test]
+fn a_ring_of_three_with_a_zone_wait_in_it_gives_way() {
+    let nodes = vec![
+        at("N3", 0.0, 0.0),
+        at("G", -1.0, 0.0),
+        at("N1", 1.0, 1.0),
+        at("CH", 1.0, -1.0),
+        at("X", 2.0, -1.0),
+        wait_at("W2", 2.0, 1.0),
+        at("Y", 1.0, 2.0),
+        at("M", 0.0, 1.0),
+        at("P", -1.0, 1.0),
+    ];
+    let links = [
+        two_way("N1Y", "N1", "Y"),
+        two_way("N1M", "N1", "M"),
+        two_way("MP", "M", "P"),
+        two_way("MN3", "M", "N3"),
+        two_way("N3CH", "N3", "CH"),
+        two_way("CHX", "CH", "X"),
+        two_way("N3G", "N3", "G"),
+        two_way("N1W2", "N1", "W2"),
+    ]
+    .concat();
+    for laden in [false, true] {
+        let mut scene = Scene::new(nodes.clone(), &links, vec![columns("Z", 0.5, 1.5)])
+            .sent("A", &["N3", "CH", "X"])
+            .sent("B", &["N1", "M", "P"])
+            .sent("C", &["M", "N3", "G"]);
+        if laden {
+            scene = scene.laden("B");
+        }
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "laden {laden}: {outcome:#?}"
+            );
+            assert_eq!(
+                outcome.cancels.values().sum::<u32>(),
+                1,
+                "one gives way, once; laden {laden}: {outcome:#?}"
+            );
+        }
+    }
+}
+
 /// `A` gave way on a move the zone `B` stands in holds where it was asked, and
 /// `B` waits for the node `A` stands at. `A` is not asked again, but `B` is: it
 /// has a wait node to go to, and the ring would stand for good otherwise.
