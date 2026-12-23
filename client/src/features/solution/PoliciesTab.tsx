@@ -12,6 +12,7 @@ import { MONO_FONT } from '../../theme/theme';
 import { fs } from '../../theme/tokens';
 import {
   POLICY_GROUPS,
+  policyOptionShown,
   policyToSave,
   policyValuesOf,
   unknownPolicyKeys,
@@ -213,7 +214,7 @@ export default function PoliciesTab({
       {POLICY_GROUPS.map(({ group, options }) => (
         <Stack key={group} spacing={0.5} data-policy-group={group}>
           <Typography variant="subtitle2">{t(`detail.policies.groups.${group}`)}</Typography>
-          {options.map(row)}
+          {options.filter((o) => policyOptionShown(o, shown, problems[o.key])).map(row)}
         </Stack>
       ))}
       {applied.state === 'ok' && <RouteCostGroup cost={applied.body.route_cost} />}

@@ -65,6 +65,11 @@ export type Permission =
    */
   | 'fleet:configRetention'
   /**
+   * Changing how urgent an order waiting for a robot is. Manager and above, matching the fleet
+   * server's gate on `POST /orders/{id}/priority`. Everyone sees the priority. See ADR-114.
+   */
+  | 'fleet:changePriority'
+  /**
    * Changing how long a robot may stay silent before the fleet reads it as offline. Administrator
    * and above, matching the fleet server's `role_at_least_administrator`. Every role reads it.
    */
@@ -160,6 +165,7 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   // Operates but cannot change definitions.
   'solution:operate': 'manager',
   'fleet:override': 'manager',
+  'fleet:changePriority': 'manager',
   'robot:counters:replacePart': 'manager',
   'robot:counters:restore': 'manager',
   // Definition changes, granting roles, switching to live and world-shaking surfaces.

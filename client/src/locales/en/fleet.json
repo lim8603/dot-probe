@@ -547,6 +547,33 @@
       "settled_by_person": "Settled by a person"
     }
   },
+  "orderList": {
+    "priority": "Priority",
+    "level": {
+      "0": "Low",
+      "1": "Normal",
+      "2": "High",
+      "3": "Urgent"
+    },
+    "levelLabel": "Priority {{level}}",
+    "by": {
+      "order": "Set by the order",
+      "upstream": "Changed by the upstream system",
+      "person": "Changed by a person",
+      "waiting": "Raised by waiting"
+    },
+    "change": "Change priority",
+    "submit": "Change",
+    "failed": "Could not change it: {{reason}}",
+    "raisedLine": "Waiting raised this priority. Changing it starts the waiting time over from now.",
+    "rewindBlocked": "Cannot be changed during rewind",
+    "noneWaiting": "No order is waiting for a robot",
+    "noneAssigned": "No order is assigned to a robot",
+    "result": {
+      "changed": "{{order}} priority: {{level}}",
+      "unrecorded": "{{order}} priority: {{level}} — in effect; the record follows"
+    }
+  },
   "held": {
     "stat": "Held",
     "empty": "No held orders",
@@ -1121,6 +1148,11 @@
     "info": "Info"
   },
   "export": {
+    "order": "Order",
+    "origin": "Origin",
+    "destination": "Destination",
+    "payload": "Payload",
+    "prioritySetBy": "Priority set by",
     "serial": "Robot",
     "status": "Status",
     "battery": "Battery (%)",

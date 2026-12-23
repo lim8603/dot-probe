@@ -2562,10 +2562,106 @@ function order(externalId: string, state: string) {
     origin: 'N-WH-N',
     destination: 'N-SHIP',
     payload_type: 'pallet',
-    priority: 0,
+    priority: 1,
+    priority_by: 'order',
     mission_ids: state === 'Processing' ? ['m-1'] : [],
   };
 }
+
+/** Four orders: three wait for a robot at different priorities, and a robot took the fourth. */
+function ordersByPriority() {
+  const waits = (id: string, priority: number, by: string) => ({
+    ...order(id, 'Processing'),
+    mission_ids: ['m-2'],
+    priority,
+    priority_by: by,
+  });
+  return {
+    orders: [waits('101', 1, 'order'), waits('102', 2, 'waiting'), waits('103', 3, 'person'), order('104', 'Processing')],
+    missions: [
+      { mission_id: 'm-1', state: 'Running', total_tasks: 4, completed_tasks: 1, waiting_for_robot: false },
+      { mission_id: 'm-2', state: 'Running', total_tasks: 2, completed_tasks: 0, waiting_for_robot: true },
+    ],
+  };
+}
+
+test('monitor order tab - waiting orders are listed as they will be assigned, and a priority is changed', async ({ page }) => {
+  await mockFleetSocket(page, frame(ordersByPriority()));
+  const asked: unknown[] = [];
+  const answers = [
+    settingsReply({ error: 'taken', reason_code: 'fleet.order_assigned' }, 409),
+    settingsReply({ order_id: order('101', '').order_id, from: 1, priority: 3 }, 202),
+  ];
+  await page.route('**/orders/*/priority', (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({
+        ...SETTINGS_PREFLIGHT,
+        headers: { ...SETTINGS_PREFLIGHT.headers, 'access-control-allow-methods': 'POST, OPTIONS' },
+      });
+    }
+    asked.push([new URL(route.request().url()).pathname, route.request().postDataJSON()]);
+    return route.fulfill(answers[asked.length - 1]);
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="unassigned"]').click();
+
+  // The most urgent first; the one a robot took is not here.
+  const rows = ops.locator('[data-order]');
+  await expect(rows).toHaveCount(3);
+  expect(await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-order')))).toEqual(['103', '102', '101']);
+  const row = (id: string) => ops.locator(`[data-order="${id}"]`);
+  await expect(row('103').locator('[data-priority]')).toHaveText(ko.orderList.level['3']);
+  // A level waiting raised is told apart from one a person set, and an order's own says nothing.
+  await expect(row('103')).toContainText(ko.orderList.by.person);
+  await expect(row('102')).toContainText(ko.orderList.by.waiting);
+  await expect(row('102').locator('[data-priority-by] svg')).toHaveCount(1);
+  await expect(row('103').locator('[data-priority-by] svg')).toHaveCount(0);
+  await expect(row('101').locator('[data-priority-by]')).toHaveText('');
+
+  await row('101').locator('[data-change-priority]').click();
+  const dialog = page.getByRole('dialog');
+  const submit = dialog.getByRole('button', { name: ko.orderList.submit, exact: true });
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole('button', { name: ko.orderList.level['3'], exact: true }).click();
+  await submit.click();
+  // A robot took it while the question was open: the fleet's reason stands and nothing closes.
+  await expect(dialog.locator('[data-priority-failed]')).toContainText(ko.server.fleet.order_assigned);
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByText(ko.orderList.result.unrecorded.replace('{{order}}', '101').replace('{{level}}', ko.orderList.level['3'])),
+  ).toBeVisible();
+  const path = `/orders/${order('101', '').order_id}/priority`;
+  expect(asked).toEqual([[path, { priority: 3 }], [path, { priority: 3 }]]);
+
+  // The level waiting raised can be taken as it is: it becomes the person's own.
+  await row('102').locator('[data-change-priority]').click();
+  await expect(submit).toBeEnabled();
+  await expect(dialog).toContainText(ko.orderList.raisedLine);
+  await page.keyboard.press('Escape');
+
+  // An assigned order shows its priority, which can no longer change.
+  await ops.locator('[data-stat="assigned"]').click();
+  await expect(rows).toHaveCount(1);
+  await expect(row('104').locator('[data-priority]')).toHaveText(ko.orderList.level['1']);
+  await expect(ops.locator('[data-change-priority]')).toHaveCount(0);
+});
+
+test('monitor order tab - a role below manager reads the priorities and cannot change them', async ({ page }) => {
+  await mockFleetSocket(page, frame(ordersByPriority()));
+  await page.addInitScript(() => {
+    const saved = JSON.parse(localStorage.getItem('probe.auth') ?? '{}') as { user?: object };
+    localStorage.setItem('probe.auth', JSON.stringify({ ...saved, user: { ...saved.user, role: 'operator' } }));
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="unassigned"]').click();
+  await expect(ops.locator('[data-order]')).toHaveCount(3);
+  await expect(ops.locator('[data-change-priority]')).toHaveCount(0);
+});
 
 test('monitor order tab - assigned/unassigned count orders a robot took and orders still waiting for one', async ({ page }) => {
   await mockFleetSocket(

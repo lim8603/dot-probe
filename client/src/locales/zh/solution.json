@@ -458,6 +458,7 @@
       "solution_package_register": "登记软件包与版本",
       "solution_forceStop": "强制停止软件",
       "fleet_override": "关闭/开启管控对象",
+      "fleet_changePriority": "更改订单优先级",
       "fleet_configRetention": "管控保留设置",
       "fleet_configComms": "管控通信中断判定设置",
       "fleet_configSwUpdate": "管控软件更新结果时限设置",
@@ -1670,6 +1671,20 @@
             "id": "仅 ID"
           }
         },
+        "orders": {
+          "waiting": {
+            "label": "等待中订单的优先级",
+            "hint": "提升后，即使紧急订单不断到来，较不紧急的订单也不会一直被推后。最高提升到紧急",
+            "values": {
+              "keep": "保持不变",
+              "raise": "等待时逐级提升"
+            }
+          },
+          "raise_after_s": {
+            "label": "每级等待时间",
+            "hint": "订单在同一优先级等待机器人每达到此时间，就提升一级"
+          }
+        },
         "stop": {
           "unstarted": {
             "label": "停止时未开始的作业",
@@ -1726,6 +1741,7 @@
       "invalid": {
         "range": "须在 0 – 100 % 之间",
         "belowTarget": "须低于结束充电",
+        "raiseSeconds": "必须是 1 – 86400 之间的整数",
         "wholeSeconds": "须为 0 或以上的整数"
       },
       "applied": "管控生效值：{{value}}",

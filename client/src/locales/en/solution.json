@@ -458,6 +458,7 @@
       "solution_package_register": "Register software packages and releases",
       "solution_forceStop": "Force-stop software",
       "fleet_override": "Turn fleet objects off and on",
+      "fleet_changePriority": "Change order priority",
       "fleet_configRetention": "Fleet retention settings",
       "fleet_configComms": "Fleet offline threshold",
       "fleet_configSwUpdate": "Fleet software-update time limit",
@@ -1670,6 +1671,20 @@
             "id": "IDs only"
           }
         },
+        "orders": {
+          "waiting": {
+            "label": "Priority of waiting orders",
+            "hint": "Raising keeps less urgent orders from being passed over for good while urgent ones keep coming. It goes up to urgent",
+            "values": {
+              "keep": "Leave as it is",
+              "raise": "Raise one level at a time"
+            }
+          },
+          "raise_after_s": {
+            "label": "Time per level",
+            "hint": "Each time an order has waited this long for a robot at one priority, it goes up one level"
+          }
+        },
         "stop": {
           "unstarted": {
             "label": "Unstarted work on stop",
@@ -1726,6 +1741,7 @@
       "invalid": {
         "range": "Must be between 0 and 100 %",
         "belowTarget": "Must be below Charge to",
+        "raiseSeconds": "Must be a whole number from 1 to 86400",
         "wholeSeconds": "Must be a whole number, 0 or more"
       },
       "applied": "In effect on the fleet: {{value}}",

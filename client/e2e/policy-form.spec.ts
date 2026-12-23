@@ -90,6 +90,31 @@ test('policy form - a draft saves only what changed, and keeps a value it can se
   await expect(row(page, 'traffic.laden')).toContainText(words.options.traffic.laden.values.holds);
 });
 
+test('policy form - how long an order waits for its next priority is asked only where waiting raises it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-policy-waiting';
+  cleanup.track('solutions', name);
+  await cleanup.reclaim();
+  const { id, stored } = await seedDraft(request, name, {});
+  await openPolicies(page, id);
+  await expect(row(page, 'orders.waiting')).toContainText(words.options.orders.waiting.values.keep);
+  await expect(row(page, 'orders.raise_after_s')).toHaveCount(0);
+
+  await page.getByTestId('detail-edit').click();
+  await choose(page, 'orders.waiting', words.options.orders.waiting.values.raise);
+  await typeNumber(page, 'orders.raise_after_s', '90000');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(row(page, 'orders.raise_after_s').locator('[data-policy-note="invalid"]')).toHaveText(words.invalid.raiseSeconds);
+  await typeNumber(page, 'orders.raise_after_s', '600');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  expect(await stored()).toEqual({ orders: { waiting: 'raise', raise_after_s: 600 } });
+  await expect(row(page, 'orders.raise_after_s')).toContainText('600');
+});
+
 test('policy form - a refusal naming an option is shown beside that option, on the policy tab', async ({
   page,
   request,

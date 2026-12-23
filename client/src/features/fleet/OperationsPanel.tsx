@@ -52,6 +52,8 @@ import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus 
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
 import { HeldList } from './HeldMissions';
+import OrderList from './OrderList';
+import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
 import { UNREADABLE_ORDERS_CODE, type HeldMission, type SettleOutcome, type UnreadableOrder } from './heldApi';
 import PayloadChip from './PayloadChip';
 import { payloadMark, robotPayload } from './payloadMemory';
@@ -80,7 +82,7 @@ const PRIMARY_ACTION = {
 /**
  * What the more (⋯) menu may hold: **only actions with an execution path**.
  *
- * Bulk order assignment, reprioritizing, bulk robot stop and return-to-dock have no contract, and
+ * Bulk order assignment, bulk robot stop and return-to-dock have no contract, and
  * there is no mission cancel: work whose robot may carry the payload ends by being settled, one
  * held mission at a time. Items that do nothing when pressed would turn the menu into decoration,
  * so they are left out.
@@ -118,8 +120,10 @@ export interface OperationsPanelProps {
   /** All robots, for the status distribution in the stat row. */
   allRobots: Robot[];
   missions: MissionLive[];
-  /** Orders, the source of the order tab's stats. */
+  /** Orders, the source of the order tab's stats and of the lists its cells open. */
   orders: OrderLive[];
+  /** Changes a waiting order's priority; absent for a role that may not. */
+  onChangePriority?: (order: OrderLive, priority: PriorityLevel) => Promise<void>;
   /**
    * Standing active alarms (ADR-054), the source of the alarm tab's "active" filter. Critical,
    * warning and info filter transient timeline events by severity, while "active" shows this standing
@@ -211,6 +215,7 @@ export default function OperationsPanel({
   allRobots,
   missions,
   orders,
+  onChangePriority,
   activeAlarms,
   onLoadMore,
   moreAvailable = false,
@@ -258,6 +263,18 @@ export default function OperationsPanel({
   }, [filter, statusFilter, activeAlarms]);
   // Held missions stand like active alarms: a list of what is on now, not a timeline.
   const isHeld = filter === 'order' && statusFilter === 'held' && waiting !== null;
+  // The open orders split by whether they still wait for a robot, which the order tab counts and lists.
+  const openOrders = useMemo(() => {
+    const waitingMissions = new Set(missions.filter((m) => m.waiting_for_robot).map((m) => m.mission_id));
+    const open = orders.filter(orderIsOpen);
+    return {
+      unassigned: inAssignmentOrder(open.filter((o) => orderWaitsForRobot(o, waitingMissions))),
+      assigned: open.filter((o) => !orderWaitsForRobot(o, waitingMissions)),
+    };
+  }, [orders, missions]);
+  const orderCell =
+    filter === 'order' && (statusFilter === 'assigned' || statusFilter === 'unassigned') ? statusFilter : null;
+  const listedOrders = orderCell === null ? null : openOrders[orderCell];
   const heldRobots = useMemo(() => new Set((held ?? []).map((row) => row.robot_id)), [held]);
   // A held order's own destination, which completes it when its payload is sent there.
   const destinationOf = useMemo(() => {
@@ -320,13 +337,10 @@ export default function OperationsPanel({
           { key: 'queued', label: t('stats.waiting'), value: missions.filter((m) => !missionIsActive(m)).length, action: null, tone: 'muted' },
         ];
       case 'order': {
-        // Unassigned = open orders still waiting for a robot; assigned = the rest.
-        const open = orders.filter(orderIsOpen);
-        const waitingMissions = new Set(missions.filter((m) => m.waiting_for_robot).map((m) => m.mission_id));
-        const unassigned = open.filter((o) => orderWaitsForRobot(o, waitingMissions)).length;
+        // Unassigned = open orders still waiting for a robot; assigned = the rest. Each opens its list.
         const cells: Stat[] = [
-          { key: 'assigned', label: t('stats.assigned'), value: open.length - unassigned, action: null, tone: 'success' },
-          { key: 'unassigned', label: t('stats.unassigned'), value: unassigned, action: null, tone: 'error' },
+          { key: 'assigned', label: t('stats.assigned'), value: openOrders.assigned.length, action: { kind: 'status', value: 'assigned' }, tone: 'success' },
+          { key: 'unassigned', label: t('stats.unassigned'), value: openOrders.unassigned.length, action: { kind: 'status', value: 'unassigned' }, tone: 'error' },
         ];
         if (waiting !== null) {
           cells.push({ key: 'held', label: t('held.stat'), value: waiting, action: { kind: 'status', value: 'held' }, tone: waiting > 0 ? 'warning' : 'muted' });
@@ -342,7 +356,7 @@ export default function OperationsPanel({
           { key: 'alarm', label: t('stats.alarms'), value: activeAlarms.length + crashN, action: { kind: 'chip', to: 'alarm' }, tone: activeAlarms.length + crashN > 0 ? 'error' : 'muted' },
         ];
     }
-  }, [filter, allRobots, missions, orders, activeAlarms, crashN, waiting, t]);
+  }, [filter, allRobots, missions, orders, openOrders, activeAlarms, crashN, waiting, t]);
 
   const primary = PRIMARY_ACTION[filter];
   // The primary action of the all and order tabs opens the order dialog (Fleet `POST /orders`);
@@ -395,6 +409,28 @@ export default function OperationsPanel({
             r.fault ?? '',
           ]),
         )
+      : listedOrders
+      ? toCsv(
+          [
+            t('export.order'),
+            t('export.origin'),
+            t('export.destination'),
+            t('export.payload'),
+            t('orderList.priority'),
+            t('export.prioritySetBy'),
+          ],
+          listedOrders.map((o) => {
+            const level = priorityLevel(o.priority);
+            return [
+              o.external_id,
+              o.origin,
+              o.destination,
+              o.payload_type,
+              level === null ? String(o.priority) : t(`orderList.level.${level}`),
+              t(`orderList.by.${o.priority_by ?? 'order'}`),
+            ];
+          }),
+        )
       : toCsv(
           [t('export.time'), t('export.kind'), t('export.robot'), t('export.detail')],
           events.map((e) => [
@@ -404,9 +440,9 @@ export default function OperationsPanel({
             eventDetail(t, e, robotName) ?? '',
           ]),
         );
-    downloadCsv(`probe-${isRoster ? 'roster' : filter}.csv`, csv);
+    downloadCsv(`probe-${isRoster ? 'roster' : orderCell ? `orders-${orderCell}` : filter}.csv`, csv);
     closeMenu();
-  }, [isRoster, robots, events, filter, t, timeOf, robotName, closeMenu]);
+  }, [isRoster, robots, listedOrders, orderCell, events, filter, t, timeOf, robotName, closeMenu]);
 
   const menuItems = useMemo(() => {
     const items: Array<{ key: MenuKey; onClick: () => void; disabled?: boolean }> = [];
@@ -417,10 +453,10 @@ export default function OperationsPanel({
     items.push({
       key: 'exportVisible',
       onClick: exportVisible,
-      disabled: (isRoster ? robots.length : events.length) === 0,
+      disabled: (isRoster ? robots : (listedOrders ?? events)).length === 0,
     });
-    // The roster is current state the server resends every tick, not something to clear.
-    if (!isRoster) {
+    // The roster and the orders are current state the server resends every tick, not something to clear.
+    if (!isRoster && !listedOrders) {
       items.push({
         key: 'clearFeed',
         onClick: () => { onClear(); closeMenu(); },
@@ -428,7 +464,7 @@ export default function OperationsPanel({
       });
     }
     return items;
-  }, [filter, unreadAlarms, isRoster, robots.length, events.length, allEvents.length, onAcknowledge, onClear, exportVisible, closeMenu]);
+  }, [filter, unreadAlarms, isRoster, robots, listedOrders, events, allEvents.length, onAcknowledge, onClear, exportVisible, closeMenu]);
 
   // Collapsed panel: the map takes the space. The vertical rail keeps showing the alarm badge
   // and whether rewind is active, so collapsing hides no signal.
@@ -635,7 +671,8 @@ export default function OperationsPanel({
       )}
 
       {/*
-       * Feed: roster for robots, standing alarms for "active", otherwise the timeline. It takes focus
+       * Feed: roster for robots, standing alarms for "active", open orders for "assigned" and
+       * "unassigned", otherwise the timeline. It takes focus
        * itself so a keyboard can scroll it when what it lists holds nothing to focus. A group, not a
        * region: the panel around it is already the landmark.
        */}
@@ -675,6 +712,14 @@ export default function OperationsPanel({
             unreadable={unreadable ?? []}
             onSettleUnreadable={onSettleUnreadable ?? (() => Promise.resolve())}
             solutionId={solutionId}
+          />
+        ) : listedOrders ? (
+          <OrderList
+            key={orderCell}
+            orders={listedOrders}
+            waiting={orderCell === 'unassigned'}
+            onChangePriority={onChangePriority}
+            blockedReason={rewindAt ? t('orderList.rewindBlocked') : undefined}
           />
         ) : standingShown !== null ? (
           <ActiveAlarmList

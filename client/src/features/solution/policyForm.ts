@@ -21,6 +21,8 @@ export type PolicyKey =
   | 'traffic.reroute_after_s'
   | 'traffic.speed_cap'
   | 'order_targets'
+  | 'orders.waiting'
+  | 'orders.raise_after_s'
   | 'stop.unstarted'
   | 'restart.quarantine'
   | 'payload_hold.min_grade'
@@ -29,17 +31,19 @@ export type PolicyKey =
 
 /**
  * How an option is entered: one of a closed set of words, a state of charge (stored 0 – 1, shown
- * as a percentage) or whole seconds.
+ * as a percentage) or whole seconds, from 0 unless a range is given.
  */
 export type PolicyInput =
   | { kind: 'choice'; options: readonly string[] }
   | { kind: 'soc' }
-  | { kind: 'seconds' };
+  | { kind: 'seconds'; range?: { min: number; max: number } };
 
 export interface PolicyOption {
   key: PolicyKey;
   input: PolicyInput;
   def: string | number;
+  /** The choice that makes the fleet read this option; under any other the form leaves it out. */
+  readWhen?: { key: PolicyKey; is: string };
 }
 
 /** Screen groups of options. They gather related options and do not follow the document's sections. */
@@ -72,6 +76,13 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
     group: 'orders',
     options: [
       { key: 'order_targets', input: choice('auto', 'id'), def: 'auto' },
+      { key: 'orders.waiting', input: choice('keep', 'raise'), def: 'keep' },
+      {
+        key: 'orders.raise_after_s',
+        input: { kind: 'seconds', range: { min: 1, max: 86_400 } },
+        def: 1800,
+        readWhen: { key: 'orders.waiting', is: 'raise' },
+      },
       { key: 'stop.unstarted', input: choice('cancel', 'hold'), def: 'cancel' },
       { key: 'restart.quarantine', input: choice('on', 'off'), def: 'on' },
     ],
@@ -189,7 +200,21 @@ export function policyToSave(stored: unknown, values: PolicyValues): Doc {
 }
 
 /** What is wrong with one option's value, as a translation key under `detail.policies.invalid`. */
-export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds';
+export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds' | 'raiseSeconds';
+
+/** The problem that says what an option's range is. */
+function rangeProblem(input: PolicyInput): PolicyProblem {
+  if (input.kind !== 'seconds') return 'range';
+  return input.range ? 'raiseSeconds' : 'wholeSeconds';
+}
+
+/**
+ * Whether the form shows an option: always, unless the fleet reads it under another choice only. One
+ * whose value cannot be saved stays, as the save waits on it.
+ */
+export function policyOptionShown(option: PolicyOption, values: PolicyValues, problem?: PolicyProblem): boolean {
+  return !option.readWhen || values[option.readWhen.key] === option.readWhen.is || problem !== undefined;
+}
 
 /** Problems the form can see before saving, by option; empty when the values can be saved. */
 export function policyProblems(values: PolicyValues): Partial<Record<PolicyKey, PolicyProblem>> {
@@ -199,8 +224,11 @@ export function policyProblems(values: PolicyValues): Partial<Record<PolicyKey, 
     if (option.input.kind === 'soc' && (typeof value !== 'number' || value < 0 || value > 1)) {
       problems[option.key] = 'range';
     }
-    if (option.input.kind === 'seconds' && (typeof value !== 'number' || value < 0 || !Number.isInteger(value))) {
-      problems[option.key] = 'wholeSeconds';
+    if (option.input.kind === 'seconds') {
+      const { min, max } = option.input.range ?? { min: 0, max: Infinity };
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+        problems[option.key] = rangeProblem(option.input);
+      }
     }
   }
   const low = values['charge.low_soc'];
@@ -229,6 +257,6 @@ export function policyRefusal(
   }
   if (code === 'solution.policy_invalid') return { kind: 'other' };
   if (code !== 'solution.policy_out_of_range') return null;
-  const key = params.key as PolicyKey;
-  return OPTION_BY_KEY.has(key) ? { kind: 'option', key, problem: 'range' } : { kind: 'other' };
+  const option = OPTION_BY_KEY.get(params.key as PolicyKey);
+  return option ? { kind: 'option', key: option.key, problem: rangeProblem(option.input) } : { kind: 'other' };
 }
