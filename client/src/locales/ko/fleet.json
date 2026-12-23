@@ -1202,6 +1202,7 @@
     "searchWithVersion": "시리얼 · 버전 검색",
     "takeAll": "찾은 {{count}}대 모두 선택",
     "noPick": "일치하는 항목이 없습니다.",
+    "listLoading": "불러오는 중…",
     "head": {
       "serial": "시리얼",
       "version": "{{line}} 버전",

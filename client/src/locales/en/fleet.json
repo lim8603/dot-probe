@@ -1202,6 +1202,7 @@
     "searchWithVersion": "Search serials or versions",
     "takeAll": "Take the found ({{count}})",
     "noPick": "Nothing matches.",
+    "listLoading": "Loading…",
     "head": {
       "serial": "Serial",
       "version": "{{line}} version",
