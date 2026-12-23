@@ -553,6 +553,23 @@
             "maximum": 1,
             "minimum": 0
           },
+          "release_for_urgent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UrgentRelease",
+                "description": "See [`UrgentRelease`]. An order that waiting raised does not count: it is\nurgent to nobody who asked."
+              }
+            ],
+            "default": "off"
+          },
+          "release_for_urgent_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "The least state of charge (0 – 1) a charging robot needs to be let go\nfor an order `release_for_urgent` names that no other robot can take.\nRead only where that is not `off`; above `low_soc` then, as a robot let\ngo at or below that would go back to charge before it took the order.",
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0
+          },
           "release_for_work_soc": {
             "type": "number",
             "format": "double",
@@ -3472,6 +3489,8 @@
             ],
             "default": {
               "low_soc": 0.3,
+              "release_for_urgent": "off",
+              "release_for_urgent_soc": 0.5,
               "release_for_work_soc": 0.8,
               "target_soc": 0.9,
               "when_done": "wait_node"
@@ -7744,6 +7763,15 @@
             "$ref": "#/components/schemas/TargetDeviceType"
           }
         }
+      },
+      "UrgentRelease": {
+        "type": "string",
+        "description": "Which orders cut a charge short earlier than other work does. See ADR-114.",
+        "enum": [
+          "off",
+          "urgent",
+          "high"
+        ]
       },
       "User": {
         "type": "object",

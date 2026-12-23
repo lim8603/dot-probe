@@ -72,6 +72,8 @@ impl FleetCore {
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
             release_for_work_soc: WORK_FROM_CHARGE_SOC,
+            release_for_urgent: None,
+            release_for_urgent_soc: WORK_FROM_CHARGE_SOC,
             clock: SimClock::new(DeterminismLevel::FullyDeterministic, DEFAULT_TICK_DT_MS),
             world: None,
             overrides: crate::overrides::Overrides::default(),

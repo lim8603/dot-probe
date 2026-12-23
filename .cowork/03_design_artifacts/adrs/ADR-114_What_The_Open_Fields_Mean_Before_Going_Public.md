@@ -63,6 +63,7 @@
 - **이미 그 급이면 성공으로 답한다.** 답을 잃고 다시 보낸 요청이 그 사이 배정됐다고 실패로 읽히지 않게.
 - 답하기 전에 원장에 쓴다. 바뀐 급은 주문 행에, 누가 · 무엇에서 무엇으로는 `ledger.order_events` 의 `PriorityChanged`(`by` = upstream · person · waiting · 사람이면 `actor_sub` · `actor_role`)에. 마이그레이션은 없다.
 - 저절로 올리기 = 현장 정책 `orders.waiting`(`keep` 기본 · `raise`) · `orders.raise_after_s`(기본 1800 · 1 – 86400). 한 급에서 그 시간만큼 기다릴 때마다 한 단계씩, URGENT 까지. URGENT 까지 올리지 않으면 급한 주문이 이어질 때 낮은 주문이 끝내 못 나간다. 사람이나 상위가 급을 바꾸면 기다린 시간은 그때부터 다시 센다. 재시작으로 멈춘 시간도 기다린 시간이다.
+- 급한 주문의 충전 조기 종료(TASK-215 S13) = 현장 정책 `charge.release_for_urgent`(`off` 기본 · `urgent` · `high` = 높음 이상) · `charge.release_for_urgent_soc`(기본 0.5 · 켜면 `low_soc` 보다 커야 한다). 다른 로봇이 못 받는 일에만, 일반 일의 하한(`release_for_work_soc` 0.8)보다 일찍 푼다. 저절로 올라간 급은 세지 않는다 — 급하다고 한 사람이 없는데 충전을 끊지 않게.
 - 화면의 주문 줄은 `priority_by`(order · upstream · person · waiting)로 누가 정한 급인지 가른다.
 
 ## 대안
