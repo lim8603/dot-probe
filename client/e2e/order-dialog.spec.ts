@@ -569,6 +569,106 @@ test('order dialog - places that cannot be read say why, and do not read as an e
   await expect(dialog.getByText(ko.order.noLocations)).toHaveCount(0);
 });
 
+/**
+ * The dialog reads its lists again each time it opens. Until that read answers, and once it has
+ * failed, the lists of the last opening offer nothing: an order goes out on what is registered now.
+ */
+const REREAD_LISTS = [
+  {
+    list: 'payloads',
+    read: /\/payloads\?/,
+    field: '[data-order-payload]',
+    option: '톤백',
+    error: ko.order.carry.payloadsError,
+    fill: async (page: Page) => {
+      await pickIn(page, '[data-order-origin]', /ZB 적재 B/);
+      await pickIn(page, '[data-order-dest]', /C2 충전기 C2/);
+    },
+  },
+  {
+    list: 'places',
+    read: /\/solutions\/[^/]+\/overlay/,
+    field: '[data-order-dest]',
+    option: /ZB 적재 B/,
+    error: ko.order.locationsError,
+    fill: (page: Page) => haul(page, ko.order.kind.move).click(),
+  },
+  {
+    list: 'job templates',
+    read: /\/job-templates\?/,
+    field: '[data-order-template]',
+    option: '고정 순찰',
+    error: ko.order.job.templatesError,
+    fill: (page: Page) => page.locator('[data-order-kind="job"]').click(),
+  },
+  {
+    list: 'releases',
+    read: /\/sw-releases\?/,
+    field: '[data-order-line]',
+    option: 'robot-drive',
+    error: ko.order.loadError,
+    fill: async (page: Page) => {
+      await page.locator('[data-order-kind="sw"]').click();
+      await page.getByRole('dialog').getByRole('option', { name: /E2E-AMR-001/ }).click();
+    },
+  },
+] as const;
+
+/** Opens a pick field's list and takes the option when it is offered; says whether it was. */
+async function pickIfOffered(page: Page, field: string, option: string | RegExp): Promise<boolean> {
+  await page.getByRole('dialog').locator(field).click();
+  const list = page.locator('.MuiAutocomplete-popper');
+  await expect(list).toBeVisible();
+  const choice = list.getByRole('option', { name: option });
+  const offered = (await choice.count()) > 0;
+  if (offered) await choice.first().click();
+  else await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
+  return offered;
+}
+
+async function pickIn(page: Page, field: string, option: string | RegExp) {
+  await expect.poll(() => pickIfOffered(page, field, option)).toBe(true);
+}
+
+for (const { list, read, field, option, error, fill } of REREAD_LISTS) {
+  test(`order dialog - reopened while its ${list} cannot be read, nothing from the last opening is ordered`, async ({ page }) => {
+    const posts = await stubOrders(page, { accepted: true, order_id: 'o-9', mission_count: 1 });
+    await page.route(/\/job-templates/, (route) => route.fulfill({ status: 200, json: JOB_TEMPLATES }));
+    await openDialogLive(page);
+    const dialog = page.getByRole('dialog');
+    await fill(page);
+    await pickIn(page, field, option);
+    await dialog.getByRole('button', { name: ko.order.cancel }).last().click();
+    await expect(dialog).toHaveCount(0);
+
+    let fail = () => {};
+    const held = new Promise<void>((resolve) => (fail = resolve));
+    await page.route(read, async (route) => {
+      await held;
+      await route.fulfill({ status: 500, json: { error: 'the list is locked' } });
+    });
+    await page.locator('[data-primary-action]').click();
+    await fill(page);
+    const offered = await pickIfOffered(page, field, option);
+    if (offered && list === 'releases') await pickIfOffered(page, '[data-order-version]', '4.2.0');
+    // Still being read: an empty list is not "none registered" yet.
+    const none = dialog.getByText(
+      new RegExp([ko.order.carry.noPayloads, ko.order.noLocations, ko.order.job.noTemplates].join('|')),
+    );
+    const saidNone = await none.count();
+
+    fail();
+    await expect(dialog.getByText(error.replace('{{detail}}', 'the list is locked')).first()).toBeVisible();
+    await page.locator('[data-order-submit]').click();
+    // Either the dialog holds the order back or it went out: the notice then names it.
+    await expect(page.locator('[data-order-rejects], [data-order-notice]')).toBeVisible();
+    expect(posts).toEqual([]);
+    expect(offered).toBe(false);
+    expect(saidNone).toBe(0);
+  });
+}
+
 test('order dialog - every pick field is filled by typing', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true });
   await page.route(/\/job-templates/, (route) =>

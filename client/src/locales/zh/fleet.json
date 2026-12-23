@@ -1202,6 +1202,7 @@
     "searchWithVersion": "搜索序列号或版本",
     "takeAll": "选择找到的 {{count}} 台",
     "noPick": "没有匹配的项目。",
+    "listLoading": "正在加载…",
     "head": {
       "serial": "序列号",
       "version": "{{line}} 版本",
