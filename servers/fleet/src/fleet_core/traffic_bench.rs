@@ -1834,6 +1834,7 @@ fn a_wait_node_driven_past_is_no_robot_s_way_ahead() {
 /// that carries nothing, then the one that has waited less, then the lowest id.
 #[test]
 fn the_first_to_give_way() {
+    use crate::order::OrderPriority::{High, Normal};
     let (low, high) = (Uuid::from_u128(1), Uuid::from_u128(2));
     let rank = |priority, laden, waited_ms, robot| YieldRank {
         priority,
@@ -1841,21 +1842,21 @@ fn the_first_to_give_way() {
         waited_ms,
         robot,
     };
-    assert!(rank(1, true, 9, high) < rank(2, false, 0, low));
-    assert!(rank(1, false, 9, high) < rank(1, true, 0, low));
-    assert!(rank(1, false, 0, high) < rank(1, false, 9, low));
-    assert!(rank(1, false, 0, low) < rank(1, false, 0, high));
+    assert!(rank(Normal, true, 9, high) < rank(High, false, 0, low));
+    assert!(rank(Normal, false, 9, high) < rank(Normal, true, 0, low));
+    assert!(rank(Normal, false, 0, high) < rank(Normal, false, 9, low));
+    assert!(rank(Normal, false, 0, low) < rank(Normal, false, 0, high));
 }
 
-/// A task is as urgent as the order it works for; one of no order is the
-/// least urgent.
+/// A task is as urgent as the order it works for; one of no order, such as a
+/// drive to a charger, is as urgent as an order that names no priority.
 #[test]
 fn a_task_is_as_urgent_as_its_order() {
     let (nodes, links) = entry_pair();
     let mut core = Scene::new(nodes, &links, Vec::new()).core();
     let order = Order::new(
         OrderSource::OrderSimulator,
-        OrderSpec::moving("G").with_priority(7),
+        OrderSpec::moving("G").with_priority(crate::order::OrderPriority::Urgent),
     );
     let missions = core.submit_order(order, "MES-7").expect("an order");
     let task = core
@@ -1867,10 +1868,13 @@ fn a_task_is_as_urgent_as_its_order() {
         .tasks()[0]
         .id()
         .as_uuid();
-    assert_eq!(core.task_priority(task), 7);
+    assert_eq!(
+        core.task_priority(task),
+        crate::order::OrderPriority::Urgent
+    );
     let (mission, own) = nav_mission_to("G");
     core.submit_mission(mission).expect("a mission");
-    assert_eq!(core.task_priority(own), 0);
+    assert_eq!(core.task_priority(own), OrderSpec::moving("G").priority);
 }
 
 /// TC-13: a ring of four nodes, two one-link lanes joined by two one-way

@@ -26,12 +26,60 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+/// How urgent an order is beside the others, the least urgent first.
+///
+/// The ledger and the live frames keep it as its number, `0` to `3`; a higher one
+/// read back from a ledger is the most urgent level. See ADR-114.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(from = "u32", into = "u32")]
+pub enum OrderPriority {
+    /// `0`.
+    Low,
+    /// `1`: an order that names none.
+    #[default]
+    Normal,
+    /// `2`.
+    High,
+    /// `3`.
+    Urgent,
+}
+
+impl From<u32> for OrderPriority {
+    fn from(level: u32) -> Self {
+        match level {
+            0 => Self::Low,
+            1 => Self::Normal,
+            2 => Self::High,
+            _ => Self::Urgent,
+        }
+    }
+}
+
+impl From<OrderPriority> for u32 {
+    fn from(priority: OrderPriority) -> Self {
+        match priority {
+            OrderPriority::Low => 0,
+            OrderPriority::Normal => 1,
+            OrderPriority::High => 2,
+            OrderPriority::Urgent => 3,
+        }
+    }
+}
+
 /// One unit of work in an order's sequence (ADR-037).
 ///
 /// VDA5050 action names: `task_type` goes to the adapter unchanged, so our own
 /// words would mean translating and shipping actions no vendor knows.
+///
+/// Exhaustive on purpose: a build that reads steps must say what it does with
+/// each kind, so a new one never runs as a drive to its target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
+#[allow(
+    clippy::exhaustive_enums,
+    reason = "a kind the reader does not know must fail its build"
+)]
 pub enum HostStepKind {
     Move,
     Pick,
@@ -184,8 +232,8 @@ pub struct HostOrder {
     /// ([`OrderIntent`]).
     #[serde(flatten)]
     pub intent: OrderIntent,
-    /// Priority — higher values are more urgent.
-    pub priority: u32,
+    /// How urgent the order is beside the others.
+    pub priority: OrderPriority,
     /// The upstream's own data, a JSON object carried verbatim (ADR-036).
     /// The Fleet reads none of its keys — not to admit, not to route.
     pub extra_json: Option<serde_json::Value>,
@@ -209,13 +257,13 @@ pub struct HostOrder {
 }
 
 impl HostOrder {
-    /// A priority-`0` order with no extra data.
+    /// An order of normal priority with no extra data.
     #[must_use]
     pub fn from_intent(external_id: impl Into<String>, intent: OrderIntent) -> Self {
         Self {
             external_id: external_id.into(),
             intent,
-            priority: 0,
+            priority: OrderPriority::Normal,
             extra_json: None,
             steps: Vec::new(),
             order_id: None,
@@ -253,9 +301,9 @@ impl HostOrder {
         )
     }
 
-    /// Set the priority (higher = more urgent).
+    /// Set the priority.
     #[must_use]
-    pub fn with_priority(mut self, priority: u32) -> Self {
+    pub fn with_priority(mut self, priority: OrderPriority) -> Self {
         self.priority = priority;
         self
     }
@@ -779,8 +827,13 @@ mod tests {
     #[test]
     fn order_builder_defaults_to_lowest_priority() {
         let order = HostOrder::new("MES-1", "DOCK-1", "RACK-9", "pallet");
-        assert_eq!(order.priority, 0);
-        assert_eq!(order.with_priority(7).priority, 7);
+        assert_eq!(order.priority, OrderPriority::Normal);
+
+        // The number the ledger keeps, and a row from before the four levels.
+        let urgent = order.with_priority(OrderPriority::Urgent);
+        assert_eq!(serde_json::to_value(&urgent).unwrap()["priority"], 3);
+        assert_eq!(OrderPriority::from(7), OrderPriority::Urgent);
+        assert!(OrderPriority::Low < OrderPriority::Normal);
     }
 
     #[test]
@@ -868,7 +921,7 @@ mod tests {
 
     #[test]
     fn order_serde_roundtrip() {
-        let order = HostOrder::new("O-1", "A", "B", "tote").with_priority(3);
+        let order = HostOrder::new("O-1", "A", "B", "tote").with_priority(OrderPriority::Urgent);
         let json = serde_json::to_string(&order).expect("serialize");
         let parsed: HostOrder = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(parsed, order);

@@ -25,11 +25,12 @@ use std::sync::{Mutex, mpsc};
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, ReleaseHeld, ReportedAlarm,
-    RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
+    RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated, RobotTaskEvent, SlotLoad,
     SpeedCapHeld,
 };
 use probe_fleet_interface::types::{
-    AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec, capability,
+    AboardPayload, AdapterAck, Capabilities, Interrupt, LoadAboard, TaskBinding, TaskSpec,
+    capability,
 };
 use probe_fleet_interface::{
     CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, LinkMedium, LinkSample,
@@ -142,12 +143,26 @@ fn load_aboard_to_pb(load: &LoadAboard) -> Option<pb::LoadAboard> {
     let (state, payloads) = match load {
         LoadAboard::Unknown => return None,
         LoadAboard::Empty => (pb::LoadState::Empty, Vec::new()),
-        LoadAboard::Laden(payloads) => (pb::LoadState::Laden, payloads.clone()),
+        LoadAboard::Laden(payloads) => (
+            pb::LoadState::Laden,
+            payloads
+                .iter()
+                .map(|p| pb::AboardPayload {
+                    payload: p.payload.clone().unwrap_or_default(),
+                    slot: p.slot.clone().unwrap_or_default(),
+                })
+                .collect(),
+        ),
     };
     Some(pb::LoadAboard {
         state: state.into(),
         payloads,
     })
+}
+
+/// A wire string whose empty value means not said.
+pub(crate) fn said(text: &str) -> Option<String> {
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// A robot's reading of what a dispatch says it starts with aboard. Absent, a
@@ -161,7 +176,12 @@ pub fn load_aboard_from_pb(load: Option<&pb::LoadAboard>) -> LoadAboard {
     };
     match pb::LoadState::try_from(load.state) {
         Ok(pb::LoadState::Empty) if load.payloads.is_empty() => LoadAboard::Empty,
-        Ok(pb::LoadState::Laden) => LoadAboard::Laden(load.payloads.clone()),
+        Ok(pb::LoadState::Laden) => LoadAboard::Laden(
+            load.payloads
+                .iter()
+                .map(|p| AboardPayload::new(said(&p.payload), said(&p.slot)))
+                .collect(),
+        ),
         _ => LoadAboard::Unknown,
     }
 }
@@ -274,6 +294,11 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // A paused robot keeps its run state: it is still on the task.
     state.paused = msg.paused;
     state.load = equipment::load_from_pb(msg.load);
+    state.slot_loads = msg
+        .slot_loads
+        .iter()
+        .map(|s| SlotLoad::new(s.slot.clone(), equipment::load_from_pb(s.load)))
+        .collect();
     state.doors_left_open = equipment::doors_left_open_from_pb(&msg.doors_left_open);
     state.system_reset_refusals =
         system_reset::system_reset_refusals_from_pb(&msg.system_reset_refusals);
@@ -282,9 +307,12 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     // it reads as Unknown, which keeps it out of work, not as the port
     // constructor's automatic.
     state.mode = mode_from_pb(msg.mode).unwrap_or(RobotModeState::Unknown);
-    if let Some(battery) = msg.battery {
-        state.battery = battery.clamp(0.0, 1.0);
-    }
+    // Not the constructor's full battery: what the robot does not say is not
+    // known, and a number that is none says nothing either.
+    state.battery = msg
+        .battery
+        .filter(|soc| soc.is_finite())
+        .map(|soc| soc.clamp(0.0, 1.0));
     if let Some(localized) = msg.localized {
         state.localized = localized;
     }
@@ -3039,6 +3067,54 @@ mod tracer {
         assert!(to_pb_dispatch(&task).rejoin);
     }
 
+    /// A charge the robot does not say, or says with a number that is none, is not
+    /// known: neither the full battery of the port's constructor nor an empty one.
+    #[test]
+    fn a_charge_not_said_is_not_known() {
+        let read = |battery| {
+            from_pb_state(&pb::RobotState {
+                robot_id: Uuid::new_v4().to_string(),
+                battery,
+                ..Default::default()
+            })
+            .battery
+        };
+        assert_eq!(read(None), None);
+        assert_eq!(read(Some(f64::NAN)), None);
+        assert_eq!(read(Some(0.85)), Some(0.85));
+        assert_eq!(read(Some(1.2)), Some(1.0));
+    }
+
+    /// Each slot's own sensor reaches the fleet as it reads, a slot it cannot
+    /// read as unknown and never as empty.
+    #[test]
+    fn what_each_slot_reads_reaches_the_fleet() {
+        let slot = |id: &str, load: pb::LoadSense| pb::SlotLoad {
+            slot: id.into(),
+            load: load.into(),
+        };
+        let state = from_pb_state(&pb::RobotState {
+            robot_id: Uuid::new_v4().to_string(),
+            load: pb::LoadSense::Present.into(),
+            slot_loads: vec![
+                slot("A1", pb::LoadSense::Present),
+                slot("A2", pb::LoadSense::Absent),
+                slot("A3", pb::LoadSense::Unknown),
+            ],
+            ..Default::default()
+        });
+        assert_eq!(state.load, Some(true));
+        let read: Vec<_> = state
+            .slot_loads
+            .iter()
+            .map(|s| (s.slot.as_str(), s.load))
+            .collect();
+        assert_eq!(
+            read,
+            [("A1", Some(true)), ("A2", Some(false)), ("A3", None)]
+        );
+    }
+
     /// The load a task starts with goes out and reads back as it was; unknown
     /// sends no field. A field the robot cannot read is unknown, never empty.
     #[test]
@@ -3049,7 +3125,14 @@ mod tracer {
             LoadAboard::Unknown,
             LoadAboard::Empty,
             LoadAboard::Laden(vec![]),
-            LoadAboard::Laden(vec!["tote".into(), "tray".into()]),
+            LoadAboard::Laden(vec![
+                AboardPayload::named("tote"),
+                AboardPayload::named("tray"),
+            ]),
+            LoadAboard::Laden(vec![
+                AboardPayload::new(Some("tote".into()), Some("A1".into())),
+                AboardPayload::new(None, Some("A2".into())),
+            ]),
         ] {
             task.load = load.clone();
             assert_eq!(
@@ -3064,7 +3147,10 @@ mod tracer {
             },
             pb::LoadAboard {
                 state: pb::LoadState::Empty.into(),
-                payloads: vec!["tote".into()],
+                payloads: vec![pb::AboardPayload {
+                    payload: "tote".into(),
+                    slot: String::new(),
+                }],
             },
         ] {
             assert_eq!(load_aboard_from_pb(Some(&damaged)), LoadAboard::Unknown);

@@ -106,6 +106,11 @@ pub struct EquipmentStep {
     /// How many times a failure before the transfer may start over. 0 = never.
     #[serde(default)]
     pub retries: u8,
+    /// The slot of the robot's payload deck the payload goes into or comes out
+    /// of, as the robot model names it. `None` = the fleet names none, and the
+    /// robot uses its one slot. See ADR-114.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
 }
 
 /// Where a handshake stood when it failed, measured by the payload.
@@ -289,6 +294,7 @@ mod tests {
         );
 
         let task = TaskSpec::new(id, "pick").with_equipment(EquipmentStep {
+            slot: None,
             equipment_id: "eq-7".to_owned(),
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),

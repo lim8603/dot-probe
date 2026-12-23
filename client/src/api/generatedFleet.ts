@@ -1651,7 +1651,7 @@ export interface components {
             payload_type: string;
             /**
              * Format: int32
-             * @description Priority — higher is more urgent.
+             * @description How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.
              */
             priority: number;
             /**
@@ -2053,9 +2053,10 @@ export interface components {
             alarm_grade?: string | null;
             /**
              * Format: double
-             * @description Battery state of charge, 0.0–1.0.
+             * @description Battery state of charge, 0.0–1.0. `null` = the robot does not say, or has not
+             *     reported yet.
              */
-            battery: number;
+            battery?: number | null;
             carrying?: null | components["schemas"]["CarryingLive"];
             /**
              * Format: uuid

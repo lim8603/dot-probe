@@ -2619,7 +2619,10 @@ export interface components {
              * @description Display order **and** publication determinism (see module doc).
              */
             position: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent.
+             */
             priority: number;
             /**
              * @description Dictated step sequence (ADR-037); `[]` = the fleet plans the move from origin
@@ -3732,7 +3735,11 @@ export interface components {
              * @description `null` = append on create, keep current on update.
              */
             position?: number | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent. Not
+             *     given = normal.
+             */
             priority?: number;
             steps?: unknown;
         };

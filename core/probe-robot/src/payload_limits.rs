@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 pub use probe_fleet_interface::DriveLimitsReport;
-use probe_fleet_interface::types::LoadAboard;
+use probe_fleet_interface::types::{AboardPayload, LoadAboard};
 use probe_motion::drive_limits::{
     Axes, Axis, Carried, DriveLimits, DriveLimitsError, Limit, LoadLimits, RobotModelLimits,
     Source, VibrationBand, drive_limits, merge_bands,
@@ -49,15 +49,18 @@ pub fn carried(load: Load, aboard: &LoadAboard, candidates: &[LoadLimits]) -> Ca
     }
 }
 
-/// The payloads of `candidates` that `names` names, one for each name; `None` with
-/// no name, or a name none of them has.
-fn named(names: &[String], candidates: &[LoadLimits]) -> Option<Vec<LoadLimits>> {
-    if names.is_empty() {
+/// The payloads of `candidates` that `aboard` names, one for each; `None` with
+/// nothing listed, one not named, or a name none of them has.
+fn named(aboard: &[AboardPayload], candidates: &[LoadLimits]) -> Option<Vec<LoadLimits>> {
+    if aboard.is_empty() {
         return None;
     }
-    names
+    aboard
         .iter()
-        .map(|name| candidates.iter().find(|c| &c.payload == name).cloned())
+        .map(|p| {
+            let name = p.payload.as_ref()?;
+            candidates.iter().find(|c| &c.payload == name).cloned()
+        })
         .collect()
 }
 
@@ -566,7 +569,9 @@ mod tests {
         let tote = payload("tote", 1.0);
         let candidates = [tote.clone(), payload("glass", 0.4)];
         let strictest = Carried::Unidentified(candidates.to_vec());
-        let laden = |names: &[&str]| LoadAboard::Laden(names.iter().map(|&n| n.into()).collect());
+        let laden = |names: &[&str]| {
+            LoadAboard::Laden(names.iter().map(|&n| AboardPayload::named(n)).collect())
+        };
         let two_totes = Carried::Loads(vec![tote.clone(), tote.clone()]);
         let one_tote = Carried::Loads(vec![tote]);
         let cases = [
@@ -968,7 +973,7 @@ mod tests {
         );
         composer.set_aboard(LoadAboard::Empty);
         assert!(composer.compose(Load::Unknown).is_none(), "the same word");
-        composer.set_aboard(LoadAboard::Laden(vec!["tote".into()]));
+        composer.set_aboard(LoadAboard::Laden(vec![AboardPayload::named("tote")]));
         let tote = composer.compose(Load::Unknown).unwrap().unwrap();
         let tote_speed = Source::Pinned {
             payload: "tote".into(),
@@ -1027,7 +1032,7 @@ mod tests {
         };
         settings.tuned.decel_mps2 = Some(0.55);
         composer.set_settings(Some(&settings));
-        composer.set_aboard(LoadAboard::Laden(vec!["glass".into()]));
+        composer.set_aboard(LoadAboard::Laden(vec![AboardPayload::named("glass")]));
         assert_eq!(composer.empty_decel(), Some(0.55), "tuned, laden or not");
 
         composer.set_settings(None);

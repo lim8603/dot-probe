@@ -54,7 +54,8 @@ message ReservationRule {
   string payload_type = 4;
   uint64 period_secs = 5;
   uint64 jitter_secs = 6;
-  uint32 priority = 7;
+  // As SubmitOrderRequest.priority: absent = NORMAL.
+  optional probe.order.OrderPriority priority = 7;
   // Absent = run forever.
   optional uint64 limit = 8;
   bool paused = 9;

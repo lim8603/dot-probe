@@ -290,7 +290,7 @@ export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'last
     seedPose: held.seedPose,
     lastFrameMs: held.lastFrameMs,
     status: toRobotStatus(r.status),
-    battery: r.battery,
+    battery: r.battery ?? null,
     velocity: typeof r.velocity === 'number' ? r.velocity : null,
     mode: r.mode,
     runState: r.run_state ?? undefined,

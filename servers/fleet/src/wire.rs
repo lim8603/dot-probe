@@ -125,8 +125,9 @@ pub struct RobotLive {
     /// next action differs (walk to the vehicle vs clear it remotely), which is
     /// why it rides alongside rather than being folded into `fault`.
     pub estop_release: Option<String>,
-    /// Battery state of charge, 0.0–1.0.
-    pub battery: f64,
+    /// Battery state of charge, 0.0–1.0. `null` = the robot does not say, or has not
+    /// reported yet.
+    pub battery: Option<f64>,
     /// The task this robot is executing, if any.
     pub current_task: Option<Uuid>,
     /// Roster status the console groups by.
@@ -977,7 +978,7 @@ pub struct OrderLive {
     pub destination: String,
     /// Payload type identifier.
     pub payload_type: String,
-    /// Priority — higher is more urgent.
+    /// How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.
     pub priority: u32,
     /// Missions this order was converted into (the console joins them against
     /// `missions` to show progress without the server pre-aggregating it).
@@ -2378,7 +2379,7 @@ mod tests {
     fn low_battery_still_reads_ready() {
         let snap = snapshot(RobotRunState::Idle, 0.05);
         let live = RobotLive::from_snapshot(&snap, None, false);
-        assert!((live.battery - 0.05).abs() < f64::EPSILON);
+        assert_eq!(live.battery, Some(0.05));
         assert_eq!(live.status, RobotStatus::Ready);
     }
 

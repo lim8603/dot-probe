@@ -303,6 +303,7 @@ async fn reservations_keep_their_order() {
     assert_eq!(full["limit"], json!(10));
     assert_eq!(full["extra_json"]["lot"], json!("L-77"));
     assert_eq!(full["steps"][0]["kind"], json!("pick"));
+    assert_eq!(full["priority"], json!(2));
 
     let (status, _) = send(
         &fx.app,
@@ -312,6 +313,39 @@ async fn reservations_keep_their_order() {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// A reservation that names no priority is normal; a number that is no level is
+/// refused.
+#[tokio::test]
+async fn a_reservation_has_one_of_four_priorities() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let solution_id = seed_solution(&fx).await;
+    let job = seed_job(&fx, &solution_id).await["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let named = |name: &str, priority: Option<i32>| {
+        let mut body = json!({
+            "name": name, "origin": "port-2", "destination": "port-4",
+            "payload_type": "tote", "period_secs": 720,
+        });
+        if let Some(priority) = priority {
+            body["priority"] = json!(priority);
+        }
+        body
+    };
+    let uri = format!("/api/v1/simulation-jobs/{job}/reservations");
+    let (status, row) = send(&fx.app, "POST", &uri, Some(named("unsaid", None))).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {row}");
+    assert_eq!(row["priority"], json!(1));
+    for past in [-1, 4] {
+        let (status, _) = send(&fx.app, "POST", &uri, Some(named("past", Some(past)))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{past}");
+    }
 }
 
 #[tokio::test]

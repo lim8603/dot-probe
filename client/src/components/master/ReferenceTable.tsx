@@ -37,7 +37,7 @@ export default function ReferenceTable({
   if (error) {
     return (
       <Typography variant="body2" color="error">
-        {t('references.error')}
+        {t('references.error', { detail: error })}
       </Typography>
     );
   }

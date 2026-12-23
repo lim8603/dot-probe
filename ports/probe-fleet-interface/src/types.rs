@@ -304,7 +304,14 @@ pub mod capability {
 /// Dynamic capability set (ADR-002).
 ///
 /// `entries` declares which capabilities the robot has.
-/// `parameters` attaches supplementary info per capability (e.g. max payload).
+/// `parameters` says how far a declared capability goes, for what no typed field
+/// of the contract carries: weights, slots and drive limits have their own. Each
+/// value is a JSON object of named terms. A term named `max_…` or `min_…` is a
+/// number the robot takes up to, or down to, that value included; any other
+/// term is the one value, or the array of values, it takes. A name ends with its
+/// unit, as `max_reach_mm` does. A term nobody declared is not known, and refuses
+/// nothing. The fleet keeps them and does not match work by them yet. See
+/// ADR-114.
 ///
 /// `#[non_exhaustive]`: semver-stable ports API (ADR-019 §4); construct via
 /// [`new`](Self::new) + [`add`](Self::add).
@@ -350,6 +357,47 @@ impl Capabilities {
     pub fn remove(&mut self, id: &str) -> bool {
         self.parameters.remove(id);
         self.entries.remove(id)
+    }
+
+    /// Refuses a capability's parameter that is not a JSON object of terms, as
+    /// [`Capabilities`] defines them.
+    ///
+    /// # Errors
+    /// What is wrong with it, naming the term.
+    pub fn check_param(param: &serde_json::Value) -> Result<(), String> {
+        use serde_json::Value;
+
+        let is_plain =
+            |v: &Value| matches!(v, Value::Bool(_) | Value::Number(_) | Value::String(_));
+        let terms = param
+            .as_object()
+            .ok_or_else(|| "is not an object of named terms".to_owned())?;
+        for (name, value) in terms {
+            let bound = |prefix: &str| name.strip_prefix(prefix);
+            if let Some(quantity) = bound("max_").or_else(|| bound("min_")) {
+                if quantity.is_empty() {
+                    return Err(format!("term `{name}` bounds nothing: name the quantity"));
+                }
+                let Some(bound) = value.as_f64() else {
+                    return Err(format!("term `{name}` is a bound and must be a number"));
+                };
+                let most = terms
+                    .get(&format!("max_{quantity}"))
+                    .and_then(Value::as_f64);
+                if name.starts_with("min_") && most.is_some_and(|most| most < bound) {
+                    return Err(format!("term `{name}` is above `max_{quantity}`"));
+                }
+            } else if !(is_plain(value)
+                || value
+                    .as_array()
+                    .is_some_and(|all| !all.is_empty() && all.iter().all(is_plain)))
+            {
+                return Err(format!(
+                    "term `{name}` must be a string, a number, a boolean or an array of them"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Get the parameter for a capability, if any.
@@ -493,9 +541,39 @@ pub enum LoadAboard {
     Unknown,
     /// Nothing aboard.
     Empty,
-    /// A load aboard, named by its payload types; empty when the fleet knows
-    /// something is aboard but not what.
-    Laden(Vec<String>),
+    /// The payloads aboard; empty when the fleet knows something is aboard but
+    /// not what.
+    Laden(Vec<AboardPayload>),
+}
+
+/// One payload aboard a robot, and where it sits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AboardPayload {
+    /// Its payload type. `None` = not known what.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<String>,
+    /// The slot of the robot model's payload deck it sits in. `None` = not known
+    /// which.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+}
+
+impl AboardPayload {
+    /// A payload of type `payload` in slot `slot`, each `None` when not known.
+    #[must_use]
+    pub const fn new(payload: Option<String>, slot: Option<String>) -> Self {
+        Self { payload, slot }
+    }
+
+    /// A payload of a known type, in a slot not known.
+    #[must_use]
+    pub fn named(payload: impl Into<String>) -> Self {
+        Self {
+            payload: Some(payload.into()),
+            slot: None,
+        }
+    }
 }
 
 impl LoadAboard {
@@ -862,6 +940,7 @@ mod tests {
             .with_mission_source(serde_json::json!({"steps": ["pick"]}))
             .with_external_id("ORD-7")
             .with_equipment(crate::equipment::EquipmentStep {
+                slot: None,
                 equipment_id: "EQ-1".to_owned(),
                 port: "P-1".to_owned(),
                 contact_node: "N-1".to_owned(),

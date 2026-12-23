@@ -49,8 +49,9 @@ pub struct Schedule {
     /// Random spread around the period, in seconds (`0` = exact).
     #[serde(default)]
     pub jitter_secs: u64,
-    /// Priority — higher is more urgent.
-    #[serde(default)]
+    /// How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent. Not
+    /// given = normal.
+    #[serde(default = "normal_priority")]
     pub priority: u32,
     /// Stop after this many publications; `None` runs forever.
     #[serde(default)]
@@ -67,17 +68,30 @@ pub struct Schedule {
     pub steps: Vec<ScheduleStep>,
 }
 
+/// The priority of a rule that names none, one of the order contract's levels.
+pub const NORMAL_PRIORITY: u32 = 1;
+
+/// The highest level an order can have.
+const URGENT_PRIORITY: u32 = 3;
+
+fn normal_priority() -> u32 {
+    NORMAL_PRIORITY
+}
+
+/// The actions a [`ScheduleStep`] can name.
+pub const STEP_KINDS: [&str; 4] = ["move", "pick", "drop", "work_instruction"];
+
 /// One step of a reservation's dictated sequence (ADR-037).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleStep {
-    /// `move` / `pick` / `drop` — VDA5050 action names.
+    /// One of [`STEP_KINDS`]: the VDA5050 action names, and `work_instruction`.
     pub kind: String,
     /// Route-node or zone id.
     pub target: String,
 }
 
 impl Schedule {
-    /// A rule with no jitter, no limit, lowest priority.
+    /// A rule with no jitter, no limit, normal priority.
     #[must_use]
     pub fn new(
         name: impl Into<String>,
@@ -93,7 +107,7 @@ impl Schedule {
             payload_type: payload_type.into(),
             period_secs,
             jitter_secs: 0,
-            priority: 0,
+            priority: NORMAL_PRIORITY,
             limit: None,
             paused: false,
             extra_json: None,
@@ -160,6 +174,14 @@ pub enum ScheduleError {
     /// A rule has nowhere to pick up from or drop off at.
     #[error("schedule `{0}` is missing an origin, destination, or payload_type")]
     Incomplete(String),
+
+    /// A rule's priority is none of the four levels.
+    #[error("schedule `{0}` has a priority other than 0 (low), 1 (normal), 2 (high) or 3 (urgent)")]
+    UnknownPriority(String),
+
+    /// A step names an action the simulator does not know.
+    #[error("schedule `{0}` has a step that is not move, pick, drop or work_instruction")]
+    UnknownStep(String),
 }
 
 /// The standing reservations plus their runtime state.
@@ -205,6 +227,15 @@ impl ScheduleSet {
             }
             if s.origin.is_empty() || s.destination.is_empty() || s.payload_type.is_empty() {
                 return Err(ScheduleError::Incomplete(s.name.clone()));
+            }
+            if s.priority > URGENT_PRIORITY {
+                return Err(ScheduleError::UnknownPriority(s.name.clone()));
+            }
+            if s.steps
+                .iter()
+                .any(|step| !STEP_KINDS.contains(&step.kind.as_str()))
+            {
+                return Err(ScheduleError::UnknownStep(s.name.clone()));
             }
         }
         let mut set = Self {
@@ -383,7 +414,7 @@ pub struct ScheduleView {
     pub period_secs: u64,
     /// Random spread around the period, in seconds.
     pub jitter_secs: u64,
-    /// Priority — higher is more urgent.
+    /// How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent.
     pub priority: u32,
     /// Publication cap, if any.
     pub limit: Option<u64>,
@@ -1379,6 +1410,28 @@ mod tests {
         let err = ScheduleSet::new(vec![Schedule::new("busy", "A", "B", "tote", 0)], 1)
             .expect_err("zero period");
         assert!(matches!(err, ScheduleError::ZeroPeriod(name) if name == "busy"));
+    }
+
+    /// A step the simulator does not know, and a priority that is no level, refuse
+    /// the scenario: read as a drive or as the most urgent, they would send orders
+    /// nobody wrote.
+    #[test]
+    fn a_rule_with_an_unknown_step_or_priority_is_refused() {
+        let rule = || Schedule::new("r", "A", "B", "tote", 60);
+        assert_eq!(rule().priority, NORMAL_PRIORITY);
+
+        let mut unknown = rule();
+        unknown.steps = vec![ScheduleStep {
+            kind: "weld".to_owned(),
+            target: "A".to_owned(),
+        }];
+        let err = ScheduleSet::new(vec![unknown], 1).expect_err("unknown step");
+        assert!(matches!(err, ScheduleError::UnknownStep(name) if name == "r"));
+
+        let mut past = rule();
+        past.priority = 4;
+        let err = ScheduleSet::new(vec![past], 1).expect_err("no level");
+        assert!(matches!(err, ScheduleError::UnknownPriority(name) if name == "r"));
     }
 
     #[test]

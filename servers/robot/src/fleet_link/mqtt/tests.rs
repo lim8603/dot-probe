@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use chrono::FixedOffset;
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
 use probe_fleet_interface::types::{
-    AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
+    AboardPayload, AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
 };
 use probe_fleet_interface::{
     CANCELLED, FleetInterfacePort, InitRobot, RobotStateUpdated, RobotTaskEvent,
@@ -924,12 +924,13 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
     );
     // A load the fleet names is driven as that payload; a name the robot was not
     // told of is driven as the strictest.
-    let tote = drive_to(("B", "A"), LoadAboard::Laden(vec!["tote".into()]), 0.0);
+    let laden = |name: &str| LoadAboard::Laden(vec![AboardPayload::named(name)]);
+    let tote = drive_to(("B", "A"), laden("tote"), 0.0);
     assert!(
         tote > 0.35 && tote <= 1.0 + 1e-9,
         "a tote at up to {tote} m/s"
     );
-    let unnamed = drive_to(("A", "B"), LoadAboard::Laden(vec!["crate".into()]), 2.0);
+    let unnamed = drive_to(("A", "B"), laden("crate"), 2.0);
     assert!(
         unnamed <= 0.3 + 1e-9,
         "an unnamed load at up to {unnamed} m/s"
@@ -943,6 +944,7 @@ fn a_handshake_counts_a_transfer_only_when_it_ends_well_with_a_payload_direction
 
     let book = CounterBook::default();
     let charge = probe_fleet_interface::equipment::EquipmentStep {
+        slot: None,
         equipment_id: "charger-1".into(),
         port: "C1".into(),
         contact_node: "N1".into(),

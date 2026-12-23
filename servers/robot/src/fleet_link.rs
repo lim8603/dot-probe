@@ -14,7 +14,7 @@
 //! generation the robot holds, by [`SyncOrder`]. See ADR-088.
 //!
 //! The state frame reports what holds, never a default: a fleet reads a mode,
-//! battery or localization the frame leaves out as automatic, full and found.
+//! localization the frame leaves out as found.
 //!
 //! # Work
 //!
@@ -761,6 +761,8 @@ impl Link {
                 .collect(),
             paused: seen.duty.held,
             load: load_to_pb(seen.load).into(),
+            // One slot: `load` says all it senses.
+            slot_loads: Vec::new(),
             boot_id: self.boot.id.to_string(),
             handover_boot_id: self.handover_boot.clone().unwrap_or_default(),
             wall_clock_ms: Some(wall_ms),
@@ -1110,6 +1112,14 @@ impl Link {
                     return Err(format!(
                         "equipment.direction: {:?} does not fit a {kind} task",
                         step.direction
+                    ));
+                }
+                // The robot works one slot and knows it by no name: moving the
+                // payload through it would answer for a slot it did not check.
+                if let Some(slot) = &step.slot {
+                    return Err(format!(
+                        "equipment.slot: this robot does not choose between slots, and the task \
+                         names `{slot}`"
                     ));
                 }
                 // A pick onto a payload the robot carries would push two together.

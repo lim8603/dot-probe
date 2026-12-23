@@ -13,6 +13,7 @@ import {
   type RewindManifest,
 } from './fleetTypes';
 import { markLevel, type MarkBucket } from './fleetRewindMarks';
+import type { RewindError } from './fleetSlice';
 
 type RewindMarks = components['schemas']['RewindMarks'];
 
@@ -191,9 +192,20 @@ export async function fetchRewindManifest(
   return { ...body, current_run: body.current_run ?? null, retention_secs: body.retention_secs ?? null };
 }
 
-/** Whether a rewind read failed because the fleet keeps no recording (503), not because it failed. */
+/**
+ * Whether a rewind read failed because the fleet keeps no recording, not because it failed. A 503
+ * with another code (a fleet stopping or not answering) is a failure.
+ */
 export function isRecordingOff(error: unknown): boolean {
-  return error instanceof FleetRequestError && error.status === 503;
+  if (!(error instanceof FleetRequestError) || error.status !== 503) return false;
+  const code = error.problem?.reason_code;
+  return code === undefined || code === null || code === 'fleet.recording_off';
+}
+
+/** What the screen says of a failed rewind read. */
+export function rewindErrorOf(error: unknown): RewindError {
+  if (isRecordingOff(error)) return 'unavailable';
+  return { detail: error instanceof Error ? error.message : String(error) };
 }
 
 /**

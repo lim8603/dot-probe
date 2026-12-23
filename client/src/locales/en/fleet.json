@@ -12,7 +12,7 @@
     },
     "error": {
       "unregistered": "No baseline-data robot matches {{robot}}. Register the robot before setting an initial pose.",
-      "saveFailed": "Could not save the initial pose."
+      "saveFailed": "Could not save the initial pose: {{detail}}"
     }
   },
   "robots": {
@@ -55,6 +55,7 @@
     "ledgerStalled": "The fleet database is not taking writes — new orders are refused and robot commands for unwritten orders wait. This clears on its own once the database answers again.",
     "ledgerStalledNoOrders": "New orders are refused while the fleet database is not taking writes",
     "unreadNoOrders": "The running solutions are not known, so no order can be sent",
+    "unreadNoOrdersWhy": "The running solutions are not known, so no order can be sent: {{detail}}",
     "disconnectedNoOrders": "Not connected to the fleet server, so no order can be sent",
     "estopLatched": "The fleet is holding its emergency stop, so no work is assigned or resumed. An administrator releases it.",
     "estopRelease": "Release emergency stop",
@@ -63,6 +64,7 @@
     "switching": "Connecting to the {{name}} fleet…",
     "fleetSilent": "Fleet server not answering · {{s}} s",
     "consoleUnknown": "Could not read where the {{name}} fleet is",
+    "consoleUnread": "Could not read where the {{name}} fleet is: {{detail}}",
     "servingOther": "This fleet is running another solution now",
     "servingOtherName": "Running: {{name}}",
     "servingOtherShort": "The fleet runs another solution",
@@ -359,6 +361,7 @@
       "robot_charge_waiting_handed": "The robot needs charging (battery {{battery}}%) and has waited {{waiting_s}} s for charger {{charger}}, which another robot gave up to it — check what keeps that charger from coming free (a robot standing on it, the charger's state). If it stays taken a while, the robot looks for another free charger. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
       "robot_charge_waiting_moving_aside": "The robot needs charging (battery {{battery}}%) and has been moving aside or to a wait node for {{waiting_s}} s — it is called back to charge once a charger it fits is free. If the wait goes on, check the robots charging and the chargers. The grade rises as the battery drops; it clears once the robot is sent to charge or no longer needs to",
       "robot_pulled_off_charger": "The robot was moved off charger {{charger}} while its contacts touched — before moving a robot at a charger, take it out of automatic and wait for the charger to let it go",
+      "robot_soc_unknown": "The robot does not say its battery charge, so the fleet cannot send it to charge in time — check its battery management (BMS), and charge it by hand until the charge reads again. It clears once the charge is reported",
       "robot_soc_fell": "The robot's charge fell from {{from_pct}}% to {{to_pct}}% off the charger, faster than any battery drains — check on site whether it was a battery swap, a battery management (BMS) correction or a reset. The fleet reads its drain again from here",
       "robot_charge_held_unfit": "The robot needs charging (battery {{battery}}%) but no charger fits it — it lacks a charge contactor or the PIO module the chargers' protocol asks for. Fit it or correct the roster. The alarm rises as the battery falls",
       "robot_charge_held_unfit_dock": "The robot needs charging (battery {{battery}}%) but no charger fits it — it is fitted for them, but its model cannot drive into and out of any charger's dock. Check the postures the chargers' entry and back links are drawn with against how the robot drives. The alarm rises as the battery falls",
@@ -843,6 +846,7 @@
     "exportVisible": "Export visible rows",
     "clearFeed": "Clear feed",
     "loadMore": "Load earlier events",
+    "loadMoreFailed": "Could not load earlier events: {{detail}}",
     "loadingMore": "Loading…"
   },
   "battery": "Battery",
@@ -1080,7 +1084,7 @@
     "spanEnded": "The recording breaks off here — play goes on from the next recording",
     "eventMarks": "Timeline events",
     "unavailable": "Rewind unavailable — recording is off on the fleet server",
-    "loadFailed": "Failed to load the rewind window"
+    "loadFailed": "Failed to load the rewind window: {{detail}}"
   },
   "strip": {
     "asOf": "as of {{time}}",
@@ -1154,7 +1158,7 @@
     "release": "Release",
     "selectLine": "Select line",
     "selectVersion": "Select version",
-    "loadError": "Could not load releases.",
+    "loadError": "Could not load releases: {{detail}}",
     "targets": "Target robots",
     "noTargets": "No robot picked.",
     "noRobots": "No robot is reporting.",
@@ -1235,6 +1239,8 @@
     "readOnlyBody": "Editing these settings requires Administrator or above; values are visible but locked.",
     "unavailable": "Recording is off for this control view, so there are no retention settings.",
     "unreachable": "Cannot reach the control server.",
+    "readFailed": "Could not read the fleet settings: {{detail}}",
+    "noSession": "There is no sign-in for the fleet — sign in again.",
     "loading": "Loading…",
     "scope": "Per-control-view setting. You are editing the control server behind “{{solution}}”.",
     "scopeFallback": "current control view",
@@ -1314,7 +1320,8 @@
       "note": "Fixed to the calendar day, not adjustable"
     },
     "applied": "Applied · no restart · {{stamp}}",
-    "saveFailed": "Save failed — the control server did not respond. Please try again.",
+    "saveFailed": "Save failed: {{detail}}",
+    "saveNoAnswer": "Save failed — the control server did not respond. Please try again.",
     "fixToSave": "Fix the input to save",
     "unsaved": "Unsaved changes: {{count}}",
     "cancel": "Cancel",

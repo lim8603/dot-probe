@@ -436,6 +436,66 @@ test('software discovery: a Manager reads the candidates but sees no scan, appro
   }
 });
 
+test('software discovery: a host enrolled here before is approved by enrolling it again', async ({ page, request }) => {
+  const seriesId = await createSeries(request, 'e2e-enrolled-before');
+  try {
+    await createRelease(request, seriesId, '1.0.0');
+    // No agent runs in the suite, so the candidate and the agent's refusal are intercepted.
+    const approvals: boolean[] = [];
+    await page.route('**/api/v1/agent-discovery/**', (route: Route) => {
+      const sent = route.request();
+      const path = new URL(sent.url()).pathname;
+      if (path.endsWith('/approve')) {
+        const { take_over: takeOver } = sent.postDataJSON() as { take_over: boolean };
+        approvals.push(takeOver);
+        return takeOver
+          ? route.fulfill({ status: 201, json: { id: 'x', host_name: 'e2e-disc-again', state: 'Running', source: 'Discovered' } })
+          : route.fulfill({ status: 409, json: { error: 'enrolled here before', reason_code: 'agent.enrolled_here_before' } });
+      }
+      if (path.endsWith('/host-info')) {
+        return route.fulfill({ status: 502, json: { error: 'the agent hung up' } });
+      }
+      return route.fulfill({ status: 200, json: [discoveryCandidate('e2e-agent-again', 'e2e-disc-again')] });
+    });
+
+    await page.goto('/master/sw-packages');
+    await page.getByRole('tab', { name: '발견', exact: true }).click();
+    await page.getByRole('button', { name: /e2e-disc-again/ }).click();
+    // The hardware read says why it failed.
+    await expect(page.getByText('사양을 읽지 못했습니다: the agent hung up')).toBeVisible();
+
+    await page.getByRole('button', { name: '서버', exact: true }).click();
+    await page.getByRole('combobox', { name: '설치된 에이전트 릴리즈' }).click();
+    await page.getByRole('option', { name: /e2e-enrolled-before/ }).click();
+    const again = page.getByRole('checkbox', { name: '이 서버에 다시 등록한다' });
+    await expect(again).toHaveCount(0);
+    const approve = page.getByRole('button', { name: '설치본으로 등록' });
+    await approve.click();
+
+    // The refusal opens the way through, and the button waits for the choice.
+    await expect(page.getByText('이 호스트는 예전 승인으로 이미 이 서버에 등록돼 있는데')).toBeVisible();
+    // What it changes for good is said before the choice is made.
+    await expect(page.getByText('예전 등록의 제어 권한이 바로 무효가 되고, 되돌릴 수 없습니다')).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await again.check();
+    await approve.click();
+    await expect.poll(() => approvals).toEqual([false, true]);
+    await expect(again).toHaveCount(0);
+  } finally {
+    await dropSeries(request, seriesId);
+  }
+});
+
+test('software discovery: a candidate list that cannot be read is not an empty one', async ({ page }) => {
+  await page.route('**/api/v1/agent-discovery/candidates', (route: Route) =>
+    route.fulfill({ status: 500, json: { error: 'the ledger is locked' } }),
+  );
+  await page.goto('/master/sw-packages');
+  await page.getByRole('tab', { name: '발견', exact: true }).click();
+  await expect(page.getByText('후보 목록을 읽지 못했습니다: the ledger is locked')).toBeVisible();
+  await expect(page.getByText('답한 호스트가 없습니다')).toHaveCount(0);
+});
+
 test('software autostart: a package value is confirmed with the installs that keep their own, and an install follows it again', async ({
   page,
   request,

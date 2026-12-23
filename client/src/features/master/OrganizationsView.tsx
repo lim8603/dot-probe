@@ -436,7 +436,7 @@ export default function OrganizationsView() {
                 </Stack>
                 {references.error ? (
                   <Alert severity="error" variant="outlined">
-                    {t('organizations.detail.dataError')}
+                    {t('organizations.detail.dataError', { detail: references.error })}
                   </Alert>
                 ) : (
                   <Box

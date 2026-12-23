@@ -134,9 +134,19 @@ message DoorPass {
 // stays UNKNOWN, which the robot drives as the strictest load it may carry.
 message LoadAboard {
   LoadState state = 1;
-  // The payload types aboard by name, as RobotSettings.drive.loads names them;
-  // empty for LADEN = something aboard, not known what. Empty unless LADEN.
-  repeated string payloads = 2;
+  // Number 2 carried the payload types as bare names, before a payload said its slot.
+  reserved 2;
+  // The payloads aboard; empty for LADEN = something aboard, not known what. Empty
+  // unless LADEN.
+  repeated AboardPayload payloads = 3;
+}
+
+// One payload aboard, and where it sits.
+message AboardPayload {
+  // Its payload type, as RobotSettings.drive.loads names it; empty = not known what.
+  string payload = 1;
+  // The slot of the robot model's payload deck it sits in; empty = not known which.
+  string slot = 2;
 }
 
 enum LoadState {
@@ -210,6 +220,11 @@ message EquipmentStep {
   string comm_id = 9;        // the port's PIO radio address; empty for an infrared port and one that trades no signals
   uint32 retries = 10;       // how many times a failure before the transfer may start over; 0 = never, at most 255
   ContactOffset contact_offset = 12;  // where the port sits from the contact node; absent = never measured
+  // The slot of the robot's payload deck the payload goes into (RECEIVE) or comes
+  // out of (DELIVER), as the robot model names it. Empty = the fleet names none, and
+  // the robot uses its one slot. A robot refuses a slot it cannot work rather than
+  // move a payload through another (ADR-114).
+  string slot = 13;
 }
 
 // Where a port sits from its contact node, in mm: x into the dock along the entry
@@ -295,7 +310,10 @@ message RobotState {
   optional int64 wall_clock_ms = 13;  // the robot's wall clock, Unix ms, UTC
   optional int32 utc_offset_s = 14;   // the local offset from UTC it uses now, seconds east
   OperatingMode mode = 15;
-  optional double battery = 16;  // state of charge, 0 to 1
+  // State of charge, 0 to 1. Absent on a robot that does not know it, as before its
+  // battery management is first read: the fleet reads that as not known, neither
+  // full nor empty (ADR-114).
+  optional double battery = 16;
   optional bool localized = 17;
   LayoutSlot layout_active = 18;  // the layout switched on
   LayoutSlot layout_ready = 19;   // received and verified, not switched on yet
@@ -395,6 +413,17 @@ message RobotState {
   // The height in that map, m. Shown, never judged: the map names the floor. Absent
   // on a robot that does not say (ADR-113).
   optional double z = 39;
+  // What each slot of the payload deck reads by its own sensor, for a robot with
+  // more than one, each slot at most once. A slot that is not listed is not
+  // reported. `load` still says whether anything is aboard at all: PRESENT when any
+  // slot reads PRESENT, ABSENT only when every slot reads ABSENT (ADR-114).
+  repeated SlotLoad slot_loads = 40;
+}
+
+// One slot's own load sensor.
+message SlotLoad {
+  string slot = 1;  // the slot's id in the robot model's payload deck
+  LoadSense load = 2;
 }
 
 // The release a robot holds: the last RELEASE it took, or what its dispatch

@@ -50,7 +50,7 @@ use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
     CancelKind as ProtoCancelKind, CancelOrderRequest, EndReason as ProtoEndReason,
-    GetOrderStatusRequest, OrderState, OrderStatus as ProtoOrderStatus,
+    GetOrderStatusRequest, OrderPriority, OrderState, OrderStatus as ProtoOrderStatus,
     OrderStep as ProtoOrderStep, PayloadLocation as ProtoPayloadLocation,
     PayloadPlace as ProtoPayloadPlace, RejectionReason as ProtoRejectionReason,
     StepKind as ProtoStepKind, StreamOrderStatusRequest, SubmitOrderRequest,
@@ -224,6 +224,9 @@ fn schedules_from(snapshot: &SimulationSnapshot) -> Result<Vec<Schedule>, String
                     })?;
                 Some(value)
             };
+            let level = r.priority.unwrap_or(OrderPriority::Normal.into());
+            let priority = u32::try_from(level)
+                .map_err(|_| format!("reservation `{}`: priority {level} is no level", r.name))?;
             Ok(Schedule {
                 name: r.name.clone(),
                 origin: r.origin.clone(),
@@ -231,24 +234,33 @@ fn schedules_from(snapshot: &SimulationSnapshot) -> Result<Vec<Schedule>, String
                 payload_type: r.payload_type.clone(),
                 period_secs: r.period_secs,
                 jitter_secs: r.jitter_secs,
-                priority: r.priority,
+                priority,
                 limit: r.limit,
                 paused: r.paused,
                 extra_json,
                 steps: r
                     .steps
                     .iter()
-                    .map(|s| ScheduleStep {
-                        kind: match ProtoStepKind::try_from(s.kind) {
+                    .map(|s| {
+                        let kind = match ProtoStepKind::try_from(s.kind) {
+                            Ok(ProtoStepKind::StepMove) => "move",
                             Ok(ProtoStepKind::StepPick) => "pick",
                             Ok(ProtoStepKind::StepDrop) => "drop",
                             Ok(ProtoStepKind::StepWorkInstruction) => "work_instruction",
-                            _ => "move",
-                        }
-                        .to_string(),
-                        target: s.target.clone(),
+                            Ok(ProtoStepKind::Unspecified) | Err(_) => {
+                                return Err(format!(
+                                    "reservation `{}`: the step to {} names no kind this \
+                                     simulator knows",
+                                    r.name, s.target
+                                ));
+                            }
+                        };
+                        Ok(ScheduleStep {
+                            kind: kind.to_string(),
+                            target: s.target.clone(),
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_, _>>()?,
             })
         })
         .collect()
@@ -532,17 +544,20 @@ fn submit_request(external_id: &str, due: &DueOrder) -> SubmitOrderRequest {
         source_zone_id: due.origin.clone(),
         dest_zone_id: due.destination.clone(),
         payload_type: due.payload_type.clone(),
-        priority: i32::try_from(due.priority).unwrap_or(i32::MAX),
+        priority: i32::try_from(due.priority).ok(),
         steps: due
             .steps
             .iter()
             .map(|s| ProtoOrderStep {
                 kind: match s.kind.as_str() {
-                    "pick" => ProtoStepKind::StepPick as i32,
-                    "drop" => ProtoStepKind::StepDrop as i32,
-                    "work_instruction" => ProtoStepKind::StepWorkInstruction as i32,
-                    _ => ProtoStepKind::StepMove as i32,
-                },
+                    "move" => ProtoStepKind::StepMove,
+                    "pick" => ProtoStepKind::StepPick,
+                    "drop" => ProtoStepKind::StepDrop,
+                    "work_instruction" => ProtoStepKind::StepWorkInstruction,
+                    // The schedule set let no other name in; the fleet refuses
+                    // an unspecified kind rather than drive there.
+                    _ => ProtoStepKind::Unspecified,
+                } as i32,
                 target: s.target.clone(),
             })
             .collect(),

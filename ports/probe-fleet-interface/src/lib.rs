@@ -43,10 +43,10 @@ pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCh
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,
     ReleaseHeld, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
-    RobotTaskEvent, SpeedCapHeld,
+    RobotTaskEvent, SlotLoad, SpeedCapHeld,
 };
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{
-    AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard, TaskBinding,
-    TaskSpec, capability,
+    AboardPayload, AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard,
+    TaskBinding, TaskSpec, capability,
 };

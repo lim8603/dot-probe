@@ -131,7 +131,7 @@
   "versions": {
     "tab": "Versions",
     "loading": "Loading versions…",
-    "error": "Could not load versions",
+    "error": "Could not load versions: {{detail}}",
     "empty": "No version history",
     "current": "Current",
     "column": {

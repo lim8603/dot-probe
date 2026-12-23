@@ -30,7 +30,7 @@ fn task_spec_to_order_json_roundtrip() {
         .with_param("target_x", serde_json::json!(10.0))
         .with_param("target_y", serde_json::json!(20.0));
 
-    let order = task_spec_to_order(&task, header());
+    let order = task_spec_to_order(&task, header()).expect("an order");
     let json = serde_json::to_string(&order).unwrap();
     let parsed: Vda5050Order = serde_json::from_str(&json).unwrap();
 
@@ -52,7 +52,7 @@ fn host_extra_becomes_action_parameters() {
             serde_json::json!({"height_mm": 350, "recipe": "R-77"}),
         );
 
-    let order = task_spec_to_order(&task, header());
+    let order = task_spec_to_order(&task, header()).expect("an order");
     let json = serde_json::to_string(&order).unwrap();
     let parsed: Vda5050Order = serde_json::from_str(&json).unwrap();
 
@@ -74,7 +74,7 @@ fn a_navigate_task_has_nowhere_to_carry_extras() {
         .with_target(TaskBinding::node("NODE-A"))
         .with_param(HOST_EXTRA_KEY, serde_json::json!({"height_mm": 350}));
 
-    let order = task_spec_to_order(&task, header());
+    let order = task_spec_to_order(&task, header()).expect("an order");
     assert!(
         order.nodes.iter().all(|n| n.actions.is_empty()),
         "a navigate order gained an action — the carrier arrived, update ADR-036",
@@ -163,7 +163,11 @@ fn state_to_probe_full_conversion() {
     // velocity = sqrt(0.8^2 + 0.6^2) = 1.0
     assert!((updated.velocity - 1.0).abs() < 1e-10);
     // battery: 42% → 0.42
-    assert!((updated.battery - 0.42).abs() < 1e-10);
+    assert!(
+        updated
+            .battery
+            .is_some_and(|soc| (soc - 0.42).abs() < 1e-10)
+    );
     assert_eq!(updated.mode, RobotModeState::Automatic);
     assert_eq!(updated.run_state, RobotRunState::Navigating);
 }
@@ -306,7 +310,7 @@ fn action_state_mapping_coverage() {
 #[test]
 fn non_navigate_task_has_node_action() {
     let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target(TaskBinding::node("DOCK-01"));
-    let order = task_spec_to_order(&task, header());
+    let order = task_spec_to_order(&task, header()).expect("an order");
     assert_eq!(order.nodes[1].actions.len(), 1);
     assert_eq!(order.nodes[1].actions[0].action_type, "dock");
     // Origin node should have no actions

@@ -95,7 +95,7 @@
     "detail": {
       "placeholderTitle": "Select an organization",
       "dataTitle": "Data in this organization",
-      "dataError": "Could not load reference counts"
+      "dataError": "Could not load reference counts: {{detail}}"
     },
     "field": {
       "label": "Organization",
@@ -403,6 +403,7 @@
       "kinds": { "all": "All", "login": "Sign-in", "action": "Operation", "permission": "Permission" },
       "results": { "ok": "OK", "failed": "Failed" },
       "empty": "No history for this kind",
+      "loadFailed": "Could not load the activity history: {{detail}}",
       "more": "Show more ({{shown}} / {{total}})",
       "targets": { "user": "User", "solution": "Solution", "map": "Background", "work_instruction": "Work instruction", "simulation_job": "Simulation job", "simulation_reservation": "Simulation reservation" },
       "actions": {
@@ -762,7 +763,7 @@
     "tab": "References",
     "title": "Referencing solutions",
     "loading": "Loading…",
-    "error": "Could not load referencing solutions",
+    "error": "Could not load referencing solutions: {{detail}}",
     "empty": "No solution references this",
     "solution": "Solution",
     "lifecycle": "State",
@@ -1004,7 +1005,7 @@
     "preview": "e.g. {{sample}}",
     "save": "Save",
     "saved": "Settings saved.",
-    "saveUnknown": "The save stopped part way and the server's settings could not be read again, so what is saved now is not known. Try again to read them; saving waits until they are read.",
+    "saveUnknown": "The save was cut short and the server's settings could not be read back ({{detail}}), so what is saved now is not known. Try again: once the settings are read, you can save.",
     "category": {
       "label": "Settings categories",
       "general": "General",
@@ -1210,7 +1211,7 @@
       "title": "Drive limits",
       "notReported": "The robot reports no limits",
       "withoutSettings": "No drive settings handed to it: the robot drives by its hardware and site tuning",
-      "failed": "Could not read them from the fleet"
+      "failed": "Could not read them from the fleet: {{detail}}"
     },
     "payload": {
       "tabInstances": "Units",
@@ -1540,7 +1541,7 @@
     },
     "referenceSheet": "Reference sheet",
     "referenceSheetHint": "A draft exports pre-promotion values",
-    "referenceSheetFailed": "Could not download the reference sheet",
+    "referenceSheetFailed": "Could not download the reference sheet: {{detail}}",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "tabs": {
       "composition": "Composition",
@@ -1736,6 +1737,7 @@
       "appliedAt": "The fleet runs on this policy, taken over at {{time}}",
       "appliedOther": "The fleet is not running this solution, so its values are not compared",
       "appliedFailed": "Could not read the fleet's values: {{reason}}",
+      "appliedNoSession": "Could not read the values the fleet applies: there is no sign-in for the fleet — sign in again",
       "ignored": "Keys the fleet left unread: {{keys}}",
       "unknownStored": "Keys that are no option: {{keys}} — the fleet does not read them",
       "unknownEditing": "Keys that are no option: {{keys}} — saving drops them",
@@ -2083,7 +2085,7 @@
       "redo": "Redo",
       "save": "Save",
       "loading": "Loading the background…",
-      "loadFailed": "Could not open the background",
+      "loadFailed": "Could not open the background: {{detail}}",
       "calibrateOnly": "Calibrate only",
       "rasterNote": "Raster source — there are no segments to edit",
       "noVersion": "No published version yet",
@@ -2378,7 +2380,7 @@
     "newZoneName": "New zone",
     "save": "Save",
     "saved": "Overlay saved",
-    "saveFailed": "Could not save the overlay",
+    "saveFailed": "Could not save the overlay: {{detail}}",
     "unitWriteFailed": "Could not write the equipment — {{detail}}",
     "savedState": "Saved",
     "unsaved": "Unsaved changes",
@@ -2840,6 +2842,8 @@
       "rescan": "Scan again",
       "scanning": "Scanning…",
       "empty": "No host answered",
+      "listFailed": "Could not read the candidates: {{detail}}",
+      "scanFailed": "Could not scan: {{detail}}",
       "registered": "Registered",
       "unregistered": "Unregistered",
       "pickTitle": "Choose a host to register",
@@ -2866,6 +2870,9 @@
       "ownedElsewhereTitle": "This host is enrolled with another server, “{{server}}”.",
       "ownedElsewhereBody": "It cannot be approved as it is. Take it over and that server can no longer command this host.",
       "takeOver": "Take it over to this server",
+      "enrolledBeforeTitle": "This host is already enrolled with this server by an earlier approval, but it is not in the install list.",
+      "enrolledBeforeBody": "It cannot be approved as it is. Enrolling it again voids the control rights of the earlier enrollment at once, and that cannot be undone. A server running on a copy of this server’s database can no longer command this host. The software running on the host is not changed.",
+      "enrollAgain": "Enroll it with this server again",
       "clonedTitle": "Several machines share this identity — it cannot be registered",
       "clonedBody": "One identifier answered from different addresses. These hosts were made by cloning a prepared disk, and the identity file rode along with the copy. Registering one of them now would leave the rest showing as already registered from the next scan on, and after that nobody can tell which machine a command reaches.",
       "clonedAddresses": "Addresses that answered",
@@ -2878,7 +2885,7 @@
       "rebind": "Bind to this install",
       "rebindNote": "Replacing a disk or losing the identity file makes the agent issue a new identifier — the same machine, no longer recognised. Registering it fresh leaves the old install disconnected; binding here brings it and the installs beneath it back.",
       "hostInfoTitle": "What kind of machine this is",
-      "hostInfoUnavailable": "Could not ask for the specs — the host may have gone away since the scan. Approval still works.",
+      "hostInfoUnavailable": "Could not read the specs: {{detail}}. Approval still works.",
       "arch": "OS · architecture",
       "osName": "OS build",
       "cpu": "CPU",
@@ -2898,6 +2905,7 @@
         "robot": "Choose a robot",
         "equipment": "Choose a piece of equipment",
         "takeOver": "Another server holds this host — tick “Take it over to this server”",
+        "enrollAgain": "This host was enrolled with this server before — tick “Enroll it with this server again”",
         "rebindTarget": "Choose the install to bind"
       },
       "reason": {

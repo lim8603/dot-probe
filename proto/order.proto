@@ -25,6 +25,10 @@ service OrderService {
 
 // ── Enums ───────────────────────────────────────────────────────────
 
+// How urgent an order is beside the others. Among orders waiting for a robot the more
+// urgent goes first, and of two alike the one received first. It takes no robot off
+// work it has, and an order does not grow more urgent by waiting. Between two robots on orders that stand in each other's way, the one on
+// the less urgent order gives way (ADR-114).
 enum OrderPriority {
   ORDER_PRIORITY_LOW = 0;
   ORDER_PRIORITY_NORMAL = 1;
@@ -239,7 +243,8 @@ message SubmitOrderRequest {
   string source_zone_id = 3;
   string dest_zone_id = 4;
   string payload_type = 5;
-  OrderPriority priority = 6;
+  // Absent = NORMAL. A number that names no level => INVALID_ARGUMENT.
+  optional OrderPriority priority = 6;
 
   // The upstream's own data, verbatim (ADR-036). A JSON object; the Fleet validates it
   // and reads no key. Reaches the robot as `TaskSpec.parameters["host_extra"]`.

@@ -5,6 +5,7 @@ import {
   frameAtWall,
   playableAt,
   recordedSpans,
+  rewindErrorOf,
   rewindTrailPoints,
   rewindUrlFrom,
   spanAt,
@@ -14,6 +15,7 @@ import {
   type RewindFrame,
 } from './fleetRewind';
 import { recordedWallMs } from './fleetOpsHistory';
+import { FleetRequestError } from './fleetRest';
 import type { FleetUpdate, RewindEntry, RewindManifest, RewindSegment } from './fleetTypes';
 
 function frameEntry(t: number, update: Partial<FleetUpdate>): RewindEntry {
@@ -217,5 +219,16 @@ describe('rewind trail', () => {
     expect(trailAt(points, 99_999)).toHaveLength(3);
     expect(trailAt(points, 2_500)).toEqual([]);
     expect(trailAt(rewindTrailPoints(frames, 'b'), 99_999)).toEqual([]);
+  });
+});
+
+describe('rewindErrorOf', () => {
+  it('reads only a recording that is off as unavailable; anything else keeps its reason', () => {
+    expect(rewindErrorOf(new FleetRequestError('off', 503, { reason_code: 'fleet.recording_off' }))).toBe('unavailable');
+    expect(rewindErrorOf(new FleetRequestError('HTTP 503', 503))).toBe('unavailable');
+    expect(rewindErrorOf(new FleetRequestError('stopping', 503, { reason_code: 'fleet.stopping' }))).toEqual({
+      detail: 'stopping',
+    });
+    expect(rewindErrorOf(new FleetRequestError('sign in again', 401))).toEqual({ detail: 'sign in again' });
   });
 });

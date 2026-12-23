@@ -70,7 +70,7 @@ impl FleetCore {
             .is_some_and(|cycle| cycle.charge_task == task && cycle.stage == ChargeStage::Charging)
         {
             let now = self.clock.sim_time_ms();
-            self.watch_charge_progress(input.robot_id, input.battery, now);
+            self.watch_charge_progress(input, now);
         }
     }
 

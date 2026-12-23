@@ -22,10 +22,11 @@ use super::super::{
     HostOrderState, Interrupt, InterruptIntent, LONG_WAIT_AFTER_MS, MissionId, MissionState,
     NAVIGATE, OrderState, Overrides, PORT_PROTOCOL_MISSING_CODE, PULLED_OFF_CHARGER_CODE, ParkMove,
     PinnedProtocol, ProbeEvent, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, Reach, RejectionReason,
-    ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE, STOP_WAITING_CODE,
-    Settlement, SitePolicy, TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S,
-    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery,
-    WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
+    ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE,
+    SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, STOP_WAITING_CODE, Settlement, SitePolicy,
+    TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding,
+    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorldContext, WorldParts,
+    ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, CONTRACT_VERSION, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
@@ -469,6 +470,29 @@ fn a_robot_that_cannot_be_called_back_does_not_keep_a_charging_robot_on_its_char
     };
     assert!(run(false), "not accepted: the charging robot is let go");
     assert!(!run(true), "accepted: the robot on its way is called back");
+}
+
+/// A charge last heard near its target ends too when its robot stops saying its
+/// charge: above the level where a rise is judged, nothing else would end it. One
+/// that still says it is left to its slow top.
+#[test]
+fn a_charge_nobody_can_see_rise_does_not_hold_the_charger_for_good() {
+    let ticks = usize::try_from(CHARGE_NOT_RISING_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for said in [true, false] {
+        let robot = Uuid::new_v4();
+        let mut core = charging_core(robot);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("charging")
+            .target_soc = 0.98;
+        let mut at_96 = charge_input(robot, 20.0, 0.0, false, 0.96, vec![]);
+        at_96.battery_said = said;
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&at_96));
+            core.finish_tick();
+        }
+        assert_eq!(core.failed_charges.contains_key(&robot), !said, "{said}");
+    }
 }
 
 /// A charge whose `SoC` does not rise for [`CHARGE_NOT_RISING_MS`] is
@@ -1415,6 +1439,45 @@ fn a_robot_that_needs_charging_is_called_back_from_its_wait_move() {
         !core.charge_assignments.contains_key(&robot),
         "once its move ends"
     );
+}
+
+/// A robot heard without its charge for [`SOC_UNKNOWN_AFTER_MS`] stands
+/// [`SOC_UNKNOWN_CODE`] until it says it. The seconds at its start before its
+/// battery management is read raise nothing, and neither its silence nor the first
+/// charge it says is a fall in charge.
+#[test]
+fn a_robot_that_never_says_its_charge_stands_an_alarm() {
+    let robot = Uuid::new_v4();
+    let mut core = trip_core();
+    let ticks = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks");
+    let says = |battery: f64| vec![charge_input(robot, 100.0, 0.0, true, battery, vec![])];
+    for _ in 0..ticks {
+        core.begin_tick(&says(f64::NAN));
+        core.finish_tick();
+    }
+    assert!(
+        standing(&core, SOC_UNKNOWN_CODE, robot).is_none(),
+        "not yet"
+    );
+    for _ in 0..2 {
+        core.begin_tick(&says(f64::NAN));
+        core.finish_tick();
+    }
+    let alarm = standing(&core, SOC_UNKNOWN_CODE, robot).expect("raised");
+    assert_eq!(alarm.grade, AlarmGrade::Warning);
+
+    core.begin_tick(&says(0.85));
+    core.finish_tick();
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_none(), "said");
+
+    // One that stops saying it is judged by the last it said, and stands it too.
+    let mut unsaid = says(0.85);
+    unsaid[0].battery_said = false;
+    for _ in 0..ticks + 2 {
+        core.begin_tick(&unsaid);
+        core.finish_tick();
+    }
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_some());
 }
 
 /// A robot that needs charging and has had no charge cycle for
@@ -2660,6 +2723,32 @@ fn a_direct_charger_takes_only_what_the_robot_announced_fitted() {
     assert_eq!(d.dispatches.len(), 1);
     assert_eq!(dock_status(&core), ChargerStatus::Reserved);
     assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+}
+
+/// A robot that just booted has not said what it has fitted: it is not named unfit
+/// for the chargers until it has had the time to say.
+#[test]
+fn a_robot_still_to_announce_what_it_has_fitted_is_not_named_unfit() {
+    let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+    let robot = Uuid::new_v4();
+    let booted = on_boot(
+        fitted_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+        "b1",
+        Some("b1"),
+    );
+    for _ in 0..3 {
+        core.begin_tick(std::slice::from_ref(&booted));
+        core.finish_tick();
+    }
+    assert!(core.announcing_soon(robot));
+    assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+
+    let ticks = crate::readiness::ANNOUNCE_GRACE_MS / DEFAULT_TICK_DT_MS;
+    for _ in 0..=ticks {
+        core.begin_tick(std::slice::from_ref(&booted));
+        core.finish_tick();
+    }
+    assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some());
 }
 
 /// Any robot fits a charger the fleet commands, so none is held back from

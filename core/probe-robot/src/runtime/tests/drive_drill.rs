@@ -7,7 +7,7 @@ use super::*;
 use crate::payload_limits::{CarriedLimits, DriveComposer};
 use crate::types::{Attitude, Leg, Load};
 use probe_fleet_interface::DriveSettings;
-use probe_fleet_interface::types::LoadAboard;
+use probe_fleet_interface::types::{AboardPayload, LoadAboard};
 use probe_motion::drive_limits::{
     Axes, Axis, Declared, DriveLimits, Limit, LoadLimits, Source, Tag, VibrationBand,
 };
@@ -96,12 +96,12 @@ fn loads() -> [(&'static str, LoadAboard, Load); 4] {
         ("empty", LoadAboard::Unknown, Load::Absent),
         (
             "coil",
-            LoadAboard::Laden(vec!["coil".into()]),
+            LoadAboard::Laden(vec![AboardPayload::named("coil")]),
             Load::Present,
         ),
         (
             "drum",
-            LoadAboard::Laden(vec!["drum".into()]),
+            LoadAboard::Laden(vec![AboardPayload::named("drum")]),
             Load::Present,
         ),
         ("unnamed", LoadAboard::Unknown, Load::Present),

@@ -95,7 +95,7 @@
     "detail": {
       "placeholderTitle": "请选择组织",
       "dataTitle": "该组织的数据",
-      "dataError": "无法加载引用数量"
+      "dataError": "无法加载引用数量：{{detail}}"
     },
     "field": {
       "label": "组织",
@@ -403,6 +403,7 @@
       "kinds": { "all": "全部", "login": "登录", "action": "操作", "permission": "权限" },
       "results": { "ok": "成功", "failed": "失败" },
       "empty": "该类别没有历史记录",
+      "loadFailed": "无法加载活动记录：{{detail}}",
       "more": "更多（{{shown}} / {{total}}）",
       "targets": { "user": "用户", "solution": "解决方案", "map": "背景", "work_instruction": "作业指示书", "simulation_job": "仿真任务", "simulation_reservation": "仿真预约" },
       "actions": {
@@ -762,7 +763,7 @@
     "tab": "引用",
     "title": "引用的解决方案",
     "loading": "加载中…",
-    "error": "无法加载引用的解决方案",
+    "error": "无法加载引用的解决方案：{{detail}}",
     "empty": "没有解决方案引用此项",
     "solution": "解决方案",
     "lifecycle": "状态",
@@ -1004,7 +1005,7 @@
     "preview": "例如 {{sample}}",
     "save": "保存",
     "saved": "设置已保存。",
-    "saveUnknown": "保存中途中断，且未能重新读取服务器的设置，现在保存的值未知。请重试读取设置，读取后即可保存。",
+    "saveUnknown": "保存中途中断，且无法重新读取服务器设置（{{detail}}），因此不知道当前已保存的值。请重试：读取到设置后即可保存。",
     "category": {
       "label": "设置分类",
       "general": "常规",
@@ -1210,7 +1211,7 @@
       "title": "行驶限值",
       "notReported": "机器人未报告限值",
       "withoutSettings": "未收到行驶设置：按硬件和现场调校限值行驶",
-      "failed": "无法从管控读取"
+      "failed": "无法从管控读取：{{detail}}"
     },
     "payload": {
       "tabInstances": "个体",
@@ -1540,7 +1541,7 @@
     },
     "referenceSheet": "导出参照表",
     "referenceSheetHint": "草稿导出的是晋级前的值",
-    "referenceSheetFailed": "无法下载参照表",
+    "referenceSheetFailed": "无法下载参照表：{{detail}}",
     "referenceSheetFormats": { "json": "JSON", "csv": "CSV", "xlsx": "Excel (xlsx)" },
     "tabs": {
       "composition": "构成",
@@ -1736,6 +1737,7 @@
       "appliedAt": "管控正按 {{time}} 接收的策略运行",
       "appliedOther": "管控未在运行此方案，不比较生效值",
       "appliedFailed": "无法读取管控生效值：{{reason}}",
+      "appliedNoSession": "无法读取管控应用的值：没有用于管控的登录信息 — 请重新登录",
       "ignored": "管控未读取的键：{{keys}}",
       "unknownStored": "不是选项的键：{{keys}} — 管控不读取",
       "unknownEditing": "不是选项的键：{{keys}} — 保存时会被移除",
@@ -2083,7 +2085,7 @@
       "redo": "重做",
       "save": "保存",
       "loading": "正在加载背景…",
-      "loadFailed": "无法打开背景",
+      "loadFailed": "无法打开背景：{{detail}}",
       "calibrateOnly": "仅校正",
       "rasterNote": "栅格原件 — 没有可编辑的线段",
       "noVersion": "尚无已发布的版本",
@@ -2378,7 +2380,7 @@
     "newZoneName": "新区域",
     "save": "保存",
     "saved": "已保存叠加层",
-    "saveFailed": "叠加层保存失败",
+    "saveFailed": "叠加层保存失败：{{detail}}",
     "unitWriteFailed": "未能写入设备 — {{detail}}",
     "savedState": "已保存",
     "unsaved": "有未保存的更改",
@@ -2840,6 +2842,8 @@
       "rescan": "重新搜索",
       "scanning": "搜索中…",
       "empty": "没有主机响应",
+      "listFailed": "无法读取候选列表：{{detail}}",
+      "scanFailed": "无法搜索：{{detail}}",
       "registered": "已登记",
       "unregistered": "未登记",
       "pickTitle": "请选择要登记的主机",
@@ -2866,6 +2870,9 @@
       "ownedElsewhereTitle": "此主机已注册到其他服务器「{{server}}」。",
       "ownedElsewhereBody": "无法直接批准。转移到本服务器后，原服务器将无法再控制此主机。",
       "takeOver": "转移到本服务器",
+      "enrolledBeforeTitle": "此主机已由此前的审批登记到本服务器，但不在安装列表中。",
+      "enrolledBeforeBody": "无法直接批准。重新登记后，此前登记的控制权限立即失效，且无法撤销。如果有其他服务器在使用本服务器数据库的副本，该服务器将无法再控制此主机。主机上运行的软件不会改变。",
+      "enrollAgain": "重新登记到本服务器",
       "clonedTitle": "多台机器共用同一标识 — 无法登记",
       "clonedBody": "同一标识从不同地址作出了响应。这些主机是复制已配置好的磁盘制造的，标识文件也随之被复制。若就此登记其中一台，其余各台从下次搜索起都会显示为「已登记」，此后无法判断指令实际到达哪一台机器。",
       "clonedAddresses": "作出响应的地址",
@@ -2878,7 +2885,7 @@
       "rebind": "接续到此安装",
       "rebindNote": "更换磁盘或丢失标识文件后，agent 会生成新标识 — 机器未变，但已无法识别。若重新登记，旧安装将处于连接中断状态；在此接续则它及其下的安装都会恢复。",
       "hostInfoTitle": "这是一台什么机器",
-      "hostInfoUnavailable": "未能查询规格 — 该主机可能在搜索后已关闭。仍可正常登记。",
+      "hostInfoUnavailable": "未能读取规格：{{detail}}。仍可正常登记。",
       "arch": "操作系统 · 架构",
       "osName": "系统版本",
       "cpu": "CPU",
@@ -2898,6 +2905,7 @@
         "robot": "请选择机器人",
         "equipment": "请选择设备",
         "takeOver": "此主机属于其他服务器 — 请勾选「转移到本服务器」",
+        "enrollAgain": "此主机此前已登记到本服务器 — 请勾选「重新登记到本服务器」",
         "rebindTarget": "请选择要接续的安装"
       },
       "reason": {

@@ -84,7 +84,7 @@ export default function VersionTab({
   if (error) {
     body = (
       <Typography variant="body2" color="error">
-        {t('versions.error')}
+        {t('versions.error', { detail: error })}
       </Typography>
     );
   } else if (rows === null) {

@@ -21,7 +21,7 @@
     "start": "시작",
     "stop": "정지",
     "reset": "리셋",
-    "controlFailed": "제어 요청이 실패했습니다",
+    "controlFailed": "제어 요청이 실패했습니다: {{detail}}",
     "notStartedBySolution": "아직 어느 솔루션도 이 시뮬레이터를 켜지 않았습니다 — 솔루션을 시뮬레이션 모드로 시작하세요",
     "runningAt": "실행 중 · {{rate}}×",
     "elapsedAt": "경과 {{time}}"

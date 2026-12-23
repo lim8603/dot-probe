@@ -515,7 +515,7 @@ export default function ProtocolsView() {
                   {
                     key: 'references',
                     label: t('references.tab'),
-                    count: references.loading ? undefined : references.references.length,
+                    count: references.loading || references.error ? undefined : references.references.length,
                   },
                 ],
               }}
@@ -632,6 +632,7 @@ export default function ProtocolsView() {
                             note: t('protocols.detail.referencePlacements', { count: ref.placements }),
                           }))
                     }
+                    error={references.error}
                     latest={selected.version}
                   />
                 </Box>

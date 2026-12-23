@@ -11,7 +11,7 @@
 //! reaches the simulator from here, so a live site cannot be handed a simulated
 //! scenario by this path.
 
-use probe_proto::order::{OrderStep, StepKind};
+use probe_proto::order::{OrderPriority, OrderStep, StepKind};
 use probe_proto::ordersim::order_sim_sync_service_client::OrderSimSyncServiceClient;
 use probe_proto::ordersim::{ReservationRule, SimulationSnapshot, SyncSimulationRequest};
 use serde_json::Value;
@@ -97,7 +97,7 @@ impl ReservationRow {
             payload_type: self.payload_type.clone(),
             period_secs: u64::try_from(self.period_secs).unwrap_or_default(),
             jitter_secs: u64::try_from(self.jitter_secs).unwrap_or_default(),
-            priority: u32::try_from(self.priority).unwrap_or_default(),
+            priority: Some(self.priority),
             limit: self
                 .limit_count
                 .map(|l| u64::try_from(l).unwrap_or_default()),
@@ -143,7 +143,9 @@ fn scenario_hash(snapshot: Option<&SimulationSnapshot>) -> String {
                         r.payload_type.as_str(),
                         &r.period_secs.to_string(),
                         &r.jitter_secs.to_string(),
-                        &r.priority.to_string(),
+                        &r.priority
+                            .unwrap_or(OrderPriority::Normal.into())
+                            .to_string(),
                         &r.limit.map(|l| l.to_string()).unwrap_or_default(),
                         &r.paused.to_string(),
                         &r.extra_json,
@@ -428,7 +430,7 @@ mod tests {
             payload_type: "pallet".to_owned(),
             period_secs: period,
             jitter_secs: 0,
-            priority: 0,
+            priority: None,
             limit: None,
             paused: false,
             extra_json: String::new(),
@@ -474,6 +476,19 @@ mod tests {
             scenario_hash(None),
             scenario_hash(Some(&snapshot(Vec::new())))
         );
+    }
+
+    /// A reservation that names no priority runs as a normal one does, so naming
+    /// it changes nothing; a low one is another scenario.
+    #[test]
+    fn an_unsaid_priority_hashes_as_normal() {
+        let hash = |priority: Option<OrderPriority>| {
+            let mut r = rule("r0", 600);
+            r.priority = priority.map(i32::from);
+            scenario_hash(Some(&snapshot(vec![r])))
+        };
+        assert_eq!(hash(None), hash(Some(OrderPriority::Normal)));
+        assert_ne!(hash(None), hash(Some(OrderPriority::Low)));
     }
 
     #[test]

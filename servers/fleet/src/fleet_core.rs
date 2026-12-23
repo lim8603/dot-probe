@@ -27,7 +27,7 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::CONTRACT_VERSION;
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
-    AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
+    AboardPayload, AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DoorPass,
     EquipmentStep, HeldRoute, HeldRouteReport, Interrupt, Kinematics, LoadAboard,
     REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReclaimAction, ReclaimVerdict, ReleaseHeld,
@@ -948,6 +948,13 @@ pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 /// the timeline for a person to tell which it was; it stands as no alarm.
 pub const SOC_FELL_CODE: &str = "robot_soc_fell";
 
+/// A heard robot has not said its charge for [`SOC_UNKNOWN_AFTER_MS`], at a site
+/// with a charger. The fleet judges it by the last one it said, and one that never
+/// did keeps working until its battery runs out. It clears with the next charge
+/// reported.
+/// See ADR-114.
+pub const SOC_UNKNOWN_CODE: &str = "robot_soc_unknown";
+
 /// A robot needs charging and has had no charge cycle for
 /// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
 /// name (a payload aboard, no charger it fits, a stopped or failed charge, a
@@ -1329,8 +1336,8 @@ struct GiveWay {
 /// one that has waited less, then the lowest id. See ADR-103.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct YieldRank {
-    /// The order's priority (higher = more urgent).
-    priority: u32,
+    /// The order's priority.
+    priority: crate::order::OrderPriority,
     laden: bool,
     /// How long it has waited at the node it stands short of.
     waited_ms: u64,
@@ -1378,9 +1385,12 @@ pub struct RobotInput {
     pub link: crate::session::LinkMarks,
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
-    /// The robot's latest state of charge (0.0–1.0) — drives the fleet energy
-    /// policy's low-`SoC` detection.
+    /// The last state of charge the robot said (0.0–1.0), `NaN` before it ever
+    /// did — drives the fleet energy policy's low-`SoC` detection.
     pub battery: f64,
+    /// Whether the latest report says it. While it does not, the last one said
+    /// stands and [`SOC_UNKNOWN_CODE`] counts.
+    pub battery_said: bool,
     /// The robot's latest 2D position (metres) — used to snap to a route node
     /// and to compute zone occupancy for per-hop traffic.
     pub position: (f64, f64),
@@ -1895,6 +1905,11 @@ const TRIP_SWITCH_SHARE: f64 = 0.75;
 /// route, worth it only for a clear gain.
 const TRIP_SWITCH_GAIN_S: f64 = 60.0;
 
+/// How long (sim ms) a heard robot may leave its charge unsaid before
+/// [`SOC_UNKNOWN_CODE`] stands: well past the seconds a robot takes at start to
+/// first read its battery management.
+const SOC_UNKNOWN_AFTER_MS: u64 = 60_000;
+
 /// How long (sim ms) a robot may need charging with no charge cycle before
 /// [`CHARGE_WAITING_CODE`] stands: past the ticks between one cycle ending and
 /// the next starting.
@@ -2144,6 +2159,9 @@ pub struct FleetCore {
     /// one waiting routes to the others' chargers every [`TRIP_CHECK_MS`]
     /// rather than every tick.
     handover_checked: HashMap<Uuid, u64>,
+    /// Sim time (ms) since each heard robot has not said its charge. See
+    /// [`SOC_UNKNOWN_CODE`].
+    soc_unknown_since: HashMap<Uuid, u64>,
     /// Sim time (ms) each robot that needs charging has gone without a charge
     /// cycle since. See [`CHARGE_WAITING_CODE`].
     charge_waiting_since: HashMap<Uuid, u64>,

@@ -21,7 +21,7 @@
     "start": "Start",
     "stop": "Stop",
     "reset": "Reset",
-    "controlFailed": "Control request failed",
+    "controlFailed": "Control request failed: {{detail}}",
     "notStartedBySolution": "No solution has started this simulator yet — start one in simulation mode",
     "runningAt": "Running · {{rate}}×",
     "elapsedAt": "Elapsed {{time}}"

@@ -435,6 +435,7 @@ mod tests {
     /// A step at `port` keeping `body`; a charging step names no direction.
     fn step(port: &str, body: ProtocolBody, direction: Option<TransferDirection>) -> EquipmentStep {
         EquipmentStep {
+            slot: None,
             equipment_id: "equipment-1".into(),
             port: port.into(),
             contact_node: "N1".into(),

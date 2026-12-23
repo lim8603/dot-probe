@@ -24,7 +24,8 @@ import {
   putRetention,
   putSwUpdate,
 } from './fleetOpsHistory';
-import { FleetRequestError } from './fleetRest';
+import { fleetFailureOf, type FleetFailure } from './fleetRest';
+import { isRecordingOff } from './fleetRewind';
 import { fs } from '../../theme/tokens';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
@@ -144,7 +145,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
 
   const [loading, setLoading] = useState(true);
   /** No connection to the fleet: nothing can be shown. */
-  const [unreachable, setUnreachable] = useState(false);
+  /** Why the current values could not be read; null when they were. */
+  const [readFailure, setReadFailure] = useState<FleetFailure | null>(null);
   /** Recording is off on this fleet (503), so it has no retention; the other values still show. */
   const [retentionOff, setRetentionOff] = useState(false);
   const [hist, setHist] = useState('30');
@@ -176,7 +178,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [appliedClockError, setAppliedClockError] = useState(5000);
   const [clockRange, setClockRange] = useState({ min: 100, max: 3_600_000, defWarn: 1000, defError: 5000 });
   const [saving, setSaving] = useState(false);
-  const [banner, setBanner] = useState<'' | 'ok' | 'fail'>('');
+  /** How the last save went; `''` once anything changed after it. */
+  const [banner, setBanner] = useState<'' | 'ok' | FleetFailure>('');
   const [stamp, setStamp] = useState('');
 
   // Read the current values once on open. Retention answering 503 means recording is off; any
@@ -187,12 +190,12 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     setSaving(false);
     const token = currentFleetToken();
     if (!base || !token) {
-      setUnreachable(true);
+      setReadFailure({ kind: base ? 'noSession' : 'noAnswer' });
       setLoading(false);
       return;
     }
     setLoading(true);
-    setUnreachable(false);
+    setReadFailure(null);
     setRetentionOff(false);
     let alive = true;
     void Promise.allSettled([
@@ -211,7 +214,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         rollout.status === 'rejected' ||
         clock.status === 'rejected'
       ) {
-        setUnreachable(true);
+        const failed = [comms, update, stall, rollout, clock].find((read) => read.status === 'rejected');
+        setReadFailure(fleetFailureOf(failed?.reason));
         setLoading(false);
         return;
       }
@@ -255,11 +259,10 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedHours(s.rewind_retention_hours);
         setOffsetMinutes(s.boundary_utc_offset_minutes);
       } else {
-        // A refused connection carries no status.
         const reason: unknown = retention.reason;
-        const off = reason instanceof FleetRequestError && reason.status === 503;
+        const off = isRecordingOff(reason);
         setRetentionOff(off);
-        setUnreachable(!off);
+        setReadFailure(off ? null : fleetFailureOf(reason));
       }
       setLoading(false);
     });
@@ -345,7 +348,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     if (!canEditAny || anyBad || !dirty || !base) return;
     const token = currentFleetToken();
     if (!token) {
-      setBanner('fail');
+      setBanner({ kind: 'noSession' });
       return;
     }
     setSaving(true);
@@ -405,8 +408,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       const two = (n: number) => String(n).padStart(2, '0');
       setStamp(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`);
       setBanner('ok');
-    } catch {
-      setBanner('fail');
+    } catch (error) {
+      setBanner(fleetFailureOf(error));
     } finally {
       setSaving(false);
     }
@@ -569,9 +572,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       <Box component="span" data-settings-applied sx={{ color: 'success.main', fontWeight: 700 }}>
         {t('fleetSettings.applied', { stamp })}
       </Box>
-    ) : banner === 'fail' ? (
-      <Box component="span" sx={{ color: 'probe.errorText', fontWeight: 700 }}>
-        {t('fleetSettings.saveFailed')}
+    ) : banner !== '' ? (
+      <Box component="span" role="alert" data-settings-save-failed sx={{ color: 'probe.errorText', fontWeight: 700 }}>
+        {banner.kind === 'refused'
+          ? t('fleetSettings.saveFailed', { detail: banner.detail })
+          : t(banner.kind === 'noSession' ? 'fleetSettings.noSession' : 'fleetSettings.saveNoAnswer')}
       </Box>
     ) : dirty || anyBad ? (
       <Box component="span" sx={{ color: anyBad ? 'probe.errorText' : 'text.secondary', fontWeight: 600 }}>
@@ -592,11 +597,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       footerCaption={footerCaption}
       cancelLabel={t('fleetSettings.cancel')}
       submitLabel={t('fleetSettings.save')}
-      submitDisabled={!canEditAny || !dirty || anyBad || unreachable || loading}
+      submitDisabled={!canEditAny || !dirty || anyBad || readFailure !== null || loading}
     >
-      {unreachable ? (
+      {readFailure ? (
         <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 3, textAlign: 'center' }} data-settings-unavailable="unreachable">
-          {t('fleetSettings.unreachable')}
+          {readFailure.kind === 'refused'
+            ? t('fleetSettings.readFailed', { detail: readFailure.detail })
+            : t(readFailure.kind === 'noSession' ? 'fleetSettings.noSession' : 'fleetSettings.unreachable')}
         </Typography>
       ) : loading ? (
         <Typography sx={{ fontSize: fs.body, color: 'text.secondary', py: 3, textAlign: 'center' }}>

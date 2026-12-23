@@ -42,8 +42,8 @@ pub enum HealthGrade {
 pub struct RobotHealthSnapshot {
     /// Overall readiness grade.
     pub grade: HealthGrade,
-    /// Battery level (0.0 – 1.0).
-    pub battery: f64,
+    /// Battery state of charge (0.0 – 1.0). `None` = not known.
+    pub battery: Option<f64>,
 }
 
 impl RobotHealthSnapshot {
@@ -52,7 +52,7 @@ impl RobotHealthSnapshot {
     pub fn nominal() -> Self {
         Self {
             grade: HealthGrade::Nominal,
-            battery: 1.0,
+            battery: Some(1.0),
         }
     }
 
@@ -61,7 +61,7 @@ impl RobotHealthSnapshot {
     pub fn offline() -> Self {
         Self {
             grade: HealthGrade::Offline,
-            battery: 0.0,
+            battery: None,
         }
     }
 }
@@ -80,7 +80,7 @@ mod tests {
     fn nominal_is_a_full_battery() {
         let snap = RobotHealthSnapshot::nominal();
         assert_eq!(snap.grade, HealthGrade::Nominal);
-        assert!((snap.battery - 1.0).abs() < f64::EPSILON);
+        assert_eq!(snap.battery, Some(1.0));
     }
 
     /// A robot we have never heard from defaults to `Offline` rather than to the

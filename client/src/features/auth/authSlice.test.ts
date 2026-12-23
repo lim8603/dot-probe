@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import reducer, { languageChosen, loggedOut, login, logout } from './authSlice';
 import { normalizeRole } from './authTypes';
+import { ApiError } from '../../api/types';
 
 const post = vi.hoisted(() => vi.fn<(path: string, body?: unknown, options?: unknown) => Promise<unknown>>());
 vi.mock('../../api/client', async (importOriginal) => {
@@ -47,16 +48,23 @@ describe('auth slice', () => {
     expect(reducer(initialState(), languageChosen('en')).user).toBeNull();
   });
 
-  it('login.rejected sets error with the failure kind, not the server message', () => {
-    const wrong = reducer(initialState(), {
-      type: login.rejected.type,
-      payload: 'invalidCredentials',
-      error: { message: 'invalid username or password' },
+  it('a refused login keeps the reason the server gave a code', async () => {
+    const attempt = async (error: unknown) => {
+      post.mockReset().mockRejectedValue(error);
+      const action = await login({ username: 'u1', password: 'x' })(vi.fn(), () => ({}), undefined);
+      return reducer(initialState(), action);
+    };
+    const locked = await attempt(new ApiError(423, 'the account is locked', { reason_code: 'account.locked' }));
+    expect(locked.status).toBe('error');
+    expect(locked.error).toEqual({ kind: 'refused', message: 'the account is locked' });
+    // A disabled account is a 401 too, and is not a wrong password.
+    const disabled = await attempt(new ApiError(401, 'the account is off', { reason_code: 'auth.account_disabled' }));
+    expect(disabled.error).toEqual({ kind: 'refused', message: 'the account is off' });
+    expect((await attempt(new ApiError(502, '502 Bad Gateway'))).error).toEqual({
+      kind: 'failed',
+      message: '502 Bad Gateway',
     });
-    expect(wrong.status).toBe('error');
-    expect(wrong.error).toBe('invalidCredentials');
-    const down = reducer(initialState(), { type: login.rejected.type, error: { message: 'boom' } });
-    expect(down.error).toBe('failed');
+    expect((await attempt(new TypeError('Failed to fetch'))).error).toEqual({ kind: 'noAnswer' });
   });
 
   it('loggedOut clears the session', () => {

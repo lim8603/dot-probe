@@ -5368,7 +5368,8 @@
           },
           "priority": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent."
           },
           "steps": {
             "description": "Dictated step sequence (ADR-037); `[]` = the fleet plans the move from origin\nto destination itself."
@@ -7577,7 +7578,8 @@
           },
           "priority": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent. Not\ngiven = normal."
           },
           "steps": {}
         }

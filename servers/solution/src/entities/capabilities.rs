@@ -8,6 +8,7 @@
 
 use axum::routing::get;
 use axum::{Json, Router};
+use probe_fleet_interface::Capabilities;
 use probe_fleet_interface::capability::{self, Subject};
 use serde::Serialize;
 use serde_json::Value;
@@ -88,6 +89,37 @@ pub fn validate_optional(value: Option<&Value>, subject: Subject) -> ApiResult<(
     }
 }
 
+/// Check a `capability_params` object: every key a capability `subject` may
+/// declare, every value the object of terms the contract reads.
+///
+/// `declared`, when given, is the `capabilities` array saved with it, and every
+/// key must be in it: a parameter of a capability nobody declares is a typo.
+///
+/// # Errors
+/// [`ApiError::Validation`] naming the entry that is wrong and why.
+pub fn validate_params(value: &Value, declared: Option<&Value>, subject: Subject) -> ApiResult<()> {
+    let params = value
+        .as_object()
+        .ok_or_else(|| ApiError::Validation("capability_params must be an object".to_owned()))?;
+    for (id, param) in params {
+        if !capability::is_declarable(id, subject) {
+            return Err(ApiError::Validation(known_or_vendor_message(id, subject)));
+        }
+        let listed = declared.is_none_or(|all| {
+            all.as_array()
+                .is_some_and(|all| all.iter().any(|c| c.as_str() == Some(id.as_str())))
+        });
+        if !listed {
+            return Err(ApiError::Validation(format!(
+                "capability_params names `{id}`, which capabilities does not declare"
+            )));
+        }
+        Capabilities::check_param(param)
+            .map_err(|why| ApiError::Validation(format!("capability_params `{id}` {why}")))?;
+    }
+    Ok(())
+}
+
 fn known_or_vendor_message(id: &str, subject: Subject) -> String {
     let subject_name = match subject {
         Subject::Robot => "robot",
@@ -125,6 +157,35 @@ mod tests {
         let text = format!("{err:?}");
         assert!(text.contains("navigatoin"), "{text}");
         assert!(text.contains(capability::NAVIGATION), "{text}");
+    }
+
+    #[test]
+    fn a_parameter_is_an_object_of_terms_for_a_declared_capability() {
+        let declared = serde_json::json!([capability::MANIPULATION]);
+        let check = |params: Value| validate_params(&params, Some(&declared), Subject::Robot);
+
+        assert!(
+            check(serde_json::json!({
+                "manipulation": {"max_reach_mm": 900, "tool": ["gripper", "suction"]}
+            }))
+            .is_ok()
+        );
+        for (wrong, says) in [
+            (serde_json::json!({"manipulaton": {}}), "manipulaton"),
+            (serde_json::json!({"docking": {}}), "does not declare"),
+            (serde_json::json!({"manipulation": 900}), "object"),
+            (
+                serde_json::json!({"manipulation": {"max_reach_mm": "900"}}),
+                "must be a number",
+            ),
+            (
+                serde_json::json!({"manipulation": {"tool": {"a": 1}}}),
+                "`tool`",
+            ),
+        ] {
+            let text = format!("{:?}", check(wrong.clone()).expect_err("refused"));
+            assert!(text.contains(says), "{wrong}: {text}");
+        }
     }
 
     #[test]

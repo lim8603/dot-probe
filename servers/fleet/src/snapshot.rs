@@ -122,6 +122,9 @@ pub struct RobotSnapshot {
     pub prev_fault: RobotFaultState,
     /// Health, replaced as one value on each fold.
     pub health: RobotHealthSnapshot,
+    /// The last state of charge the robot said in this boot, kept through reports
+    /// without one. See [`known_battery`](Self::known_battery).
+    pub last_battery: Option<f64>,
     /// The task this robot is currently executing, if any.
     pub current_task: Option<Uuid>,
     /// The mission the robot reports it is executing. See ADR-051.
@@ -266,6 +269,7 @@ impl RobotSnapshot {
             prev_paused: false,
             prev_fault: RobotFaultState::None,
             health: RobotHealthSnapshot::offline(),
+            last_battery: None,
             current_task: None,
             reported_mission: None,
             reported_executing: None,
@@ -314,8 +318,15 @@ impl RobotSnapshot {
         self.field_violation = state.field_violation;
         self.reported = true;
         self.silent = false;
+        // Another boot may be on another battery: what the last one said of it
+        // does not carry over.
+        let boot = &self.handover.report.boot_id;
+        if boot.is_some() && *boot != state.handover.boot_id {
+            self.last_battery = None;
+        }
+        self.last_battery = state.battery.or(self.last_battery);
         self.health = RobotHealthSnapshot {
-            grade: grade_for(state.fault, state.battery),
+            grade: grade_for(state.fault, self.last_battery),
             battery: state.battery,
         };
 
@@ -480,17 +491,16 @@ impl RobotSnapshot {
         self.not_ready().is_none()
     }
 
-    /// The state of charge as reported, `NaN` before the robot first reports.
+    /// The state of charge as the decision core reads it: the last one the robot
+    /// said in this boot, `NaN` before it did.
     ///
-    /// The `0.0` held until then is a placeholder: read as an empty battery, it
-    /// raises the charge alarms at their highest grade on every robot at start.
+    /// A robot that stops saying it keeps its last: read as not known, a low robot
+    /// waiting for a charger would be given work again, and a charge under way
+    /// would neither end nor be seen not to rise. Whether the latest report says
+    /// it is [`health`](Self::health)'s to tell.
     #[must_use]
     pub fn known_battery(&self) -> f64 {
-        if self.reported {
-            self.health.battery
-        } else {
-            f64::NAN
-        }
+        self.last_battery.unwrap_or(f64::NAN)
     }
 
     /// Why this robot takes no new work now, the first reason that applies; `None`
@@ -616,9 +626,9 @@ pub const NOT_LOCALIZED: &str = "not_localized";
 /// The mode is **not** an input: graded by mode, a robot under a person's hand
 /// would read as healthy and idle, and the Fleet would assign it work. Health is
 /// about health; whether we may use the robot is [`RobotSnapshot::is_available`].
-fn grade_for(fault: RobotFaultState, battery: f64) -> HealthGrade {
+fn grade_for(fault: RobotFaultState, battery: Option<f64>) -> HealthGrade {
     if fault.is_clear() {
-        if battery < 0.1 {
+        if battery.is_some_and(|soc| soc < 0.1) {
             HealthGrade::Degraded
         } else {
             HealthGrade::Nominal
@@ -902,6 +912,28 @@ mod tests {
 
         snap.apply_state(&state(RobotRunState::Idle, 0.05));
         assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
+
+        // A robot that stops saying it is judged by its last word, and shown as
+        // not saying.
+        let mut unsaid = state(RobotRunState::Idle, 0.05);
+        unsaid.battery = None;
+        snap.apply_state(&unsaid);
+        assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
+        assert_eq!(snap.health.grade, HealthGrade::Degraded);
+        assert_eq!(snap.health.battery, None);
+
+        // The same boot keeps it, the next one starts not known.
+        let on_boot = |boot: &str, battery| {
+            let mut frame = state(RobotRunState::Idle, 0.05);
+            frame.battery = battery;
+            frame.handover.boot_id = Some(boot.to_owned());
+            frame
+        };
+        snap.apply_state(&on_boot("b1", Some(0.05)));
+        snap.apply_state(&on_boot("b1", None));
+        assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
+        snap.apply_state(&on_boot("b2", None));
+        assert!(snap.known_battery().is_nan());
     }
 
     #[test]

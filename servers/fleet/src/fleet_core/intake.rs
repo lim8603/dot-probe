@@ -106,9 +106,7 @@ impl FleetCore {
             HostStepKind::Pick => StepKind::Pick,
             HostStepKind::Drop => StepKind::Drop,
             HostStepKind::WorkInstruction => StepKind::WorkInstruction,
-            // `HostStepKind` is `#[non_exhaustive]`: a kind this build does not
-            // know is a move to that node, never a payload action we invented.
-            _ => StepKind::Move,
+            HostStepKind::Move => StepKind::Move,
         }
     }
 

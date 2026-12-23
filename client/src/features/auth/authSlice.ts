@@ -28,8 +28,20 @@ interface AuthState {
   error: LoginError | null;
 }
 
-/** Kind of login failure; the locale supplies the wording instead of the server's English message. */
-export type LoginError = 'invalidCredentials' | 'failed';
+/**
+ * Why a login failed.
+ *
+ * - `refused`: the server gave the reason a code (a wrong password, a locked or disabled account),
+ *   so `message` is a whole sentence in the console's language.
+ * - `failed`: any other answer; `message` is what is known of it.
+ * - `noAnswer`: nothing answered.
+ */
+export type LoginError = { kind: 'refused' | 'failed'; message: string } | { kind: 'noAnswer' };
+
+function loginErrorOf(error: unknown): LoginError {
+  if (!(error instanceof ApiError)) return { kind: 'noAnswer' };
+  return { kind: error.problem?.reason_code ? 'refused' : 'failed', message: error.message };
+}
 
 function restore(): Pick<AuthState, 'token' | 'refreshToken' | 'fleetToken' | 'user'> {
   const empty = { token: null, refreshToken: null, fleetToken: null, user: null };
@@ -71,9 +83,7 @@ export const login = createAsyncThunk<AuthResult, LoginCredentials, { rejectValu
         password: creds.password,
       });
     } catch (error) {
-      return rejectWithValue(
-        error instanceof ApiError && error.status === 401 ? 'invalidCredentials' : 'failed',
-      );
+      return rejectWithValue(loginErrorOf(error));
     }
     return {
       token: tokens.access_token,
@@ -193,7 +203,7 @@ const authSlice = createSlice({
       })
       .addCase(login.rejected, (state, action) => {
         state.status = 'error';
-        state.error = action.payload ?? 'failed';
+        state.error = action.payload ?? { kind: 'failed', message: action.error.message ?? '' };
       })
       .addCase(refreshSession.fulfilled, (state, action) => {
         // A refused refresh leaves the session alone here: the API client calls `expire()` once to

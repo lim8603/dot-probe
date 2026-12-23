@@ -255,9 +255,8 @@ export default function SolutionDetailView({
         );
         downloadBlob(`reference-sheet-${fileNameSafe(solution.name)}.${format}`, blob);
       } catch (e) {
-        dispatch(
-          notificationEnqueued(e instanceof ApiError ? e.message : t('detail.referenceSheetFailed'), 'error'),
-        );
+        const detail = e instanceof Error ? e.message : String(e);
+        dispatch(notificationEnqueued(t('detail.referenceSheetFailed', { detail }), 'error'));
       } finally {
         setSheetBusy(false);
       }

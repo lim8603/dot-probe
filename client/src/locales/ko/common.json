@@ -131,7 +131,7 @@
   "versions": {
     "tab": "버전",
     "loading": "버전을 불러오는 중…",
-    "error": "버전을 불러오지 못했습니다",
+    "error": "버전을 불러오지 못했습니다: {{detail}}",
     "empty": "버전 기록이 없습니다",
     "current": "현재",
     "column": {

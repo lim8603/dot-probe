@@ -670,8 +670,8 @@ export default function LayoutEditorView() {
     if (outcome === 'saved') {
       reset(history.doc);
       dispatch(notificationEnqueued(t('layoutEditor.saved'), 'success'));
-    } else if (outcome === 'error') {
-      dispatch(notificationEnqueued(t('layoutEditor.saveFailed'), 'error'));
+    } else if (typeof outcome === 'object') {
+      dispatch(notificationEnqueued(t('layoutEditor.saveFailed', { detail: outcome.failed }), 'error'));
     }
   }, [writeUnitPorts, overlay, history.doc, reset, dispatch, t]);
 

@@ -7,6 +7,8 @@ use super::{
     Interrupt, InterruptIntent, Lap, LeftWaiting, NodeHolds, Phase, PlaceEstimates, PlanError,
     Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
+use crate::order::OrderPriority;
+use std::cmp::Reverse;
 
 impl FleetCore {
     /// How soon each robot of `robots` would finish work at each place `tasks`
@@ -175,11 +177,15 @@ impl FleetCore {
         };
         let idle = self.idle_with_nowhere(inputs);
         let now_ms = self.clock.sim_time_ms();
-        let (pinned_tasks, free_tasks): (Vec<TaskView>, Vec<TaskView>) = views
+        let (pinned_tasks, mut free_tasks): (Vec<TaskView>, Vec<TaskView>) = views
             .into_iter()
             .filter(|view| !self.held_for_giving_way(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
+        // Work is offered in this order, so the most urgent has the first pick of
+        // the robots. The sort is stable and the missions stand as they came in,
+        // after a restart too, so of two alike the one received first goes first.
+        free_tasks.sort_by_cached_key(|view| Reverse(self.task_priority(view.task_id)));
         let pinned_tasks = self.hold_back_pinned(pinned_tasks);
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let named = self.named_while_waiting(&pinned_tasks);
@@ -638,15 +644,12 @@ impl FleetCore {
         !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
     }
 
-    /// How urgent the order `task` works for is (higher = more urgent); 0 for
-    /// a task of no order.
-    pub(super) fn task_priority(&self, task: Uuid) -> u32 {
-        let Some(mission) = self.mission_of_task(task) else {
-            return 0;
-        };
-        self.orders
-            .record_of_mission(mission)
-            .map_or(0, |r| r.order().spec().priority)
+    /// How urgent the order `task` works for is (higher = more urgent); normal
+    /// for a task of no order.
+    pub(super) fn task_priority(&self, task: Uuid) -> OrderPriority {
+        self.mission_of_task(task)
+            .and_then(|mission| self.orders.record_of_mission(mission))
+            .map_or(OrderPriority::Normal, |r| r.order().spec().priority)
     }
 }
 

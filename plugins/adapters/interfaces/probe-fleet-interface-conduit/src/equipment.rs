@@ -43,6 +43,7 @@ pub fn equipment_to_pb(step: &EquipmentStep) -> pb::EquipmentStep {
             y_mm: o.y_mm,
             z_mm: o.z_mm,
         }),
+        slot: step.slot.clone().unwrap_or_default(),
     }
 }
 
@@ -84,8 +85,9 @@ pub fn equipment_from_pb(step: &pb::EquipmentStep) -> Result<EquipmentStep, Stri
         }),
         direction,
         protocol,
-        comm_id: (!step.comm_id.is_empty()).then(|| step.comm_id.clone()),
+        comm_id: crate::said(&step.comm_id),
         retries,
+        slot: crate::said(&step.slot),
     })
 }
 
@@ -350,6 +352,7 @@ pub(crate) mod tests {
     /// A port step carrying every optional part, for the transport tests too.
     pub(crate) fn step() -> EquipmentStep {
         EquipmentStep {
+            slot: None,
             equipment_id: "eq-7".to_owned(),
             port: "out-1".to_owned(),
             contact_node: "n-12".to_owned(),

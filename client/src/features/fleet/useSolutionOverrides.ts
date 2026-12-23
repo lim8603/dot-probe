@@ -222,6 +222,8 @@ export interface SolutionOverridesState {
   delivery: OverrideDelivery | null;
   /** The latest delivery read failed; the screen must not read `delivery` as current. */
   deliveryUnknown: boolean;
+  /** Why the latest delivery read failed; null when it answered. */
+  deliveryError: string | null;
   /**
    * Fleet takes overrides now (ADR-084). Until then the switch is disabled, saying it waits for
    * Fleet, and a write the server refuses for it turns this off.
@@ -249,6 +251,7 @@ export function useSolutionOverrides(
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [deliveryRead, setDeliveryRead] = useState<DeliveryRead>(NO_DELIVERY_READ);
+  const [deliveryError, setDeliveryError] = useState<string | null>(null);
 
   const fetchRows = useCallback(
     async (signal?: AbortSignal) => {
@@ -284,17 +287,21 @@ export function useSolutionOverrides(
     async (signal?: AbortSignal) => {
       if (!solutionId) {
         setDeliveryRead(NO_DELIVERY_READ);
+        setDeliveryError(null);
         return;
       }
       let answer: OverrideDelivery | undefined;
+      let failure: string | null = null;
       try {
         answer = await apiClient.get<OverrideDelivery>(
           `/solutions/${solutionId}/overrides/delivery`,
           { signal },
         );
-      } catch {
+      } catch (err) {
         if (signal?.aborted && !timedOut(signal)) return;
+        failure = err instanceof Error ? err.message : String(err);
       }
+      setDeliveryError(failure);
       setDeliveryRead((prev) => nextDeliveryRead(prev, answer));
     },
     [solutionId],
@@ -380,6 +387,7 @@ export function useSolutionOverrides(
     pending,
     delivery: deliveryRead.delivery,
     deliveryUnknown: deliveryRead.unknown,
+    deliveryError,
     fleetReady: fleetReady(deliveryRead),
     set,
     clear,

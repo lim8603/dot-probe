@@ -362,7 +362,7 @@ impl OrderStep {
 /// The vocabulary of what is wanted belongs to the **port**: the upstream system
 /// and the Fleet planner must use the same words, so an adapter cannot lose the
 /// meaning in translation.
-pub use probe_host_interface::OrderIntent;
+pub use probe_host_interface::{OrderIntent, OrderPriority};
 
 /// What the upstream system asked for: the intent, priority, and whatever else
 /// it needs the robot to know (ADR-036).
@@ -374,8 +374,8 @@ pub struct OrderSpec {
     /// What is wanted. Each kind carries its own parameters.
     #[serde(flatten)]
     pub intent: OrderIntent,
-    /// Priority — higher values are more urgent.
-    pub priority: u32,
+    /// How urgent the order is beside the others.
+    pub priority: OrderPriority,
     /// The upstream's opaque extra data (ADR-036). On the spec, not the
     /// aggregate: `rejection`/`cancellation` are what *we* decided, this is
     /// what we were given. Carried to every task; no key is ever read.
@@ -388,12 +388,12 @@ pub struct OrderSpec {
 }
 
 impl OrderSpec {
-    /// Builds a spec from `intent` with priority `0` and no extra data.
+    /// Builds a spec from `intent` with the normal priority and no extra data.
     #[must_use]
     pub fn from_intent(intent: OrderIntent) -> Self {
         Self {
             intent,
-            priority: 0,
+            priority: OrderPriority::Normal,
             extra_json: None,
             steps: Vec::new(),
         }
@@ -424,7 +424,7 @@ impl OrderSpec {
 
     /// Set the priority (higher = more urgent).
     #[must_use]
-    pub fn with_priority(mut self, priority: u32) -> Self {
+    pub fn with_priority(mut self, priority: OrderPriority) -> Self {
         self.priority = priority;
         self
     }
@@ -657,7 +657,7 @@ mod tests {
     use super::*;
 
     fn sample_spec() -> OrderSpec {
-        OrderSpec::new("DOCK-1", "RACK-9", "pallet").with_priority(5)
+        OrderSpec::new("DOCK-1", "RACK-9", "pallet").with_priority(OrderPriority::High)
     }
 
     #[test]
@@ -665,7 +665,7 @@ mod tests {
         let mut order = Order::new(OrderSource::Mes, sample_spec());
         assert_eq!(order.state(), OrderState::Received);
         assert_eq!(order.source(), OrderSource::Mes);
-        assert_eq!(order.spec().priority, 5);
+        assert_eq!(order.spec().priority, OrderPriority::High);
         order.process().unwrap();
         order.complete().unwrap();
         assert_eq!(order.state(), OrderState::Completed);

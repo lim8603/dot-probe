@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import i18n from '../../i18n';
-import { askFleet, askFleetTogether, FleetRequestError, fleetRequest } from './fleetRest';
+import { askFleet, askFleetTogether, fleetFailureOf, FleetRequestError, fleetRequest } from './fleetRest';
 
 const MAIN = 'ws://main:8081/ws';
 const BACKUP = 'ws://backup:8081/ws';
@@ -158,5 +158,15 @@ describe('fleetRequest', () => {
       refuses(502, body);
       await expect(ask()).rejects.toMatchObject({ message: 'HTTP 502' });
     }
+  });
+});
+
+describe('fleetFailureOf', () => {
+  it('tells a fleet that said why from one that did not answer', () => {
+    expect(fleetFailureOf(new FleetRequestError('the database is not reached', 503))).toEqual({
+      kind: 'refused',
+      detail: 'the database is not reached',
+    });
+    expect(fleetFailureOf(new TypeError('Failed to fetch'))).toEqual({ kind: 'noAnswer' });
   });
 });
