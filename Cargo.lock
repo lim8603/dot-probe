@@ -3439,6 +3439,7 @@ dependencies = [
  "probe-fleet-interface",
  "probe-motion",
  "probe-proto",
+ "probe-rest",
  "probe-tls",
  "probe-world",
  "prost",

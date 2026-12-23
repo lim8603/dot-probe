@@ -725,3 +725,56 @@ async fn a_structured_capability_entry_is_refused_naming_its_position() {
     assert!(text.contains("entry 1"), "the position is named: {text}");
     assert!(text.contains("string"), "{text}");
 }
+
+/// An error the HTTP framework words before a handler is reached, a path or a body
+/// it refuses, answers the same JSON error body as a handler's own.
+#[tokio::test]
+async fn an_error_the_framework_words_is_the_json_error_body() {
+    use axum::body::{Body, to_bytes};
+    use axum::http::{Request, StatusCode, header};
+    use tower::ServiceExt;
+
+    let Some(app) = router().await else {
+        return; // TEST_DATABASE_URL unset — skip.
+    };
+    let token = common::auth_token().await;
+    for (method, uri, body, status) in [
+        (
+            "GET",
+            "/api/v1/maps/not-a-uuid",
+            "",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("POST", "/api/v1/maps", "{", StatusCode::BAD_REQUEST),
+        (
+            "POST",
+            "/api/v1/maps",
+            "{}",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("PATCH", "/api/v1/maps", "", StatusCode::METHOD_NOT_ALLOWED),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), status, "{method} {uri}");
+        let kind = answer.headers().get(header::CONTENT_TYPE).cloned();
+        let bytes = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert_eq!(
+            kind.as_ref().and_then(|k| k.to_str().ok()),
+            Some("application/json"),
+            "{method} {uri} answers {status} as plain text: {text}"
+        );
+        let body: Value = serde_json::from_str(&text).expect("json");
+        assert!(
+            body["error"].as_str().is_some_and(|e| !e.is_empty()),
+            "{text}"
+        );
+    }
+}

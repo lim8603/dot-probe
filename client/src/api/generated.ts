@@ -749,17 +749,14 @@ export interface components {
              */
             width_mm?: number | null;
         };
-        /** @description The body of every error this API answers. */
+        /** @description The body of every error a REST surface answers. */
         ErrorBody: {
             /**
-             * @description The reason as an English sentence, for logs and for a reader that does not know
-             *     `reason_code`.
+             * @description The reason as an English sentence, for logs and for a reader that does not
+             *     know `reason_code`.
              */
             error: string;
-            /**
-             * @description The reason as a stable code, where it has one: a `MessageCode`, or the managed
-             *     software's own.
-             */
+            /** @description The reason as a stable code, where it has one. */
             reason_code?: string | null;
             /** @description The values the code's message names. */
             reason_params?: {

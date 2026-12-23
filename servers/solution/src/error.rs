@@ -1,8 +1,8 @@
 //! REST error type — maps domain/database failures to HTTP responses.
 
-use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use probe_rest::ErrorBody;
 
 /// Errors surfaced by the Solution REST API.
 #[derive(Debug, thiserror::Error)]
@@ -94,24 +94,6 @@ impl ApiError {
     }
 }
 
-/// The body of every error this API answers.
-#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
-pub struct ErrorBody {
-    /// The reason as an English sentence, for logs and for a reader that does not know
-    /// `reason_code`.
-    pub error: String,
-    /// The reason as a stable code, where it has one: a `MessageCode`, or the managed
-    /// software's own.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason_code: Option<String>,
-    /// The values the code's message names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason_params: Option<std::collections::BTreeMap<String, String>>,
-    /// Seconds before asking again; 0 = no estimate.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub retry_after_secs: Option<u32>,
-}
-
 /// Convenience alias for handler results.
 pub type ApiResult<T> = Result<T, ApiError>;
 
@@ -166,19 +148,13 @@ impl IntoResponse for ApiError {
         };
         let body = match self {
             Self::Refused(refusal) if !refusal.code.is_empty() => ErrorBody {
-                error: refusal.message,
-                reason_code: Some(refusal.code),
                 reason_params: Some(refusal.params),
                 retry_after_secs: Some(refusal.retry_after_secs),
+                ..ErrorBody::coded(&refusal.code, refusal.message)
             },
-            other => ErrorBody {
-                error: other.to_string(),
-                reason_code: None,
-                reason_params: None,
-                retry_after_secs: None,
-            },
+            other => ErrorBody::new(other.to_string()),
         };
-        (status, Json(body)).into_response()
+        probe_rest::response(status, body)
     }
 }
 

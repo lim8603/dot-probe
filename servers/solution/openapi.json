@@ -1347,21 +1347,21 @@
       },
       "ErrorBody": {
         "type": "object",
-        "description": "The body of every error this API answers.",
+        "description": "The body of every error a REST surface answers.",
         "required": [
           "error"
         ],
         "properties": {
           "error": {
             "type": "string",
-            "description": "The reason as an English sentence, for logs and for a reader that does not know\n`reason_code`."
+            "description": "The reason as an English sentence, for logs and for a reader that does not\nknow `reason_code`."
           },
           "reason_code": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The reason as a stable code, where it has one: a `MessageCode`, or the managed\nsoftware's own."
+            "description": "The reason as a stable code, where it has one."
           },
           "reason_params": {
             "type": [

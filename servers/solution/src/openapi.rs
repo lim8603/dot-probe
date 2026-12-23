@@ -57,7 +57,7 @@ use crate::entities::{
         users::SetPassword,
         users::SetLock,
         users::UserActivity,
-        crate::error::ErrorBody,
+        probe_rest::ErrorBody,
         crate::message_codes::MessageCode,
         batch::SerialSpec,
         organizations::Organization,

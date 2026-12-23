@@ -113,7 +113,12 @@ pub fn build_router(state: AppState) -> Router {
         auth::require_auth,
     ));
 
-    let api = Router::new().merge(auth::public_routes()).merge(protected);
+    // Outermost, so an error the framework words itself (a path, a body or a
+    // method it refuses) answers the error body too.
+    let api = Router::new()
+        .merge(auth::public_routes())
+        .merge(protected)
+        .layer(middleware::map_response(probe_rest::json_errors));
 
     Router::new()
         .route("/health", get(health))
