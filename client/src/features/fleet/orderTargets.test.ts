@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { NamedRobot } from './orderRobotLists';
-import { pickOf, resolveTarget, toggleTarget } from './orderTargets';
+import { pickOf, resolveTarget, stillListed, toggleTarget } from './orderTargets';
 
 const robot = (robotId: string, serialNumber: string) => ({ robotId, serialNumber }) as NamedRobot;
 const A = robot('id-a', 'AMR-1');
@@ -34,5 +34,14 @@ describe('toggleTarget', () => {
 
   it('takes off a typed serial that has come to the robot', () => {
     expect(toggleTarget([{ typed: 'AMR-2' }], B, [A, B])).toEqual([]);
+  });
+});
+
+describe('stillListed', () => {
+  it('keeps a pick only while the list holds it', () => {
+    expect(stillListed([{ id: 'ZA' }, { id: 'ZB' }], 'ZB')).toBe('ZB');
+    // Another solution's places, or a list that could not be read.
+    expect(stillListed([{ id: 'ZA' }], 'ZB')).toBe('');
+    expect(stillListed([], 'ZB')).toBe('');
   });
 });

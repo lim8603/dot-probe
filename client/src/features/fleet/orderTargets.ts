@@ -65,3 +65,8 @@ export function toggleTarget(
   const others = targets.filter((target) => resolveTarget(target, roster).robot?.robotId !== robot.robotId);
   return others.length < targets.length ? others : [...targets, pickOf(robot)];
 }
+
+/** The picked id while the list holds it, else `''`: nothing picked. */
+export function stillListed(options: readonly { id: string }[], id: string): string {
+  return options.some((o) => o.id === id) ? id : '';
+}

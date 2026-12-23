@@ -1232,6 +1232,13 @@
       "noPayloads": "No payloads registered.",
       "payloadsError": "Could not load payloads: {{detail}}"
     },
+    "named": {
+      "sw": "{{line}} {{version}} update order",
+      "move": "Move order · {{dest}}",
+      "carry": "Transport order · {{origin}} → {{dest}}",
+      "job": "Job-template order · {{template}}"
+    },
+    "refusedAway": "{{order}} — {{reason}}",
     "notice": {
       "sw": "{{line}} {{version}} update order added · {{count}} missions",
       "move": "Move order added · {{dest}}",

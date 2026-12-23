@@ -58,6 +58,7 @@ const ROW_BUTTON_SX = {
   borderBottom: 1,
   borderColor: 'divider',
   '&:hover': { bgcolor: 'action.hover' },
+  '&:disabled': { cursor: 'default', opacity: 0.55 },
 } as const;
 
 /** What the approve form holds. Kind, entity and organization are decided once per host. */
@@ -443,6 +444,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     key={candidate.agent_id}
                     component="button"
                     type="button"
+                    // An approval's answer is about the host on screen, so that one stays until it comes.
+                    disabled={approving}
                     onClick={() => pick(candidate)}
                     aria-pressed={candidate.agent_id === selectedId}
                     sx={[ROW_BUTTON_SX, { bgcolor: candidate.agent_id === selectedId ? 'action.selected' : 'transparent' }]}
@@ -507,6 +510,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               <Box
                 component="button"
                 type="button"
+                disabled={approving}
                 onClick={openManual}
                 aria-pressed={Boolean(draft?.manual)}
                 sx={[ROW_BUTTON_SX, { flex: 'none', bgcolor: draft?.manual ? 'action.selected' : 'transparent' }]}

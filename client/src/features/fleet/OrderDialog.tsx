@@ -31,7 +31,9 @@ import { useStableValue } from '../../hooks/useStableValue';
 import type { AlarmLive, Robot } from './fleetTypes';
 import { RobotCheckList, RobotPinList, type NamedRobot } from './orderRobotLists';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
-import { pickOf, resolveTarget, toggleTarget, type OrderTarget, type PickedRobot } from './orderTargets';
+import { pickOf, resolveTarget, stillListed, toggleTarget, type OrderTarget, type PickedRobot } from './orderTargets';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { rejectionSentence } from './alarmText';
 import { rememberTemplate, storedRecentTemplates } from './recentJobTemplates';
 import { fs } from '../../theme/tokens';
@@ -158,11 +160,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The picked id while the list holds it, else `''`: nothing picked. */
-function stillListed(options: readonly { id: string }[], id: string): string {
-  return options.some((o) => o.id === id) ? id : '';
-}
-
 /** Location field: picks one place from the mixed zone and equipment list, by typing part of it. */
 function LocationSelect({
   value,
@@ -246,6 +243,7 @@ function OrderForm({
 }: OrderDialogProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  const dispatch = useAppDispatch();
 
   // A software update installs on robot hosts: Administrator and above, the same rung as the
   // server's gate on `POST /orders` and Solution's host install. Without it the tab is hidden (a
@@ -477,14 +475,15 @@ function OrderForm({
   // Transport with origin = destination is caught inline before submitting; it never reaches the server.
   const carrySameLocation = carryOrigin !== '' && carryOrigin === carryDest;
 
-  // An order still out when the dialog closed must not close the next opening with its answer.
-  const standing = useRef(false);
+  // Whether this opening is on screen when its order's answer comes. The dialog may be closed while
+  // the order is out, as a fleet slow to answer must not hold the person off the monitoring screen.
+  const onScreen = useRef(false);
   useEffect(() => {
-    standing.current = true;
+    onScreen.current = open;
     return () => {
-      standing.current = false;
+      onScreen.current = false;
     };
-  }, []);
+  }, [open]);
 
   const submit = useCallback(async () => {
     const what = kind === 'order' ? haul : kind;
@@ -571,6 +570,19 @@ function OrderForm({
       return;
     }
 
+    const order = sw
+      ? t('order.named.sw', { line: sw.line.name, version: sw.version })
+      : what === 'move'
+        ? t('order.named.move', { dest: locLabel(moveDest) })
+        : what === 'job'
+          ? t('order.named.job', { template: currentJobTemplate?.name ?? '' })
+          : t('order.named.carry', { origin: locLabel(carryOrigin), dest: locLabel(carryDest) });
+    // With the dialog gone there is no form to say it in, so a toast says which order and why.
+    const refused = (reason: string) => {
+      if (onScreen.current) setRejects([reason]);
+      else dispatch(notificationEnqueued(t('order.refusedAway', { order, reason }), 'error'));
+    };
+
     setSubmitting(true);
     try {
       const receipt = sw
@@ -595,12 +607,12 @@ function OrderForm({
             t('order.notice.carry', { origin: locLabel(carryOrigin), dest: locLabel(carryDest) }),
           );
         }
-        if (standing.current) onClose();
+        if (onScreen.current) onClose();
       } else {
-        setRejects([rejectionSentence(t, receipt.rejection)]);
+        refused(rejectionSentence(t, receipt.rejection));
       }
     } catch (e) {
-      setRejects([t('order.reject.network', { detail: e instanceof Error ? e.message : '' })]);
+      refused(t('order.reject.network', { detail: e instanceof Error ? e.message : '' }));
     } finally {
       setSubmitting(false);
     }
@@ -624,6 +636,7 @@ function OrderForm({
     jobRobot,
     currentJobTemplate,
     locLabel,
+    dispatch,
     onClose,
     onSubmitted,
     t,
