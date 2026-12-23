@@ -335,7 +335,8 @@ $model = Ensure "/robot-models" "name" "$name-amr" @{
 # report, and robot-sim's dev-amr.toml fits no charge contactor. -ChargeDrill
 # adds the charger's medium and the contactor: the fleet sends a robot to a direct
 # charger only when its roster declares both and the robot reports the contactor
-# (the charge drill starts robot-sim on dev-amr-charge.toml). The model is the
+# (a charge drill starts robot-sim on the dev-amr-charge models, and a robot that
+# never charges on dev-amr-contactor.toml). The model is the
 # one every run of this script shares, so a capability an earlier run declared and
 # this one does not is taken off again. Saving the model resyncs the roster of a
 # running solution's fleet, so the fleet takes the change at once.

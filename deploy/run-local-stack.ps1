@@ -99,7 +99,7 @@
 # order, an empty entry keeping the robot's own, so a robot can wait at a node off
 # the others' ways from the start. A model that names its start still starts there.
 #
-#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr.toml -RobotStarts ",3:20"
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr-contactor.toml -RobotStarts ",3:20"
 #
 # An outside roster: -Roster names a roster in robot-sim's own shape, one [[robots]]
 # table a robot with its id, model and start (the seed generator writes one for its

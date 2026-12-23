@@ -28,7 +28,7 @@ robot-sim 원인 `charger_no_current`(충전 드릴 `--run 3` 장면 F 의 장�
 
 판 charge 의 C02(`dev-amr-charge-hang`)는 충전 뒤 점검이 실패해 충전기 위에 머무는 로봇이라(로봇 알람이 일을 막음 → `held` 변형) 이 장면에 맞지 않는다. 판 charge 의 장면 5 · 6 은 C01 이 K1 에서 충전한다는 전제라 C02 를 바꾸면 그 판의 기대도 흔들린다. 그래서 판을 따로 둔다.
 
-- 스택: `seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node` → `run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr.toml,dev-amr-charge-memory.toml -SwInstanceId <id>` → `fleet_restart_drill.py --run memory`. **초안 #483**: C01 = 충전이 필요 없는 기본 모델(SoC 0.85 · 거의 안 닳음) — 충전 모델이면 K1 을 자주 차지해 ⑦-4 가 「판정 불가」로 끝나기 쉽다 · N1 에 서서 길을 막으면 관제가 쉬는 로봇으로 비켜 세운다. 대기 노드 둘(`-SecondWaitNode`)은 재시작 charge 판과 같다. 문턱은 `GET /policy/applied` `policy.charge.low_soc`.
+- 스택: `seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node` → `run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-contactor.toml,dev-amr-charge-memory.toml -SwInstanceId <id>` → `fleet_restart_drill.py --run memory`. **초안 #483**: C01 = 충전이 필요 없는 모델(기본 모델에 충전 접점을 단 것 · SoC 0.85 · 거의 안 닳음) — 충전 모델이면 K1 을 자주 차지해 ⑦-4 가 「판정 불가」로 끝나기 쉽다 · N1 에 서서 길을 막으면 관제가 쉬는 로봇으로 비켜 세운다. 대기 노드 둘(`-SecondWaitNode`)은 재시작 charge 판과 같다. 문턱은 `GET /policy/applied` `policy.charge.low_soc`.
 - 새 모델 `deploy/robot-sim/dev-amr-charge-memory.toml` = `dev-amr-charge-gauge.toml` 에서 **서 있을 때 소모만 10 분의 1**(`idle_drain_per_cycle = 0.000015` = 초당 0.03 % · 5 분 대기에 −9 %). 충전 속도(분당 6 %)는 그대로.
 
 | 단계 | 하는 일 | 판정 |
