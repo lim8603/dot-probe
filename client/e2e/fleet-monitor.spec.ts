@@ -2086,39 +2086,11 @@ test('monitor view - a localized robot shows its area instead of "pose unknown" 
   await expect(page.locator('[data-pose-unknown]')).toHaveCount(0);
 });
 
-test('monitor view - Live Rewind: enter, past-state signals, event marker toggle, return to live', async ({
-  page,
-}) => {
-  // The wall clock the run recorded on: the track is wall-clock, and the live frame is "now".
-  const W = 1_700_000_000_000;
-  await mockFleetSocket(page, frame({ wall_time_ms: W + 20_000 }));
-  // Rewind window: three frames (10 s, 15 s, 20 s) with one event in the last. Entry is
-  // 6 s before the right edge (= 14 s), so that event is still in the future.
-  const entries = [10_000, 15_000, 20_000].map((t) => ({
-    sim_time_ms: t,
-    kind: 'Frame',
-    payload: frame({
-      sim_time_ms: t,
-      wall_time_ms: W + t,
-      // The robot has been renamed since the recording.
-      robots: [{ ...READY_ROBOT, serial_number: 'E2E-AMR-PAST' }, FAULT_ROBOT],
-      events:
-        t === 20_000
-          ? [
-              {
-                sim_time_ms: t,
-                kind: 'MissionCompleted',
-                category: 'Mission',
-                robot_id: null,
-                mission_id: 'm-1',
-                order_id: null,
-                severity: null,
-                detail: null,
-              },
-            ]
-          : [],
-    }),
-  }));
+/**
+ * Answers the rewind reads with a recording of `entries`, 10 s to 20 s after the wall time
+ * `wallMs`, and one completed mission marked 5 s into it.
+ */
+async function mockRewind(page: Page, wallMs: number, entries: unknown[]) {
   await page.route('**/rewind/**', (route) => {
     // The Authorization header triggers a preflight; the reply must match the real
     // server's OPTIONS response for the GET to pass the browser.
@@ -2143,9 +2115,9 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
           segments: [
             {
               file: 'rewind-0000000000000.mcap',
-              wall_start_ms: W + 10_000,
-              wall_from_ms: W + 10_000,
-              wall_to_ms: W + 20_000,
+              wall_start_ms: wallMs + 10_000,
+              wall_from_ms: wallMs + 10_000,
+              wall_to_ms: wallMs + 20_000,
               sim_from_ms: 10_000,
               sim_to_ms: 20_000,
               entries: entries.length,
@@ -2168,7 +2140,7 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
       const to = Number(new URL(route.request().url()).searchParams.get('to_wall_ms'));
       const buckets = Number(new URL(route.request().url()).searchParams.get('buckets'));
       const bucketMs = Math.ceil((to - from) / buckets);
-      const at = W + 15_000;
+      const at = wallMs + 15_000;
       return route.fulfill({
         status: 200,
         headers: { 'access-control-allow-origin': '*' },
@@ -2202,6 +2174,42 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
       body: JSON.stringify({ entries, truncated: false }),
     });
   });
+}
+
+test('monitor view - Live Rewind: enter, past-state signals, event marker toggle, return to live', async ({
+  page,
+}) => {
+  // The wall clock the run recorded on: the track is wall-clock, and the live frame is "now".
+  const W = 1_700_000_000_000;
+  await mockFleetSocket(page, frame({ wall_time_ms: W + 20_000 }));
+  // Rewind window: three frames (10 s, 15 s, 20 s) with one event in the last. Entry is
+  // 6 s before the right edge (= 14 s), so that event is still in the future.
+  const entries = [10_000, 15_000, 20_000].map((t) => ({
+    sim_time_ms: t,
+    kind: 'Frame',
+    payload: frame({
+      sim_time_ms: t,
+      wall_time_ms: W + t,
+      // The robot has been renamed since the recording.
+      robots: [{ ...READY_ROBOT, serial_number: 'E2E-AMR-PAST' }, FAULT_ROBOT],
+      events:
+        t === 20_000
+          ? [
+              {
+                sim_time_ms: t,
+                kind: 'MissionCompleted',
+                category: 'Mission',
+                robot_id: null,
+                mission_id: 'm-1',
+                order_id: null,
+                severity: null,
+                detail: null,
+              },
+            ]
+          : [],
+    }),
+  }));
+  await mockRewind(page, W, entries);
   await page.goto('/fleet');
 
   // The bar is always visible, even live: live badge state.
@@ -2661,6 +2669,66 @@ test('monitor order tab - a role below manager reads the priorities and cannot c
   await ops.locator('[data-stat="unassigned"]').click();
   await expect(ops.locator('[data-order]')).toHaveCount(3);
   await expect(ops.locator('[data-change-priority]')).toHaveCount(0);
+});
+
+test('monitor order tab - while rewinding no priority can be changed, and the button says why', async ({ page }) => {
+  const W = 1_700_000_000_000;
+  await mockFleetSocket(page, frame({ ...ordersByPriority(), wall_time_ms: W + 20_000 }));
+  await mockRewind(
+    page,
+    W,
+    [10_000, 15_000, 20_000].map((t) => ({
+      sim_time_ms: t,
+      kind: 'Frame',
+      payload: frame({ ...ordersByPriority(), sim_time_ms: t, wall_time_ms: W + t }),
+    })),
+  );
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="unassigned"]').click();
+  const change = ops.locator('[data-order="101"] [data-change-priority]');
+  await expect(change).toBeEnabled();
+
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect(page.locator('[data-ops-rewind]')).toBeVisible();
+  // The recorded orders stay listed with their buttons, every one of them disabled.
+  await expect(ops.locator('[data-order]')).toHaveCount(3);
+  await expect(ops.locator('[data-change-priority]:disabled')).toHaveCount(3);
+  // The disabled button takes no pointer, so the reason hangs on what wraps it.
+  await change.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.orderList.rewindBlocked);
+
+  await page.getByRole('button', { name: ko.rewind.returnLive }).click();
+  await expect(change).toBeEnabled();
+});
+
+test('monitor order tab - the listed orders are exported in their order, with who set each priority', async ({ page }) => {
+  await mockFleetSocket(page, frame(ordersByPriority()));
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="unassigned"]').click();
+  await expect(ops.locator('[data-order]')).toHaveCount(3);
+
+  await ops.getByRole('button', { name: ko.control.more, exact: true }).click();
+  const menu = page.getByRole('menu', { name: ko.control.more });
+  // Open orders are current state the fleet resends, so there is nothing to clear.
+  await expect(menu.locator('[data-menu-item="clearFeed"]')).toHaveCount(0);
+  const started = page.waitForEvent('download');
+  await menu.locator('[data-menu-item="exportVisible"]').click();
+  const download = await started;
+  expect(download.suggestedFilename()).toBe('probe-orders-unassigned.csv');
+
+  const e = ko.export;
+  const line = (id: string, level: '1' | '2' | '3', by: 'order' | 'waiting' | 'person') =>
+    [id, 'N-WH-N', 'N-SHIP', 'pallet', ko.orderList.level[level], ko.orderList.by[by]].join(',');
+  expect((await readFile(await download.path(), 'utf8')).replace(/^\uFEFF/, '').split('\r\n')).toEqual([
+    [e.order, e.origin, e.destination, e.payload, ko.orderList.priority, e.prioritySetBy].join(','),
+    line('103', '3', 'person'),
+    line('102', '2', 'waiting'),
+    line('101', '1', 'order'),
+  ]);
 });
 
 test('monitor order tab - assigned/unassigned count orders a robot took and orders still waiting for one', async ({ page }) => {
