@@ -304,6 +304,8 @@ pub enum ServerCommand {
         to: crate::order::OrderPriority,
         /// Who asks.
         by: crate::order::PrioritySetBy,
+        /// What names the request, so one sent again is told from a new one.
+        request: Option<String>,
         /// For the ledger, when this fleet keeps one.
         record: Option<ActRecord>,
         /// What changed, or why not.
@@ -1273,19 +1275,6 @@ fn hand_over_act(
     }
 }
 
-/// The ledger event of `change`, set by `by`.
-fn priority_event(
-    change: &crate::fleet_core::PriorityChange,
-    by: crate::order::PrioritySetBy,
-    actor: Option<crate::ledger::Actor>,
-) -> crate::ledger_outbox::ActEvent {
-    crate::ledger_outbox::ActEvent {
-        kind: crate::ledger::EVENT_PRIORITY_CHANGED,
-        body: serde_json::json!({ "from": change.from, "to": change.to, "by": by }),
-        actor,
-    }
-}
-
 /// Change an order's priority and hand the change to the ledger writer, to
 /// commit with the order's row.
 fn apply_priority_command(
@@ -1297,19 +1286,22 @@ fn apply_priority_command(
         order,
         to,
         by,
+        request,
         record,
         reply,
     } = command
     else {
         return;
     };
-    let done = runtime.change_priority(&order, to, by);
+    let done = runtime.change_priority(&order, to, by, request.as_deref());
     if let (Ok(change), Some(outbox), Some(ActRecord { actor, done })) = (&done, outbox, record) {
         // An asker told of a priority already in effect hears it only once the
         // ledger holds it: the change that made it may still be on its way there.
         outbox.act(crate::ledger_outbox::Act {
             order_id: change.order,
-            event: change.changed.then(|| priority_event(change, by, actor)),
+            event: change
+                .changed
+                .then(|| crate::ledger_outbox::ActEvent::priority(change, by, actor)),
             done: Some(done),
         });
     }
@@ -2640,18 +2632,24 @@ impl OrderService for OrderGrpc {
         } else {
             (None, None)
         };
+        let key = crate::fleet_core::OrderKey::External {
+            source: crate::order::OrderSource::from(system),
+            external_id: req.external_id.clone(),
+        };
+        let request = req
+            .envelope
+            .map(|envelope| envelope.message_id)
+            .filter(|id| !id.is_empty());
         let (reply, verdict) = oneshot::channel();
         let not_answering = || Status::unavailable("the fleet loop is not answering");
         self.commands
             .as_ref()
             .ok_or_else(not_answering)?
             .send(ServerCommand::ChangePriority {
-                order: crate::fleet_core::OrderKey::External {
-                    source: crate::order::OrderSource::from(system),
-                    external_id: req.external_id.clone(),
-                },
+                order: key.clone(),
                 to,
                 by: crate::order::PrioritySetBy::Upstream,
+                request,
                 record,
                 reply,
             })
@@ -2667,20 +2665,21 @@ impl OrderService for OrderGrpc {
                 None
             }
             Err(Refusal::Unknown) => {
+                // The core forgets an order that ended, the ledger does not.
                 let open = match &ledger {
                     Some(ledger) => ledger
-                        .has_open_order(&crate::ledger::snake_name(&system), &req.external_id)
+                        .order_is_open(&crate::ledger::snake_name(&system), &key)
                         .await
                         .map_err(|e| {
                             tracing::warn!("order {} not looked up: {e}", req.external_id);
                             Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
                         })?,
-                    None => on_its_way,
+                    None => on_its_way.then_some(true),
                 };
-                Some(if open {
-                    PriorityRefusal::NotTakenIn
-                } else {
-                    PriorityRefusal::UnknownOrder
+                Some(match open {
+                    Some(true) => PriorityRefusal::NotTakenIn,
+                    Some(false) => PriorityRefusal::Ended,
+                    None => PriorityRefusal::UnknownOrder,
                 })
             }
             Err(Refusal::NotTakenIn) => Some(PriorityRefusal::NotTakenIn),
@@ -4753,18 +4752,6 @@ fn offer_tick(
     outbox: &mut crate::ledger_outbox::OutboxHandle,
     runtime: &mut crate::runtime::FleetRuntime,
 ) {
-    hand_over_payload_marks(outbox, runtime);
-    for raise in runtime.take_priority_raises() {
-        outbox.act(crate::ledger_outbox::Act {
-            order_id: raise.order,
-            event: Some(priority_event(
-                &raise,
-                crate::order::PrioritySetBy::Waiting,
-                None,
-            )),
-            done: None,
-        });
-    }
     let offer = runtime.ledger_offer(|stamps| outbox.wants(stamps));
     outbox.offer_stamped(offer);
 }
@@ -4776,13 +4763,7 @@ fn hand_over_payload_marks(
     runtime: &mut crate::runtime::FleetRuntime,
 ) {
     for mark in runtime.take_payload_marks() {
-        outbox.payload(crate::ledger_outbox::PayloadRow {
-            robot_id: mark.robot,
-            aboard: mark.aboard,
-            order_id: Some(mark.order),
-            actor: None,
-            done: None,
-        });
+        outbox.payload(mark.into());
     }
 }
 
@@ -5613,13 +5594,15 @@ async fn change_order_priority_handler(
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.message())),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
+    let key = crate::fleet_core::OrderKey::Id(order_id);
     let (tx, rx) = oneshot::channel();
     if state
         .commands
         .send(ServerCommand::ChangePriority {
-            order: crate::fleet_core::OrderKey::Id(order_id),
+            order: key.clone(),
             to,
             by: crate::order::PrioritySetBy::Person,
+            request: None,
             record,
             reply: tx,
         })
@@ -5641,6 +5624,21 @@ async fn change_order_priority_handler(
                 .into_response(),
         ),
         Ok(Err(refusal)) => {
+            // The core forgets an order that ended, the ledger does not.
+            let refusal = match (refusal, state.intake.current()) {
+                (PriorityRefusal::Unknown, crate::ledger::Intake::Ledger(ledger)) => {
+                    match ledger.order_is_open("", &key).await {
+                        Ok(Some(true)) => PriorityRefusal::NotTakenIn,
+                        Ok(Some(false)) => PriorityRefusal::Ended,
+                        Ok(None) => PriorityRefusal::Unknown,
+                        Err(e) => {
+                            tracing::warn!("order {order_id} not looked up: {e}");
+                            return read_failed("query failed");
+                        }
+                    }
+                }
+                (refusal, _) => refusal,
+            };
             let (status, code) = match refusal {
                 PriorityRefusal::Unknown => (StatusCode::NOT_FOUND, codes::UNKNOWN_ORDER),
                 PriorityRefusal::NotTakenIn => (StatusCode::CONFLICT, codes::ORDER_NOT_TAKEN_IN),

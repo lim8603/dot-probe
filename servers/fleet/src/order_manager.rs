@@ -248,7 +248,15 @@ pub struct OrderRecord {
     /// first anchor, or in a row written before it was kept.
     #[serde(default)]
     level_wait: Option<LevelWait>,
+    /// The upstream's requests to change the priority that were carried out,
+    /// oldest first, at most [`PRIORITY_REQUESTS_KEPT`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    priority_requests: Vec<String>,
 }
+
+/// How many carried out priority requests an order remembers: a request is sent
+/// again within a few of the newest, and the row stays small.
+const PRIORITY_REQUESTS_KEPT: usize = 16;
 
 /// How long an order has stood at one level of urgency: what it had stood by
 /// the instant `since`, which is kept on both clocks for a restart, whose sim
@@ -271,6 +279,18 @@ impl LevelWait {
         self.stood_ms
             .saturating_add(sim_ms.saturating_sub(self.since.sim_ms))
     }
+
+    /// How long it has stood by the wall instant `wall_ms` of a later process.
+    /// The time in between counts at the rate the clock had, the downtime too,
+    /// and not at all where the clock stood still.
+    fn at_wall(&self, wall_ms: u64) -> u64 {
+        if self.since.paused {
+            return self.stood_ms;
+        }
+        let since = wall_ms.saturating_sub(self.since.wall_ms);
+        self.stood_ms
+            .saturating_add(ClockReading::scale(since, self.since.rate))
+    }
 }
 
 /// The sim clock and the wall clock read at one instant, with the sim rate.
@@ -280,8 +300,10 @@ pub struct ClockReading {
     pub sim_ms: u64,
     /// Wall time (Unix ms).
     pub wall_ms: u64,
-    /// Sim ms per wall ms.
+    /// Sim ms per wall ms while the sim clock runs.
     pub rate: f64,
+    /// Whether the sim clock stands still.
+    pub paused: bool,
 }
 
 impl ClockReading {
@@ -346,9 +368,19 @@ impl OrderRecord {
         self.level_wait.map_or(0, |wait| wait.at(sim_ms))
     }
 
+    /// Whether the priority request named `request` was carried out before.
+    pub(crate) fn carried_out(&self, request: &str) -> bool {
+        self.priority_requests.iter().any(|r| r == request)
+    }
+
     /// Record the wall instants that go with this record's sim instants at `now`.
     fn anchor_clocks(&mut self, now: ClockReading) {
         self.deadline_wall_ms = self.deadline_ms.map(|deadline| now.wall_of(deadline));
+        self.anchor_wait(now);
+    }
+
+    /// Count the wait from `now` on, at the rate the clock has now.
+    fn anchor_wait(&mut self, now: ClockReading) {
         let stood_ms = self.stood_at_level_ms(now.sim_ms);
         self.level_wait = Some(LevelWait {
             stood_ms,
@@ -361,11 +393,7 @@ impl OrderRecord {
     /// waited. A record whose deadline kept no wall instant is left with it as
     /// it is and `false` returned.
     pub(crate) fn rebase_clocks(&mut self, now: ClockReading) -> bool {
-        let stood_ms = self.level_wait.map_or(0, |wait| {
-            let down = now.wall_ms.saturating_sub(wait.since.wall_ms);
-            wait.stood_ms
-                .saturating_add(ClockReading::scale(down, now.rate))
-        });
+        let stood_ms = self.level_wait.map_or(0, |wait| wait.at_wall(now.wall_ms));
         self.level_wait = Some(LevelWait {
             stood_ms,
             since: now,
@@ -452,6 +480,7 @@ impl OrderManager {
             deadline_wall_ms: None,
             priority_by: PrioritySetBy::Order,
             level_wait: None,
+            priority_requests: Vec::new(),
         });
     }
 
@@ -472,6 +501,15 @@ impl OrderManager {
         }
     }
 
+    /// Re-anchor every live order's wait as the sim clock stops.
+    pub fn anchor_all_waits(&mut self, now: ClockReading) {
+        for place in 0..self.records.len() {
+            if !self.records[place].order.state().is_terminal() {
+                self.records[place].anchor_wait(now);
+            }
+        }
+    }
+
     /// Set how urgent `order_id` is from `now` on, and who set it. Its wait at
     /// the new level starts at `now`.
     ///
@@ -484,11 +522,34 @@ impl OrderManager {
         by: PrioritySetBy,
         now: ClockReading,
     ) -> Result<(), FleetDomainError> {
-        let record = self.record_mut(order_id)?;
+        let place = self.place_of(order_id)?;
+        self.set_priority_at(place, priority, by, now);
+        Ok(())
+    }
+
+    /// [`Self::set_priority`] of the order at `place` among the records.
+    pub(crate) fn set_priority_at(
+        &mut self,
+        place: usize,
+        priority: OrderPriority,
+        by: PrioritySetBy,
+        now: ClockReading,
+    ) {
+        let record = &mut self.records[place];
         record.order.set_priority(priority);
         record.priority_by = by;
         record.level_wait = Some(LevelWait::from(now));
-        Ok(())
+    }
+
+    /// Remember that the priority request named `request` was carried out.
+    pub(crate) fn note_priority_request(&mut self, order_id: OrderId, request: &str) {
+        if let Ok(record) = self.record_mut(order_id) {
+            let requests = &mut record.priority_requests;
+            if requests.len() >= PRIORITY_REQUESTS_KEPT {
+                requests.remove(0);
+            }
+            requests.push(request.to_owned());
+        }
     }
 
     /// Link the missions an order was converted into and move it to

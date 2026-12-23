@@ -34,10 +34,10 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-use crate::fleet_core::{LedgerOffer, LedgerStamp, OrderLedgerRow};
+use crate::fleet_core::{LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange};
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
-use crate::order::OrderSource;
+use crate::order::{OrderSource, PrioritySetBy};
 
 /// Uncommitted messages past which the writer warns (once per crossing).
 /// Nothing is dropped past it; the warning is the operator's cue that the
@@ -100,6 +100,21 @@ pub struct ActEvent {
     pub actor: Option<Actor>,
 }
 
+impl ActEvent {
+    /// The event of `change`, set by `by`, a person when `actor` is given.
+    pub(crate) fn priority(
+        change: &PriorityChange,
+        by: PrioritySetBy,
+        actor: Option<Actor>,
+    ) -> Self {
+        Self {
+            kind: crate::ledger::EVENT_PRIORITY_CHANGED,
+            body: serde_json::json!({ "from": change.from, "to": change.to, "by": by }),
+            actor,
+        }
+    }
+}
+
 /// A change to what the fleet remembers aboard a robot, made by an order's
 /// ending or settled by a person. See ADR-035 Amendment 2.
 pub struct PayloadRow {
@@ -113,6 +128,18 @@ pub struct PayloadRow {
     pub actor: Option<Actor>,
     /// Hears once the row and the tick that carried it out are committed.
     pub done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl From<PayloadMark> for PayloadRow {
+    fn from(mark: PayloadMark) -> Self {
+        Self {
+            robot_id: mark.robot,
+            aboard: mark.aboard,
+            order_id: Some(mark.order),
+            actor: None,
+            done: None,
+        }
+    }
 }
 
 /// One row of `ledger.fleet_state` as it now stands: its body, or `None` once
@@ -274,6 +301,16 @@ impl OutboxHandle {
     /// comes: nothing says what it holds now. The fleet state rows that
     /// changed go with the tick, those no longer offered as deleted.
     pub fn offer_stamped(&mut self, offer: LedgerOffer) -> u64 {
+        for mark in offer.payload_marks {
+            self.payload(mark.into());
+        }
+        for raise in offer.priority_raises {
+            self.act(Act {
+                order_id: raise.order,
+                event: Some(ActEvent::priority(&raise, PrioritySetBy::Waiting, None)),
+                done: None,
+            });
+        }
         if let Some(state) = offer.fleet_state {
             self.hand_over_state(state);
         }
@@ -1198,7 +1235,7 @@ mod tests {
                 .map(|(order, n)| (*order, LedgerStamp::numbered(*n)))
                 .collect(),
             rows,
-            fleet_state: None,
+            ..LedgerOffer::default()
         }
     }
 

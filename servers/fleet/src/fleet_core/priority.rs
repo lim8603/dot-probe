@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use super::{FleetCore, HashSet, MissionId, OrderId, TaskView, Uuid};
+use super::{FleetCore, HashSet, Mission, MissionId, OrderId, TaskView, Uuid};
 use crate::order::{OrderPriority, OrderSource, PrioritySetBy};
 
 /// Which order a priority change names.
@@ -60,12 +60,8 @@ impl FleetCore {
         let untouched: HashSet<MissionId> = self
             .missions
             .iter()
-            .filter(|m| !m.state().is_terminal() && !Self::under_way(m))
-            .map(crate::mission::Mission::id)
-            .filter(|id| {
-                !self.held.contains_key(id)
-                    && (self.named_missions.contains(id) || !self.mission_robot.contains_key(id))
-            })
+            .filter(|m| self.awaits_robot(m))
+            .map(Mission::id)
             .collect();
         self.orders
             .records()
@@ -78,10 +74,36 @@ impl FleetCore {
             .collect()
     }
 
+    /// Whether nothing of `mission` has gone to a robot. A dispatch the robot has
+    /// yet to answer has gone out, and so has a drive taken back to go another way:
+    /// the mission stays with its robot.
+    fn awaits_robot(&self, mission: &Mission) -> bool {
+        let id = mission.id();
+        let named = self.named_missions.contains(&id);
+        !mission.state().is_terminal()
+            && !Self::under_way(mission)
+            && !self.held.contains_key(&id)
+            && (named || !self.mission_robot.contains_key(&id))
+            && mission.dag().tasks().iter().all(|t| {
+                let task = t.id().as_uuid();
+                !self.unanswered.contains_key(&task)
+                    && !self.awaited_answers.contains(&task)
+                    && (!named || t.attempt() == 1)
+            })
+    }
+
+    /// The dispatches sent and not yet answered, whose tasks still read pending.
+    pub fn set_awaited_answers(&mut self, tasks: HashSet<Uuid>) {
+        self.awaited_answers = tasks;
+    }
+
     /// Changes how urgent a waiting order is, for `by`. Asking for the priority
     /// it has is no change and never refused while the order lives, so a request
     /// sent again after its answer was lost is answered as the first was. Over a
     /// level waiting raised it to, it makes the level the asker's own.
+    ///
+    /// `request` names the request, if anything does. One carried out before is
+    /// not carried out again: what changed since stands.
     ///
     /// # Errors
     /// See [`PriorityRefusal`].
@@ -90,6 +112,7 @@ impl FleetCore {
         key: &OrderKey,
         to: OrderPriority,
         by: PrioritySetBy,
+        request: Option<&str>,
     ) -> Result<PriorityChange, PriorityRefusal> {
         let named = |record: &&crate::order_manager::OrderRecord| match key {
             OrderKey::Id(id) => record.order().id().as_uuid() == *id,
@@ -137,20 +160,22 @@ impl FleetCore {
             to,
             changed: false,
         };
-        let waits = self.orders_awaiting_robot().contains(&change.order);
-        if from == to && !(raised && waits) {
+        if request.is_some_and(|request| record.carried_out(request)) {
+            change.to = from;
             return Ok(change);
         }
-        if !waits {
-            return Err(PriorityRefusal::Assigned);
+        let waits = self.orders_awaiting_robot().contains(&change.order);
+        if from != to || (raised && waits) {
+            if !waits {
+                return Err(PriorityRefusal::Assigned);
+            }
+            let now = self.clock_reading();
+            change.changed = self.orders.set_priority(id, to, by, now).is_ok();
         }
-        change.changed = self.set_priority(id, to, by);
+        if let Some(request) = request {
+            self.orders.note_priority_request(id, request);
+        }
         Ok(change)
-    }
-
-    fn set_priority(&mut self, order: OrderId, to: OrderPriority, by: PrioritySetBy) -> bool {
-        let now = self.clock_reading();
-        self.orders.set_priority(order, to, by, now).is_ok()
     }
 
     /// Raises by one level each order that has waited for a robot at the level
@@ -164,32 +189,42 @@ impl FleetCore {
             return;
         }
         let now_ms = self.clock.sim_time_ms();
-        let due: Vec<(OrderId, OrderPriority)> = self
+        let due: Vec<(usize, OrderId, OrderPriority)> = self
             .orders
             .records()
             .iter()
-            .filter(|r| !r.order().state().is_terminal() && r.stood_at_level_ms(now_ms) >= after_ms)
-            .map(|r| (r.order().id(), r.order().spec().priority))
-            .filter(|(_, priority)| *priority < OrderPriority::Urgent)
+            .enumerate()
+            .filter(|(_, r)| {
+                !r.order().state().is_terminal() && r.stood_at_level_ms(now_ms) >= after_ms
+            })
+            .map(|(place, r)| (place, r.order().id(), r.order().spec().priority))
+            .filter(|(_, _, priority)| *priority < OrderPriority::Urgent)
             .collect();
         if due.is_empty() {
             return;
         }
         let waiting = self.orders_awaiting_robot();
-        for (id, from) in due {
+        let now = self.clock_reading();
+        for (place, id, from) in due {
             if !waiting.contains(&id.as_uuid()) {
                 continue;
             }
             let to = OrderPriority::from(u32::from(from) + 1);
-            if self.set_priority(id, to, PrioritySetBy::Waiting) {
-                self.priority_raises.push(PriorityChange {
-                    order: id.as_uuid(),
-                    from,
-                    to,
-                    changed: true,
-                });
-            }
+            self.orders
+                .set_priority_at(place, to, PrioritySetBy::Waiting, now);
+            self.priority_raises.push(PriorityChange {
+                order: id.as_uuid(),
+                from,
+                to,
+                changed: true,
+            });
         }
+    }
+
+    /// Raise orders after `ms` of waiting, finer than a policy says it.
+    #[cfg(test)]
+    pub(crate) fn raise_after_ms(&mut self, ms: u64) {
+        self.site.raise_after_ms = Some(ms);
     }
 
     /// The orders waiting raised since the last call, oldest first.
@@ -205,8 +240,8 @@ impl FleetCore {
             let waits = self
                 .mission_of_task(view.task_id)
                 .filter(|id| self.named_missions.contains(id))
-                .and_then(|id| self.missions.iter().find(|m| m.id() == id))
-                .is_some_and(|mission| !Self::under_way(mission));
+                .and_then(|id| self.missions.of_id(id))
+                .is_some_and(|mission| self.awaits_robot(mission));
             waits.then(|| Reverse(self.task_priority(view.task_id)))
         });
         pinned

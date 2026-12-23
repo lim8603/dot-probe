@@ -2291,6 +2291,7 @@ async fn a_changed_priority_is_written_with_who_before_it_is_answered() {
             order: OrderKey::Id(order_id),
             to: OrderPriority::Urgent,
             by: PrioritySetBy::Person,
+            request: None,
             record: Some(ActRecord {
                 actor: Some(probe_fleet_server::ledger::Actor {
                     sub: "u-9".to_owned(),
@@ -2332,7 +2333,8 @@ async fn a_changed_priority_is_written_with_who_before_it_is_answered() {
 }
 
 /// An order the tick has not taken in is told apart from one the fleet never
-/// had: the upstream sends the change again for the first alone.
+/// had: the upstream sends the change again for the first alone. One that ended
+/// before the fleet came up is told as ended.
 #[tokio::test]
 async fn a_priority_change_tells_an_order_on_its_way_in_from_an_unknown_one() {
     use probe_proto::order::{OrderPriority as Wire, PriorityRefusal};
@@ -2357,6 +2359,13 @@ async fn a_priority_change_tells_an_order_on_its_way_in_from_an_unknown_one() {
         assert!(!answer.accepted);
         assert_eq!(answer.refusal(), why);
     }
+    sqlx::query("UPDATE ledger.orders SET finished_at = now() WHERE external_id = $1")
+        .bind(&early)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let answer = ask_priority(&grpc, &early, Some(Wire::Low)).await.unwrap();
+    assert_eq!(answer.refusal(), PriorityRefusal::Ended);
     sqlx::query("DELETE FROM ledger.orders WHERE external_id = $1")
         .bind(&early)
         .execute(&pool)

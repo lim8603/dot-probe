@@ -24,7 +24,9 @@ service OrderService {
 
   // Change how urgent an order waiting for a robot is. The answer is the
   // verdict: once it says accepted, the change is in effect and written to the
-  // order ledger. A request sent again after its answer was lost is safe.
+  // order ledger. A request sent again after its answer was lost keeps its
+  // `envelope.message_id`: carried out before, it is answered as the first was and
+  // undoes nothing that changed since. An empty id is always a new request.
   rpc ChangeOrderPriority(ChangeOrderPriorityRequest) returns (ChangeOrderPriorityResponse);
 }
 
@@ -391,7 +393,7 @@ message ChangeOrderPriorityRequest {
 
 message ChangeOrderPriorityResponse {
   probe.common.MessageEnvelope envelope = 1;
-  // The order has the priority asked for, now or already.
+  // The request is carried out, by this call or an earlier one.
   bool accepted = 2;
   // Why not; set iff `accepted` is false.
   PriorityRefusal refusal = 3;

@@ -3835,7 +3835,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrderPriorityChanged"];
                 };
             };
-            /** @description In effect, but the ledger has not recorded it yet; the record follows once it does */
+            /** @description In effect, but the ledger has not recorded it yet. The record follows once it does; a fleet that stops before then comes back with the old priority */
             202: {
                 headers: {
                     [name: string]: unknown;

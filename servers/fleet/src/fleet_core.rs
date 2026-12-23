@@ -1745,6 +1745,13 @@ pub struct LedgerOffer {
     /// brings back (see [`FleetCore::fleet_state_rows`]); `None` where the
     /// offer leaves those rows as they were.
     pub fleet_state: Option<Vec<crate::persist::FleetStateRow>>,
+    /// The changes ending orders made to the robots' payload memory since the
+    /// last offer, oldest first. They go with the rows they belong to: a fleet
+    /// that dies between two commits would leave an order ended and its payload
+    /// forgotten.
+    pub payload_marks: Vec<PayloadMark>,
+    /// The orders waiting raised since the last offer, oldest first.
+    pub priority_raises: Vec<PriorityChange>,
 }
 
 /// Stage of one robot's fleet-managed charge cycle. The fleet pins charging to
@@ -2264,6 +2271,9 @@ pub struct FleetCore {
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
+    /// Dispatches sent whose answer the runtime still awaits. See
+    /// [`set_awaited_answers`](Self::set_awaited_answers).
+    awaited_answers: HashSet<Uuid>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
     /// silent or settling since: only a steady report after that settles it.
     unanswered_doubted: HashSet<Uuid>,

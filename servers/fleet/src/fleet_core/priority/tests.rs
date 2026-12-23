@@ -57,7 +57,7 @@ fn a_waiting_order_made_urgent_goes_first() {
     tick(&mut core, &[input(robot, 10.0, 0.0, false)]);
 
     let change = core
-        .change_priority(&upstreams("second"), Urgent, PrioritySetBy::Upstream)
+        .change_priority(&upstreams("second"), Urgent, PrioritySetBy::Upstream, None)
         .expect("it waits");
     assert!(change.changed);
     assert_eq!((change.from, change.to), (Normal, Urgent));
@@ -78,16 +78,16 @@ fn an_assigned_order_keeps_its_priority() {
     let (mut core, _) = core_with(&[("out", Normal)]);
     let inputs = [input(Uuid::new_v4(), 10.0, 0.0, true)];
     tick(&mut core, &[input(inputs[0].robot_id, 10.0, 0.0, false)]);
-    core.change_priority(&upstreams("out"), High, PrioritySetBy::Upstream)
+    core.change_priority(&upstreams("out"), High, PrioritySetBy::Upstream, None)
         .expect("it waits");
     assert_eq!(went(&tick(&mut core, &inputs)), ["out"]);
 
     assert_eq!(
-        core.change_priority(&upstreams("out"), Urgent, PrioritySetBy::Person),
+        core.change_priority(&upstreams("out"), Urgent, PrioritySetBy::Person, None),
         Err(PriorityRefusal::Assigned)
     );
     let again = core
-        .change_priority(&upstreams("out"), High, PrioritySetBy::Upstream)
+        .change_priority(&upstreams("out"), High, PrioritySetBy::Upstream, None)
         .expect("in effect already");
     assert!(!again.changed);
     assert_eq!(priority_of(&core, "out"), (High, PrioritySetBy::Upstream));
@@ -102,7 +102,7 @@ fn a_change_names_an_order_that_is_there_to_change() {
     let robot = Uuid::new_v4();
     tick(&mut core, &[input(robot, 10.0, 0.0, false)]);
     let ask = |core: &mut FleetCore, key: &OrderKey| {
-        core.change_priority(key, Urgent, PrioritySetBy::Upstream)
+        core.change_priority(key, Urgent, PrioritySetBy::Upstream, None)
             .map(|c| c.changed)
     };
     let theirs = OrderKey::External {
@@ -175,7 +175,7 @@ fn waiting_raises_an_order_level_by_level() {
     assert_eq!(levels, [(Low, Normal), (Normal, High), (High, Urgent)]);
     assert_eq!(priority_of(&core, "low"), (Urgent, PrioritySetBy::Waiting));
 
-    core.change_priority(&upstreams("low"), Low, PrioritySetBy::Person)
+    core.change_priority(&upstreams("low"), Low, PrioritySetBy::Person, None)
         .expect("it waits");
     for _ in 0..9 {
         tick(&mut core, &idle);
@@ -217,7 +217,7 @@ fn a_restart_keeps_a_changed_priority_and_the_wait() {
     let robot = Uuid::new_v4();
     let idle = [input(robot, 10.0, 0.0, false)];
     tick(&mut core, &idle);
-    core.change_priority(&upstreams("second"), High, PrioritySetBy::Person)
+    core.change_priority(&upstreams("second"), High, PrioritySetBy::Person, None)
         .expect("it waits");
     for _ in 0..30 {
         tick(&mut core, &idle);
@@ -244,5 +244,148 @@ fn a_restart_keeps_a_changed_priority_and_the_wait() {
     assert_eq!(
         priority_of(&after, "second"),
         (Urgent, PrioritySetBy::Waiting)
+    );
+}
+
+/// A request sent again after its answer was lost undoes nothing a person set
+/// since, after a restart too; a new request does.
+#[test]
+fn a_request_sent_again_leaves_what_changed_since() {
+    use OrderPriority::{High, Normal, Urgent};
+    let (mut core, _) = core_with(&[("o", Normal)]);
+    let idle = [input(Uuid::new_v4(), 10.0, 0.0, false)];
+    tick(&mut core, &idle);
+    let upstream = |core: &mut FleetCore, request: &str| {
+        core.change_priority(
+            &upstreams("o"),
+            High,
+            PrioritySetBy::Upstream,
+            Some(request),
+        )
+        .expect("it waits")
+        .changed
+    };
+    assert!(upstream(&mut core, "m1"));
+    core.change_priority(&upstreams("o"), Urgent, PrioritySetBy::Person, None)
+        .expect("it waits");
+    assert!(!upstream(&mut core, "m1"), "carried out before");
+    assert_eq!(priority_of(&core, "o"), (Urgent, PrioritySetBy::Person));
+
+    let mut after = core_with_service_points();
+    after.restore(through_the_ledger(&core, &idle));
+    assert!(!upstream(&mut after, "m1"), "the restart remembers");
+    assert_eq!(priority_of(&after, "o"), (Urgent, PrioritySetBy::Person));
+    assert!(upstream(&mut after, "m2"), "a new request");
+    assert_eq!(priority_of(&after, "o"), (High, PrioritySetBy::Upstream));
+}
+
+/// A dispatch the robot has yet to answer may be running already: its order is
+/// out of the queue, whether the runtime still awaits the answer or gave it up.
+#[test]
+fn an_order_whose_dispatch_awaits_its_answer_is_assigned() {
+    use OrderPriority::{Low, Normal, Urgent};
+    let robot = Uuid::new_v4();
+    let free = [input(robot, 10.0, 0.0, true)];
+    for gave_up in [false, true] {
+        let (mut core, _) = core_with(&[("o", Low)]);
+        let sent = core.begin_tick(&free).dispatches[0].task_uuid;
+        core.finish_tick();
+        if gave_up {
+            core.dispatch_unanswered(sent, robot);
+        } else {
+            core.set_awaited_answers([sent].into());
+        }
+        core.site.raise_after_ms = Some(0);
+        core.begin_tick(&free);
+        assert_eq!(
+            core.change_priority(&upstreams("o"), Urgent, PrioritySetBy::Person, None),
+            Err(PriorityRefusal::Assigned),
+            "gave up = {gave_up}"
+        );
+        assert_eq!(priority_of(&core, "o"), (Low, PrioritySetBy::Order));
+        core.dispatch_not_taken(sent, robot);
+        core.set_awaited_answers([].into());
+        core.unanswered.clear();
+        core.change_priority(&upstreams("o"), Normal, PrioritySetBy::Person, None)
+            .expect("it waits again");
+    }
+}
+
+/// An order naming its robot whose first drive was taken back to go another way
+/// is still that robot's work: it goes on before a more urgent order that names
+/// the same robot.
+#[test]
+fn a_named_drive_sent_another_way_stays_ahead_of_a_new_urgent_order() {
+    use OrderPriority::{Normal, Urgent};
+    let named = |id: &str, priority| {
+        HostOrder::moving(id, "A")
+            .with_priority(priority)
+            .pinned_to(Some("R-1".to_owned()))
+    };
+    let (mut core, host) = core_with(&[]);
+    host.submit(named("under-way", Normal));
+    let robot = Uuid::new_v4();
+    let free = [with_serial(input(robot, 10.0, 0.0, true), "R-1")];
+    let sent = tick(&mut core, &free);
+    assert_eq!(went(&sent), ["under-way"]);
+    let drive = sent[0].task_uuid;
+    core.find_task_mut(drive).expect("held").go_again();
+    core.task_robot.remove(&drive);
+    core.end_route(robot, drive);
+    host.submit(named("urgent", Urgent));
+
+    assert_eq!(went(&tick(&mut core, &free)), ["under-way"]);
+    assert_eq!(
+        core.change_priority(&upstreams("under-way"), Urgent, PrioritySetBy::Person, None),
+        Err(PriorityRefusal::Assigned)
+    );
+}
+
+/// The wait goes by the rate the clock had: time a paused fleet stood does not
+/// count, whether it resumed or died paused, and the downtime does.
+#[test]
+fn a_wait_counts_at_the_rate_the_clock_had() {
+    use super::super::tests::{fake_wall, set_wall};
+    let idle = [input(Uuid::new_v4(), 10.0, 0.0, false)];
+    let stood = |core: &FleetCore| core.orders()[0].stood_at_level_ms(core.clock.sim_time_ms());
+    for paused in [false, true] {
+        let (mut core, _) = core_with(&[("o", OrderPriority::Low)]);
+        core.set_wall_clock(fake_wall);
+        core.set_rate(4.0).expect("a rate");
+        set_wall(10_000);
+        tick(&mut core, &idle);
+        let before = stood(&core);
+        if paused {
+            core.pause().expect("it runs");
+        }
+        let snapshot = through_the_ledger(&core, &idle);
+        set_wall(11_000);
+        let mut after = core_with_service_points();
+        after.set_wall_clock(fake_wall);
+        after.restore(snapshot);
+        let expected = if paused { before } else { before + 4_000 };
+        assert_eq!(stood(&after), expected, "paused = {paused}");
+    }
+}
+
+/// An update waiting for its busy robot waits like any other order.
+#[test]
+fn an_update_order_is_raised_by_waiting_too() {
+    use probe_host_interface::OrderIntent;
+    let (mut core, host) = core_with(&[]);
+    host.submit(HostOrder::from_intent(
+        "SW",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["R-1".to_owned()],
+        },
+    ));
+    let busy = [with_serial(input(Uuid::new_v4(), 10.0, 0.0, false), "R-1")];
+    tick(&mut core, &busy);
+    core.site.raise_after_ms = Some(1);
+    tick(&mut core, &busy);
+    assert_eq!(
+        priority_of(&core, "SW"),
+        (OrderPriority::High, PrioritySetBy::Waiting)
     );
 }

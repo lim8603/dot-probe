@@ -15,6 +15,7 @@ impl FleetCore {
             sim_ms: self.clock.sim_time_ms(),
             wall_ms: (self.wall_clock)(),
             rate: self.clock.rate(),
+            paused: self.clock.is_paused(),
         }
     }
 
@@ -69,7 +70,9 @@ impl FleetCore {
     /// # Errors
     /// Propagates [`probe_clock::ClockError`] if already paused.
     pub fn pause(&mut self) -> Result<(), probe_clock::ClockError> {
-        self.clock.pause()
+        self.clock.pause()?;
+        self.orders.anchor_all_waits(self.clock_reading());
+        Ok(())
     }
 
     /// Resume the sim clock.

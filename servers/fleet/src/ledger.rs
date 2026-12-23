@@ -373,25 +373,31 @@ impl Ledger {
         Ok(Withdrawal::Recorded)
     }
 
-    /// Whether `host_system` has an unfinished order under `external_id`, taken
-    /// in by a tick or not.
+    /// Whether the order `key` names is unfinished, taken in by a tick or not;
+    /// `None` for one the ledger does not hold. An upstream's order is looked for
+    /// among those of `host_system`, an unfinished one before those that ended.
     ///
     /// # Errors
     ///
     /// Any database error.
-    pub async fn has_open_order(
+    pub async fn order_is_open(
         &self,
         host_system: &str,
-        external_id: &str,
-    ) -> Result<bool, sqlx::Error> {
+        key: &crate::fleet_core::OrderKey,
+    ) -> Result<Option<bool>, sqlx::Error> {
+        let (id, external_id) = match key {
+            crate::fleet_core::OrderKey::Id(id) => (Some(id), None),
+            crate::fleet_core::OrderKey::External { external_id, .. } => (None, Some(external_id)),
+        };
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM ledger.orders \
-                             WHERE host_system = $1 AND external_id = $2 \
-                               AND finished_at IS NULL AND state <> 'rejected')",
+            "SELECT finished_at IS NULL FROM ledger.orders \
+              WHERE order_id = $1 OR (host_system = $2 AND external_id = $3) \
+              ORDER BY finished_at IS NULL DESC LIMIT 1",
         )
+        .bind(id)
         .bind(host_system)
         .bind(external_id)
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await
     }
 

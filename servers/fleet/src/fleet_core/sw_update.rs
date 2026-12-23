@@ -153,6 +153,7 @@ impl FleetCore {
         // there is nothing to over-expose.
         self.orders
             .accept(aggregate, order.external_id.clone(), None);
+        self.orders.anchor_clocks(order_id, self.clock_reading());
 
         let mut mission_ids = Vec::with_capacity(targets.len());
         for (robot_id, serial, park) in &targets {

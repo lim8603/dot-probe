@@ -617,7 +617,7 @@ fn settle_unreadable_doc() {}
     request_body = wire::ChangeOrderPriorityBody,
     responses(
         (status = 200, description = "In effect.", body = wire::OrderPriorityChanged),
-        (status = 202, description = "In effect, but the ledger has not recorded it yet; the record follows once it does", body = wire::OrderPriorityChanged),
+        (status = 202, description = "In effect, but the ledger has not recorded it yet. The record follows once it does; a fleet that stops before then comes back with the old priority", body = wire::OrderPriorityChanged),
         (status = 400, description = "Not one of the four levels, or the body is not JSON", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "Below Manager", body = ErrorBody),
