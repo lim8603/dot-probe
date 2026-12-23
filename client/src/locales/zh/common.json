@@ -131,7 +131,7 @@
   "versions": {
     "tab": "版本",
     "loading": "正在加载版本…",
-    "error": "无法加载版本",
+    "error": "无法加载版本：{{detail}}",
     "empty": "没有版本记录",
     "current": "当前",
     "column": {

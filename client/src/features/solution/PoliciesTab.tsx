@@ -184,6 +184,8 @@ export default function PoliciesTab({
     }
   } else if (applied.state === 'other') {
     notes.push({ key: 'other', text: t('detail.policies.appliedOther'), tone: 'text.secondary' });
+  } else if (applied.state === 'noSession') {
+    notes.push({ key: 'noSession', text: t('detail.policies.appliedNoSession'), tone: 'probe.warningText' });
   } else if (applied.state === 'failed') {
     notes.push({ key: 'failed', text: t('detail.policies.appliedFailed', { reason: applied.reason }), tone: 'probe.warningText' });
   }

@@ -24,7 +24,8 @@ interface OverlayResponse {
   version: number;
 }
 
-export type SaveOutcome = 'saved' | 'conflict' | 'refused' | 'error';
+/** How a save ended; a failure that is neither a conflict nor a refusal carries its reason. */
+export type SaveOutcome = 'saved' | 'conflict' | 'refused' | { failed: string };
 
 export interface OverlayDocumentState {
   /** Last version the server confirmed; the save baseline. */
@@ -97,7 +98,7 @@ export function useOverlayDocument(solutionId: string | undefined): OverlayDocum
 
   const save = useCallback(
     async (next: OverlayDocument): Promise<SaveOutcome> => {
-      if (!solutionId) return 'error';
+      if (!solutionId) return { failed: 'no solution' };
       setSaving(true);
       setConflict(false);
       setRefusedReason(null);
@@ -119,7 +120,7 @@ export function useOverlayDocument(solutionId: string | undefined): OverlayDocum
           setRefusedReason(err.message);
           return 'refused';
         }
-        return 'error';
+        return { failed: err instanceof Error ? err.message : String(err) };
       } finally {
         setSaving(false);
       }

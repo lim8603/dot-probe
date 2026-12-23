@@ -20,7 +20,7 @@ const REFRESH_MS = 3000;
 export default function DriveLimitsSection({ load }: { load: (signal: AbortSignal) => Promise<LiveDriveLimits> }) {
   const { t } = useTranslation('solution');
   const [open, setOpen] = useState(false);
-  const [state, setState] = useState<{ limits: LiveDriveLimits } | { failed: true } | null>(null);
+  const [state, setState] = useState<{ limits: LiveDriveLimits } | { failed: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -28,8 +28,8 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
     pollEvery(REFRESH_MS, left.signal, (signal) =>
       load(signal)
         .then((limits) => setState({ limits }))
-        .catch(() => {
-          if (!left.signal.aborted) setState({ failed: true });
+        .catch((err: unknown) => {
+          if (!left.signal.aborted) setState({ failed: err instanceof Error ? err.message : String(err) });
         }),
     );
     return () => left.abort();
@@ -60,7 +60,9 @@ export default function DriveLimitsSection({ load }: { load: (signal: AbortSigna
       {open && state && (
         <Stack spacing={0.5}>
           {'failed' in state ? (
-            <Typography sx={{ fontSize: fs.help, color: 'probe.warningText' }}>{t('driveLimits.live.failed')}</Typography>
+            <Typography sx={{ fontSize: fs.help, color: 'probe.warningText' }}>
+              {t('driveLimits.live.failed', { detail: state.failed })}
+            </Typography>
           ) : limits === null || !limits.reported ? (
             <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('driveLimits.live.notReported')}</Typography>
           ) : (

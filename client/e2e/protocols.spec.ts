@@ -404,3 +404,17 @@ test('instance port protocol -> read by the editor -> save -> protocol pin row o
   await expect(refRow).toContainText('예정');
   await expect(refRow).toContainText('1대');
 });
+
+test('versions and references that cannot be read say why, and do not read as none', async ({ page }) => {
+  const refuse = (pattern: string, error: string) =>
+    page.route(pattern, (route) => route.fulfill({ status: 500, json: { error } }));
+  await refuse('**/api/v1/protocols/*/versions', 'the lineage is locked');
+  await refuse('**/api/v1/protocols/*/pins', 'the pins are locked');
+  await page.goto('/master/protocols');
+  await page.getByTestId('protocol-name').first().click();
+  await page.getByTestId('detail-tab-versions').click();
+  await expect(page.getByText('버전을 불러오지 못했습니다: the lineage is locked')).toBeVisible();
+  await page.getByTestId('detail-tab-references').click();
+  await expect(page.getByText('참조 솔루션을 불러오지 못했습니다: the pins are locked')).toBeVisible();
+  await expect(page.getByText('참조하는 솔루션이 없습니다')).toHaveCount(0);
+});

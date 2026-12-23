@@ -135,7 +135,8 @@ export default function BackgroundEditorView() {
     navigate(LIST_PATH, { ...options, state: { ...back, name: map?.name ?? '' } satisfies BackgroundEditorReturn });
 
   let problem: string | null = null;
-  if (versions.error || source.error) problem = t('backgrounds.editor.loadFailed');
+  const unread = versions.error ?? source.error;
+  if (unread) problem = t('backgrounds.editor.loadFailed', { detail: unread });
   else if (!versions.loading && !fromVersion) problem = t('backgrounds.editor.noVersion');
 
   return (

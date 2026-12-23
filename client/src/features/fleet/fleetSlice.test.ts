@@ -32,6 +32,8 @@ import reducer, {
   statusFilterToggled,
   timelineCleared,
   timelineSeeded,
+  opsMoreFailed,
+  opsMoreLoading,
   opsMorePageLoaded,
   opsMoreReset,
   TIMELINE_LIMIT,
@@ -434,6 +436,13 @@ describe('fleet slice — unified timeline', () => {
     state = reducer(state, opsMoreReset());
     expect(state.opsMore.older).toEqual([]);
     expect(state.opsMore.nextCursor).toBeNull();
+  });
+
+  it('a page that failed keeps its reason until the next try, and leaves the list open for one', () => {
+    let state = reducer(initialState(), opsMoreLoading());
+    state = reducer(state, opsMoreFailed('the history is off'));
+    expect(state.opsMore).toMatchObject({ loading: false, exhausted: false, error: 'the history is off' });
+    expect(reducer(state, opsMoreLoading()).opsMore.error).toBeNull();
   });
 
   it('seeding also respects the cap', () => {

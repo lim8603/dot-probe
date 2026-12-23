@@ -263,7 +263,7 @@ function OrderDialog({
   const [submitting, setSubmitting] = useState(false);
 
   const [lines, setLines] = useState<ReleaseLine[]>([]);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [payloads, setPayloads] = useState<Payload[]>([]);
   const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
   const [recentTemplates, setRecentTemplates] = useState<string[]>(storedRecentTemplates);
@@ -330,7 +330,7 @@ function OrderDialog({
   useEffect(() => {
     if (!open) return;
     reset();
-    setLoadError(false);
+    setLoadError(null);
     let alive = true;
     fetchAllPages<SwRelease>('/sw-releases', { sort: 'created_at:desc' })
       .then((releases) => {
@@ -347,8 +347,8 @@ function OrderDialog({
         }
         setLines([...byPackage.values()]);
       })
-      .catch(() => {
-        if (alive) setLoadError(true);
+      .catch((err: unknown) => {
+        if (alive) setLoadError(err instanceof Error ? err.message : String(err));
       });
     fetchAllPages<Payload>('/payloads', { sort: 'name:asc' })
       .then((rows) => {
@@ -848,8 +848,8 @@ function OrderDialog({
               name={t('order.selectLine')}
               placeholder={t('order.selectLine')}
               noOptionsText={t('order.noPick')}
-              error={loadError}
-              helperText={loadError ? t('order.loadError') : undefined}
+              error={loadError !== null}
+              helperText={loadError !== null ? t('order.loadError', { detail: loadError }) : undefined}
               dataAttr="data-order-line"
             />
             <PickField

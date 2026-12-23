@@ -82,10 +82,8 @@ export function useOrderSim(url: string | null): OrderSimState {
 export interface RunControlState {
   /** Waiting for a response; locks the buttons. */
   busy: boolean;
-  /** The last attempt failed (e.g. permission). */
-  failed: boolean;
-  /** Why, in the operator's language, when the simulator gave the failure a code. */
-  reason: string | null;
+  /** Why the last attempt failed (e.g. permission); null when it did not. */
+  failure: string | null;
   send: (action: SimControl) => void;
 }
 
@@ -102,26 +100,23 @@ export interface RunControlState {
 export function useRunControl(url: string): RunControlState {
   const token = useAppSelector((s) => s.auth.fleetToken);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [reason, setReason] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const send = useCallback(
     (action: SimControl) => {
       if (!token) return;
       setBusy(true);
-      setFailed(false);
-      setReason(null);
+      setFailure(null);
       void controlSim(url, token, action)
         .catch((e: unknown) => {
-          setFailed(true);
-          setReason(e instanceof OrderSimRequestError && e.problem?.reason_code ? e.message : null);
+          setFailure(e instanceof Error ? e.message : String(e));
         })
         .finally(() => setBusy(false));
     },
     [token, url],
   );
 
-  return { busy, failed, reason, send };
+  return { busy, failure, send };
 }
 
 /**

@@ -96,6 +96,7 @@ import {
   fetchRewindWindowAtWall,
   frameAt,
   isRecordingOff,
+  rewindErrorOf,
   localClock,
   localClockFrom,
   recordedSpans,
@@ -256,6 +257,7 @@ export default function FleetView() {
   const live = pickLive(lives, pickedId);
   // The floor's fleet URLs as one dependency value; empty = its console address is unknown.
   const consoleKey = live?.consoleUrls?.join('\n') ?? '';
+  const consoleError = live?.consoleError ?? null;
   const liveId = live?.id ?? null;
   // The slice follows the pick one render late; until it has switched, nothing it holds is this
   // floor's, and no floor-scoped fetch starts.
@@ -649,8 +651,8 @@ export default function FleetView() {
           }),
         );
       })
-      .catch(() => {
-        if (visitGenRef.current === gen) dispatch(opsMoreFailed());
+      .catch((err: unknown) => {
+        if (visitGenRef.current === gen) dispatch(opsMoreFailed(err instanceof Error ? err.message : String(err)));
       });
   }, [opsBase, dispatch, shownLiveId]);
   // With no live solution the pages clear; a floor switch clears them in the slice. Each floor then
@@ -695,8 +697,7 @@ export default function FleetView() {
         })
         .catch((error: unknown) => {
           if (visitGenRef.current !== gen) return;
-          const unavailable = isRecordingOff(error);
-          dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
+          dispatch(rewindLoadFailed(rewindErrorOf(error)));
         });
     },
     [dispatch, rewindUrl],
@@ -748,8 +749,7 @@ export default function FleetView() {
       .catch((error: unknown) => {
         windowFetchRef.current.inFlight = false;
         if (visitGenRef.current !== gen) return;
-        const unavailable = isRecordingOff(error);
-        dispatch(rewindLoadFailed(unavailable ? 'unavailable' : 'error'));
+        dispatch(rewindLoadFailed(rewindErrorOf(error)));
       });
   }, [rewind, rewindUrl, dispatch]);
 
@@ -1020,7 +1020,11 @@ export default function FleetView() {
     async (robotId: string, pose: Pose | null) => {
       const result = await saveSeed(robotId, pose);
       if (result === 'saved') return;
-      setSeedError(t(`seed.error.${result}`, { robot: robotName(robotId) }));
+      setSeedError(
+        result === 'unregistered'
+          ? t('seed.error.unregistered', { robot: robotName(robotId) })
+          : t('seed.error.saveFailed', { detail: result.failed }),
+      );
     },
     [saveSeed, robotName, t],
   );
@@ -1243,14 +1247,19 @@ export default function FleetView() {
   const silentS = silentMs === null ? null : Math.floor(silentMs / 1000);
   const connection = useMemo(() => {
     if (switching) return { dot: CONN_DOT.connecting, text: t('live.switching', { name: liveName }) };
-    if (consoleKey === '') return { dot: CONN_DOT.disconnected, text: t('live.consoleUnknown', { name: liveName }) };
+    if (consoleKey === '') {
+      const text = consoleError
+        ? t('live.consoleUnread', { name: liveName, detail: consoleError })
+        : t('live.consoleUnknown', { name: liveName });
+      return { dot: CONN_DOT.disconnected, text };
+    }
     if (silentS !== null) return { dot: 'error.main', text: t('live.fleetSilent', { s: silentS }) };
     if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
     if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
     if (fleetNotTaking) return { dot: 'warning.main', text: t(`live.${fleetNotTaking}`) };
     if (connectionStatus === 'connected') return null;
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
-  }, [switching, consoleKey, silentS, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
+  }, [switching, consoleKey, consoleError, silentS, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
   // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
   // their fleets' `/status`; null shows nothing.
   const visibleLiveAlarms =
@@ -1344,7 +1353,13 @@ export default function FleetView() {
                     bgcolor: connection.dot,
                   }}
                 />
-                <Typography variant="body2" color="text.secondary" noWrap data-fleet-stopping={fleetStopping || undefined}>
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  noWrap
+                  title={connection.text}
+                  data-fleet-stopping={fleetStopping || undefined}
+                >
                   {connection.text}
                 </Typography>
               </Stack>
@@ -1524,6 +1539,7 @@ export default function FleetView() {
             onLoadMore={frame ? undefined : loadMoreOps}
             moreAvailable={!frame && !opsMore.exhausted}
             moreLoading={opsMore.loading}
+            moreError={opsMore.error}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}
             onSelectDoor={handleSelectDoor}
@@ -1534,7 +1550,9 @@ export default function FleetView() {
               // No floor, no fleet to order from; the button also must not be live for the moment
               // the list is still being read, only to go dead while the floor connects.
               !live
-                ? t(livesLoading || livesError ? 'live.unreadNoOrders' : 'live.none')
+                ? livesError && !livesLoading
+                  ? t('live.unreadNoOrdersWhy', { detail: livesError })
+                  : t(livesLoading ? 'live.unreadNoOrders' : 'live.none')
                 : elsewhere
                 ? t('live.servingOtherNoOrders')
                 : fleetNotTaking
@@ -1650,7 +1668,9 @@ export default function FleetView() {
           onClose={() => dispatch(rewindExited())}
           sx={{ flexShrink: 0 }}
         >
-          {t(rewind.error === 'unavailable' ? 'rewind.unavailable' : 'rewind.loadFailed')}
+          {rewind.error === 'unavailable'
+            ? t('rewind.unavailable')
+            : t('rewind.loadFailed', { detail: rewind.error.detail })}
         </Alert>
       )}
     </Stack>

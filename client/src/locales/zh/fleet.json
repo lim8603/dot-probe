@@ -12,7 +12,7 @@
     },
     "error": {
       "unregistered": "基准信息中没有匹配 {{robot}} 的机器人。请先登记机器人。",
-      "saveFailed": "初始位置保存失败。"
+      "saveFailed": "初始位置保存失败：{{detail}}"
     }
   },
   "robots": {
@@ -55,6 +55,7 @@
     "ledgerStalled": "无法写入管控数据库 — 不接收新订单，未写入订单的机器人指令暂缓。数据库恢复响应后自动解除。",
     "ledgerStalledNoOrders": "管控数据库无法写入期间不接收新订单",
     "unreadNoOrders": "无法确认正在运行的方案，因此不能下发订单",
+    "unreadNoOrdersWhy": "无法确认正在运行的方案，因此不能下发订单：{{detail}}",
     "disconnectedNoOrders": "未连接管控服务器，无法发送订单",
     "estopLatched": "管控正在保持急停，任务分配与恢复已停止。由管理员解除。",
     "estopRelease": "解除急停",
@@ -63,6 +64,7 @@
     "switching": "正在连接 {{name}} 管控…",
     "fleetSilent": "管控服务器无响应 · 已 {{s}} 秒",
     "consoleUnknown": "无法读取 {{name}} 管控地址",
+    "consoleUnread": "无法读取 {{name}} 管控地址：{{detail}}",
     "servingOther": "该管控当前正在运行其他方案",
     "servingOtherName": "运行中的方案：{{name}}",
     "servingOtherShort": "管控正在运行其他方案",
@@ -843,6 +845,7 @@
     "exportVisible": "导出可见范围",
     "clearFeed": "清空动态",
     "loadMore": "查看更早记录",
+    "loadMoreFailed": "无法加载更早的记录：{{detail}}",
     "loadingMore": "加载中…"
   },
   "battery": "电量",
@@ -1080,7 +1083,7 @@
     "spanEnded": "记录在此中断 — 继续播放将从下一段记录开始",
     "eventMarks": "时间轴事件",
     "unavailable": "回放不可用 — 管控服务器未开启录制",
-    "loadFailed": "加载回放窗口失败"
+    "loadFailed": "加载回放窗口失败：{{detail}}"
   },
   "strip": {
     "asOf": "截至 {{time}}",
@@ -1154,7 +1157,7 @@
     "release": "版本发布",
     "selectLine": "选择系列",
     "selectVersion": "选择版本",
-    "loadError": "无法加载发布列表。",
+    "loadError": "无法加载发布列表：{{detail}}",
     "targets": "目标机器人",
     "noTargets": "尚未选择机器人。",
     "noRobots": "没有正在上报的机器人。",
@@ -1235,6 +1238,8 @@
     "readOnlyBody": "修改这些设置需要管理员及以上权限；当前权限只能查看。",
     "unavailable": "该管控视图未开启录制，无法提供保留设置。",
     "unreachable": "无法连接管控服务器。",
+    "readFailed": "无法读取管控设置：{{detail}}",
+    "noSession": "没有用于管控的登录信息 — 请重新登录。",
     "loading": "加载中…",
     "scope": "该值因管控视图而异。当前修改的是「{{solution}}」背后的管控服务器。",
     "scopeFallback": "当前管控视图",
@@ -1314,7 +1319,8 @@
       "note": "固定为日历日，不可调整"
     },
     "applied": "已应用 · 无需重启 · {{stamp}}",
-    "saveFailed": "保存失败 — 管控服务器无响应，请重试。",
+    "saveFailed": "保存失败：{{detail}}",
+    "saveNoAnswer": "保存失败 — 管控服务器无响应，请重试。",
     "fixToSave": "请先修正输入再保存",
     "unsaved": "未保存的更改：{{count}} 项",
     "cancel": "取消",

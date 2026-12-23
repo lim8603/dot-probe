@@ -19,9 +19,9 @@ export interface SeedPoseEntry {
 
 /**
  * How a save ended. `unregistered` = the robot has no instance (simulator-made or not registered
- * yet), so there is nowhere to store the seed.
+ * yet), so there is nowhere to store the seed. Any other failure carries its reason.
  */
-export type SeedSaveResult = 'saved' | 'unregistered' | 'saveFailed';
+export type SeedSaveResult = 'saved' | 'unregistered' | { failed: string };
 
 /** Narrows `seed_pose`, which the contract types as `unknown` (utoipa emits only a description). */
 function toPose(value: unknown): Pose | null {
@@ -116,7 +116,8 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
       });
       return 'saved';
     } catch (err) {
-      return err instanceof ApiError && err.status === 404 ? 'unregistered' : 'saveFailed';
+      if (err instanceof ApiError && err.status === 404) return 'unregistered';
+      return { failed: err instanceof Error ? err.message : String(err) };
     } finally {
       setSaving(null);
     }

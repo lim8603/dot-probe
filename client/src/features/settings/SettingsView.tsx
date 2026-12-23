@@ -81,7 +81,8 @@ export default function SettingsView() {
   const [base, setBase] = useState<SettingsDraft | null>(null);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [savedUnknown, setSavedUnknown] = useState(false);
+  /** Why the settings could not be read back after a failed save; null while what is saved is known. */
+  const [savedUnknown, setSavedUnknown] = useState<string | null>(null);
   const seeded = useRef(false);
 
   // Seeded once both reads have answered; the clock read refreshes every half minute and must not
@@ -119,9 +120,9 @@ export default function SettingsView() {
         apiClient.get<HostClocks>('/host-clocks'),
       ]);
       setBase(draftOf(Object.fromEntries(rows.map((r) => [r.key, r.value])), clocks));
-      setSavedUnknown(false);
-    } catch {
-      setSavedUnknown(true);
+      setSavedUnknown(null);
+    } catch (error) {
+      setSavedUnknown(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -215,7 +216,7 @@ export default function SettingsView() {
                   {t('settings.readOnlyBanner')}
                 </Alert>
               )}
-              {savedUnknown && (
+              {savedUnknown !== null && (
                 <Alert
                   severity="error"
                   data-settings-save-unknown
@@ -225,7 +226,7 @@ export default function SettingsView() {
                     </Button>
                   }
                 >
-                  {t('settings.saveUnknown')}
+                  {t('settings.saveUnknown', { detail: savedUnknown })}
                 </Alert>
               )}
               {settings.error && <Alert severity="error">{settings.error}</Alert>}
@@ -314,7 +315,7 @@ export default function SettingsView() {
               <Button
                 variant="contained"
                 onClick={() => void onSave()}
-                disabled={locked || busy || savedUnknown || blockers.length > 0 || changes.length === 0}
+                disabled={locked || busy || savedUnknown !== null || blockers.length > 0 || changes.length === 0}
               >
                 {t('settings.save')}
               </Button>
