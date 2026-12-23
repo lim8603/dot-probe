@@ -64,11 +64,15 @@ test('equipment type and instance 2-tier: generic seed, port array, dimensions, 
   const specEditor = page.getByTestId('type-spec-editor');
   await expect(specEditor.getByLabel('정격 출력')).toBeVisible();
   await expect(specEditor.getByRole('combobox', { name: '커넥터 타입' })).toBeVisible();
-  // Validation: a bad number and a missing required field show inline errors.
+  // Validation: a bad number and a missing required field show inline errors. The rated power is
+  // the one required field of a charger (ADR-114).
   await specEditor.getByLabel('정격 출력').fill('칠');
   await page.getByTestId('edit-toggle-save').click();
   await expect(specEditor.getByText('숫자만 입력할 수 있습니다')).toBeVisible();
-  await expect(specEditor.getByText('필수 항목입니다')).toBeVisible();
+  await expect(specEditor.getByText('필수 항목입니다')).toHaveCount(0);
+  await specEditor.getByLabel('정격 출력').fill('');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(specEditor.getByText('필수 항목입니다')).toHaveCount(1);
   // Dimensions: one field per axis plus a unit cell.
   await page.getByLabel('폭 W (mm)').fill('250');
   await page.getByLabel('높이 H (mm)').fill('400');
