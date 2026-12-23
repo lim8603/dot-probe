@@ -2017,6 +2017,10 @@ fn external_id_conflict() -> SubmitOrderResponse {
     }
 }
 
+/// The longest `message_id` a priority request may carry: the order's row keeps
+/// the newest of them, and a UUID takes 36.
+const MAX_MESSAGE_ID: usize = 64;
+
 /// The priority an order asks for, normal when it names none.
 ///
 /// A number that names no level is refused: read as the nearest one, a mistaken
@@ -2617,6 +2621,13 @@ impl OrderService for OrderGrpc {
             return Err(Status::invalid_argument("priority is required"));
         }
         let to = order_priority(req.priority)?;
+        let request = req
+            .envelope
+            .map(|envelope| envelope.message_id)
+            .filter(|id| !id.is_empty());
+        if request.as_ref().is_some_and(|id| id.len() > MAX_MESSAGE_ID) {
+            return Err(Status::invalid_argument("message_id is too long"));
+        }
         let ledger = match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
@@ -2636,10 +2647,6 @@ impl OrderService for OrderGrpc {
             source: crate::order::OrderSource::from(system),
             external_id: req.external_id.clone(),
         };
-        let request = req
-            .envelope
-            .map(|envelope| envelope.message_id)
-            .filter(|id| !id.is_empty());
         let (reply, verdict) = oneshot::channel();
         let not_answering = || Status::unavailable("the fleet loop is not answering");
         self.commands
@@ -2664,8 +2671,9 @@ impl OrderService for OrderGrpc {
                 }
                 None
             }
-            Err(Refusal::Unknown) => {
-                // The core forgets an order that ended, the ledger does not.
+            Err(judged @ (Refusal::Unknown | Refusal::Ended)) => {
+                // The core forgets an order that ended, the ledger does not; and
+                // a refused order's id may name a newer one still on its way in.
                 let open = match &ledger {
                     Some(ledger) => ledger
                         .order_is_open(&crate::ledger::snake_name(&system), &key)
@@ -2678,12 +2686,11 @@ impl OrderService for OrderGrpc {
                 };
                 Some(match open {
                     Some(true) => PriorityRefusal::NotTakenIn,
-                    Some(false) => PriorityRefusal::Ended,
-                    None => PriorityRefusal::UnknownOrder,
+                    None if judged == Refusal::Unknown => PriorityRefusal::UnknownOrder,
+                    Some(false) | None => PriorityRefusal::Ended,
                 })
             }
             Err(Refusal::NotTakenIn) => Some(PriorityRefusal::NotTakenIn),
-            Err(Refusal::Ended) => Some(PriorityRefusal::Ended),
             Err(Refusal::Assigned) => Some(PriorityRefusal::Assigned),
         };
         Ok(Response::new(ChangeOrderPriorityResponse {

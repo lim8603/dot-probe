@@ -65,7 +65,7 @@
 - **다시 보낸 요청은 `envelope.message_id` 를 그대로 쓴다.** 관제는 주문마다 실행한 요청 이름을 최근 16 개까지 기억하고(재시작 뒤에도), 이미 한 요청이면 아무것도 바꾸지 않고 성공으로 답한다 — 그 사이 사람이 바꾼 급을 옛 요청이 되돌리지 않는다(R1).
 - 상위에는 원장에 쓴 뒤에 답하고, 5 초 안에 못 쓰면 `UNAVAILABLE`(급은 적용됨 · 다시 보내면 된다). 콘솔은 다른 사람 조치와 같이 그때 202 를 답한다 — 적용됐고 기록이 뒤따른다. 그 사이 관제가 죽으면 옛 급으로 돌아온다(R5). 바뀐 급은 주문 행에, 누가 · 무엇에서 무엇으로는 `ledger.order_events` 의 `PriorityChanged`(`by` = upstream · person · waiting · 사람이면 `actor_sub` · `actor_role`)에. 마이그레이션은 없다.
 - 저절로 올리기 = 현장 정책 `orders.waiting`(`keep` 기본 · `raise`) · `orders.raise_after_s`(기본 1800 · 1 – 86400). 한 급에서 그 시간만큼 기다릴 때마다 한 단계씩, URGENT 까지. URGENT 까지 올리지 않으면 급한 주문이 이어질 때 낮은 주문이 끝내 못 나간다. 사람이나 상위가 급을 바꾸면 기다린 시간은 그때부터 다시 센다. 재시작으로 멈춘 시간도 그때까지의 배속으로 기다린 시간이다. 일시 정지한 시간은 세지 않는다.
-- 급한 주문의 충전 조기 종료(TASK-215 S13) = 현장 정책 `charge.release_for_urgent`(`off` 기본 · `urgent` · `high` = 높음 이상) · `charge.release_for_urgent_soc`(기본 0.5 · 켜면 `low_soc` 보다 커야 한다). 다른 로봇이 못 받는 일에만, 일반 일의 하한(`release_for_work_soc` 0.8)보다 일찍 푼다. 저절로 올라간 급은 세지 않는다 — 급하다고 한 사람이 없는데 충전을 끊지 않게.
+- 급한 주문의 충전 조기 종료(TASK-215 S13) = 현장 정책 `charge.release_for_urgent`(`off` 기본 · `urgent` · `high` = 높음 이상) · `charge.release_for_urgent_soc`(기본 0.5 · 켜면 `low_soc` 보다 커야 한다). 다른 로봇이 못 받는 일에만(로봇을 지정한 주문은 빼고 — 그 로봇의 충전이 끝나기를 기다린다), 일반 일의 하한(`release_for_work_soc` 0.8)보다 일찍 푼다. 저절로 올라간 급은 세지 않는다 — 급하다고 한 사람이 없는데 충전을 끊지 않게.
 - 화면의 주문 줄은 `priority_by`(order · upstream · person · waiting)로 누가 정한 급인지 가른다.
 
 ## 대안

@@ -2372,3 +2372,38 @@ async fn a_priority_change_tells_an_order_on_its_way_in_from_an_unknown_one() {
         .await
         .unwrap();
 }
+
+/// A refused order's id may name a newer order still on its way in: the answer
+/// is about the newer one.
+#[tokio::test]
+async fn a_refused_orders_id_taken_again_is_not_told_as_ended() {
+    use probe_proto::order::{OrderPriority as Wire, PriorityRefusal};
+
+    let Some((_, pool)) = ledger().await else {
+        return;
+    };
+    // No robots: the first order is refused `FleetNotReady`.
+    let fleet = fleet(&pool, false);
+    let ext = external_id(PREFIX);
+    assert!(submit(&fleet.grpc, transport(&ext, "B")).await.success);
+    wait_until("the refusal", || fleet.host.status_of(&ext).is_some()).await;
+    let grpc = OrderGrpc::new(
+        QueuedHost::new("order-sim", HostSystem::Simulator),
+        fleet.intake.clone(),
+    )
+    .with_commands(fleet.handle.commands.clone());
+    let refusal = async || {
+        ask_priority(&grpc, &ext, Some(Wire::High))
+            .await
+            .unwrap()
+            .refusal()
+    };
+    assert_eq!(refusal().await, PriorityRefusal::Ended);
+    assert!(submit(&grpc, transport(&ext, "B")).await.success);
+    assert_eq!(refusal().await, PriorityRefusal::NotTakenIn);
+    sqlx::query("DELETE FROM ledger.orders WHERE external_id = $1")
+        .bind(&ext)
+        .execute(&pool)
+        .await
+        .unwrap();
+}

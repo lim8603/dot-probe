@@ -92,7 +92,7 @@ message MessageEnvelope {
 |---|---|---|
 | `session_id` | 지금 누구와 어느 회차로 일하는가 | 제공자가 `OpenSession` 으로 발행 · 그 뒤 모든 요청이 싣는다 · 제공자는 지금 세션과 **같은** 번호만 받고 나머지는 `FAILED_PRECONDITION`(`stale_session`) |
 | `correlation_id` | 같은 요청이 다시 왔는가(티켓) | 실행 · 결과를 기다리며 재전송되는 요청은 기다림을 가진 쪽이 발행 때 티켓을 만들어 저장 · 재전송은 같은 티켓 · 결과도 같은 티켓을 가리킨다 · 받는 쪽은 처리한 티켓이면 새로 만들지 않고 결과를 다시 준다 |
-| `message_id` | 이 전송 한 번 | 전송마다 새 UUID(로그 · 추적) |
+| `message_id` | 이 전송 한 번 | 전송마다 새 UUID(로그 · 추적) · **예외 = `OrderService` 의 `CancelOrder` · `ChangeOrderPriority`**: 답을 잃고 다시 보내는 요청은 같은 `message_id` 를 쓴다(여기서 `correlation_id` 는 주문을 가리키는 데 쓰여, 한 주문의 여러 요청을 가르지 못한다) |
 
 상태를 통째로 미는 메시지의 순서(어느 쪽이 최신인가)는 봉투가 아니라 메시지의 `generation` 이 같은 세션 안에서 가린다. 빈 `session_id` · 빈 티켓은 한 판 동안 이전 거동으로 받는다.
 

@@ -3835,7 +3835,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrderPriorityChanged"];
                 };
             };
-            /** @description In effect, but the ledger has not recorded it yet. The record follows once it does; a fleet that stops before then comes back with the old priority */
+            /** @description In effect, and not yet confirmed in the ledger. The record follows; a fleet that stops before it is written comes back with the old priority */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -3882,6 +3882,15 @@ export interface operations {
             };
             /** @description The order has ended, is already assigned to a robot, or is not taken in yet */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The order ledger could not be read */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

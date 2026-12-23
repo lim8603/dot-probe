@@ -617,12 +617,13 @@ fn settle_unreadable_doc() {}
     request_body = wire::ChangeOrderPriorityBody,
     responses(
         (status = 200, description = "In effect.", body = wire::OrderPriorityChanged),
-        (status = 202, description = "In effect, but the ledger has not recorded it yet. The record follows once it does; a fleet that stops before then comes back with the old priority", body = wire::OrderPriorityChanged),
+        (status = 202, description = "In effect, and not yet confirmed in the ledger. The record follows; a fleet that stops before it is written comes back with the old priority", body = wire::OrderPriorityChanged),
         (status = 400, description = "Not one of the four levels, or the body is not JSON", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "Below Manager", body = ErrorBody),
         (status = 404, description = "This fleet holds no such order", body = ErrorBody),
         (status = 409, description = "The order has ended, is already assigned to a robot, or is not taken in yet", body = ErrorBody),
+        (status = 500, description = "The order ledger could not be read", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

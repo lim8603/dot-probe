@@ -587,8 +587,9 @@ struct Batch {
     events: Vec<OrderStatusReport>,
     /// Acts on orders, in the order they were carried out.
     acts: Vec<Act>,
-    /// Robot payload memory changes, in the order they were made. They belong
-    /// to no order, so a per-order retry commits them on their own.
+    /// Robot payload memory changes, in the order they were made. A per-order
+    /// retry commits those an ending order made with that order, so none is
+    /// ended with its payload forgotten, and the rest on their own.
     payloads: Vec<PayloadRow>,
     /// Fleet state rows as they last stood, by robot and kind: a body to
     /// write, or `None` to delete. They belong to no order, as payloads.
@@ -697,6 +698,11 @@ impl Batch {
             .partition(|a| a.order_id == order_id);
         part.acts = mine;
         self.acts = rest;
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.payloads)
+            .into_iter()
+            .partition(|p| p.order_id == Some(order_id));
+        part.payloads = mine;
+        self.payloads = rest;
         part
     }
 
@@ -741,8 +747,8 @@ impl Batch {
         }
     }
 
-    /// Split off the robot payload and fleet state rows, which belong to no
-    /// order.
+    /// Split off the fleet state rows and the robot payload rows not taken with
+    /// their order: these belong to none here.
     fn take_payloads(&mut self) -> Self {
         Self {
             payloads: std::mem::take(&mut self.payloads),
@@ -948,15 +954,18 @@ async fn flush(
             Ok(())
         }
         Err(sqlx::Error::Database(first)) => {
-            let ids = batch.order_ids();
             let mut failed = Batch::default();
             let mut last = None;
-            let payloads = batch.take_payloads();
-            let parts = ids
+            let mut parts: Vec<(Option<Uuid>, Batch)> = batch
+                .order_ids()
                 .into_iter()
                 .map(|id| (Some(id), batch.take_order(id)))
-                .chain((!payloads.is_empty()).then_some((None, payloads)));
-            for (id, mut part) in parts.collect::<Vec<_>>() {
+                .collect();
+            let payloads = batch.take_payloads();
+            if !payloads.is_empty() {
+                parts.push((None, payloads));
+            }
+            for (id, mut part) in parts {
                 match commit(pool, &part, system).await {
                     Ok(seqs) => {
                         publish(pool, host, &part, &seqs).await;
@@ -1350,5 +1359,29 @@ mod tests {
 
         outbox.offer_stamped(LedgerOffer::default());
         assert_eq!(outbox.wants(&held), HashSet::from([order]), "let go");
+    }
+
+    /// Where each order is retried alone, what its ending left aboard a robot
+    /// goes with it; a payload a person settled goes with no order.
+    #[test]
+    fn an_order_retried_alone_takes_its_payload_mark_along() {
+        let (order, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mark = |order_id: Option<Uuid>| {
+            Message::Payload(Box::new(PayloadRow {
+                robot_id: Uuid::new_v4(),
+                aboard: true,
+                order_id,
+                actor: None,
+                done: None,
+            }))
+        };
+        let mut batch = Batch::default();
+        for message in [mark(Some(order)), mark(None), mark(Some(other))] {
+            batch.push(message);
+        }
+        let part = batch.take_order(order);
+        assert_eq!(part.payloads.len(), 1);
+        assert_eq!(part.payloads[0].order_id, Some(order));
+        assert_eq!(batch.payloads.len(), 2);
     }
 }
