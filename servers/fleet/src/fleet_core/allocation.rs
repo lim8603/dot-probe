@@ -7,6 +7,7 @@ use super::{
     Interrupt, InterruptIntent, Lap, LeftWaiting, NodeHolds, Phase, PlaceEstimates, PlanError,
     Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
+use crate::order::OrderPriority;
 use std::cmp::Reverse;
 
 impl FleetCore {
@@ -645,12 +646,10 @@ impl FleetCore {
 
     /// How urgent the order `task` works for is (higher = more urgent); normal
     /// for a task of no order.
-    pub(super) fn task_priority(&self, task: Uuid) -> u32 {
+    pub(super) fn task_priority(&self, task: Uuid) -> OrderPriority {
         self.mission_of_task(task)
             .and_then(|mission| self.orders.record_of_mission(mission))
-            .map_or(probe_host_interface::NORMAL_PRIORITY, |r| {
-                r.order().spec().priority
-            })
+            .map_or(OrderPriority::Normal, |r| r.order().spec().priority)
     }
 }
 

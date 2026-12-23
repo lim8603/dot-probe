@@ -146,7 +146,7 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// Content hash of a roster — what lets the fleet answer "same as before" and
 /// makes re-sending free (ADR-039).
 ///
-/// Covers the robot id, the serial, the capability ids, the footprint, the
+/// Covers the robot id, the serial, the capability ids and their parameters, the footprint, the
 /// deviation limits, the drive facts and the model, in a fixed order. Position
 /// must not matter: two rosters
 /// that declare the same thing have to hash the same, or the no-op never fires
@@ -158,8 +158,10 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
         .map(|c| {
             let mut caps: Vec<&str> = c.capabilities.iter().map(String::as_str).collect();
             caps.sort_unstable();
+            let mut params: Vec<_> = c.capability_params.iter().collect();
+            params.sort_unstable();
             format!(
-                "{}\u{1f}{}\u{1f}{}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
+                "{}\u{1f}{}\u{1f}{}\u{1f}{params:?}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
                 c.robot_id,
                 c.serial_number,
                 caps.join("\u{1e}"),
@@ -2028,6 +2030,28 @@ mod tests {
     #[test]
     fn an_empty_roster_hashes_unlike_a_populated_one() {
         assert_ne!(roster_hash(&[]), roster_hash(&[config("SIM-01", &[])]));
+    }
+
+    /// A parameter changed or taken away is a new roster, or the fleet would keep
+    /// the old one; the order the parameters are listed in is not.
+    #[test]
+    fn a_changed_capability_parameter_changes_the_hash() {
+        let with = |params: &[(&str, &str)]| {
+            let mut c = config("SIM-01", &["docking", "manipulation"]);
+            c.capability_params = params
+                .iter()
+                .map(|(id, param)| ((*id).to_owned(), (*param).to_owned()))
+                .collect();
+            roster_hash(&[c])
+        };
+        let reach = ("manipulation", r#"{"max_reach_mm":900}"#);
+        let dock = ("docking", "{}");
+        assert_ne!(
+            with(&[reach]),
+            with(&[("manipulation", r#"{"max_reach_mm":700}"#)])
+        );
+        assert_ne!(with(&[reach]), with(&[]));
+        assert_eq!(with(&[reach, dock]), with(&[dock, reach]));
     }
 
     /// Capability ids are separated, so `["ab","c"]` and `["a","bc"]` cannot

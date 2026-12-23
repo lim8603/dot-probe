@@ -723,7 +723,9 @@ fn frame_inputs(
             input.model_id = Some(model.clone());
             input.footprint = Some(*body);
         }
-        input.battery = robot["battery"].as_f64().unwrap_or(input.battery);
+        let battery = robot["battery"].as_f64();
+        input.battery = battery.unwrap_or(f64::NAN);
+        input.battery_said = battery.is_some();
         inputs.push(input);
     }
     for _ in 0..waiting.unwrap_or(0) {

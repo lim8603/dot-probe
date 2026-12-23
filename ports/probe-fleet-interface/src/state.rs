@@ -463,12 +463,24 @@ pub struct RobotStateUpdated {
 
 /// One slot's own load sensor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SlotLoad {
     /// The slot's id in the robot model's payload deck.
     pub slot: String,
     /// `Some(true)` a payload in the slot, `Some(false)` none, `None` not
     /// readable.
     pub load: Option<bool>,
+}
+
+impl SlotLoad {
+    /// What the sensor of `slot` reads.
+    #[must_use]
+    pub fn new(slot: impl Into<String>, load: Option<bool>) -> Self {
+        Self {
+            slot: slot.into(),
+            load,
+        }
+    }
 }
 
 impl RobotStateUpdated {

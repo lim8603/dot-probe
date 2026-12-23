@@ -103,6 +103,30 @@ fn validate_seed_pose(pose: Option<&Value>) -> ApiResult<()> {
     }
 }
 
+/// Checks the unit's own capability parameters against the capabilities it
+/// declares: its own list, or its model's when it has none.
+async fn validate_params_override(
+    pool: &sqlx::PgPool,
+    body: &UpsertRobotInstance,
+) -> ApiResult<()> {
+    let Some(params) = &body.capability_params_override else {
+        return Ok(());
+    };
+    let inherited: Option<Value> = if body.capabilities_override.is_some() {
+        None
+    } else {
+        sqlx::query_scalar("SELECT capabilities FROM robot_models WHERE id = $1")
+            .bind(body.model_id)
+            .fetch_optional(pool)
+            .await?
+    };
+    super::capabilities::validate_params(
+        params,
+        body.capabilities_override.as_ref().or(inherited.as_ref()),
+        Subject::Robot,
+    )
+}
+
 /// A robot goes by its serial. The fleet refuses a roster with a nameless robot
 /// whole, so one saved blank would keep every other robot of it out too.
 fn validate_serial(serial_number: &str) -> ApiResult<()> {
@@ -946,13 +970,7 @@ async fn create(
     validate_serial(&body.serial_number)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
-    if let Some(params) = &body.capability_params_override {
-        super::capabilities::validate_params(
-            params,
-            body.capabilities_override.as_ref(),
-            Subject::Robot,
-        )?;
-    }
+    validate_params_override(&state.pool, &body).await?;
     let id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO robot_instances
             (model_id, serial_number, capabilities_override, capability_params_override,
@@ -982,13 +1000,7 @@ async fn update(
     validate_serial(&body.serial_number)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
-    if let Some(params) = &body.capability_params_override {
-        super::capabilities::validate_params(
-            params,
-            body.capabilities_override.as_ref(),
-            Subject::Robot,
-        )?;
-    }
+    validate_params_override(&state.pool, &body).await?;
     let updated = sqlx::query_scalar::<_, Uuid>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,

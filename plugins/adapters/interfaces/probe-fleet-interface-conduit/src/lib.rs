@@ -179,10 +179,7 @@ pub fn load_aboard_from_pb(load: Option<&pb::LoadAboard>) -> LoadAboard {
         Ok(pb::LoadState::Laden) => LoadAboard::Laden(
             load.payloads
                 .iter()
-                .map(|p| AboardPayload {
-                    payload: said(&p.payload),
-                    slot: said(&p.slot),
-                })
+                .map(|p| AboardPayload::new(said(&p.payload), said(&p.slot)))
                 .collect(),
         ),
         _ => LoadAboard::Unknown,
@@ -300,10 +297,7 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state.slot_loads = msg
         .slot_loads
         .iter()
-        .map(|s| SlotLoad {
-            slot: s.slot.clone(),
-            load: equipment::load_from_pb(s.load),
-        })
+        .map(|s| SlotLoad::new(s.slot.clone(), equipment::load_from_pb(s.load)))
         .collect();
     state.doors_left_open = equipment::doors_left_open_from_pb(&msg.doors_left_open);
     state.system_reset_refusals =
@@ -3136,14 +3130,8 @@ mod tracer {
                 AboardPayload::named("tray"),
             ]),
             LoadAboard::Laden(vec![
-                AboardPayload {
-                    payload: Some("tote".into()),
-                    slot: Some("A1".into()),
-                },
-                AboardPayload {
-                    payload: None,
-                    slot: Some("A2".into()),
-                },
+                AboardPayload::new(Some("tote".into()), Some("A1".into())),
+                AboardPayload::new(None, Some("A2".into())),
             ]),
         ] {
             task.load = load.clone();

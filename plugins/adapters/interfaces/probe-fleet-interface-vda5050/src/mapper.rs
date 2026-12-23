@@ -1,3 +1,4 @@
+use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
     EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
     RobotTaskEvent,
@@ -21,8 +22,20 @@ use crate::types::{
 /// `target_y` from `TaskSpec.parameters` (0 when absent). A task other than
 /// `navigate` becomes one hard-blocking action on the destination node. The order
 /// id is the task id.
-#[must_use]
-pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Order {
+///
+/// # Errors
+/// [`AdapterError::UnsupportedCapability`] for a task that names a slot of the
+/// robot's payload deck: the order has no place for it, and sent without it the
+/// robot would move the payload through whichever slot it chose. See ADR-114.
+pub fn task_spec_to_order(
+    task: &TaskSpec,
+    header: Vda5050Header,
+) -> Result<Vda5050Order, AdapterError> {
+    if let Some(slot) = task.equipment.as_ref().and_then(|e| e.slot.as_ref()) {
+        return Err(AdapterError::UnsupportedCapability(format!(
+            "a VDA5050 order cannot name payload slot `{slot}`"
+        )));
+    }
     let target_node_id = task.target.as_ref().map_or_else(
         || format!("TARGET-{}", &task.task_id.to_string()[..8]),
         |target| target.place().to_owned(),
@@ -80,13 +93,13 @@ pub fn task_spec_to_order(task: &TaskSpec, header: Vda5050Header) -> Vda5050Orde
         actions: vec![],
     };
 
-    Vda5050Order {
+    Ok(Vda5050Order {
         header,
         order_id: task.task_id.to_string(),
         order_update_id: 0,
         nodes: vec![origin, destination],
         edges: vec![edge],
-    }
+    })
 }
 
 /// The upstream's extra data as VDA5050 action parameters (ADR-036).
@@ -474,6 +487,31 @@ mod tests {
 
     // ── Probe → VDA5050 ─────────────────────────────────────────────
 
+    /// An order has no place for a payload slot: a task that names one is refused,
+    /// not sent without it.
+    #[test]
+    fn a_task_that_names_a_slot_makes_no_order() {
+        let step = |slot: Option<&str>| probe_fleet_interface::equipment::EquipmentStep {
+            equipment_id: "EQ-1".into(),
+            port: "P-1".into(),
+            contact_node: "N-1".into(),
+            level: None,
+            contact_offset: None,
+            dock_tolerance: None,
+            direction: None,
+            protocol: None,
+            comm_id: None,
+            retries: 0,
+            slot: slot.map(str::to_owned),
+        };
+        let task = |slot| TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step(slot));
+        assert!(task_spec_to_order(&task(None), sample_header()).is_ok());
+        assert!(matches!(
+            task_spec_to_order(&task(Some("A2")), sample_header()),
+            Err(AdapterError::UnsupportedCapability(why)) if why.contains("A2")
+        ));
+    }
+
     // RATIONALE: bit-exact sentinel — f64 literals (10.0, 20.0) flow from
     // `TaskSpec` params through `task_spec_to_order` into `NodePosition.x/y`
     // without any arithmetic. Strict equality is the pass-through invariant.
@@ -484,7 +522,7 @@ mod tests {
             .with_target(TaskBinding::node("NODE-A"))
             .with_param("target_x", serde_json::json!(10.0))
             .with_param("target_y", serde_json::json!(20.0));
-        let order = task_spec_to_order(&task, sample_header());
+        let order = task_spec_to_order(&task, sample_header()).expect("an order");
         assert_eq!(order.order_id, task.task_id.to_string());
         assert_eq!(order.nodes.len(), 2);
         assert_eq!(order.nodes[1].node_id, "NODE-A");
@@ -498,7 +536,7 @@ mod tests {
     #[test]
     fn task_spec_to_order_dock() {
         let task = TaskSpec::new(Uuid::new_v4(), "dock").with_target(TaskBinding::node("DOCK-01"));
-        let order = task_spec_to_order(&task, sample_header());
+        let order = task_spec_to_order(&task, sample_header()).expect("an order");
         assert_eq!(order.nodes[1].actions.len(), 1);
         assert_eq!(order.nodes[1].actions[0].action_type, "dock");
     }
@@ -506,7 +544,7 @@ mod tests {
     #[test]
     fn task_spec_to_order_no_target() {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        let order = task_spec_to_order(&task, sample_header());
+        let order = task_spec_to_order(&task, sample_header()).expect("an order");
         // Should auto-generate target node ID
         assert!(order.nodes[1].node_id.starts_with("TARGET-"));
     }

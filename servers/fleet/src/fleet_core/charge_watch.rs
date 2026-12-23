@@ -216,7 +216,7 @@ impl FleetCore {
     /// sends no robot to charge, so there it is not asked for.
     fn soc_unknown_alarm(&mut self, input: &RobotInput, now: u64) -> Option<Alarm> {
         let robot = input.robot_id;
-        if !input.heard || input.battery.is_finite() || self.chargers.is_empty() {
+        if !input.heard || input.battery_said || self.chargers.is_empty() {
             self.soc_unknown_since.remove(&robot);
             return None;
         }
@@ -495,7 +495,7 @@ impl FleetCore {
             let at_charger = self.charge_assignments.get(&robot).is_some_and(|cycle| {
                 matches!(cycle.stage, ChargeStage::Docking | ChargeStage::Charging)
             });
-            if at_charger || input.silent || !input.battery.is_finite() {
+            if at_charger || input.silent || !input.battery_said {
                 self.drain_from.remove(&robot);
                 continue;
             }

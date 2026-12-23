@@ -39,14 +39,14 @@ fn a_transport_pinned_to_a_robot_drops_from_that_robot() {
 /// whenever it came in, and of two alike the one received first.
 #[test]
 fn waiting_orders_go_out_by_urgency_then_as_they_came_in() {
-    use probe_host_interface::{HostOrder, URGENT_PRIORITY};
+    use probe_host_interface::{HostOrder, OrderPriority};
     let mut core = core_with_service_points();
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
     core.set_host(Box::new(host.clone()));
     host.submit(HostOrder::moving("first", "A"));
-    host.submit(HostOrder::moving("low", "A").with_priority(0));
+    host.submit(HostOrder::moving("low", "A").with_priority(OrderPriority::Low));
     host.submit(HostOrder::moving("second", "A"));
-    host.submit(HostOrder::moving("urgent", "A").with_priority(URGENT_PRIORITY));
+    host.submit(HostOrder::moving("urgent", "A").with_priority(OrderPriority::Urgent));
     host.submit(HostOrder::moving("third", "A"));
 
     let sent = run_dispatches(&mut core, &[input(Uuid::new_v4(), 10.0, 0.0, true)]);

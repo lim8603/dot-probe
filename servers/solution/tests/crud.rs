@@ -658,6 +658,53 @@ async fn unknown_id_is_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// A unit's own capability parameters are checked against the capabilities it
+/// declares: its model's, when it lists none of its own.
+#[tokio::test]
+async fn a_units_parameters_name_the_capabilities_it_inherits() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, model) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({"name": "params-amr", "capabilities": ["manipulation"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {model}");
+    for (serial, params, expected) in [
+        (
+            "P-1",
+            json!({"manipulation": {"max_reach_mm": 900}}),
+            StatusCode::CREATED,
+        ),
+        (
+            "P-2",
+            json!({"docking": {}}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "P-3",
+            json!({"manipulation": 900}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let (status, body) = send(
+            &app,
+            "POST",
+            "/api/v1/robot-instances",
+            Some(json!({
+                "model_id": model["id"], "serial_number": serial,
+                "capability_params_override": params,
+            })),
+        )
+        .await;
+        assert_eq!(status, expected, "{serial}: {body}");
+    }
+}
+
 #[tokio::test]
 async fn robot_instance_duplicate_serial_is_409() {
     let Some(app) = router().await else {

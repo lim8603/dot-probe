@@ -414,8 +414,9 @@ message RobotState {
   // on a robot that does not say (ADR-113).
   optional double z = 39;
   // What each slot of the payload deck reads by its own sensor, for a robot with
-  // more than one. A slot that is not listed is not reported. `load` still says
-  // whether anything is aboard at all (ADR-114).
+  // more than one, each slot at most once. A slot that is not listed is not
+  // reported. `load` still says whether anything is aboard at all: PRESENT when any
+  // slot reads PRESENT, ABSENT only when every slot reads ABSENT (ADR-114).
   repeated SlotLoad slot_loads = 40;
 }
 

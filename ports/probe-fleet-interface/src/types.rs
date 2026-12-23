@@ -373,9 +373,19 @@ impl Capabilities {
             .as_object()
             .ok_or_else(|| "is not an object of named terms".to_owned())?;
         for (name, value) in terms {
-            if name.starts_with("max_") || name.starts_with("min_") {
-                if !value.is_number() {
+            let bound = |prefix: &str| name.strip_prefix(prefix);
+            if let Some(quantity) = bound("max_").or_else(|| bound("min_")) {
+                if quantity.is_empty() {
+                    return Err(format!("term `{name}` bounds nothing: name the quantity"));
+                }
+                let Some(bound) = value.as_f64() else {
                     return Err(format!("term `{name}` is a bound and must be a number"));
+                };
+                let most = terms
+                    .get(&format!("max_{quantity}"))
+                    .and_then(Value::as_f64);
+                if name.starts_with("min_") && most.is_some_and(|most| most < bound) {
+                    return Err(format!("term `{name}` is above `max_{quantity}`"));
                 }
             } else if !(is_plain(value)
                 || value
@@ -538,6 +548,7 @@ pub enum LoadAboard {
 
 /// One payload aboard a robot, and where it sits.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AboardPayload {
     /// Its payload type. `None` = not known what.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -549,6 +560,12 @@ pub struct AboardPayload {
 }
 
 impl AboardPayload {
+    /// A payload of type `payload` in slot `slot`, each `None` when not known.
+    #[must_use]
+    pub const fn new(payload: Option<String>, slot: Option<String>) -> Self {
+        Self { payload, slot }
+    }
+
     /// A payload of a known type, in a slot not known.
     #[must_use]
     pub fn named(payload: impl Into<String>) -> Self {

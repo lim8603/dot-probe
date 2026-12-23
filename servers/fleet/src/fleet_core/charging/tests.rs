@@ -1446,6 +1446,15 @@ fn a_robot_that_never_says_its_charge_stands_an_alarm() {
     core.begin_tick(&says(0.85));
     core.finish_tick();
     assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_none(), "said");
+
+    // One that stops saying it is judged by the last it said, and stands it too.
+    let mut unsaid = says(0.85);
+    unsaid[0].battery_said = false;
+    for _ in 0..ticks + 2 {
+        core.begin_tick(&unsaid);
+        core.finish_tick();
+    }
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_some());
 }
 
 /// A robot that needs charging and has had no charge cycle for

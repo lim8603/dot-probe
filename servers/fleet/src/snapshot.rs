@@ -122,6 +122,9 @@ pub struct RobotSnapshot {
     pub prev_fault: RobotFaultState,
     /// Health, replaced as one value on each fold.
     pub health: RobotHealthSnapshot,
+    /// The last state of charge the robot said, kept through reports without
+    /// one. See [`known_battery`](Self::known_battery).
+    pub last_battery: Option<f64>,
     /// The task this robot is currently executing, if any.
     pub current_task: Option<Uuid>,
     /// The mission the robot reports it is executing. See ADR-051.
@@ -266,6 +269,7 @@ impl RobotSnapshot {
             prev_paused: false,
             prev_fault: RobotFaultState::None,
             health: RobotHealthSnapshot::offline(),
+            last_battery: None,
             current_task: None,
             reported_mission: None,
             reported_executing: None,
@@ -314,8 +318,9 @@ impl RobotSnapshot {
         self.field_violation = state.field_violation;
         self.reported = true;
         self.silent = false;
+        self.last_battery = state.battery.or(self.last_battery);
         self.health = RobotHealthSnapshot {
-            grade: grade_for(state.fault, state.battery),
+            grade: grade_for(state.fault, self.last_battery),
             battery: state.battery,
         };
 
@@ -480,11 +485,16 @@ impl RobotSnapshot {
         self.not_ready().is_none()
     }
 
-    /// The state of charge as the decision core reads it: `NaN` before the robot
-    /// first reports and while it does not say.
+    /// The state of charge as the decision core reads it: the last one the robot
+    /// said, `NaN` before it ever did.
+    ///
+    /// A robot that stops saying it keeps its last: read as not known, a low robot
+    /// waiting for a charger would be given work again, and a charge under way
+    /// would neither end nor be seen not to rise. Whether the latest report says
+    /// it is [`health`](Self::health)'s to tell.
     #[must_use]
     pub fn known_battery(&self) -> f64 {
-        self.health.battery.unwrap_or(f64::NAN)
+        self.last_battery.unwrap_or(f64::NAN)
     }
 
     /// Why this robot takes no new work now, the first reason that applies; `None`
@@ -897,13 +907,14 @@ mod tests {
         snap.apply_state(&state(RobotRunState::Idle, 0.05));
         assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
 
-        // A robot that stops saying it is not known again, and not failing for it.
+        // A robot that stops saying it is judged by its last word, and shown as
+        // not saying.
         let mut unsaid = state(RobotRunState::Idle, 0.05);
         unsaid.battery = None;
         snap.apply_state(&unsaid);
-        assert!(snap.known_battery().is_nan());
-        assert_eq!(snap.health.grade, HealthGrade::Nominal);
-        assert!(snap.is_available());
+        assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
+        assert_eq!(snap.health.grade, HealthGrade::Degraded);
+        assert_eq!(snap.health.battery, None);
     }
 
     #[test]

@@ -1180,7 +1180,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
             .transport_parts()
             .map(|(_, _, p)| p.to_owned())
             .unwrap_or_default(),
-        priority: spec.priority,
+        priority: spec.priority.into(),
         mission_ids: record
             .missions()
             .iter()
@@ -1955,16 +1955,22 @@ fn external_id_conflict() -> SubmitOrderResponse {
 ///
 /// A number that names no level is refused: read as the nearest one, a mistaken
 /// value would go ahead of every order that meant its own.
-fn order_priority(raw: Option<i32>) -> Result<u32, Status> {
+fn order_priority(raw: Option<i32>) -> Result<crate::order::OrderPriority, Status> {
+    use crate::order::OrderPriority;
+    use probe_proto::order::OrderPriority as Wire;
+
     let Some(raw) = raw else {
-        return Ok(probe_host_interface::NORMAL_PRIORITY);
+        return Ok(OrderPriority::Normal);
     };
-    probe_proto::order::OrderPriority::try_from(raw)
-        .ok()
-        .and_then(|level| u32::try_from(i32::from(level)).ok())
-        .ok_or_else(|| {
-            Status::invalid_argument(format!("priority {raw} is not one of the four levels"))
-        })
+    match Wire::try_from(raw) {
+        Ok(Wire::Low) => Ok(OrderPriority::Low),
+        Ok(Wire::Normal) => Ok(OrderPriority::Normal),
+        Ok(Wire::High) => Ok(OrderPriority::High),
+        Ok(Wire::Urgent) => Ok(OrderPriority::Urgent),
+        Err(_) => Err(Status::invalid_argument(format!(
+            "priority {raw} is not one of the four levels"
+        ))),
+    }
 }
 
 /// Map the proto job sequence onto the port's (ADR-037).
@@ -8070,14 +8076,15 @@ mod tests {
     fn an_order_without_a_priority_is_normal_and_an_unknown_one_is_refused() {
         use probe_proto::order::OrderPriority;
 
-        assert_eq!(order_priority(None).expect("normal"), 1);
+        assert_eq!(u32::from(order_priority(None).expect("normal")), 1);
         for (level, rank) in [
             (OrderPriority::Low, 0),
             (OrderPriority::Normal, 1),
             (OrderPriority::High, 2),
             (OrderPriority::Urgent, 3),
         ] {
-            assert_eq!(order_priority(Some(level.into())).expect("a level"), rank);
+            let read = order_priority(Some(level.into())).expect("a level");
+            assert_eq!(u32::from(read), rank);
         }
         for unknown in [-1, 4, i32::MAX] {
             let refused = order_priority(Some(unknown)).expect_err("no level");

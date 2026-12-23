@@ -710,7 +710,7 @@ mod tests {
     fn order() -> Order {
         Order::new(
             OrderSource::OrderSimulator,
-            OrderSpec::new("P-1", "P-4", "tote").with_priority(2),
+            OrderSpec::new("P-1", "P-4", "tote").with_priority(crate::order::OrderPriority::High),
         )
     }
 

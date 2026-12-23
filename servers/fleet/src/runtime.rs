@@ -3754,6 +3754,7 @@ impl FleetRuntime {
                     link: report.link,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
+                    battery_said: report.snapshot.health.battery.is_some(),
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     paused: report.snapshot.paused,
@@ -4898,6 +4899,7 @@ mod tests {
             link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,
+            battery_said: true,
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
             position: (14.0, 30.0),
             localized: true,
@@ -5008,6 +5010,7 @@ mod tests {
             link: crate::session::LinkMarks::default(),
             tripped: false,
             battery: 1.0,
+            battery_said: true,
             position: (14.0, 30.0),
             localized: true,
             paused: false,
