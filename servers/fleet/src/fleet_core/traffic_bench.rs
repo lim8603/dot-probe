@@ -3895,6 +3895,112 @@ fn a_robot_whose_way_aside_the_ring_holds_is_not_asked_to_give_way() {
     }
 }
 
+/// A zone one robot at a time drives, over `N1` and `CH`, off a lane end `N3`:
+/// `N3` to `N1` and to `CH`, `CH` on to `X`, `N3` on to `G`, and off `N1` a wait
+/// node `W2` and a spur `Y`, so that `N1` is a place to turn, not a lane's inside.
+fn zone_off_a_lane_end() -> (Vec<RouteNode>, Vec<RouteLink>, Vec<Zone>) {
+    let nodes = vec![
+        at("N3", 0.0, 0.0),
+        at("G", -1.0, 0.0),
+        at("N1", 1.0, 1.0),
+        at("CH", 1.0, -1.0),
+        at("X", 2.0, -1.0),
+        wait_at("W2", 2.0, 1.0),
+        at("Y", 1.0, 2.0),
+    ];
+    let links = [
+        two_way("N1Y", "N1", "Y"),
+        two_way("N3N1", "N3", "N1"),
+        two_way("N3CH", "N3", "CH"),
+        two_way("CHX", "CH", "X"),
+        two_way("N3G", "N3", "G"),
+        two_way("N1W2", "N1", "W2"),
+    ]
+    .concat();
+    (nodes, links, vec![columns("Z", 0.5, 1.5)])
+}
+
+/// A ring of a zone wait and a node wait: `A` at `N3` waits for the zone `B`
+/// stands in, and `B` waits for `N3`. No way round frees either, so one gives
+/// way: `B`, to the wait node, for every place `A` could go to lies through the
+/// zone `B` holds and its move there would never set off.
+#[test]
+fn a_ring_of_a_zone_wait_and_a_node_wait_gives_way() {
+    let (nodes, links, zones) = zone_off_a_lane_end();
+    let scene = Scene::new(nodes, &links, zones)
+        .sent("A", &["N3", "CH", "X"])
+        .sent("B", &["N1", "N3", "G"]);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert_eq!(
+            outcome.cancels,
+            BTreeMap::from([("B", 1)]),
+            "B alone gives way, once: {outcome:#?}"
+        );
+    }
+}
+
+/// `A` gave way on a move the zone `B` stands in holds where it was asked, and
+/// `B` waits for the node `A` stands at. `A` is not asked again, but `B` is: it
+/// has a wait node to go to, and the ring would stand for good otherwise.
+#[test]
+fn where_one_gave_way_in_vain_another_of_the_ring_is_asked() {
+    let (nodes, links, zones) = zone_off_a_lane_end();
+    let mut core = Scene::new(nodes, &links, zones).core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let (a_at, b_at) = ((0.0, 0.0), (STEP, STEP));
+    let aside = Uuid::new_v4();
+    core.wait_moves.insert(
+        a,
+        ParkMove {
+            task: aside,
+            node: "X".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+        },
+    );
+    core.aside_moves.insert(a, aside);
+    core.take_route(
+        a,
+        aside,
+        ["N3", "CH", "X"].map(str::to_owned).to_vec(),
+        a_at,
+    );
+    let (mission, work) = nav_mission_to("G");
+    core.submit_mission(mission).expect("an order");
+    core.take_route(b, work, ["N1", "N3", "G"].map(str::to_owned).to_vec(), b_at);
+    core.confirm_dispatch(work, b);
+    let inputs = vec![
+        input(a, a_at.0, a_at.1, false),
+        input(b, b_at.0, b_at.1, false),
+    ];
+    core.note_course_change(&inputs[0], None);
+    core.traffic_waits.insert(
+        a,
+        vec![ZoneWait {
+            zone: "Z".to_owned(),
+            standing: vec![b],
+            granted: Vec::new(),
+        }],
+    );
+    core.node_waits.insert(
+        b,
+        NodeWait {
+            node: "N3".to_owned(),
+            holders: vec![a],
+            kind: WaitKind::Lane,
+        },
+    );
+    core.find_wait_rings(&inputs);
+    assert!(core.reroute_blocked(&inputs).is_empty(), "no way round");
+    let asked: Vec<Uuid> = core.give_way(&inputs).iter().map(|i| i.robot_id).collect();
+    assert_eq!(asked, [b]);
+}
+
 /// Two robots facing each other on the lane of [`entry_pair`] with no way round
 /// and work under way, `A` on its way through `E2` to `G` and `B` through `E1`
 /// to `O`, on a site that steps aside to wait nodes only, with none: neither can

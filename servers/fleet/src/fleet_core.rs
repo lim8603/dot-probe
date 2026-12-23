@@ -2416,8 +2416,8 @@ pub struct FleetCore {
     /// more until it has reached another node, but for a robot that would
     /// stand for good, after [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106.
     changed_at: HashMap<Uuid, CourseChange>,
-    /// Since when (sim ms) each robot held short of another's node or lane has
-    /// waited at that node.
+    /// Since when (sim ms) each robot traffic holds has waited for what it waits
+    /// for: another's node or lane, or, waiting for zones alone, the zones.
     node_wait_since: HashMap<Uuid, (String, u64)>,
     /// The flow cap the fleet holds each robot that takes one to, for the try
     /// of the task its release is for: dropped with that release. See

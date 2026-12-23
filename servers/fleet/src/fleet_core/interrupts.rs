@@ -2,11 +2,11 @@
 //! moves, course changes and reroutes.
 
 use super::{
-    BTreeSet, CapabilityId, ChargeCommand, CourseChange, EndReason, FleetCore, GiveWay, HashSet,
-    HeldOutcome, Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD, ParkMove,
-    RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS,
-    SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState, Uuid, alarm_params, drives_by_release,
-    stopping_way_by,
+    BTreeSet, CapabilityId, ChargeCommand, CourseChange, EndReason, FleetCore, GiveWay, HashMap,
+    HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD,
+    ParkMove, RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent, RouteProgress,
+    SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState, Uuid,
+    alarm_params, drives_by_release, stopping_way_by,
 };
 
 impl FleetCore {
@@ -690,13 +690,11 @@ impl FleetCore {
     pub(super) fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         self.no_way_round.clear();
         let now = self.clock.sim_time_ms();
-        let waits = &self.node_waits;
+        let waited_for = self.waited_for();
         self.node_wait_since
-            .retain(|robot, (node, _)| waits.get(robot).is_some_and(|w| w.node == *node));
-        for (robot, wait) in waits {
-            self.node_wait_since
-                .entry(*robot)
-                .or_insert_with(|| (wait.node.clone(), now));
+            .retain(|robot, (what, _)| waited_for.get(robot) == Some(what));
+        for (robot, what) in waited_for {
+            self.node_wait_since.entry(robot).or_insert((what, now));
         }
         let mut held: Vec<Uuid> = self.node_waits.keys().copied().collect();
         held.sort_unstable();
@@ -789,7 +787,58 @@ impl FleetCore {
                 interrupt: Interrupt::CancelTask { task_id: task },
             });
         }
+        self.note_zone_waits_in_rings(inputs, &cancels);
         cancels
+    }
+
+    /// What each robot traffic holds waits for: the node it is held short of, or
+    /// the zones of one that waits for zones alone.
+    fn waited_for(&self) -> HashMap<Uuid, String> {
+        let zones = self.traffic_waits.iter().map(|(robot, waits)| {
+            let zones: Vec<&str> = waits.iter().map(|w| w.zone.as_str()).collect();
+            (*robot, format!("zone {}", zones.join(", ")))
+        });
+        let nodes = self
+            .node_waits
+            .iter()
+            .map(|(robot, wait)| (*robot, wait.node.clone()));
+        zones.chain(nodes).collect()
+    }
+
+    /// Counts a robot that waits in a ring for a zone alone among those with no
+    /// way round, once its course may change: it is let in when the robots in the
+    /// zone have gone, and they wait for it in turn. Left out, a ring of zone and
+    /// node waits would be no ring for [`Self::give_way`] and stand for good. No
+    /// way round the zone is looked for, as none is for a robot that waits for a
+    /// zone outside a ring.
+    fn note_zone_waits_in_rings(&mut self, inputs: &[RobotInput], cancels: &[InterruptIntent]) {
+        let now = self.clock.sim_time_ms();
+        let held: Vec<Uuid> = self
+            .traffic_rings
+            .iter()
+            .filter(|(robot, ring)| {
+                self.traffic_waits.contains_key(robot)
+                    && !self.node_waits.contains_key(robot)
+                    && !ring
+                        .iter()
+                        .any(|member| self.being_sent_round(*member, cancels))
+            })
+            .filter(|(robot, _)| {
+                let waited = self
+                    .node_wait_since
+                    .get(robot)
+                    .map_or(0, |(_, since)| now.saturating_sub(*since));
+                let head = self.route_heads.get(robot);
+                let input = inputs.iter().find(|input| input.robot_id == **robot);
+                waited >= self.site.reroute_after_ms
+                    && head.zip(input).is_some_and(|(head, input)| {
+                        self.may_change_course(input, true)
+                            && self.where_course_changes(input, head.task) == Some(true)
+                    })
+            })
+            .map(|(robot, _)| *robot)
+            .collect();
+        self.no_way_round.extend(held);
     }
 
     /// Whether a cancel the fleet sent to change `task`'s course is out and
