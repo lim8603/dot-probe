@@ -165,6 +165,23 @@ describe('raising waiting orders', () => {
   });
 });
 
+describe('letting a charging robot go for an urgent order', () => {
+  const urgentSoc = POLICY_OPTIONS.find((o) => o.key === 'charge.release_for_urgent_soc')!;
+  const low = { ...policyValuesOf({}), 'charge.release_for_urgent_soc': 0.3 };
+
+  it.each(['urgent', 'high'])('wants it above the charge start under %s, as the server does', (word) => {
+    const values = { ...low, 'charge.release_for_urgent': word };
+    expect(policyOptionShown(urgentSoc, values)).toBe(true);
+    expect(policyProblems(values)).toEqual({ 'charge.release_for_urgent_soc': 'aboveStart' });
+    expect(policyProblems({ ...values, 'charge.release_for_urgent_soc': 0.31 })).toEqual({});
+  });
+
+  it('asks nothing of it while no order cuts a charge short', () => {
+    expect(policyOptionShown(urgentSoc, low)).toBe(false);
+    expect(policyProblems(low)).toEqual({});
+  });
+});
+
 describe('policyRefusal', () => {
   const refused = (reason_code: string, reason_params: Record<string, string> = {}) =>
     policyRefusal({ error: 'refused', reason_code, reason_params });

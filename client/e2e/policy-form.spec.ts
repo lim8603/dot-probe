@@ -115,6 +115,27 @@ test('policy form - how long an order waits for its next priority is asked only 
   await expect(row(page, 'orders.raise_after_s')).toContainText('600');
 });
 
+test('policy form - an urgent order cuts a charge short only above the charge start', async ({ page, request, cleanup }) => {
+  const name = 'e2e-policy-urgent';
+  cleanup.track('solutions', name);
+  await cleanup.reclaim();
+  const { id, stored } = await seedDraft(request, name, {});
+  await openPolicies(page, id);
+  const soc = row(page, 'charge.release_for_urgent_soc');
+  await expect(soc).toHaveCount(0);
+
+  await page.getByTestId('detail-edit').click();
+  await choose(page, 'charge.release_for_urgent', words.options.charge.release_for_urgent.values.high);
+  await typeNumber(page, 'charge.release_for_urgent_soc', '30');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(soc.locator('[data-policy-note="invalid"]')).toHaveText(words.invalid.aboveStart);
+  await typeNumber(page, 'charge.release_for_urgent_soc', '40');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  expect(await stored()).toEqual({ charge: { release_for_urgent: 'high', release_for_urgent_soc: 0.4 } });
+  await expect(soc).toContainText('40 %');
+});
+
 test('policy form - a refusal naming an option is shown beside that option, on the policy tab', async ({
   page,
   request,

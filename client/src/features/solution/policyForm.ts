@@ -14,6 +14,8 @@ export type PolicyKey =
   | 'charge.low_soc'
   | 'charge.target_soc'
   | 'charge.release_for_work_soc'
+  | 'charge.release_for_urgent'
+  | 'charge.release_for_urgent_soc'
   | 'charge.when_done'
   | 'work.when_done'
   | 'traffic.laden'
@@ -42,8 +44,8 @@ export interface PolicyOption {
   key: PolicyKey;
   input: PolicyInput;
   def: string | number;
-  /** The choice that makes the fleet read this option; under any other the form leaves it out. */
-  readWhen?: { key: PolicyKey; is: string };
+  /** The choices that make the fleet read this option; under any other the form leaves it out. */
+  readWhen?: { key: PolicyKey; in: readonly string[] };
 }
 
 /** Screen groups of options. They gather related options and do not follow the document's sections. */
@@ -59,6 +61,13 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
       { key: 'charge.low_soc', input: { kind: 'soc' }, def: 0.3 },
       { key: 'charge.target_soc', input: { kind: 'soc' }, def: 0.9 },
       { key: 'charge.release_for_work_soc', input: { kind: 'soc' }, def: 0.8 },
+      { key: 'charge.release_for_urgent', input: choice('off', 'urgent', 'high'), def: 'off' },
+      {
+        key: 'charge.release_for_urgent_soc',
+        input: { kind: 'soc' },
+        def: 0.5,
+        readWhen: { key: 'charge.release_for_urgent', in: ['urgent', 'high'] },
+      },
       { key: 'charge.when_done', input: choice('wait_node', 'stay'), def: 'wait_node' },
     ],
   },
@@ -81,7 +90,7 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
         key: 'orders.raise_after_s',
         input: { kind: 'seconds', range: { min: 1, max: 86_400 } },
         def: 1800,
-        readWhen: { key: 'orders.waiting', is: 'raise' },
+        readWhen: { key: 'orders.waiting', in: ['raise'] },
       },
       { key: 'stop.unstarted', input: choice('cancel', 'hold'), def: 'cancel' },
       { key: 'restart.quarantine', input: choice('on', 'off'), def: 'on' },
@@ -200,7 +209,7 @@ export function policyToSave(stored: unknown, values: PolicyValues): Doc {
 }
 
 /** What is wrong with one option's value, as a translation key under `detail.policies.invalid`. */
-export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds' | 'raiseSeconds';
+export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds' | 'raiseSeconds' | 'aboveStart';
 
 /** The problem that says what an option's range is. */
 function rangeProblem(input: PolicyInput): PolicyProblem {
@@ -208,12 +217,17 @@ function rangeProblem(input: PolicyInput): PolicyProblem {
   return input.range ? 'raiseSeconds' : 'wholeSeconds';
 }
 
+/** Whether the fleet reads an option under the values beside it. */
+function isRead(option: PolicyOption, values: PolicyValues): boolean {
+  return !option.readWhen || option.readWhen.in.includes(String(values[option.readWhen.key]));
+}
+
 /**
  * Whether the form shows an option: always, unless the fleet reads it under another choice only. One
  * whose value cannot be saved stays, as the save waits on it.
  */
 export function policyOptionShown(option: PolicyOption, values: PolicyValues, problem?: PolicyProblem): boolean {
-  return !option.readWhen || values[option.readWhen.key] === option.readWhen.is || problem !== undefined;
+  return isRead(option, values) || problem !== undefined;
 }
 
 /** Problems the form can see before saving, by option; empty when the values can be saved. */
@@ -235,6 +249,10 @@ export function policyProblems(values: PolicyValues): Partial<Record<PolicyKey, 
   const target = values['charge.target_soc'];
   if (!problems['charge.low_soc'] && !problems['charge.target_soc'] && Number(low) >= Number(target)) {
     problems['charge.low_soc'] = 'belowTarget';
+  }
+  const urgent = OPTION_BY_KEY.get('charge.release_for_urgent_soc');
+  if (urgent && !problems[urgent.key] && isRead(urgent, values) && Number(values[urgent.key]) <= Number(low)) {
+    problems[urgent.key] = 'aboveStart';
   }
   return problems;
 }
