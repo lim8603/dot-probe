@@ -7,7 +7,7 @@ use super::{
     Interrupt, InterruptIntent, Lap, LeftWaiting, NodeHolds, Phase, PlaceEstimates, PlanError,
     Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
-use crate::order::OrderPriority;
+use crate::order::{OrderPriority, PrioritySetBy};
 use std::cmp::Reverse;
 
 impl FleetCore {
@@ -367,8 +367,9 @@ impl FleetCore {
     /// Lets charging robots go for work no other robot took this tick: one for
     /// each task left that no robot on its way to a wait node could take
     /// instead (see [`Self::call_back_from_wait`]) and none already let go
-    /// for work is freeing itself to take. Of those charging with at least
-    /// [`WORK_FROM_CHARGE_SOC`] that can do the task, the fullest goes. It is
+    /// for work is freeing itself to take. Of those charging with at least what
+    /// the task asks (see [`Self::release_floor`]) that can do it, the fullest
+    /// goes. It is
     /// let go as a charge that reached its target is, and takes the work once
     /// it has freed itself, before it would be sent to a wait node.
     ///
@@ -383,6 +384,8 @@ impl FleetCore {
         if left.is_empty() || self.charge_assignments.is_empty() {
             return Vec::new();
         }
+        let floors: Vec<f64> = left.iter().map(|t| self.release_floor(t.task_id)).collect();
+        let lowest = floors.iter().copied().fold(f64::INFINITY, f64::min);
         // Most ticks none is charging past the release mark: with work left
         // over, one that reaches it is let go the tick it does. Nothing more
         // is worked out then.
@@ -393,7 +396,7 @@ impl FleetCore {
                     !cycle.for_work
                         && cycle.stage == ChargeStage::Charging
                         && input.battery.is_finite()
-                        && input.battery >= self.release_for_work_soc
+                        && input.battery >= lowest
                         && !input.silent
                         && !input.tripped
                 })
@@ -434,7 +437,7 @@ impl FleetCore {
         // Worked out only once a charging robot would be let go.
         let mut holds: Option<NodeHolds> = None;
         let mut let_go = Vec::new();
-        for task in left {
+        for (task, floor) in left.iter().zip(floors) {
             if charging.is_empty() {
                 break;
             }
@@ -445,7 +448,10 @@ impl FleetCore {
                 freeing.swap_remove(at);
                 continue;
             }
-            while let Some(at) = charging.iter().position(|(_, _, caps)| can(caps, task)) {
+            while let Some(at) = charging
+                .iter()
+                .position(|(_, soc, caps)| *soc >= floor && can(caps, task))
+            {
                 let (robot, soc, _) = charging.remove(at);
                 if self.backs_out_now(robot, inputs, &mut holds) {
                     let_go.push((robot, soc, task.task_id));
@@ -643,6 +649,24 @@ impl FleetCore {
     /// charge is not low (see [`Self::start_charge_cycles`]).
     pub(super) fn needs_charging(&self, input: &RobotInput) -> bool {
         !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
+    }
+
+    /// The least `SoC` a charging robot is let go at for `task`: lower for an
+    /// order as urgent as the site's policy names, unless only its waiting made
+    /// it so.
+    fn release_floor(&self, task: Uuid) -> f64 {
+        let urgent = self.release_for_urgent.is_some_and(|level| {
+            self.mission_of_task(task)
+                .and_then(|mission| self.orders.record_of_mission(mission))
+                .is_some_and(|r| {
+                    r.order().spec().priority >= level && r.priority_by() != PrioritySetBy::Waiting
+                })
+        });
+        if urgent {
+            self.release_for_urgent_soc.min(self.release_for_work_soc)
+        } else {
+            self.release_for_work_soc
+        }
     }
 
     /// How urgent the order `task` works for is (higher = more urgent); normal

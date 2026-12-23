@@ -1,6 +1,9 @@
 //! Charging: when a robot goes to charge, which charger it takes, and handing a
 //! charger over to another robot.
 
+use crate::order::OrderPriority;
+use probe_fleet_interface::policy::UrgentRelease;
+
 use super::{
     BTreeSet, Bound, CHARGE_FAILED_RETRY_FIRST_MS, CHARGE_HANDED_OVER_CODE, CHARGE_HELD_DANGER_SOC,
     CHARGE_NOT_RISING, CHARGE_RETRY_FIRST_MS, Capabilities, ChargeAssignment, ChargeCommand,
@@ -159,10 +162,16 @@ impl FleetCore {
 
     /// Set the site's charge thresholds from its policy: when an idle robot
     /// goes to charge, when a charge ends, and the least charge a charging
-    /// robot is let go at for work no other robot can take.
+    /// robot is let go at for work no other robot can take, urgent orders apart.
     pub fn set_charge_policy(&mut self, charge: &probe_fleet_interface::policy::Charge) {
         self.set_energy_policy(charge.low_soc, charge.target_soc);
         self.release_for_work_soc = charge.release_for_work_soc.clamp(0.0, 1.0);
+        self.release_for_urgent = match charge.release_for_urgent {
+            UrgentRelease::Off => None,
+            UrgentRelease::Urgent => Some(OrderPriority::Urgent),
+            UrgentRelease::High => Some(OrderPriority::High),
+        };
+        self.release_for_urgent_soc = charge.release_for_urgent_soc.clamp(0.0, 1.0);
     }
 
     /// The node by the charger `robot` drives to as `task`, when that is its

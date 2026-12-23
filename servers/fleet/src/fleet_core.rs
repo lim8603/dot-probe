@@ -2185,6 +2185,12 @@ pub struct FleetCore {
     /// The least `SoC` a charging robot is let go at for work no other robot
     /// can take. See [`WORK_FROM_CHARGE_SOC`].
     release_for_work_soc: f64,
+    /// The orders that let a charging robot go at
+    /// [`release_for_urgent_soc`](Self::release_for_urgent_soc): this priority
+    /// and up. `None` = none does.
+    release_for_urgent: Option<crate::order::OrderPriority>,
+    /// The least `SoC` a charging robot is let go at for such an order.
+    release_for_urgent_soc: f64,
     /// Simulation clock — the sim-time authority (ADR-015). Supports rate
     /// scaling and pause for accelerated / frozen operation.
     clock: SimClock,
