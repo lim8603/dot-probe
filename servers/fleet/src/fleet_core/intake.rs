@@ -739,6 +739,33 @@ impl FleetCore {
         missions: Vec<MissionId>,
         cause: EndReason,
     ) -> Vec<InterruptIntent> {
+        // An install may be running on a robot held for its update, so a
+        // withdrawal leaves that hold: the order's other work ends, and the order
+        // stays open until the install's outcome or a person ends the hold.
+        let (installing, rest): (Vec<_>, Vec<_>) = self
+            .missions
+            .iter()
+            .filter(|m| missions.contains(&m.id()) && !m.state().is_terminal())
+            .map(|m| (m.id(), Self::stands_for_update(m)))
+            .partition(|(_, stands)| *stands);
+        if !installing.is_empty() {
+            tracing::warn!(
+                "order {external_id} is withdrawn while a robot is held for its update: the hold stands"
+            );
+            let mut interrupts = Vec::new();
+            for (mission_id, _) in rest {
+                self.note_ending(mission_id, cause);
+                if let Ok(pairs) = self.withdraw_mission(mission_id) {
+                    interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
+                        InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::CancelTask { task_id },
+                        }
+                    }));
+                }
+            }
+            return interrupts;
+        }
         // Already held: the upstream no longer wants the work, so the order ends
         // as withdrawn and where the payload went is the upstream's to handle.
         let settled: Vec<PayloadPlace> = missions

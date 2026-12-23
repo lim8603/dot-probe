@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 use probe_agent_server::install::{self, InstallError};
 use probe_agent_server::manifest::{MANIFEST_FILE, SCHEMA_VERSION};
+use probe_agent_server::peers::client::PeerClient;
 use probe_agent_server::store::{ReleaseStore, StagedRelease};
 use probe_agent_server::supervise::{Registry, Supervisor};
 use probe_agent_server::trust::TrustedKeys;
@@ -304,6 +305,76 @@ async fn the_fleet_cannot_vouch_for_a_host_it_has_never_seen() {
     assert!(
         !host.install_root.exists(),
         "a held install must not have unpacked anything"
+    );
+}
+
+/// Clear the first time it is asked, at work every time after.
+struct WorkBegunSince(std::sync::atomic::AtomicBool);
+
+impl probe_order_sim_server::managed::SafetySource for WorkBegunSince {
+    fn outstanding(&self) -> Vec<String> {
+        if self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            vec!["order-1".to_owned()]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// Unpacking and the post-install script take time, and the software may take work up in it:
+/// it is asked again right before it is stopped, and nothing is stopped or started on a
+/// refusal.
+#[tokio::test]
+async fn work_begun_while_unpacking_holds_the_install() {
+    let host = host("begun-since");
+    let running = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let asked = running.local_addr().expect("addr").port();
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(
+                probe_proto::managedsw::managed_software_service_server::ManagedSoftwareServiceServer::new(
+                    probe_order_sim_server::managed::ManagedSurface::new(std::sync::Arc::new(
+                        WorkBegunSince(std::sync::atomic::AtomicBool::new(false)),
+                    )),
+                ),
+            )
+            .serve_with_incoming(tonic::transport::server::TcpIncoming::from(running)),
+    );
+    let peer = PeerClient::connect_lazy(
+        probe_order_sim_server::managed::PACKAGE_NAME,
+        &format!("http://127.0.0.1:{asked}"),
+    )
+    .expect("peer endpoint");
+    let port = free_port().await;
+    let release_id = stage(&host.store, "1.0.0", &release_zip(port));
+    let (tx, drain) = sink();
+
+    let outcome = install::run(
+        &host.store,
+        &trusted(),
+        &host.supervisor,
+        &host.install_root,
+        &BTreeMap::from([(PACKAGE.to_owned(), peer)]),
+        &command(&release_id, pb::SafetyBasis::HumanAtSite, port),
+        &tx,
+    )
+    .await;
+    drop(tx);
+    let states = drain.await.expect("drain");
+    let _ = host.supervisor.stop(PACKAGE).await;
+
+    assert!(
+        matches!(outcome, Err(InstallError::Held { .. })),
+        "{:?}",
+        outcome.map(|i| i.version)
+    );
+    assert!(states.contains(&pb::InstallState::InstallExtracting));
+    assert!(!states.contains(&pb::InstallState::InstallStarting));
+    assert!(
+        host.supervisor.registry().get(PACKAGE).is_none(),
+        "a held install must not have touched what runs"
     );
 }
 

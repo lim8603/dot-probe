@@ -112,11 +112,11 @@ on after the fleet's broker went with the fleet is what the scene shows).
   python deploy/drills/fleet_restart_drill.py --run route --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr.toml -RobotStarts ",3:20" -SwInstanceId <install id>
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-contactor.toml -RobotStarts ",3:20" -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
-  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr.toml,dev-amr-charge-memory.toml -RobotStarts "3:23" -SwInstanceId <install id>
+  powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-contactor.toml,dev-amr-charge-memory.toml -RobotStarts "3:23" -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run memory --sw-instance-id <install id>
 
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -DoorDrill

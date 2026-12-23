@@ -46,6 +46,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -ResetLedger
 #
+# The same for Solution alone: -RestartSolution kills it and starts it again with the
+# environment the stack gave it, the rest running on. A stack started with
+# -FleetGrpcPort needs it here too.
+#
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -RestartSolution -Plaintext
+#
 # Conduit MQTT robot mode (ADR-053): -Conduit swaps order-sim for the drive
 # simulator `robot-sim-serve` running two virtual robots — each the robot server's
 # own robot on virtual devices (ADR-070) — that reach the Fleet only through the
@@ -93,7 +99,7 @@
 # order, an empty entry keeping the robot's own, so a robot can wait at a node off
 # the others' ways from the start. A model that names its start still starts there.
 #
-#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr.toml -RobotStarts ",3:20"
+#   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -NoPatrol -RobotModels dev-amr-charge.toml,dev-amr-contactor.toml -RobotStarts ",3:20"
 #
 # An outside roster: -Roster names a roster in robot-sim's own shape, one [[robots]]
 # table a robot with its id, model and start (the seed generator writes one for its
@@ -143,6 +149,7 @@ param(
     [switch]$ReleaseRobotSim, # (with -Conduit) build and run robot-sim from target/release, the rest still debug
     [switch]$Stop,        # kill a stack started by a previous run and exit
     [switch]$RestartFleet, # recovery drill: kill only the Fleet mid-flight and restart it against the same order ledger (Solution + order-sim stay up)
+    [switch]$RestartSolution, # kill only the Solution and start it again, the rest staying up
     [switch]$ResetLedger, # full start only: empty the local dev order ledger (probe_fleet on probe-timescale) instead of restoring the previous run's orders
     [switch]$Conduit,     # conduit MQTT robot mode: embedded broker + the drive simulator's two robots, no order-sim
     [switch]$NoPatrol,    # (with -Conduit) no DEMO_PATROL: the robots wait for orders
@@ -155,6 +162,7 @@ param(
     [string]$Signal = "",  # (with -Conduit) a wireless field (deploy/robot-sim/signal-*.toml) the robots read their link from; below its drop line a robot's link fades (ADR-110)
     [string]$SwInstanceId = "", # the fleet's install on Solution's ledger (PROBE_SW_INSTANCE_ID), for a host with more than one in use
     [int]$FleetGrpcPort = 21061, # the fleet's gRPC port (FLEET_GRPC_ADDR): another one is another fleet address, as a simulation needs, for Solution keeps a simulation off a live fleet's
+    [string]$BootWorld = "", # a world IR file the fleet boots with instead of the demo site: a simulation runs on the world its fleet stands on
     [switch]$SolutionDriven, # ADR-070 shape: order-sim boots idle (no ORDER_SIM_SCHEDULE) and only a solution start makes it publish
     [int]$Rate = 10,      # ORDER_SIM_RATE (10 = 10x wall clock, a demo shows quickly)
     [string]$Seed = "42"  # ORDER_SIM_SEED (BR-004: same seed, same sequence)
@@ -169,7 +177,10 @@ $ErrorActionPreference = "Stop"
 if (($NoPatrol -or $RobotEquipment) -and -not $Conduit) {
     Write-Host "-NoPatrol and -RobotEquipment have no effect without -Conduit" -ForegroundColor Yellow
 }
-if ($ResetLedger -and ($RestartFleet -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
+if ($RestartFleet -and $RestartSolution) { Write-Host "-RestartFleet and -RestartSolution restart one server each: give one" -ForegroundColor Red; exit 1 }
+if ($ResetLedger -and ($RestartFleet -or $RestartSolution -or $Stop)) { Write-Host "-ResetLedger applies to a full start only" -ForegroundColor Red; exit 1 }
+if ($BootWorld -and -not (Test-Path $BootWorld)) { Write-Host "-BootWorld: no file $BootWorld" -ForegroundColor Red; exit 1 }
+$bootWorldPath = if ($BootWorld) { (Resolve-Path $BootWorld).Path } else { Join-Path (Split-Path -Parent $PSScriptRoot) "deploy\examples\demo-world.ir.json" }
 if ($Fork -and $RobotModels) { Write-Host "-Fork and -RobotModels both pick the first robot's model: give one" -ForegroundColor Red; exit 1 }
 if ($Roster -and -not $Conduit) { Write-Host "-Roster runs the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
 if ($Signal -and -not $Conduit) { Write-Host "-Signal is read by the drive simulator's robots: add -Conduit" -ForegroundColor Red; exit 1 }
@@ -297,7 +308,7 @@ if ($ts -ne "healthy") {
 Ok "data tier: postgres + redis + timescale healthy"
 
 # --- robot ids --------------------------------------------------------------
-if ($Conduit -and -not $Roster -and -not $RestartFleet) {
+if ($Conduit -and -not $Roster -and -not $RestartFleet -and -not $RestartSolution) {
     # Before Solution's first start there is no table to ask.
     $table = docker exec probe-postgres psql -U probe -d probe_solution -tAc "SELECT to_regclass('public.robot_instances') IS NOT NULL" 2>$null
     foreach ($r in $simRobots) {
@@ -364,7 +375,7 @@ $robotSimBin = Join-Path $repo $(if ($ReleaseRobotSim) { "target\release\robot-s
 
 # --- build (mTLS variant unless -Plaintext) ---------------------------------
 $feat = if ($Plaintext) { "insecure-plaintext" } else { "" }
-if (-not $NoBuild -and -not $RestartFleet) {
+if (-not $NoBuild -and -not $RestartFleet -and -not $RestartSolution) {
     Info "building server binaries$(if ($Plaintext){' (insecure-plaintext)'})$(if ($ReleaseFleet){' (fleet release)'})..."
     Push-Location $repo
     $fleetFeat = if ($Plaintext) { "serve,insecure-plaintext" } else { "serve" }
@@ -477,7 +488,7 @@ $scheme = if ($Plaintext) { "http" } else { "https" }
 function Get-FleetEnv {
     $e = @{
         JWT_SECRET        = $jwt
-        WORLD_IR_PATH     = (Join-Path $repo "deploy\examples\demo-world.ir.json")
+        WORLD_IR_PATH     = $bootWorldPath
         REDIS_URL         = "redis://localhost:6379"
         # Order ledger (ADR-077); the ops-history URL defaults to the same instance.
         FLEET_LEDGER_DATABASE_URL = $ledgerUrl
@@ -561,6 +572,12 @@ if ($RestartFleet) {
 }
 
 # --- 1) Solution ------------------------------------------------------------
+if ($RestartSolution) {
+    if (-not (Test-Path $pidFile)) { Die "no $pidFile - start a stack first" }
+    $lines = Get-Content $pidFile
+    # The Solution of a conduit stack is started without the order simulator's address.
+    if ($lines | Where-Object { $_ -match "\brobot-sim$" }) { $Conduit = $true }
+}
 $solEnv = @{
     DATABASE_URL   = "postgresql://probe:probe@localhost:5432/probe_solution"
     OTA_PUBLIC_KEY = $otaPub
@@ -584,7 +601,20 @@ if (-not $Plaintext) {
     # surfaces (host agents, the Fleet) must present a client cert signed by this CA.
     $solEnv["PROBE_TLS_AGENT_CLIENT_CA"] = "$certs\ca.crt"
 }
-Launch "solution" (Join-Path $repo "target\debug\solution-serve.exe") $solEnv (Join-Path $runtime "solution.log") | Out-Null
+$solutionBin = Join-Path $repo "target\debug\solution-serve.exe"
+if ($RestartSolution) {
+    $line = $lines | Where-Object { $_ -match "\bsolution$" } | Select-Object -First 1
+    if (-not $line) { Die "no solution pid in $pidFile" }
+    Stop-Process -Id ([int](($line -split "\s+", 2)[0])) -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+    # Its earlier run's log is kept beside the new one's.
+    $solutionLog = Join-Path $runtime "solution.log"
+    if (Test-Path $solutionLog) { Move-Item $solutionLog (Join-Path $runtime "solution-before-restart.log") -Force }
+    $p = Launch "solution" $solutionBin $solEnv $solutionLog
+    ($lines | ForEach-Object { if ($_ -match "\bsolution$") { "{0} solution" -f $p.Id } else { $_ } }) | Set-Content $pidFile
+    exit 0
+}
+Launch "solution" $solutionBin $solEnv (Join-Path $runtime "solution.log") | Out-Null
 
 # --- 2) Fleet ---------------------------------------------------------------
 # A full start is a new run, but the order ledger is not cleared: never losing

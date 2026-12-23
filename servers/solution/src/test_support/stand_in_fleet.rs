@@ -46,6 +46,8 @@ pub enum Updates {
     Down,
     /// The fleet holds every robot it is told about and takes the outcome in.
     Holds,
+    /// The fleet hears the outcome and holds no robot for it.
+    HoldsNothing,
     /// The call is taken and never answered.
     Mute,
 }
@@ -428,6 +430,10 @@ impl StandIn {
         }
     }
 
+    fn holds_updates(&self) -> bool {
+        *self.updates.lock().unwrap() == Updates::Holds
+    }
+
     /// Notes one outcome and its ticket unless the fleet is [`Updates::Down`];
     /// whether it was heard.
     fn take_update(
@@ -793,7 +799,7 @@ impl FleetService for StandIn {
         }
         Ok(Response::new(pb::SoftwareUpdateInstalledResponse {
             envelope: None,
-            released: true,
+            released: self.holds_updates(),
             reason: String::new(),
         }))
     }
@@ -818,7 +824,7 @@ impl FleetService for StandIn {
         }
         Ok(Response::new(pb::SoftwareUpdateSettledResponse {
             envelope: None,
-            settled: true,
+            settled: self.holds_updates(),
             reason: String::new(),
         }))
     }

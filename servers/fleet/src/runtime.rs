@@ -104,8 +104,8 @@ enum CommitWait {
     Spent,
 }
 
-/// What a tick waits on before it sends robot commands: the ledger holding the
-/// tick's decision (ADR-077 Amendment 2).
+/// What a tick waits on before it sends robot commands and update-ready
+/// signals: the ledger holding the tick's decision. See ADR-077.
 pub trait DispatchGate: Send {
     /// Whether the ledger holds everything handed over before now.
     fn keeps_up(&self) -> bool;
@@ -992,6 +992,9 @@ pub struct FleetRuntime {
     /// changes any robot's settings, so a robot takes an update above the
     /// handover it holds and leaves a late one. See ADR-088.
     settings_generation: u64,
+    /// Whether any solution's roster has come in since this fleet booted. Until
+    /// one has, the fleet knows nothing of what a robot is declared.
+    roster_heard: bool,
     /// Which robots were sent settings they have not reported back yet.
     settings_syncs: SettingsTracker,
     /// Which robots fetch the reserved layout, and whether the swap waits on
@@ -1500,7 +1503,8 @@ impl FleetRuntime {
             declared_models: HashMap::new(),
             declared_footprints: HashMap::new(),
             declared_settings: HashMap::new(),
-            settings_generation: 0,
+            settings_generation: 1,
+            roster_heard: false,
             settings_syncs: SettingsTracker::default(),
             layout_rollout: LayoutRollout::default(),
             layout_plan: RolloutPlan::default(),
@@ -1719,6 +1723,7 @@ impl FleetRuntime {
             );
         }
 
+        self.roster_heard = true;
         self.rebuild_declared();
         self.rebuild_settings();
         for handle in &mut self.handles {
@@ -2377,10 +2382,7 @@ impl FleetRuntime {
             let Some(handle) = self.handles.iter().find(|h| h.robot_id == intent.robot_id) else {
                 continue;
             };
-            let settings = SettingsNotice {
-                settings: self.settings_of(handle).cloned(),
-                generation: self.settings_generation,
-            };
+            let settings = self.settings_notice(handle);
             let init = intent.clone().into_init(
                 &self.fleet_epoch,
                 emergency_stop,
@@ -2394,13 +2396,35 @@ impl FleetRuntime {
         }
     }
 
-    /// The settings the fleet sets on the robot of `handle`; `None` for one no
-    /// roster declares.
-    fn settings_of(
-        &self,
-        handle: &RobotActorHandle,
-    ) -> Option<&probe_fleet_interface::RobotSettings> {
-        self.declared_settings.get(&handle.robot_id)
+    /// Whether the fleet knows what each robot is declared: a roster has come in,
+    /// and the boot's wait for a handover is over, which ends once the payloads
+    /// the settings are worked out from are in too. A handover that comes after
+    /// that wait was given up brings the payloads a moment after the roster, and
+    /// the settings go out again with them.
+    fn settings_known(&self) -> bool {
+        self.roster_heard && !self.core.awaiting_handover()
+    }
+
+    /// The settings scope of the handover of `handle`'s robot. Before those are
+    /// known ([`Self::settings_known`]) it leaves the settings open and the robot
+    /// keeps those it holds, under a generation below any the fleet sends after.
+    /// From then on it says them, set to nothing for a robot no roster declares.
+    fn settings_notice(&self, handle: &RobotActorHandle) -> SettingsNotice {
+        if !self.settings_known() {
+            return SettingsNotice {
+                settings: None,
+                generation: 0,
+            };
+        }
+        SettingsNotice {
+            settings: Some(
+                self.declared_settings
+                    .get(&handle.robot_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+            generation: self.settings_generation,
+        }
     }
 
     /// Sends each robot that took its handover the settings it does not report
@@ -2412,8 +2436,13 @@ impl FleetRuntime {
     ///
     /// A robot no roster declares is set nothing, and one still holding the
     /// settings of a roster that dropped it is sent that: it runs on its own
-    /// values like a robot never declared.
+    /// values like a robot never declared. Before the settings are known
+    /// ([`Self::settings_known`]), as on a fleet that went on with its boot
+    /// world, nothing is sent and a robot keeps the settings it holds.
     fn send_settings(&mut self) {
+        if !self.settings_known() {
+            return;
+        }
         let robots: HashSet<Uuid> = self.handles.iter().map(|h| h.robot_id).collect();
         let mut verdicts: Vec<(Uuid, bool)> = self
             .settings_syncs
@@ -3402,6 +3431,13 @@ impl FleetRuntime {
             .collect()
     }
 
+    /// The software-update hold the fleet keeps `robot` under, for the console.
+    /// See [`FleetCore::update_hold_of`].
+    #[must_use]
+    pub fn update_hold_of(&self, robot: Uuid) -> Option<Uuid> {
+        self.core.update_hold_of(robot)
+    }
+
     /// Robots inside a fleet-managed charge cycle (any stage), for the console
     /// roster's charging group.
     #[must_use]
@@ -3892,14 +3928,6 @@ impl FleetRuntime {
             self.forget_task(*robot, *task).await;
         }
 
-        // Hand any update-ready signals to Solution. Non-blocking and best-effort:
-        // a closed or absent channel drops the signal rather than stalling the tick —
-        // the direction is a report, not a gate.
-        if let Some(tx) = &self.signal_tx {
-            for signal in &decision.signals {
-                let _ = tx.send(FleetSignal::UpdateReady(signal.clone()));
-            }
-        }
         self.settle_stop();
 
         // Robots whose command channel stayed full this tick. Their Actor is wedged,
@@ -3913,8 +3941,17 @@ impl FleetRuntime {
 
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let lap = Lap::start(self.tick_times.as_ref());
-        let held = self.held_back(ledger, &decision.dispatches).await;
+        // A readiness signal waits for the ledger as a dispatch does.
+        let tasks: Vec<Uuid> = decision
+            .dispatches
+            .iter()
+            .map(|intent| intent.task_uuid)
+            .chain(decision.signals.iter().map(|signal| signal.hold_ticket))
+            .collect();
+        let mut held = self.held_back(ledger, &tasks).await;
+        let signals_held = held.split_off(decision.dispatches.len());
         lap.end(Phase::LedgerHold);
+        self.send_signals(&decision.signals, &signals_held);
         let held_long = self
             .dispatch_held_since
             .is_some_and(|since| since.elapsed() >= self.dispatch_hold_grace);
@@ -4251,9 +4288,25 @@ impl FleetRuntime {
         latched
     }
 
-    /// Which of `dispatches` wait for a later tick because `ledger` does not
-    /// hold their order yet. Tasks of no order never wait, and a tick with
-    /// none but those does not wait on the ledger at all.
+    /// Hands Solution the readiness `signals` whose hold the ledger holds;
+    /// `held` says which wait. An install starts on the signal, so a fleet that
+    /// restarts or is taken over must know the hold by then: one that waits goes
+    /// out on a later tick. Sending does not block: a closed or absent channel
+    /// drops the signal rather than stalling the tick.
+    fn send_signals(&mut self, signals: &[UpdateReadySignal], held: &[bool]) {
+        for (signal, held) in signals.iter().zip(held) {
+            if *held {
+                self.core.signal_not_sent(signal.hold_ticket);
+            } else if let Some(tx) = &self.signal_tx {
+                let _ = tx.send(FleetSignal::UpdateReady(signal.clone()));
+            }
+        }
+    }
+
+    /// Which of `tasks`, the work a tick dispatches and the update holds it
+    /// signals, wait for a later tick because `ledger` does not hold their
+    /// order yet. Tasks of no order never wait, and a tick with none but those
+    /// does not wait on the ledger at all.
     ///
     /// A ledger that did not commit in time is given no second wait until it
     /// has caught up: waiting on every tick would stretch the tick period for
@@ -4262,11 +4315,11 @@ impl FleetRuntime {
     async fn held_back<G: DispatchGate>(
         &mut self,
         ledger: Option<&mut G>,
-        dispatches: &[crate::fleet_core::DispatchIntent],
+        tasks: &[Uuid],
     ) -> Vec<bool> {
-        let orders: Vec<Option<Uuid>> = dispatches
+        let orders: Vec<Option<Uuid>> = tasks
             .iter()
-            .map(|intent| self.core.order_of_task(intent.task_uuid))
+            .map(|task| self.core.order_of_task(*task))
             .collect();
         let unwritten = match ledger {
             Some(ledger) if orders.iter().any(Option::is_some) => {
@@ -4299,7 +4352,7 @@ impl FleetRuntime {
         if holding != self.dispatch_held {
             if holding {
                 tracing::warn!(
-                    "robot commands held back: the ledger does not hold the orders they carry out yet"
+                    "robot commands and update signals held back: the ledger does not hold their orders yet"
                 );
             } else {
                 tracing::info!("robot commands flow again: the ledger holds their orders");
@@ -5683,7 +5736,7 @@ mod tests {
                 input.longer_side_m,
                 input.footprint,
                 input.model_id.clone(),
-                runtime.settings_of(&runtime.handles[0]).cloned(),
+                runtime.declared_settings.get(&id).cloned(),
                 runtime.core.payload_facts().carries(input.robot_id, "drum"),
             )
         };
@@ -8715,6 +8768,209 @@ mod tests {
         runtime.shutdown().await;
     }
 
+    /// A restarted fleet has no roster until the solution hands over. A robot
+    /// that holds its settings keeps them meanwhile.
+    #[tokio::test]
+    async fn a_robot_keeps_its_settings_while_the_fleet_waits_for_the_handover() {
+        use probe_fleet_interface::{DeviationLimits, HandoverReport, RobotSettings};
+
+        let held = RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
+            drive: None,
+        };
+        let robot = Uuid::new_v4();
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        runtime.await_handover(Duration::from_secs(30), None);
+        let inner = AnnouncingPort::new(robot, Arc::new(Mutex::new(Vec::new())));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+            inner,
+            syncs: Arc::clone(&syncs),
+        })));
+        let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        frame.handover = HandoverReport {
+            boot_id: Some("boot-1".to_owned()),
+            handover_boot_id: Some("boot-1".to_owned()),
+            robot_settings_hash: Some(held.hash()),
+            ..HandoverReport::default()
+        };
+        state.send(frame).unwrap();
+
+        ticks(&mut runtime).await;
+        assert!(
+            syncs.lock().unwrap().is_empty(),
+            "{:?}",
+            syncs.lock().unwrap()
+        );
+
+        runtime.apply_robot_roster(
+            "sol-1",
+            vec![RobotDeclaration {
+                serial_number: "SIM-07".to_owned(),
+                robot_id: robot,
+                capabilities: nav_caps(),
+                longer_side_m: None,
+                deviation: held.deviation,
+                drive: crate::drive_settings::ModelDrive::default(),
+                model_id: None,
+                footprint: None,
+            }],
+            None,
+        );
+        runtime.begin_service("sol-1").expect("sol-1 starts");
+        ticks(&mut runtime).await;
+        assert!(
+            syncs.lock().unwrap().is_empty(),
+            "the robot holds what the roster declares"
+        );
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot that announces itself before the solution's handover is handed
+    /// over with its settings left open, not set to nothing; one no roster
+    /// declares is told so once the handover is in.
+    #[tokio::test]
+    async fn a_handover_before_the_solutions_says_nothing_of_the_settings() {
+        use probe_fleet_interface::{HandoverReport, RobotSettings, SyncScope};
+
+        let robot = Uuid::new_v4();
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        let syncs = Arc::new(Mutex::new(Vec::new()));
+        let mut runtime = runtime();
+        runtime.await_handover(Duration::from_secs(30), None);
+        let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+        let state = inner.senders.0.clone();
+        runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+            inner,
+            syncs: Arc::clone(&syncs),
+        })));
+
+        ticks(&mut runtime).await;
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        assert_eq!(init.robot_settings, None);
+
+        let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+            robot,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        frame.handover = HandoverReport {
+            boot_id: Some("boot-1".to_owned()),
+            handover_boot_id: Some("boot-1".to_owned()),
+            robot_settings_hash: Some("held".to_owned()),
+            ..HandoverReport::default()
+        };
+        state.send(frame).unwrap();
+        runtime.apply_robot_roster("sol-1", Vec::new(), None);
+        runtime.begin_service("sol-1").expect("sol-1 starts");
+        ticks(&mut runtime).await;
+
+        let sent = syncs.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            sent[0].scope,
+            SyncScope::RobotSettings {
+                settings: RobotSettings::default()
+            }
+        );
+        assert!(
+            sent[0].generation > init.robot_settings_generation,
+            "or the robot would leave it as an old one"
+        );
+
+        let later = Uuid::new_v4();
+        let inits = Arc::new(Mutex::new(Vec::new()));
+        runtime.register_robot(RobotSession::new(Box::new(AnnouncingPort::new(
+            later,
+            Arc::clone(&inits),
+        ))));
+        ticks(&mut runtime).await;
+        let init = inits.lock().unwrap().first().cloned().expect("handed over");
+        assert_eq!(init.robot_settings, Some(RobotSettings::default()));
+        runtime.shutdown().await;
+    }
+
+    /// A fleet that goes on with its boot world has heard no roster, whether the
+    /// handover did not come or no solution runs: a robot that holds its
+    /// settings keeps them until a roster is in.
+    #[tokio::test]
+    async fn a_fleet_on_its_boot_world_says_nothing_of_the_settings() {
+        use probe_fleet_interface::{HandoverReport, RobotSettings, SyncScope};
+
+        for overdue in [true, false] {
+            let robot = Uuid::new_v4();
+            let inits = Arc::new(Mutex::new(Vec::new()));
+            let syncs = Arc::new(Mutex::new(Vec::new()));
+            let mut runtime = runtime();
+            if overdue {
+                runtime.await_handover(Duration::ZERO, Some(demo_world("boot")));
+                runtime.tick().await;
+            } else {
+                runtime.await_handover(Duration::from_secs(30), Some(demo_world("boot")));
+                runtime.no_handover();
+            }
+            assert_eq!(runtime.world_hash(), Some("boot"));
+            let inner = AnnouncingPort::new(robot, Arc::clone(&inits));
+            let state = inner.senders.0.clone();
+            runtime.register_robot(RobotSession::new(Box::new(SettingsPort {
+                inner,
+                syncs: Arc::clone(&syncs),
+            })));
+
+            ticks(&mut runtime).await;
+            let init = inits.lock().unwrap().first().cloned().expect("handed over");
+            assert_eq!(init.robot_settings, None, "overdue = {overdue}");
+
+            let mut frame = probe_fleet_interface::RobotStateUpdated::new(
+                robot,
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            );
+            frame.handover = HandoverReport {
+                boot_id: Some("boot-1".to_owned()),
+                handover_boot_id: Some("boot-1".to_owned()),
+                robot_settings_hash: Some("held".to_owned()),
+                ..HandoverReport::default()
+            };
+            state.send(frame).unwrap();
+            ticks(&mut runtime).await;
+            assert!(
+                syncs.lock().unwrap().is_empty(),
+                "overdue = {overdue}: {:?}",
+                syncs.lock().unwrap()
+            );
+
+            runtime.apply_robot_roster("sol-1", Vec::new(), None);
+            runtime.begin_service("sol-1").expect("sol-1 starts");
+            ticks(&mut runtime).await;
+            let sent = syncs.lock().unwrap().clone();
+            assert_eq!(
+                sent.first().map(|s| s.scope.clone()),
+                Some(SyncScope::RobotSettings {
+                    settings: RobotSettings::default()
+                }),
+                "overdue = {overdue}"
+            );
+            assert!(sent[0].generation > init.robot_settings_generation);
+            runtime.shutdown().await;
+        }
+    }
+
     /// Settings the robot does not report taking are sent again and stand an
     /// alarm until it does; a robot its roster drops is sent settings that set
     /// nothing, and once it reports holding those it is left like a robot never
@@ -8913,5 +9169,222 @@ mod tests {
         assert_eq!(standing(&runtime), None, "a robot that does not say");
 
         runtime.shutdown().await;
+    }
+
+    /// A robot the fleet holds for a software update shows the hold on the
+    /// frame as its task, though it is never sent it.
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn a_held_update_shows_as_the_robots_task() {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let park = probe_world::RouteNode {
+            enabled: true,
+            id: "SL".to_owned(),
+            label: None,
+            position: probe_world::Pose::new(0.0, 0.0, 0.0),
+            constraints: Vec::new(),
+            service_point: true,
+            wait_models: Vec::new(),
+            arrival_radius: None,
+        };
+        let mut away = park.clone();
+        away.id = "A".to_owned();
+        away.position = probe_world::Pose::new(10.0, 0.0, 0.0);
+        away.service_point = false;
+        let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
+            trajectory: None,
+            enabled: true,
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            cost: Some(10.0),
+            speed_limit: None,
+            drive: None,
+        };
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![park, away],
+            &[link("SLA", "SL", "A"), link("ASL", "A", "SL")],
+        );
+        let mut rt = FleetRuntime::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        rt.core.set_world(graph, Vec::new());
+        let robot = Uuid::new_v4();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 1));
+        rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("AMR-1"));
+        let mut input = rt.robot_states().remove(0);
+        input.available = true;
+        input.localized = true;
+        input.position = (0.0, 0.0);
+        input.battery = 1.0;
+        rt.core.submit_console_order(
+            HostOrder::from_intent(
+                "SW-1",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-9".to_owned(),
+                    robots: vec!["AMR-1".to_owned()],
+                },
+            ),
+            std::slice::from_ref(&input),
+        );
+        let drive = rt.core.begin_tick(std::slice::from_ref(&input)).dispatches[0].task_uuid;
+        rt.core.confirm_dispatch(drive, robot);
+        input.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: drive,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drive,
+            },
+        ];
+        let hold = rt.core.begin_tick(&[input]).signals[0].hold_ticket;
+
+        let frame = crate::serve::build_update(&rt, 0, Vec::new());
+
+        assert_eq!(frame.robots[0].current_task, Some(hold));
+    }
+
+    /// A gate whose ledger writes what it is handed only once `writes` is set.
+    struct SlowLedger {
+        writes: bool,
+    }
+
+    impl DispatchGate for SlowLedger {
+        fn keeps_up(&self) -> bool {
+            true
+        }
+
+        async fn settle(
+            &mut self,
+            offer: crate::fleet_core::LedgerOffer,
+            _: Duration,
+        ) -> HashSet<Uuid> {
+            if self.writes {
+                HashSet::new()
+            } else {
+                offer.rows.iter().map(|row| row.order_id).collect()
+            }
+        }
+    }
+
+    /// A runtime whose `AMR-1` has ended its drive to the service point for
+    /// release `rel-9` and is not held yet: the runtime, the robot and where its
+    /// signals arrive.
+    async fn runtime_at_its_service_point()
+    -> (FleetRuntime, Uuid, mpsc::UnboundedReceiver<FleetSignal>) {
+        use probe_host_interface::{HostOrder, OrderIntent};
+
+        let node = |id: &str, x: f64| probe_world::RouteNode {
+            enabled: true,
+            id: id.to_owned(),
+            label: None,
+            position: probe_world::Pose::new(x, 0.0, 0.0),
+            constraints: vec![],
+            service_point: id == "SL",
+            wait_models: Vec::new(),
+            arrival_radius: None,
+        };
+        let link = |id: &str, from: &str, to: &str| probe_world::RouteLink {
+            trajectory: None,
+            enabled: true,
+            id: id.to_owned(),
+            from: from.to_owned(),
+            to: to.to_owned(),
+            speed_limit: None,
+            cost: None,
+            drive: None,
+        };
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![node("SL", 0.0), node("A", 10.0)],
+            &[link("SLA", "SL", "A"), link("ASL", "A", "SL")],
+        );
+        let (tx, rx) = mpsc::unbounded_channel();
+        let mut rt = FleetRuntime::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph, Vec::new())
+        .with_signal_sink(tx);
+        let robot = Uuid::new_v4();
+        let config = StubAdapterConfig::new(robot, nav_caps(), 7).with_position(0.0, 0.0, 0.0);
+        rt.register_robot(
+            RobotSession::new(Box::new(StubAdapter::new(config))).with_serial_number("AMR-1"),
+        );
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let mut input = rt.robot_states().remove(0);
+        rt.core.submit_console_order(
+            HostOrder::from_intent(
+                "SW-1",
+                OrderIntent::SoftwareUpdate {
+                    release_id: "rel-9".to_owned(),
+                    robots: vec!["AMR-1".to_owned()],
+                },
+            ),
+            std::slice::from_ref(&input),
+        );
+        let drive = rt.core.begin_tick(std::slice::from_ref(&input)).dispatches[0].task_uuid;
+        rt.core.confirm_dispatch(drive, robot);
+        input.available = false;
+        input.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: robot,
+                task_id: drive,
+            },
+            RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: drive,
+            },
+        ];
+        rt.core.begin_tick(&[input]);
+        rt.core.finish_tick();
+        (rt, robot, rx)
+    }
+
+    /// Readiness goes to Solution only once the ledger holds the hold, then once
+    /// under the hold's ticket.
+    #[tokio::test]
+    async fn readiness_waits_for_the_ledger_to_hold_the_hold() {
+        let (mut rt, robot, mut signals) = runtime_at_its_service_point().await;
+        let mut ledger = SlowLedger { writes: false };
+        for _ in 0..3 {
+            rt.tick_gated(Some(&mut ledger)).await;
+        }
+        let hold = rt.core.update_hold_of(robot).expect("the robot is held");
+        assert!(signals.try_recv().is_err(), "the ledger holds no hold yet");
+
+        ledger.writes = true;
+        rt.tick_gated(Some(&mut ledger)).await;
+        rt.tick_gated(Some(&mut ledger)).await;
+
+        assert!(
+            matches!(signals.try_recv(), Ok(FleetSignal::UpdateReady(s)) if s.hold_ticket == hold)
+        );
+        assert!(signals.try_recv().is_err(), "once");
+        rt.shutdown().await;
+    }
+
+    /// An immediate stop with a robot held for its update lets no next solution
+    /// start until the install's outcome.
+    #[tokio::test]
+    async fn an_immediate_stop_holds_off_the_next_solution_while_an_update_is_held() {
+        let (mut rt, robot, _signals) = runtime_at_its_service_point().await;
+        rt.tick().await;
+        let hold = rt.core.update_hold_of(robot).expect("the robot is held");
+
+        assert!(!rt.stop_for_solution("sol-1", true).await.released);
+        rt.tick().await;
+        assert!(rt.ready_for_service().is_err());
+
+        assert_eq!(rt.complete_software_update(robot, "rel-9", hold), Ok(true));
+        rt.tick().await;
+        rt.tick().await;
+        assert!(rt.ready_for_service().is_ok());
+        rt.shutdown().await;
     }
 }

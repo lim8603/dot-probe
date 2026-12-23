@@ -11,6 +11,8 @@
 //!    FK's generic 422.
 //! 3. **Background**: the row carries `solution_count` (view `maps_rows`), and the
 //!    delete also removes the version folder (`<root>/maps/<map_id>`).
+//! 4. **Robot instance**: 409 while a software update of it is unfinished, as its
+//!    update records would go with it.
 //!
 //! Skips without `TEST_DATABASE_URL`.
 //!
@@ -22,6 +24,7 @@
 use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 mod common;
 use common::{fixture, name, send};
@@ -34,6 +37,77 @@ async fn create(app: &Router, uri: &str, body: Value) -> String {
 
 async fn delete(app: &Router, uri: &str) -> (StatusCode, Value) {
     send(app, "DELETE", uri, None).await
+}
+
+/// Rule 4: a robot with an update waiting, installing, failed, or settled with
+/// its outcome still owed to the fleet is not deleted; once the fleet has
+/// answered for a closed update, it is.
+#[tokio::test]
+async fn a_robot_with_an_unfinished_software_update_refuses_deletion() {
+    let Some(fx) = fixture().await else { return };
+    let app = &fx.app;
+    let model = create(
+        app,
+        "/api/v1/robot-models",
+        json!({ "name": name("del-upd-model"), "robot_kind": "amr" }),
+    )
+    .await;
+    let robot = create(
+        app,
+        "/api/v1/robot-instances",
+        json!({ "model_id": model, "serial_number": name("del-upd-robot") }),
+    )
+    .await;
+    let update: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_update_signals (robot_serial, robot_instance_id, release_id, hold_ticket)
+         VALUES ($1, $2, 'rel', $3) RETURNING id",
+    )
+    .bind(name("del-upd-serial"))
+    .bind(Uuid::parse_str(&robot).expect("robot id"))
+    .bind(Uuid::new_v4())
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed an update record");
+    let uri = format!("/api/v1/robot-instances/{robot}");
+
+    for (status, answered) in [
+        ("pending", false),
+        ("installing", false),
+        ("failed", false),
+        // The fleet knows of the failure and keeps the robot held for a person.
+        ("failed", true),
+        ("installed", false),
+        ("cancelled", false),
+    ] {
+        sqlx::query(
+            "UPDATE sw_update_signals
+                SET status = $2, fleet_reported_at = CASE WHEN $3 THEN now() END
+              WHERE id = $1",
+        )
+        .bind(update)
+        .bind(status)
+        .bind(answered)
+        .execute(&fx.pool)
+        .await
+        .expect("set the update's state");
+        let (code, body) = delete(app, &uri).await;
+        assert_eq!(
+            code,
+            StatusCode::CONFLICT,
+            "{status}, answered={answered}: {body}"
+        );
+        assert!(body.to_string().contains("update history"), "{body}");
+    }
+
+    sqlx::query("UPDATE sw_update_signals SET fleet_reported_at = now() WHERE id = $1")
+        .bind(update)
+        .execute(&fx.pool)
+        .await
+        .expect("the fleet answers");
+    let (code, body) = delete(app, &uri).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{body}");
+    let (code, _) = delete(app, &uri).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
 }
 
 /// Rule 1: a robot model is not deleted while instances exist or a solution

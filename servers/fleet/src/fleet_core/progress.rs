@@ -5,8 +5,8 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, ChargeStage, EndReason, EndedStop,
     FleetCore, HashMap, HashSet, InitIntent, Interrupt, InterruptIntent, LOST, MissionId, ParkMove,
     ProbeEvent, ReclaimAction, ReclaimVerdict, ReportedAlarm, RobotFaultState, RobotInput,
-    RobotTaskEvent, TASK_MISMATCH_CODE, Task, TaskBinding, TaskId, TaskState, Uuid, alarm_params,
-    capability, drives_by_release,
+    RobotTaskEvent, SOFTWARE_UPDATE, TASK_MISMATCH_CODE, Task, TaskBinding, TaskId, TaskState,
+    Uuid, alarm_params, capability, drives_by_release,
 };
 
 impl FleetCore {
@@ -138,7 +138,8 @@ impl FleetCore {
     /// report a terminal event for what it already holds — without this sweep
     /// its in-flight task (and the `task_robot` entry pinning it) leaks forever
     /// and the owning mission can never resolve. Parity with the energy path,
-    /// which abandons a tripped robot's charge cycle in `energy_tick`.
+    /// which abandons a tripped robot's charge cycle in `energy_tick`. An update
+    /// hold stands: the install's outcome or a person ends it.
     pub(super) fn fail_tripped_robots_work(&mut self, inputs: &[RobotInput]) {
         for input in inputs {
             if !input.tripped {
@@ -151,6 +152,7 @@ impl FleetCore {
                 .iter()
                 .filter(|(_, robot)| **robot == input.robot_id)
                 .map(|(task, _)| *task)
+                .filter(|task| !self.is_update_hold(*task))
                 .collect();
             held.sort_unstable();
             for task_uuid in held {
@@ -252,7 +254,8 @@ impl FleetCore {
     ///
     /// Only a robot whose state is full fidelity counts: for any other, saying
     /// nothing is not saying it holds nothing. The window absorbs the frames a
-    /// robot sends before it has taken a dispatch in.
+    /// robot sends before it has taken a dispatch in. An update hold is never out
+    /// with a robot that way: it was sent none.
     fn watch_lost_work(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
@@ -279,6 +282,7 @@ impl FleetCore {
                     .dag()
                     .tasks()
                     .iter()
+                    .filter(|t| t.task_type() != SOFTWARE_UPDATE)
                     .filter(|t| matches!(t.state(), TaskState::Dispatched | TaskState::InProgress))
                     .map(|t| t.id().as_uuid())
                     .filter(|t| self.task_robot.get(t) == Some(robot))
@@ -541,7 +545,7 @@ impl FleetCore {
     /// for its own live task or a live one bound to no robot, `"ended"` for one
     /// that ended, `"taken"` for one another robot holds, `"unknown"` for one
     /// the fleet does not hold.
-    fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
+    pub(super) fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
         if self.is_own_task(robot_id, task) {
             return None;
         }

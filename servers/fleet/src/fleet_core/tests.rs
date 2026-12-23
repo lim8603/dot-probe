@@ -1224,9 +1224,8 @@ pub(super) fn core_with_service_points() -> FleetCore {
     .with_world(graph, Vec::new())
 }
 
-/// A robot held at service point SL for release `rel-9`, its hold task
-/// dispatched and confirmed. Returns the core, the robot, the hold task and the
-/// ticks' readiness signals so far.
+/// A robot held at service point SL for release `rel-9`. Returns the core, the
+/// robot, the hold task and the ticks' readiness signals so far.
 pub(super) fn held_for_update() -> (FleetCore, Uuid, Uuid, Vec<UpdateReadySignal>) {
     use probe_host_interface::{HostOrder, OrderIntent};
 
@@ -1256,8 +1255,7 @@ pub(super) fn held_for_update() -> (FleetCore, Uuid, Uuid, Vec<UpdateReadySignal
         },
     ];
     let d2 = core.begin_tick(&[with_serial(arrived, "AMR-1")]);
-    let hold = d2.dispatches[0].task_uuid;
-    core.confirm_dispatch(hold, robot);
+    let hold = d2.signals[0].hold_ticket;
     (core, robot, hold, d2.signals)
 }
 

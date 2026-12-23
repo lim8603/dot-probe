@@ -844,7 +844,8 @@ pub enum UpdateOutcome<'a> {
     Cancelled,
 }
 
-/// Sends a software update's outcome to every running fleet.
+/// Sends a software update's outcome to every fleet at work for a solution, a
+/// stopping one included: its stop waits for the holds the outcomes end.
 ///
 /// `ticket` is the fleet's hold the outcome ends, carried in the envelope's
 /// `correlation_id` so the fleet settles that hold and no other of the same robot
@@ -858,8 +859,8 @@ pub enum UpdateOutcome<'a> {
 /// fleets nor the next outcome or install.
 ///
 /// `Ok(Some(true))` = a fleet took the outcome in; `Ok(Some(false))` = every
-/// fleet answered and none held the pair; `Ok(None)` = no running solution has a
-/// fleet, so nobody heard it.
+/// fleet answered and none held the pair; `Ok(None)` = no solution running or
+/// stopping has a fleet, so nobody heard it.
 ///
 /// # Errors
 /// The fleets' messages when none took the outcome in and at least one was
@@ -871,12 +872,12 @@ pub async fn deliver_update_outcome(
     ticket: Uuid,
     outcome: UpdateOutcome<'_>,
 ) -> Result<Option<bool>, String> {
-    let fleets = running_fleets(pool).await?;
-    if fleets.is_empty() {
+    let (fleets, mut failures) = fleets_at_work(pool).await?;
+    if fleets.is_empty() && failures.is_empty() {
         tracing::debug!(
             robot = %robot_id,
             ?outcome,
-            "no running solution has a fleet to reach — a software update's outcome waits for one"
+            "no solution at work has a fleet to reach — a software update's outcome waits for one"
         );
         return Ok(None);
     }
@@ -889,7 +890,6 @@ pub async fn deliver_update_outcome(
     )
     .await;
     let mut taken = false;
-    let mut failures = Vec::new();
     for answer in answers {
         match answer {
             Ok(took) => taken |= took,
@@ -1188,21 +1188,24 @@ pub async fn list_robot_counters(
         .unwrap_or_else(|| Err(format!("fleet at {addresses} did not answer in time")))
 }
 
-/// The distinct fleets of the running solutions.
-async fn running_fleets(pool: &PgPool) -> Result<Vec<String>, String> {
-    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM solutions WHERE state LIKE 'Running%'")
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("could not list running solutions: {e}"))?;
-    let mut fleets = Vec::new();
+/// The distinct fleets of the solutions running or stopping, and why any other
+/// of those solutions' fleets has no address to reach it at.
+async fn fleets_at_work(pool: &PgPool) -> Result<(Vec<String>, Vec<String>), String> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM solutions WHERE state LIKE 'Running%' OR state = 'Stopping'",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("could not list the solutions at work: {e}"))?;
+    let (mut fleets, mut unreachable) = (Vec::new(), Vec::new());
     for id in ids {
-        if let Some(addresses) = fleet_addresses(pool, id).await?
-            && !fleets.contains(&addresses)
-        {
-            fleets.push(addresses);
+        match fleet_addresses(pool, id).await {
+            Ok(Some(addresses)) if !fleets.contains(&addresses) => fleets.push(addresses),
+            Ok(_) => {}
+            Err(e) => unreachable.push(e),
         }
     }
-    Ok(fleets)
+    Ok((fleets, unreachable))
 }
 
 /// The job templates the fleet expands a `JobTemplate` order into, delivered

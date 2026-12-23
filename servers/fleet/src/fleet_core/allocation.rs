@@ -5,7 +5,7 @@ use super::{
     Allocation, AllocationContext, Arc, Bound, Capabilities, CapabilityId, ChargeCommand,
     ChargeStage, Closed, DispatchIntent, Dock, Exit, FleetCore, HashMap, HashSet, HeldBack,
     Interrupt, InterruptIntent, Lap, LeftWaiting, NodeHolds, Phase, PlaceEstimates, PlanError,
-    Reach, RobotInput, RobotView, TaskView, UpdateReadySignal, Uuid, drive_ms, drives_by_release,
+    Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
 
 impl FleetCore {
@@ -154,15 +154,15 @@ impl FleetCore {
     }
 
     /// Allocates this tick's work and turns it into dispatches, each with its
-    /// route; settles what is held back. Returns how many allocations were made,
-    /// the update-ready signals the dispatches raise, and the work still
-    /// waiting. `unroutable` = drives whose restored route found no way.
+    /// route; settles what is held back. Returns how many allocations were made
+    /// and the work still waiting. `unroutable` = drives whose restored route
+    /// found no way.
     pub(super) fn allocate(
         &mut self,
         inputs: &[RobotInput],
         dispatches: &mut Vec<DispatchIntent>,
         unroutable: Vec<(Uuid, PlanError)>,
-    ) -> (usize, Vec<UpdateReadySignal>, LeftWaiting) {
+    ) -> (usize, LeftWaiting) {
         // A mission already under way keeps its robot: the second leg of a
         // transport carries what the first leg picked up. Those tasks never
         // reach the scheduler — first-fit would hand them to whichever robot is
@@ -180,6 +180,7 @@ impl FleetCore {
             .filter(|view| !self.held_for_giving_way(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
+        let pinned_tasks = self.hold_back_pinned(pinned_tasks);
         let mut allocations = self.allocate_pinned(&pinned_tasks, inputs);
         let named = self.named_while_waiting(&pinned_tasks);
         let claimed: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
@@ -214,23 +215,23 @@ impl FleetCore {
             idle,
             ..HeldBack::default()
         };
-        let mut signals = self.dispatch_allocations(&allocations, inputs, dispatches, &mut held);
-        signals.extend(self.offer_elsewhere(
+        self.dispatch_allocations(&allocations, inputs, dispatches, &mut held);
+        self.offer_elsewhere(
             &free_tasks,
             &context.estimates,
             inputs,
             &mut allocations,
             dispatches,
             &mut held,
-        ));
-        signals.extend(self.give_held_robots_on(
+        );
+        self.give_held_robots_on(
             &free_tasks,
             &context,
             inputs,
             &mut allocations,
             dispatches,
             &mut held,
-        ));
+        );
         let planned: HashSet<Uuid> = allocations.iter().map(|a| a.task_id).collect();
         self.hold_for_unannounced_pio(&free_tasks, &planned, inputs, &mut held);
         self.judge_held(&held, &planned, inputs);
@@ -239,7 +240,7 @@ impl FleetCore {
             .into_iter()
             .filter(|t| !planned.contains(&t.task_id))
             .collect();
-        (allocations.len(), signals, LeftWaiting { free, named })
+        (allocations.len(), LeftWaiting { free, named })
     }
 
     /// Calls back robots on their way to a wait node for the work `left`

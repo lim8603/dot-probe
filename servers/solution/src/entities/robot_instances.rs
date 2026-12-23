@@ -984,23 +984,51 @@ async fn update(
     }
 }
 
+/// `DELETE /robot-instances/{id}`: 409 while a software update of the robot is
+/// unfinished. The update's record goes with the robot, and with it the way to
+/// end the hold the fleet keeps for that update.
 async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
     let expected = expected_updated_at(&headers)?;
-    let result = sqlx::query(
-        "DELETE FROM robot_instances
-         WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)",
+    let mut tx = state.pool.begin().await?;
+    // The robot is locked first: a new update record waits on this row (its
+    // foreign key), so none slips in between the check and the delete.
+    let locked: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM robot_instances
+          WHERE id = $1 AND ($2::timestamptz IS NULL OR updated_at = $2)
+          FOR UPDATE",
     )
     .bind(id)
     .bind(expected)
-    .execute(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    if result.rows_affected() == 0 {
-        return Err(stale_or_missing(&state.pool, "robot_instances", id).await);
+    if locked.is_none() {
+        return Err(stale_or_missing(&mut *tx, "robot_instances", id).await);
     }
+    // Unfinished: waiting, installing or failed, or settled with the outcome the
+    // fleet has not answered for.
+    let unfinished: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sw_update_signals
+          WHERE robot_instance_id = $1
+            AND (status IN ('pending', 'installing', 'failed') OR fleet_reported_at IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if unfinished > 0 {
+        return Err(ApiError::Conflict(format!(
+            "this robot has {unfinished} unfinished software update(s) — finish them in the \
+             update history first"
+        )));
+    }
+    sqlx::query("DELETE FROM robot_instances WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     // The unit is gone from master data, so its declaration leaves the running
     // fleets too. See ADR-039.
     crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)

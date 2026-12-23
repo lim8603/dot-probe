@@ -103,6 +103,24 @@ impl Busy {
             package: package.to_owned(),
         })
     }
+
+    /// The work going on for `package`; empty when none.
+    fn work_on(&self, package: &str) -> &'static str {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(package)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Every package with work going on, as of now.
+    fn all(&self) -> std::collections::BTreeMap<String, &'static str> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl Drop for BusyGuard {
@@ -237,6 +255,9 @@ impl AgentControl {
         // once, only on the rare recovery path, not every frame.
         let mut rows: Vec<ManagedRow> = Vec::new();
         let mut probe: Vec<(usize, u32, String)> = Vec::new();
+        // Read before the ledger and again after: work that ends while the rows are read leaves
+        // them half-way, and a row reported with no work is taken as final.
+        let at_start = self.busy.all();
         for entry in self.supervisor.registry().entries() {
             let mut state = self.supervisor.tracked_state(&entry.package_name).await;
             // The lower axis earns its keep here. A peer answering `Alive` confirms at that moment
@@ -310,6 +331,11 @@ impl AgentControl {
                             .and_then(|ctx| ctx.store.latest_for(&package_name))
                             .map(|meta| meta.version)
                             .unwrap_or_default(),
+                        busy_with: at_start
+                            .get(&package_name)
+                            .copied()
+                            .unwrap_or_else(|| self.busy.work_on(&package_name))
+                            .to_owned(),
                         package_name,
                         version,
                         state: state_to_proto(state) as i32,
@@ -1294,6 +1320,32 @@ mod tests {
             .unwrap()
             .version
             .clone()
+    }
+
+    /// The work `GetStatus` names for `fleet`.
+    async fn reported_work(agent: &AgentControl) -> String {
+        agent
+            .get_status(Request::new(pb::GetStatusRequest::default()))
+            .await
+            .unwrap()
+            .into_inner()
+            .managed
+            .into_iter()
+            .find(|m| m.package_name == "fleet")
+            .expect("the managed package is reported")
+            .busy_with
+    }
+
+    #[tokio::test]
+    async fn status_names_the_work_going_on_for_a_package() {
+        let agent = freshly_updated();
+        assert_eq!(reported_work(&agent).await, "");
+
+        let install = agent.busy.claim("fleet", "an install").unwrap();
+        assert_eq!(reported_work(&agent).await, "an install");
+
+        drop(install);
+        assert_eq!(reported_work(&agent).await, "");
     }
 
     /// Until an install rewrites the pointer, pointer and ledger both still name the old

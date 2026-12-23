@@ -195,6 +195,7 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         self.apply_task_events(inputs);
         self.fail_tripped_robots_work(inputs);
+        let stop_interrupts = self.end_updates_on_stop();
         self.learn_load_of_holds(inputs);
         let resumed = self.watch_holds(inputs);
         self.signal_order_holds();
@@ -215,6 +216,7 @@ impl FleetCore {
         interrupts.extend(report_stops);
         interrupts.extend(cancel_interrupts);
         interrupts.extend(deadline_interrupts);
+        interrupts.extend(stop_interrupts);
 
         // Energy policy: advance in-flight charge cycles and start new ones for
         // idle low-`SoC` robots. Runs before allocation so a robot just sent to
@@ -241,7 +243,8 @@ impl FleetCore {
         self.weigh_the_way(inputs);
         lap.end(Phase::Congestion);
         let lap = Lap::start(self.tick_times.as_ref());
-        let (allocations, mut signals, left) = self.allocate(inputs, &mut dispatches, unroutable);
+        let (allocations, left) = self.allocate(inputs, &mut dispatches, unroutable);
+        let mut signals = Vec::new();
         lap.end(Phase::Allocate);
         // A robot charged and idle on its charger leaves it, as the site says,
         // after work had its turn: one called back for work takes the work, not
@@ -256,6 +259,9 @@ impl FleetCore {
         lap.end(Phase::WaitNodes);
         let lap = Lap::start(self.tick_times.as_ref());
         interrupts.extend(self.after_allocation(inputs, &left, &mut dispatches, &mut signals));
+        // A robot held for its update in this tick had no hold yet when the
+        // Resumes above were judged.
+        self.keep_standing_pauses(inputs, &mut interrupts);
         lap.end(Phase::CoreAfter);
 
         TickDecision {

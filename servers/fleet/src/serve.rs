@@ -1076,6 +1076,7 @@ pub(crate) fn build_update(
             // (ADR-068).
             let in_service = runtime.overrides().robot_available(snapshot.robot_id);
             RobotLive::from_snapshot(&snapshot, serial, is_charging)
+                .with_held_task(runtime.update_hold_of(snapshot.robot_id))
                 .with_route(route)
                 .with_alarm_grade(alarm_grade)
                 .with_enabled(in_service)

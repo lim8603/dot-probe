@@ -137,7 +137,6 @@ impl FleetCore {
             endings: HashMap::new(),
             site: SitePolicy::default(),
             stop_waits_on_held: false,
-            signaled_holds: HashSet::new(),
             sw_updates: BTreeMap::new(),
             sw_update_timeout_ms: DEFAULT_SW_UPDATE_TIMEOUT_MS,
             drive_watch: HashMap::new(),

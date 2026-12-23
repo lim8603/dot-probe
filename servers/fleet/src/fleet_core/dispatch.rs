@@ -11,8 +11,8 @@ use super::{
     PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
     ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
     SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
-    TransferDirection, Unworkable, UpdateReadySignal, UpdateWatch, Uuid, WorldContext,
-    alarm_params, awaits_boot_announce, drives_by_release, joins_links, stands_still,
+    TransferDirection, Unworkable, Uuid, WorldContext, alarm_params, awaits_boot_announce,
+    drives_by_release, joins_links, stands_still,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
@@ -304,8 +304,9 @@ impl FleetCore {
         self.planner.plan(&req).map(|plan| plan.waypoints)
     }
 
-    /// Turns this tick's allocations into dispatches, each with its route, and
-    /// returns the update-ready signals the dispatches raise.
+    /// Turns this tick's allocations into dispatches, each with its route. A
+    /// software-update hold is not dispatched: the fleet takes it itself (see
+    /// [`Self::take_update_hold`]).
     ///
     /// A drive no route reaches is not sent: the task stays pending, is held, and
     /// is allocated and planned again next tick. A task at an
@@ -318,8 +319,7 @@ impl FleetCore {
         inputs: &[RobotInput],
         dispatches: &mut Vec<DispatchIntent>,
         held: &mut HeldBack,
-    ) -> Vec<UpdateReadySignal> {
-        let mut signals = Vec::new();
+    ) {
         for allocation in allocations {
             let spec = match self.pending_task_spec(allocation.task_id) {
                 None => continue,
@@ -329,6 +329,10 @@ impl FleetCore {
                 }
                 Some(Ok(spec)) => spec,
             };
+            if spec.task_type == SOFTWARE_UPDATE {
+                self.take_update_hold(allocation.task_id, allocation.robot_id, inputs);
+                continue;
+            }
             if let Some(pio) = self.pio_missing(allocation, inputs) {
                 // Not yet announced, it may well carry the module: offered
                 // again next tick, with no alarm for what it has not said yet.
@@ -359,34 +363,12 @@ impl FleetCore {
                     continue;
                 }
             };
-            // A software-update hold task reaching dispatch means the robot has
-            // arrived at its service point and is now held — tell Solution it is
-            // ready, once. Dedup on the task id: until `confirm_dispatch` the hold task
-            // re-appears as pending each tick.
-            if spec.task_type == SOFTWARE_UPDATE
-                && self.signaled_holds.insert(allocation.task_id)
-                && let Some(signal) =
-                    Self::update_ready_signal(&spec, allocation.task_id, allocation.robot_id)
-            {
-                let now_ms = self.clock.sim_time_ms();
-                self.sw_updates.insert(
-                    allocation.task_id,
-                    UpdateWatch {
-                        signal: signal.clone(),
-                        since_ms: now_ms,
-                        signaled_ms: Some(now_ms),
-                        failure: None,
-                    },
-                );
-                signals.push(signal);
-            }
             dispatches.push(DispatchIntent {
                 robot_id: allocation.robot_id,
                 task_uuid: allocation.task_id,
                 spec,
             });
         }
-        signals
     }
 
     /// Offers unbound work that no route reaches from the robot it was given,
@@ -408,7 +390,7 @@ impl FleetCore {
         allocations: &mut Vec<Allocation>,
         dispatches: &mut Vec<DispatchIntent>,
         held: &mut HeldBack,
-    ) -> Vec<UpdateReadySignal> {
+    ) {
         let unreached = |held: &HeldBack, task: Uuid| {
             held.unroutable.iter().any(|(t, _)| *t == task)
                 || held.behind_idle.iter().any(|(t, _)| *t == task)
@@ -426,7 +408,6 @@ impl FleetCore {
                     .insert(allocation.robot_id);
             }
         }
-        let mut signals = Vec::new();
         for view in free {
             while unreached(held, view.task_id) {
                 let Some(tried_here) = tried.get(&view.task_id) else {
@@ -460,7 +441,7 @@ impl FleetCore {
                 };
                 held.unroutable.retain(|(t, _)| *t != view.task_id);
                 held.behind_idle.retain(|(t, _)| *t != view.task_id);
-                signals.extend(self.dispatch_allocations(&[allocation], inputs, dispatches, held));
+                self.dispatch_allocations(&[allocation], inputs, dispatches, held);
                 allocations.push(allocation);
                 if unreached(held, view.task_id) {
                     tried
@@ -470,7 +451,6 @@ impl FleetCore {
                 }
             }
         }
-        signals
     }
 
     /// Gives the robots whose work this tick was held back to the free work no
@@ -492,8 +472,7 @@ impl FleetCore {
         allocations: &mut Vec<Allocation>,
         dispatches: &mut Vec<DispatchIntent>,
         held: &mut HeldBack,
-    ) -> Vec<UpdateReadySignal> {
-        let mut signals = Vec::new();
+    ) {
         loop {
             let sent: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
             let given: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
@@ -527,18 +506,17 @@ impl FleetCore {
             if more.is_empty() {
                 break;
             }
-            signals.extend(self.dispatch_allocations(&more, inputs, dispatches, held));
+            self.dispatch_allocations(&more, inputs, dispatches, held);
             allocations.extend(more);
-            signals.extend(self.offer_elsewhere(
+            self.offer_elsewhere(
                 &tasks,
                 &context.estimates,
                 inputs,
                 allocations,
                 dispatches,
                 held,
-            ));
+            );
         }
-        signals
     }
 
     /// Settle what this tick held back: each kind keeps its tasks and its alarm.

@@ -115,7 +115,7 @@ impl FleetCore {
             })
             .collect();
         let carrying = self.carrying_robots();
-        let on_work: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+        let on_work = self.robots_on_work();
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
@@ -206,6 +206,19 @@ impl FleetCore {
             let alarm = self.charge_waiting_alarm(input, named, &carrying, &on_work, now);
             self.stand_alarm(CHARGE_WAITING_CODE, &source, alarm);
         }
+    }
+
+    /// The robots bound to a mission, which wait for its work to end rather than
+    /// for a charger. One with only its update hold to take is not among them:
+    /// low, it waits for a charger.
+    fn robots_on_work(&self) -> HashSet<Uuid> {
+        let mut on_work: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+        for robot in self.robots_awaiting_hold() {
+            if !self.has_work_out(robot) {
+                on_work.remove(&robot);
+            }
+        }
+        on_work
     }
 
     /// The [`CHARGE_WAITING_CODE`] alarm for `input`'s robot once it has needed

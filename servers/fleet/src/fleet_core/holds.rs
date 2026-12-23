@@ -173,7 +173,9 @@ impl FleetCore {
     /// payload: the fleet runs before this boot kept dying while it was under
     /// way, and running it again may take this run down too. Nothing of it is
     /// assigned until a person resumes or settles it; a mission bound to no robot
-    /// holds the nil robot. Returns how many missions it held.
+    /// holds the nil robot. An update with only its hold left stands as it is:
+    /// nothing of it runs on a robot, and cancelled it would free one that may be
+    /// being installed. Returns how many missions it held.
     pub fn quarantine_order(&mut self, order: Uuid) -> usize {
         let order_id = OrderId::from_uuid(order);
         let missions = self.orders.missions_of(order_id).to_vec();
@@ -186,7 +188,8 @@ impl FleetCore {
             let Some(idx) = self.missions.iter().position(|m| m.id() == mission_id) else {
                 continue;
             };
-            if self.missions[idx].state().is_terminal() {
+            if self.missions[idx].state().is_terminal() || Self::only_hold_left(&self.missions[idx])
+            {
                 continue;
             }
             let robot = self.mission_robot.get(&mission_id).copied();

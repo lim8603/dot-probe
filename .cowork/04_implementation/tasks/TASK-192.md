@@ -20,6 +20,12 @@
 | 안내문 | `servers/order-sim/src/http.rs` · `bin/serve.rs` |
 | OpenAPI `description = "…"` | 주석 성격 — **TASK-190 S4** 가 영문화한다(여기 대상 아님) |
 
+## 대상 다시 셈 (#594 · 착수 전 · 코드로)
+
+- 한국어 문장이 남은 운영 코드 = Solution 약 95줄 · order-sim 3줄. **Fleet 은 0** 이라 S5 의 Fleet 몫은 「서버가 짓는 영문 이름을 화면이 번역하는가」만 남는다(착수 때 확인).
+  - `gate_checks.rs` 42 · `gate_geometry.rs` 17 · `solutions.rs` 14 · `equipment_kinds.rs` 9 · `world_ir.rs` 7 · `overlays.rs` 6 · `robot_models.rs` 2 · order-sim `http.rs` 2 · `serve.rs` 1(로그). 예제 도면 `gen_example_dxf.rs` 5 는 대상이 아니다.
+- **S1 의 틀은 절반이 이미 있다** — Solution `error.rs` 의 `ApiError::Refused`(`reason_code` · `reason_params` · 영문 `error`)와 화면의 렌더, 로케일을 Rust 소스와 맞대는 시험(`client/src/locales/rustSource.ts`). S1 은 새로 만들지 않고 이것을 넓힌다. 칸 이름(ADR-076 의 `code` · `params` ↔ 지금의 `reason_code` · `reason_params`)은 하나로 맞춘다.
+
 ## 슬라이스
 
 | # | 범위 | 게이트 |

@@ -107,8 +107,7 @@ fn a_failed_software_update_is_not_held() {
         },
         "AMR-1",
     )]);
-    let update_task = d2.dispatches[0].task_uuid;
-    core.confirm_dispatch(update_task, r1);
+    let update_task = d2.signals[0].hold_ticket;
     core.begin_tick(&[with_serial(
         {
             let mut i = input(r1, -10.0, 0.0, true);

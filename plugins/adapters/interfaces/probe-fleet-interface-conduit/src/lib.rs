@@ -1680,6 +1680,13 @@ pub struct MqttConduitRobot {
     system_reset_refusals: Vec<pb::SystemResetRefusal>,
 }
 
+/// Why the stand-in refuses `task_type`: it takes the types a robot carries out
+/// and no other, so a fleet that sends one more is found out.
+fn unknown_task_type(task_type: &str) -> Option<String> {
+    (!matches!(task_type, "navigate" | "pick" | "drop" | "charge"))
+        .then(|| format!("task_type `{task_type}`: this robot does not carry it out"))
+}
+
 /// The topics a robot listens on for what the fleet sends it.
 #[must_use]
 pub fn command_filters(robot_id: Uuid) -> [SubscribeFilter; 5] {
@@ -2295,6 +2302,7 @@ impl Reactor {
         } else {
             self.reject_reason
                 .clone()
+                .or_else(|| unknown_task_type(&req.task_type))
                 .or_else(|| equipment::unreadable_equipment(&req))
                 // The stand-in never moves, so a rejoin is out of its reach as it is
                 // for a robot too far off the node; the fleet leaves it under the
@@ -3608,6 +3616,33 @@ mod mqtt_tracer {
         test_broker::await_state(&states, "after an announcement nobody read", |s| {
             s.executing_task == Some(task_id)
         });
+    }
+
+    /// The stand-in carries out the task types a robot does and refuses any
+    /// other, so a fleet that sends one is found out here too.
+    #[test]
+    fn a_task_type_no_robot_carries_out_is_refused() {
+        let port = start_broker();
+        let robot_id = Uuid::new_v4();
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(MqttConduitRobot::new(robot_id).serve("127.0.0.1".to_owned(), port))
+            .expect("robot connects to the broker");
+        let mut adapter = MqttConduitAdapter::connect(
+            "127.0.0.1".to_owned(),
+            port,
+            robot_id,
+            Capabilities::new(),
+        )
+        .expect("adapter connects to the broker");
+
+        for task_type in ["software-update", "work_instruction"] {
+            let task = TaskSpec::new(Uuid::new_v4(), task_type);
+            let ack = adapter.dispatch(&task).unwrap();
+            assert!(
+                matches!(&ack, AdapterAck::Rejected { reason } if reason.contains(task_type)),
+                "{ack:?}"
+            );
+        }
     }
 
     /// The full-fidelity execution state round-trips over a real MQTT broker: a

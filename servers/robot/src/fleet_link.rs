@@ -892,9 +892,13 @@ impl Link {
             self.layout_hash = None;
             orders.fetch = self.notice(init.layout_current, init.layout_next);
         }
-        if current.robot_settings && self.settings != init.robot_settings {
-            self.settings.clone_from(&init.robot_settings);
-            orders.set(self.settings.clone().unwrap_or_default());
+        // A handover that leaves the settings open sets nothing.
+        if current.robot_settings
+            && let Some(settings) = &init.robot_settings
+            && self.settings.as_ref() != Some(settings)
+        {
+            self.settings = Some(settings.clone());
+            orders.set(settings.clone());
         }
         Handover::Taken(orders)
     }

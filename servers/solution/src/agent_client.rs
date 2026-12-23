@@ -28,6 +28,12 @@ use crate::error::{ApiError, ApiResult};
 /// not a place for a long wait.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// A host that vanished (power off, out of radio range) leaves a connection that never errors
+/// by itself, and a stream on it would wait for good. An unanswered ping ends it. The answer
+/// bound is generous so that a loaded host is not cut off.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_mins(1);
+
 /// One operation target: an install resolved together with the agent of its host.
 ///
 /// `pub(crate)` so that every install trigger, a person's click or a control-plane signal,
@@ -162,10 +168,12 @@ pub(crate) async fn connect(target: &Target) -> Option<ControlClient> {
 /// [`connect`] by address and owner token, for callers that walk every agent rather than one
 /// install. `token` = `None` for calls any server may make (status, clock, enrollment).
 pub(crate) async fn connect_to(address: &str, token: Option<&str>) -> Option<ControlClient> {
-    let endpoint = probe_tls::grpc::endpoint_for(address).ok()?;
-    let channel = probe_tls::grpc::connect(&endpoint.connect_timeout(CONTROL_TIMEOUT))
-        .await
-        .ok()?;
+    let endpoint = probe_tls::grpc::endpoint_for(address)
+        .ok()?
+        .connect_timeout(CONTROL_TIMEOUT)
+        .http2_keep_alive_interval(KEEPALIVE_INTERVAL)
+        .keep_alive_timeout(KEEPALIVE_TIMEOUT);
+    let channel = probe_tls::grpc::connect(&endpoint).await.ok()?;
     let header = token.and_then(|t| t.parse().ok());
     Some(ControlClient::new(
         tonic::service::interceptor::InterceptedService::new(channel, OwnerToken(header)),
