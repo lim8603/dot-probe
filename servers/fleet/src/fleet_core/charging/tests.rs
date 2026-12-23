@@ -472,6 +472,29 @@ fn a_robot_that_cannot_be_called_back_does_not_keep_a_charging_robot_on_its_char
     assert!(!run(true), "accepted: the robot on its way is called back");
 }
 
+/// A charge last heard near its target ends too when its robot stops saying its
+/// charge: above the level where a rise is judged, nothing else would end it. One
+/// that still says it is left to its slow top.
+#[test]
+fn a_charge_nobody_can_see_rise_does_not_hold_the_charger_for_good() {
+    let ticks = usize::try_from(CHARGE_NOT_RISING_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for said in [true, false] {
+        let robot = Uuid::new_v4();
+        let mut core = charging_core(robot);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("charging")
+            .target_soc = 0.98;
+        let mut at_96 = charge_input(robot, 20.0, 0.0, false, 0.96, vec![]);
+        at_96.battery_said = said;
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&at_96));
+            core.finish_tick();
+        }
+        assert_eq!(core.failed_charges.contains_key(&robot), !said, "{said}");
+    }
+}
+
 /// A charge whose `SoC` does not rise for [`CHARGE_NOT_RISING_MS`] is
 /// ended as failed, to be tried again after a wait; one that keeps rising,
 /// however slowly, goes on.

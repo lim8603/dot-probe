@@ -122,8 +122,8 @@ pub struct RobotSnapshot {
     pub prev_fault: RobotFaultState,
     /// Health, replaced as one value on each fold.
     pub health: RobotHealthSnapshot,
-    /// The last state of charge the robot said, kept through reports without
-    /// one. See [`known_battery`](Self::known_battery).
+    /// The last state of charge the robot said in this boot, kept through reports
+    /// without one. See [`known_battery`](Self::known_battery).
     pub last_battery: Option<f64>,
     /// The task this robot is currently executing, if any.
     pub current_task: Option<Uuid>,
@@ -318,6 +318,12 @@ impl RobotSnapshot {
         self.field_violation = state.field_violation;
         self.reported = true;
         self.silent = false;
+        // Another boot may be on another battery: what the last one said of it
+        // does not carry over.
+        let boot = &self.handover.report.boot_id;
+        if boot.is_some() && *boot != state.handover.boot_id {
+            self.last_battery = None;
+        }
         self.last_battery = state.battery.or(self.last_battery);
         self.health = RobotHealthSnapshot {
             grade: grade_for(state.fault, self.last_battery),
@@ -486,7 +492,7 @@ impl RobotSnapshot {
     }
 
     /// The state of charge as the decision core reads it: the last one the robot
-    /// said, `NaN` before it ever did.
+    /// said in this boot, `NaN` before it did.
     ///
     /// A robot that stops saying it keeps its last: read as not known, a low robot
     /// waiting for a charger would be given work again, and a charge under way
@@ -915,6 +921,19 @@ mod tests {
         assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
         assert_eq!(snap.health.grade, HealthGrade::Degraded);
         assert_eq!(snap.health.battery, None);
+
+        // The same boot keeps it, the next one starts not known.
+        let on_boot = |boot: &str, battery| {
+            let mut frame = state(RobotRunState::Idle, 0.05);
+            frame.battery = battery;
+            frame.handover.boot_id = Some(boot.to_owned());
+            frame
+        };
+        snap.apply_state(&on_boot("b1", Some(0.05)));
+        snap.apply_state(&on_boot("b1", None));
+        assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
+        snap.apply_state(&on_boot("b2", None));
+        assert!(snap.known_battery().is_nan());
     }
 
     #[test]

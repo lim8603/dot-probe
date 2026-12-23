@@ -285,7 +285,7 @@ impl FleetCore {
                     // `Self::may_back_out`); the assignment stays `Releasing`
                     // so the robot's CancelTask event is absorbed by
                     // `apply_charge_event` rather than read as a failure.
-                    let not_rising = self.watch_charge_progress(robot_id, input.battery, now_ms);
+                    let not_rising = self.watch_charge_progress(input, now_ms);
                     if (not_rising || input.battery >= assignment.target_soc)
                         && self.may_back_out(robot_id, inputs)
                     {

@@ -421,7 +421,13 @@ impl FleetCore {
     /// charge has gone [`CHARGE_NOT_RISING_MS`] without rising by
     /// [`CHARGE_RISE_MIN`] below [`CHARGE_WATCH_BELOW_SOC`]. An unreadable
     /// `SoC` is not judged.
-    pub(super) fn watch_charge_progress(&mut self, robot_id: Uuid, soc: f64, now_ms: u64) -> bool {
+    ///
+    /// While the robot does not say its charge, `input` carries the last one it
+    /// said: a charge nobody can see rise is ended after the same time at any
+    /// level, or one last heard just short of its target would hold the charger
+    /// for good.
+    pub(super) fn watch_charge_progress(&mut self, input: &RobotInput, now_ms: u64) -> bool {
+        let (robot_id, soc) = (input.robot_id, input.battery);
         if !soc.is_finite() {
             return false;
         }
@@ -454,7 +460,8 @@ impl FleetCore {
                 false
             }
             Some((at, _)) => {
-                soc < CHARGE_WATCH_BELOW_SOC && now_ms.saturating_sub(at) >= CHARGE_NOT_RISING_MS
+                (soc < CHARGE_WATCH_BELOW_SOC || !input.battery_said)
+                    && now_ms.saturating_sub(at) >= CHARGE_NOT_RISING_MS
             }
             None => {
                 cycle.rise_from = Some((now_ms, soc));
