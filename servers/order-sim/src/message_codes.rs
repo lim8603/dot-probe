@@ -11,6 +11,8 @@ pub const ROLE_REQUIRED: &str = "order_sim.role_required";
 pub const NOT_STARTED: &str = "order_sim.not_started";
 /// The fleet did not take the withdrawal of an order.
 pub const WITHDRAWAL_NOT_TAKEN: &str = "order_sim.withdrawal_not_taken";
+/// The fleet answered that it cannot withdraw the order. Params: `reason`, its own words.
+pub const WITHDRAWAL_REFUSED: &str = "order_sim.withdrawal_refused";
 /// The fleet could not be reached to withdraw an order.
 pub const FLEET_UNREACHABLE: &str = "order_sim.fleet_unreachable";
 
@@ -20,6 +22,7 @@ pub const ALL: &[&str] = &[
     ROLE_REQUIRED,
     NOT_STARTED,
     WITHDRAWAL_NOT_TAKEN,
+    WITHDRAWAL_REFUSED,
     FLEET_UNREACHABLE,
 ];
 

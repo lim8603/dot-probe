@@ -40,6 +40,7 @@ use super::solutions::fetch_solution;
 use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp, require_override_write};
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 
 /// The objects an override may name. Mirrored by the DB CHECK; the constraint is
 /// the backstop, this gives the 422 message.
@@ -134,7 +135,7 @@ async fn delivery(
     fetch_solution(&state, id).await?;
     let ready = crate::fleet_client::fleet_ready(&state.pool, id)
         .await
-        .map_err(ApiError::Conflict)?;
+        .map_err(fleet_state_unknown)?;
     Ok(Json(
         crate::override_delivery::status(&state.pool, id, ready).await?,
     ))
@@ -164,9 +165,12 @@ async fn set(
     let mut tx = state.pool.begin().await?;
     let serial = robot_serial(&mut tx, kind, &object_id).await?;
     if kind == ROBOT && serial.is_none() {
-        return Err(ApiError::Validation(format!(
-            "no robot has the id `{object_id}`"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERRIDE_ROBOT_UNKNOWN,
+            [("id", object_id.clone())],
+            format!("no robot has the id `{object_id}`"),
+        ));
     }
     sqlx::query(
         "INSERT INTO solution_overrides
@@ -372,10 +376,12 @@ fn with_serial(mut detail: serde_json::Value, serial: Option<String>) -> serde_j
 async fn require_live(state: &AppState, id: Uuid) -> ApiResult<bool> {
     let solution = fetch_solution(state, id).await?;
     if solution.lifecycle != "live" {
-        return Err(ApiError::Conflict(
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::OVERRIDE_LIVE_ONLY,
+            [],
             "only a live solution carries operational overrides — a draft's `enabled` \
-             is edited in the layout editor (ADR-068)"
-                .to_owned(),
+             is edited in the layout editor",
         ));
     }
     if !solution.state.starts_with("Running") {
@@ -383,18 +389,28 @@ async fn require_live(state: &AppState, id: Uuid) -> ApiResult<bool> {
     }
     if !crate::fleet_client::fleet_ready(&state.pool, id)
         .await
-        .map_err(ApiError::Conflict)?
+        .map_err(fleet_state_unknown)?
     {
         return Err(fleet_not_ready());
     }
     Ok(true)
 }
 
+/// The refusal when the solution's fleet session cannot be read.
+pub(crate) fn fleet_state_unknown(reason: String) -> ApiError {
+    ApiError::coded(
+        StatusCode::CONFLICT,
+        codes::OVERRIDE_FLEET_STATE_UNKNOWN,
+        [("reason", reason.clone())],
+        reason,
+    )
+}
+
 /// The refusal while the solution's fleet does not take operating changes:
 /// the solution is not running, or its start has not finished.
 pub(crate) fn fleet_not_ready() -> ApiError {
     ApiError::Refused(Box::new(crate::error::Refusal {
-        status: axum::http::StatusCode::CONFLICT,
+        status: StatusCode::CONFLICT,
         message: "the fleet is not ready for this solution: it is not running, or its start \
                   has not finished"
             .to_owned(),

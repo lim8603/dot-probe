@@ -228,7 +228,7 @@ fn validate_reservation(body: &UpsertSimulationReservation) -> ApiResult<()> {
     }
     if body.extra_json.as_ref().is_some_and(|e| !e.is_object()) {
         return Err(ApiError::Validation(
-            "extra_json must be a JSON object (ADR-036)".to_owned(),
+            "extra_json must be a JSON object".to_owned(),
         ));
     }
     let steps = body

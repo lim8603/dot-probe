@@ -170,7 +170,9 @@
       "auto_docking": "자동 도킹",
       "belt_width_mm": "벨트 폭",
       "drive_speed_mps": "구동 속도",
-      "transfer_direction": "반송 방향"
+      "transfer_direction": "반송 방향",
+      "spare_batteries": "예비 배터리 수",
+      "swap_time_min": "교체 소요 시간"
     },
     "propHelp": {
       "supported_voltage_v": "호환 로봇의 배터리 전압",
@@ -547,6 +549,12 @@
       "multiLoad": "다중 적재",
       "singleLoad": "자리 1 — 한 번에 하나만 싣습니다",
       "batteryPlaceholder": "예: LiFePO₄ 60V",
+      "batteryChoice": {
+        "DC 48V (equipment power)": "DC 48V (설비 전원)",
+        "AC 380V (equipment power)": "AC 380V (설비 전원)",
+        "DC 48V (설비 전원)": "DC 48V (설비 전원)",
+        "AC 380V (설비 전원)": "AC 380V (설비 전원)"
+      },
       "commPlaceholder": "예: Wi-Fi 6E",
       "serialPrefix": "시리얼 접두어",
       "serialPrefixHelp": "비우면 전역 설정값({{prefix}})",
@@ -3336,9 +3344,311 @@
     "changed_while_promoting": "검사하는 사이 솔루션이 바뀌었습니다 — 승격을 다시 실행하세요",
     "simulation_not_draft": "{{solution}} 솔루션은 초안이 아니어서 시뮬레이션 시나리오를 바꿀 수 없습니다 — 복제한 초안에서 바꾸세요",
     "solution": {
+      "live_exists": "이 배경에는 이미 라이브 솔루션이 있습니다 — 다시 읽은 뒤 승격하세요",
+      "live_owns_no_simulators": "라이브 솔루션에는 시뮬레이터를 둘 수 없습니다 — 두 시뮬레이터를 비우거나 시뮬레이션 모드를 유지하세요",
+      "live_gate_on_record": "라이브 솔루션의 게이트 판정은 기록입니다 — 예외는 초안에서 바꾸세요",
+      "fleet_address_unknown": "이 솔루션의 관제 주소를 알 수 없습니다: {{reason}}",
+      "order_sim_address_unknown": "이 솔루션의 주문 시뮬레이터 주소를 알 수 없습니다: {{reason}}",
+      "map_version_not_published": "고른 배경 버전이 이 솔루션 배경의 발행 버전이 아닙니다 — 다시 고르세요",
+      "stop_before_fleet_change": "솔루션을 먼저 정지하세요 — 관제는 시작할 때의 설치본으로 돕니다",
+      "live_definition_frozen": "라이브 솔루션의 구성은 바꿀 수 없습니다 — 복제해 고치세요",
+      "retired_read_only": "보관된 솔루션은 읽기 전용입니다 — 복제해 고치세요",
+      "profile_frozen": "초안을 벗어난 솔루션의 실행 모드는 승격으로만 바뀝니다",
+      "assignment_not_instance": "배정한 로봇 가운데 지워진 것이 있습니다({{id}}) — 로봇 배정에서 빼고 저장하세요",
+      "assignment_other_model": "배정한 로봇({{id}})의 모델이 그사이 바뀌었습니다 — 다시 읽어 배정하세요",
+      "not_running_no_sync": "돌고 있지 않은 솔루션은 동기화할 관제가 없습니다 — 먼저 시작하세요",
+      "fleet_sync_failed": "관제에 반영하지 못했습니다: {{reason}}",
+      "no_fleet_configured": "솔루션이 관제를 고르지 않았고 서버에 관제 주소(FLEET_GRPC_URL)도 설정되어 있지 않습니다",
+      "not_in_simulation_no_sync": "시뮬레이션으로 도는 솔루션만 시뮬레이터에 반영할 수 있습니다 — 먼저 시작하세요",
+      "no_order_simulator_configured": "서버에 주문 시뮬레이터(ORDER_SIM_GRPC_URL)가 설정되어 있지 않습니다",
+      "order_sim_sync_failed": "주문 시뮬레이터에 반영하지 못했습니다: {{reason}}",
+      "delete_running": "실행 중이거나 정지 중인 솔루션은 지울 수 없습니다 — 먼저 정지하세요",
+      "delete_live": "라이브 솔루션은 지울 수 없습니다 — 다른 솔루션을 먼저 승격하세요",
+      "already_running": "솔루션이 이미 실행 중입니다 — 다시 읽어 상태를 확인하세요",
+      "retired_cannot_start": "보관된 솔루션은 시작할 수 없습니다 — 먼저 라이브로 다시 승격하세요",
+      "live_profile_needs_promotion": "라이브 모드 솔루션은 승격 게이트를 먼저 통과해야 합니다 — 라이브로 승격하세요",
+      "started_fleet_failed": "솔루션은 시작했지만 관제에 로봇을 넘기지 못했습니다: {{reason}}",
+      "started_scenario_failed": "솔루션은 시작했지만 시뮬레이션 시나리오를 넘기지 못했습니다: {{reason}}",
+      "stopping_scenario_failed": "솔루션은 정지 중이지만 시뮬레이터를 멈추지 못했습니다: {{reason}}",
+      "not_stopping": "정지 중인 솔루션만 정지 확정할 수 있습니다 — 다시 읽어 상태를 확인하세요",
+      "profile_change_while_active": "실행 중이거나 정지 중에는 실행 모드를 바꿀 수 없습니다 — 먼저 정지하세요",
+      "already_live": "이미 라이브인 솔루션입니다",
+      "running_before_promote": "솔루션을 정지하고(관제가 마칠 때까지) 승격하세요",
+      "current_live_running": "지금 라이브인 솔루션이 실행 중입니다 — 먼저 정지하고 전환하세요",
+      "policy_unknown_keys": "정책에 어떤 관제 옵션도 아닌 키가 있습니다: {{keys}}",
+      "policy_out_of_range": "정책 {{key}} 값이 범위를 벗어났습니다",
+      "policy_low_soc_not_below_target": "충전을 시작하는 잔량은 목표 잔량보다 낮아야 합니다",
+      "policy_invalid": "정책을 읽을 수 없습니다: {{reason}}",
       "simulators_missing": "시뮬레이션으로 시작하려면 주문 시뮬레이터와 로봇 시뮬레이터를 솔루션에 지정하세요 — 솔루션을 시작하면 그 소프트웨어가 함께 켜집니다",
       "order_simulator_missing": "시뮬레이션으로 시작하려면 주문 시뮬레이터를 솔루션에 지정하세요 — 솔루션을 시작하면 그 소프트웨어가 함께 켜집니다",
       "robot_simulator_missing": "시뮬레이션으로 시작하려면 로봇 시뮬레이터를 솔루션에 지정하세요 — 솔루션을 시작하면 그 소프트웨어가 함께 켜집니다"
+    },
+    "resource": {
+      "not_found": "대상을 찾을 수 없습니다 — 이미 지워졌을 수 있으니 목록을 다시 읽으세요",
+      "changed": "그사이 다른 사람이 바꿨습니다 — 다시 읽은 뒤 저장하세요"
+    },
+    "record": {
+      "duplicate": "같은 값이 이미 있어 저장할 수 없습니다 (제약 {{constraint}})",
+      "reference_invalid": "다른 데이터와의 참조가 맞지 않습니다 — 고른 대상이 지워졌거나 다른 데이터가 이 항목을 쓰고 있습니다 (제약 {{constraint}})",
+      "check_violated": "값이 허용 범위를 벗어났습니다 (제약 {{constraint}})"
+    },
+    "equipment_type": {
+      "name_taken": "같은 이름의 설비 타입가 이미 있습니다 — 다른 이름을 쓰세요",
+      "system_keeps_kind": "기본 설비 타입의 분류(kind)는 바꿀 수 없습니다",
+      "system_undeletable": "기본 설비 타입는 지울 수 없습니다",
+      "in_use": "설비 {{count}}대가 이 타입을 씁니다 — 설비를 먼저 지우거나 다른 타입으로 바꾸세요"
+    },
+    "organization": {
+      "code_taken": "같은 코드의 조직이 이미 있습니다 — 다른 코드를 쓰세요",
+      "name_taken": "같은 이름의 조직이 이미 있습니다 — 다른 이름을 쓰세요",
+      "referenced": "이 조직을 참조하는 데이터가 {{count}}건 있어 지울 수 없습니다 — 대신 비활성으로 전환하세요"
+    },
+    "payload_tag": {
+      "name_taken": "같은 이름의 주행 프로파일이 이미 있습니다 — 다른 이름을 쓰세요",
+      "in_use": "운반물 {{count}}종이 이 주행 프로파일을 씁니다 — 운반물에서 먼저 빼세요"
+    },
+    "payload": {
+      "name_taken": "같은 이름의 운반물이 이미 있습니다 — 다른 이름을 쓰세요",
+      "cog_above_height": "무게 중심 높이 {{cog}}mm 가 운반물 높이 {{height}}mm 보다 높습니다 — 값을 고치세요",
+      "tags_missing": "고른 주행 프로파일 가운데 지워진 것이 있습니다 — 다시 읽은 뒤 저장하세요",
+      "name_held_by_live": "라이브 솔루션 {{solution}}이(가) 선언한 운반물이라 이름을 바꿀 수 없습니다(주문이 이름으로 부릅니다) — 새 버전의 솔루션에서 새 운반물을 선언하세요",
+      "system_undeletable": "범용 기본 운반물은 지울 수 없습니다",
+      "in_use_by_units": "운반물 개체 {{count}}개가 이 종류를 씁니다 — 개체를 먼저 지우거나 옮기세요",
+      "declared_by_solutions": "솔루션 {{count}}곳이 이 운반물을 선언했습니다 — 솔루션에서 먼저 빼세요"
+    },
+    "protocol": {
+      "name_taken": "그 조직에 같은 이름의 규약이 이미 있습니다 — 다른 이름을 쓰세요",
+      "medium_none_with_signals": "매체가 「신호 없음」인 규약은 설비와 신호를 주고받지 않습니다 — 신호를 지우거나 매체를 바꾸세요",
+      "run_too_long": "한 번의 실행이 {{count}}단계입니다 — 최대 {{max}}단계까지입니다",
+      "stage_name_empty": "단계 {{stage}}의 이름이 비어 있습니다",
+      "stage_expect_on_and_off": "단계 {{stage}}: 신호 {{signal}}을(를) 켜짐과 꺼짐으로 동시에 기다립니다",
+      "action_order": "단계 {{stage}}: 동작은 도크 진입 · 이재 · 이재 완료 · 충전 연결 · 충전 분리 · 도크 이탈 · 문 통과 순서로 한 번씩만 할 수 있습니다",
+      "transfer_done_early": "단계 {{stage}}: 시작하지 않은 이재의 「이재 완료」를 기다립니다",
+      "move_and_charge": "단계 {{stage}}: 한 실행은 운반물을 옮기거나 충전하거나 하나만 합니다",
+      "disconnect_unconnected": "단계 {{stage}}: 닫지 않은 접점을 여는 「충전 분리」입니다",
+      "transfer_unawaited": "단계 {{stage}}: 이재를 시작하고 「이재 완료」로 기다리는 단계 없이 끝납니다",
+      "charge_left_connected": "단계 {{stage}}: 충전 접점을 닫고 「충전 분리」 단계 없이 끝납니다",
+      "charge_needs_charging_role": "충전하는 규약은 설비 → 로봇 신호에 「충전 중」 역할이 있어야 합니다 — 충전기 출력이 꺼져야 접점을 엽니다",
+      "shared_stage_action": "단계 {{stage}}: 양방향 규약의 공통 단계는 설비에서 아무 동작도 하지 않습니다 — 동작은 갈래 단계에 두세요",
+      "needs_material_role": "양방향 규약은 설비 → 로봇 신호에 「운반물 감지」 역할이 있어야 합니다 — 운반물 유무가 갈래를 정합니다",
+      "branch_no_condition": "갈래 {{branch}}: 갈래를 고르는 설비 신호가 하나도 없습니다 — 그 신호를 지웠다면 다시 만드세요",
+      "branch_no_stages": "갈래 {{branch}}: 단계가 없습니다 — 단계를 추가하세요",
+      "branch_first_stage_expect": "갈래 {{branch}}: 첫 단계가 갈래 조건 신호 {{signal}}을(를) 켜짐으로 기다려야 합니다",
+      "branch_material_unnamed": "갈래 {{branch}}: 이재를 시작하는 단계까지 {{signal}} 신호를 켜짐이나 꺼짐으로 지정하세요 — 설비의 운반물 유무가 갈래의 방향입니다",
+      "branch_condition_repeated": "갈래 {{branch}}: 다른 갈래와 조건이 같습니다 — 설비의 응답으로는 어느 갈래인지 알 수 없습니다",
+      "signal_name_empty": "{{bit}}번 비트의 신호 이름이 비어 있습니다",
+      "signal_bit_taken": "신호 {{signal}}: {{bit}}번 비트를 같은 방향의 다른 신호가 쓰고 있습니다",
+      "signal_name_duplicate": "같은 방향에 신호 {{signal}}이(가) 두 개입니다",
+      "signal_role_taken": "신호 {{signal}}: 같은 방향의 다른 신호가 이미 그 역할을 맡고 있습니다",
+      "robot_role_not_error": "신호 {{signal}}: 로봇이 내는 신호의 역할은 「오류」만 됩니다",
+      "role_needs_state_mirror": "신호 {{signal}}: 이 역할은 거동이 「상태 반영」이어야 합니다",
+      "role_needs_fault": "신호 {{signal}}: 일시정지 · 오류 역할은 거동이 「이상」이어야 합니다",
+      "door_does_more": "도어 규약의 실행은 문을 지나는 것만 합니다 — 다른 동작을 빼세요",
+      "door_needs_one_pass": "도어 규약에는 「문 통과」 동작 단계가 정확히 하나 있어야 합니다",
+      "pass_only_for_door": "「문 통과」 동작은 도어 규약에만 둘 수 있습니다",
+      "standard_readonly": "표준 템플릿은 고칠 수 없습니다 — 복제해 조직 규약으로 만드세요",
+      "standard_undeletable": "표준 템플릿은 지울 수 없습니다",
+      "already_head": "이미 최신 버전입니다 — 되돌릴 것이 없습니다",
+      "referenced": "솔루션 {{count}}곳이 이 규약을 참조하고 있어 지울 수 없습니다"
+    },
+    "payload_instance": {
+      "serial_taken": "같은 시리얼의 운반물 개체가 이미 있습니다",
+      "real_to_generic": "실제 운반물 종류의 개체는 범용 종류로 되돌리지 않습니다 — 시뮬레이션용은 복제하세요",
+      "type_not_tracked": "이 운반물 종류는 개체 추적을 하지 않습니다 — 운반물 종류에서 개체 추적을 켠 뒤 등록하세요",
+      "already_this_type": "이 개체는 이미 그 운반물 종류입니다",
+      "target_not_tracked": "「{{name}}」은(는) 개체 추적을 하지 않아 개체를 옮길 수 없습니다 — 먼저 그 종류의 개체 추적을 켜세요",
+      "type_changes_by_swap": "운반물 종류는 「타입 교체」로만 바꿉니다 — 그사이 바뀌었다면 다시 읽은 뒤 저장하세요"
+    },
+    "robot_instance": {
+      "serial_taken": "같은 시리얼의 로봇이 이미 있습니다",
+      "has_install": "이 로봇에 묶인 소프트웨어 설치본이 있어 지울 수 없습니다 — 설치본을 먼저 지우세요",
+      "real_to_generic": "실제 모델의 로봇은 범용 모델로 되돌리지 않습니다 — 시뮬레이션용은 복제하세요",
+      "already_this_model": "이 로봇은 이미 그 모델입니다",
+      "kind_mismatch": "모델 교체는 같은 종류 안에서만 됩니다 — 「{{name}}」은(는) 다른 종류입니다",
+      "updates_unfinished": "이 로봇에 끝나지 않은 소프트웨어 업데이트가 {{count}}건 있습니다 — 업데이트 기록에서 먼저 끝내세요",
+      "counters_refused": "로봇이 요청을 거절했습니다: {{reason}}"
+    },
+    "sw_package": {
+      "name_taken": "같은 이름의 패키지가 이미 있습니다 — 다른 이름을 쓰세요",
+      "has_releases": "릴리즈가 있는 패키지는 지울 수 없습니다 — 릴리즈를 먼저 지우세요"
+    },
+    "release": {
+      "version_taken": "이 패키지에 같은 버전의 릴리즈가 이미 있습니다",
+      "os_registered": "이 버전에는 그 OS의 빌드가 이미 등록되어 있습니다 — 새 버전으로 올리세요",
+      "build_registered": "내용이 같은 파일(SHA-256)의 빌드가 이미 등록되어 있습니다",
+      "installed": "이 릴리즈의 빌드를 쓰는 설치본이 있어 지울 수 없습니다 — 설치본을 먼저 지우세요",
+      "pinned": "솔루션 {{count}}곳이 이 릴리즈를 고정하고 있어 지울 수 없습니다",
+      "no_build_for_os": "이 릴리즈에는 {{os}} 빌드가 없습니다 (있는 빌드: {{available}})",
+      "no_builds": "이 릴리즈에는 빌드가 하나도 없습니다 — 빌드를 먼저 올리세요",
+      "hash_mismatch": "저장된 패키지 파일의 해시가 기록과 다릅니다 — 파일이 손상됐으니 다시 올리세요",
+      "signature_invalid": "서명 검증에 실패했습니다 — 신뢰하는 키로 서명한 파일인지 확인하세요"
+    },
+    "user": {
+      "username_taken": "이미 쓰는 사용자명입니다(삭제된 계정의 이름 포함) — 다른 이름을 쓰세요",
+      "username_reserved": "「{{username}}」은(는) 예약된 이름입니다 — admin · 역할 이름은 쓸 수 없습니다",
+      "password_too_short": "비밀번호는 {{min}}자 이상이어야 합니다",
+      "password_too_long": "비밀번호는 {{max}}바이트를 넘을 수 없습니다",
+      "lock_self": "자기 계정은 잠글 수 없습니다",
+      "delete_self": "자기 계정은 지울 수 없습니다",
+      "last_administrator_role": "마지막 관리자의 역할은 바꿀 수 없습니다 — 다른 관리자를 먼저 만드세요",
+      "last_administrator_delete": "마지막 관리자는 지울 수 없습니다 — 다른 관리자를 먼저 만드세요"
+    },
+    "sw_instance": {
+      "agent_registered": "이 에이전트는 이미 설치본 목록에 등록되어 있습니다",
+      "duplicate_on_host": "그 호스트에 같은 빌드의 설치본이 이미 있습니다",
+      "hosts_installs": "이 호스트 에이전트를 쓰는 설치본이 있어 지울 수 없습니다 — 그 설치본을 먼저 지우세요",
+      "used_by_solution": "솔루션이 이 설치본을 지정하고 있어 지울 수 없습니다 — 솔루션에서 먼저 빼세요",
+      "in_fleet_pair": "관제 짝에 든 설치본은 지울 수 없습니다 — 짝을 먼저 지우세요",
+      "no_host_agent": "이 설치본은 호스트 에이전트에 연결되어 있지 않습니다 — 원격 조작은 에이전트를 통해서만 됩니다",
+      "no_build_for_os": "{{version}} 버전에는 {{os}} 빌드가 없습니다 — 설치는 호스트의 OS로만 정해집니다",
+      "staging_broke_off": "내려받는 중에 호스트 에이전트가 끊겼습니다: {{reason}}",
+      "install_broke_off": "설치 중에 호스트 에이전트가 끊겼습니다: {{reason}} — 상태를 확인한 뒤 다시 하세요",
+      "staging_silent": "내려받는 중에 호스트 에이전트의 응답이 끊겼습니다",
+      "install_silent": "설치 중에 호스트 에이전트의 응답이 끊겼습니다 — 상태를 확인한 뒤 다시 하세요",
+      "stage_refused": "호스트 에이전트가 내려받기를 거절했습니다: {{reason}}",
+      "staging_failed": "내려받기에 실패했습니다: {{reason}}",
+      "install_refused": "호스트 에이전트가 설치를 거절했습니다: {{reason}}",
+      "install_unconfirmed": "호스트 에이전트가 결과를 말하지 않고 설치를 끝냈습니다 — 설치 상태를 확인하세요",
+      "install_failed": "설치에 실패했습니다: {{reason}}",
+      "install_failed_unexplained": "설치에 실패했습니다 — 에이전트가 사유를 말하지 않았습니다",
+      "nothing_requested": "{{address}} 호스트 에이전트가 답하지 않았습니다 — 아무것도 요청하지 않았습니다",
+      "nothing_stopped": "{{address}} 호스트 에이전트가 답하지 않았습니다 — 아무것도 강제 종료하지 않았습니다",
+      "nothing_installed": "{{address}} 호스트 에이전트가 답하지 않았습니다 — 아무것도 설치하지 않았습니다",
+      "call_refused": "호스트 에이전트가 요청을 거절했습니다: {{reason}}",
+      "control_refused": "소프트웨어가 요청을 거절했습니다: {{reason}}",
+      "control_refused_unexplained": "소프트웨어가 요청을 거절했습니다",
+      "force_stop_bound": "로봇이나 설비에 묶인 설치본은 강제 종료할 수 없습니다 — 장비를 안전 상태로 두는 확인이 먼저 필요합니다. 호스트만의 프로세스는 가능합니다",
+      "force_stop_failed": "호스트 에이전트가 강제 종료하지 못했습니다: {{reason}}",
+      "force_stop_failed_unexplained": "호스트 에이전트가 프로세스를 강제 종료하지 못했습니다",
+      "host_address_spaces": "호스트 주소에는 공백이나 줄바꿈 없이 호스트와 포트만 적으세요",
+      "service_url_scheme": "서비스 주소는 http:// 또는 https:// 로 시작해야 합니다",
+      "console_url_scheme": "콘솔 주소는 ws:// · wss:// · http:// · https:// 중 하나로 시작해야 합니다",
+      "not_registered": "고른 설치본({{id}})이 더는 없습니다 — 다시 골라 주세요"
+    },
+    "fleet_pair": {
+      "name_taken": "같은 이름의 관제 짝이 이미 있습니다 — 다른 이름을 쓰세요",
+      "install_paired": "그 관제 설치본은 이미 다른 관제 짝에 들어 있습니다",
+      "unnameable": "{{main}} · {{backup}} 의 관제 짝에 붙일 이름이 모두 쓰이고 있습니다 — 같은 이름의 짝 하나를 지워 주세요",
+      "main_password_masked": "메인 호스트의 DB URL 에 저장된 것이 아닌 가려진 비밀번호가 있습니다 — 비밀번호를 입력하세요",
+      "backup_password_masked": "백업 호스트의 DB URL 에 저장된 것이 아닌 가려진 비밀번호가 있습니다 — 비밀번호를 입력하세요",
+      "database_changed": "그사이 호스트의 DB 설정이 바뀌었습니다 — 다시 읽어 주세요",
+      "lease_held": "이 짝의 관제가 리스를 쥐고 있습니다 — 짝을 먼저 정지하세요",
+      "used_by_solution": "솔루션 {{solution}}이(가) 이 짝을 씁니다 — 그 솔루션의 이중화를 먼저 끄세요"
+    },
+    "simulation": {
+      "job_already_active": "이 솔루션에는 이미 활성 시뮬레이션이 있습니다 — 다시 읽은 뒤 고르세요"
+    },
+    "equipment": {
+      "has_install": "이 설비에 묶인 소프트웨어 설치본이 있어 지울 수 없습니다 — 설치본을 먼저 지우세요",
+      "ports_wired": "레이아웃에서 노드에 이어진 포트입니다 — 먼저 배선을 푸세요: {{wired}}",
+      "port_comm_id_too_long": "포트 {{port}}의 통신 ID 는 {{max}}바이트를 넘을 수 없습니다",
+      "port_protocol_missing": "포트 {{port}}이(가) 가리키는 규약이 없습니다 — 규약을 다시 고르세요",
+      "port_protocol_other_organization": "포트 {{port}}의 규약 「{{protocol}}」은(는) 다른 조직의 것입니다 — 표준 템플릿이나 이 설비 조직의 규약을 고르세요",
+      "port_stage_out_of_range": "포트 {{port}}: 규약 「{{protocol}}」은(는) {{count}}단계인데 {{stage}}번 단계의 타임아웃이 있습니다 — 타임아웃을 다시 설정하세요",
+      "kind_mismatch": "타입 교체는 같은 분류 안에서만 됩니다 — 「{{name}}」은(는) 다른 분류입니다",
+      "placed": "설비가 솔루션 레이아웃 {{count}}곳에 놓여 있습니다 — 레이아웃에서 먼저 빼세요",
+      "real_to_generic": "실제 설비 타입를 쓰는 설비는 범용 종류로 되돌리지 않습니다 — 시뮬레이션용은 복제하세요"
+    },
+    "auth": {
+      "invalid_credentials": "아이디 또는 비밀번호가 맞지 않습니다",
+      "user_gone": "계정이 더는 없습니다 — 다시 로그인하세요",
+      "account_disabled": "사용할 수 없는 계정입니다 — 관리자에게 문의하세요"
+    },
+    "account": {
+      "locked": "계정이 잠겼습니다 — 나중에 다시 시도하거나 관리자에게 문의하세요",
+      "locked_after_failures": "로그인에 여러 번 실패해 계정이 잠겼습니다 — 나중에 다시 시도하거나 관리자에게 문의하세요"
+    },
+    "permission": {
+      "user_management": "사용자 관리는 관리자 이상만 할 수 있습니다",
+      "assign_role": "자기 역할보다 높은 역할은 줄 수 없습니다",
+      "edit_account": "자기 역할보다 높은 계정은 고칠 수 없습니다",
+      "set_password": "자기 역할보다 높은 계정의 비밀번호는 바꿀 수 없습니다",
+      "lock_account": "자기 역할보다 높은 계정은 잠그거나 풀 수 없습니다",
+      "delete_account": "자기 역할보다 높은 계정은 지울 수 없습니다",
+      "promotion": "승격은 관리자 이상만 할 수 있습니다",
+      "software_install": "호스트의 소프트웨어 설치 · 업데이트는 관리자 이상만 할 수 있습니다",
+      "software_register": "소프트웨어 패키지 등록은 개발자만 할 수 있습니다",
+      "force_stop": "호스트 프로세스 강제 종료는 개발자만 할 수 있습니다",
+      "master_write": "기준정보 변경은 관리자 이상만 할 수 있습니다",
+      "confirm_stop": "관제 확인 없이 정지를 확정하려면 관리자 이상이어야 합니다",
+      "solution_operate": "솔루션 운영(시작 · 정지)은 매니저 이상만 할 수 있습니다",
+      "override_write": "라이브 솔루션에서 대상을 켜고 끄려면 매니저 이상이어야 합니다",
+      "simulation": "시뮬레이션 영역은 관리자 이상만 쓸 수 있습니다",
+      "part_replacement": "부품 교체 기록은 매니저 이상만 할 수 있습니다",
+      "factory_baseline": "로봇의 출고 기준점 기록은 개발자만 할 수 있습니다",
+      "counters_restore": "로봇 누적값 복구은 매니저 이상만 할 수 있습니다"
+    },
+    "agent": {
+      "no_scan_target": "검색할 대상이 없습니다 — 서버의 {{env}} 설정을 확인하세요",
+      "scan_target_invalid": "검색 대상 「{{target}}」이(가) IP 주소가 아닙니다 — 서버의 검색 대상 설정을 확인하세요",
+      "cloned": "에이전트 ID {{agent}}이(가) {{count}}개 주소({{addresses}})에서 응답했습니다 — 디스크 하나를 복제해 신원이 겹칩니다. 한 대만 남기고 나머지의 <root>/agent-id 를 지운 뒤 에이전트를 다시 시작하세요",
+      "no_build_for_os": "이 릴리즈에는 그 호스트의 OS({{os}}) 빌드가 없습니다 — 빌드를 올리거나 다른 릴리즈를 고르세요",
+      "enrolled_here_before": "이 호스트는 예전 승인으로 이미 이 서버에 등록되어 있는데 설치본 목록에는 없습니다 — 가져오기 없이는 승인할 수 없습니다",
+      "enrolled_elsewhere": "이 호스트는 다른 서버(「{{server}}」)에 등록되어 있습니다 — 다시 검색해 「이 서버로 가져온다」를 켜고 승인하면 옮겨 오며, 그 서버는 더는 명령할 수 없습니다",
+      "unaddressable": "{{address}} 주소로 접속할 수 없습니다: {{reason}}",
+      "unreachable": "{{address}} 호스트가 답하지 않았습니다 — 검색한 뒤 꺼졌을 수 있으니 다시 검색하세요",
+      "describe_refused": "호스트가 자기 정보를 알려 주기를 거절했습니다: {{reason}}",
+      "cloned_identity": "에이전트 ID {{agent}}이(가) 여러 주소에서 응답했습니다 — 복제된 신원을 먼저 정리한 뒤 설치본에 묶으세요",
+      "already_this_row": "이 행은 이미 그 신원으로 응답합니다 — 다시 묶을 것이 없습니다",
+      "identity_taken": "에이전트 ID {{agent}}은(는) 이미 다른 설치본에 묶여 있습니다",
+      "row_not_host_agent": "그 행은 호스트 에이전트가 아닙니다 — 신원은 에이전트 행에만 묶을 수 있습니다",
+      "other_os": "이 설치본은 {{row_os}} 빌드인데 이 호스트는 {{os}}입니다 — 신원만 잃은 같은 장비가 아닙니다"
+    },
+    "sw_update": {
+      "retry_not_failed": "실패한 업데이트만 다시 설치할 수 있습니다 — 목록을 다시 읽으세요",
+      "cancel_not_allowed": "실패했거나 대기 중인 업데이트만 취소할 수 있습니다 — 설치 중인 것은 끊지 않습니다. 목록을 다시 읽으세요"
+    },
+    "batch": {
+      "serials_taken": "번호 {{count}}개가 이미 있습니다: {{serials}} — 시작 번호를 바꿔 다시 하세요. 만든 것은 없습니다"
+    },
+    "job_template": {
+      "pinned": "솔루션 {{count}}곳이 이 작업양식을 고정하고 있어 지울 수 없습니다",
+      "already_head": "이미 최신 버전입니다 — 되돌릴 것이 없습니다"
+    },
+    "work_instruction": {
+      "pinned": "솔루션 {{count}}곳이 이 작업지시서를 고정하고 있어 지울 수 없습니다",
+      "already_head": "이미 최신 버전입니다 — 되돌릴 것이 없습니다",
+      "snapshot_unreadable": "v{{version}} 버전을 읽을 수 없습니다: {{reason}}"
+    },
+    "robot_model": {
+      "body_mass_not_positive": "차체 질량은 0 보다 커야 합니다 — 모르면 비워 두세요",
+      "slot_payloads_missing": "적재 칸이 가리키는 운반물 가운데 지워진 것이 있습니다 — 적재 칸의 운반물을 다시 고르세요",
+      "system_undeletable": "범용 기본 로봇 모델은 지울 수 없습니다",
+      "in_use": "로봇 {{count}}대가 이 모델을 씁니다 — 로봇을 먼저 지우거나 모델을 바꾸세요",
+      "assigned": "솔루션 {{count}}곳에 배정된 모델입니다 — 솔루션의 로봇 배정에서 먼저 빼세요"
+    },
+    "settings": {
+      "prefix_too_long": "번호 접두어는 {{max}}자까지입니다"
+    },
+    "background": {
+      "dxf_unreadable": "도면(DXF)을 읽지 못했습니다: {{reason}}",
+      "drawing_empty": "도면에 그릴 수 있는 도형(선 · 폴리라인 · 원 · 호)이 없습니다",
+      "image_unreadable": "이미지(PNG)를 읽지 못했습니다: {{reason}}",
+      "image_empty": "이미지에 픽셀이 없습니다",
+      "staged_import_gone": "올린 도면이 더는 없습니다 — 도면을 다시 올려 주세요",
+      "source_missing": "이 버전의 원본 파일이 디스크에 없어 다시 발행할 수 없습니다",
+      "duplicate_publish": "같은 도면 · 레이어 지정 · 좌표계로 발행한 버전이 이 배경에 이미 있습니다",
+      "version_pinned": "솔루션이 고정한 배경 버전입니다 — 먼저 다른 버전으로 다시 고정하세요",
+      "newest_in_use": "솔루션이 쓰는 배경의 최신 버전이라 지울 수 없습니다 — 지우면 그 레이아웃이 옛 좌표계로 옮겨집니다",
+      "assets_missing": "이 버전의 파일이 디스크에 없어 되살릴 수 없습니다",
+      "already_newest": "이미 최신 버전입니다 — 되돌릴 것이 없습니다",
+      "nothing_to_render": "그릴 도형이 없습니다 — 구조나 도면 선이 하나 이상 있어야 합니다",
+      "referenced": "솔루션이 이 배경이나 그 월드팩을 고정하고 있습니다 — 그 솔루션을 먼저 지우세요"
+    },
+    "overlay": {
+      "live_solution": "라이브 솔루션의 레이아웃은 고칠 수 없습니다 — 복제해 고치세요",
+      "retired_solution": "보관된 솔루션의 레이아웃은 고칠 수 없습니다 — 복제해 고치세요",
+      "wait_models_on_other_zone": "영역 {{zone}}은(는) 대기존이 아닌데 대기 로봇 모델이 남아 있습니다 — 분류를 대기존으로 되돌려 모델을 모두 뺀 뒤 다시 바꾸세요",
+      "comm_id_too_long": "포트 {{port}}의 통신 ID 는 {{max}}바이트를 넘을 수 없습니다",
+      "curve_invalid": "링크 {{link}}의 곡선을 쓸 수 없습니다: {{reason}} — 편집기에서 곡선을 고치세요",
+      "curve_detached": "링크 {{link}}의 곡선 끝이 노드 {{node}}에서 {{gap}}m 떨어져 있습니다 — 곡선은 출발 노드에서 시작해 도착 노드에서 끝나야 합니다",
+      "curve_crosses_itself": "링크 {{link}}의 곡선이 스스로 교차합니다 — 편집기에서 곡선을 고치세요",
+      "unit_not_registered": "레이아웃에 놓인 설비 가운데 기준정보에 없는 것이 있습니다: {{units}} — 그 배치를 빼세요"
+    },
+    "override": {
+      "robot_unknown": "기준정보에 없는 로봇입니다({{id}}) — 로봇을 먼저 등록하세요",
+      "live_only": "운영 중 켜고 끄기는 라이브 솔루션에서만 됩니다 — 초안은 레이아웃 편집기에서 바꾸세요",
+      "fleet_state_unknown": "관제 상태를 읽지 못했습니다: {{reason}}"
     },
     "gate": {
       "policy_invalid": "관제가 이 정책을 거절합니다: {{reason}} — 값을 고치기 전에는 관제가 인계를 받지 않습니다",
@@ -3407,7 +3717,7 @@
       "dock_heading_differs": "도착 헤딩과 떠나는 헤딩이 {{degrees}}° 다름 — 접점에서 돌지 않으므로 같아야 함",
       "dock_offset_missing": "접점 기준 오프셋 없음",
       "ports_without_protocol": "통신 ID 는 있는데 규약이 없는 포트 {{count}}개: {{names}} — 설비 타입의 포트에 규약을 지정하세요",
-      "ports_unwitnessed": "신호 없는 이재 포트 {{count}}개에 짐을 확인할 근거가 없습니다: {{names}} — 포트에 재하 감지를 표시하거나 짐 센서를 가진 로봇을 배정하세요. 상위 보고만 믿고 운영한다면 이 검사를 면제합니다",
+      "ports_unwitnessed": "신호 없는 이재 포트 {{count}}개에 짐을 확인할 근거가 없습니다: {{names}} — 포트에 재하 감지를 표시하거나 짐 센서를 가진 로봇을 배정하세요. 상위 보고만 믿고 운영한다면 이 검사를 예외로 두세요",
       "targets_unresolved": "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {{count}}개: {{steps}} — 노드 id · 포트 id · 포트 별칭 중 하나여야 합니다",
       "targets_unresolved_ids": "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {{count}}개: {{steps}} — 노드 id · 포트 id 중 하나여야 합니다(현장 옵션 order_targets = id)",
       "job_template_step": "「{{name}}」 {{step}}단계 → {{target}}",

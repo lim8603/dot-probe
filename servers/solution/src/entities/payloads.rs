@@ -18,6 +18,7 @@ use super::drive_limits::checked_declared;
 use super::empty_object;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -194,9 +195,12 @@ fn validate(body: &UpsertPayload) -> ApiResult<Value> {
     if let (Some(cog), Some(height)) = (body.cog_height_mm, body.height_mm)
         && cog > height
     {
-        return Err(ApiError::Validation(format!(
-            "cog_height_mm {cog} is above the payload's height {height}"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::PAYLOAD_COG_ABOVE_HEIGHT,
+            [("cog", cog.to_string()), ("height", height.to_string())],
+            format!("cog_height_mm {cog} is above the payload's height {height}"),
+        ));
     }
     checked_declared(&body.drive_limits, "drive_limits")
 }
@@ -220,10 +224,15 @@ async fn set_tags(
         .map(Uuid::to_string)
         .collect();
     if !missing.is_empty() {
-        return Err(ApiError::Validation(format!(
-            "tag_ids name tags that do not exist: {}",
-            missing.join(", ")
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::PAYLOAD_TAGS_MISSING,
+            [],
+            format!(
+                "tag_ids name tags that do not exist: {}",
+                missing.join(", ")
+            ),
+        ));
     }
     sqlx::query("DELETE FROM payload_tag_links WHERE payload_id = $1")
         .bind(payload_id)
@@ -344,10 +353,15 @@ async fn update(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(solution) = live {
-        return Err(ApiError::Conflict(format!(
-            "payload type is declared by the live solution {solution}: orders name it, so it \
-             keeps its name — declare a new payload type in a new version of the solution"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_NAME_HELD_BY_LIVE,
+            [("solution", solution.clone())],
+            format!(
+                "payload type is declared by the live solution {solution}: orders name it, so it \
+                 keeps its name — declare a new payload type in a new version of the solution"
+            ),
+        ));
     }
     let updated: Option<Uuid> = sqlx::query_scalar(
         "UPDATE payloads SET
@@ -404,22 +418,35 @@ async fn delete(
     let current = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     // A generic system type is the seed itself (ADR-069) — it stays.
     if current.is_system {
-        return Err(ApiError::Conflict(
-            "a generic system payload type cannot be deleted".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_SYSTEM_UNDELETABLE,
+            [],
+            "a generic system payload type cannot be deleted",
         ));
     }
     // In use = 409 naming the count, not the foreign key's generic 422.
     if current.instance_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "payload type is used by {} payload instance(s)",
-            current.instance_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_IN_USE_BY_UNITS,
+            [("count", current.instance_count.to_string())],
+            format!(
+                "payload type is used by {} payload instance(s)",
+                current.instance_count
+            ),
+        ));
     }
     if current.solution_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "payload type is declared by {} solution(s)",
-            current.solution_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_DECLARED_BY_SOLUTIONS,
+            [("count", current.solution_count.to_string())],
+            format!(
+                "payload type is declared by {} solution(s)",
+                current.solution_count
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM payloads

@@ -208,8 +208,9 @@ async fn robot_instances_batch_is_all_or_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason_code"], "batch.serials_taken", "{body}");
     assert!(
-        body["error"]
+        body["reason_params"]["serials"]
             .as_str()
             .unwrap_or_default()
             .contains(&format!("{prefix}010")),

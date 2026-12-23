@@ -31,6 +31,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -220,6 +221,44 @@ fn validation(message: impl Into<String>) -> ApiError {
     ApiError::Validation(message.into())
 }
 
+/// A rule the protocol editor lets a person break: the code and the values it
+/// names, beside the English sentence.
+fn broken<const N: usize>(
+    code: &str,
+    params: [(&str, String); N],
+    message: impl Into<String>,
+) -> ApiError {
+    ApiError::coded(StatusCode::UNPROCESSABLE_ENTITY, code, params, message)
+}
+
+/// A stage of one run: where it stands in the body, as the English sentence
+/// names it, and as the editor shows it.
+#[derive(Clone)]
+struct Step {
+    path: String,
+    label: String,
+}
+
+impl Step {
+    /// A rule the stage's action breaks.
+    fn broken(&self, code: &str, why: &str) -> ApiError {
+        broken(
+            code,
+            [("stage", self.label.clone())],
+            format!("{}.action: {why}", self.path),
+        )
+    }
+}
+
+/// A stage as the editor shows it: its number, after the branch's name in a
+/// branch.
+fn stage_label(branch: Option<&str>, index: usize) -> String {
+    match branch {
+        Some(branch) => format!("{branch} · {index}"),
+        None => index.to_string(),
+    }
+}
+
 fn validate_medium(medium: &str) -> ApiResult<()> {
     if MEDIA.contains(&medium) {
         Ok(())
@@ -235,7 +274,9 @@ fn validate_medium_fits(medium: &str, body: &ProtocolBody) -> ApiResult<()> {
     if medium == "NONE"
         && !(signals.robot_to_equipment.is_empty() && signals.equipment_to_robot.is_empty())
     {
-        return Err(validation(
+        return Err(broken(
+            codes::PROTOCOL_MEDIUM_NONE_WITH_SIGNALS,
+            [],
             "signals: a protocol over medium `NONE` trades no signals with the equipment",
         ));
     }
@@ -261,7 +302,7 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
     let robot_names = validate_direction(&body.signals.robot_to_equipment, "robot_to_equipment")?;
     let equipment_names =
         validate_direction(&body.signals.equipment_to_robot, "equipment_to_robot")?;
-    validate_stages(&body.stages, &robot_names, &equipment_names, "stages")?;
+    validate_stages(&body.stages, &robot_names, &equipment_names, "stages", None)?;
     validate_branches(body, &robot_names, &equipment_names)?;
     validate_run_length(body)?;
     validate_actions(body)
@@ -282,10 +323,17 @@ fn validate_run_length(body: &ProtocolBody) -> ApiResult<()> {
             .collect()
     };
     match runs.into_iter().find(|(_, len)| *len > MAX_RUN_STAGES) {
-        Some((path, len)) => Err(validation(format!(
-            "{path}: a run walks {len} stages, more than {MAX_RUN_STAGES} — each stage has \
-             its own timeout alarm and there are {MAX_RUN_STAGES} of them"
-        ))),
+        Some((path, len)) => Err(broken(
+            codes::PROTOCOL_RUN_TOO_LONG,
+            [
+                ("count", len.to_string()),
+                ("max", MAX_RUN_STAGES.to_string()),
+            ],
+            format!(
+                "{path}: a run walks {len} stages, more than {MAX_RUN_STAGES} — each stage has \
+                 its own timeout alarm and there are {MAX_RUN_STAGES} of them"
+            ),
+        )),
         None => Ok(()),
     }
 }
@@ -295,11 +343,16 @@ fn validate_stages(
     robot_names: &HashSet<&str>,
     equipment_names: &HashSet<&str>,
     prefix: &str,
+    branch: Option<&str>,
 ) -> ApiResult<()> {
     for (index, stage) in stages.iter().enumerate() {
         let path = format!("{prefix}[{index}]");
         if stage.name.trim().is_empty() {
-            return Err(validation(format!("{path}.name must not be empty")));
+            return Err(broken(
+                codes::PROTOCOL_STAGE_NAME_EMPTY,
+                [("stage", stage_label(branch, index))],
+                format!("{path}.name must not be empty"),
+            ));
         }
         if stage.timeout_s == 0 {
             return Err(validation(format!("{path}.timeout_s must be at least 1")));
@@ -311,9 +364,14 @@ fn validate_stages(
             &format!("{path}.expect_off"),
         )?;
         if let Some(name) = stage.expect_off.iter().find(|n| stage.expect.contains(n)) {
-            return Err(validation(format!(
-                "{path}: {name} is expected both on and off"
-            )));
+            return Err(broken(
+                codes::PROTOCOL_STAGE_EXPECT_ON_AND_OFF,
+                [
+                    ("stage", stage_label(branch, index)),
+                    ("signal", name.clone()),
+                ],
+                format!("{path}: {name} is expected both on and off"),
+            ));
         }
         validate_stage_signals(&stage.output, robot_names, &format!("{path}.output"))?;
     }
@@ -332,65 +390,75 @@ fn validate_stages(
 /// robot never drives away still wired to the charger. The contactor opens once
 /// the charger's output is off, which only a signal with the `charging` role
 /// says, so a body that charges carries one.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one rule per arm, walked along each run in one pass"
+)]
 fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
-    let shared = body
-        .stages
-        .iter()
-        .enumerate()
-        .map(|(i, st)| (format!("stages[{i}]"), st.action));
-    let paths: Vec<Vec<(String, Option<StageAction>)>> =
-        if body.branches.is_empty() {
-            vec![shared.collect()]
-        } else {
-            body.branches
-                .iter()
-                .enumerate()
-                .map(|(b, branch)| {
-                    shared
-                        .clone()
-                        .chain(
-                            branch.stages.iter().enumerate().map(move |(i, st)| {
-                                (format!("branches[{b}].stages[{i}]"), st.action)
-                            }),
-                        )
-                        .collect()
-                })
-                .collect()
+    let shared = body.stages.iter().enumerate().map(|(i, st)| {
+        let at = Step {
+            path: format!("stages[{i}]"),
+            label: stage_label(None, i),
         };
+        (at, st.action)
+    });
+    let paths: Vec<Vec<(Step, Option<StageAction>)>> = if body.branches.is_empty() {
+        vec![shared.collect()]
+    } else {
+        body.branches
+            .iter()
+            .enumerate()
+            .map(|(b, branch)| {
+                shared
+                    .clone()
+                    .chain(branch.stages.iter().enumerate().map(move |(i, st)| {
+                        let at = Step {
+                            path: format!("branches[{b}].stages[{i}]"),
+                            label: stage_label(Some(&branch.name), i),
+                        };
+                        (at, st.action)
+                    }))
+                    .collect()
+            })
+            .collect()
+    };
     let mut charges = false;
     for path in paths {
         let mut last: Option<StageAction> = None;
         let mut moved = false;
-        let mut unawaited: Option<String> = None;
-        let mut connected: Option<String> = None;
+        let mut unawaited: Option<Step> = None;
+        let mut connected: Option<Step> = None;
         for (at, action) in path {
             let Some(action) = action else { continue };
             if last.is_some_and(|l| l >= action) {
-                return Err(validation(format!(
-                    "{at}.action: a run does each of dock, transfer, transfer_done, \
-                     charge_connect, charge_disconnect, undock and pass at most once and in that \
-                     order"
-                )));
+                return Err(at.broken(
+                    codes::PROTOCOL_ACTION_ORDER,
+                    "a run does each of dock, transfer, transfer_done, charge_connect, \
+                     charge_disconnect, undock and pass at most once and in that order",
+                ));
             }
             if action == StageAction::TransferDone && last.is_none_or(|l| l < StageAction::Transfer)
             {
-                return Err(validation(format!(
-                    "{at}.action: transfer_done waits for a transfer the run has not started"
-                )));
+                return Err(at.broken(
+                    codes::PROTOCOL_TRANSFER_DONE_EARLY,
+                    "transfer_done waits for a transfer the run has not started",
+                ));
             }
             let charging = matches!(
                 action,
                 StageAction::ChargeConnect | StageAction::ChargeDisconnect
             );
             if charging && moved {
-                return Err(validation(format!(
-                    "{at}.action: a run moves a payload or charges, never both"
-                )));
+                return Err(at.broken(
+                    codes::PROTOCOL_MOVE_AND_CHARGE,
+                    "a run moves a payload or charges, never both",
+                ));
             }
             if action == StageAction::ChargeDisconnect && connected.is_none() {
-                return Err(validation(format!(
-                    "{at}.action: charge_disconnect opens a contactor the run has not closed"
-                )));
+                return Err(at.broken(
+                    codes::PROTOCOL_DISCONNECT_UNCONNECTED,
+                    "charge_disconnect opens a contactor the run has not closed",
+                ));
             }
             match action {
                 StageAction::Transfer => {
@@ -408,16 +476,17 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
             last = Some(action);
         }
         if let Some(at) = unawaited {
-            return Err(validation(format!(
-                "{at}.action: the run starts the transfer and ends without a \
-                 transfer_done stage awaiting it"
-            )));
+            return Err(at.broken(
+                codes::PROTOCOL_TRANSFER_UNAWAITED,
+                "the run starts the transfer and ends without a transfer_done stage awaiting it",
+            ));
         }
         if let Some(at) = connected {
-            return Err(validation(format!(
-                "{at}.action: the run closes the charge contactor and ends without a \
-                 charge_disconnect stage opening it"
-            )));
+            return Err(at.broken(
+                codes::PROTOCOL_CHARGE_LEFT_CONNECTED,
+                "the run closes the charge contactor and ends without a charge_disconnect stage \
+                 opening it",
+            ));
         }
     }
     if charges
@@ -427,7 +496,9 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
             .iter()
             .any(|s| s.role == Some(SignalRole::Charging))
     {
-        return Err(validation(
+        return Err(broken(
+            codes::PROTOCOL_CHARGE_NEEDS_CHARGING_ROLE,
+            [],
             "signals.equipment_to_robot: a run that charges needs a signal with the charging \
              role — the contactor opens only once the charger's output is off",
         ));
@@ -444,6 +515,10 @@ fn validate_actions(body: &ProtocolBody) -> ApiResult<()> {
 /// equipment's material by the stage that starts its transfer, which is where
 /// the robot reads the branch's way (on = the equipment hands the payload over).
 /// See ADR-085.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one rule per arm, checked branch by branch"
+)]
 fn validate_branches(
     body: &ProtocolBody,
     robot_names: &HashSet<&str>,
@@ -453,10 +528,15 @@ fn validate_branches(
         return Ok(());
     }
     if let Some(index) = body.stages.iter().position(|st| st.action.is_some()) {
-        return Err(validation(format!(
-            "stages[{index}].action: a shared stage of a bidirectional protocol does \
-             nothing at the equipment — the robot moves only once a branch has told it which way"
-        )));
+        return Err(broken(
+            codes::PROTOCOL_SHARED_STAGE_ACTION,
+            [("stage", stage_label(None, index))],
+            format!(
+                "stages[{index}].action: a shared stage of a bidirectional protocol does \
+                 nothing at the equipment — the robot moves only once a branch has told it which \
+                 way"
+            ),
+        ));
     }
     let material = body
         .signals
@@ -464,7 +544,9 @@ fn validate_branches(
         .iter()
         .find(|s| s.role == Some(SignalRole::Material))
         .ok_or_else(|| {
-            validation(
+            broken(
+                codes::PROTOCOL_NEEDS_MATERIAL_ROLE,
+                [],
                 "signals.equipment_to_robot: a bidirectional protocol needs the material \
                  role — the equipment's material is what says which way a branch goes",
             )
@@ -485,15 +567,24 @@ fn validate_branches(
         if branch.name.trim().is_empty() {
             return Err(validation(format!("{path}.name must not be empty")));
         }
+        let label = [("branch", branch.name.clone())];
         if branch.when.is_empty() {
-            return Err(validation(format!(
-                "{path}.when must name at least one equipment signal — a branch \
-                 with no condition is never taken"
-            )));
+            return Err(broken(
+                codes::PROTOCOL_BRANCH_NO_CONDITION,
+                label,
+                format!(
+                    "{path}.when must name at least one equipment signal — a branch \
+                     with no condition is never taken"
+                ),
+            ));
         }
         validate_stage_signals(&branch.when, equipment_names, &format!("{path}.when"))?;
         if branch.stages.is_empty() {
-            return Err(validation(format!("{path}.stages must not be empty")));
+            return Err(broken(
+                codes::PROTOCOL_BRANCH_NO_STAGES,
+                label,
+                format!("{path}.stages must not be empty"),
+            ));
         }
         // Fast equipment answers past the shared stages, and that answer can only
         // pick a branch whose first stage it matches. A first stage that does not
@@ -503,16 +594,21 @@ fn validate_branches(
             .iter()
             .find(|n| !branch.stages[0].expect.contains(n))
         {
-            return Err(validation(format!(
-                "{path}.stages[0].expect must include {name} — the branch is picked on \
-                 the answer its first stage expects"
-            )));
+            return Err(broken(
+                codes::PROTOCOL_BRANCH_FIRST_STAGE_EXPECT,
+                [("branch", branch.name.clone()), ("signal", name.clone())],
+                format!(
+                    "{path}.stages[0].expect must include {name} — the branch is picked on \
+                     the answer its first stage expects"
+                ),
+            ));
         }
         validate_stages(
             &branch.stages,
             robot_names,
             equipment_names,
             &format!("{path}.stages"),
+            Some(&branch.name),
         )?;
         let until_transfer = branch
             .stages
@@ -523,20 +619,31 @@ fn validate_branches(
             .iter()
             .any(|st| st.expect.contains(&material.name) || st.expect_off.contains(&material.name));
         if !names_material {
-            return Err(validation(format!(
-                "{path}.stages: expect {0} on or off by the stage that starts the transfer \
-                 — whether the equipment holds the material then is the branch's way",
-                material.name
-            )));
+            return Err(broken(
+                codes::PROTOCOL_BRANCH_MATERIAL_UNNAMED,
+                [
+                    ("branch", branch.name.clone()),
+                    ("signal", material.name.clone()),
+                ],
+                format!(
+                    "{path}.stages: expect {0} on or off by the stage that starts the transfer \
+                     — whether the equipment holds the material then is the branch's way",
+                    material.name
+                ),
+            ));
         }
 
         let mut condition: Vec<&str> = branch.when.iter().map(String::as_str).collect();
         condition.sort_unstable();
         if conditions.contains(&condition) {
-            return Err(validation(format!(
-                "{path}.when repeats another branch's condition — the equipment's \
-                 answer would not say which branch to take"
-            )));
+            return Err(broken(
+                codes::PROTOCOL_BRANCH_CONDITION_REPEATED,
+                label,
+                format!(
+                    "{path}.when repeats another branch's condition — the equipment's \
+                     answer would not say which branch to take"
+                ),
+            ));
         }
         conditions.push(condition);
     }
@@ -555,9 +662,11 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
     for signal in signals {
         let path = format!("signals.{direction}[{}]", signal.name);
         if signal.name.trim().is_empty() {
-            return Err(validation(format!(
-                "signals.{direction}: name must not be empty"
-            )));
+            return Err(broken(
+                codes::PROTOCOL_SIGNAL_NAME_EMPTY,
+                [("bit", signal.bit.to_string())],
+                format!("signals.{direction}: name must not be empty"),
+            ));
         }
         if usize::from(signal.bit) >= SIGNALS_PER_DIRECTION {
             return Err(validation(format!("{path}.bit must be 0..=7")));
@@ -567,18 +676,32 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
                 "{path}.behavior must be one of {BEHAVIORS:?}"
             )));
         }
+        let this_signal = [("signal", signal.name.clone())];
         if !bits.insert(signal.bit) {
-            return Err(validation(format!("{path}: bit {} is taken", signal.bit)));
+            return Err(broken(
+                codes::PROTOCOL_SIGNAL_BIT_TAKEN,
+                [
+                    ("signal", signal.name.clone()),
+                    ("bit", signal.bit.to_string()),
+                ],
+                format!("{path}: bit {} is taken", signal.bit),
+            ));
         }
         if !names.insert(signal.name.as_str()) {
-            return Err(validation(format!("{path}: duplicate signal name")));
+            return Err(broken(
+                codes::PROTOCOL_SIGNAL_NAME_DUPLICATE,
+                this_signal,
+                format!("{path}: duplicate signal name"),
+            ));
         }
         if let Some(role) = signal.role {
             validate_role(role, signal, direction, &path)?;
             if !roles.insert(role) {
-                return Err(validation(format!(
-                    "{path}.role: another signal of {direction} already has this role"
-                )));
+                return Err(broken(
+                    codes::PROTOCOL_SIGNAL_ROLE_TAKEN,
+                    this_signal,
+                    format!("{path}.role: another signal of {direction} already has this role"),
+                ));
             }
         }
     }
@@ -591,10 +714,13 @@ fn validate_direction<'a>(signals: &'a [Signal], direction: &str) -> ApiResult<H
 /// the door's open and closed signals mirror a state, and pause and error are
 /// faults.
 fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str) -> ApiResult<()> {
+    let this_signal = [("signal", signal.name.clone())];
     if direction == "robot_to_equipment" && role != SignalRole::Error {
-        return Err(validation(format!(
-            "{path}.role: a robot signal can only be the robot's error"
-        )));
+        return Err(broken(
+            codes::PROTOCOL_ROBOT_ROLE_NOT_ERROR,
+            this_signal,
+            format!("{path}.role: a robot signal can only be the robot's error"),
+        ));
     }
     let behavior = match role {
         SignalRole::Material
@@ -604,7 +730,16 @@ fn validate_role(role: SignalRole, signal: &Signal, direction: &str, path: &str)
         SignalRole::Pause | SignalRole::Error => "FAULT",
     };
     if signal.behavior != behavior {
-        return Err(validation(format!("{path}.role needs behavior {behavior}")));
+        let code = if behavior == "FAULT" {
+            codes::PROTOCOL_ROLE_NEEDS_FAULT
+        } else {
+            codes::PROTOCOL_ROLE_NEEDS_STATE_MIRROR
+        };
+        return Err(broken(
+            code,
+            this_signal,
+            format!("{path}.role needs behavior {behavior}"),
+        ));
     }
     Ok(())
 }
@@ -674,14 +809,20 @@ fn validate_door_template(template: &str, body: &ProtocolBody) -> ApiResult<()> 
     match (template == "door", passes) {
         (true, 1) if actions.len() == 1 => Ok(()),
         (false, 0) => Ok(()),
-        (true, 1) => Err(validation(
+        (true, 1) => Err(broken(
+            codes::PROTOCOL_DOOR_DOES_MORE,
+            [],
             "stages: a door's run passes the door and does nothing else — no other action",
         )),
-        (true, _) => Err(validation(
+        (true, _) => Err(broken(
+            codes::PROTOCOL_DOOR_NEEDS_ONE_PASS,
+            [],
             "stages: a door's protocol has exactly one stage with the pass action — \
              the robot opens the door before it and closes it after it",
         )),
-        (false, _) => Err(validation(
+        (false, _) => Err(broken(
+            codes::PROTOCOL_PASS_ONLY_FOR_DOOR,
+            [],
             "stages: only a door's protocol has a stage with the pass action",
         )),
     }
@@ -805,8 +946,11 @@ async fn update(
     validate(&body)?;
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     if current.is_system {
-        return Err(ApiError::Conflict(
-            "standard template is read-only — clone it".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PROTOCOL_STANDARD_READONLY,
+            [],
+            "standard template is read-only — clone it",
         ));
     }
     // A pinned head must stay what the non-draft solution pinned: the edit
@@ -855,13 +999,19 @@ async fn restore_version(
 ) -> ApiResult<Response> {
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     if current.is_system {
-        return Err(ApiError::Conflict(
-            "standard template is read-only — clone it".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PROTOCOL_STANDARD_READONLY,
+            [],
+            "standard template is read-only — clone it",
         ));
     }
     if version == current.version {
-        return Err(ApiError::Conflict(
-            "this is already the head version — nothing to restore".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PROTOCOL_ALREADY_HEAD,
+            [],
+            "this is already the head version — nothing to restore",
         ));
     }
     let from = sqlx::query_as::<_, ProtocolVersion>(
@@ -903,15 +1053,23 @@ async fn delete(
     let expected = expected_updated_at(&headers)?;
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     if current.is_system {
-        return Err(ApiError::Conflict(
-            "standard template cannot be deleted".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PROTOCOL_STANDARD_UNDELETABLE,
+            [],
+            "standard template cannot be deleted",
         ));
     }
     if current.referenced_by_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "protocol is referenced by {} solution(s)",
-            current.referenced_by_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PROTOCOL_REFERENCED,
+            [("count", current.referenced_by_count.to_string())],
+            format!(
+                "protocol is referenced by {} solution(s)",
+                current.referenced_by_count
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM protocols
@@ -1428,9 +1586,45 @@ mod tests {
 
     fn refusal(body: &ProtocolBody) -> String {
         match validate_body(body) {
-            Err(ApiError::Validation(message)) => message,
+            Err(error @ (ApiError::Validation(_) | ApiError::Refused(_))) => error.to_string(),
             other => panic!("expected a validation refusal, got {other:?}"),
         }
+    }
+
+    /// The code and the values a rule the editor lets a person break answers with.
+    fn coded(body: &ProtocolBody) -> (String, Vec<(String, String)>) {
+        match validate_body(body) {
+            Err(ApiError::Refused(refusal)) => (refusal.code, refusal.params.into_iter().collect()),
+            other => panic!("expected a coded refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_rule_the_editor_can_break_answers_with_its_code_and_stage() {
+        let unnamed = body(vec![stage(&[], &[]), stage(&[], &[])]);
+        let mut unnamed = unnamed;
+        unnamed.stages[1].name = " ".to_owned();
+        assert_eq!(
+            coded(&unnamed),
+            (
+                codes::PROTOCOL_STAGE_NAME_EMPTY.to_owned(),
+                vec![("stage".to_owned(), "1".to_owned())]
+            )
+        );
+
+        let mut twice = body(vec![stage(&[], &[])]);
+        let first = twice.signals.robot_to_equipment[0].clone();
+        twice.signals.robot_to_equipment.push(first.clone());
+        assert_eq!(
+            coded(&twice),
+            (
+                codes::PROTOCOL_SIGNAL_BIT_TAKEN.to_owned(),
+                vec![
+                    ("bit".to_owned(), first.bit.to_string()),
+                    ("signal".to_owned(), first.name)
+                ]
+            )
+        );
     }
 
     #[test]
@@ -1623,8 +1817,8 @@ mod tests {
 
         let refused =
             |protocol_body: ProtocolBody| match validate(&as_template("door", protocol_body)) {
-                Err(ApiError::Validation(message)) => message,
-                other => panic!("expected a validation refusal, got {other:?}"),
+                Err(error @ ApiError::Refused(_)) => error.to_string(),
+                other => panic!("expected a coded refusal, got {other:?}"),
             };
         let mut docked = door.clone();
         docked.stages[1].action = Some(StageAction::Dock);

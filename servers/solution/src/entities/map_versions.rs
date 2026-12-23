@@ -58,13 +58,14 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::cad::parse::{CadError, DxfDocument, parse_dxf};
-use crate::cad::raster::{RasterImage, decode_png, is_png};
+use crate::cad::raster::{RasterError, RasterImage, decode_png, is_png};
 use crate::cad::tiles::{
     PlacedSegment, TILE_SIZE, raster_max_zoom, render_pyramid, render_raster_pyramid,
     target_max_zoom,
 };
 use crate::cad::{CrsParams, Extent, LayerSemantic};
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
 /// Reads go through the `map_version_rows` view: the table
@@ -369,7 +370,7 @@ async fn stage_import(
             move || decode_png(&bytes)
         })
         .await?
-        .map_err(|err| ApiError::Validation(err.to_string()))?;
+        .map_err(|err| raster_error(&err))?;
         (SOURCE_FORMAT_PNG, None, Vec::new(), image.source_bounds())
     } else {
         let document = off_runtime({
@@ -434,7 +435,7 @@ async fn get_import_preview(
     if is_png(&source) {
         let image = off_runtime(move || decode_png(&source))
             .await?
-            .map_err(|err| ApiError::Validation(err.to_string()))?;
+            .map_err(|err| raster_error(&err))?;
         let extent = image.source_bounds();
         // Pixel space, top row at the top: the picture previews as itself.
         let as_is = CrsParams {
@@ -521,9 +522,11 @@ async fn publish_version(
 
     let staged = staging_path(&state, body.import_id);
     let source = tokio::fs::read(&staged).await.map_err(|_| {
-        ApiError::Validation(
-            "staged import not found — upload the drawing again (staging is not durable)"
-                .to_owned(),
+        ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::BACKGROUND_STAGED_IMPORT_GONE,
+            [],
+            "staged import not found — upload the drawing again (staging is not durable)",
         )
     })?;
 
@@ -644,8 +647,11 @@ async fn republish_version(
     body.crs.validate().map_err(ApiError::Validation)?;
     let path = FsPath::new(&version.storage_path).join(source_file_name(&version.source_format));
     let source = tokio::fs::read(&path).await.map_err(|_| {
-        ApiError::Conflict(
-            "this version's source is missing on disk — it cannot be republished".to_owned(),
+        ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::BACKGROUND_SOURCE_MISSING,
+            [],
+            "this version's source is missing on disk — it cannot be republished",
         )
     })?;
     let (source, prepared) = match version.source_format.as_str() {
@@ -765,7 +771,12 @@ async fn reject_duplicate(state: &AppState, map_id: Uuid, content_hash: &str) ->
     .fetch_one(&state.pool)
     .await?;
     if duplicate {
-        return Err(ApiError::Conflict(DUPLICATE_PUBLISH.to_owned()));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::BACKGROUND_DUPLICATE_PUBLISH,
+            [],
+            DUPLICATE_PUBLISH,
+        ));
     }
     Ok(())
 }
@@ -1066,8 +1077,11 @@ async fn delete_version(
             .fetch_one(&state.pool)
             .await?;
     if pinned {
-        return Err(ApiError::Conflict(
-            "this background version is pinned by a solution — re-pin it first".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::BACKGROUND_VERSION_PINNED,
+            [],
+            "this background version is pinned by a solution — re-pin it first",
         ));
     }
 
@@ -1084,10 +1098,12 @@ async fn delete_version(
                 .fetch_one(&state.pool)
                 .await?;
         if referenced {
-            return Err(ApiError::Conflict(
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::BACKGROUND_NEWEST_IN_USE,
+                [],
                 "this is the newest version of a background that solutions are built on — \
-                 deleting it would move their layouts onto an older coordinate system"
-                    .to_owned(),
+                 deleting it would move their layouts onto an older coordinate system",
             ));
         }
     }
@@ -1130,8 +1146,11 @@ async fn restore_version(
 ) -> ApiResult<(StatusCode, Json<MapVersion>)> {
     let from = fetch(&state, map_id, version_id).await?;
     if !FsPath::new(&from.storage_path).exists() {
-        return Err(ApiError::Conflict(
-            "this version's assets are missing on disk — it cannot be restored".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::BACKGROUND_ASSETS_MISSING,
+            [],
+            "this version's assets are missing on disk — it cannot be restored",
         ));
     }
 
@@ -1146,8 +1165,11 @@ async fn restore_version(
     .fetch_optional(&mut *tx)
     .await?;
     if newest == Some(from.id) {
-        return Err(ApiError::Conflict(
-            "this is already the newest version — nothing to restore".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::BACKGROUND_ALREADY_NEWEST,
+            [],
+            "this is already the newest version — nothing to restore",
         ));
     }
     let version_no: i32 = sqlx::query_scalar(
@@ -1492,9 +1514,11 @@ fn prepare_vector(document: &VectorSource, crs: &CrsParams) -> ApiResult<(Vec<u8
         .collect();
     let extent = extent_of(&placed)
         .ok_or_else(|| {
-            ApiError::Validation(
-                "no rendered geometry — at least one structure or drawing segment is needed"
-                    .to_owned(),
+            ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::BACKGROUND_NOTHING_TO_RENDER,
+                [],
+                "no rendered geometry — at least one structure or drawing segment is needed",
             )
         })?
         .padded_to_min_span(1.0);
@@ -1609,7 +1633,7 @@ fn prepare_raster(source: &[u8], body: &PublishMapVersion) -> ApiResult<Prepared
                 .to_owned(),
         ));
     }
-    let image = decode_png(source).map_err(|err| ApiError::Validation(err.to_string()))?;
+    let image = decode_png(source).map_err(|err| raster_error(&err))?;
     let extent = image.extent_for(&body.crs).padded_to_min_span(1.0);
     let layer_mapping = Vec::new();
     let content_hash = content_hash(source, &layer_mapping, &body.crs);
@@ -1808,8 +1832,32 @@ fn sanitize_filename(raw: &str) -> String {
     }
 }
 
+/// A drawing the parser cannot take, as the upload wizard words it.
 fn cad_error(err: &CadError) -> ApiError {
-    ApiError::Validation(err.to_string())
+    let (code, reason) = match err {
+        CadError::Parse(why) => (codes::BACKGROUND_DXF_UNREADABLE, why.clone()),
+        CadError::NoGeometry => (codes::BACKGROUND_DRAWING_EMPTY, String::new()),
+    };
+    ApiError::coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        code,
+        [("reason", reason)],
+        err.to_string(),
+    )
+}
+
+/// The raster counterpart of [`cad_error`].
+fn raster_error(err: &RasterError) -> ApiError {
+    let (code, reason) = match err {
+        RasterError::Decode(why) => (codes::BACKGROUND_IMAGE_UNREADABLE, why.clone()),
+        RasterError::Empty => (codes::BACKGROUND_IMAGE_EMPTY, String::new()),
+    };
+    ApiError::coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        code,
+        [("reason", reason)],
+        err.to_string(),
+    )
 }
 
 // Takes the error by value because it is passed straight to `map_err`.

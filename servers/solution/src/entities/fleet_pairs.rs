@@ -30,6 +30,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::fleet_pair_databases::{
     HostDatabase, is_postgres_url, mask_password, parse_database, shows_a_mask,
 };
+use crate::message_codes as codes;
 
 /// A redundant fleet pair and where its lease stands.
 #[derive(Debug, Serialize, ToSchema)]
@@ -270,10 +271,20 @@ fn incoming(
             taken_back = true;
         }
         _ if shows_a_mask(&new.url) => {
-            return Err(ApiError::Validation(format!(
-                "the {host} host's database URL shows a masked password that is not the \
-                 stored one: enter the password"
-            )));
+            let code = if host == "main" {
+                codes::FLEET_PAIR_MAIN_PASSWORD_MASKED
+            } else {
+                codes::FLEET_PAIR_BACKUP_PASSWORD_MASKED
+            };
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                code,
+                [],
+                format!(
+                    "the {host} host's database URL shows a masked password that is not the \
+                     stored one: enter the password"
+                ),
+            ));
         }
         _ => {}
     }
@@ -342,8 +353,11 @@ async fn set_databases(
             .fetch_optional(&state.pool)
             .await?;
         return Err(if exists.is_some() {
-            ApiError::Conflict(
-                "the host's database setting changed since it was read: load it again".to_owned(),
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::FLEET_PAIR_DATABASE_CHANGED,
+                [],
+                "the host's database setting changed since it was read: load it again",
             )
         } else {
             ApiError::NotFound
@@ -368,8 +382,11 @@ async fn remove(
     match held {
         None => return Err(ApiError::NotFound),
         Some(true) => {
-            return Err(ApiError::Conflict(
-                "a fleet of this pair holds the lease — stop the pair first".to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::FLEET_PAIR_LEASE_HELD,
+                [],
+                "a fleet of this pair holds the lease — stop the pair first",
             ));
         }
         Some(false) => {}
@@ -381,9 +398,12 @@ async fn remove(
             .fetch_optional(&mut *tx)
             .await?;
     if let Some((_, _, solution)) = user_of_pair {
-        return Err(ApiError::Conflict(format!(
-            "solution {solution} runs on this pair — turn its redundancy off first"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::FLEET_PAIR_USED_BY_SOLUTION,
+            [("solution", solution.clone())],
+            format!("solution {solution} runs on this pair — turn its redundancy off first"),
+        ));
     }
     sqlx::query("DELETE FROM fleet_pairs WHERE id = $1 AND holder_epoch IS NULL")
         .bind(id)

@@ -15,6 +15,7 @@ export default function PickOrTypeField({
   disabled,
   testId,
   chooseText,
+  labelOf,
 }: {
   label: string;
   value: string;
@@ -25,13 +26,16 @@ export default function PickOrTypeField({
   testId?: string;
   /** For a required field: the faint "choose" prompt the empty field shows. */
   chooseText?: string;
+  /** The words a value reads as, listed or not; the value itself where none. */
+  labelOf?: (value: string) => string;
 }) {
   return (
     <PickField
       freeSolo
       value={value}
       onChange={onChange}
-      options={options.map((option) => ({ id: option, label: option }))}
+      options={options.map((option) => ({ id: option, label: labelOf?.(option) ?? option }))}
+      unlistedLabel={labelOf}
       name={label}
       label={label}
       placeholder={chooseText ?? placeholder}

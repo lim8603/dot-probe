@@ -4,6 +4,63 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use probe_rest::ErrorBody;
 
+use crate::message_codes as codes;
+
+/// The unique constraints a person runs into, each with the code that names what
+/// is taken. Any other unique constraint answers [`codes::RECORD_DUPLICATE`].
+const UNIQUE_CONSTRAINTS: &[(&str, &str)] = &[
+    ("equipment_types_name_key", codes::EQUIPMENT_TYPE_NAME_TAKEN),
+    ("organizations_code_key", codes::ORGANIZATION_CODE_TAKEN),
+    ("organizations_name_unique", codes::ORGANIZATION_NAME_TAKEN),
+    ("payload_tags_name_key", codes::PAYLOAD_TAG_NAME_TAKEN),
+    ("payloads_name_unique", codes::PAYLOAD_NAME_TAKEN),
+    ("protocols_name_per_owner", codes::PROTOCOL_NAME_TAKEN),
+    (
+        "idx_payload_instances_serial",
+        codes::PAYLOAD_INSTANCE_SERIAL_TAKEN,
+    ),
+    (
+        "idx_robot_instances_serial",
+        codes::ROBOT_INSTANCE_SERIAL_TAKEN,
+    ),
+    ("idx_sw_packages_name", codes::SW_PACKAGE_NAME_TAKEN),
+    (
+        "idx_sw_releases_package_version",
+        codes::RELEASE_VERSION_TAKEN,
+    ),
+    (
+        "idx_sw_release_artifacts_release_os",
+        codes::RELEASE_OS_REGISTERED,
+    ),
+    (
+        "idx_sw_release_artifacts_hash",
+        codes::RELEASE_BUILD_REGISTERED,
+    ),
+    ("idx_users_username", codes::USER_USERNAME_TAKEN),
+    (
+        "idx_sw_instances_agent_id",
+        codes::SW_INSTANCE_AGENT_REGISTERED,
+    ),
+    (
+        "idx_sw_instances_host_artifact",
+        codes::SW_INSTANCE_DUPLICATE_ON_HOST,
+    ),
+    ("fleet_pairs_name_key", codes::FLEET_PAIR_NAME_TAKEN),
+    (
+        "fleet_pairs_main_install_id_key",
+        codes::FLEET_PAIR_INSTALL_PAIRED,
+    ),
+    (
+        "fleet_pairs_backup_install_id_key",
+        codes::FLEET_PAIR_INSTALL_PAIRED,
+    ),
+    ("uniq_solutions_live_per_map", codes::SOLUTION_LIVE_EXISTS),
+    (
+        "simulation_jobs_one_active",
+        codes::SIMULATION_JOB_ALREADY_ACTIVE,
+    ),
+];
+
 /// Errors surfaced by the Solution REST API.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -97,6 +154,24 @@ impl ApiError {
 /// Convenience alias for handler results.
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// What a delete answers when another row still holds the one being deleted:
+/// `holders` names the foreign key, the code and the English sentence for each
+/// way that happens. Any other error reads as it usually does.
+pub(crate) fn still_held(err: sqlx::Error, holders: &[(&str, &str, &str)]) -> ApiError {
+    let held = match &err {
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => holders
+            .iter()
+            .find(|(constraint, ..)| db.constraint() == Some(constraint)),
+        _ => None,
+    };
+    match held {
+        Some((_, code, message)) => {
+            ApiError::coded(StatusCode::UNPROCESSABLE_ENTITY, code, [], *message)
+        }
+        None => err.into(),
+    }
+}
+
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
         // Constraint-class errors surface the constraint NAME, never the raw
@@ -105,20 +180,30 @@ impl From<sqlx::Error> for ApiError {
         match &err {
             sqlx::Error::RowNotFound => Self::NotFound,
             sqlx::Error::Database(db) => {
-                let constraint = || db.constraint().unwrap_or("unknown").to_owned();
-                match db.code().as_deref() {
+                let constraint = db.constraint().unwrap_or("unknown").to_owned();
+                let (status, code, message) = match db.code().as_deref() {
                     // 23505 unique, 23503 foreign key, 23514 check
-                    Some("23505") => {
-                        Self::Conflict(format!("duplicate value (constraint {})", constraint()))
-                    }
-                    Some("23503") => {
-                        Self::Validation(format!("invalid reference (constraint {})", constraint()))
-                    }
-                    Some("23514") => {
-                        Self::Validation(format!("constraint {} violated", constraint()))
-                    }
-                    _ => Self::Database(err),
-                }
+                    Some("23505") => (
+                        StatusCode::CONFLICT,
+                        UNIQUE_CONSTRAINTS
+                            .iter()
+                            .find(|(name, _)| *name == constraint)
+                            .map_or(codes::RECORD_DUPLICATE, |(_, code)| code),
+                        format!("duplicate value (constraint {constraint})"),
+                    ),
+                    Some("23503") => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::RECORD_REFERENCE_INVALID,
+                        format!("invalid reference (constraint {constraint})"),
+                    ),
+                    Some("23514") => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::RECORD_CHECK_VIOLATED,
+                        format!("constraint {constraint} violated"),
+                    ),
+                    _ => return Self::Database(err),
+                };
+                Self::coded(status, code, [("constraint", constraint)], message)
             }
             _ => Self::Database(err),
         }
@@ -152,6 +237,13 @@ impl IntoResponse for ApiError {
                 retry_after_secs: Some(refusal.retry_after_secs),
                 ..ErrorBody::coded(&refusal.code, refusal.message)
             },
+            Self::NotFound => {
+                ErrorBody::coded(codes::RESOURCE_NOT_FOUND, Self::NotFound.to_string())
+            }
+            Self::PreconditionFailed => ErrorBody::coded(
+                codes::RESOURCE_CHANGED,
+                Self::PreconditionFailed.to_string(),
+            ),
             other => ErrorBody::new(other.to_string()),
         };
         probe_rest::response(status, body)
@@ -198,6 +290,14 @@ mod tests {
         let (status, body) = body_of(refusal("")).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body, json!({ "error": "stop refused — fleet: busy" }));
+    }
+
+    #[test]
+    fn every_named_unique_constraint_is_in_the_schema() {
+        let schema = include_str!("../migrations/0001_baseline.sql");
+        for (name, _) in UNIQUE_CONSTRAINTS {
+            assert!(schema.contains(&format!(" {name} ")), "{name}");
+        }
     }
 
     /// A code goes with whatever status the error answers.

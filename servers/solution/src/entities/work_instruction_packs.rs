@@ -37,6 +37,7 @@ use super::protocols::ReferencedBy;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -392,10 +393,15 @@ async fn delete(
     let expected = expected_updated_at(&headers)?;
     let current = fetch_pack(&state.pool, id).await?;
     if current.referenced_by_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "work instruction is pinned by {} solution(s)",
-            current.referenced_by_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::WORK_INSTRUCTION_PINNED,
+            [("count", current.referenced_by_count.to_string())],
+            format!(
+                "work instruction is pinned by {} solution(s)",
+                current.referenced_by_count
+            ),
+        ));
     }
     let mut tx = state.pool.begin().await?;
     // Steps go first: the `instruction_steps.pack_id` foreign key has no
@@ -480,13 +486,22 @@ async fn restore_version(
 ) -> ApiResult<Response> {
     let current = fetch_pack(&state.pool, id).await?;
     if version == current.version {
-        return Err(ApiError::Conflict(
-            "this is already the head version — nothing to restore".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::WORK_INSTRUCTION_ALREADY_HEAD,
+            [],
+            "this is already the head version — nothing to restore",
         ));
     }
     let from = fetch_version(&state.pool, id, version).await?;
-    let steps: Vec<StepInput> = serde_json::from_value(from.steps.clone())
-        .map_err(|e| ApiError::Conflict(format!("snapshot v{version} is unreadable: {e}")))?;
+    let steps: Vec<StepInput> = serde_json::from_value(from.steps.clone()).map_err(|e| {
+        ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::WORK_INSTRUCTION_SNAPSHOT_UNREADABLE,
+            [("version", version.to_string()), ("reason", e.to_string())],
+            format!("snapshot v{version} is unreadable: {e}"),
+        )
+    })?;
     let mut tx = state.pool.begin().await?;
     let bump = i32::from(head_pinned_by_non_draft(&mut tx, id).await?);
     let new_version: i32 = sqlx::query_scalar(

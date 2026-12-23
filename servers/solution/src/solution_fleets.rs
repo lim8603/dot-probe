@@ -45,6 +45,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult, Refusal};
+use crate::message_codes as codes;
 
 /// Transaction-scoped advisory lock key shared by every write that reads these rules.
 const LOCK_KEY: i64 = 0x5052_4F42_4546_4C54;
@@ -192,7 +193,14 @@ async fn host_of(conn: &mut PgConnection, install: Uuid) -> ApiResult<String> {
         .bind(install)
         .fetch_optional(conn)
         .await?
-        .ok_or_else(|| ApiError::Validation(format!("{install} is not a software instance")))
+        .ok_or_else(|| {
+            ApiError::coded(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                codes::SW_INSTANCE_NOT_REGISTERED,
+                [("id", install.to_string())],
+                format!("{install} is not a software instance"),
+            )
+        })
 }
 
 /// An install chosen without redundancy must not belong to a pair.
@@ -515,9 +523,17 @@ async fn make_pair(
             return Ok(());
         }
     }
-    Err(ApiError::Conflict(format!(
-        "cannot name a pair for {main_host} and {backup_host} — rename one of the pairs so named"
-    )))
+    Err(ApiError::coded(
+        axum::http::StatusCode::CONFLICT,
+        codes::FLEET_PAIR_UNNAMEABLE,
+        [
+            ("main", main_host.to_owned()),
+            ("backup", backup_host.to_owned()),
+        ],
+        format!(
+            "cannot name a pair for {main_host} and {backup_host} — rename one of the pairs so named"
+        ),
+    ))
 }
 
 /// Why solution `solution` cannot start on its fleet now, as the 409 to answer

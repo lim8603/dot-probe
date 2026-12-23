@@ -34,7 +34,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, still_held};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -238,7 +239,17 @@ async fn delete(
     .bind(id)
     .bind(expected)
     .execute(&state.pool)
-    .await?;
+    .await
+    .map_err(|err| {
+        still_held(
+            err,
+            &[(
+                "sw_releases_package_id_fkey",
+                codes::SW_PACKAGE_HAS_RELEASES,
+                "a package with releases cannot be deleted — delete its releases first",
+            )],
+        )
+    })?;
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, "sw_packages", id).await);
     }

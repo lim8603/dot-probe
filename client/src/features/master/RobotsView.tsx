@@ -294,6 +294,10 @@ export default function RobotsView() {
   const globalPrefix = useBatchPrefix('robot');
   const driveOptions = kindInForm ? drivesFor(catalog, kindInForm) : [];
   const driveInForm = useWatch({ control: form.control, name: 'drive' });
+  // A battery is stored as the words picked or typed; a suggestion of the catalog reads in the
+  // operator's language, anything else as stored. See ADR-076.
+  const batteryLabel = (value: string) =>
+    String(t(`robots.form.batteryChoice.${value}` as 'robots.form.battery', { defaultValue: value }));
 
   // Manufacturer is a second role in the organization registry (see ADR-030), so the organization
   // lookup is reused as is; the combo filter replaces text search.
@@ -764,6 +768,7 @@ export default function RobotsView() {
                 value={field.value}
                 onChange={field.onChange}
                 options={catalog.batteries}
+                labelOf={batteryLabel}
                 placeholder={t('robots.form.batteryPlaceholder')}
                 testId="robot-battery"
               />
@@ -1059,7 +1064,7 @@ export default function RobotsView() {
                   label: t('robots.detail.acceptedPayloads'),
                   value: <AcceptedPayloads slots={selectedSlots} payloads={payloads} />,
                 },
-                { label: t('robots.detail.battery'), value: selectedModel.battery },
+                { label: t('robots.detail.battery'), value: selectedModel.battery && batteryLabel(selectedModel.battery) },
                 {
                   label: t('robots.detail.batteryCycle'),
                   value:

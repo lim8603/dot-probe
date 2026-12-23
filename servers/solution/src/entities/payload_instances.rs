@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -129,10 +130,12 @@ async fn type_facts(conn: &mut sqlx::PgConnection, id: Uuid) -> ApiResult<Option
 async fn require_tracked(conn: &mut sqlx::PgConnection, payload_id: Uuid) -> ApiResult<()> {
     match type_facts(conn, payload_id).await? {
         None => Err(ApiError::Validation("unknown payload_id".to_owned())),
-        Some(facts) if !facts.instance_tracking => Err(ApiError::Validation(
+        Some(facts) if !facts.instance_tracking => Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::PAYLOAD_INSTANCE_TYPE_NOT_TRACKED,
+            [],
             "this payload type is not instance-tracked — enable instance_tracking on the \
-             type before registering carriers"
-                .to_owned(),
+             type before registering carriers",
         )),
         Some(_) => Ok(()),
     }
@@ -168,8 +171,11 @@ async fn swap_type(
         return Err(ApiError::PreconditionFailed);
     }
     if body.payload_id == old_type {
-        return Err(ApiError::Conflict(
-            "the unit already points at this payload type".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_INSTANCE_ALREADY_THIS_TYPE,
+            [],
+            "the unit already points at this payload type",
         ));
     }
     let from = type_facts(&mut tx, old_type)
@@ -179,13 +185,23 @@ async fn swap_type(
         .await?
         .ok_or_else(|| ApiError::Validation("unknown payload_id".to_owned()))?;
     if !to.instance_tracking {
-        return Err(ApiError::Conflict(format!(
-            "`{}` is not instance-tracked — a tracked unit cannot point at it; enable \
-             instance_tracking on the type first",
-            to.name
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_INSTANCE_TARGET_NOT_TRACKED,
+            [("name", to.name.clone())],
+            format!(
+                "`{}` is not instance-tracked — a tracked unit cannot point at it; enable \
+                 instance_tracking on the type first",
+                to.name
+            ),
+        ));
     }
-    super::refuse_real_to_generic(from.is_system, to.is_system, "payload type")?;
+    super::refuse_real_to_generic(
+        from.is_system,
+        to.is_system,
+        codes::PAYLOAD_INSTANCE_REAL_TO_GENERIC,
+        "payload type",
+    )?;
     let row = sqlx::query_as::<_, PayloadInstance>(
         "UPDATE payload_instances
          SET payload_id = $2, type_swapped_from = $3, updated_at = now()
@@ -312,9 +328,11 @@ async fn update(
     // The type changes only through the swap, which checks tracking and the
     // real-to-generic rule and records where the unit came from.
     if current.is_some_and(|payload_id| payload_id != body.payload_id) {
-        return Err(ApiError::Conflict(
-            "the payload type of a unit changes through PUT /payload-instances/{id}/type"
-                .to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_INSTANCE_TYPE_CHANGES_BY_SWAP,
+            [],
+            "the payload type of a unit changes through PUT /payload-instances/{id}/type",
         ));
     }
     let row = sqlx::query_as::<_, PayloadInstance>(

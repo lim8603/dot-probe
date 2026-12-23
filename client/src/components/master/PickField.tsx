@@ -45,6 +45,7 @@ export default function PickField({
   dataAttr,
   testId,
   sx,
+  unlistedLabel,
 }: {
   value: string;
   onChange: (id: string) => void;
@@ -69,12 +70,14 @@ export default function PickField({
   /** `data-testid` on the field's root. */
   testId?: string;
   sx?: SxProps<Theme>;
+  /** The words for a value the list does not hold; its id where none. */
+  unlistedLabel?: (id: string) => string;
 }) {
   const { t } = useTranslation('common');
   const none: PickOption | null = noneLabel !== undefined ? { id: '', label: noneLabel } : null;
   const all = none ? [none, ...options] : [...options];
   const listed = value === '' ? none : (all.find((o) => o.id === value) ?? null);
-  const picked = listed ?? (value === '' ? null : { id: value, label: value });
+  const picked = listed ?? (value === '' ? null : { id: value, label: unlistedLabel?.(value) ?? value });
   const input = (params: Parameters<NonNullable<Parameters<typeof Autocomplete>[0]['renderInput']>>[0]) => (
     <TextField
       {...params}

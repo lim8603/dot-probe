@@ -301,7 +301,8 @@ export function fleetSummary(t: SolutionT, solution: Solution, data: Pick<FleetC
 /** Whether `error` is a refusal of the fleet choice itself, which the dialog's fields show. */
 export function isChoiceRefusal(error: unknown): boolean {
   const code = (error as { problem?: Record<string, unknown> } | null)?.problem?.reason_code;
-  return typeof code === 'string' && code.startsWith('fleet_') && code !== 'fleet_serving';
+  // The choice's own refusals are undotted; a dotted `fleet_pair.…` code is worded as any error.
+  return typeof code === 'string' && /^fleet_[a-z_]+$/.test(code) && code !== 'fleet_serving';
 }
 
 /**

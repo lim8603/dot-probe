@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -303,9 +304,12 @@ async fn delete(
             .map(|c| format!("{}={}", c.entity, c.count))
             .collect::<Vec<_>>()
             .join(", ");
-        return Err(ApiError::Conflict(format!(
-            "organization is still referenced ({detail}); deactivate it instead"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ORGANIZATION_REFERENCED,
+            [("count", refs.total.to_string())],
+            format!("organization is still referenced ({detail}); deactivate it instead"),
+        ));
     }
 
     let result = sqlx::query(

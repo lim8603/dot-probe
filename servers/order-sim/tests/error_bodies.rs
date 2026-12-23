@@ -12,7 +12,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use probe_order_sim_server::SimSnapshot;
 use probe_order_sim_server::http::{
-    Control, ControlOutcome, OrderWithdrawer, RunControl, SnapshotSource, TokenVerifier, router,
+    Control, ControlOutcome, OrderWithdrawer, RunControl, SnapshotSource, TokenVerifier,
+    WithdrawFailure, router,
 };
 
 const SECRET: &[u8] = b"shared-with-solution-and-fleet";
@@ -35,11 +36,13 @@ impl RunControl for Idle {
 
 #[async_trait::async_trait]
 impl OrderWithdrawer for Idle {
-    async fn withdraw(&self, external_id: &str) -> Result<bool, String> {
-        if external_id == "lost" {
-            Err("fleet at 10.0.0.1 is unreachable".to_owned())
-        } else {
-            Ok(false)
+    async fn withdraw(&self, external_id: &str) -> Result<bool, WithdrawFailure> {
+        match external_id {
+            "lost" => Err(WithdrawFailure::Unreachable("connect refused".to_owned())),
+            "refused" => Err(WithdrawFailure::Refused(
+                "order ledger unavailable".to_owned(),
+            )),
+            _ => Ok(false),
         }
     }
 }
@@ -148,6 +151,12 @@ async fn a_handlers_refusal_is_the_error_body_with_its_code() {
             Some("Developer"),
             502,
             Some("order_sim.fleet_unreachable"),
+        ),
+        (
+            "POST /orders/refused/cancel",
+            Some("Developer"),
+            502,
+            Some("order_sim.withdrawal_refused"),
         ),
         ("POST /control/pause", Some("Developer"), 404, None),
     ] {

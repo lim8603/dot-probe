@@ -405,7 +405,7 @@ async function stubRunningSims(
       ? route.fulfill({
           status: 409,
           contentType: 'application/json',
-          body: JSON.stringify({ code: 'conflict', message: 'the install carries a socket address' }),
+          body: JSON.stringify({ error: 'the install carries a socket address' }),
         })
       : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) }),
   );

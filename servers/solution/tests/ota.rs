@@ -305,8 +305,9 @@ async fn tampered_signature_is_rejected() {
     let signature = hex::encode(wrong.to_bytes());
 
     // BR-SOL-04: verification failure rejects the upload (422), no row created.
-    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    let (status, body) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["reason_code"], "release.signature_invalid", "{body}");
     assert_eq!(
         artifact_rows(&fx.pool, &sha256_hex(&file)).await,
         0,
@@ -331,13 +332,15 @@ async fn duplicate_build_conflicts() {
     assert_eq!(status, StatusCode::CREATED, "body = {rel}");
 
     // Same content, same hash: a unique conflict (409).
-    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
+    let (status, body) = upload(&fx.app, &package_id, "1.0.0", "linux", &signature, &file).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["reason_code"], "release.build_registered", "{body}");
 
     // Different content still hits a taken `(release, OS)` slot (409).
     let (other, other_sig) = unique_firmware();
-    let (status, _) = upload(&fx.app, &package_id, "1.0.0", "linux", &other_sig, &other).await;
+    let (status, body) = upload(&fx.app, &package_id, "1.0.0", "linux", &other_sig, &other).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["reason_code"], "release.os_registered", "{body}");
     assert_eq!(
         artifact_rows(&fx.pool, &sha256_hex(&other)).await,
         0,

@@ -40,7 +40,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, still_held};
+use crate::message_codes as codes;
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
 /// The list reads the view, so that one row states the family, the version and which OSes it
@@ -238,8 +239,11 @@ async fn create(
     .fetch_one(&state.pool)
     .await?;
     if registered {
-        return Err(ApiError::Conflict(
-            "a build with this SHA-256 is already registered".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::RELEASE_BUILD_REGISTERED,
+            [],
+            "a build with this SHA-256 is already registered",
         ));
     }
     let storage_path = state.ota.storage_root.join(format!("{package_hash}.bin"));
@@ -312,15 +316,28 @@ async fn delete(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResul
     .fetch_one(&state.pool)
     .await?;
     if pinned > 0 {
-        return Err(ApiError::Conflict(format!(
-            "{pinned} solution(s) pin this release"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::RELEASE_PINNED,
+            [("count", pinned.to_string())],
+            format!("{pinned} solution(s) pin this release"),
+        ));
     }
     let artifacts = fetch_artifacts(&state, id).await?;
     let result = sqlx::query("DELETE FROM sw_releases WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
-        .await?;
+        .await
+        .map_err(|err| {
+            still_held(
+                err,
+                &[(
+                    "sw_instances_artifact_id_fkey",
+                    codes::RELEASE_INSTALLED,
+                    "an install runs a build of this release — delete the install first",
+                )],
+            )
+        })?;
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
@@ -347,15 +364,18 @@ async fn deploy(
         .iter()
         .find(|a| a.os == body.os.as_str())
         .ok_or_else(|| {
-            let available = if release.os_list.is_empty() {
-                "none".to_owned()
+            let os = body.os.as_str();
+            let (code, available) = if release.os_list.is_empty() {
+                (codes::RELEASE_NO_BUILDS, "none".to_owned())
             } else {
-                release.os_list.clone()
+                (codes::RELEASE_NO_BUILD_FOR_OS, release.os_list.clone())
             };
-            ApiError::Validation(format!(
-                "release has no build for '{}' (available: {available})",
-                body.os.as_str()
-            ))
+            ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                code,
+                [("os", os.to_owned()), ("available", available.clone())],
+                format!("release has no build for '{os}' (available: {available})"),
+            )
         })?;
 
     let bytes = tokio::fs::read(&artifact.storage_path)
@@ -366,8 +386,11 @@ async fn deploy(
         hashed_and_verified(&state, bytes, &artifact.signature).await?;
     // Integrity: the stored file must still hash to the recorded value.
     if package_hash != artifact.package_hash {
-        return Err(ApiError::Validation(
-            "package hash mismatch; file integrity check failed".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::RELEASE_HASH_MISMATCH,
+            [],
+            "package hash mismatch; file integrity check failed",
         ));
     }
 
@@ -435,8 +458,11 @@ fn verify_signature(keys: &[VerifyingKey], bytes: &[u8], signature_hex: &str) ->
     if keys.iter().any(|key| key.verify(bytes, &signature).is_ok()) {
         Ok(())
     } else {
-        Err(ApiError::Validation(
-            "signature verification failed (BR-SOL-04)".to_owned(),
+        Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::RELEASE_SIGNATURE_INVALID,
+            [],
+            "signature verification failed",
         ))
     }
 }

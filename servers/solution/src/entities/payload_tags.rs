@@ -23,6 +23,7 @@ use super::drive_limits::checked_declared;
 use super::empty_object;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag, stale_or_missing,
 };
@@ -176,10 +177,15 @@ async fn delete(
     let current = fetch_row(&state, id).await?.ok_or(ApiError::NotFound)?;
     // In use = 409 naming the count, not the foreign key's generic 422.
     if current.payload_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "payload tag is carried by {} payload(s)",
-            current.payload_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::PAYLOAD_TAG_IN_USE,
+            [("count", current.payload_count.to_string())],
+            format!(
+                "payload tag is carried by {} payload(s)",
+                current.payload_count
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM payload_tags

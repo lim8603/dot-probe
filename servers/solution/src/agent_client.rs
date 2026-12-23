@@ -23,6 +23,8 @@ use tonic::transport::Channel;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
+use axum::http::StatusCode;
 
 /// Connect timeout for the agent control surface. A person is waiting on a button, so this is
 /// not a place for a long wait.
@@ -113,9 +115,11 @@ pub(crate) async fn resolve(pool: &sqlx::PgPool, id: Uuid) -> ApiResult<Target> 
     // discovery broadcasts cannot reach are exactly this, and keeping them on the ledger is
     // correct.
     let (Some(agent_id), Some(agent_address)) = (row.agent_id, row.agent_address) else {
-        return Err(ApiError::Conflict(
-            "this instance is not tied to a host agent — remote operations exist only through one"
-                .to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SW_INSTANCE_NO_HOST_AGENT,
+            [],
+            "this instance is not tied to a host agent — remote operations exist only through one",
         ));
     };
 

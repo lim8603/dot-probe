@@ -870,10 +870,39 @@ async fn promote_fails_on_structurally_invalid_overlay() {
     .await;
     assert_eq!(status, StatusCode::OK, "body = {outcome}");
     assert_eq!(outcome["promoted"], false);
-    assert_eq!(
-        check(&outcome["gate"], "background_assembles")["status"],
-        "failed"
+    let assembled = check(&outcome["gate"], "background_assembles");
+    assert_eq!(assembled["status"], "failed");
+    assert_eq!(assembled["detail_code"], "gate.overlay_invalid");
+    assert!(
+        assembled["detail_params"]["reason"].is_string(),
+        "a shape the editor cannot make stays English: {assembled}"
     );
+
+    // A fault the editor can make goes in as a message of its own.
+    let stale = json!({ "zones": [{
+        "id": "z1", "taxonomy": "work", "wait_models": [],
+        "polygon": [[0, 0], [1, 0], [1, 1]]
+    }] });
+    sqlx::query("UPDATE overlays SET data = $2::jsonb WHERE solution_id = $1")
+        .bind(Uuid::parse_str(&id).unwrap())
+        .bind(serde_json::to_string(&stale).unwrap())
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let (status, outcome) = send(
+        &fx.app,
+        "POST",
+        &format!("/api/v1/solutions/{id}/promote"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body = {outcome}");
+    let reason = &check(&outcome["gate"], "background_assembles")["detail_params"]["reason"];
+    assert_eq!(
+        reason["code"], "overlay.wait_models_on_other_zone",
+        "{reason}"
+    );
+    assert_eq!(reason["params"]["zone"], "z1");
 
     sql_cleanup(&fx.pool, &[&id]).await;
     teardown_seed(&fx.pool, &hash).await;

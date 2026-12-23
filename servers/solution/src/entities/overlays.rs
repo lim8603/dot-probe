@@ -26,7 +26,7 @@
 //! true; ADR-068).
 
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -39,7 +39,7 @@ use uuid::Uuid;
 use super::gate_catalog::detail_codes as code;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
-use crate::message_codes::{Message, listed};
+use crate::message_codes::{self as codes, Message, listed};
 use crate::page::{expected_version, json_with_version_etag};
 
 /// Zone taxonomy: the six operational-use values. Mirrors `probe_world::ZoneTaxonomy`.
@@ -217,9 +217,19 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
         };
     match lifecycle {
         None => ApiError::NotFound,
-        Some(lc) if lc != "draft" => ApiError::Conflict(format!(
-            "a {lc} solution refuses overlay edits — clone it to modify (ADR-020)"
-        )),
+        Some(lc) if lc != "draft" => {
+            let code = if lc == "live" {
+                codes::OVERLAY_LIVE_SOLUTION
+            } else {
+                codes::OVERLAY_RETIRED_SOLUTION
+            };
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                code,
+                [],
+                format!("a {lc} solution refuses overlay edits — clone it to modify"),
+            )
+        }
         // A draft that still matched zero rows has only a version mismatch left. An
         // If-Match other than 0 with no row lands here too, and is equally retryable.
         Some(_) => {
@@ -542,9 +552,12 @@ fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> 
         }
         if let Some(models) = z.get("wait_models") {
             if taxonomy != "wait" {
-                return Err(ApiError::Validation(format!(
-                    "zone[{i}].wait_models is only for a wait zone"
-                )));
+                return Err(ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    codes::OVERLAY_WAIT_MODELS_ON_OTHER_ZONE,
+                    [("zone", id.to_owned())],
+                    format!("zone[{i}].wait_models is only for a wait zone"),
+                ));
             }
             validate_wait_models(models, &format!("zone[{i}].wait_models"))?;
         }
@@ -667,7 +680,7 @@ fn validate_links(
         if l.contains_key("direction") {
             return Err(ApiError::Validation(format!(
                 "{ctx}.direction is retired — a link goes from → to only; \
-                 draw the way back as its own link (ADR-072)"
+                 draw the way back as its own link"
             )));
         }
 
@@ -717,9 +730,19 @@ fn validate_trajectory(
     use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
 
     let refuse = |why: String| ApiError::Validation(format!("{ctx}.trajectory: {why}"));
+    // A curve the editor can draw wrong answers with a code naming its link; a
+    // shape the editor cannot make is refused in English.
+    let id = link.get("id").and_then(Value::as_str).unwrap_or_default();
     let curve =
         serde_json::from_value::<Nurbs>(trajectory.clone()).map_err(|e| refuse(e.to_string()))?;
-    curve.validate().map_err(|e| refuse(e.to_string()))?;
+    curve.validate().map_err(|e| {
+        ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERLAY_CURVE_INVALID,
+            [("link", id.to_owned()), ("reason", e.to_string())],
+            format!("{ctx}.trajectory: {e}"),
+        )
+    })?;
     for (endpoint, end) in [("from", curve.start()), ("to", curve.end())] {
         let node = link
             .get(endpoint)
@@ -729,14 +752,28 @@ fn validate_trajectory(
             .ok_or_else(|| refuse(format!("node `{node}` has no position")))?;
         let gap = (end[0] - at[0]).hypot(end[1] - at[1]);
         if gap > probe_world::entity::TRAJECTORY_END_TOLERANCE_M {
-            return Err(refuse(format!(
-                "the curve's {endpoint} end lies {gap:.3} m from node `{node}` — it must start on \
-                 `from` and end on `to`"
-            )));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::OVERLAY_CURVE_DETACHED,
+                [
+                    ("link", id.to_owned()),
+                    ("node", node.to_owned()),
+                    ("gap", format!("{gap:.3}")),
+                ],
+                format!(
+                    "{ctx}.trajectory: the curve's {endpoint} end lies {gap:.3} m from node \
+                     `{node}` — it must start on `from` and end on `to`"
+                ),
+            ));
         }
     }
     if curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M) {
-        return Err(refuse("the curve crosses itself".to_owned()));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERLAY_CURVE_CROSSES_ITSELF,
+            [("link", id.to_owned())],
+            format!("{ctx}.trajectory: the curve crosses itself"),
+        ));
     }
     Ok(())
 }
@@ -843,6 +880,27 @@ fn validate_ports(
             Some(Value::String(comm))
                 if !comm.trim().is_empty()
                     && comm.len() <= super::equipments::COMM_ID_MAX_BYTES => {}
+            Some(Value::String(comm)) if !comm.trim().is_empty() => {
+                return Err(ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    codes::OVERLAY_COMM_ID_TOO_LONG,
+                    [
+                        (
+                            "port",
+                            p.get("label")
+                                .and_then(Value::as_str)
+                                .or_else(|| p.get("id").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned(),
+                        ),
+                        ("max", super::equipments::COMM_ID_MAX_BYTES.to_string()),
+                    ],
+                    format!(
+                        "{ctx}.comm_id must be a non-empty string of at most {} bytes, or null",
+                        super::equipments::COMM_ID_MAX_BYTES
+                    ),
+                ));
+            }
             Some(_) => {
                 return Err(ApiError::Validation(format!(
                     "{ctx}.comm_id must be a non-empty string of at most {} bytes, or null",
@@ -1403,10 +1461,13 @@ async fn check_refs_exist(pool: &sqlx::PgPool, data: &Value) -> ApiResult<()> {
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(ApiError::Validation(format!(
-            "equipment_id not registered in master data: {}",
-            missing.join(", ")
-        )))
+        let units = missing.join(", ");
+        Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERLAY_UNIT_NOT_REGISTERED,
+            [("units", units.clone())],
+            format!("equipment_id not registered in master data: {units}"),
+        ))
     }
 }
 

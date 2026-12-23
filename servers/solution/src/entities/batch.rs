@@ -8,6 +8,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
+use axum::http::StatusCode;
 
 /// Upper bound on one batch. A site commissioning a fleet adds tens at a time;
 /// anything past this is a typo in `count`.
@@ -72,11 +74,15 @@ impl SerialSpec {
 /// start number and tries again; nothing was created.
 #[must_use]
 pub fn taken(serials: &[String]) -> ApiError {
-    ApiError::Conflict(format!(
-        "{} already exist: {}",
-        serials.len(),
-        serials.join(", ")
-    ))
+    ApiError::coded(
+        StatusCode::CONFLICT,
+        codes::BATCH_SERIALS_TAKEN,
+        [
+            ("count", serials.len().to_string()),
+            ("serials", serials.join(", ")),
+        ],
+        format!("{} already exist: {}", serials.len(), serials.join(", ")),
+    )
 }
 
 #[cfg(test)]

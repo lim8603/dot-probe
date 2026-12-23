@@ -115,8 +115,26 @@ pub trait OrderWithdrawer: Send + Sync {
     /// So this answers "did the request land", and the row answers the rest.
     ///
     /// # Errors
-    /// The transport failure, as text, when the fleet could not be reached.
-    async fn withdraw(&self, external_id: &str) -> Result<bool, String>;
+    /// The fleet could not be reached, or answered that it cannot.
+    async fn withdraw(&self, external_id: &str) -> Result<bool, WithdrawFailure>;
+}
+
+/// Why a withdrawal did not reach the fleet's queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WithdrawFailure {
+    /// No answer from the fleet: the transport failure, as text.
+    Unreachable(String),
+    /// The fleet answered with an error, in its own words.
+    Refused(String),
+}
+
+impl std::fmt::Display for WithdrawFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(why) => write!(f, "the fleet could not be reached: {why}"),
+            Self::Refused(why) => write!(f, "the fleet refused the withdrawal: {why}"),
+        }
+    }
 }
 
 /// Why a request was turned away. The two are different answers to different
@@ -309,11 +327,22 @@ async fn cancel_handler(
         ),
         // Never swallow this: an operator who pressed cancel and got a quiet 202 would go on
         // believing the order was withdrawn.
-        Err(message) => {
-            tracing::warn!("cancel {external_id} failed: {message}");
+        Err(WithdrawFailure::Unreachable(message)) => {
+            tracing::warn!("cancel {external_id} did not reach the fleet: {message}");
             refuse(
                 StatusCode::BAD_GATEWAY,
                 ErrorBody::coded(codes::FLEET_UNREACHABLE, message),
+            )
+        }
+        Err(WithdrawFailure::Refused(reason)) => {
+            tracing::warn!("the fleet refused to cancel {external_id}: {reason}");
+            let sentence = WithdrawFailure::Refused(reason.clone()).to_string();
+            refuse(
+                StatusCode::BAD_GATEWAY,
+                ErrorBody {
+                    reason_params: Some([("reason".to_owned(), reason)].into()),
+                    ..ErrorBody::coded(codes::WITHDRAWAL_REFUSED, sentence)
+                },
             )
         }
     };

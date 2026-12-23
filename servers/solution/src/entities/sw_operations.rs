@@ -34,6 +34,7 @@ use uuid::Uuid;
 use crate::agent_client::{ControlClient, Target, connect, resolve};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult, Refusal};
+use crate::message_codes as codes;
 use crate::page::json_with_etag;
 
 /// How long sending an install's options may take, connection included. The message is small;
@@ -264,10 +265,15 @@ async fn resolve_artifact(pool: &sqlx::PgPool, body: &InstallRequest, os: &str) 
     .await?;
 
     found.map(|(id,)| id).ok_or_else(|| {
-        ApiError::Conflict(format!(
-            "version {} has no {os} build — installing is decided by the host OS alone",
-            body.version
-        ))
+        ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_NO_BUILD_FOR_OS,
+            [("version", body.version.clone()), ("os", os.to_owned())],
+            format!(
+                "version {} has no {os} build — installing is decided by the host OS alone",
+                body.version
+            ),
+        )
     })
 }
 
@@ -289,11 +295,17 @@ async fn drain<T>(
             .await
             .map_err(|_| quiet(phase))?
             .map_err(|e| {
-                ApiError::Conflict(format!(
-                    "the host agent broke off during {phase} ({:?}): {}",
-                    e.code(),
-                    e.message()
-                ))
+                let code = if phase == "staging" {
+                    codes::SW_INSTANCE_STAGING_BROKE_OFF
+                } else {
+                    codes::SW_INSTANCE_INSTALL_BROKE_OFF
+                };
+                let reason = grpc_reason(&e);
+                agent_refused(
+                    code,
+                    reason.clone(),
+                    format!("the host agent broke off during {phase} ({reason})"),
+                )
             })?;
         let Some(frame) = next else { return Ok(None) };
         if let Some(error) = fail(&frame) {
@@ -304,7 +316,34 @@ async fn drain<T>(
 
 /// The error an agent silent past [`STREAM_QUIET_LIMIT`] stands for.
 fn quiet(phase: &str) -> ApiError {
-    ApiError::Conflict(format!("the host agent went silent during {phase}"))
+    let code = if phase == "staging" {
+        codes::SW_INSTANCE_STAGING_SILENT
+    } else {
+        codes::SW_INSTANCE_INSTALL_SILENT
+    };
+    ApiError::coded(
+        axum::http::StatusCode::CONFLICT,
+        code,
+        [],
+        format!("the host agent went silent during {phase}"),
+    )
+}
+
+/// What the agent's call answered: its status code and sentence. The `Status`
+/// itself is not formatted: its `Display` dumps transport details and buries the
+/// one sentence the operator reads.
+fn grpc_reason(status: &tonic::Status) -> String {
+    format!("{:?}: {}", status.code(), status.message())
+}
+
+/// A 409 whose words are the agent's: `reason` inside the sentence of `code`.
+fn agent_refused(code: &str, reason: String, message: String) -> ApiError {
+    ApiError::coded(
+        axum::http::StatusCode::CONFLICT,
+        code,
+        [("reason", reason)],
+        message,
+    )
 }
 
 /// Why [`stage_and_install`] did not see an install through.
@@ -361,16 +400,22 @@ pub(crate) async fn stage_and_install(
         .await
         .map_err(|_| InstallBreak::Ended(quiet("staging")))?
         .map_err(|e| {
-            InstallBreak::Ended(ApiError::Conflict(format!(
-                "the host agent refused to stage ({:?}): {}",
-                e.code(),
-                e.message()
-            )))
+            let reason = grpc_reason(&e);
+            InstallBreak::Ended(agent_refused(
+                codes::SW_INSTANCE_STAGE_REFUSED,
+                reason.clone(),
+                format!("the host agent refused to stage ({reason})"),
+            ))
         })?
         .into_inner();
     let failed = drain(staging, "staging", |p: &pb::TransferProgress| {
-        (!p.error_message.is_empty())
-            .then(|| ApiError::Conflict(format!("staging failed: {}", p.error_message)))
+        (!p.error_message.is_empty()).then(|| {
+            agent_refused(
+                codes::SW_INSTANCE_STAGING_FAILED,
+                p.error_message.clone(),
+                format!("staging failed: {}", p.error_message),
+            )
+        })
     })
     .await
     .map_err(InstallBreak::Ended)?;
@@ -393,11 +438,12 @@ pub(crate) async fn stage_and_install(
         .await
         .map_err(|_| InstallBreak::Unheard(quiet("installing")))?
         .map_err(|e| {
-            InstallBreak::Unheard(ApiError::Conflict(format!(
-                "the host agent refused to install ({:?}): {}",
-                e.code(),
-                e.message()
-            )))
+            let reason = grpc_reason(&e);
+            InstallBreak::Unheard(agent_refused(
+                codes::SW_INSTANCE_INSTALL_REFUSED,
+                reason.clone(),
+                format!("the host agent refused to install ({reason})"),
+            ))
         })?
         .into_inner();
     let mut completed = false;
@@ -410,8 +456,11 @@ pub(crate) async fn stage_and_install(
         Ok(Some(error)) => Err(InstallBreak::Ended(error)),
         _ if completed => Ok(()),
         Err(error) => Err(InstallBreak::Unheard(error)),
-        Ok(None) => Err(InstallBreak::Unheard(ApiError::Conflict(
-            "the host agent ended the install without saying how it went".to_owned(),
+        Ok(None) => Err(InstallBreak::Unheard(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_INSTALL_UNCONFIRMED,
+            [],
+            "the host agent ended the install without saying how it went",
         ))),
     }
 }
@@ -428,8 +477,19 @@ fn install_failure(p: &pb::InstallProgress) -> Option<ApiError> {
     } else {
         format!("installing failed: {}", p.message)
     };
-    Some(if p.reason_code.is_empty() {
-        ApiError::Conflict(message)
+    Some(if p.reason_code.is_empty() && p.message.is_empty() {
+        ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_INSTALL_FAILED_UNEXPLAINED,
+            [],
+            message,
+        )
+    } else if p.reason_code.is_empty() {
+        agent_refused(
+            codes::SW_INSTANCE_INSTALL_FAILED,
+            p.message.clone(),
+            message,
+        )
     } else {
         ApiError::Refused(Box::new(Refusal {
             status: axum::http::StatusCode::CONFLICT,
@@ -511,10 +571,15 @@ async fn control_one(
 
     let Some(mut client) = connect(&target).await else {
         mark_unreachable(&state.pool, &target.agent_id).await?;
-        return Err(ApiError::Conflict(format!(
-            "the host agent at {} did not answer — nothing was requested",
-            target.agent_address
-        )));
+        return Err(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_NOTHING_REQUESTED,
+            [("address", target.agent_address.clone())],
+            format!(
+                "the host agent at {} did not answer — nothing was requested",
+                target.agent_address
+            ),
+        ));
     };
 
     let ack = client
@@ -528,26 +593,42 @@ async fn control_one(
         // `MetadataMap { headers: {…} }`, burying the one sentence the operator needs. The reason
         // is `message()`, with the code beside it.
         .map_err(|e| {
-            ApiError::Conflict(format!(
-                "the host agent refused the call ({:?}): {}",
-                e.code(),
-                e.message()
-            ))
+            let reason = grpc_reason(&e);
+            agent_refused(
+                codes::SW_INSTANCE_CALL_REFUSED,
+                reason.clone(),
+                format!("the host agent refused the call ({reason})"),
+            )
         })?
         .into_inner();
 
     if !ack.accepted {
         // The agent knows why it refused (busy, safety condition unmet). Pass it through; rewording
         // it would lose what the operator has to wait for.
+        let message = if ack.error_message.is_empty() {
+            "the software refused the request".to_owned()
+        } else {
+            ack.error_message.clone()
+        };
+        // Software that gave no code is worded here, around its own sentence.
+        let (code, params) = if !ack.reason_code.is_empty() {
+            (ack.reason_code, ack.reason_params.into_iter().collect())
+        } else if ack.error_message.is_empty() {
+            (
+                codes::SW_INSTANCE_CONTROL_REFUSED_UNEXPLAINED.to_owned(),
+                std::collections::BTreeMap::new(),
+            )
+        } else {
+            (
+                codes::SW_INSTANCE_CONTROL_REFUSED.to_owned(),
+                [("reason".to_owned(), ack.error_message)].into(),
+            )
+        };
         return Err(ApiError::Refused(Box::new(Refusal {
             status: axum::http::StatusCode::CONFLICT,
-            message: if ack.error_message.is_empty() {
-                "the software refused the request".to_owned()
-            } else {
-                ack.error_message
-            },
-            code: ack.reason_code,
-            params: ack.reason_params.into_iter().collect(),
+            message,
+            code,
+            params,
             retry_after_secs: ack.retry_after_secs,
         })));
     }
@@ -594,19 +675,26 @@ async fn force_stop_one(
     // Safety boundary: an install bound to a robot or equipment is not force-stopped without a
     // control-plane safety check.
     if target.robot_instance_id.is_some() || target.equipment_id.is_some() {
-        return Err(ApiError::Conflict(
+        return Err(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_FORCE_STOP_BOUND,
+            [],
             "this instance is bound to a robot or equipment — force-stop needs a control-plane \
-             safety check first (bring the machine to a safe state); host-level processes only"
-                .to_owned(),
+             safety check first (bring the machine to a safe state); host-level processes only",
         ));
     }
 
     let Some(mut client) = connect(&target).await else {
         mark_unreachable(&state.pool, &target.agent_id).await?;
-        return Err(ApiError::Conflict(format!(
-            "the host agent at {} did not answer — nothing was force-stopped",
-            target.agent_address
-        )));
+        return Err(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_NOTHING_STOPPED,
+            [("address", target.agent_address.clone())],
+            format!(
+                "the host agent at {} did not answer — nothing was force-stopped",
+                target.agent_address
+            ),
+        ));
     };
 
     let ack = client
@@ -617,20 +705,30 @@ async fn force_stop_one(
         })
         .await
         .map_err(|e| {
-            ApiError::Conflict(format!(
-                "the host agent refused the call ({:?}): {}",
-                e.code(),
-                e.message()
-            ))
+            let reason = grpc_reason(&e);
+            agent_refused(
+                codes::SW_INSTANCE_CALL_REFUSED,
+                reason.clone(),
+                format!("the host agent refused the call ({reason})"),
+            )
         })?
         .into_inner();
 
     if !ack.accepted {
-        return Err(ApiError::Conflict(if ack.error_message.is_empty() {
-            "the host agent could not force-stop the process".to_owned()
+        return Err(if ack.error_message.is_empty() {
+            ApiError::coded(
+                axum::http::StatusCode::CONFLICT,
+                codes::SW_INSTANCE_FORCE_STOP_FAILED_UNEXPLAINED,
+                [],
+                "the host agent could not force-stop the process",
+            )
         } else {
-            ack.error_message
-        }));
+            agent_refused(
+                codes::SW_INSTANCE_FORCE_STOP_FAILED,
+                ack.error_message.clone(),
+                ack.error_message,
+            )
+        });
     }
 
     // Even after a force-stop, state is written from observation: the agent recorded the slot as
@@ -682,10 +780,15 @@ async fn install_one(
 
     let Some(mut client) = connect(&target).await else {
         mark_unreachable(&state.pool, &target.agent_id).await?;
-        return Err(ApiError::Conflict(format!(
-            "the host agent at {} did not answer — nothing was installed",
-            target.agent_address
-        )));
+        return Err(ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            codes::SW_INSTANCE_NOTHING_INSTALLED,
+            [("address", target.agent_address.clone())],
+            format!(
+                "the host agent at {} did not answer — nothing was installed",
+                target.agent_address
+            ),
+        ));
     };
 
     // Both phases go through the function shared with the signal-triggered installer. This path's
@@ -743,7 +846,9 @@ mod tests {
     fn other_install_frames_keep_the_sentence_or_pass() {
         assert!(matches!(
             install_failure(&failed("unpacking the release: bad zip", "")),
-            Some(ApiError::Conflict(m)) if m.contains("bad zip")
+            Some(ApiError::Refused(refusal))
+                if refusal.code == codes::SW_INSTANCE_INSTALL_FAILED
+                    && refusal.message.contains("bad zip")
         ));
         let progress = pb::InstallProgress {
             state: pb::InstallState::InstallExtracting as i32,

@@ -39,7 +39,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use probe_order_sim_server::http::{
     Control, ControlOutcome, OrderWithdrawer, RunControl, SharedRuntime, SnapshotSource,
-    TokenVerifier,
+    TokenVerifier, WithdrawFailure,
 };
 use probe_order_sim_server::{
     CancelInjector, CancelKind, ConfigSource, DueOrder, EndReason, FirstFiring, Journal,
@@ -645,14 +645,19 @@ struct FleetWithdrawer {
 
 #[async_trait::async_trait]
 impl probe_order_sim_server::http::OrderWithdrawer for FleetWithdrawer {
-    async fn withdraw(&self, external_id: &str) -> Result<bool, String> {
+    async fn withdraw(&self, external_id: &str) -> Result<bool, WithdrawFailure> {
         let channel = probe_tls::grpc::connect_first(&self.url, FLEET_CONNECT_TIMEOUT)
             .await
-            .map_err(|e| format!("{e:#}"))?;
+            .map_err(|e| WithdrawFailure::Unreachable(format!("{e:#}")))?;
         let mut client = OrderServiceClient::new(channel);
         match client.cancel_order(cancel_request(external_id)).await {
             Ok(response) => Ok(response.into_inner().accepted),
-            Err(status) => Err(status.to_string()),
+            // The code does not tell: the fleet answers `Unavailable` itself when its
+            // ledger is down. Only a failure of the channel carries a source.
+            Err(status) if std::error::Error::source(&status).is_some() => {
+                Err(WithdrawFailure::Unreachable(status.message().to_owned()))
+            }
+            Err(status) => Err(WithdrawFailure::Refused(status.message().to_owned())),
         }
     }
 }

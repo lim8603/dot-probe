@@ -244,6 +244,10 @@ async fn system_types_keep_their_kind_and_cannot_be_deleted() {
 
     let (status, body) = send(&app, "DELETE", &path, None).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(
+        body["reason_code"], "equipment_type.system_undeletable",
+        "{body}"
+    );
 
     let (status, body) = send(
         &app,
@@ -253,6 +257,10 @@ async fn system_types_keep_their_kind_and_cannot_be_deleted() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(
+        body["reason_code"], "equipment_type.system_keeps_kind",
+        "{body}"
+    );
 
     // Spec edits are fine — the generic charger can carry a default spec.
     let (status, body) = send(

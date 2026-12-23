@@ -116,8 +116,9 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     // Gone -> 404.
-    let (status, _) = send(&app, "GET", &format!("/api/v1/robot-models/{id}"), None).await;
+    let (status, body) = send(&app, "GET", &format!("/api/v1/robot-models/{id}"), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["reason_code"], "resource.not_found", "{body}");
 }
 
 /// A model's safety field margins are kept as sent within what a scanner
@@ -345,6 +346,7 @@ async fn organization_state_reference_counts_and_delete_guard() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {err}");
+    assert_eq!(err["reason_code"], "organization.referenced", "{err}");
     assert!(
         err.to_string().contains("maps=1"),
         "the refusal must say what still references it: {err}"
@@ -753,6 +755,7 @@ async fn an_error_the_framework_words_is_the_json_error_body() {
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         ("PATCH", "/api/v1/maps", "", StatusCode::METHOD_NOT_ALLOWED),
+        ("GET", "/api/v1/no-such-thing", "", StatusCode::NOT_FOUND),
     ] {
         let request = Request::builder()
             .method(method)

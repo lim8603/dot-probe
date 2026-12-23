@@ -34,6 +34,7 @@ use super::protocols::ReferencedBy;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
@@ -490,10 +491,15 @@ async fn delete(
     let expected = expected_version(&headers)?;
     let current = fetch(&state.pool, id).await?;
     if current.referenced_by_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "job template is pinned by {} solution(s)",
-            current.referenced_by_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::JOB_TEMPLATE_PINNED,
+            [("count", current.referenced_by_count.to_string())],
+            format!(
+                "job template is pinned by {} solution(s)",
+                current.referenced_by_count
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM job_templates
@@ -568,8 +574,11 @@ async fn restore_version(
 ) -> ApiResult<Response> {
     let current = fetch(&state.pool, id).await?;
     if version == current.version {
-        return Err(ApiError::Conflict(
-            "this is already the head version — nothing to restore".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::JOB_TEMPLATE_ALREADY_HEAD,
+            [],
+            "this is already the head version — nothing to restore",
         ));
     }
     let from = fetch_version(&state.pool, id, version).await?;

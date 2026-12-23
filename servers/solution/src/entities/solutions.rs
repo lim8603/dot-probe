@@ -47,6 +47,7 @@ use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
 };
+use probe_fleet_interface::policy::PolicyError;
 
 const SPEC: ListSpec = ListSpec {
     // The list reads the view so each row can say what it is built on; every
@@ -320,10 +321,13 @@ fn check_simulator_profile(
     robot_sw: Option<Uuid>,
 ) -> ApiResult<()> {
     if profile == "LIVE" && (order_sw.is_some() || robot_sw.is_some()) {
-        return Err(ApiError::Conflict(
-            "a LIVE solution owns no simulators — live is the absence of that path (ADR-070); \
-             clear sim_order_sw_instance_id and sim_robot_sw_instance_id, or keep the profile in simulation"
-                .to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_LIVE_OWNS_NO_SIMULATORS,
+            [],
+            "a LIVE solution owns no simulators — live is the absence of that path; \
+             clear sim_order_sw_instance_id and sim_robot_sw_instance_id, or keep the profile \
+             in simulation",
         ));
     }
     Ok(())
@@ -453,8 +457,11 @@ async fn waive_check(
     }
     let current = fetch(&state, id).await?;
     if current.lifecycle == "live" {
-        return Err(ApiError::Conflict(
-            "a live solution's gate is on record — waive on a draft".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_LIVE_GATE_ON_RECORD,
+            [],
+            "a live solution's gate is on record — waive on a draft",
         ));
     }
     let mut waivers = waivers_of(&current);
@@ -487,8 +494,11 @@ async fn unwaive_check(
     require_administrator(&user)?;
     let current = fetch(&state, id).await?;
     if current.lifecycle == "live" {
-        return Err(ApiError::Conflict(
-            "a live solution's gate is on record — waivers change on a draft".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_LIVE_GATE_ON_RECORD,
+            [],
+            "a live solution's gate is on record — waivers change on a draft",
         ));
     }
     let mut waivers = waivers_of(&current);
@@ -586,7 +596,7 @@ async fn fleet_console(
     fetch(&state, id).await?;
     let urls = crate::fleet_client::console_addresses(&state.pool, id)
         .await
-        .map_err(ApiError::Conflict)?;
+        .map_err(|reason| failed_with(codes::SOLUTION_FLEET_ADDRESS_UNKNOWN, reason, ""))?;
     Ok(Json(FleetConsole { urls }))
 }
 
@@ -608,7 +618,7 @@ async fn order_sim_console(
     fetch(&state, id).await?;
     let url = crate::ordersim_client::console_address(&state.pool, id)
         .await
-        .map_err(ApiError::Conflict)?;
+        .map_err(|reason| failed_with(codes::SOLUTION_ORDER_SIM_ADDRESS_UNKNOWN, reason, ""))?;
     Ok(Json(OrderSimConsole { url }))
 }
 
@@ -727,7 +737,52 @@ fn check_policy(policy: Option<&Value>) -> ApiResult<()> {
     };
     probe_fleet_interface::policy::PolicyDocument::parse_strict(&policy.to_string())
         .map(drop)
-        .map_err(|e| ApiError::Validation(e.to_string()))
+        .map_err(policy_refused)
+}
+
+/// A policy the fleet's reader refuses, with the code the policy tab places
+/// beside the option it names.
+fn policy_refused(error: PolicyError) -> ApiError {
+    let message = error.to_string();
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    match error {
+        PolicyError::UnknownKeys(keys) => ApiError::coded(
+            status,
+            codes::SOLUTION_POLICY_UNKNOWN_KEYS,
+            [("keys", keys.join(", "))],
+            message,
+        ),
+        // The one range rule between two options.
+        PolicyError::OutOfRange { key, why }
+            if key == "charge.low_soc" && why.starts_with("must be below") =>
+        {
+            ApiError::coded(
+                status,
+                codes::SOLUTION_POLICY_LOW_SOC_NOT_BELOW_TARGET,
+                [],
+                message,
+            )
+        }
+        PolicyError::OutOfRange { key, .. } => ApiError::coded(
+            status,
+            codes::SOLUTION_POLICY_OUT_OF_RANGE,
+            [("key", key)],
+            message,
+        ),
+        PolicyError::Invalid(reason) => ApiError::coded(
+            status,
+            codes::SOLUTION_POLICY_INVALID,
+            [("reason", reason)],
+            message,
+        ),
+    }
+}
+
+/// A 409 for what the fleet, the order simulator or the server's own lookup of
+/// them answered: `reason` is their sentence, `lead` what leads it in English.
+fn failed_with(code: &str, reason: String, lead: &str) -> ApiError {
+    let message = format!("{lead}{reason}");
+    ApiError::coded(StatusCode::CONFLICT, code, [("reason", reason)], message)
 }
 
 /// The world pack is no longer an input. A request that still carries the key
@@ -737,8 +792,8 @@ fn reject_world_pack_hash(present: Option<&Value>) -> ApiResult<()> {
     match present {
         None => Ok(()),
         Some(_) => Err(ApiError::Validation(
-            "world_pack_hash is no longer an input — the world pack is produced at promotion \
-             (ADR-067); pin a background version with map_version_id instead"
+            "world_pack_hash is no longer an input — the world pack is produced at promotion; \
+             pin a background version with map_version_id instead"
                 .to_owned(),
         )),
     }
@@ -867,8 +922,11 @@ async fn check_map_version(state: &AppState, map_id: Uuid, version_id: Uuid) -> 
     if same_map {
         Ok(())
     } else {
-        Err(ApiError::Validation(
-            "map_version_id is not a published version of this solution's map".to_owned(),
+        Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::SOLUTION_MAP_VERSION_NOT_PUBLISHED,
+            [],
+            "map_version_id is not a published version of this solution's map",
         ))
     }
 }
@@ -969,7 +1027,14 @@ async fn update(
     .await?;
     let Some(row) = row else {
         tx.rollback().await?;
-        return Err(refusal(&state, id, &["draft"], "clone it to modify (ADR-020)").await);
+        return Err(refusal(
+            &state,
+            id,
+            &["draft"],
+            codes::SOLUTION_LIVE_DEFINITION_FROZEN,
+            "clone it to modify",
+        )
+        .await);
     };
     crate::solution_fleets::settle(
         &mut tx,
@@ -1012,9 +1077,11 @@ async fn check_fleet_save(
             && (moves(body.fleet_sw_instance_id, main)
                 || moves(body.fleet_backup_sw_instance_id, backup))
         {
-            return Err(ApiError::Conflict(
-                "stop the solution first — its fleet runs with the installs it started on"
-                    .to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::SOLUTION_STOP_BEFORE_FLEET_CHANGE,
+                [],
+                "stop the solution first — its fleet runs with the installs it started on",
             ));
         }
         // Only a changed choice is judged again: a draft that named an install before
@@ -1038,15 +1105,29 @@ async fn check_fleet_save(
 
 /// Why did a lifecycle-guarded UPDATE match zero rows? A disallowed lifecycle
 /// beats stale-version in the message because it is the non-retryable
-/// condition.
-async fn refusal(state: &AppState, id: Uuid, editable: &[&str], hint: &str) -> ApiError {
+/// condition. `code` words a live solution's refusal; a retired one is read-only
+/// whatever was asked.
+async fn refusal(
+    state: &AppState,
+    id: Uuid,
+    editable: &[&str],
+    code: &str,
+    hint: &str,
+) -> ApiError {
     match fetch(state, id).await {
-        Ok(current) if !editable.contains(&current.lifecycle.as_str()) => {
-            ApiError::Conflict(format!(
+        Ok(current) if !editable.contains(&current.lifecycle.as_str()) => ApiError::coded(
+            StatusCode::CONFLICT,
+            if current.lifecycle == "retired" {
+                codes::SOLUTION_RETIRED_READ_ONLY
+            } else {
+                code
+            },
+            [],
+            format!(
                 "a {} solution refuses this change — {hint}",
                 current.lifecycle
-            ))
-        }
+            ),
+        ),
         Ok(_) => ApiError::PreconditionFailed,
         Err(err) => err,
     }
@@ -1089,6 +1170,7 @@ async fn set_assignments(
             &state,
             id,
             &["draft", "live"],
+            codes::SOLUTION_RETIRED_READ_ONLY,
             "a retired solution is read-only",
         )
         .await),
@@ -1144,9 +1226,11 @@ async fn set_fleet(
         tx.rollback().await?;
         let current = fetch(&state, id).await?;
         if is_running(&current.state) || current.state == "Stopping" {
-            return Err(ApiError::Conflict(
-                "stop the solution first — its fleet runs with the installs it started on"
-                    .to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::SOLUTION_STOP_BEFORE_FLEET_CHANGE,
+                [],
+                "stop the solution first — its fleet runs with the installs it started on",
             ));
         }
         if current.lifecycle == "live" && body.fleet_sw_instance_id.is_none() {
@@ -1156,6 +1240,7 @@ async fn set_fleet(
             &state,
             id,
             &["draft", "live"],
+            codes::SOLUTION_RETIRED_READ_ONLY,
             "a retired solution is read-only",
         )
         .await);
@@ -1205,7 +1290,7 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
         }
         if row.get("count").is_some() {
             return Err(ApiError::Validation(format!(
-                "{ctx}.count is retired — name the robot instances (ADR-073)"
+                "{ctx}.count is retired — name the robot instances"
             )));
         }
         let ids = row
@@ -1242,14 +1327,20 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
         for id in ids {
             match models.get(&id).map(|model| *model == model_id) {
                 None => {
-                    return Err(ApiError::Validation(format!(
-                        "{ctx}.instances: `{id}` is not a robot instance"
-                    )));
+                    return Err(ApiError::coded(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::SOLUTION_ASSIGNMENT_NOT_INSTANCE,
+                        [("id", id.to_string())],
+                        format!("{ctx}.instances: `{id}` is not a robot instance"),
+                    ));
                 }
                 Some(false) => {
-                    return Err(ApiError::Validation(format!(
-                        "{ctx}.instances: `{id}` is not an instance of model `{model_id}`"
-                    )));
+                    return Err(ApiError::coded(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::SOLUTION_ASSIGNMENT_OTHER_MODEL,
+                        [("id", id.to_string())],
+                        format!("{ctx}.instances: `{id}` is not an instance of model `{model_id}`"),
+                    ));
                 }
                 Some(true) => {}
             }
@@ -1287,16 +1378,20 @@ async fn sync_fleet(
     require_solution_operate(&user)?;
     let current = fetch(&state, id).await?;
     if !is_running(&current.state) {
-        return Err(ApiError::Conflict(
-            "a solution that is not running has no fleet to sync — start it first".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_NOT_RUNNING_NO_SYNC,
+            [],
+            "a solution that is not running has no fleet to sync — start it first",
         ));
     }
     if !crate::fleet_client::fleet_ready(&state.pool, id)
         .await
-        .map_err(ApiError::Conflict)?
+        .map_err(crate::entities::solution_overrides::fleet_state_unknown)?
     {
         return Err(crate::entities::solution_overrides::fleet_not_ready());
     }
+    let sync_failed = |reason| failed_with(codes::SOLUTION_FLEET_SYNC_FAILED, reason, "");
     let mut others_applied = false;
     for scope in [
         crate::fleet_client::Scope::JobTemplates,
@@ -1304,14 +1399,14 @@ async fn sync_fleet(
     ] {
         if let Some(o) = crate::fleet_client::sync_scope(&state.pool, id, scope)
             .await
-            .map_err(ApiError::Conflict)?
+            .map_err(sync_failed)?
         {
             others_applied |= o.applied;
         }
     }
     if let Some(o) = crate::fleet_client::sync_overrides(&state.pool, id)
         .await
-        .map_err(ApiError::Conflict)?
+        .map_err(sync_failed)?
     {
         others_applied |= o.applied;
     }
@@ -1323,12 +1418,14 @@ async fn sync_fleet(
             removed: o.removed,
             deferred: o.deferred,
         })),
-        Ok(None) => Err(ApiError::Conflict(
+        Ok(None) => Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_NO_FLEET_CONFIGURED,
+            [],
             "the solution chose no fleet install and the server has no fleet address \
-             configured (FLEET_GRPC_URL)"
-                .to_owned(),
+             configured (FLEET_GRPC_URL)",
         )),
-        Err(e) => Err(ApiError::Conflict(e)),
+        Err(e) => Err(sync_failed(e)),
     }
 }
 
@@ -1359,9 +1456,11 @@ async fn sync_simulation(
     // Exactly `Running(Simulation)`: a live solution has no simulator to sync,
     // structurally.
     if current.state != "Running(Simulation)" {
-        return Err(ApiError::Conflict(
-            "only a solution running in simulation has a simulator to sync — start it first"
-                .to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_NOT_IN_SIMULATION_NO_SYNC,
+            [],
+            "only a solution running in simulation has a simulator to sync — start it first",
         ));
     }
     match crate::ordersim_client::sync_simulation(&state.pool, id).await {
@@ -1369,10 +1468,13 @@ async fn sync_simulation(
             applied: o.applied,
             reservations: o.reservations,
         })),
-        Ok(None) => Err(ApiError::Conflict(
-            "no order simulator is configured for this server (ORDER_SIM_GRPC_URL)".to_owned(),
+        Ok(None) => Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_NO_ORDER_SIMULATOR_CONFIGURED,
+            [],
+            "no order simulator is configured for this server (ORDER_SIM_GRPC_URL)",
         )),
-        Err(e) => Err(ApiError::Conflict(e)),
+        Err(e) => Err(failed_with(codes::SOLUTION_ORDER_SIM_SYNC_FAILED, e, "")),
     }
 }
 
@@ -1391,15 +1493,21 @@ async fn delete(
         return Err(ApiError::PreconditionFailed);
     }
     if is_active(&current.state) {
-        return Err(ApiError::Conflict(
-            "cannot delete a running or stopping solution".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_DELETE_RUNNING,
+            [],
+            "cannot delete a running or stopping solution",
         ));
     }
     // Deleting the live solution would silently drop the map's single live
     // solution; switch live to another solution first. See ADR-022.
     if current.lifecycle == "live" {
-        return Err(ApiError::Conflict(
-            "cannot delete the live solution — promote another solution first".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_DELETE_LIVE,
+            [],
+            "cannot delete the live solution — promote another solution first",
         ));
     }
     let mut tx = state.pool.begin().await?;
@@ -1456,6 +1564,10 @@ fn require_simulators(current: &Solution) -> ApiResult<()> {
 /// is the promotion axis itself: only a `live` solution runs live, and promotion
 /// (the gate) is the only way there; gate rows are audit records, not a separate
 /// authorization bit. Retired solutions are archives and cannot start.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one refusal after another, in the order they are judged"
+)]
 async fn start(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1467,11 +1579,19 @@ async fn start(
     let expected = expected_version(&headers)?;
     let current = fetch(&state, id).await?;
     if is_running(&current.state) {
-        return Err(ApiError::Conflict("solution is already running".to_owned()));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_ALREADY_RUNNING,
+            [],
+            "solution is already running",
+        ));
     }
     if current.lifecycle == "retired" {
-        return Err(ApiError::Conflict(
-            "a retired solution cannot start — promote it back to live first".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_RETIRED_CANNOT_START,
+            [],
+            "a retired solution cannot start — promote it back to live first",
         ));
     }
     if current.lifecycle == "live" {
@@ -1482,9 +1602,11 @@ async fn start(
         "Running(Live)"
     } else {
         if current.environment_profile == "LIVE" {
-            return Err(ApiError::Validation(
-                "a LIVE-profile solution must pass the promotion gate first (promote it to live)"
-                    .to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::SOLUTION_LIVE_PROFILE_NEEDS_PROMOTION,
+                [],
+                "a LIVE-profile solution must pass the promotion gate first (promote it to live)",
             ));
         }
         require_simulators(&current)?;
@@ -1548,7 +1670,13 @@ async fn start(
     match crate::fleet_client::commission_robots(&state.pool, id).await {
         Ok(Some(count)) => tracing::info!(solution = %id, count, "commissioned robots"),
         Ok(None) => {}
-        Err(e) => return Err(ApiError::Conflict(format!("solution started, but {e}"))),
+        Err(e) => {
+            return Err(failed_with(
+                codes::SOLUTION_STARTED_FLEET_FAILED,
+                e,
+                "solution started, but ",
+            ));
+        }
     }
 
     // A simulation start carries its scenario (ADR-043). Same stance as
@@ -1563,7 +1691,13 @@ async fn start(
                 "pushed the simulation scenario"
             ),
             Ok(None) => {}
-            Err(e) => return Err(ApiError::Conflict(format!("solution started, but {e}"))),
+            Err(e) => {
+                return Err(failed_with(
+                    codes::SOLUTION_STARTED_SCENARIO_FAILED,
+                    e,
+                    "solution started, but ",
+                ));
+            }
         }
     }
 
@@ -1674,7 +1808,11 @@ async fn settle_with_fleet(
             crate::solution_stop::settle_asked(&state.pool, id, &asked).await?;
         }
         Err(StopAskError::Scenario(e)) => {
-            return Err(ApiError::Conflict(format!("solution stopping, but {e}")));
+            return Err(failed_with(
+                codes::SOLUTION_STOPPING_SCENARIO_FAILED,
+                e,
+                "solution stopping, but ",
+            ));
         }
         Err(StopAskError::Fleet(e)) => {
             tracing::warn!(solution = %id, error = %e, "the fleet does not answer the stop");
@@ -1708,8 +1846,11 @@ async fn confirm_stop(
     let expected = expected_version(&headers)?;
     let current = fetch(&state, id).await?;
     if current.state != "Stopping" {
-        return Err(ApiError::Conflict(
-            "only a stopping solution can be confirmed stopped".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_NOT_STOPPING,
+            [],
+            "only a stopping solution can be confirmed stopped",
         ));
     }
     let mut tx = state.pool.begin().await?;
@@ -1751,8 +1892,11 @@ async fn set_profile(
     }
     let current = fetch(&state, id).await?;
     if is_active(&current.state) {
-        return Err(ApiError::Conflict(
-            "cannot change environment profile while running or stopping".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_PROFILE_CHANGE_WHILE_ACTIVE,
+            [],
+            "cannot change environment profile while running or stopping",
         ));
     }
     // Going `LIVE` clears the simulators rather than refusing (ADR-070): the
@@ -1779,6 +1923,7 @@ async fn set_profile(
             &state,
             id,
             &["draft"],
+            codes::SOLUTION_PROFILE_FROZEN,
             "the profile is managed by the promotion axis after draft",
         )
         .await),
@@ -1980,12 +2125,24 @@ async fn layout_checks(
         ),
         // The save's own words name the item and the rule, a curve's included.
         Some(_) if !overlay_ok => {
-            let reason = overlay_fault.map_or_else(String::new, |fault| fault.to_string());
+            let reason = overlay_fault
+                .as_ref()
+                .map_or_else(String::new, ToString::to_string);
+            // A fault the editor can make goes in as a message of its own, so
+            // the gate words it too.
+            let worded = match &overlay_fault {
+                Some(ApiError::Refused(fault)) => serde_json::json!({
+                    "code": fault.code,
+                    "params": fault.params,
+                    "text": fault.message,
+                }),
+                _ => Value::from(reason.clone()),
+            };
             (
                 CheckResult::failed_with_code(
                     gate_catalog::BACKGROUND_ASSEMBLES,
                     code::OVERLAY_INVALID,
-                    serde_json::json!({ "reason": reason }),
+                    serde_json::json!({ "reason": worded }),
                     format!(
                         "the overlay fails its structure check: {reason} — fix it in the editor \
                          and save again"
@@ -2828,11 +2985,19 @@ async fn promote(
 
     let current = fetch(&state, id).await?;
     if current.lifecycle == "live" {
-        return Err(ApiError::Conflict("solution is already live".to_owned()));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_ALREADY_LIVE,
+            [],
+            "solution is already live",
+        ));
     }
     if is_active(&current.state) {
-        return Err(ApiError::Conflict(
-            "stop the solution (and let its fleet finish) before promoting".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_RUNNING_BEFORE_PROMOTE,
+            [],
+            "stop the solution (and let its fleet finish) before promoting",
         ));
     }
 
@@ -3039,8 +3204,11 @@ async fn refuse_while_live_runs(
     .fetch_optional(&mut **tx)
     .await?;
     if displaced_running.as_deref().is_some_and(is_active) {
-        return Err(ApiError::Conflict(
-            "the current live solution is running — stop it before switching live".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::SOLUTION_CURRENT_LIVE_RUNNING,
+            [],
+            "the current live solution is running — stop it before switching live",
         ));
     }
     Ok(())

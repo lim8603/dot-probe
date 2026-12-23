@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, still_held};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -180,6 +181,7 @@ async fn replace_part(
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_MANAGER,
+        codes::PERMISSION_PART_REPLACEMENT,
         "recording a part replacement requires the Manager role or above",
     )?;
     let part = body.part.trim().to_owned();
@@ -222,6 +224,7 @@ async fn set_baseline(
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_DEVELOPER,
+        codes::PERMISSION_FACTORY_BASELINE,
         "setting a robot's factory baseline requires the Developer role",
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
@@ -269,6 +272,7 @@ async fn restore(
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_MANAGER,
+        codes::PERMISSION_COUNTERS_RESTORE,
         "restoring a robot's counters requires the Manager role or above",
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
@@ -484,7 +488,12 @@ async fn counters_write(
             if restore {
                 crate::robot_counters::restores::refused(&state.pool, request_id).await?;
             }
-            return Err(ApiError::Validation(why));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::ROBOT_INSTANCE_COUNTERS_REFUSED,
+                [("reason", why.clone())],
+                why,
+            ));
         }
         Err(WriteError::WrongController(why)) => {
             if restore {
@@ -785,8 +794,11 @@ async fn swap_model(
         return Err(ApiError::PreconditionFailed);
     }
     if body.model_id == old_model {
-        return Err(ApiError::Conflict(
-            "the unit already points at this model".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_ALREADY_THIS_MODEL,
+            [],
+            "the unit already points at this model",
         ));
     }
     let from = model_facts(&mut tx, old_model)
@@ -796,12 +808,22 @@ async fn swap_model(
         .await?
         .ok_or_else(|| ApiError::Validation("unknown model_id".to_owned()))?;
     if to.robot_kind != from.robot_kind {
-        return Err(ApiError::Conflict(format!(
-            "a swap keeps the kind — the unit is a {} model, `{}` is {}",
-            from.robot_kind, to.name, to.robot_kind
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_KIND_MISMATCH,
+            [("name", to.name.clone())],
+            format!(
+                "a swap keeps the kind — the unit is a {} model, `{}` is {}",
+                from.robot_kind, to.name, to.robot_kind
+            ),
+        ));
     }
-    super::refuse_real_to_generic(from.is_system, to.is_system, "model")?;
+    super::refuse_real_to_generic(
+        from.is_system,
+        to.is_system,
+        codes::ROBOT_INSTANCE_REAL_TO_GENERIC,
+        "model",
+    )?;
     let moved = move_assignment_rows(&mut tx, id, old_model, body.model_id).await?;
     sqlx::query(
         "UPDATE robot_instances
@@ -1022,15 +1044,30 @@ async fn delete(
     .fetch_one(&mut *tx)
     .await?;
     if unfinished > 0 {
-        return Err(ApiError::Conflict(format!(
-            "this robot has {unfinished} unfinished software update(s) — finish them in the \
-             update history first"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_UPDATES_UNFINISHED,
+            [("count", unfinished.to_string())],
+            format!(
+                "this robot has {unfinished} unfinished software update(s) — finish them in the \
+                 update history first"
+            ),
+        ));
     }
     sqlx::query("DELETE FROM robot_instances WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|err| {
+            still_held(
+                err,
+                &[(
+                    "sw_instances_robot_instance_id_fkey",
+                    codes::ROBOT_INSTANCE_HAS_INSTALL,
+                    "a software install is bound to this robot — delete it first",
+                )],
+            )
+        })?;
     tx.commit().await?;
     // The unit is gone from master data, so its declaration leaves the running
     // fleets too. See ADR-039.

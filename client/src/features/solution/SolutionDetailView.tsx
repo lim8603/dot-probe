@@ -669,7 +669,7 @@ export default function SolutionDetailView({
     // The server's refusal of the policy goes beside the option it names, not into a toast.
     const policyRefusalShown = (error: unknown) => {
       if (!(error instanceof ApiError)) return false;
-      const refusal = policyRefusal(error.message);
+      const refusal = policyRefusal(error.problem);
       if (!refusal) return false;
       if (refusal.kind === 'option') showPolicy({ [refusal.key]: refusal.problem }, null);
       else showPolicy(NO_PROBLEMS, refusal.kind === 'unknownKeys' ? refusal.keys.join(', ') : error.message);
