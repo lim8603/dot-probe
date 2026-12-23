@@ -37,6 +37,53 @@ MOVED = (f"2026-11-21T11:10:39.898722Z \x1b[32m INFO\x1b[0m \x1b[2mprobe_fleet_s
          f"\x1b[3mwaiting\x1b[0m\x1b[2m=\x1b[0m[22222222-2222-2222-2222-222222222222] \x1b[3mnode\x1b[0m\x1b[2m=\x1b[0mW1\n")
 
 
+class OrdersTest(unittest.TestCase):
+    ORDER, MISSION = "0f0e8a4c-0000-4000-8000-000000000001", "0f0e8a4c-0000-4000-8000-000000000002"
+
+    def frame(self, wall_ms: int, waits: bool, level: int = 1) -> dict:
+        return {"wall_time_ms": wall_ms, "robots": [], "alarms": [],
+                "missions": [{"mission_id": self.MISSION, "waiting_for_robot": waits}],
+                "orders": [{"order_id": C1_ID, "external_id": self.ORDER, "mission_ids": [self.MISSION], "priority": level,
+                            "priority_by": "order"}]}
+
+    def test_an_order_goes_when_its_mission_first_waits_for_no_robot(self):
+        w = drill.RestartWorld(still_s=60.0)
+        w.take(0.0, self.frame(1000, True))
+        self.assertNotIn(self.ORDER, w.went)
+        w.take(0.0, self.frame(2000, False))
+        w.take(0.0, self.frame(3000, False))
+        self.assertEqual(w.went[self.ORDER], 2.0)
+
+    def test_the_new_run_is_read_at_its_first_listing(self):
+        w = drill.RestartWorld(still_s=60.0)
+        w.after = after = drill.AfterRestart(w, killed_ms=1500)
+        w.take(0.0, self.frame(1000, True, 3))
+        self.assertEqual(after.orders, {})
+        w.take(0.0, self.frame(2000, True, 2))
+        w.take(0.0, self.frame(3000, False, 1))
+        self.assertEqual(after.orders[self.ORDER], (2, "order", True))
+
+    def test_the_order_they_went_in(self):
+        self.assertEqual(drill.order_verdict({"b": 1.0, "a": 2.0}, ["b", "a"]), [])
+        self.assertEqual(drill.order_verdict({"b": 1.0, "a": 1.0}, ["b", "a"]), [])
+        self.assertEqual(len(drill.order_verdict({"b": 3.0, "a": 2.0}, ["b", "a"])), 1)
+        self.assertEqual(len(drill.order_verdict({"a": 2.0}, ["b", "a"])), 1)
+
+
+class UnfitTest(unittest.TestCase):
+    def test_low_and_uncharged_with_no_alarm_passes(self):
+        self.assertEqual(drill.unfit_verdict([0.297, 0.296], 0.3, []), ([], []))
+
+    def test_an_alarm_fails_and_a_gap_does_not_pass(self):
+        self.assertEqual(drill.unfit_verdict([0.297], 0.3, ["raised"]), (["raised"], []))
+        self.assertEqual(len(drill.unfit_verdict([0.31, 0.29], 0.3, [])[1]), 1)
+        self.assertEqual(len(drill.unfit_verdict([], 0.3, [])[1]), 1)
+
+    def test_a_battery_not_said_reads_as_no_level(self):
+        self.assertFalse(drill.soc({"battery": None}) <= 0.3)
+        self.assertFalse(drill.soc({}) > 0.3)
+
+
 class FleetLogTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
