@@ -4038,16 +4038,18 @@ impl FleetService for FleetGrpc {
             .await?
             .map_err(Status::failed_precondition)?;
 
-        if let Some(world) = world {
-            self.install_world(scope, &world.model, world.hash, &world.map)
-                .await?;
-        }
-
         // No hash: a lifecycle event always applies. The fleet may be a fresh
         // process that remembers nothing, and Init is exactly when it must.
         let outcome = self
             .sync_robots(scope, req.solution_id.clone(), roster, None)
             .await?;
+        // After the roster: the fleet ticks between the steps, and with the
+        // chargers in first a robot not yet declared would read as fitted for none
+        // of them.
+        if let Some(world) = world {
+            self.install_world(scope, &world.model, world.hash, &world.map)
+                .await?;
+        }
         let connected = self.connect_declared_channels().await?;
         self.sync_templates(scope, templates).await?;
         if let Some(catalog) = payload_catalog {
@@ -9083,6 +9085,42 @@ mod tests {
             .await
             .expect("init ok");
         assert_eq!(world_hash(&handle).await, Some(hash));
+    }
+
+    /// The roster is in before the world and its chargers: between the two the
+    /// fleet ticks, and a robot not yet declared would read as fitted for no
+    /// charger.
+    #[tokio::test]
+    async fn init_fleet_declares_the_robots_before_it_installs_the_world() {
+        let handle = spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+        open_session(&FleetGrpc::new(handle.commands.clone(), None), "sol-1").await;
+
+        let (tap, mut tapped) = mpsc::channel(8);
+        let (seen, mut order) = mpsc::unbounded_channel();
+        let loop_commands = handle.commands.clone();
+        tokio::spawn(async move {
+            while let Some(command) = tapped.recv().await {
+                let step = match &command {
+                    ServerCommand::InSession { command, .. } => match **command {
+                        ServerCommand::SyncRobots { .. } => Some("roster"),
+                        ServerCommand::InstallWorld { .. } => Some("world"),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(step) = step {
+                    let _ = seen.send(step);
+                }
+                let _ = loop_commands.send(command).await;
+            }
+        });
+        let (pack, hash) = demo_pack();
+        FleetGrpc::new(tap, None)
+            .init_fleet(Request::new(init_with_world(pack, hash)))
+            .await
+            .expect("init ok");
+        assert_eq!(order.recv().await, Some("roster"));
+        assert_eq!(order.recv().await, Some("world"));
     }
 
     /// The receiver judges: a world that does not hash to what it claims is

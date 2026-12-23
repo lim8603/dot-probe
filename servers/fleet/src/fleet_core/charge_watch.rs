@@ -366,7 +366,9 @@ impl FleetCore {
     /// stand is [open](Self::charger_open) — can take it. A robot fitted for a
     /// charger yet kept from every one is barred either by the docks or, when
     /// every charger it fits stands where no robot may be sent, by where they
-    /// stand; the alarm says which rather than send someone to refit it.
+    /// stand; the alarm says which rather than send someone to refit it. One that
+    /// just booted is not judged until it has had the time to say what it has
+    /// fitted.
     fn unfit_for_chargers(
         &self,
         input: &RobotInput,
@@ -378,7 +380,8 @@ impl FleetCore {
             && input.battery <= self.low_soc
             && !self.laden.contains(&robot)
             && !self.charge_assignments.contains_key(&robot)
-            && !stands.is_empty();
+            && !stands.is_empty()
+            && !self.announcing_soon(robot);
         if !needs {
             return None;
         }

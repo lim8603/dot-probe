@@ -2702,6 +2702,32 @@ fn a_direct_charger_takes_only_what_the_robot_announced_fitted() {
     assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
 }
 
+/// A robot that just booted has not said what it has fitted: it is not named unfit
+/// for the chargers until it has had the time to say.
+#[test]
+fn a_robot_still_to_announce_what_it_has_fitted_is_not_named_unfit() {
+    let mut core = direct_charge_core(ProtocolExecutor::Robot, vec![pinned("p-1")]);
+    let robot = Uuid::new_v4();
+    let booted = on_boot(
+        fitted_input(robot, 0.0, 0.0, true, 0.2, vec![]),
+        "b1",
+        Some("b1"),
+    );
+    for _ in 0..3 {
+        core.begin_tick(std::slice::from_ref(&booted));
+        core.finish_tick();
+    }
+    assert!(core.announcing_soon(robot));
+    assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+
+    let ticks = crate::readiness::ANNOUNCE_GRACE_MS / DEFAULT_TICK_DT_MS;
+    for _ in 0..=ticks {
+        core.begin_tick(std::slice::from_ref(&booted));
+        core.finish_tick();
+    }
+    assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some());
+}
+
 /// Any robot fits a charger the fleet commands, so none is held back from
 /// it for want of a charge contactor.
 #[test]
