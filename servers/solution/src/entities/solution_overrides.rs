@@ -394,6 +394,7 @@ async fn require_live(state: &AppState, id: Uuid) -> ApiResult<bool> {
 /// the solution is not running, or its start has not finished.
 pub(crate) fn fleet_not_ready() -> ApiError {
     ApiError::Refused(Box::new(crate::error::Refusal {
+        status: axum::http::StatusCode::CONFLICT,
         message: "the fleet is not ready for this solution: it is not running, or its start \
                   has not finished"
             .to_owned(),

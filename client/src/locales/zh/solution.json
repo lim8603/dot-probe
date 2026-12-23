@@ -2825,10 +2825,6 @@
     "refusal": {
       "fleet_busy": "管控中有 {{missions}} 个任务正在执行、{{charging}} 台机器人正在充电 — 请先停止方案",
       "orders_in_flight": "仍有 {{count}} 个订单在处理中",
-      "live_needs_world_pack": "实机解决方案必须有世界包 — 「背景组装」检查必须通过，例外批准或强制批准都不能代替。若是实机解决方案，请复制后重新升级",
-      "rollback_pack_missing": "没有可恢复的世界包记录，无法回滚 — 请复制后重新升级",
-      "rollback_pack_mismatch": "记录的世界包与哈希不符，无法回滚 — 请复制后重新升级",
-      "changed_while_promoting": "检查期间解决方案已更改 — 请重新执行升级",
       "retry": "（请在 {{secs}} 秒后重试）"
     },
     "discovery": {
@@ -3334,6 +3330,16 @@
     }
   },
   "server": {
+    "live_needs_world_pack": "实机解决方案必须有世界包 — 「背景组装」检查必须通过，例外批准或强制批准都不能代替。若是实机解决方案，请复制后重新升级",
+    "rollback_pack_missing": "没有可恢复的世界包记录，无法回滚 — 请复制后重新升级",
+    "rollback_pack_mismatch": "记录的世界包与哈希不符，无法回滚 — 请复制后重新升级",
+    "changed_while_promoting": "检查期间解决方案已更改 — 请重新执行升级",
+    "simulation_not_draft": "解决方案 {{solution}} 不是草稿，无法更改其仿真场景 — 请克隆后在草稿中更改",
+    "solution": {
+      "simulators_missing": "要以仿真模式启动，请先为解决方案指定订单模拟器和机器人模拟器 — 启动解决方案时会一并启动该软件",
+      "order_simulator_missing": "要以仿真模式启动，请先为解决方案指定订单模拟器 — 启动解决方案时会一并启动该软件",
+      "robot_simulator_missing": "要以仿真模式启动，请先为解决方案指定机器人模拟器 — 启动解决方案时会一并启动该软件"
+    },
     "gate": {
       "policy_invalid": "管控拒绝此策略：{{reason}} — 修正该值之前管控不会接受交接",
       "policy_unknown_keys": "存在不属于任何管控选项的键：{{keys}} — 管控接收策略但不读取这些键",

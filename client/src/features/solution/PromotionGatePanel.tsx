@@ -38,7 +38,6 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { asStringArray } from '../master/capabilityList';
 import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
-import { errorText } from '../master/refusalText';
 import { CardRow } from '../../components/master/CardRow';
 
 type Solution = components['schemas']['Solution'];
@@ -247,7 +246,7 @@ export default function PromotionGatePanel({
         }
       } catch (error) {
         setPhase(gate ? 'failed' : 'idle');
-        setRequestError(error instanceof Error ? errorText(t, error) : String(error));
+        setRequestError(error instanceof Error ? error.message : String(error));
       }
     },
     [solution.id, solution.name, reason, gate, dispatch, t, onPromoted],

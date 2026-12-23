@@ -43,7 +43,7 @@ use uuid::Uuid;
 use super::{audit, empty_array};
 use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp};
-use crate::error::{ApiError, ApiResult, Refusal};
+use crate::error::{ApiError, ApiResult};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
@@ -285,19 +285,16 @@ async fn require_draft(pool: &sqlx::PgPool, owner: Owner) -> ApiResult<()> {
         sqlx::query_as(sql).bind(id).fetch_optional(pool).await?;
     match solution {
         Some((lifecycle, name)) if lifecycle != "draft" => {
-            Err(ApiError::Refused(Box::new(Refusal {
-                message: format!(
-                    "solution {name} is {lifecycle} — its simulation scenarios are kept as they \
-                     are; clone it to change them in the next draft"
-                ),
-                code: "simulation_not_draft".to_owned(),
-                params: [
-                    ("solution".to_owned(), name),
-                    ("lifecycle".to_owned(), lifecycle),
-                ]
-                .into(),
-                retry_after_secs: 0,
-            })))
+            let message = format!(
+                "solution {name} is {lifecycle} — its simulation scenarios are kept as they \
+                 are; clone it to change them in the next draft"
+            );
+            Err(ApiError::coded(
+                axum::http::StatusCode::CONFLICT,
+                crate::message_codes::SIMULATION_NOT_DRAFT,
+                [("solution", name)],
+                message,
+            ))
         }
         _ => Ok(()),
     }

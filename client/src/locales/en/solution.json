@@ -2825,10 +2825,6 @@
     "refusal": {
       "fleet_busy": "The fleet has {{missions}} mission(s) under way and {{charging}} robot(s) charging — stop the solution first",
       "orders_in_flight": "{{count}} order(s) still in flight",
-      "live_needs_world_pack": "A live solution needs a world pack — the background assembly check has to pass; a waiver or a forced approval cannot stand in for it. For a live solution, clone it and promote the clone",
-      "rollback_pack_missing": "No world pack on record to bring back, so it cannot be rolled back to — clone it and promote the clone",
-      "rollback_pack_mismatch": "The recorded world pack no longer matches its hash, so it cannot be rolled back to — clone it and promote the clone",
-      "changed_while_promoting": "The solution changed while it was being checked — run the promotion again",
       "retry": "(try again in {{secs}} s)"
     },
     "discovery": {
@@ -3334,6 +3330,16 @@
     }
   },
   "server": {
+    "live_needs_world_pack": "A live solution needs a world pack — the background assembly check has to pass; a waiver or a forced approval cannot stand in for it. For a live solution, clone it and promote the clone",
+    "rollback_pack_missing": "No world pack on record to bring back, so it cannot be rolled back to — clone it and promote the clone",
+    "rollback_pack_mismatch": "The recorded world pack no longer matches its hash, so it cannot be rolled back to — clone it and promote the clone",
+    "changed_while_promoting": "The solution changed while it was being checked — run the promotion again",
+    "simulation_not_draft": "Solution {{solution}} is no draft, so its simulation scenarios stay as they are — clone it and change them in the draft",
+    "solution": {
+      "simulators_missing": "Choose the solution's order simulator and robot simulator to start a simulation — starting the solution starts that software",
+      "order_simulator_missing": "Choose the solution's order simulator to start a simulation — starting the solution starts that software",
+      "robot_simulator_missing": "Choose the solution's robot simulator to start a simulation — starting the solution starts that software"
+    },
     "gate": {
       "policy_invalid": "The fleet refuses this policy: {{reason}} — it will not take the handover until the value is fixed",
       "policy_unknown_keys": "Keys that are no fleet option: {{keys}} — the fleet takes the policy but does not read them",

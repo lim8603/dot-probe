@@ -42,6 +42,7 @@ use crate::auth::{
     require_stop_confirm,
 };
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
@@ -1419,25 +1420,32 @@ async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The simulators a simulation start needs and `current` does not name.
+/// Refuses a simulation start for the simulators `current` does not name.
 ///
 /// Starting in simulation mode *is* starting the two simulators, so a solution
 /// that names neither has nothing to start (ADR-070). Naming what is missing
 /// beats a generic refusal: the operator fixes one field, not two.
-fn missing_simulators(current: &Solution) -> Vec<&'static str> {
-    [
-        current
-            .sim_order_sw_instance_id
-            .is_none()
-            .then_some("주문 시뮬레이터"),
-        current
-            .sim_robot_sw_instance_id
-            .is_none()
-            .then_some("로봇 시뮬레이터"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+fn require_simulators(current: &Solution) -> ApiResult<()> {
+    let (code, missing) = match (
+        current.sim_order_sw_instance_id,
+        current.sim_robot_sw_instance_id,
+    ) {
+        (Some(_), Some(_)) => return Ok(()),
+        (None, Some(_)) => (codes::ORDER_SIMULATOR_MISSING, "order simulator"),
+        (Some(_), None) => (codes::ROBOT_SIMULATOR_MISSING, "robot simulator"),
+        (None, None) => (
+            codes::SIMULATORS_MISSING,
+            "order simulator and robot simulator",
+        ),
+    };
+    Err(ApiError::coded(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        code,
+        [],
+        format!(
+            "choose the solution's {missing} first: starting it in simulation mode starts that software"
+        ),
+    ))
 }
 
 /// Start: `Created`/`Stopped`/`Error` -> running. `Running(Live)` eligibility
@@ -1475,14 +1483,7 @@ async fn start(
                     .to_owned(),
             ));
         }
-        let missing = missing_simulators(&current);
-        if !missing.is_empty() {
-            return Err(ApiError::Validation(format!(
-                "시뮬레이션 모드로 시작하려면 {} 를 솔루션에 지정해야 합니다 — \
-                 솔루션 시작이 그 소프트웨어를 켭니다 (ADR-070)",
-                missing.join(" · ")
-            )));
-        }
+        require_simulators(&current)?;
         "Running(Simulation)"
     };
 
@@ -2036,7 +2037,7 @@ async fn restore_check(
                 gate_catalog::BACKGROUND_ASSEMBLES,
                 "되살릴 월드팩 기록이 없습니다 — 이 솔루션은 팩 없이 라이브였습니다. 복제해 다시 승격하세요",
             ),
-            Err(ROLLBACK_PACK_MISSING),
+            Err(codes::ROLLBACK_PACK_MISSING),
             None,
         ));
     };
@@ -2065,25 +2066,16 @@ async fn restore_check(
 fn rollback_refusal_code(error: PackError) -> Result<&'static str, sqlx::Error> {
     match error {
         PackError::Database { source, .. } => Err(source),
-        PackError::Missing { .. } => Ok(ROLLBACK_PACK_MISSING),
-        PackError::Unreadable { .. } | PackError::HashMismatch { .. } => Ok(ROLLBACK_PACK_MISMATCH),
+        PackError::Missing { .. } => Ok(codes::ROLLBACK_PACK_MISSING),
+        PackError::Unreadable { .. } | PackError::HashMismatch { .. } => {
+            Ok(codes::ROLLBACK_PACK_MISMATCH)
+        }
     }
 }
 
-/// Promotion and start refusal codes the console words (`software.refusal.<code>`).
-const LIVE_NEEDS_WORLD_PACK: &str = "live_needs_world_pack";
-const ROLLBACK_PACK_MISSING: &str = "rollback_pack_missing";
-const ROLLBACK_PACK_MISMATCH: &str = "rollback_pack_mismatch";
-const CHANGED_WHILE_PROMOTING: &str = "changed_while_promoting";
-
 /// A promotion or start refused for a reason the console words by `code`.
 fn promotion_refused(code: &str, message: String) -> ApiError {
-    ApiError::Refused(Box::new(crate::error::Refusal {
-        message,
-        code: code.to_owned(),
-        params: std::collections::BTreeMap::new(),
-        retry_after_secs: 0,
-    }))
+    ApiError::coded(StatusCode::CONFLICT, code, [], message)
 }
 
 /// What [`layout_checks`] found.
@@ -2864,7 +2856,7 @@ async fn promote(
         (None, None) => {
             tx.commit().await?;
             return Err(promotion_refused(
-                LIVE_NEEDS_WORLD_PACK,
+                codes::LIVE_NEEDS_WORLD_PACK,
                 "nothing assembled, so a live solution would have no world pack — \
                  background_assembles has to pass, whatever is waived or forced"
                     .to_owned(),
@@ -2914,7 +2906,7 @@ async fn refuse_a_redrawn_overlay(
         return Ok(());
     }
     Err(promotion_refused(
-        CHANGED_WHILE_PROMOTING,
+        codes::CHANGED_WHILE_PROMOTING,
         "the layout was saved after the gate judged it — run the promotion again".to_owned(),
     ))
 }
@@ -2989,7 +2981,7 @@ async fn refuse_a_resaved_protocol(
         return Ok(());
     }
     Err(promotion_refused(
-        CHANGED_WHILE_PROMOTING,
+        codes::CHANGED_WHILE_PROMOTING,
         "a protocol was saved after the gate judged it — run the promotion again".to_owned(),
     ))
 }
@@ -3082,7 +3074,7 @@ async fn switch_live(
     .await?
     .ok_or_else(|| {
         promotion_refused(
-            CHANGED_WHILE_PROMOTING,
+            codes::CHANGED_WHILE_PROMOTING,
             "the solution changed after the gate judged it — run the promotion again".to_owned(),
         )
     })?;
@@ -3551,7 +3543,7 @@ async fn check_live_start(pool: &sqlx::PgPool, current: &Solution) -> ApiResult<
     }
     if current.world_pack_hash.is_none() {
         return Err(promotion_refused(
-            LIVE_NEEDS_WORLD_PACK,
+            codes::LIVE_NEEDS_WORLD_PACK,
             "this live solution has no world pack on record, so its fleet would keep \
             whatever world it had — clone it and promote the clone"
                 .to_owned(),
@@ -3652,7 +3644,7 @@ mod tests {
         let hash = || "h".to_owned();
         assert_eq!(
             rollback_refusal_code(PackError::Missing { hash: hash() }).ok(),
-            Some(ROLLBACK_PACK_MISSING)
+            Some(codes::ROLLBACK_PACK_MISSING)
         );
         let unreadable = serde_json::from_str::<Value>("{").expect_err("not JSON");
         assert_eq!(
@@ -3661,7 +3653,7 @@ mod tests {
                 source: unreadable,
             })
             .ok(),
-            Some(ROLLBACK_PACK_MISMATCH)
+            Some(codes::ROLLBACK_PACK_MISMATCH)
         );
         assert_eq!(
             rollback_refusal_code(PackError::HashMismatch {
@@ -3669,7 +3661,7 @@ mod tests {
                 rebuilt: "r".to_owned(),
             })
             .ok(),
-            Some(ROLLBACK_PACK_MISMATCH)
+            Some(codes::ROLLBACK_PACK_MISMATCH)
         );
         assert!(
             rollback_refusal_code(PackError::Database {

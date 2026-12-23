@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#213)** — TASK-190 뒤 |
+| 상태 | **In Progress (#595)** — S0 · S1 끝 · 다음 = S2(게이트 문구) · S5(관제 · order-sim 본문) |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-007 · MS-005 |
 | Intent | INT-005 |
@@ -26,18 +26,28 @@
   - `gate_checks.rs` 42 · `gate_geometry.rs` 17 · `solutions.rs` 14 · `equipment_kinds.rs` 9 · `world_ir.rs` 7 · `overlays.rs` 6 · `robot_models.rs` 2 · order-sim `http.rs` 2 · `serve.rs` 1(로그). 예제 도면 `gen_example_dxf.rs` 5 는 대상이 아니다.
 - **S1 의 틀은 절반이 이미 있다** — Solution `error.rs` 의 `ApiError::Refused`(`reason_code` · `reason_params` · 영문 `error`)와 화면의 렌더, 로케일을 Rust 소스와 맞대는 시험(`client/src/locales/rustSource.ts`). S1 은 새로 만들지 않고 이것을 넓힌다. 칸 이름(ADR-076 의 `code` · `params` ↔ 지금의 `reason_code` · `reason_params`)은 하나로 맞춘다.
 
-## 슬라이스
+## 슬라이스 (#595 다시 나눔)
+
+S0 에서 코드를 읽어 보니 틀이 위 「다시 셈」보다 더 있다 — 게이트 판정의 `detail_code` · `detail_params` 와 코드 26개(화면이 그린다) · 관제 임무 이름의 `name_code` · 설비 속성 라벨의 로케일. 그래서 남은 일은 아래다.
 
 | # | 범위 | 게이트 |
 |---|---|---|
-| S1 | 틀 — 오류 본문 `code` · `params` 칸 · 서버별 메시지 코드 모듈 · OpenAPI 코드 목록 · 클라 렌더 조각 + `server.*` 로케일 + 키 누락 테스트 | 서버 전 스위트 · vitest · e2e |
-| S2 | 승격 게이트 판정 `detail_code` · `detail_params`(옛 행 = `detail` 그대로) | 게이트 스위트 · e2e 게이트 스펙 |
-| S3 | 오류 응답 문장 → 코드 | 서버 전 스위트 · e2e |
-| S4 | 시드 라벨 영문 + 안정 키 로케일 · 오버레이 검증 라벨 | 시드 재적재 · e2e |
-| S5 | Fleet 임무 이름 · 알람 · order-sim 안내 | Fleet · order-sim 스위트 · e2e 관제 |
+| S0 | 다시 셈 · 칸 이름 · 인자 규칙 결정(ADR-076 결정 2 · 8 · 9) | — |
+| S1 | 틀 — `ErrorBody` · `ApiError::coded`(어느 상태 코드에든) · `message_codes`(목록 하나 · OpenAPI `MessageCode`) · 화면은 `toApiError` 한 자리에서 번역 · 시뮬레이터 미지정이 첫 사례 | 바뀐 스위트 · vitest |
+| S2 | Solution 의 한국어 문장 전부 — 게이트 판정(`gate_checks` · `gate_geometry`) · 월드 조립(`world_ir`) · 오버레이 검증(`overlays`) · 승격 · 롤백(`solutions`) · 인자 안의 메시지와 목록 줄임 | 서버 전 스위트 · e2e 게이트 |
+| S3 | Solution 의 영문 오류 문장(약 360) 가운데 화면에서 사람이 만나는 것 → 코드. 먼저 갈래로 센다 | 서버 전 스위트 · e2e |
+| S4 | 시드 라벨 영문(`equipment_kinds` · `robot_models`) — 화면은 이미 속성 키로 찾는다 | 시드 재적재 · e2e |
+| S5 | Fleet · order-sim REST 오류가 지금은 본문이 맨 글자다 → `ErrorBody` 모양 + 코드 · 화면 `fleetRest` 가 같은 길로 번역 | Fleet · order-sim 스위트 · 드릴 단위 시험 · e2e 관제 |
+
+- **공개 전에 꼭 있어야 하는 것** = 계약 모양이 바뀌는 S1 · S5 와 한국어가 남는 S2 · S4. S3 은 선택 칸을 더할 뿐이라 계약을 깨지 않지만, 한국어 화면에 영문 사유가 뜨는 것이라 같은 Task 에서 잇는다.
+- 화면 쪽은 문구(로케일)와 번역 자리뿐이라 계약 커밋에 함께 넣는다. 보이는 모양이 바뀌는 것이 나오면 Lux 에 넘긴다.
 
 ## 경계
 
 - 이미 저장된 판정 · 이름은 고치지 않는다(ADR-076 결정 3).
 - 로그 · 개발자용 문자열은 영문이고 번역하지 않는다.
 - 클라이언트의 한국어 하드코딩 5곳은 TASK-190 이 든다.
+
+## 기록
+
+- #595 S1 = 새 시험은 오류 상태 유지(`a_coded_error_keeps_its_own_status`) · 코드마다 세 언어 문구(`every_error_code_is_worded_in_every_language`) · 화면의 번역 자리(`client.test.ts` · `problemText.test.ts`). `simulation_not_draft` 는 코드만 있고 어느 언어에도 문구가 없어 영문으로 보이던 것 → 채움. `software.refusal` 의 Solution 자기 코드 넷은 `server` 로 옮김.

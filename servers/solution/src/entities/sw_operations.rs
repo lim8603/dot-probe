@@ -432,6 +432,7 @@ fn install_failure(p: &pb::InstallProgress) -> Option<ApiError> {
         ApiError::Conflict(message)
     } else {
         ApiError::Refused(Box::new(Refusal {
+            status: axum::http::StatusCode::CONFLICT,
             message,
             code: p.reason_code.clone(),
             params: p.reason_params.clone().into_iter().collect(),
@@ -539,6 +540,7 @@ async fn control_one(
         // The agent knows why it refused (busy, safety condition unmet). Pass it through; rewording
         // it would lose what the operator has to wait for.
         return Err(ApiError::Refused(Box::new(Refusal {
+            status: axum::http::StatusCode::CONFLICT,
             message: if ack.error_message.is_empty() {
                 "the software refused the request".to_owned()
             } else {

@@ -31,6 +31,7 @@ pub mod fleet_rejoin;
 pub mod fleet_session;
 pub mod fleet_signal;
 pub mod fleet_witness;
+pub mod message_codes;
 pub mod openapi;
 pub mod ordersim_client;
 /// Whether the fleet has the live override layer, and the worker that re-sends it.

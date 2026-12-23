@@ -275,6 +275,7 @@ async fn restore(
     let request_id = body.request_id.unwrap_or_else(Uuid::new_v4);
     let refused = |code: &str, message: &str, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
+            status: axum::http::StatusCode::CONFLICT,
             message: message.to_owned(),
             code: code.to_owned(),
             params: std::collections::BTreeMap::new(),
@@ -418,6 +419,7 @@ async fn counters_write(
     }
     let refused = |code: &str, message: String, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
+            status: axum::http::StatusCode::CONFLICT,
             message,
             code: code.to_owned(),
             params: std::collections::BTreeMap::new(),
@@ -492,6 +494,7 @@ async fn counters_write(
         }
         Err(WriteError::RowRefused { message, reason }) => {
             return Err(ApiError::Refused(Box::new(crate::error::Refusal {
+                status: axum::http::StatusCode::CONFLICT,
                 message,
                 code: "robot_counters_row_refused".to_owned(),
                 params: std::collections::BTreeMap::from([("reason".to_owned(), reason)]),

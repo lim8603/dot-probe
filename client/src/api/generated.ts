@@ -746,6 +746,28 @@ export interface components {
              */
             width_mm?: number | null;
         };
+        /** @description The body of every error this API answers. */
+        ErrorBody: {
+            /**
+             * @description The reason as an English sentence, for logs and for a reader that does not know
+             *     `reason_code`.
+             */
+            error: string;
+            /**
+             * @description The reason as a stable code, where it has one: a `MessageCode`, or the managed
+             *     software's own.
+             */
+            reason_code?: string | null;
+            /** @description The values the code's message names. */
+            reason_params?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Format: int32
+             * @description Seconds before asking again; 0 = no estimate.
+             */
+            retry_after_secs?: number | null;
+        };
         /**
          * @description The lowest evidence accepted that a held payload is still aboard (ADR-035).
          *     Inference from the mission's progress is L3; with the default L2 a cleared
@@ -1279,6 +1301,11 @@ export interface components {
             /** Format: int32 */
             version_no: number;
         };
+        /**
+         * @description The code of a message worded in the operator's language. See ADR-076.
+         * @enum {string}
+         */
+        MessageCode: "live_needs_world_pack" | "rollback_pack_missing" | "rollback_pack_mismatch" | "changed_while_promoting" | "simulation_not_draft" | "solution.simulators_missing" | "solution.order_simulator_missing" | "solution.robot_simulator_missing" | "gate.policy_invalid" | "gate.policy_unknown_keys" | "gate.node_pairs_unsettled" | "gate.node_pairs_held" | "gate.wait_nodes_short_for_model" | "gate.payload_weight_missing" | "gate.payloads_not_declared" | "gate.payload_size_missing" | "gate.model_stance_missing" | "gate.no_carrying_model" | "gate.job_templates_without_steps" | "gate.job_templates_unusable_steps" | "gate.live_fleet_inherited" | "gate.live_fleet_default" | "gate.live_fleet_missing" | "gate.live_fleet_missing_inherited" | "gate.live_fleet_reserved" | "gate.recorded_ports_changed" | "gate.recorded_ports_unknown" | "gate.no_doors" | "gate.no_door_passers" | "gate.doors_misdrawn" | "gate.door_links_unlimited" | "gate.door_size_missing" | "gate.doors_too_narrow" | "gate.door_leaf_reaches";
         /**
          * @description Where the console reaches a solution's order simulator
          *     (`GET /solutions/{id}/order-sim-console`).

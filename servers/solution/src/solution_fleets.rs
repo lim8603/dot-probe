@@ -129,6 +129,7 @@ pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
 /// A 409 with `code`, the English `message` and `params`.
 fn refused(code: &str, message: String, params: &[(&str, String)]) -> ApiError {
     ApiError::Refused(Box::new(Refusal {
+        status: axum::http::StatusCode::CONFLICT,
         message,
         code: code.to_owned(),
         params: params

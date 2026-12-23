@@ -26,7 +26,6 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, ArrowBack as ArrowBackIcon, Edit as EditIcon, MoreHoriz as MoreIcon, PlayArrow as PlayArrowIcon, Stop as StopIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
-import { errorText } from '../master/refusalText';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../../features/ui/uiSlice';
@@ -462,7 +461,7 @@ export default function SolutionDetailView({
         if (error instanceof ApiError && error.status === 412) {
           toast(tc('crud.conflictTitle'), 'warning');
         } else if (!shown?.(error)) {
-          toast(error instanceof Error ? errorText(t, error) : String(error), 'error');
+          toast(error instanceof Error ? error.message : String(error), 'error');
         }
         await load();
         return false;
@@ -470,7 +469,7 @@ export default function SolutionDetailView({
         setBusy(false);
       }
     },
-    [toast, t, tc, load, id, onChanged],
+    [toast, tc, load, id, onChanged],
   );
 
   /** Saves the definition (whole-row PUT); the only place that handles the ETag and `updateBody`. */
