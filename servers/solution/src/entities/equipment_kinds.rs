@@ -80,7 +80,7 @@ pub fn definitions() -> Vec<EquipmentKindDef> {
                         "title": "Auto docking"
                     }
                 },
-                "required": ["rated_power_kw", "supported_voltage_v", "connector_type"]
+                "required": ["rated_power_kw"]
             })),
         },
         EquipmentKindDef {

@@ -132,7 +132,7 @@ function ReservationForm({
   const [payloadType, setPayloadType] = useState(row?.payload_type ?? '');
   const [periodSecs, setPeriodSecs] = useState(String(row?.period_secs ?? 600));
   const [jitterSecs, setJitterSecs] = useState(String(row?.jitter_secs ?? 0));
-  const [priority, setPriority] = useState(row?.priority ?? 0);
+  const [priority, setPriority] = useState(row?.priority ?? 1);
   const [paused, setPaused] = useState(row?.paused ?? false);
 
   const period = Number(periodSecs);

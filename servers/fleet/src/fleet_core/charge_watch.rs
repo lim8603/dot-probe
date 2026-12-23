@@ -7,9 +7,9 @@ use super::{
     CHARGE_STOPPED_CODE, CHARGE_TRIP_LATE_CODE, CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE,
     ChargeCommand, ChargeStage, DRAIN_READ_AFTER_MS, DrainReading, EquipmentStep, FleetCore,
     HashMap, HashSet, Interrupt, InterruptIntent, Reach, ReportedAlarm, RobotInput, SOC_FELL_CODE,
-    SOC_JUMP, SOC_JUMP_WINDOW_MS, SocJump, TRIP_ARRIVE_CLEAR_SOC, TRIP_ARRIVE_FLOOR_SOC,
-    TRIP_CHECK_MS, TRIP_STALL_MS, TripLate, Uuid, alarm_params, arrival_soc, clearly_sooner,
-    fell_faster_than_drains,
+    SOC_JUMP, SOC_JUMP_WINDOW_MS, SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, SocJump,
+    TRIP_ARRIVE_CLEAR_SOC, TRIP_ARRIVE_FLOOR_SOC, TRIP_CHECK_MS, TRIP_STALL_MS, TripLate, Uuid,
+    alarm_params, arrival_soc, clearly_sooner, fell_faster_than_drains,
 };
 
 /// The rise in `SoC` that counts as a charge making progress.
@@ -96,9 +96,9 @@ impl FleetCore {
     /// Raises, for each robot, what its last charge ended on or what keeps it
     /// from any charger: [`CHARGE_STOPPED_CODE`], [`CHARGE_FAILED_CODE`],
     /// [`CHARGE_SOC_JUMP_CODE`], [`CHARGE_TRIP_LATE_CODE`],
-    /// [`PULLED_OFF_CHARGER_CODE`], [`CHARGE_HELD_UNFIT_CODE`] and
-    /// [`CHARGE_WAITING_CODE`], and clears each once it no longer holds. A
-    /// silent robot's stand as they are.
+    /// [`PULLED_OFF_CHARGER_CODE`], [`CHARGE_HELD_UNFIT_CODE`],
+    /// [`CHARGE_WAITING_CODE`] and [`SOC_UNKNOWN_CODE`], and clears each once it
+    /// no longer holds. A silent robot's stand as they are.
     pub(super) fn signal_charge_trouble(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
         let stands: Vec<(Option<EquipmentStep>, bool)> = self
@@ -205,7 +205,33 @@ impl FleetCore {
 
             let alarm = self.charge_waiting_alarm(input, named, &carrying, &on_work, now);
             self.stand_alarm(CHARGE_WAITING_CODE, &source, alarm);
+
+            let alarm = self.soc_unknown_alarm(input, now);
+            self.stand_alarm(SOC_UNKNOWN_CODE, &source, alarm);
         }
+    }
+
+    /// The [`SOC_UNKNOWN_CODE`] alarm for `input`'s robot once it has been heard
+    /// without its charge for [`SOC_UNKNOWN_AFTER_MS`]. A site with no charger
+    /// sends no robot to charge, so there it is not asked for.
+    fn soc_unknown_alarm(&mut self, input: &RobotInput, now: u64) -> Option<Alarm> {
+        let robot = input.robot_id;
+        if !input.heard || input.battery.is_finite() || self.chargers.is_empty() {
+            self.soc_unknown_since.remove(&robot);
+            return None;
+        }
+        let since = *self.soc_unknown_since.entry(robot).or_insert(now);
+        if now.saturating_sub(since) < SOC_UNKNOWN_AFTER_MS {
+            return None;
+        }
+        Some(Alarm::new(
+            SOC_UNKNOWN_CODE,
+            AlarmGrade::Warning,
+            "the robot does not say its battery charge, so the fleet cannot send it to charge \
+             in time — check its battery management and charge it by hand until it reads",
+            robot.to_string(),
+            now,
+        ))
     }
 
     /// The robots bound to a mission, which wait for its work to end rather than

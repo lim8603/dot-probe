@@ -124,6 +124,7 @@ pub struct SimulationReservation {
     /// The source station's work cycle, in seconds.
     pub period_secs: i64,
     pub jitter_secs: i64,
+    /// How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent.
     pub priority: i32,
     /// Stop after this many publications; `null` runs forever.
     #[serde(rename = "limit")]
@@ -142,6 +143,11 @@ pub struct SimulationReservation {
     pub version: i32,
 }
 
+/// The priority of a reservation that names none.
+fn normal_priority() -> i32 {
+    i32::from(probe_proto::order::OrderPriority::Normal)
+}
+
 /// Body of `POST /simulation-jobs/{id}/reservations` and of
 /// `PUT /simulation-reservations/{id}`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -153,7 +159,9 @@ pub struct UpsertSimulationReservation {
     pub period_secs: i64,
     #[serde(default)]
     pub jitter_secs: i64,
-    #[serde(default)]
+    /// How urgent its orders are: `0` low, `1` normal, `2` high, `3` urgent. Not
+    /// given = normal.
+    #[serde(default = "normal_priority")]
     pub priority: i32,
     #[serde(default, rename = "limit")]
     pub limit_count: Option<i64>,
@@ -216,9 +224,9 @@ fn validate_reservation(body: &UpsertSimulationReservation) -> ApiResult<()> {
             "jitter_secs must not be negative".to_owned(),
         ));
     }
-    if body.priority < 0 {
+    if probe_proto::order::OrderPriority::try_from(body.priority).is_err() {
         return Err(ApiError::Validation(
-            "priority must not be negative".to_owned(),
+            "priority must be 0 (low), 1 (normal), 2 (high) or 3 (urgent)".to_owned(),
         ));
     }
     if body.limit_count.is_some_and(|n| n < 0) {

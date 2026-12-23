@@ -303,6 +303,28 @@ async fn reservations_keep_their_order() {
     assert_eq!(full["limit"], json!(10));
     assert_eq!(full["extra_json"]["lot"], json!("L-77"));
     assert_eq!(full["steps"][0]["kind"], json!("pick"));
+    assert_eq!(full["priority"], json!(2));
+
+    // A reservation that names no priority is normal; a number that is no level
+    // is refused.
+    let named = |name: &str, priority: Option<i32>| {
+        let mut body = json!({
+            "name": name, "origin": "port-2", "destination": "port-4",
+            "payload_type": "tote", "period_secs": 720,
+        });
+        if let Some(priority) = priority {
+            body["priority"] = json!(priority);
+        }
+        body
+    };
+    let uri = format!("/api/v1/simulation-jobs/{job}/reservations");
+    let (status, unsaid) = send(&fx.app, "POST", &uri, Some(named("unsaid", None))).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {unsaid}");
+    assert_eq!(unsaid["priority"], json!(1));
+    for past in [-1, 4] {
+        let (status, _) = send(&fx.app, "POST", &uri, Some(named("past", Some(past)))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{past}");
+    }
 
     let (status, _) = send(
         &fx.app,

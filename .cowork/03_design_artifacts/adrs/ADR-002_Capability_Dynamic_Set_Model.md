@@ -130,7 +130,7 @@ impl CapabilityId {
 
 ### 결정
 1. **능력 원천 = VDA5050 3.0 Factsheet (하이브리드 거버넌스).** CapabilityId 어휘/의미는 기준정보로 관리하되, 로봇의 *보유* 능력은 factsheet(`protocolFeatures.agvActions`·`typeSpecification`·`supportedZones`)에서 자동 수집·정규화한다. 수기 선언 대체. 매핑: `actionType → CapabilityId`(Well-Known + `custom:<vendor>`).
-2. **Capacity / Attribute 정량 층 형식화.** 기존 `parameters: HashMap<CapabilityId, Value>`를 슬롯 수·최대 무게·치수·환경등급·battery·supportedZones 등 정량 속성 채널로 정식 사용(loadSpecification·physicalParameters·battery에서 급전).
+2. **Capacity / Attribute 정량 층 형식화.** 〔ADR-114 D4 가 좁힘: 무게 · 슬롯 · 주행 한계처럼 계약에 칸이 있는 것은 그 칸으로만 가고, `parameters` 는 칸이 없는 능력의 범위만 말한다〕 기존 `parameters: HashMap<CapabilityId, Value>`를 슬롯 수·최대 무게·치수·환경등급·battery·supportedZones 등 정량 속성 채널로 정식 사용(loadSpecification·physicalParameters·battery에서 급전).
 3. **매칭 계약 2단.** 배정 가능 ⟺ `required.capabilities ⊆ robot.capabilities` **∧** `∀c∈constraints: c(robot.attributes)`. 이산 부분집합 매칭에 정량 제약 만족을 추가.
 4. **매칭 granularity 2단.** 작업 배정 = coarse Capability, 실제 디스패치 = VDA5050 action 레벨.
 

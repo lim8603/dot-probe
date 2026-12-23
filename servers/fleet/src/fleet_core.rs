@@ -27,7 +27,7 @@ use probe_event::{EventLog, ProbeEvent};
 use probe_fleet_interface::CONTRACT_VERSION;
 use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
-    AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
+    AboardPayload, AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DoorPass,
     EquipmentStep, HeldRoute, HeldRouteReport, Interrupt, Kinematics, LoadAboard,
     REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReclaimAction, ReclaimVerdict, ReleaseHeld,
@@ -947,6 +947,12 @@ pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 /// starts again from the new level (see [`FleetCore::read_drain`]). Noted on
 /// the timeline for a person to tell which it was; it stands as no alarm.
 pub const SOC_FELL_CODE: &str = "robot_soc_fell";
+
+/// A heard robot has not said its charge for [`SOC_UNKNOWN_AFTER_MS`], at a site
+/// with a charger. The fleet cannot tell when it needs charging, so it keeps
+/// working until its battery runs out. It clears with the first charge reported.
+/// See ADR-114.
+pub const SOC_UNKNOWN_CODE: &str = "robot_soc_unknown";
 
 /// A robot needs charging and has had no charge cycle for
 /// [`CHARGE_WAITING_AFTER_MS`], for none of the reasons the other charge alarms
@@ -1895,6 +1901,11 @@ const TRIP_SWITCH_SHARE: f64 = 0.75;
 /// route, worth it only for a clear gain.
 const TRIP_SWITCH_GAIN_S: f64 = 60.0;
 
+/// How long (sim ms) a heard robot may leave its charge unsaid before
+/// [`SOC_UNKNOWN_CODE`] stands: well past the seconds a robot takes at start to
+/// first read its battery management.
+const SOC_UNKNOWN_AFTER_MS: u64 = 60_000;
+
 /// How long (sim ms) a robot may need charging with no charge cycle before
 /// [`CHARGE_WAITING_CODE`] stands: past the ticks between one cycle ending and
 /// the next starting.
@@ -2144,6 +2155,9 @@ pub struct FleetCore {
     /// one waiting routes to the others' chargers every [`TRIP_CHECK_MS`]
     /// rather than every tick.
     handover_checked: HashMap<Uuid, u64>,
+    /// Sim time (ms) since each heard robot has not said its charge. See
+    /// [`SOC_UNKNOWN_CODE`].
+    soc_unknown_since: HashMap<Uuid, u64>,
     /// Sim time (ms) each robot that needs charging has gone without a charge
     /// cycle since. See [`CHARGE_WAITING_CODE`].
     charge_waiting_since: HashMap<Uuid, u64>,

@@ -76,7 +76,7 @@ fn battery_of(rt: &FleetRuntime, id: Uuid) -> f64 {
     rt.robot_snapshots()
         .into_iter()
         .find(|s| s.robot_id == id)
-        .map_or(f64::NAN, |s| s.health.battery)
+        .map_or(f64::NAN, |s| s.known_battery())
 }
 
 /// Sim robot config at `(x, y)` with the standard nav caps and `vel` m/s.

@@ -946,6 +946,13 @@ async fn create(
     validate_serial(&body.serial_number)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
+    if let Some(params) = &body.capability_params_override {
+        super::capabilities::validate_params(
+            params,
+            body.capabilities_override.as_ref(),
+            Subject::Robot,
+        )?;
+    }
     let id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO robot_instances
             (model_id, serial_number, capabilities_override, capability_params_override,
@@ -975,6 +982,13 @@ async fn update(
     validate_serial(&body.serial_number)?;
     validate_seed_pose(body.seed_pose.as_ref())?;
     super::capabilities::validate_optional(body.capabilities_override.as_ref(), Subject::Robot)?;
+    if let Some(params) = &body.capability_params_override {
+        super::capabilities::validate_params(
+            params,
+            body.capabilities_override.as_ref(),
+            Subject::Robot,
+        )?;
+    }
     let updated = sqlx::query_scalar::<_, Uuid>(
         "UPDATE robot_instances SET
             model_id = $2, serial_number = $3, capabilities_override = $4,

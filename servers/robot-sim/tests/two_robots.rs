@@ -38,6 +38,7 @@ fn transfer_body() -> ProtocolBody {
 /// A pick at a port worked from the dock at `contact`.
 fn pick_at(contact: &str) -> EquipmentStep {
     EquipmentStep {
+        slot: None,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: contact.into(),

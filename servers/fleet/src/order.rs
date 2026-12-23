@@ -374,7 +374,8 @@ pub struct OrderSpec {
     /// What is wanted. Each kind carries its own parameters.
     #[serde(flatten)]
     pub intent: OrderIntent,
-    /// Priority — higher values are more urgent.
+    /// How urgent the order is beside the others: `0` low, `1` normal, `2` high,
+    /// `3` urgent.
     pub priority: u32,
     /// The upstream's opaque extra data (ADR-036). On the spec, not the
     /// aggregate: `rejection`/`cancellation` are what *we* decided, this is
@@ -388,12 +389,12 @@ pub struct OrderSpec {
 }
 
 impl OrderSpec {
-    /// Builds a spec from `intent` with priority `0` and no extra data.
+    /// Builds a spec from `intent` with the normal priority and no extra data.
     #[must_use]
     pub fn from_intent(intent: OrderIntent) -> Self {
         Self {
             intent,
-            priority: 0,
+            priority: probe_host_interface::NORMAL_PRIORITY,
             extra_json: None,
             steps: Vec::new(),
         }

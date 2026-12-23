@@ -49,6 +49,8 @@ struct RobotRow {
     manufacturer: Option<String>,
     model_capabilities: Value,
     capabilities_override: Option<Value>,
+    model_params: Value,
+    capability_params_override: Option<Value>,
     width_mm: Option<i32>,
     depth_mm: Option<i32>,
     path_deviation_mm: Option<i32>,
@@ -74,6 +76,43 @@ impl RobotRow {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// The parameters of the capabilities the unit declares, as the roster
+    /// carries them; the unit's own replace its model's, as its capabilities do.
+    ///
+    /// One of a capability it does not declare is left out: a unit that lost a
+    /// capability its model has keeps the model's row. So is one the contract
+    /// does not read, which a row saved before it was checked may hold: the
+    /// fleet refuses a whole roster for it.
+    fn declared_params(&self) -> std::collections::HashMap<String, String> {
+        let declared = self.declared_capabilities();
+        let source = self
+            .capability_params_override
+            .as_ref()
+            .unwrap_or(&self.model_params);
+        let Some(params) = source.as_object() else {
+            return std::collections::HashMap::new();
+        };
+        params
+            .iter()
+            .filter(|(id, _)| declared.contains(id))
+            .filter(
+                |(id, param)| match probe_fleet_interface::Capabilities::check_param(param) {
+                    Ok(()) => true,
+                    Err(why) => {
+                        tracing::warn!(
+                            robot = %self.serial_number,
+                            capability = %id,
+                            why,
+                            "capability parameter left out of the roster"
+                        );
+                        false
+                    }
+                },
+            )
+            .map(|(id, param)| (id.clone(), param.to_string()))
+            .collect()
     }
 }
 
@@ -179,6 +218,7 @@ pub async fn own_roster(
         // header follows the current name.
         "SELECT i.id, i.model_id, i.serial_number, mo.name AS manufacturer,
                 m.capabilities AS model_capabilities, i.capabilities_override,
+                m.capability_params AS model_params, i.capability_params_override,
                 m.width_mm, m.depth_mm, m.path_deviation_mm, m.heading_deviation_deg,
                 m.field_side_margin_mm, m.field_front_margin_mm
          FROM robot_instances i
@@ -228,7 +268,7 @@ pub async fn own_roster(
                     serial_number: row.serial_number.clone(),
                     manufacturer: row.manufacturer.clone().unwrap_or_default(),
                     capabilities: row.declared_capabilities(),
-                    capability_params: std::collections::HashMap::new(),
+                    capability_params: row.declared_params(),
                     width_mm: footprint_mm(row.width_mm),
                     depth_mm: footprint_mm(row.depth_mm),
                     path_deviation_mm: footprint_mm(row.path_deviation_mm),
@@ -1740,6 +1780,8 @@ mod tests {
             manufacturer: None,
             model_capabilities: model,
             capabilities_override: over,
+            model_params: serde_json::json!({}),
+            capability_params_override: None,
             width_mm: None,
             depth_mm: None,
             path_deviation_mm: None,
@@ -1747,6 +1789,25 @@ mod tests {
             field_side_margin_mm: 300,
             field_front_margin_mm: None,
         }
+    }
+
+    /// The unit's parameters replace its model's, and what the fleet would refuse
+    /// a whole roster for is left out: a parameter of a capability the unit does
+    /// not declare, and one saved in a shape the contract does not read.
+    #[test]
+    fn only_readable_parameters_of_declared_capabilities_go_to_the_fleet() {
+        let mut r = row(serde_json::json!(["manipulation", "docking"]), None);
+        r.model_params = serde_json::json!({
+            "manipulation": {"max_reach_mm": 900},
+            "docking": 3,
+            "navigation": {"max_slope_pct": 5},
+        });
+        let sent = r.declared_params();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent["manipulation"], r#"{"max_reach_mm":900}"#);
+
+        r.capability_params_override = Some(serde_json::json!({}));
+        assert!(r.declared_params().is_empty());
     }
 
     #[test]

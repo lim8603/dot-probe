@@ -2,10 +2,10 @@
 //! carries.
 
 use super::{
-    CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission, MissionId,
-    MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput, RobotView,
-    SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskState, TaskView, TransferDirection, Uuid,
-    WorldContext, dock_fit, payload_fit,
+    AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission,
+    MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput,
+    RobotView, SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskState, TaskView, TransferDirection,
+    Uuid, WorldContext, dock_fit, payload_fit,
 };
 
 impl FleetCore {
@@ -227,7 +227,7 @@ impl FleetCore {
         };
         let named = || {
             self.payload_type_of(mission_id)
-                .map_or_else(Vec::new, |payload| vec![payload])
+                .map_or_else(Vec::new, |payload| vec![AboardPayload::named(payload)])
         };
         let handovers: Vec<&Task> = mission
             .dag()

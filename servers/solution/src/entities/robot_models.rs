@@ -593,6 +593,11 @@ async fn create(
     Json(body): Json<UpsertRobotModel>,
 ) -> ApiResult<(StatusCode, Json<RobotModel>)> {
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
+    super::capabilities::validate_params(
+        &body.capability_params,
+        Some(&body.capabilities),
+        Subject::Robot,
+    )?;
     validate(&body)?;
     let drive_profile = checked_profile(&body.drive_profile, "drive_profile")?;
     slot_payloads_exist(&state.pool, &body.payload_slots).await?;
@@ -656,6 +661,11 @@ async fn update(
 ) -> ApiResult<Response> {
     let expected = expected_updated_at(&headers)?;
     super::capabilities::validate(&body.capabilities, Subject::Robot)?;
+    super::capabilities::validate_params(
+        &body.capability_params,
+        Some(&body.capabilities),
+        Subject::Robot,
+    )?;
     validate(&body)?;
     let drive_profile = checked_profile(&body.drive_profile, "drive_profile")?;
     slot_payloads_exist(&state.pool, &body.payload_slots).await?;

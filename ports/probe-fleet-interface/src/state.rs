@@ -263,8 +263,10 @@ pub struct RobotStateUpdated {
     pub theta: f64,
     /// Linear velocity (m/s).
     pub velocity: f64,
-    /// Battery level (0.0 – 1.0).
-    pub battery: f64,
+    /// Battery state of charge (0.0 – 1.0). `None` = the robot does not say, as
+    /// before its battery management is first read: not known, never full.
+    #[serde(default)]
+    pub battery: Option<f64>,
     /// Whether `x`/`y`/`theta` are resolved against the site map (VDA5050
     /// `agvPosition.localized`).
     ///
@@ -426,6 +428,12 @@ pub struct RobotStateUpdated {
     /// Fleet learns whether a failed transfer left the payload on the robot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<bool>,
+    /// What each slot of the payload deck reads by its own sensor, on a robot
+    /// with more than one. A slot not listed is not reported;
+    /// [`load`](Self::load) still says whether anything is aboard at all. See
+    /// ADR-114.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slot_loads: Vec<SlotLoad>,
     /// What the robot checks of itself and how far it has got: shown, never
     /// judged. `None` on a robot that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -453,6 +461,16 @@ pub struct RobotStateUpdated {
     pub handover: crate::handover::HandoverReport,
 }
 
+/// One slot's own load sensor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotLoad {
+    /// The slot's id in the robot model's payload deck.
+    pub slot: String,
+    /// `Some(true)` a payload in the slot, `Some(false)` none, `None` not
+    /// readable.
+    pub load: Option<bool>,
+}
+
 impl RobotStateUpdated {
     /// A healthy report from an automatic robot at a localized pose.
     ///
@@ -469,7 +487,7 @@ impl RobotStateUpdated {
             y,
             theta,
             velocity: 0.0,
-            battery: 1.0,
+            battery: Some(1.0),
             localized: true,
             mode: RobotModeState::Automatic,
             run_state,
@@ -493,6 +511,7 @@ impl RobotStateUpdated {
             system_reset_refusals: Vec::new(),
             ending_for_system_reset: false,
             load: None,
+            slot_loads: Vec::new(),
             self_check: None,
             drive_limits: None,
             field_stand_reach_m: None,
@@ -508,7 +527,7 @@ impl RobotStateUpdated {
             (0.0..=1.0).contains(&battery),
             "battery must be in [0.0, 1.0], got {battery}"
         );
-        self.battery = battery.clamp(0.0, 1.0);
+        self.battery = Some(battery.clamp(0.0, 1.0));
     }
 }
 
@@ -786,7 +805,7 @@ mod tests {
         assert_eq!(state.y, 2.0);
         assert_eq!(state.theta, 0.5);
         assert_eq!(state.velocity, 0.0);
-        assert_eq!(state.battery, 1.0);
+        assert_eq!(state.battery, Some(1.0));
         assert_eq!(state.run_state, RobotRunState::Idle);
     }
 
@@ -838,7 +857,7 @@ mod tests {
         let mut state =
             RobotStateUpdated::new(Uuid::new_v4(), 10.5, 20.25, 1.5, RobotRunState::Navigating);
         state.velocity = 0.75;
-        state.battery = 0.625;
+        state.battery = Some(0.625);
         state.localized = false;
         state.mode = RobotModeState::Manual;
         state.paused = true;

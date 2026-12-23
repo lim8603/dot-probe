@@ -480,17 +480,11 @@ impl RobotSnapshot {
         self.not_ready().is_none()
     }
 
-    /// The state of charge as reported, `NaN` before the robot first reports.
-    ///
-    /// The `0.0` held until then is a placeholder: read as an empty battery, it
-    /// raises the charge alarms at their highest grade on every robot at start.
+    /// The state of charge as the decision core reads it: `NaN` before the robot
+    /// first reports and while it does not say.
     #[must_use]
     pub fn known_battery(&self) -> f64 {
-        if self.reported {
-            self.health.battery
-        } else {
-            f64::NAN
-        }
+        self.health.battery.unwrap_or(f64::NAN)
     }
 
     /// Why this robot takes no new work now, the first reason that applies; `None`
@@ -616,9 +610,9 @@ pub const NOT_LOCALIZED: &str = "not_localized";
 /// The mode is **not** an input: graded by mode, a robot under a person's hand
 /// would read as healthy and idle, and the Fleet would assign it work. Health is
 /// about health; whether we may use the robot is [`RobotSnapshot::is_available`].
-fn grade_for(fault: RobotFaultState, battery: f64) -> HealthGrade {
+fn grade_for(fault: RobotFaultState, battery: Option<f64>) -> HealthGrade {
     if fault.is_clear() {
-        if battery < 0.1 {
+        if battery.is_some_and(|soc| soc < 0.1) {
             HealthGrade::Degraded
         } else {
             HealthGrade::Nominal
@@ -902,6 +896,14 @@ mod tests {
 
         snap.apply_state(&state(RobotRunState::Idle, 0.05));
         assert!((snap.known_battery() - 0.05).abs() < f64::EPSILON);
+
+        // A robot that stops saying it is not known again, and not failing for it.
+        let mut unsaid = state(RobotRunState::Idle, 0.05);
+        unsaid.battery = None;
+        snap.apply_state(&unsaid);
+        assert!(snap.known_battery().is_nan());
+        assert_eq!(snap.health.grade, HealthGrade::Nominal);
+        assert!(snap.is_available());
     }
 
     #[test]

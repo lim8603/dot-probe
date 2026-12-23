@@ -251,6 +251,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
 
     RobotStateUpdated {
         doors_left_open: Vec::new(),
+        slot_loads: Vec::new(),
         system_reset_refusals: Vec::new(),
         ending_for_system_reset: false,
         robot_id,
@@ -258,7 +259,7 @@ pub fn state_to_robot_state_updated(state: &Vda5050State, robot_id: Uuid) -> Rob
         y,
         theta,
         velocity,
-        battery: state.battery_state.state_of_charge / 100.0,
+        battery: Some(state.battery_state.state_of_charge / 100.0),
         localized,
         mode: operating_mode_from_vda5050(state.operating_mode),
         run_state: run_state_from_vda5050(state.driving),
@@ -939,7 +940,11 @@ mod tests {
         assert_eq!(updated.y, 10.0);
         assert_eq!(updated.theta, 1.0);
         assert!((updated.velocity - 1.0).abs() < 1e-10);
-        assert!((updated.battery - 0.75).abs() < 1e-10);
+        assert!(
+            updated
+                .battery
+                .is_some_and(|soc| (soc - 0.75).abs() < 1e-10)
+        );
         assert_eq!(updated.mode, RobotModeState::Automatic);
         assert_eq!(updated.run_state, RobotRunState::Navigating);
         assert!(updated.fault.is_clear());

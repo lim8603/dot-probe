@@ -577,6 +577,13 @@ message RobotConfig {
   string serial_number = 2;
   string manufacturer = 3;
   repeated string capabilities = 4;
+  // How far a declared capability goes, by capability id: the text of a JSON object of
+  // named terms. A term named `max_…` or `min_…` is a number the robot takes up to, or
+  // down to, that value included; any other term is the one value, or the array of
+  // values, it takes. A name ends with its unit (`max_reach_mm`). For what no field of
+  // this message carries: weights, slots and drive limits have their own. A roster is
+  // refused when an entry is not such an object or names a capability the robot does
+  // not declare. The fleet does not match work by them yet (ADR-114).
   map<string, string> capability_params = 5;
   // The robot model's footprint (mm); 0 = not entered. The fleet judges a robot
   // off the route network beyond 1.5 times the longer side.

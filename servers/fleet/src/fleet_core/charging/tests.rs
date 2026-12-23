@@ -22,10 +22,11 @@ use super::super::{
     HostOrderState, Interrupt, InterruptIntent, LONG_WAIT_AFTER_MS, MissionId, MissionState,
     NAVIGATE, OrderState, Overrides, PORT_PROTOCOL_MISSING_CODE, PULLED_OFF_CHARGER_CODE, ParkMove,
     PinnedProtocol, ProbeEvent, ProtocolExecutor, ROUTE_UNAVAILABLE_CODE, Reach, RejectionReason,
-    ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE, STOP_WAITING_CODE,
-    Settlement, SitePolicy, TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S,
-    TRIP_SWITCH_SHARE, TaskBinding, TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery,
-    WorldContext, WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
+    ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE,
+    SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, STOP_WAITING_CODE, Settlement, SitePolicy,
+    TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding,
+    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorldContext, WorldParts,
+    ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, CONTRACT_VERSION, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
@@ -1415,6 +1416,36 @@ fn a_robot_that_needs_charging_is_called_back_from_its_wait_move() {
         !core.charge_assignments.contains_key(&robot),
         "once its move ends"
     );
+}
+
+/// A robot heard without its charge for [`SOC_UNKNOWN_AFTER_MS`] stands
+/// [`SOC_UNKNOWN_CODE`] until it says it. The seconds at its start before its
+/// battery management is read raise nothing, and neither its silence nor the first
+/// charge it says is a fall in charge.
+#[test]
+fn a_robot_that_never_says_its_charge_stands_an_alarm() {
+    let robot = Uuid::new_v4();
+    let mut core = trip_core();
+    let ticks = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks");
+    let says = |battery: f64| vec![charge_input(robot, 100.0, 0.0, true, battery, vec![])];
+    for _ in 0..ticks {
+        core.begin_tick(&says(f64::NAN));
+        core.finish_tick();
+    }
+    assert!(
+        standing(&core, SOC_UNKNOWN_CODE, robot).is_none(),
+        "not yet"
+    );
+    for _ in 0..2 {
+        core.begin_tick(&says(f64::NAN));
+        core.finish_tick();
+    }
+    let alarm = standing(&core, SOC_UNKNOWN_CODE, robot).expect("raised");
+    assert_eq!(alarm.grade, AlarmGrade::Warning);
+
+    core.begin_tick(&says(0.85));
+    core.finish_tick();
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_none(), "said");
 }
 
 /// A robot that needs charging and has had no charge cycle for

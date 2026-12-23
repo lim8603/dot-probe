@@ -638,15 +638,14 @@ impl FleetCore {
         !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
     }
 
-    /// How urgent the order `task` works for is (higher = more urgent); 0 for
-    /// a task of no order.
+    /// How urgent the order `task` works for is (higher = more urgent); normal
+    /// for a task of no order.
     pub(super) fn task_priority(&self, task: Uuid) -> u32 {
-        let Some(mission) = self.mission_of_task(task) else {
-            return 0;
-        };
-        self.orders
-            .record_of_mission(mission)
-            .map_or(0, |r| r.order().spec().priority)
+        self.mission_of_task(task)
+            .and_then(|mission| self.orders.record_of_mission(mission))
+            .map_or(probe_host_interface::NORMAL_PRIORITY, |r| {
+                r.order().spec().priority
+            })
     }
 }
 

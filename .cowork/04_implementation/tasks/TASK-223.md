@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#311)** |
+| 상태 | **Planned (#311)** · **두 칸의 거취는 #597 에 확정**([ADR-114](../../03_design_artifacts/adrs/ADR-114_What_The_Open_Fields_Mean_Before_Going_Public.md) D5) = 선택 칸 · 표시용 |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-002 · INT-006 |
@@ -15,7 +15,7 @@
 
 ## 2. 검토 결과 (#311 · 분석 · 메인 확인)
 
-- **있는 것**: 충전기 타입 스키마(`servers/solution/src/entities/equipment_kinds.rs` Charger)에 `connector_type`(고정 열거 `CCS` · `PinContact` · `Wireless`) · `supported_voltage_v` 가 **필수 칸**으로 있다 — 운영자가 이미 입력하지만 서버 · 관제 어디에서도 읽지 않는다(메인 grep 확인). 로봇 모델은 `battery` 자유 문자열뿐(전압을 글자 안에 품음) · 커넥터 칸 없음. 관제로 가는 길: world `Equipment` 에 타입 spec 이 실리지 않음(`overlays.rs` `enrich` 가 일부러 뺌) · `RobotConfig` 에 모델 id 도 충전 칸도 없음.
+- **있는 것**: 충전기 타입 스키마(`servers/solution/src/entities/equipment_kinds.rs` Charger)에 `connector_type`(고정 열거 `CCS` · `PinContact` · `Wireless`) · `supported_voltage_v` 가 있다(#597 에 필수에서 선택 칸으로 내림) — 운영자가 이미 입력하지만 서버 · 관제 어디에서도 읽지 않는다(메인 grep 확인). 로봇 모델은 `battery` 자유 문자열뿐(전압을 글자 안에 품음) · 커넥터 칸 없음. 관제로 가는 길: world `Equipment` 에 타입 spec 이 실리지 않음(`overlays.rs` `enrich` 가 일부러 뺌) · `RobotConfig` 에 모델 id 도 충전 칸도 없음.
 - **후보 비교**: (a) 양쪽이 같은 어휘로 선언하고 맞추기 = 선형 · 기존 칸 재사용 · 운반물 `handling` 어휘 맞추기(승격 게이트 `payload_handling_covered`)와 같은 관용구 / (b) 충전기 타입에 「받는 모델 목록」 · (c) 모델에 「쓰는 충전기 목록」(이전 방식) = 곱으로 늘어나고 새 모델 · 새 충전기마다 상대편을 전부 고침 / (d) 개체 수준 덮어쓰기 = 지금 두지 않음(운영 중 끄기는 ADR-068 override 가 한다) → **(a)**.
 - **어휘 모양 (Master 「보통 제조사 전용 규격, 미래에는 모름」)**: 맞춤 열쇠 = **충전 규격 이름**(열린 어휘 — 제안 목록 + 자유 입력). 제조사 전용 규격은 이름이 전압 · 커넥터를 품으므로 둘은 표시용 정보로 두고 맞춤에 쓰지 않는다. 공용 규격이 생기면 그 이름을 제안 목록에 더한다. 고정 열거 `connector_type` 의 거취(규격 이름으로 갈음 · 표시용으로 남김)는 S0 에서 정한다.
 

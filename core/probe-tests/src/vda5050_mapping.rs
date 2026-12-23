@@ -163,7 +163,11 @@ fn state_to_probe_full_conversion() {
     // velocity = sqrt(0.8^2 + 0.6^2) = 1.0
     assert!((updated.velocity - 1.0).abs() < 1e-10);
     // battery: 42% → 0.42
-    assert!((updated.battery - 0.42).abs() < 1e-10);
+    assert!(
+        updated
+            .battery
+            .is_some_and(|soc| (soc - 0.42).abs() < 1e-10)
+    );
     assert_eq!(updated.mode, RobotModeState::Automatic);
     assert_eq!(updated.run_state, RobotRunState::Navigating);
 }

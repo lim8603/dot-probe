@@ -1951,9 +1951,20 @@ fn external_id_conflict() -> SubmitOrderResponse {
     }
 }
 
-/// Map the proto priority enum onto the domain's plain ordinal.
-fn order_priority(raw: i32) -> u32 {
-    u32::try_from(raw.max(0)).unwrap_or(0)
+/// The priority an order asks for, normal when it names none.
+///
+/// A number that names no level is refused: read as the nearest one, a mistaken
+/// value would go ahead of every order that meant its own.
+fn order_priority(raw: Option<i32>) -> Result<u32, Status> {
+    let Some(raw) = raw else {
+        return Ok(probe_host_interface::NORMAL_PRIORITY);
+    };
+    probe_proto::order::OrderPriority::try_from(raw)
+        .ok()
+        .and_then(|level| u32::try_from(i32::from(level)).ok())
+        .ok_or_else(|| {
+            Status::invalid_argument(format!("priority {raw} is not one of the four levels"))
+        })
 }
 
 /// Map the proto job sequence onto the port's (ADR-037).
@@ -2236,7 +2247,7 @@ impl OrderService for OrderGrpc {
         // can do, such as unloading the payload it carries (ADR-035 Amendment 2).
         let robot = Some(req.robot).filter(|serial| !serial.is_empty());
         let mut order = probe_host_interface::HostOrder::from_intent(external_id.clone(), intent)
-            .with_priority(order_priority(req.priority))
+            .with_priority(order_priority(req.priority)?)
             .pinned_to(robot);
         order.extra_json = order_extra_json(&req.extra_json)?;
         order.steps = order_steps(req.steps)?;
@@ -3193,6 +3204,21 @@ fn roster_from_configs(
                 )));
             }
             capabilities.add(id.as_str());
+        }
+        for (id, param) in &config.capability_params {
+            let refused = |why: String| {
+                Status::invalid_argument(format!(
+                    "robot {}: capability_params `{id}` {why}",
+                    config.serial_number,
+                ))
+            };
+            if !capabilities.has(id) {
+                return Err(refused("names a capability it does not declare".to_owned()));
+            }
+            let param = serde_json::from_str(param)
+                .map_err(|e| refused(format!("is not valid JSON: {e}")))?;
+            probe_fleet_interface::Capabilities::check_param(&param).map_err(refused)?;
+            capabilities.add_with_param(id.as_str(), param);
         }
         // 0 = not entered; the longer side sets the off-graph tolerance.
         let longer_mm = config.width_mm.max(config.depth_mm);
@@ -7367,7 +7393,7 @@ mod order_stream_tests {
                 source_zone_id: String::new(),
                 dest_zone_id: String::new(),
                 payload_type: String::new(),
-                priority: 0,
+                priority: None,
                 extra_json: String::new(),
                 steps: Vec::new(),
                 template_id: "JT-01".to_owned(),
@@ -7402,7 +7428,7 @@ mod order_stream_tests {
                 source_zone_id: String::new(),
                 dest_zone_id: String::new(),
                 payload_type: String::new(),
-                priority: 0,
+                priority: None,
                 extra_json: String::new(),
                 steps: Vec::new(),
                 template_id: "JT-01".to_owned(),
@@ -7503,7 +7529,7 @@ mod order_stream_tests {
                 source_zone_id: String::new(),
                 dest_zone_id: String::new(),
                 payload_type: String::new(),
-                priority: 0,
+                priority: None,
                 extra_json: String::new(),
                 steps: Vec::new(),
                 template_id: String::new(),
@@ -7531,7 +7557,7 @@ mod order_stream_tests {
                 source_zone_id: String::new(),
                 dest_zone_id: String::new(),
                 payload_type: String::new(),
-                priority: 0,
+                priority: None,
                 extra_json: String::new(),
                 steps: Vec::new(),
                 template_id: String::new(),
@@ -8036,6 +8062,57 @@ mod tests {
     #[test]
     fn no_extra_data_parses_to_absence() {
         assert_eq!(order_extra_json("").expect("empty is fine"), None);
+    }
+
+    /// An order that names no priority is normal, not the least urgent, and a
+    /// number that names no level is refused, not read as the most urgent.
+    #[test]
+    fn an_order_without_a_priority_is_normal_and_an_unknown_one_is_refused() {
+        use probe_proto::order::OrderPriority;
+
+        assert_eq!(order_priority(None).expect("normal"), 1);
+        for (level, rank) in [
+            (OrderPriority::Low, 0),
+            (OrderPriority::Normal, 1),
+            (OrderPriority::High, 2),
+            (OrderPriority::Urgent, 3),
+        ] {
+            assert_eq!(order_priority(Some(level.into())).expect("a level"), rank);
+        }
+        for unknown in [-1, 4, i32::MAX] {
+            let refused = order_priority(Some(unknown)).expect_err("no level");
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+        }
+    }
+
+    /// A capability's parameters reach the robot's declaration as written, and a
+    /// roster with one the contract does not read is refused, naming the robot.
+    #[test]
+    fn capability_params_reach_the_declaration_or_refuse_the_roster() {
+        let roster = |id: &str, param: &str| {
+            roster_from_configs(vec![RobotConfig {
+                robot_id: Uuid::new_v4().to_string(),
+                serial_number: "amr-1".to_owned(),
+                capabilities: vec!["manipulation".to_owned()],
+                capability_params: std::iter::once((id.to_owned(), param.to_owned())).collect(),
+                ..Default::default()
+            }])
+        };
+        let taken = roster("manipulation", r#"{"max_reach_mm": 900}"#).expect("taken");
+        assert_eq!(
+            taken[0].capabilities.param("manipulation"),
+            Some(&serde_json::json!({"max_reach_mm": 900}))
+        );
+        for (id, param) in [
+            ("manipulation", "900"),
+            ("manipulation", "{"),
+            ("manipulation", r#"{"max_reach_mm": "900"}"#),
+            ("docking", "{}"),
+        ] {
+            let refused = roster(id, param).expect_err("refused");
+            assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+            assert!(refused.message().contains("amr-1"), "{refused}");
+        }
     }
 
     #[test]

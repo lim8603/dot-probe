@@ -24,7 +24,7 @@ use probe_fleet_interface::equipment::{
 use probe_fleet_interface::handover::{BundleNotice, LayoutRef, LayoutSlot};
 use probe_fleet_interface::self_check::{CheckItem, CheckOccasion, CheckStepState};
 use probe_fleet_interface::types::{
-    AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
+    AboardPayload, AdapterAck, Capabilities, Interrupt, LoadAboard, TaskSpec, capability,
 };
 use probe_fleet_interface::{
     AlarmCategory, CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot,
@@ -175,6 +175,7 @@ fn charge_step() -> EquipmentStep {
 
 fn step(body: ProtocolBody, direction: TransferDirection) -> EquipmentStep {
     EquipmentStep {
+        slot: None,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: "N1".into(),
@@ -720,7 +721,7 @@ fn a_drop_hands_the_load_back_to_the_robots_own_sensor() {
     let mut drop = TaskSpec::new(Uuid::new_v4(), "drop")
         .with_equipment(step(load, TransferDirection::Deliver))
         .with_route(Vec::new(), linked.layout.clone());
-    drop.load = LoadAboard::Laden(vec!["tote".into()]);
+    drop.load = LoadAboard::Laden(vec![AboardPayload::named("tote")]);
     let drop = linked.work_on(&drop);
     assert_eq!(
         linked.done(drop).load,
@@ -778,7 +779,7 @@ fn a_drop_naming_the_payload_picked_drives_by_its_limits() {
     let mut drop = TaskSpec::new(Uuid::new_v4(), "drop")
         .with_equipment(step(load, TransferDirection::Deliver))
         .with_route(Vec::new(), linked.layout.clone());
-    drop.load = LoadAboard::Laden(vec!["tote".into()]);
+    drop.load = LoadAboard::Laden(vec![AboardPayload::named("tote")]);
     let drop = linked.work_on(&drop);
     let driving = linked.await_state("driving into the dock", |s| {
         s.executing_task == Some(drop) && s.velocity > 0.0
@@ -822,7 +823,7 @@ fn named_pick_failing(
     let mut pick = TaskSpec::new(Uuid::new_v4(), "pick")
         .with_equipment(step(transfer, TransferDirection::Receive))
         .with_route(Vec::new(), linked.layout.clone());
-    pick.load = LoadAboard::Laden(vec!["tote".into()]);
+    pick.load = LoadAboard::Laden(vec![AboardPayload::named("tote")]);
     let pick = linked.work_on(&pick);
     let failure = linked
         .failed(pick)
@@ -1080,13 +1081,15 @@ fn a_robot_with_a_charge_contactor_charges_at_a_charger_until_its_battery_is_ful
         capability::CHARGE_CONTACTOR,
         linked.capabilities
     );
-    // The fleet's port reads a battery full until its first frame, which comes late
-    // on a loaded host: the charge starts from the level the model gives it.
-    linked.await_state("with the battery read", |s| s.battery < 0.95);
+    // The charge starts from the level the model gives it, which the robot says once
+    // its battery management is read.
+    linked.await_state("with the battery read", |s| {
+        s.battery.is_some_and(|soc| soc < 0.95)
+    });
 
     let charge = linked.work("charge", charge_step());
     let charged = linked.done(charge);
-    assert!(charged.battery > 0.99, "full: {}", charged.battery);
+    assert!(charged.battery > Some(0.99), "full: {:?}", charged.battery);
     assert!(
         charged.x.abs() < 0.05,
         "back at the contact node: {}",
@@ -1243,7 +1246,7 @@ fn a_charge_the_fleet_keeps_on_the_charger_ends_with_the_robot_on_it() {
     task.stay_docked = true;
     let charge = linked.work_on(&task);
     let charged = linked.done(charge);
-    assert!(charged.battery > 0.99, "full: {}", charged.battery);
+    assert!(charged.battery > Some(0.99), "full: {:?}", charged.battery);
     assert!(charged.x > 0.3, "on the charger: {}", charged.x);
 }
 
@@ -1417,8 +1420,12 @@ fn a_charge_the_fleet_cancels_ends_the_usual_way_out_as_cancelled() {
     // Charging slowly enough to cancel well before the battery is full.
     let mut linked = Linked::start("charge-cancel", &charging_model("normal", 0.5, 0.00001));
     let charge = linked.work("charge", charge_step());
-    let start = linked.await_state("on the charge", |s| s.executing_task == Some(charge));
-    let charging = linked.await_state("charging", |s| s.battery > start.battery + 0.0005);
+    let start = linked.await_state("on the charge", |s| {
+        s.executing_task == Some(charge) && s.battery.is_some()
+    });
+    let charging = linked.await_state("charging", |s| {
+        s.battery > start.battery.map(|soc| soc + 0.0005)
+    });
     assert!(charging.x > 0.3, "docked at the charger: {}", charging.x);
     assert_eq!(
         linked

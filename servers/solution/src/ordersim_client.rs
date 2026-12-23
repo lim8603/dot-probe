@@ -97,7 +97,7 @@ impl ReservationRow {
             payload_type: self.payload_type.clone(),
             period_secs: u64::try_from(self.period_secs).unwrap_or_default(),
             jitter_secs: u64::try_from(self.jitter_secs).unwrap_or_default(),
-            priority: u32::try_from(self.priority).unwrap_or_default(),
+            priority: Some(self.priority),
             limit: self
                 .limit_count
                 .map(|l| u64::try_from(l).unwrap_or_default()),
@@ -143,7 +143,7 @@ fn scenario_hash(snapshot: Option<&SimulationSnapshot>) -> String {
                         r.payload_type.as_str(),
                         &r.period_secs.to_string(),
                         &r.jitter_secs.to_string(),
-                        &r.priority.to_string(),
+                        r.priority().as_str_name(),
                         &r.limit.map(|l| l.to_string()).unwrap_or_default(),
                         &r.paused.to_string(),
                         &r.extra_json,
@@ -428,7 +428,7 @@ mod tests {
             payload_type: "pallet".to_owned(),
             period_secs: period,
             jitter_secs: 0,
-            priority: 0,
+            priority: None,
             limit: None,
             paused: false,
             extra_json: String::new(),

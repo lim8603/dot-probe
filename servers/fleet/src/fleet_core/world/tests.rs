@@ -1045,7 +1045,7 @@ fn a_task_starts_with_the_load_the_robot_was_left_with() {
             .all(|(_, load)| *load == LoadAboard::Unknown),
         "{loads:?}"
     );
-    let laden = LoadAboard::Laden(vec!["pallet".to_owned()]);
+    let laden = LoadAboard::Laden(vec![probe_fleet_interface::AboardPayload::named("pallet")]);
     assert!(
         loads[picked + 1..].iter().all(|(_, load)| *load == laden),
         "{loads:?}"

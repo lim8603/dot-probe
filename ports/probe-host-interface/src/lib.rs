@@ -26,12 +26,24 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+/// The priority of an order whose upstream names none.
+pub const NORMAL_PRIORITY: u32 = 1;
+
+/// The highest priority an order can have.
+pub const URGENT_PRIORITY: u32 = 3;
+
 /// One unit of work in an order's sequence (ADR-037).
 ///
 /// VDA5050 action names: `task_type` goes to the adapter unchanged, so our own
 /// words would mean translating and shipping actions no vendor knows.
+///
+/// Exhaustive on purpose: a build that reads steps must say what it does with
+/// each kind, so a new one never runs as a drive to its target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
+#[allow(
+    clippy::exhaustive_enums,
+    reason = "a kind the reader does not know must fail its build"
+)]
 pub enum HostStepKind {
     Move,
     Pick,
@@ -184,7 +196,8 @@ pub struct HostOrder {
     /// ([`OrderIntent`]).
     #[serde(flatten)]
     pub intent: OrderIntent,
-    /// Priority — higher values are more urgent.
+    /// How urgent the order is beside the others: `0` low, [`NORMAL_PRIORITY`],
+    /// `2` high, [`URGENT_PRIORITY`].
     pub priority: u32,
     /// The upstream's own data, a JSON object carried verbatim (ADR-036).
     /// The Fleet reads none of its keys — not to admit, not to route.
@@ -209,13 +222,13 @@ pub struct HostOrder {
 }
 
 impl HostOrder {
-    /// A priority-`0` order with no extra data.
+    /// An order of [`NORMAL_PRIORITY`] with no extra data.
     #[must_use]
     pub fn from_intent(external_id: impl Into<String>, intent: OrderIntent) -> Self {
         Self {
             external_id: external_id.into(),
             intent,
-            priority: 0,
+            priority: NORMAL_PRIORITY,
             extra_json: None,
             steps: Vec::new(),
             order_id: None,
@@ -253,7 +266,7 @@ impl HostOrder {
         )
     }
 
-    /// Set the priority (higher = more urgent).
+    /// Set the priority, one of the levels of [`priority`](Self::priority).
     #[must_use]
     pub fn with_priority(mut self, priority: u32) -> Self {
         self.priority = priority;
@@ -779,8 +792,8 @@ mod tests {
     #[test]
     fn order_builder_defaults_to_lowest_priority() {
         let order = HostOrder::new("MES-1", "DOCK-1", "RACK-9", "pallet");
-        assert_eq!(order.priority, 0);
-        assert_eq!(order.with_priority(7).priority, 7);
+        assert_eq!(order.priority, NORMAL_PRIORITY);
+        assert_eq!(order.with_priority(URGENT_PRIORITY).priority, 3);
     }
 
     #[test]

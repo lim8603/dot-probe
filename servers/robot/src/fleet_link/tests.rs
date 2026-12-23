@@ -341,6 +341,7 @@ fn port_task(
     on: &BundleNotice,
 ) -> pb::DispatchRequest {
     let step = EquipmentStep {
+        slot: None,
         equipment_id: "stocker-1".into(),
         port: "A1".into(),
         contact_node: "B".into(),
@@ -2242,6 +2243,20 @@ fn a_path_leaving_a_dock_keeps_the_speed_limit_of_the_link_out() {
     assert!(job.undocks);
     assert!(job.path[0].leg.precise);
     assert_eq!(job.path[0].leg.speed_limit, Some(0.03));
+}
+
+/// A robot that works one slot refuses a task that names a slot: carried out, it
+/// would move the payload through the slot it has and answer for the one named.
+#[test]
+fn a_robot_that_does_not_choose_a_slot_refuses_a_named_one() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    let mut named = pick(&task(1), Some(rf_protocol()), &on.0);
+    named.equipment.as_mut().expect("a step").slot = "A2".into();
+    assert!(matches!(
+        link.offer(&named),
+        Dispatch::Refuse(reason) if reason.contains("equipment.slot") && reason.contains("A2")
+    ));
 }
 
 /// A task's kind and its step's way go together: a pick takes, a drop hands over,
