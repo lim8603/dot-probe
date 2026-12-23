@@ -5,7 +5,7 @@ use super::{
     BTreeSet, CapabilityId, ChargeCommand, CourseChange, EndReason, FleetCore, GiveWay, HashMap,
     HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD,
     ParkMove, RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent, RouteProgress,
-    SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState, Uuid,
+    SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState, Uuid, WaitedFor,
     alarm_params, drives_by_release, stopping_way_by,
 };
 
@@ -316,6 +316,9 @@ impl FleetCore {
     pub fn interrupt_undelivered(&mut self, robot_id: Uuid, interrupt: &Interrupt) {
         match interrupt {
             Interrupt::CancelTask { task_id } => {
+                if self.yield_cancels.contains_key(task_id) {
+                    *self.yields_undelivered.entry(robot_id).or_default() += 1;
+                }
                 self.forget_cancels(*task_id);
                 // Only the cancel that made the change undoes it: once the
                 // task's try ended, the change stood (see
@@ -793,15 +796,15 @@ impl FleetCore {
 
     /// What each robot traffic holds waits for: the node it is held short of, or
     /// the zones of one that waits for zones alone.
-    fn waited_for(&self) -> HashMap<Uuid, String> {
+    fn waited_for(&self) -> HashMap<Uuid, WaitedFor> {
         let zones = self.traffic_waits.iter().map(|(robot, waits)| {
-            let zones: Vec<&str> = waits.iter().map(|w| w.zone.as_str()).collect();
-            (*robot, format!("zone {}", zones.join(", ")))
+            let zones = waits.iter().map(|w| w.zone.clone()).collect();
+            (*robot, WaitedFor::Zones(zones))
         });
         let nodes = self
             .node_waits
             .iter()
-            .map(|(robot, wait)| (*robot, wait.node.clone()));
+            .map(|(robot, wait)| (*robot, WaitedFor::Node(wait.node.clone())));
         zones.chain(nodes).collect()
     }
 

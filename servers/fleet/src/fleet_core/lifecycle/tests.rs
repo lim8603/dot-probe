@@ -1172,7 +1172,10 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
             kind: WaitKind::Node,
         },
     );
-    core.node_wait_since.insert(driver, ("M".to_owned(), since));
+    core.node_wait_since.insert(
+        driver,
+        (crate::fleet_core::WaitedFor::Node("M".to_owned()), since),
+    );
     core.no_way_round.insert(driver);
     match case {
         Case::Laden => {

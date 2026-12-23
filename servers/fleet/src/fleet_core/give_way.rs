@@ -436,6 +436,9 @@ impl FleetCore {
         let carrying = self.carrying_robots();
         let mut cancels = Vec::new();
         let mut stood = BTreeSet::new();
+        let waiting = &self.traffic_rings;
+        self.yields_undelivered
+            .retain(|robot, _| waiting.contains_key(robot));
         for ring in rings {
             // The robots traffic holds inside the field of a robot stopped on it:
             // only they can free it, and no way round frees the stopped one.
@@ -458,7 +461,10 @@ impl FleetCore {
             // One of the ring that gave way and whose move is held where it was
             // asked is not asked again: it would be sent a move held the same
             // way, round and round. Another may still free the ring.
-            let mut ranked: Vec<(YieldRank, Uuid)> = ring
+            // One whose cancel did not reach it comes after those asked less
+            // often: asked first again each tick, it would keep the ring
+            // standing while another could free it.
+            let mut ranked: Vec<(u32, YieldRank, Uuid)> = ring
                 .iter()
                 .filter(|robot| fielded.is_empty() || fielded.contains(robot))
                 .filter(|robot| !self.gave_way_in_vain(**robot, inputs))
@@ -483,7 +489,8 @@ impl FleetCore {
                         waited_ms,
                         robot: *robot,
                     };
-                    Some((rank, task))
+                    let undelivered = self.yields_undelivered.get(robot).copied();
+                    Some((undelivered.unwrap_or(0), rank, task))
                 })
                 .collect();
             ranked.sort_unstable();
@@ -518,45 +525,47 @@ impl FleetCore {
     }
 
     /// The first of `ranked` with a place to give way to that its move would set
-    /// off for. A way that at once enters a zone another robot of `ring` is in is
-    /// taken only where no robot has another: the zone may let two in on ways that
-    /// do not cross, but one kept to a single robot holds the move where it stands.
+    /// off for. Where a robot's way there is held at its first link, or at once
+    /// enters a zone another robot of `ring` is in, it is looked at again keeping
+    /// off that link's end, until it has no other way to leave by. A way into such
+    /// a zone is taken only where no robot has another: the zone may let two in on
+    /// ways that do not cross, but one kept to a single robot holds the move where
+    /// it stands.
     fn one_to_give_way<'a>(
         &mut self,
-        ranked: &[(YieldRank, Uuid)],
+        ranked: &[(u32, YieldRank, Uuid)],
         inputs: &'a [RobotInput],
         ring: &[Uuid],
     ) -> Option<Asked<'a>> {
         let mut through_a_zone = None;
-        for (rank, task) in ranked {
+        for (_, rank, task) in ranked {
             let robot = rank.robot;
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
                 continue;
             };
-            let Some((node, off)) = self.give_way_place(input, inputs, ring) else {
-                continue;
-            };
-            let way = self.way_aside(input, &node, &off);
-            if way
-                .as_deref()
-                .is_some_and(|way| self.way_out_held_by(robot, way, inputs, ring))
-            {
-                tracing::debug!(%robot, %node, ?ring, "a robot of a ring would give way on a move the others hold where it stands");
-                continue;
+            let mut shut = BTreeSet::new();
+            while let Some((node, off)) = self.give_way_place(input, inputs, ring, &shut) {
+                let way = self.way_aside(input, &node, &off).unwrap_or_default();
+                let held = self.way_out_held_by(robot, &way, inputs, ring);
+                let zone = !held && self.enters_a_zone_of(input, &way, inputs, ring);
+                let asked = Asked {
+                    input,
+                    task: *task,
+                    node,
+                    off,
+                };
+                if !held && !zone {
+                    return Some(asked);
+                }
+                if zone {
+                    through_a_zone.get_or_insert(asked);
+                } else {
+                    tracing::debug!(%robot, node = %asked.node, ?ring, "a robot of a ring would give way on a move the others hold where it stands");
+                }
+                if !way.get(1).is_some_and(|first| shut.insert(first.clone())) {
+                    break;
+                }
             }
-            let zone = way
-                .as_deref()
-                .is_some_and(|way| self.enters_a_zone_of(input, way, inputs, ring));
-            let asked = Asked {
-                input,
-                task: *task,
-                node,
-                off,
-            };
-            if !zone {
-                return Some(asked);
-            }
-            through_a_zone.get_or_insert(asked);
         }
         through_a_zone
     }
@@ -604,8 +613,10 @@ impl FleetCore {
             .map(|(_, route)| route)
     }
 
-    /// Whether the first link of `route` takes `input`'s robot into a zone, one it
-    /// is not in, where another robot of `ring` stands or is let in.
+    /// Whether `input`'s robot, let drive `route`, would first have to be let into
+    /// a zone where another robot of `ring` stands or is let in: one of those its
+    /// first release asks for together before it leaves its node (see
+    /// [`WorldContext::first_release`]).
     fn enters_a_zone_of(
         &self,
         input: &RobotInput,
@@ -617,13 +628,13 @@ impl FleetCore {
             return false;
         };
         let (x, y) = input.position;
-        let ahead = world.next_hop_zones(
-            &route[..route.len().min(2)],
-            x,
-            y,
-            &world.zones_of(x, y),
-            RouteProgress::Next(0),
-        );
+        let window = world.release_window(route, 0);
+        let ahead = world
+            .route_entries(route, x, y, &world.zones_of(x, y), 0, window)
+            .into_iter()
+            .find(|(stop, _)| *stop == 0)
+            .map(|(_, zones)| zones)
+            .unwrap_or_default();
         let in_ring = |robot: &Uuid| *robot != input.robot_id && ring.contains(robot);
         let stands_in = |zone: &str| {
             inputs
@@ -676,12 +687,14 @@ impl FleetCore {
     /// on, which frees nothing; with none and the site's
     /// [`GiveWayTo::FreeNode`], a plain node by the same rules; each first
     /// among the places reached without passing another robot's route end (see
-    /// [`Self::aside_place`]). `None` where it has nowhere to go.
+    /// [`Self::aside_place`]). Its move keeps off the nodes `shut` too. `None`
+    /// where it has nowhere to go.
     fn give_way_place(
         &mut self,
         input: &RobotInput,
         inputs: &[RobotInput],
         ring: &[Uuid],
+        shut: &BTreeSet<String>,
     ) -> Option<(String, BTreeSet<String>)> {
         let others: Vec<&RobotInput> = inputs
             .iter()
@@ -690,6 +703,7 @@ impl FleetCore {
         let off: BTreeSet<String> = others
             .iter()
             .flat_map(|other| self.nodes_held_ahead(other))
+            .chain(shut.iter().cloned())
             .collect();
         let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();
         let at = self
@@ -699,6 +713,7 @@ impl FleetCore {
             .map(str::to_owned);
         let clear = |world: &WorldContext, n: &RouteNode| {
             at.as_deref() != Some(n.id.as_str())
+                && !shut.contains(&n.id)
                 && ways
                     .iter()
                     .all(|way| !way.contains(&n.id) && !world.inside_a_lane_of(&n.id, way))

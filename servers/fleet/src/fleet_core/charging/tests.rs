@@ -460,6 +460,43 @@ fn a_charging_robot_is_let_go_only_for_work_it_would_take() {
     assert!(!let_go(0.35, true), "another robot may have the work");
 }
 
+/// Work sent to a robot yet to answer is not offered on: the free robot goes to
+/// the work behind it, and the charging one charges on.
+#[test]
+fn work_awaiting_its_robots_answer_takes_no_other_robot() {
+    let (answering, free, charging) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut core = charge_core();
+    core.set_charge_policy(&probe_fleet_interface::policy::Charge {
+        release_for_work_soc: 0.5,
+        ..probe_fleet_interface::policy::Charge::default()
+    });
+    core.begin_tick(&[charge_input(charging, 0.0, 0.0, true, 0.2, vec![])]);
+    core.charge_assignments
+        .get_mut(&charging)
+        .expect("a charge cycle")
+        .stage = ChargeStage::Charging;
+    let (first, sent) = nav_mission_to("M");
+    let (second, behind) = nav_mission_to("M");
+    core.submit_mission(first).unwrap();
+    core.submit_mission(second).unwrap();
+    core.set_awaited_answers([sent].into());
+    let decision = core.begin_tick(&[
+        charge_input(answering, 0.0, 0.0, false, 0.9, vec![]),
+        charge_input(free, 0.0, 0.0, true, 0.9, vec![]),
+        charge_input(charging, 20.0, 0.0, false, 0.7, vec![]),
+    ]);
+    let given: Vec<(Uuid, Uuid)> = decision
+        .dispatches
+        .iter()
+        .map(|d| (d.task_uuid, d.robot_id))
+        .collect();
+    assert_eq!(given, [(behind, free)]);
+    assert_eq!(
+        core.charge_assignments[&charging].stage,
+        ChargeStage::Charging
+    );
+}
+
 /// Where the site asks, an urgent order no other robot can take lets a charging
 /// robot go at a lower charge than other work does, down to its own floor. One
 /// that only waiting made urgent goes by the floor of any work.

@@ -4105,6 +4105,146 @@ fn a_ring_of_a_zone_wait_and_a_node_wait_gives_way() {
     }
 }
 
+/// [`zone_off_a_lane_end`] with two wait nodes for the robot at `N3`: `W1`, the
+/// nearer, through the zone, and `H`, clear of it.
+fn zone_off_a_lane_end_with_two_ways_aside() -> (Vec<RouteNode>, Vec<RouteLink>, Vec<Zone>) {
+    let (mut nodes, mut links, zones) = zone_off_a_lane_end();
+    nodes.push(wait_at("W1", 1.0, -2.0));
+    nodes.push(wait_at("H", 0.0, -3.0));
+    links.extend(two_way("CHW1", "CH", "W1"));
+    links.extend(two_way("N3H", "N3", "H"));
+    (nodes, links, zones)
+}
+
+/// Only `A` may give way, `B` being laden. The nearer place it could go to lies
+/// through the zone `B` holds, so it goes to the farther one and both drive on.
+#[test]
+fn a_robot_gives_way_past_the_place_it_could_not_set_off_for() {
+    let (nodes, links, zones) = zone_off_a_lane_end_with_two_ways_aside();
+    let scene = Scene::new(nodes, &links, zones)
+        .sent("A", &["N3", "CH", "X"])
+        .sent("B", &["N1", "N3", "G"])
+        .laden("B")
+        .laden_holding();
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert_eq!(outcome.cancels, BTreeMap::from([("A", 1)]), "{outcome:#?}");
+        assert!(
+            outcome.stood["A"].contains("H") && !outcome.stood["A"].contains("W1"),
+            "{outcome:#?}"
+        );
+    }
+}
+
+/// Every way off `N3` enters a free zone and then, along the same link, the one
+/// `B` stands in: both are asked for before a robot leaves `N3`, so a move of
+/// `A`'s would never set off, and `B` is the one asked, whichever ranks first.
+#[test]
+fn a_way_aside_through_two_zones_on_one_link_is_read_as_traffic_asks_for_it() {
+    let (nodes, links, mut zones) = zone_off_a_lane_end();
+    zones.push(columns("E", 0.2, 0.4));
+    let scene = Scene::new(nodes, &links, zones)
+        .sent("A", &["N3", "CH", "X"])
+        .sent("B", &["N1", "N3", "G"]);
+    // Robots alike otherwise rank by id, which each run draws anew.
+    for run in 0..16 {
+        let outcome = scene.run_whole(run % 2 == 1);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert_eq!(outcome.cancels, BTreeMap::from([("B", 1)]), "{outcome:#?}");
+    }
+}
+
+/// A robot of a ring whose cancel does not reach it is asked again only after
+/// the other: the one that hears frees the ring.
+#[test]
+fn a_robot_that_does_not_hear_it_is_to_give_way_lets_another_be_asked() {
+    let (nodes, links, zones) = zone_off_a_lane_end_with_two_ways_aside();
+    let mut core = Scene::new(nodes, &links, zones).core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut inputs = Vec::new();
+    for (robot, at, route) in [
+        (a, (0.0, 0.0), ["N3", "CH", "X"]),
+        (b, (STEP, STEP), ["N1", "N3", "G"]),
+    ] {
+        let (mission, work) = nav_mission_to(route[2]);
+        core.submit_mission(mission).expect("an order");
+        core.take_route(robot, work, route.map(str::to_owned).to_vec(), at);
+        core.confirm_dispatch(work, robot);
+        inputs.push(input(robot, at.0, at.1, false));
+    }
+    core.traffic_waits.insert(
+        a,
+        vec![ZoneWait {
+            zone: "Z".to_owned(),
+            standing: vec![b],
+            granted: Vec::new(),
+        }],
+    );
+    core.node_waits.insert(
+        b,
+        NodeWait {
+            node: "N3".to_owned(),
+            holders: vec![a],
+            kind: WaitKind::Lane,
+        },
+    );
+    core.find_wait_rings(&inputs);
+    let mut asked = Vec::new();
+    for _ in 0..4 {
+        assert!(core.reroute_blocked(&inputs).is_empty(), "no way round");
+        let cancels = core.give_way(&inputs);
+        assert_eq!(cancels.len(), 1);
+        asked.push(cancels[0].robot_id);
+        core.interrupt_undelivered(cancels[0].robot_id, &cancels[0].interrupt);
+    }
+    assert_ne!(asked[0], asked[1], "the other is asked next");
+    assert_eq!(
+        asked[2..],
+        asked[..2],
+        "and they take turns while none hears"
+    );
+}
+
+/// A robot let into the zones it waited for that then waits for a node has
+/// waited for the node from now, whatever the zone and the node are named.
+#[test]
+fn a_wait_for_a_node_begins_anew_after_one_for_a_zone() {
+    let (nodes, links, zones) = zone_off_a_lane_end();
+    let mut core = Scene::new(nodes, &links, zones).core();
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    core.traffic_waits.insert(
+        a,
+        vec![ZoneWait {
+            zone: "Z".to_owned(),
+            standing: vec![b],
+            granted: Vec::new(),
+        }],
+    );
+    core.reroute_blocked(&[]);
+    let first = core.node_wait_since[&a].1;
+    core.clock.advance(DEFAULT_TICK_DT_MS).expect("a clock");
+    core.reroute_blocked(&[]);
+    assert_eq!(core.node_wait_since[&a].1, first, "the same wait");
+    core.traffic_waits.clear();
+    core.node_waits.insert(
+        a,
+        NodeWait {
+            node: "zone Z".to_owned(),
+            holders: vec![b],
+            kind: WaitKind::Node,
+        },
+    );
+    core.reroute_blocked(&[]);
+    assert!(core.node_wait_since[&a].1 > first, "another wait");
+}
+
 /// A ring of three with a zone wait in it: `A` at `N3` waits for the zone `B`
 /// stands in, `B` for the node `C` stands at, and `C` for `N3`. None has a way
 /// round, so one gives way, once, and all three drive to their ends.

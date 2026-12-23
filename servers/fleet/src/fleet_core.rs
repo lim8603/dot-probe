@@ -2271,7 +2271,8 @@ pub struct FleetCore {
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
-    /// Dispatches sent whose answer the runtime still awaits. See
+    /// Dispatches sent whose answer the runtime still awaits: no work to offer
+    /// meanwhile, as a robot may have it already. See
     /// [`set_awaited_answers`](Self::set_awaited_answers).
     awaited_answers: HashSet<Uuid>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
@@ -2418,7 +2419,10 @@ pub struct FleetCore {
     changed_at: HashMap<Uuid, CourseChange>,
     /// Since when (sim ms) each robot traffic holds has waited for what it waits
     /// for: another's node or lane, or, waiting for zones alone, the zones.
-    node_wait_since: HashMap<Uuid, (String, u64)>,
+    node_wait_since: HashMap<Uuid, (WaitedFor, u64)>,
+    /// How many cancels asking each robot of a ring to give way did not reach it
+    /// since the ring stands. See [`FleetCore::give_way`].
+    yields_undelivered: HashMap<Uuid, u32>,
     /// The flow cap the fleet holds each robot that takes one to, for the try
     /// of the task its release is for: dropped with that release. See
     /// [`speed_cap`].
