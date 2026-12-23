@@ -333,6 +333,37 @@ test('layout editor - draw zone -> edit properties -> save -> stored on the serv
   expect(doc.data.zones[0].polygon.length).toBeGreaterThanOrEqual(3);
 });
 
+test('layout editor - equipment that cannot be read and a save that fails say why', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const seed = await seedSolution(request, auth, 'refused');
+  await page.route('**/api/v1/equipments?*', (route) =>
+    route.fulfill({ status: 500, json: { error: 'the equipment is locked' } }),
+  );
+  await page.route('**/api/v1/solutions/*/overlay', (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 500, json: { error: 'the overlay is locked' } })
+      : route.continue(),
+  );
+  await page.goto(`/solutions/${seed.solutionId}/layout`);
+  const canvas = page.getByTestId('layout-canvas');
+  await expect(canvas.locator('.ol-viewport canvas').first()).toBeVisible();
+  await page.getByTestId('editor-panel-tabs').getByRole('button', { name: '배치' }).click();
+  await expect(page.getByText('설비 목록을 불러오지 못했습니다: the equipment is locked')).toBeVisible();
+
+  const box = (await canvas.boundingBox())!;
+  await selectZoneTool(page);
+  await drawPolygon(page, [
+    [box.x + box.width * 0.25, box.y + box.height * 0.25],
+    [box.x + box.width * 0.6, box.y + box.height * 0.25],
+    [box.x + box.width * 0.6, box.y + box.height * 0.45],
+  ]);
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('오버레이 저장에 실패했습니다: the overlay is locked')).toBeVisible();
+  // Nothing was saved, so what was drawn is still a change to save.
+  await expect(page.getByText('변경사항 있음')).toBeVisible();
+});
+
 test('layout editor - undo/redo reverts a drawing', async ({ page, request }) => {
   const token = await apiToken(request);
   const auth = { headers: { authorization: `Bearer ${token}` } };

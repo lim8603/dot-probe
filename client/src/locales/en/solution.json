@@ -2645,6 +2645,7 @@
     "picker": {
       "placing": "{{name}} — click where it goes",
       "loading": "Loading equipment…",
+      "loadFailed": "Could not load equipment: {{detail}}",
       "empty": "No equipment registered — register some in master data first",
       "unplaced": "Unplaced",
       "placedHere": "On this drawing",

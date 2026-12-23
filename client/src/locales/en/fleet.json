@@ -1182,6 +1182,7 @@
       "template": "Job template",
       "selectTemplate": "Choose a template",
       "noTemplates": "No job templates are registered.",
+      "templatesError": "Could not load job templates: {{detail}}",
       "bindings": "Fill the slots",
       "noBindings": "This template has no slots to fill — it submits as is.",
       "pickTemplateFirst": "Pick a job template first.",
@@ -1210,6 +1211,7 @@
     "addSerial": "Add {{serial}} as typed",
     "selectLocation": "Select a point",
     "noLocations": "The live solution has no zones or equipment.",
+    "locationsError": "Could not load the live solution's zones and equipment: {{detail}}",
     "loc": {
       "zone": "Zone",
       "equipment": "Equipment"
@@ -1226,7 +1228,8 @@
       "selectDest": "Destination point",
       "payload": "Payload",
       "selectPayload": "Select a payload",
-      "noPayloads": "No payloads registered."
+      "noPayloads": "No payloads registered.",
+      "payloadsError": "Could not load payloads: {{detail}}"
     },
     "notice": {
       "sw": "{{line}} {{version}} update order added · {{count}} missions",
