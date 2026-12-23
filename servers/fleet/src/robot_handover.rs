@@ -116,8 +116,9 @@ pub struct LayoutNotices {
     pub generation: u64,
 }
 
-/// The robot settings part of a handover: what the robot's model sets on it,
-/// `None` for a robot no roster declares, and the generation of the scope.
+/// The robot settings part of a handover: what the robot's model sets on it, set
+/// to nothing for a robot no roster declares, `None` before the solution's
+/// handover, and the generation of the scope.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsNotice {
     pub settings: Option<RobotSettings>,

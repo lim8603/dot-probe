@@ -134,10 +134,10 @@ impl FleetSignalService for FleetSignal {
         let ticket = hold_ticket(req.envelope.as_ref()).map_err(Status::invalid_argument)?;
 
         // Look the robot up in the ledger; an unknown robot records no signal
-        // (`accepted = false`). The Fleet and the Solution disagreeing on the
-        // roster is for an operator to fix, not a reason to record a signal about a
-        // ghost. The row keeps the serial the robot goes by now, for people.
-        let robot: Option<(uuid::Uuid, String)> = match uuid::Uuid::parse_str(robot_id) {
+        // (`accepted = false`), and the hold the fleet keeps for it is ended. The
+        // row keeps the serial the robot goes by now, for people.
+        let named = uuid::Uuid::parse_str(robot_id);
+        let robot: Option<(uuid::Uuid, String)> = match named {
             Ok(id) => sqlx::query_as("SELECT id, serial_number FROM robot_instances WHERE id = $1")
                 .bind(id)
                 .fetch_optional(&self.pool)
@@ -147,6 +147,9 @@ impl FleetSignalService for FleetSignal {
         };
 
         let Some((instance_id, serial)) = robot else {
+            if let Ok(gone) = named {
+                end_hold_of_unknown(self.pool.clone(), gone, release_id.to_owned(), ticket);
+            }
             return Ok(Response::new(pb::RobotReadyForUpdateResponse {
                 envelope: None,
                 accepted: false,
@@ -171,6 +174,35 @@ impl FleetSignalService for FleetSignal {
             reason: String::new(),
         }))
     }
+}
+
+/// Tells the fleets that the update `ticket` holds `robot` for is cancelled,
+/// because the ledger has no such robot: with no row in the update history, no
+/// person could end the hold. Nothing is installing on it, for a robot with an
+/// unfinished update is not deleted.
+///
+/// Not waited on, as the fleet that is to hear it is waiting for the answer to
+/// its signal. One that does not hear it signals again.
+fn end_hold_of_unknown(pool: PgPool, robot: uuid::Uuid, release_id: String, ticket: uuid::Uuid) {
+    tokio::spawn(async move {
+        let cancelled = crate::fleet_client::UpdateOutcome::Cancelled;
+        match crate::fleet_client::deliver_update_outcome(
+            &pool,
+            robot,
+            &release_id,
+            ticket,
+            cancelled,
+        )
+        .await
+        {
+            Ok(taken) => {
+                tracing::warn!(%robot, %release_id, %ticket, ?taken, "a fleet holds a robot this server does not know for a software update: the update is cancelled");
+            }
+            Err(err) => {
+                tracing::warn!(%err, %robot, %release_id, %ticket, "could not tell the fleet to let go of a robot this server does not know — told again at its next signal");
+            }
+        }
+    });
 }
 
 /// The hold ticket a readiness signal carries in its envelope's `correlation_id`

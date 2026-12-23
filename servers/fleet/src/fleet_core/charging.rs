@@ -1292,6 +1292,20 @@ impl FleetCore {
         }
     }
 
+    /// Whether `input`'s robot stands at `charger`'s stand or some route takes it
+    /// there, other robots left out. Without a world, it does.
+    pub(super) fn reaches_charger(
+        &self,
+        input: &RobotInput,
+        charger: &ChargerId,
+        step: Option<&EquipmentStep>,
+    ) -> bool {
+        let (node, xy) = self.charger_stand(charger, step);
+        self.world.is_none()
+            || self.stands_on(input, node.as_deref(), xy)
+            || node.is_some_and(|node| self.drive_time_to(input, &node).is_some())
+    }
+
     /// Build the nav-to-dock spec for a charge cycle, planning + attaching a
     /// route (and storing it for per-hop gating) when a world is configured, with
     /// the planner's failure beside it: a drive no route reaches does not go out
