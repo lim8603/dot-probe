@@ -263,6 +263,18 @@ test('contact, password change, lock toggle and activity', async ({ page, reques
   await expect(activity.getByText('해당 구분의 이력이 없습니다')).toBeVisible();
 });
 
+test('an activity history that cannot be read says why, and does not read as empty', async ({ page }) => {
+  await page.route('**/api/v1/users/*/activities?*', (route) =>
+    route.fulfill({ status: 500, json: { error: 'the history is locked' } }),
+  );
+  await page.goto('/master/users');
+  await searchUsername(page, ADMIN_USER);
+  await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
+  const activity = page.getByTestId('user-activity');
+  await expect(activity.getByText('활동 이력을 불러오지 못했습니다: the history is locked')).toBeVisible();
+  await expect(activity.getByText('해당 구분의 이력이 없습니다')).toHaveCount(0);
+});
+
 test('you cannot lock your own account: the button is disabled', async ({ page }) => {
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);

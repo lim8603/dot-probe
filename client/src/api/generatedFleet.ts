@@ -344,6 +344,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/{id}/priority": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /orders/{id}/priority` — changes how urgent an order waiting for a robot
+         *     is. The priority the order already has is answered as carried out. Manager and
+         *     above.
+         */
+        post: operations["change_order_priority_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{id}/settle-unreadable": {
         parameters: {
             query?: never;
@@ -830,6 +851,14 @@ export interface components {
          * @enum {string}
          */
         CarryingLive: "present" | "unknown" | "absent";
+        /** @description `POST /orders/{id}/priority` request body. */
+        ChangeOrderPriorityBody: {
+            /**
+             * Format: int32
+             * @description How urgent the order is to be: `0` low, `1` normal, `2` high, `3` urgent.
+             */
+            priority: number;
+        };
         /** @description `charge`: when robots charge and what they do once charged. */
         Charge: {
             /**
@@ -839,6 +868,17 @@ export interface components {
              * @default 0.3
              */
             low_soc: number;
+            /** @default off */
+            release_for_urgent: components["schemas"]["UrgentRelease"];
+            /**
+             * Format: double
+             * @description The least state of charge (0 – 1) a charging robot needs to be let go
+             *     for an order `release_for_urgent` names that no other robot can take.
+             *     Read only where that is not `off`; above `low_soc` then, as a robot let
+             *     go at or below that would go back to charge before it took the order.
+             * @default 0.5
+             */
+            release_for_urgent_soc: number;
             /**
              * Format: double
              * @description The least state of charge (0 – 1) a charging robot needs to be let go
@@ -1539,7 +1579,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -1655,6 +1695,11 @@ export interface components {
              */
             priority: number;
             /**
+             * @description Who set the priority it has: the order itself, the upstream or a person
+             *     since, or its waiting for a robot.
+             */
+            priority_by: components["schemas"]["PrioritySetBy"];
+            /**
              * @description `RejectionReason` discriminant name — present exactly when `state` is
              *     `Rejected` (ADR-034). A refused row that cannot say why sends the
              *     operator to the logs.
@@ -1668,6 +1713,37 @@ export interface components {
             source: string;
             /** @description `OrderState` discriminant name. */
             state: string;
+        };
+        /** @description `POST /orders/{id}/priority` response. */
+        OrderPriorityChanged: {
+            /**
+             * Format: int32
+             * @description The priority it had.
+             */
+            from: number;
+            /**
+             * Format: uuid
+             * @description The order.
+             */
+            order_id: string;
+            /**
+             * Format: int32
+             * @description The priority it has now.
+             */
+            priority: number;
+        };
+        /** @description `orders`: how orders waiting for a robot are ranked. */
+        Orders: {
+            /**
+             * Format: int64
+             * @description How long (whole seconds, 1 – 86400) an order waits at one level of
+             *     urgency before it goes up to the next. Read only where `waiting` is
+             *     `raise`.
+             * @default 1800
+             */
+            raise_after_s: number;
+            /** @default keep */
+            waiting: components["schemas"]["WaitingOrders"];
         };
         /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
@@ -1697,6 +1773,8 @@ export interface components {
             /**
              * @default {
              *       "low_soc": 0.3,
+             *       "release_for_urgent": "off",
+             *       "release_for_urgent_soc": 0.5,
              *       "release_for_work_soc": 0.8,
              *       "target_soc": 0.9,
              *       "when_done": "wait_node"
@@ -1705,6 +1783,13 @@ export interface components {
             charge: components["schemas"]["Charge"];
             /** @default auto */
             order_targets: components["schemas"]["TargetNaming"];
+            /**
+             * @default {
+             *       "raise_after_s": 1800,
+             *       "waiting": "keep"
+             *     }
+             */
+            orders: components["schemas"]["Orders"];
             /**
              * @default {
              *       "exception_report": "silent",
@@ -1741,6 +1826,11 @@ export interface components {
              */
             work: components["schemas"]["Work"];
         };
+        /**
+         * @description Who set the urgency an order has now.
+         * @enum {string}
+         */
+        PrioritySetBy: "order" | "upstream" | "person" | "waiting";
         /**
          * @description Whether a fleet that died young twice in a row holds the orders that were
          *     under way both times, for a person to look at, rather than run them again.
@@ -2561,6 +2651,16 @@ export interface components {
          * @enum {string}
          */
         UnstartedOnStop: "cancel" | "hold";
+        /**
+         * @description Which orders cut a charge short earlier than other work does. See ADR-114.
+         * @enum {string}
+         */
+        UrgentRelease: "off" | "urgent" | "high";
+        /**
+         * @description What becomes of an order's urgency while it waits for a robot. See ADR-114.
+         * @enum {string}
+         */
+        WaitingOrders: "keep" | "raise";
         /** @description `work`: what a robot does once its work is done. */
         Work: {
             /** @default wait_node */
@@ -3701,6 +3801,105 @@ export interface operations {
             };
             /** @description Missing, invalid, or non-access bearer token */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    change_order_priority_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Probe order id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeOrderPriorityBody"];
+            };
+        };
+        responses: {
+            /** @description In effect. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPriorityChanged"];
+                };
+            };
+            /** @description In effect, and not yet confirmed in the ledger. The record follows; a fleet that stops before it is written comes back with the old priority */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPriorityChanged"];
+                };
+            };
+            /** @description Not one of the four levels, or the body is not JSON */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Below Manager */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description This fleet holds no such order */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The order has ended, is already assigned to a robot, or is not taken in yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The order ledger could not be read */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet loop is not running */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

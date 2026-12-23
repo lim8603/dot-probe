@@ -980,6 +980,9 @@ pub struct OrderLive {
     pub payload_type: String,
     /// How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.
     pub priority: u32,
+    /// Who set the priority it has: the order itself, the upstream or a person
+    /// since, or its waiting for a robot.
+    pub priority_by: crate::order::PrioritySetBy,
     /// Missions this order was converted into (the console joins them against
     /// `missions` to show progress without the server pre-aggregating it).
     pub mission_ids: Vec<Uuid>,
@@ -1631,6 +1634,25 @@ pub struct RedirectHeldMission {
     /// destination completes it on arrival; any other place ends it as it would
     /// have ended when it was held, with the payload there.
     pub place: String,
+}
+
+/// `POST /orders/{id}/priority` request body.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct ChangeOrderPriorityBody {
+    /// How urgent the order is to be: `0` low, `1` normal, `2` high, `3` urgent.
+    #[schema(minimum = 0, maximum = 3)]
+    pub priority: u32,
+}
+
+/// `POST /orders/{id}/priority` response.
+#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+pub struct OrderPriorityChanged {
+    /// The order.
+    pub order_id: Uuid,
+    /// The priority it had.
+    pub from: u32,
+    /// The priority it has now.
+    pub priority: u32,
 }
 
 /// `POST /missions/{id}/resume` and `/redirect` response.

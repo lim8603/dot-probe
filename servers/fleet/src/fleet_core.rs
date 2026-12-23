@@ -1745,6 +1745,13 @@ pub struct LedgerOffer {
     /// brings back (see [`FleetCore::fleet_state_rows`]); `None` where the
     /// offer leaves those rows as they were.
     pub fleet_state: Option<Vec<crate::persist::FleetStateRow>>,
+    /// The changes ending orders made to the robots' payload memory since the
+    /// last offer, oldest first. They go with the rows they belong to: a fleet
+    /// that dies between two commits would leave an order ended and its payload
+    /// forgotten.
+    pub payload_marks: Vec<PayloadMark>,
+    /// The orders waiting raised since the last offer, oldest first.
+    pub priority_raises: Vec<PriorityChange>,
 }
 
 /// Stage of one robot's fleet-managed charge cycle. The fleet pins charging to
@@ -2185,6 +2192,12 @@ pub struct FleetCore {
     /// The least `SoC` a charging robot is let go at for work no other robot
     /// can take. See [`WORK_FROM_CHARGE_SOC`].
     release_for_work_soc: f64,
+    /// The orders that let a charging robot go at
+    /// [`release_for_urgent_soc`](Self::release_for_urgent_soc): this priority
+    /// and up. `None` = none does.
+    release_for_urgent: Option<crate::order::OrderPriority>,
+    /// The least `SoC` a charging robot is let go at for such an order.
+    release_for_urgent_soc: f64,
     /// Simulation clock — the sim-time authority (ADR-015). Supports rate
     /// scaling and pause for accelerated / frozen operation.
     clock: SimClock,
@@ -2258,6 +2271,9 @@ pub struct FleetCore {
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
+    /// Dispatches sent whose answer the runtime still awaits. See
+    /// [`set_awaited_answers`](Self::set_awaited_answers).
+    awaited_answers: HashSet<Uuid>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
     /// silent or settling since: only a steady report after that settles it.
     unanswered_doubted: HashSet<Uuid>,
@@ -2512,6 +2528,9 @@ pub struct FleetCore {
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.
     payload_marks: Vec<PayloadMark>,
+    /// Orders waiting raised since the last
+    /// [`take_priority_raises`](Self::take_priority_raises), for the order ledger.
+    priority_raises: Vec<PriorityChange>,
     /// Robots known to be empty on evidence, not memory alone: their last drop
     /// ran the equipment's handshake, or a person said nothing is aboard. Only
     /// these start a task told they are empty. See ADR-099.
@@ -2682,6 +2701,8 @@ mod lifecycle;
 mod node_holds;
 mod order_end;
 mod parking;
+mod priority;
+pub use priority::{OrderKey, PriorityChange, PriorityRefusal};
 mod progress;
 mod rejoin;
 mod restart_state;

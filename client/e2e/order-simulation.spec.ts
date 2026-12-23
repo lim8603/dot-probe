@@ -335,6 +335,26 @@ test('order sim run bar - connection and run state are separate chips and only t
   await expect(page.getByRole('button', { name: sim.runBar.reset, exact: true })).toBeVisible();
 });
 
+test('order sim run bar - a control the simulator refuses says why', async ({ page }) => {
+  await stubOrderSim(page, { running: true });
+  await page.route('**/control/stop', (route) =>
+    route.fulfill({
+      status: route.request().method() === 'OPTIONS' ? 204 : 500,
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-allow-headers': 'authorization',
+        'access-control-allow-methods': 'POST, OPTIONS',
+      },
+      ...(route.request().method() === 'OPTIONS'
+        ? {}
+        : { contentType: 'application/json', body: JSON.stringify({ error: 'the clock is held' }) }),
+    }),
+  );
+  await page.goto('/simulation/orders');
+  await page.getByRole('button', { name: sim.runBar.stop, exact: true }).click();
+  await expect(page.getByText(sim.runBar.controlFailed.replace('{{detail}}', 'the clock is held'))).toBeVisible();
+});
+
 test('order sim run bar - a stopped simulator says stopped and offers start', async ({
   page,
 }) => {

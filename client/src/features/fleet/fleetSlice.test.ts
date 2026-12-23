@@ -793,7 +793,8 @@ describe('orders', () => {
       origin: 'N-WH-N',
       destination: 'N-SHIP',
       payload_type: 'pallet',
-      priority: 0,
+      priority: 1,
+      priority_by: 'order',
       mission_ids: [],
     };
   }

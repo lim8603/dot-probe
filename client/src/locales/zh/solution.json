@@ -458,6 +458,7 @@
       "solution_package_register": "登记软件包与版本",
       "solution_forceStop": "强制停止软件",
       "fleet_override": "关闭/开启管控对象",
+      "fleet_changePriority": "更改订单优先级",
       "fleet_configRetention": "管控保留设置",
       "fleet_configComms": "管控通信中断判定设置",
       "fleet_configSwUpdate": "管控软件更新结果时限设置",
@@ -1613,6 +1614,19 @@
             "label": "投入作业最低电量",
             "hint": "有其他机器人无法承接的作业时，充电中的机器人从此电量起被派去作业"
           },
+          "release_for_urgent": {
+            "label": "有紧急订单时中断充电",
+            "hint": "若紧急订单没有其他机器人可接，充电中的机器人在达到作业最低电量之前也会被派出。因等待而自动提升的优先级不计入",
+            "values": {
+              "off": "不使用",
+              "urgent": "仅紧急",
+              "high": "高及以上"
+            }
+          },
+          "release_for_urgent_soc": {
+            "label": "紧急订单最低电量",
+            "hint": "对于紧急订单，从此电量起派出充电中的机器人。必须高于开始充电的电量"
+          },
           "when_done": {
             "label": "充电后无作业时",
             "hint": "去等待节点可让下一台机器人使用充电桩。每台机器人都有充电桩的现场可留在原处",
@@ -1670,6 +1684,20 @@
             "id": "仅 ID"
           }
         },
+        "orders": {
+          "waiting": {
+            "label": "等待中订单的优先级",
+            "hint": "提升后，即使紧急订单不断到来，较不紧急的订单也不会一直被推后。最高提升到紧急",
+            "values": {
+              "keep": "保持不变",
+              "raise": "等待时逐级提升"
+            }
+          },
+          "raise_after_s": {
+            "label": "每级等待时间",
+            "hint": "订单在同一优先级等待机器人每达到此时间，就提升一级"
+          }
+        },
         "stop": {
           "unstarted": {
             "label": "停止时未开始的作业",
@@ -1725,7 +1753,9 @@
       },
       "invalid": {
         "range": "须在 0 – 100 % 之间",
+        "aboveStart": "必须高于开始充电的电量",
         "belowTarget": "须低于结束充电",
+        "raiseSeconds": "必须是 1 – 86400 之间的整数",
         "wholeSeconds": "须为 0 或以上的整数"
       },
       "applied": "管控生效值：{{value}}",
@@ -2615,6 +2645,7 @@
     "picker": {
       "placing": "{{name}} — 请在图面上点击放置位置",
       "loading": "正在加载设备列表…",
+      "loadFailed": "无法加载设备列表：{{detail}}",
       "empty": "没有已登记的设备 — 请先在基础数据中登记",
       "unplaced": "未布置",
       "placedHere": "已在本图纸",

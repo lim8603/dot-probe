@@ -373,6 +373,34 @@ impl Ledger {
         Ok(Withdrawal::Recorded)
     }
 
+    /// Whether the order `key` names is unfinished, taken in by a tick or not;
+    /// `None` for one the ledger does not hold. An upstream's order is looked for
+    /// among those of `host_system`, an unfinished one before those that ended.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn order_is_open(
+        &self,
+        host_system: &str,
+        key: &crate::fleet_core::OrderKey,
+    ) -> Result<Option<bool>, sqlx::Error> {
+        let (id, external_id) = match key {
+            crate::fleet_core::OrderKey::Id(id) => (Some(id), None),
+            crate::fleet_core::OrderKey::External { external_id, .. } => (None, Some(external_id)),
+        };
+        sqlx::query_scalar(
+            "SELECT finished_at IS NULL FROM ledger.orders \
+              WHERE order_id = $1 OR (host_system = $2 AND external_id = $3) \
+              ORDER BY finished_at IS NULL DESC LIMIT 1",
+        )
+        .bind(id)
+        .bind(host_system)
+        .bind(external_id)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
     /// The upstream ids of `host_system`'s unfinished orders whose withdrawal
     /// was asked for and not carried out: no status after the request ends the
     /// order as the upstream's cancel, and none of its missions is held for
@@ -793,6 +821,10 @@ pub const EVENT_PAYLOAD_SETTLED: &str = "PayloadSettled";
 /// carries who and where.
 pub const EVENT_PAYLOAD_REDIRECTED: &str = "PayloadRedirected";
 
+/// A waiting order's priority changed: the event carries the levels from and to
+/// and who set it (`by`), beside the person when one did.
+pub const EVENT_PRIORITY_CHANGED: &str = "PriorityChanged";
+
 /// `PascalCase` enum names as the ledger's `snake_case` column values, so a state
 /// the fleet adds later is stored under its own name rather than a fallback.
 #[must_use]
@@ -820,13 +852,14 @@ fn submitted_json(order: &HostOrder) -> serde_json::Value {
     serde_json::to_value(submitted).unwrap_or_default()
 }
 
-/// Writes a person's act on an order; see [`Ledger::record_act`].
+/// Writes an act on an order, a person's when `actor` is given; see
+/// [`Ledger::record_act`].
 pub(crate) async fn insert_act(
     conn: &mut sqlx::PgConnection,
     order_id: Uuid,
     kind: &str,
     body: &serde_json::Value,
-    actor: &Actor,
+    actor: Option<&Actor>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO ledger.order_events \
@@ -836,8 +869,8 @@ pub(crate) async fn insert_act(
     .bind(order_id)
     .bind(kind)
     .bind(body)
-    .bind(&actor.sub)
-    .bind(&actor.role)
+    .bind(actor.map(|a| a.sub.as_str()))
+    .bind(actor.map(|a| a.role.as_str()))
     .execute(conn)
     .await?;
     Ok(())
@@ -859,7 +892,7 @@ impl Ledger {
         actor: &Actor,
     ) -> Result<(), sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
-        insert_act(&mut conn, order_id, kind, body, actor).await
+        insert_act(&mut conn, order_id, kind, body, Some(actor)).await
     }
 
     /// Keeps `row` among the rows of its robot the Solution has not taken.

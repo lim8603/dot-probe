@@ -458,6 +458,7 @@
       "solution_package_register": "소프트웨어 패키지 · 릴리즈 등록",
       "solution_forceStop": "소프트웨어 강제 종료",
       "fleet_override": "관제 객체 끄기 · 켜기",
+      "fleet_changePriority": "주문 우선순위 바꾸기",
       "fleet_configRetention": "관제 보존 설정",
       "fleet_configComms": "관제 통신 끊김 판정 설정",
       "fleet_configSwUpdate": "관제 소프트웨어 업데이트 결과 시한 설정",
@@ -1613,6 +1614,19 @@
             "label": "작업 투입 최소 충전량",
             "hint": "다른 로봇이 맡을 수 없는 작업이 있으면, 충전 중인 로봇을 이 충전량부터 작업에 내보냅니다"
           },
+          "release_for_urgent": {
+            "label": "급한 주문이 오면 충전 중단",
+            "hint": "다른 로봇이 맡을 수 없는 급한 주문이면, 작업 투입 최소 충전량에 이르기 전에도 충전 중인 로봇을 내보냅니다. 기다려서 저절로 올라간 우선순위는 세지 않습니다",
+            "values": {
+              "off": "사용 안 함",
+              "urgent": "긴급만",
+              "high": "높음 이상"
+            }
+          },
+          "release_for_urgent_soc": {
+            "label": "급한 주문 투입 최소 충전량",
+            "hint": "급한 주문에는 이 충전량부터 내보냅니다. 충전 시작보다 높아야 합니다"
+          },
           "when_done": {
             "label": "충전 뒤 일이 없으면",
             "hint": "대기 노드로 가면 다음 로봇이 충전기를 씁니다. 로봇마다 충전기가 있는 현장은 머무름",
@@ -1670,6 +1684,20 @@
             "id": "ID 만"
           }
         },
+        "orders": {
+          "waiting": {
+            "label": "기다리는 주문의 우선순위",
+            "hint": "올리면 급한 주문이 이어져도 덜 급한 주문이 끝내 밀리지 않습니다. 긴급까지 올라갑니다",
+            "values": {
+              "keep": "그대로 둠",
+              "raise": "기다리면 한 단계씩 올림"
+            }
+          },
+          "raise_after_s": {
+            "label": "한 단계 올리는 시간",
+            "hint": "한 우선순위에서 로봇을 이만큼 기다릴 때마다 한 단계 올립니다"
+          }
+        },
         "stop": {
           "unstarted": {
             "label": "정지 때 시작 안 한 작업",
@@ -1725,7 +1753,9 @@
       },
       "invalid": {
         "range": "0 – 100 % 사이여야 합니다",
+        "aboveStart": "충전 시작보다 높아야 합니다",
         "belowTarget": "충전 종료보다 낮아야 합니다",
+        "raiseSeconds": "1 – 86400 사이의 정수여야 합니다",
         "wholeSeconds": "0 이상의 정수여야 합니다"
       },
       "applied": "관제 적용 값: {{value}}",
@@ -2615,6 +2645,7 @@
     "picker": {
       "placing": "{{name}} — 도면에서 놓을 자리를 누르세요",
       "loading": "설비 목록을 불러오는 중…",
+      "loadFailed": "설비 목록을 불러오지 못했습니다: {{detail}}",
       "empty": "등록된 설비가 없습니다 — 기준정보에서 먼저 등록하세요",
       "unplaced": "미배치",
       "placedHere": "이 도면에 있음",

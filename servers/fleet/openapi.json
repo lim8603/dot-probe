@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -1201,6 +1201,126 @@
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{id}/priority": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /orders/{id}/priority` — changes how urgent an order waiting for a robot\nis. The priority the order already has is answered as carried out. Manager and\nabove.",
+        "operationId": "change_order_priority_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Probe order id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeOrderPriorityBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "In effect.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPriorityChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "In effect, and not yet confirmed in the ledger. The record follows; a fleet that stops before it is written comes back with the old priority",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderPriorityChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not one of the four levels, or the body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Below Manager",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This fleet holds no such order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The order has ended, is already assigned to a robot, or is not taken in yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The order ledger could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet loop is not running",
             "content": {
               "application/json": {
                 "schema": {
@@ -2455,6 +2575,22 @@
           "absent"
         ]
       },
+      "ChangeOrderPriorityBody": {
+        "type": "object",
+        "description": "`POST /orders/{id}/priority` request body.",
+        "required": [
+          "priority"
+        ],
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How urgent the order is to be: `0` low, `1` normal, `2` high, `3` urgent.",
+            "maximum": 3,
+            "minimum": 0
+          }
+        }
+      },
       "Charge": {
         "type": "object",
         "description": "`charge`: when robots charge and what they do once charged.",
@@ -2464,6 +2600,23 @@
             "format": "double",
             "description": "State of charge (0 – 1) at or below which an idle robot is sent to\ncharge.",
             "default": 0.3,
+            "maximum": 1,
+            "minimum": 0
+          },
+          "release_for_urgent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UrgentRelease",
+                "description": "See [`UrgentRelease`]. An order that waiting raised does not count: it is\nurgent to nobody who asked."
+              }
+            ],
+            "default": "off"
+          },
+          "release_for_urgent_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "The least state of charge (0 – 1) a charging robot needs to be let go\nfor an order `release_for_urgent` names that no other robot can take.\nRead only where that is not `off`; above `low_soc` then, as a robot let\ngo at or below that would go back to charge before it took the order.",
+            "default": 0.5,
             "maximum": 1,
             "minimum": 0
           },
@@ -3580,6 +3733,7 @@
         "enum": [
           "fleet.token_refused",
           "fleet.administrator_required",
+          "fleet.manager_required",
           "fleet.not_answering",
           "fleet.standby",
           "fleet.starting",
@@ -3596,6 +3750,10 @@
           "fleet.door_not_left_open",
           "fleet.no_world_swap_reserved",
           "fleet.order_not_unreadable",
+          "fleet.unknown_order",
+          "fleet.order_not_taken_in",
+          "fleet.order_ended",
+          "fleet.order_assigned",
           "fleet.ledger_not_reached",
           "fleet.database_not_reached",
           "fleet.setting_not_saved",
@@ -3734,6 +3892,7 @@
           "destination",
           "payload_type",
           "priority",
+          "priority_by",
           "mission_ids"
         ],
         "properties": {
@@ -3779,6 +3938,10 @@
             "description": "How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.",
             "minimum": 0
           },
+          "priority_by": {
+            "$ref": "#/components/schemas/PrioritySetBy",
+            "description": "Who set the priority it has: the order itself, the upstream or a person\nsince, or its waiting for a robot."
+          },
           "rejection_reason": {
             "type": [
               "string",
@@ -3795,6 +3958,58 @@
             "description": "`OrderState` discriminant name."
           }
         }
+      },
+      "OrderPriorityChanged": {
+        "type": "object",
+        "description": "`POST /orders/{id}/priority` response.",
+        "required": [
+          "order_id",
+          "from",
+          "priority"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The priority it had.",
+            "minimum": 0
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The order."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The priority it has now.",
+            "minimum": 0
+          }
+        }
+      },
+      "Orders": {
+        "type": "object",
+        "description": "`orders`: how orders waiting for a robot are ranked.",
+        "properties": {
+          "raise_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long (whole seconds, 1 – 86400) an order waits at one level of\nurgency before it goes up to the next. Read only where `waiting` is\n`raise`.",
+            "default": 1800,
+            "maximum": 86400,
+            "minimum": 1
+          },
+          "waiting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitingOrders",
+                "description": "See [`WaitingOrders`]."
+              }
+            ],
+            "default": "keep"
+          }
+        },
+        "additionalProperties": false
       },
       "PayloadHold": {
         "type": "object",
@@ -3877,6 +4092,8 @@
             ],
             "default": {
               "low_soc": 0.3,
+              "release_for_urgent": "off",
+              "release_for_urgent_soc": 0.5,
               "release_for_work_soc": 0.8,
               "target_soc": 0.9,
               "when_done": "wait_node"
@@ -3890,6 +4107,18 @@
               }
             ],
             "default": "auto"
+          },
+          "orders": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Orders",
+                "description": "See [`Orders`]."
+              }
+            ],
+            "default": {
+              "raise_after_s": 1800,
+              "waiting": "keep"
+            }
           },
           "payload_hold": {
             "oneOf": [
@@ -3953,6 +4182,16 @@
           }
         },
         "additionalProperties": false
+      },
+      "PrioritySetBy": {
+        "type": "string",
+        "description": "Who set the urgency an order has now.",
+        "enum": [
+          "order",
+          "upstream",
+          "person",
+          "waiting"
+        ]
       },
       "Quarantine": {
         "type": "string",
@@ -5190,6 +5429,23 @@
         "enum": [
           "cancel",
           "hold"
+        ]
+      },
+      "UrgentRelease": {
+        "type": "string",
+        "description": "Which orders cut a charge short earlier than other work does. See ADR-114.",
+        "enum": [
+          "off",
+          "urgent",
+          "high"
+        ]
+      },
+      "WaitingOrders": {
+        "type": "string",
+        "description": "What becomes of an order's urgency while it waits for a robot. See ADR-114.",
+        "enum": [
+          "keep",
+          "raise"
         ]
       },
       "Work": {

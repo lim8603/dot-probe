@@ -247,6 +247,15 @@ impl QueuedHost {
         }
     }
 
+    /// Whether an order under `external_id` waits for the next tick to take it.
+    #[must_use]
+    pub fn is_pending(&self, external_id: &str) -> bool {
+        self.lock()
+            .pending
+            .iter()
+            .any(|order| order.external_id == external_id)
+    }
+
     /// How many orders have been handed in, and how many are still waiting for
     /// the next tick to take them.
     #[must_use]

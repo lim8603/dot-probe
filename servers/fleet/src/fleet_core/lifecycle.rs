@@ -46,6 +46,17 @@ impl FleetCore {
             fleet_state,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
+        // A ledger reached after boot holds older news than what was settled since.
+        let (laden, confirmed_empty): (Vec<_>, Vec<_>) = (
+            laden
+                .into_iter()
+                .filter(|robot| !self.confirmed_empty.contains(robot))
+                .collect(),
+            confirmed_empty
+                .into_iter()
+                .filter(|robot| !self.laden.contains(robot))
+                .collect(),
+        );
         self.laden.extend(laden);
         self.confirmed_empty.extend(confirmed_empty);
         for external_id in withdrawals {
@@ -57,7 +68,7 @@ impl FleetCore {
         // clock started over, so it is moved to the same wall instant.
         let now = self.clock_reading();
         for record in &mut orders {
-            if !record.rebase_deadline(now) {
+            if !record.rebase_clocks(now) {
                 tracing::warn!(
                     "restored order {} keeps its old exposure deadline: the ledger row has no \
                      wall instant for it",

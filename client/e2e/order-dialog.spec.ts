@@ -388,6 +388,33 @@ test('order dialog - job tab: picking a template, filling its placeholders and s
   ]);
 });
 
+test('order dialog - lists that cannot be read say why, and do not read as none registered', async ({ page }) => {
+  const refuse = (pattern: RegExp | string, error: string) =>
+    page.route(pattern, (route) => route.fulfill({ status: 500, json: { error } }));
+  await refuse(/\/payloads\?/, 'the payloads are locked');
+  await refuse(/\/job-templates\?/, 'the templates are locked');
+  await openDialog(page);
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByText(ko.order.carry.payloadsError.replace('{{detail}}', 'the payloads are locked')),
+  ).toBeVisible();
+  await expect(dialog.getByText(ko.order.carry.noPayloads)).toHaveCount(0);
+  await dialog.locator('[data-order-kind="job"]').click();
+  await expect(
+    dialog.getByText(ko.order.job.templatesError.replace('{{detail}}', 'the templates are locked')),
+  ).toBeVisible();
+  await expect(dialog.getByText(ko.order.job.noTemplates)).toHaveCount(0);
+
+  // Reopened, the lists are read again: releases that fail this time say so on the software tab.
+  await dialog.getByRole('button', { name: ko.order.cancel }).first().click();
+  await refuse('**/sw-releases**', 'the releases are locked');
+  await page.locator('[data-primary-action]').click();
+  await dialog.locator('[data-order-kind="sw"]').click();
+  await expect(
+    dialog.getByText(ko.order.loadError.replace('{{detail}}', 'the releases are locked')),
+  ).toBeVisible();
+});
+
 test('order dialog - job tab: a template without placeholders submits as is', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true, order_id: 'o-5', mission_count: 1 });
   await openDialogJobs(page);
@@ -525,6 +552,23 @@ test('order dialog - a transport may name its robot, kept across carry and move'
  * Every pick field of the dialog takes what is typed: a long list of places, payloads, templates,
  * lines or versions is narrowed rather than scrolled, and Enter takes the first match.
  */
+test('order dialog - places that cannot be read say why, and do not read as an empty layout', async ({ page }) => {
+  await page.route(/\/solutions\?/, (route) =>
+    route.fulfill({ status: 200, json: { items: [SOLUTION], page: 0, page_size: 100, total: 1 } }),
+  );
+  await page.route(/\/solutions\/[^/]+\/fleet-console/, (route) => route.fulfill({ status: 200, json: { urls: [] } }));
+  await page.route(/\/solutions\/[^/]+\/overlay/, (route) =>
+    route.fulfill({ status: 500, json: { error: 'the overlay is locked' } }),
+  );
+  await openDialog(page);
+  const dialog = page.getByRole('dialog');
+  // Origin and destination both say it.
+  await expect(
+    dialog.getByText(ko.order.locationsError.replace('{{detail}}', 'the overlay is locked')),
+  ).toHaveCount(2);
+  await expect(dialog.getByText(ko.order.noLocations)).toHaveCount(0);
+});
+
 test('order dialog - every pick field is filled by typing', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true });
   await page.route(/\/job-templates/, (route) =>

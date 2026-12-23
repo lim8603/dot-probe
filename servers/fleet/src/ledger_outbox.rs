@@ -34,10 +34,10 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-use crate::fleet_core::{LedgerOffer, LedgerStamp, OrderLedgerRow};
+use crate::fleet_core::{LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange};
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
-use crate::order::OrderSource;
+use crate::order::{OrderSource, PrioritySetBy};
 
 /// Uncommitted messages past which the writer warns (once per crossing).
 /// Nothing is dropped past it; the warning is the operator's cue that the
@@ -77,20 +77,42 @@ pub struct Committed {
     pub held: Arc<HashSet<Uuid>>,
 }
 
-/// A person's act on an order — resuming, sending on or settling a held one —
-/// with who did it. Not a status for the upstream, so it is written as
-/// delivered.
+/// An act on an order — a person resuming, sending on or settling a held one,
+/// or a change of its priority. Not a status for the upstream, so it is written
+/// as delivered.
 pub struct Act {
     /// The order acted on.
     pub order_id: Uuid,
+    /// What to write. `None` when the act changed nothing: it only waits, for
+    /// `done`, behind what the ledger is still to write of the order.
+    pub event: Option<ActEvent>,
+    /// Hears once the act and the tick that carried it out are committed.
+    pub done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// What an [`Act`] writes.
+pub struct ActEvent {
     /// The event kind ([`crate::ledger::EVENT_PAYLOAD_RESUMED`], …).
     pub kind: &'static str,
     /// What was done.
     pub body: serde_json::Value,
-    /// Who did it.
-    pub actor: Actor,
-    /// Hears once the act and the tick that carried it out are committed.
-    pub done: tokio::sync::oneshot::Sender<()>,
+    /// The person who did it; `None` for the upstream or the fleet itself.
+    pub actor: Option<Actor>,
+}
+
+impl ActEvent {
+    /// The event of `change`, set by `by`, a person when `actor` is given.
+    pub(crate) fn priority(
+        change: &PriorityChange,
+        by: PrioritySetBy,
+        actor: Option<Actor>,
+    ) -> Self {
+        Self {
+            kind: crate::ledger::EVENT_PRIORITY_CHANGED,
+            body: serde_json::json!({ "from": change.from, "to": change.to, "by": by }),
+            actor,
+        }
+    }
 }
 
 /// A change to what the fleet remembers aboard a robot, made by an order's
@@ -106,6 +128,18 @@ pub struct PayloadRow {
     pub actor: Option<Actor>,
     /// Hears once the row and the tick that carried it out are committed.
     pub done: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl From<PayloadMark> for PayloadRow {
+    fn from(mark: PayloadMark) -> Self {
+        Self {
+            robot_id: mark.robot,
+            aboard: mark.aboard,
+            order_id: Some(mark.order),
+            actor: None,
+            done: None,
+        }
+    }
 }
 
 /// One row of `ledger.fleet_state` as it now stands: its body, or `None` once
@@ -220,7 +254,7 @@ impl OutboxHandle {
     pub fn act(&mut self, act: Act) {
         self.backlog.fetch_add(1, Ordering::Relaxed);
         if self.tx.send(Message::Act(Box::new(act))).is_err() {
-            tracing::warn!("order ledger writer stopped; a person's act is not recorded");
+            tracing::warn!("order ledger writer stopped; an act on an order is not recorded");
         }
     }
 
@@ -267,6 +301,16 @@ impl OutboxHandle {
     /// comes: nothing says what it holds now. The fleet state rows that
     /// changed go with the tick, those no longer offered as deleted.
     pub fn offer_stamped(&mut self, offer: LedgerOffer) -> u64 {
+        for mark in offer.payload_marks {
+            self.payload(mark.into());
+        }
+        for raise in offer.priority_raises {
+            self.act(Act {
+                order_id: raise.order,
+                event: Some(ActEvent::priority(&raise, PrioritySetBy::Waiting, None)),
+                done: None,
+            });
+        }
         if let Some(state) = offer.fleet_state {
             self.hand_over_state(state);
         }
@@ -541,10 +585,11 @@ struct Batch {
     rows: BTreeMap<Uuid, RowPatch>,
     /// Reports in the order the core made them.
     events: Vec<OrderStatusReport>,
-    /// People's acts, in the order they were carried out.
+    /// Acts on orders, in the order they were carried out.
     acts: Vec<Act>,
-    /// Robot payload memory changes, in the order they were made. They belong
-    /// to no order, so a per-order retry commits them on their own.
+    /// Robot payload memory changes, in the order they were made. A per-order
+    /// retry commits those an ending order made with that order, so none is
+    /// ended with its payload forgotten, and the rest on their own.
     payloads: Vec<PayloadRow>,
     /// Fleet state rows as they last stood, by robot and kind: a body to
     /// write, or `None` to delete. They belong to no order, as payloads.
@@ -653,6 +698,11 @@ impl Batch {
             .partition(|a| a.order_id == order_id);
         part.acts = mine;
         self.acts = rest;
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.payloads)
+            .into_iter()
+            .partition(|p| p.order_id == Some(order_id));
+        part.payloads = mine;
+        self.payloads = rest;
         part
     }
 
@@ -686,7 +736,9 @@ impl Batch {
     /// Tell each act's author that it is committed.
     fn confirm_acts(&mut self) {
         for act in self.acts.drain(..) {
-            let _ = act.done.send(());
+            if let Some(done) = act.done {
+                let _ = done.send(());
+            }
         }
         for row in self.payloads.drain(..) {
             if let Some(done) = row.done {
@@ -695,8 +747,8 @@ impl Batch {
         }
     }
 
-    /// Split off the robot payload and fleet state rows, which belong to no
-    /// order.
+    /// Split off the fleet state rows and the robot payload rows not taken with
+    /// their order: these belong to none here.
     fn take_payloads(&mut self) -> Self {
         Self {
             payloads: std::mem::take(&mut self.payloads),
@@ -802,7 +854,17 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         seqs.push(seq);
     }
     for act in &batch.acts {
-        crate::ledger::insert_act(&mut tx, act.order_id, act.kind, &act.body, &act.actor).await?;
+        let Some(event) = &act.event else {
+            continue;
+        };
+        crate::ledger::insert_act(
+            &mut tx,
+            act.order_id,
+            event.kind,
+            &event.body,
+            event.actor.as_ref(),
+        )
+        .await?;
     }
     for row in &batch.payloads {
         sqlx::query(
@@ -892,15 +954,18 @@ async fn flush(
             Ok(())
         }
         Err(sqlx::Error::Database(first)) => {
-            let ids = batch.order_ids();
             let mut failed = Batch::default();
             let mut last = None;
-            let payloads = batch.take_payloads();
-            let parts = ids
+            let mut parts: Vec<(Option<Uuid>, Batch)> = batch
+                .order_ids()
                 .into_iter()
                 .map(|id| (Some(id), batch.take_order(id)))
-                .chain((!payloads.is_empty()).then_some((None, payloads)));
-            for (id, mut part) in parts.collect::<Vec<_>>() {
+                .collect();
+            let payloads = batch.take_payloads();
+            if !payloads.is_empty() {
+                parts.push((None, payloads));
+            }
+            for (id, mut part) in parts {
                 match commit(pool, &part, system).await {
                     Ok(seqs) => {
                         publish(pool, host, &part, &seqs).await;
@@ -1179,7 +1244,7 @@ mod tests {
                 .map(|(order, n)| (*order, LedgerStamp::numbered(*n)))
                 .collect(),
             rows,
-            fleet_state: None,
+            ..LedgerOffer::default()
         }
     }
 
@@ -1294,5 +1359,29 @@ mod tests {
 
         outbox.offer_stamped(LedgerOffer::default());
         assert_eq!(outbox.wants(&held), HashSet::from([order]), "let go");
+    }
+
+    /// Where each order is retried alone, what its ending left aboard a robot
+    /// goes with it; a payload a person settled goes with no order.
+    #[test]
+    fn an_order_retried_alone_takes_its_payload_mark_along() {
+        let (order, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mark = |order_id: Option<Uuid>| {
+            Message::Payload(Box::new(PayloadRow {
+                robot_id: Uuid::new_v4(),
+                aboard: true,
+                order_id,
+                actor: None,
+                done: None,
+            }))
+        };
+        let mut batch = Batch::default();
+        for message in [mark(Some(order)), mark(None), mark(Some(other))] {
+            batch.push(message);
+        }
+        let part = batch.take_order(order);
+        assert_eq!(part.payloads.len(), 1);
+        assert_eq!(part.payloads[0].order_id, Some(order));
+        assert_eq!(batch.payloads.len(), 2);
     }
 }

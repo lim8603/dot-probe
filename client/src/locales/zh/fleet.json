@@ -547,6 +547,33 @@
       "settled_by_person": "人工处理"
     }
   },
+  "orderList": {
+    "priority": "优先级",
+    "level": {
+      "0": "低",
+      "1": "普通",
+      "2": "高",
+      "3": "紧急"
+    },
+    "levelLabel": "优先级 {{level}}",
+    "by": {
+      "order": "由订单指定",
+      "upstream": "上位系统已更改",
+      "person": "人工已更改",
+      "waiting": "因等待自动提升"
+    },
+    "change": "更改优先级",
+    "submit": "更改",
+    "failed": "无法更改：{{reason}}",
+    "raisedLine": "该优先级因等待而自动提升。更改后，等待时间从现在重新计算。",
+    "rewindBlocked": "回放期间无法更改",
+    "noneWaiting": "没有等待机器人的订单",
+    "noneAssigned": "没有已分配给机器人的订单",
+    "result": {
+      "changed": "{{order}} 优先级：{{level}}",
+      "unrecorded": "{{order}} 优先级：{{level}} — 已生效，记录随后写入"
+    }
+  },
   "held": {
     "stat": "异常等待",
     "empty": "没有异常等待的订单",
@@ -1121,6 +1148,11 @@
     "info": "信息"
   },
   "export": {
+    "order": "订单",
+    "origin": "起点",
+    "destination": "目的地",
+    "payload": "载货",
+    "prioritySetBy": "优先级设定方",
     "serial": "机器人",
     "status": "状态",
     "battery": "电量(%)",
@@ -1150,6 +1182,7 @@
       "template": "作业模板",
       "selectTemplate": "选择作业模板",
       "noTemplates": "尚未登记作业模板。",
+      "templatesError": "无法加载作业模板列表：{{detail}}",
       "bindings": "填写位点",
       "noBindings": "此模板没有需要填写的位点 — 直接提交。",
       "pickTemplateFirst": "请先选择作业模板。",
@@ -1178,6 +1211,7 @@
     "addSerial": "直接添加 {{serial}}",
     "selectLocation": "选择地点",
     "noLocations": "当前实时方案没有区域或设备。",
+    "locationsError": "无法加载当前实时方案的区域和设备：{{detail}}",
     "loc": {
       "zone": "区域",
       "equipment": "设备"
@@ -1194,7 +1228,8 @@
       "selectDest": "终点地点",
       "payload": "搬运物",
       "selectPayload": "选择搬运物",
-      "noPayloads": "尚未登记搬运物。"
+      "noPayloads": "尚未登记搬运物。",
+      "payloadsError": "无法加载搬运物列表：{{detail}}"
     },
     "notice": {
       "sw": "已添加 {{line}} {{version}} 更新订单 · {{count}} 个任务",
@@ -1340,6 +1375,7 @@
     "fleet": {
       "token_refused": "管控未接受登录信息 — 请重新登录。若持续出现，请检查服务器时钟和令牌密钥设置",
       "administrator_required": "仅管理员（Administrator）及以上可以执行",
+      "manager_required": "仅经理（Manager）及以上可以执行",
       "not_answering": "管控运行循环无响应 — 管控可能正在停止。请检查管控状态后重试",
       "standby": "备用管控不接受订单 — 请发送到主用管控",
       "starting": "管控正在启动，等待解决方案移交 — 请稍后重新发送",
@@ -1354,6 +1390,10 @@
       "door_not_left_open": "该门没有未关闭报警 — 门已关闭或他人已确认",
       "no_world_swap_reserved": "没有预约的世界替换 — 已经替换或已撤回",
       "order_not_unreadable": "这不是管控无法读取的未完成订单 — 已处理完毕或管控已重新接手",
+      "unknown_order": "管控中没有该订单 — 请重新查看列表",
+      "order_not_taken_in": "管控仍在接收该订单 — 请稍后重试",
+      "order_ended": "该订单已结束，无法更改优先级",
+      "order_assigned": "该订单已分配给机器人，无法更改优先级",
       "ledger_not_reached": "订单台账未启用或无法连接 — 请检查管控数据库",
       "database_not_reached": "无法连接管控数据库，设置未保存 — 请检查数据库后重新保存",
       "setting_not_saved": "设置保存失败，未做任何更改 — 请重新保存",

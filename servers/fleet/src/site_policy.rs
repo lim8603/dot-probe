@@ -11,7 +11,8 @@ use serde_json::Value;
 
 pub use probe_fleet_interface::policy::{
     Charge, ChargeDone, EvidenceGrade, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield,
-    PolicyDocument, Quarantine, SpeedCapMode, TargetNaming, UnstartedOnStop, WorkDone,
+    PolicyDocument, Quarantine, SpeedCapMode, TargetNaming, UnstartedOnStop, WaitingOrders,
+    WorkDone,
 };
 
 /// The site's options the fleet core acts on at every tick, read out of the
@@ -43,6 +44,10 @@ pub struct SitePolicy {
     pub give_way_to: GiveWayTo,
     /// See [`SpeedCapMode`]. `speed_cap` of the document's `traffic` object.
     pub speed_cap: SpeedCapMode,
+    /// How long (ms) an order waits for a robot at one level of urgency before
+    /// it goes up to the next; `None` = it stays as asked. The document's
+    /// `orders` object.
+    pub raise_after_ms: Option<u64>,
 }
 
 impl From<&PolicyDocument> for SitePolicy {
@@ -58,6 +63,10 @@ impl From<&PolicyDocument> for SitePolicy {
             laden_yield: doc.traffic.laden,
             give_way_to: doc.traffic.give_way_to,
             speed_cap: doc.traffic.speed_cap,
+            raise_after_ms: match doc.orders.waiting {
+                WaitingOrders::Keep => None,
+                WaitingOrders::Raise => Some(doc.orders.raise_after_s.saturating_mul(1_000)),
+            },
         }
     }
 }
@@ -133,6 +142,7 @@ mod tests {
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
             speed_cap: SpeedCapMode::Off,
+            raise_after_ms: None,
         };
         assert_eq!(SitePolicy::parse("").unwrap(), defaults);
         assert_eq!(SitePolicy::parse("{}").unwrap(), defaults);
@@ -182,6 +192,7 @@ mod tests {
                 laden_yield: LadenYield::Holds,
                 give_way_to: GiveWayTo::WaitNode,
                 speed_cap: SpeedCapMode::On,
+                raise_after_ms: None,
             }
         );
         assert!((applied.document.charge.low_soc - 0.2).abs() < 1e-12);

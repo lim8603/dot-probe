@@ -86,6 +86,20 @@ pub enum ChargeDone {
     Stay,
 }
 
+/// Which orders cut a charge short earlier than other work does. See ADR-114.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum UrgentRelease {
+    /// None: every order goes by [`Charge::release_for_work_soc`].
+    #[default]
+    Off,
+    /// Urgent orders.
+    Urgent,
+    /// Orders of high priority and urgent ones.
+    High,
+}
+
 /// Where a robot goes once its work is done and it has none left. See ADR-104.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +172,20 @@ pub enum UnstartedOnStop {
     Hold,
 }
 
+/// What becomes of an order's urgency while it waits for a robot. See ADR-114.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum WaitingOrders {
+    /// It stays as asked: a less urgent order waits as long as more urgent
+    /// ones keep coming.
+    #[default]
+    Keep,
+    /// It goes up one level each time the order has waited
+    /// [`Orders::raise_after_s`] at the level it has, up to the most urgent.
+    Raise,
+}
+
 /// Whether a fleet that died young twice in a row holds the orders that were
 /// under way both times, for a person to look at, rather than run them again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +241,18 @@ pub struct Charge {
         schema(minimum = 0.0, maximum = 1.0, default = 0.8)
     )]
     pub release_for_work_soc: f64,
+    /// See [`UrgentRelease`]. An order that waiting raised does not count: it is
+    /// urgent to nobody who asked.
+    pub release_for_urgent: UrgentRelease,
+    /// The least state of charge (0 – 1) a charging robot needs to be let go
+    /// for an order `release_for_urgent` names that no other robot can take.
+    /// Read only where that is not `off`; above `low_soc` then, as a robot let
+    /// go at or below that would go back to charge before it took the order.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(minimum = 0.0, maximum = 1.0, default = 0.5)
+    )]
+    pub release_for_urgent_soc: f64,
 }
 
 impl Default for Charge {
@@ -222,6 +262,8 @@ impl Default for Charge {
             low_soc: DEFAULT_LOW_SOC,
             target_soc: DEFAULT_TARGET_SOC,
             release_for_work_soc: DEFAULT_RELEASE_FOR_WORK_SOC,
+            release_for_urgent: UrgentRelease::default(),
+            release_for_urgent_soc: DEFAULT_RELEASE_FOR_URGENT_SOC,
         }
     }
 }
@@ -232,6 +274,8 @@ pub const DEFAULT_LOW_SOC: f64 = 0.3;
 pub const DEFAULT_TARGET_SOC: f64 = 0.9;
 /// Default [`Charge::release_for_work_soc`].
 pub const DEFAULT_RELEASE_FOR_WORK_SOC: f64 = 0.8;
+/// Default [`Charge::release_for_urgent_soc`].
+pub const DEFAULT_RELEASE_FOR_URGENT_SOC: f64 = 0.5;
 
 /// `work`: what a robot does once its work is done.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,6 +302,37 @@ pub struct Traffic {
     /// See [`SpeedCapMode`].
     pub speed_cap: SpeedCapMode,
 }
+
+/// `orders`: how orders waiting for a robot are ranked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Orders {
+    /// See [`WaitingOrders`].
+    pub waiting: WaitingOrders,
+    /// How long (whole seconds, 1 – 86400) an order waits at one level of
+    /// urgency before it goes up to the next. Read only where `waiting` is
+    /// `raise`.
+    #[cfg_attr(
+        feature = "openapi",
+        schema(minimum = 1, maximum = 86400, default = 1800)
+    )]
+    pub raise_after_s: u64,
+}
+
+impl Default for Orders {
+    fn default() -> Self {
+        Self {
+            waiting: WaitingOrders::default(),
+            raise_after_s: DEFAULT_RAISE_AFTER_S,
+        }
+    }
+}
+
+/// Default [`Orders::raise_after_s`].
+pub const DEFAULT_RAISE_AFTER_S: u64 = 1_800;
+/// Highest [`Orders::raise_after_s`]: a day.
+const MAX_RAISE_AFTER_S: u64 = 86_400;
 
 /// `stop`: what a graceful stop does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,6 +368,8 @@ pub struct PolicyDocument {
     pub work: Work,
     /// See [`Traffic`].
     pub traffic: Traffic,
+    /// See [`Orders`].
+    pub orders: Orders,
     /// See [`Stop`].
     pub stop: Stop,
     /// See [`Restart`].
@@ -311,13 +388,21 @@ const KNOWN_KEYS: &[(&str, &[&str])] = &[
     ("order_targets", &[]),
     (
         "charge",
-        &["when_done", "low_soc", "target_soc", "release_for_work_soc"],
+        &[
+            "when_done",
+            "low_soc",
+            "target_soc",
+            "release_for_work_soc",
+            "release_for_urgent",
+            "release_for_urgent_soc",
+        ],
     ),
     ("work", &["when_done"]),
     (
         "traffic",
         &["reroute_after_s", "laden", "give_way_to", "speed_cap"],
     ),
+    ("orders", &["waiting", "raise_after_s"]),
     ("stop", &["unstarted"]),
     ("restart", &["quarantine"]),
 ];
@@ -403,12 +488,36 @@ impl PolicyDocument {
             "charge.release_for_work_soc",
             self.charge.release_for_work_soc,
         )?;
+        unit(
+            "charge.release_for_urgent_soc",
+            self.charge.release_for_urgent_soc,
+        )?;
+        if self.charge.release_for_urgent != UrgentRelease::Off
+            && self.charge.release_for_urgent_soc <= self.charge.low_soc
+        {
+            return Err(PolicyError::OutOfRange {
+                key: "charge.release_for_urgent_soc".to_owned(),
+                why: format!(
+                    "must be above charge.low_soc {}, got {}",
+                    self.charge.low_soc, self.charge.release_for_urgent_soc
+                ),
+            });
+        }
         if self.charge.low_soc >= self.charge.target_soc {
             return Err(PolicyError::OutOfRange {
                 key: "charge.low_soc".to_owned(),
                 why: format!(
                     "must be below charge.target_soc {}, got {}",
                     self.charge.target_soc, self.charge.low_soc
+                ),
+            });
+        }
+        if !(1..=MAX_RAISE_AFTER_S).contains(&self.orders.raise_after_s) {
+            return Err(PolicyError::OutOfRange {
+                key: "orders.raise_after_s".to_owned(),
+                why: format!(
+                    "must be between 1 and {MAX_RAISE_AFTER_S}, got {}",
+                    self.orders.raise_after_s
                 ),
             });
         }
@@ -454,9 +563,11 @@ mod tests {
     const EVERY_KEY: &str = r#"{
         "payload_hold": {"min_grade": "L3", "exception_report": "notify", "on_stop": "wait"},
         "order_targets": "id",
-        "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7},
+        "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7,
+                   "release_for_urgent": "high", "release_for_urgent_soc": 0.4},
         "work": {"when_done": "stay"},
         "traffic": {"reroute_after_s": 10, "laden": "holds", "give_way_to": "wait_node", "speed_cap": "on"},
+        "orders": {"waiting": "raise", "raise_after_s": 600},
         "stop": {"unstarted": "hold"},
         "restart": {"quarantine": "off"}
     }"#;
@@ -501,6 +612,8 @@ mod tests {
                     low_soc: 0.2,
                     target_soc: 0.95,
                     release_for_work_soc: 0.7,
+                    release_for_urgent: UrgentRelease::High,
+                    release_for_urgent_soc: 0.4,
                 },
                 work: Work {
                     when_done: WorkDone::Stay,
@@ -510,6 +623,10 @@ mod tests {
                     laden: LadenYield::Holds,
                     give_way_to: GiveWayTo::WaitNode,
                     speed_cap: SpeedCapMode::On,
+                },
+                orders: Orders {
+                    waiting: WaitingOrders::Raise,
+                    raise_after_s: 600,
                 },
                 stop: Stop {
                     unstarted: UnstartedOnStop::Hold,

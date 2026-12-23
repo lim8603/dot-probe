@@ -7,7 +7,7 @@ the fleet sent a robot outside any order, a task it cancelled to send the
 robot elsewhere, a dispatch it holds for a robot it cannot hear, an alarm a
 robot reported once. Each scene kills the fleet with one of these under way and
 starts it again (`run-local-stack.ps1 -RestartFleet`), Solution and robot-sim
-running on. The scenes need three seeds, one run each:
+running on. The scenes need three seeds, a stack started afresh for each run:
 
 --run e, the curve seed, each scene starting with the robots idle at its wait
 nodes, CONDUIT-01 at W2 and CONDUIT-02 at W1:
@@ -50,6 +50,24 @@ started again on the same ledger (See ADR-051, ADR-113):
   10 in the ledger     the same with the route left in: the new run holds it
                 from the ledger, neither asking nor taking it back
 
+--run priority, the curve seed again, both robots on an order of their own and
+four more waiting for a robot, all normal (See ADR-114):
+
+  11 priority   the third is made urgent by its upstream (ChangeOrderPriority)
+                and the fourth high by a Manager (POST /orders/{id}/priority),
+                a change of an order a robot has is refused both ways, the
+                second is made high by its upstream, then low by the Manager,
+                and the fleet is restarted with the four still waiting: the new
+                run reads each order's level and who set it as they were, sends
+                them out third, fourth, first, second, and the ledger holds one
+                PriorityChanged for each change, with the person for the
+                Manager's; the upstream's change of the third asked anew is
+                accepted and adds none, and its message about the second sent
+                again, before the restart and after it, leaves the Manager's.
+                The work area takes one robot at a time, so the one in it
+                carries the four one after another and CONDUIT-02's own order
+                waits for them: hence the longer --timeout
+
 --run charge, the charge seed with a wait node by each charger, CONDUIT-01 a
 robot that charges and checks itself at K1 and waits at W2, CONDUIT-02 one that
 never needs a charge, idle at W1 out of the work area all run:
@@ -78,6 +96,9 @@ CONDUIT-02 one that charges and loses little standing or driving:
     7-4 other charger  it is sent to K1's charger, free all the while
     7-5 cleared        it charges there to the fleet's target, and that full
                        charge clears the alarm
+    7-6 not unfit      restarted with CONDUIT-02 at or below the fleet's low
+                       SoC and no charger given to it, the new run never stands
+                       robot_charge_held_unfit on it: it is fitted for both
 
 --run door, the door seed, the robots idle at N1 and N3:
 
@@ -111,6 +132,9 @@ on after the fleet's broker went with the fleet is what the scene shows).
   (the same seed and stack, with -ResetLedger again)
   python deploy/drills/fleet_restart_drill.py --run route --sw-instance-id <install id>
 
+  (the same seed and stack, with -ResetLedger again)
+  python deploy/drills/fleet_restart_drill.py --run priority --timeout 900 --sw-instance-id <install id>
+
   powershell -File deploy/seed-protocol-port.ps1 -Plaintext -Redraw -ChargeDrill -SecondWaitNode -WhenDone wait_node
   powershell -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -ResetLedger -RobotModels dev-amr-charge.toml,dev-amr-contactor.toml -RobotStarts ",3:20" -SwInstanceId <install id>
   python deploy/drills/fleet_restart_drill.py --run charge --sw-instance-id <install id>
@@ -134,17 +158,21 @@ start. Exit 0 = every expectation held.
 """
 
 import argparse
+import json
 import math
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 
 from door_drill import DOOR, LEFT_OPEN, RobotLog, WayRound, door
-from drive_limits_drill import FLEET_HTTP, http, token
+from drive_limits_drill import FLEET_HTTP, SOLUTION, http, token
 from link_loss_drill import (
     C1, C2, CELLS, HOME_ORDER, ROBOT_SIM, START_ORDER, Link, World, carry, collisions,
     declared_payload, home, hold, move, settle, took_twice,
@@ -183,9 +211,14 @@ FULL_SLACK = 0.005
 # robot's alarm, then the fleet's.
 NO_CURRENT = "CHARGE_NO_CURRENT"
 STOPPED = "robot_charge_stopped"
+HELD_UNFIT = "robot_charge_held_unfit"
+# The order levels of order.proto's `OrderPriority`, as the frames carry them.
+LOW, NORMAL, HIGH, URGENT = 0, 1, 2, 3
 # The SoC at or below which the memory run stops CONDUIT-02's charge: just
 # begun, so the wait after it ends with the SoC below the fleet's low SoC.
 MEMORY_START_SOC = 0.36
+# How far below the fleet's low SoC a robot is when it reads low past doubt, 0 - 1.
+LOW_ENOUGH = 0.003
 # How early and how late around the end of the wait the ledger kept a robot
 # whose charge stopped may be sent to charge again, s: the end is read from
 # when the drill saw the restart through, a few seconds off the fleet's.
@@ -252,11 +285,29 @@ class RestartWorld(World):
         self.after: AfterRestart | None = None
         # The parameters of each alarm the newest frame stands, by (source, code).
         self.alarm_params: dict[tuple[str, str], dict] = {}
+        # Each order as the newest frame lists it, by the id its upstream submitted it
+        # under, which is the one an order service answers; whether it still waits for
+        # a robot; and the frame that first showed it does not, by its wall time, s.
+        self.orders: dict[str, dict] = {}
+        self.waits: dict[str, bool] = {}
+        self.went: dict[str, float] = {}
+
+    def _orders(self, t: float, frame: dict) -> None:
+        waiting = {str(m["mission_id"]): bool(m.get("waiting_for_robot")) for m in frame.get("missions", [])}
+        self.orders = {str(o["external_id"]): o for o in frame.get("orders", [])}
+        for order, row in self.orders.items():
+            missions = [waiting[str(m)] for m in row.get("mission_ids", []) if str(m) in waiting]
+            if not missions:
+                continue
+            self.waits[order] = any(missions)
+            if not self.waits[order]:
+                self.went.setdefault(order, t)
 
     def take(self, t: float, frame: dict) -> None:
         self.wall_ms = max(self.wall_ms, int(frame.get("wall_time_ms") or 0))
         super().take(t, frame)
         if "robots" in frame:
+            self._orders(int(frame.get("wall_time_ms") or 0) / 1000, frame)
             self.alarm_params = {(str(a.get("source")), str(a.get("code"))): a.get("params") or {}
                                  for a in frame.get("alarms", [])}
         if self.after:
@@ -373,6 +424,11 @@ class AfterRestart:
         # Each alarm the new run stood, by (robot, code), with its parameters
         # the first time.
         self.alarms_seen: dict[tuple[str, str], dict] = {}
+        # Each robot's battery in the frames that list chargers and give it none.
+        self.uncharged: dict[str, list[float]] = {}
+        # Each order in the first frame of the new run that listed it: its level, who
+        # set that, and whether it waited for a robot.
+        self.orders: dict[str, tuple] = {}
 
     def new_run(self) -> bool:
         return self.w.wall_ms > self.killed_ms
@@ -388,7 +444,13 @@ class AfterRestart:
                 holders = {h.strip() for h in str(params.get("holders", "")).split(",") if h.strip()}
                 serial = self.w.serial_of.get(str(a.get("source")), str(a.get("source")))
                 self.held_by.setdefault(serial, set()).update(holders)
+        for order, row in self.w.orders.items():
+            self.orders.setdefault(order, (row.get("priority"), row.get("priority_by"), self.w.waits.get(order)))
+        chargers = frame.get("chargers") or []
+        taken = {str(c.get("robot_id")) for c in chargers}
         for serial, r in self.w.robot.items():
+            if chargers and str(r["robot_id"]) not in taken and not math.isnan(soc(r)):
+                self.uncharged.setdefault(serial, []).append(soc(r))
             if r.get("paused"):
                 self.paused.add(serial)
             task = r.get("current_task")
@@ -438,6 +500,12 @@ def settle_until(w: World, done, timeout_s: float = 60.0) -> bool:
             return True
         time.sleep(0.2)
     return False
+
+
+def soc(r: dict) -> float:
+    """The robot's battery, 0 - 1; NaN, below and above nothing, when the frame says none."""
+    battery = r.get("battery")
+    return math.nan if battery is None else float(battery)
 
 
 def distance(r: dict, at: tuple[float, float]) -> float:
@@ -518,6 +586,20 @@ def charger_verdict(sent_to: str, stopped_on: str, other_free: bool) -> tuple[li
     return [], []
 
 
+def unfit_verdict(uncharged: list[float], low: float, raised: list[str]) -> tuple[list[str], list[str]]:
+    """Failures and gaps for a robot fitted for every charger, by its battery in the
+    new run's frames that gave it no charger, `uncharged`, and the times it was named
+    unfit for them, `raised`. The new run could go wrong only while it learned what
+    the robot carries, so the first of those frames is the one that has to be low."""
+    if raised:
+        return raised, []
+    if not uncharged:
+        return [], ["no frame of the new run showed it with no charger given to it"]
+    if uncharged[0] > low:
+        return [], [f"its battery was {uncharged[0]:.3f}, above the low SoC {low}, when the new run first saw it"]
+    return [], []
+
+
 class Charging:
     """Whether a robot stands on its charger with its battery rising.
 
@@ -534,7 +616,9 @@ class Charging:
         if r.get("status") != "Charging" or distance(r, at) > AT_M or abs(r.get("velocity") or 0.0) > 1e-3:
             self.lowest = None
             return False
-        battery = float(r["battery"])
+        battery = soc(r)
+        if math.isnan(battery):
+            return False
         self.lowest = battery if self.lowest is None else min(self.lowest, battery)
         return battery >= self.lowest + SOC_RISE
 
@@ -656,7 +740,7 @@ class Drill:
         self.touched_before = len(collisions(self.bearer))
         # Only the curve seed has a wait node for each robot; on the others the
         # robots stay at the nodes the stack starts them at.
-        self.homes = HOME_ORDER if args.run in ("e", "route") else START_ORDER
+        self.homes = HOME_ORDER if args.run in ("e", "route", "priority") else START_ORDER
         self.results: list[tuple[str, str, list[str]]] = []
 
     def scene(self, name: str, failures: list[str], gap: list[str] = ()) -> None:
@@ -922,6 +1006,183 @@ def run_route(d: Drill) -> int:
     return d.finish(d.home())
 
 
+def order_verdict(went: dict[str, float], expected: list[str]) -> list[str]:
+    """What is wrong with the order the orders went to robots in: `went`, each one's
+    time, against `expected`, by name. Two that went in one tick went in no order."""
+    never = [name for name in expected if name not in went]
+    if never:
+        return [f"{', '.join(never)} never went to a robot"]
+    late = [f"{first} went {went[first] - went[second]:.1f} s after {second}"
+            for i, first in enumerate(expected) for second in expected[i + 1:] if went[first] > went[second]]
+    return late
+
+
+def ask_priority(external_id: str, level: int, message_id: str | None = None) -> dict:
+    """The upstream's change of the order it submitted under `external_id`; the same
+    message again when `message_id` is one it sent before."""
+    return grpc("ChangeOrderPriority", {
+        "envelope": {"message_id": message_id or str(uuid.uuid4())}, "external_id": external_id,
+        "priority": level})
+
+
+def set_priority(order: str, level: int, bearer: str) -> tuple[int, dict]:
+    """A person's change of `order`; the status answered and its body."""
+    request = urllib.request.Request(
+        f"{FLEET_HTTP}/orders/{order}/priority", json.dumps({"priority": level}).encode(),
+        {"content-type": "application/json", "authorization": f"Bearer {bearer}"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            return answer.status, json.loads(answer.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+class Manager:
+    """A Solution account of the role Manager, made for the run and deleted after it."""
+
+    def __init__(self):
+        self.users = f"{SOLUTION}/api/v1/users"
+        name, password = f"drill-manager-{int(time.time())}", secrets.token_urlsafe(18)
+        self.id = http("POST", self.users, self._developer(),
+                       {"username": name, "password": password, "role": "Manager"})["id"]
+        self.bearer = http("POST", f"{SOLUTION}/api/v1/auth/login",
+                           body={"username": name, "password": password})["fleet_token"]
+
+    @staticmethod
+    def _developer() -> str:
+        return http("POST", f"{SOLUTION}/api/v1/auth/login",
+                    body={"username": "developer", "password": "developer"})["access_token"]
+
+    def delete(self) -> None:
+        http("DELETE", f"{self.users}/{self.id}", self._developer())
+
+
+def priority_events(order: str) -> list[dict]:
+    """The ledger's PriorityChanged events of `order`, oldest first: what changed, by
+    which way (`by`), and the person when one did."""
+    query = ("SELECT json_build_object('body', body, 'sub', actor_sub, 'role', actor_role) "
+             f"FROM ledger.order_events WHERE order_id = '{uuid.UUID(order)}' "
+             "AND kind = 'PriorityChanged' ORDER BY seq")
+    return [json.loads(line) for line in psql("probe-timescale", "probe_fleet", query).splitlines() if line]
+
+
+def run_priority(d: Drill) -> int:
+    w = d.w
+    f = d.home()
+    payload = declared_payload()
+    manager = Manager()
+    try:
+        return priority_scene(d, f, payload, manager)
+    finally:
+        manager.delete()
+
+
+def priority_scene(d: Drill, f: list[str], payload: str, manager: Manager) -> int:
+    """Scene 11, from the robots at home; `f` is what went wrong on the way there."""
+    name = "11 priority"
+    w = d.w
+    busy = {serial: carry_named(w, CELLS[serial], payload, serial) for serial in (C1, C2)}
+    if not settle_until(w, lambda: all(o in w.went for o in busy.values()), DECIDE_S):
+        d.scene(name, f, [f"the robots were not both at work within {DECIDE_S:.0f} s"])
+        return d.finish([])
+    names = ["first", "second", "third", "fourth"]
+    orders = {n: carry(w, CELLS[c], payload) for n, c in zip(names, (C1, C2, C1, C2))}
+    every = busy | orders
+
+    def waiting() -> bool:
+        return all(w.waits.get(o) for o in orders.values()) and not any(o in w.went for o in orders.values())
+
+    if not settle_until(w, waiting, 10):
+        d.settle(every)
+        d.scene(name, f, ["the four orders were not seen waiting for a robot together"])
+        return d.finish([])
+
+    # The console and the ledger know an order by the fleet's own id.
+    own = {n: str(w.orders[o]["order_id"]) for n, o in every.items()}
+    second, third, taken = orders["second"], orders["third"], busy[C1]
+    answer = ask_priority(third, URGENT)
+    w.say(f"the third made urgent by its upstream: {answer}")
+    if not answer.get("accepted"):
+        f.append(f"the upstream's change was refused: {answer}")
+    answered = set_priority(own["fourth"], HIGH, manager.bearer)
+    w.say(f"the fourth made high by a Manager: {answered}")
+    if answered[0] != 200:
+        f.append(f"the Manager's change was refused: {answered}")
+    # The upstream did not hear its answer and sends the message again, a person
+    # having set the order otherwise in between.
+    message = str(uuid.uuid4())
+    answer = ask_priority(second, HIGH, message)
+    answered = set_priority(own["second"], LOW, manager.bearer)
+    w.say(f"the second made high by its upstream: {answer}; then low by a Manager: {answered}")
+    if not answer.get("accepted") or answered[0] != 200:
+        f.append(f"the two changes of the second were not both taken: {answer} {answered}")
+    answer = ask_priority(second, HIGH, message)
+    w.say(f"the upstream's message about the second sent again: {answer}")
+    if not answer.get("accepted"):
+        f.append(f"the upstream's message sent again was refused: {answer}")
+    if len(priority_events(own["second"])) != 2:
+        f.append(f"the upstream's message sent again changed the second: {priority_events(own['second'])}")
+    answer = ask_priority(taken, URGENT)
+    w.say(f"an order a robot has, by its upstream: {answer}")
+    if answer.get("accepted") or answer.get("refusal") != "PRIORITY_REFUSAL_ASSIGNED":
+        f.append(f"the upstream's change of an order a robot has was not refused as assigned: {answer}")
+    answered = set_priority(own[C1], URGENT, manager.bearer)
+    w.say(f"an order a robot has, by a Manager: {answered}")
+    if answered[0] != 409 or answered[1].get("reason_code") != "fleet.order_assigned":
+        f.append(f"the Manager's change of an order a robot has was not refused as assigned: {answered}")
+
+    w.pump()
+    gone = [n for n, o in orders.items() if o in w.went]
+    if gone:
+        d.settle(every)
+        d.scene(name, f, [f"the {', '.join(gone)} went to a robot before the restart"])
+        return d.finish([])
+    _, after = d.restart()
+    listed = settle_until(w, lambda: all(o in after.orders for o in orders.values()), 30)
+    read = {n: after.orders[o] for n, o in orders.items() if o in after.orders}
+    if not listed:
+        f.append(f"the new run did not list every waiting order within 30 s: {sorted(read)}")
+    w.say(f"the new run reads (level, set by, still waiting): {read}")
+    expected = {"first": (NORMAL, "order"), "second": (LOW, "person"),
+                "third": (URGENT, "upstream"), "fourth": (HIGH, "person")}
+    f += [f"the new run reads the {n} at {read[n][:2]}, not {want}" for n, want in expected.items()
+          if n in read and read[n][:2] != want]
+    again = ask_priority(third, URGENT) if third not in w.went else None
+    w.say(f"the upstream's change asked again after the restart: {again}")
+    if again is not None and not again.get("accepted"):
+        f.append(f"the upstream's change asked again was refused: {again}")
+    unsent: list[str] = []
+    if second in w.went:
+        unsent.append("the second went to a robot before the upstream's message was sent again after the restart")
+    else:
+        answer = ask_priority(second, HIGH, message)
+        w.say(f"the upstream's message about the second sent again after the restart: {answer}")
+        if not answer.get("accepted"):
+            f.append(f"the upstream's message sent again after the restart was refused: {answer}")
+
+    ends = d.settle(every)
+    f += after.failures() + completed(ends)
+    went = {n: w.went[o] for n, o in orders.items() if o in w.went}
+    w.say("sent to a robot, s after the first of them: "
+          f"{ {n: round(went[n] - min(went.values()), 1) for n in sorted(went, key=went.get)} }")
+    f += order_verdict(went, ["third", "fourth", "first", "second"])
+
+    events = {n: priority_events(o) for n, o in own.items()}
+    for n, rows in events.items():
+        w.say(f"ledger, PriorityChanged of {n}: {rows}")
+    f += [f"the ledger holds {len(events[n])} PriorityChanged of {n}, not {count}"
+          for n, count in {**dict.fromkeys(every, 0), "second": 2, "third": 1, "fourth": 1}.items()
+          if len(events[n]) != count]
+    upstream, person = ("upstream", None, None), ("person", manager.id, "Manager")
+    for n, setters in (("second", [upstream, person]), ("third", [upstream]), ("fourth", [person])):
+        for row, setter in zip(events[n], setters):
+            if (row["body"].get("by"), row["sub"], row["role"]) != setter:
+                f.append(f"the ledger's change of the {n} names {row}, not {setter}")
+    left = [n for n, r in read.items() if not r[2]]
+    d.scene(name, f, unsent + ([f"the {', '.join(left)} was not seen waiting by the new run"] if left else []))
+    return d.finish([])
+
+
 def run_charge(d: Drill) -> int:
     w = d.w
     charging = Charging(C1)
@@ -997,7 +1258,7 @@ def run_memory(d: Drill) -> int:
     # 7-1 stopped: its charge stops on no current, and the fleet is restarted
     # within the wait that follows.
     charging = Charging(C2)
-    if not settle_until(w, lambda: charging(w.robot[C2]) and float(w.robot[C2]["battery"]) <= MEMORY_START_SOC,
+    if not settle_until(w, lambda: charging(w.robot[C2]) and soc(w.robot[C2]) <= MEMORY_START_SOC,
                         timeout_s=600):
         d.scene("7-1 stopped", [], [f"{C2} was not seen charging at K2 at or below "
                                     f"{MEMORY_START_SOC} within 600 s"])
@@ -1017,6 +1278,8 @@ def run_memory(d: Drill) -> int:
     params = w.alarm_params.get((robot, STOPPED), {})
     f = [] if params.get("charger") == stopped_on else [
         f"{STOPPED} named the charger {params.get('charger')}, not {stopped_on}"]
+    # Just off the low SoC it would be judged as needing no charge.
+    settle_until(w, lambda: soc(w.robot[C2]) <= low - LOW_ENOUGH, 60)
     d.scene("7-1 stopped", f)
     up: list[float] = []
     killed_at = time.monotonic()
@@ -1031,6 +1294,11 @@ def run_memory(d: Drill) -> int:
     elif seen.get("charger") != stopped_on:
         f.append(f"the new run's {STOPPED} named the charger {seen.get('charger')}, not {stopped_on}")
     d.scene("7-2 alarm", f)
+    uncharged = after.uncharged.get(C2, [])
+    w.say(f"{C2} with no charger given to it in {len(uncharged)} frames of the new run, "
+          f"battery {[round(b, 4) for b in uncharged[:3]]} in the first, low SoC {low}")
+    d.scene("7-6 not unfit", *unfit_verdict(uncharged, low, [
+        r for r in after.raised((HELD_UNFIT,)) if r.endswith(C2)]))
 
     # 7-3 wait: CONDUIT-02 is sent to charge again only once the wait is over.
     sent: dict = {}
@@ -1044,7 +1312,7 @@ def run_memory(d: Drill) -> int:
         return time.monotonic() > end + SENT_LATE_S
 
     settle_until(w, sent_or_over, timeout_s=max(0.0, end + SENT_LATE_S - time.monotonic()) + 5)
-    f, gap = sent_verdict(sent.get("at"), end, float(w.robot[C2]["battery"]) < low)
+    f, gap = sent_verdict(sent.get("at"), end, soc(w.robot[C2]) < low)
     d.scene("7-3 wait", f, gap)
     if not sent:
         return d.finish([])
@@ -1064,7 +1332,7 @@ def run_memory(d: Drill) -> int:
         f = [f"{STOPPED} still stood on {C2} after it charged to {target} at {sent['to']}"]
     else:
         f = [f"{C2} was not seen charged to {target} at {sent['to']} within 900 s: at "
-             f"({w.robot[C2]['x']:.1f}, {w.robot[C2]['y']:.1f}), battery {float(w.robot[C2]['battery']):.3f}"]
+             f"({w.robot[C2]['x']:.1f}, {w.robot[C2]['y']:.1f}), battery {soc(w.robot[C2]):.3f}"]
     d.scene("7-5 cleared", f)
     return d.finish([])
 
@@ -1111,7 +1379,7 @@ def run_door_scene(d: Drill) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--run", choices=("e", "route", "charge", "memory", "door"), required=True,
+    parser.add_argument("--run", choices=("e", "route", "priority", "charge", "memory", "door"), required=True,
                         help="which seed's scenes the stack is set up for")
     parser.add_argument("--timeout", type=float, default=300, help="for each scene's orders, s")
     parser.add_argument("--sw-instance-id", default="",
@@ -1130,7 +1398,7 @@ def main() -> int:
     misplaced = resting_out_of_the_way(d.w, args.run)
     if misplaced:
         sys.exit(f"FAIL: {misplaced}")
-    return {"e": run_e, "route": run_route, "charge": run_charge, "memory": run_memory,
+    return {"e": run_e, "route": run_route, "priority": run_priority, "charge": run_charge, "memory": run_memory,
             "door": run_door}[args.run](d)
 
 

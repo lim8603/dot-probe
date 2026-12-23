@@ -3,6 +3,7 @@
 //! A software update changes what runs on a robot's host, so it takes the same
 //! rung as the Solution Server's host install (Administrator and above); the
 //! field orders (transport, move, job template) stay open to every role.
+//! Changing a waiting order's priority takes Manager.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -16,9 +17,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 
-use probe_fleet_server::fleet_core::ProcessOutcome;
+use probe_fleet_server::fleet_core::{PriorityChange, ProcessOutcome};
 use probe_fleet_server::ids::OrderId;
 use probe_fleet_server::ledger::Intake;
+use probe_fleet_server::order::OrderPriority;
 use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::ws_auth::WsAuth;
 
@@ -44,6 +46,15 @@ async fn serve_orders_through(intake: Intake, handed_on: Arc<AtomicUsize>) -> u1
     let (commands, mut rx) = tokio::sync::mpsc::channel(8);
     tokio::spawn(async move {
         while let Some(command) = rx.recv().await {
+            if let ServerCommand::ChangePriority { to, reply, .. } = command {
+                let _ = reply.send(Ok(PriorityChange {
+                    order: uuid::Uuid::nil(),
+                    from: OrderPriority::Normal,
+                    to,
+                    changed: true,
+                }));
+                continue;
+            }
             if let ServerCommand::SubmitOrder { reply, .. } = command {
                 handed_on.fetch_add(1, Ordering::SeqCst);
                 let _ = reply.send(ProcessOutcome::Accepted {
@@ -73,11 +84,15 @@ async fn serve_orders_through(intake: Intake, handed_on: Arc<AtomicUsize>) -> u1
 
 /// One `POST /orders` with a JSON body over a raw socket; returns (status, body).
 async fn post_order(port: u16, json: &str, role: &str) -> (u16, String) {
+    post(port, "/orders", json, role).await
+}
+
+async fn post(port: u16, path: &str, json: &str, role: &str) -> (u16, String) {
     let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .expect("connect");
     let request = format!(
-        "POST /orders HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n\
          Authorization: Bearer {}\r\n\r\n{json}",
         json.len(),
@@ -116,6 +131,22 @@ async fn a_software_update_from_administrator_and_above_is_admitted() {
         assert_eq!(status, 200, "{role} may update software: {body}");
         assert!(body.contains("\"accepted\":true"), "{body}");
     }
+}
+
+#[tokio::test]
+async fn changing_a_priority_takes_a_manager_and_one_of_the_four_levels() {
+    let port = serve_orders().await;
+    let path = format!("/orders/{}/priority", uuid::Uuid::new_v4());
+    let (status, body) = post(port, &path, r#"{"priority":3}"#, "Operator").await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("fleet.manager_required"), "{body}");
+    for role in ["Manager", "Administrator"] {
+        let (status, body) = post(port, &path, r#"{"priority":3}"#, role).await;
+        assert_eq!(status, 200, "{role}: {body}");
+        assert!(body.contains(r#""priority":3"#), "{body}");
+    }
+    let (status, body) = post(port, &path, r#"{"priority":4}"#, "Manager").await;
+    assert_eq!(status, 400, "{body}");
 }
 
 #[tokio::test]

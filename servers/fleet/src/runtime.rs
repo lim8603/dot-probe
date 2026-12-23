@@ -2125,6 +2125,34 @@ impl FleetRuntime {
         Ok((order, hold.cause))
     }
 
+    /// Change how urgent a waiting order is. See
+    /// [`FleetCore::change_priority`].
+    ///
+    /// # Errors
+    /// See [`crate::fleet_core::PriorityRefusal`].
+    pub fn change_priority(
+        &mut self,
+        order: &crate::fleet_core::OrderKey,
+        to: crate::order::OrderPriority,
+        by: crate::order::PrioritySetBy,
+        request: Option<&str>,
+    ) -> Result<crate::fleet_core::PriorityChange, crate::fleet_core::PriorityRefusal> {
+        self.tell_awaited_answers();
+        self.core.change_priority(order, to, by, request)
+    }
+
+    /// Tell the core which dispatches robots have yet to answer.
+    fn tell_awaited_answers(&mut self) {
+        self.core
+            .set_awaited_answers(self.awaited.keys().copied().collect());
+    }
+
+    /// The orders waiting raised since the last call. See
+    /// [`FleetCore::take_priority_raises`].
+    pub fn take_priority_raises(&mut self) -> Vec<crate::fleet_core::PriorityChange> {
+        self.core.take_priority_raises()
+    }
+
     /// The changes ending orders made to the robots' payload memory since the
     /// last call. See [`FleetCore::take_payload_marks`].
     pub fn take_payload_marks(&mut self) -> Vec<crate::fleet_core::PayloadMark> {
@@ -3715,7 +3743,7 @@ impl FleetRuntime {
     /// row was last handed over has that row still, so the ledger asks only for
     /// the rest and no other row is shaped.
     pub fn ledger_offer(
-        &self,
+        &mut self,
         wanted: impl FnOnce(&[(Uuid, crate::fleet_core::LedgerStamp)]) -> HashSet<Uuid>,
     ) -> crate::fleet_core::LedgerOffer {
         let inputs = self.robot_states();
@@ -3730,6 +3758,8 @@ impl FleetRuntime {
             stamps,
             rows,
             fleet_state: Some(self.core.fleet_state_rows()),
+            payload_marks: self.core.take_payload_marks(),
+            priority_raises: self.core.take_priority_raises(),
         }
     }
 
@@ -3918,6 +3948,7 @@ impl FleetRuntime {
             u64::try_from(self.comms.danger_after().as_millis()).unwrap_or(u64::MAX),
         );
         let lap = Lap::start(self.tick_times.as_ref());
+        self.tell_awaited_answers();
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();
@@ -6843,6 +6874,42 @@ mod tests {
         assert!(!rt.run_state().ledger_stalled);
         assert!(!stalled(&rt));
         rt.shutdown().await;
+    }
+
+    /// A gate that keeps what it was offered before the dispatches went out.
+    #[derive(Default)]
+    struct OfferGate(Vec<crate::fleet_core::LedgerOffer>);
+
+    impl DispatchGate for OfferGate {
+        fn keeps_up(&self) -> bool {
+            true
+        }
+
+        async fn settle(
+            &mut self,
+            offer: crate::fleet_core::LedgerOffer,
+            _: Duration,
+        ) -> HashSet<Uuid> {
+            self.0.push(offer);
+            HashSet::new()
+        }
+    }
+
+    /// An order raised in the tick that gives it to a robot goes to the ledger
+    /// with who raised it before the dispatch does: a fleet that dies in between
+    /// keeps both or neither.
+    #[tokio::test]
+    async fn a_raise_goes_to_the_ledger_with_its_row_before_the_dispatch() {
+        let mut runtime = runtime_with_an_order();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        runtime.core.raise_after_ms(0);
+        let mut gate = OfferGate::default();
+        runtime.tick_gated(Some(&mut gate)).await;
+        let offer = gate.0.first().expect("the order goes out");
+        let raised = offer.priority_raises.first().expect("raised");
+        assert!(offer.rows.iter().any(|row| row.order_id == raised.order));
+        assert!(runtime.take_priority_raises().is_empty());
+        runtime.shutdown().await;
     }
 
     /// A gate whose ledger is up or down as the test says, holding nothing.

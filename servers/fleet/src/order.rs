@@ -364,6 +364,22 @@ impl OrderStep {
 /// meaning in translation.
 pub use probe_host_interface::{OrderIntent, OrderPriority};
 
+/// Who set the urgency an order has now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[derive(utoipa::ToSchema)]
+pub enum PrioritySetBy {
+    /// The order came in with it.
+    #[default]
+    Order,
+    /// The upstream changed it since.
+    Upstream,
+    /// A person changed it at the console.
+    Person,
+    /// Waiting for a robot raised it, as the site's policy has it.
+    Waiting,
+}
+
 /// What the upstream system asked for: the intent, priority, and whatever else
 /// it needs the robot to know (ADR-036).
 ///
@@ -543,6 +559,12 @@ impl Order {
     #[must_use]
     pub fn spec(&self) -> &OrderSpec {
         &self.spec
+    }
+
+    /// Changes how urgent the order is; what was submitted stays in the ledger's
+    /// `OrderReceived` event.
+    pub(crate) fn set_priority(&mut self, priority: OrderPriority) {
+        self.spec.priority = priority;
     }
 
     /// Current lifecycle state.

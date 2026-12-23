@@ -553,6 +553,23 @@
             "maximum": 1,
             "minimum": 0
           },
+          "release_for_urgent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UrgentRelease",
+                "description": "See [`UrgentRelease`]. An order that waiting raised does not count: it is\nurgent to nobody who asked."
+              }
+            ],
+            "default": "off"
+          },
+          "release_for_urgent_soc": {
+            "type": "number",
+            "format": "double",
+            "description": "The least state of charge (0 – 1) a charging robot needs to be let go\nfor an order `release_for_urgent` names that no other robot can take.\nRead only where that is not `off`; above `low_soc` then, as a robot let\ngo at or below that would go back to charge before it took the order.",
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0
+          },
           "release_for_work_soc": {
             "type": "number",
             "format": "double",
@@ -2879,6 +2896,30 @@
           }
         }
       },
+      "Orders": {
+        "type": "object",
+        "description": "`orders`: how orders waiting for a robot are ranked.",
+        "properties": {
+          "raise_after_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long (whole seconds, 1 – 86400) an order waits at one level of\nurgency before it goes up to the next. Read only where `waiting` is\n`raise`.",
+            "default": 1800,
+            "maximum": 86400,
+            "minimum": 1
+          },
+          "waiting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitingOrders",
+                "description": "See [`WaitingOrders`]."
+              }
+            ],
+            "default": "keep"
+          }
+        },
+        "additionalProperties": false
+      },
       "Organization": {
         "type": "object",
         "description": "An organization as the list and detail reads return it.",
@@ -3448,6 +3489,8 @@
             ],
             "default": {
               "low_soc": 0.3,
+              "release_for_urgent": "off",
+              "release_for_urgent_soc": 0.5,
               "release_for_work_soc": 0.8,
               "target_soc": 0.9,
               "when_done": "wait_node"
@@ -3461,6 +3504,18 @@
               }
             ],
             "default": "auto"
+          },
+          "orders": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Orders",
+                "description": "See [`Orders`]."
+              }
+            ],
+            "default": {
+              "raise_after_s": 1800,
+              "waiting": "keep"
+            }
           },
           "payload_hold": {
             "oneOf": [
@@ -7709,6 +7764,15 @@
           }
         }
       },
+      "UrgentRelease": {
+        "type": "string",
+        "description": "Which orders cut a charge short earlier than other work does. See ADR-114.",
+        "enum": [
+          "off",
+          "urgent",
+          "high"
+        ]
+      },
       "User": {
         "type": "object",
         "description": "A user account as the reads return it; the password hash never leaves the server.",
@@ -7888,6 +7952,14 @@
             }
           }
         }
+      },
+      "WaitingOrders": {
+        "type": "string",
+        "description": "What becomes of an order's urgency while it waits for a robot. See ADR-114.",
+        "enum": [
+          "keep",
+          "raise"
+        ]
       },
       "WaiveCheck": {
         "type": "object",

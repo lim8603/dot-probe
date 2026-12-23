@@ -305,6 +305,17 @@ export interface components {
              * @default 0.3
              */
             low_soc: number;
+            /** @default off */
+            release_for_urgent: components["schemas"]["UrgentRelease"];
+            /**
+             * Format: double
+             * @description The least state of charge (0 – 1) a charging robot needs to be let go
+             *     for an order `release_for_urgent` names that no other robot can take.
+             *     Read only where that is not `off`; above `low_soc` then, as a robot let
+             *     go at or below that would go back to charge before it took the order.
+             * @default 0.5
+             */
+            release_for_urgent_soc: number;
             /**
              * Format: double
              * @description The least state of charge (0 – 1) a charging robot needs to be let go
@@ -1319,6 +1330,19 @@ export interface components {
              */
             url?: string | null;
         };
+        /** @description `orders`: how orders waiting for a robot are ranked. */
+        Orders: {
+            /**
+             * Format: int64
+             * @description How long (whole seconds, 1 – 86400) an order waits at one level of
+             *     urgency before it goes up to the next. Read only where `waiting` is
+             *     `raise`.
+             * @default 1800
+             */
+            raise_after_s: number;
+            /** @default keep */
+            waiting: components["schemas"]["WaitingOrders"];
+        };
         /** @description An organization as the list and detail reads return it. */
         Organization: {
             code?: string | null;
@@ -1633,6 +1657,8 @@ export interface components {
             /**
              * @default {
              *       "low_soc": 0.3,
+             *       "release_for_urgent": "off",
+             *       "release_for_urgent_soc": 0.5,
              *       "release_for_work_soc": 0.8,
              *       "target_soc": 0.9,
              *       "when_done": "wait_node"
@@ -1641,6 +1667,13 @@ export interface components {
             charge: components["schemas"]["Charge"];
             /** @default auto */
             order_targets: components["schemas"]["TargetNaming"];
+            /**
+             * @default {
+             *       "raise_after_s": 1800,
+             *       "waiting": "keep"
+             *     }
+             */
+            orders: components["schemas"]["Orders"];
             /**
              * @default {
              *       "exception_report": "silent",
@@ -3810,6 +3843,11 @@ export interface components {
             name: string;
             target_device_type: components["schemas"]["TargetDeviceType"];
         };
+        /**
+         * @description Which orders cut a charge short earlier than other work does. See ADR-114.
+         * @enum {string}
+         */
+        UrgentRelease: "off" | "urgent" | "high";
         /** @description A user account as the reads return it; the password hash never leaves the server. */
         User: {
             /** @description Free-text contact (extension, phone, mail). */
@@ -3888,6 +3926,11 @@ export interface components {
             layers: components["schemas"]["VectorLayer"][];
             segments: components["schemas"]["VectorSegment"][];
         };
+        /**
+         * @description What becomes of an order's urgency while it waits for a robot. See ADR-114.
+         * @enum {string}
+         */
+        WaitingOrders: "keep" | "raise";
         /** @description `PUT /solutions/{id}/gate-waivers/{key}` body. */
         WaiveCheck: {
             reason: string;

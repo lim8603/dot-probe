@@ -5,6 +5,7 @@ import en from '../../locales/en/solution.json' with { type: 'json' };
 import zh from '../../locales/zh/solution.json' with { type: 'json' };
 import {
   POLICY_OPTIONS,
+  policyOptionShown,
   policyProblems,
   policyRefusal,
   policyToSave,
@@ -145,6 +146,42 @@ describe('policyProblems', () => {
   });
 });
 
+describe('raising waiting orders', () => {
+  const base = policyValuesOf({});
+  const raise = { ...base, 'orders.waiting': 'raise' };
+  const after = POLICY_OPTIONS.find((o) => o.key === 'orders.raise_after_s')!;
+
+  it('takes 1 – 86400 whole seconds, as the server does', () => {
+    for (const ok of [1, 86_400]) expect(policyProblems({ ...raise, 'orders.raise_after_s': ok })).toEqual({});
+    for (const bad of [0, 86_401, 1.5]) {
+      expect(policyProblems({ ...raise, 'orders.raise_after_s': bad })).toEqual({ 'orders.raise_after_s': 'raiseSeconds' });
+    }
+  });
+
+  it('shows how long to wait only where waiting raises, or while its value blocks the save', () => {
+    expect(policyOptionShown(after, base)).toBe(false);
+    expect(policyOptionShown(after, raise)).toBe(true);
+    expect(policyOptionShown(after, base, 'raiseSeconds')).toBe(true);
+  });
+});
+
+describe('letting a charging robot go for an urgent order', () => {
+  const urgentSoc = POLICY_OPTIONS.find((o) => o.key === 'charge.release_for_urgent_soc')!;
+  const low = { ...policyValuesOf({}), 'charge.release_for_urgent_soc': 0.3 };
+
+  it.each(['urgent', 'high'])('wants it above the charge start under %s, as the server does', (word) => {
+    const values = { ...low, 'charge.release_for_urgent': word };
+    expect(policyOptionShown(urgentSoc, values)).toBe(true);
+    expect(policyProblems(values)).toEqual({ 'charge.release_for_urgent_soc': 'aboveStart' });
+    expect(policyProblems({ ...values, 'charge.release_for_urgent_soc': 0.31 })).toEqual({});
+  });
+
+  it('asks nothing of it while no order cuts a charge short', () => {
+    expect(policyOptionShown(urgentSoc, low)).toBe(false);
+    expect(policyProblems(low)).toEqual({});
+  });
+});
+
 describe('policyRefusal', () => {
   const refused = (reason_code: string, reason_params: Record<string, string> = {}) =>
     policyRefusal({ error: 'refused', reason_code, reason_params });
@@ -159,6 +196,12 @@ describe('policyRefusal', () => {
       kind: 'option',
       key: 'charge.target_soc',
       problem: 'range',
+    });
+    // A refusal of seconds says their range, not a percentage's.
+    expect(refused('solution.policy_out_of_range', { key: 'orders.raise_after_s' })).toEqual({
+      kind: 'option',
+      key: 'orders.raise_after_s',
+      problem: 'raiseSeconds',
     });
   });
 

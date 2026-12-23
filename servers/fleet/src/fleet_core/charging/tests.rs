@@ -430,6 +430,81 @@ fn the_policy_sets_the_least_charge_a_robot_is_let_go_for_work_at() {
     );
 }
 
+/// A robot is not let go at a charge that would send it straight back to
+/// charge, however low the site sets the floor; and none is for work whose
+/// dispatch another robot has yet to answer.
+#[test]
+fn a_charging_robot_is_let_go_only_for_work_it_would_take() {
+    let let_go = |soc: f64, awaited: bool| {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.set_charge_policy(&probe_fleet_interface::policy::Charge {
+            release_for_work_soc: 0.3,
+            ..probe_fleet_interface::policy::Charge::default()
+        });
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::Charging;
+        let (mission, tasks) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        if awaited {
+            core.set_awaited_answers([tasks].into());
+        }
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
+        core.charge_assignments[&robot].stage == ChargeStage::Releasing
+    };
+    assert!(let_go(0.35, false));
+    assert!(!let_go(0.3, false), "it would go back to charge");
+    assert!(!let_go(0.35, true), "another robot may have the work");
+}
+
+/// Where the site asks, an urgent order no other robot can take lets a charging
+/// robot go at a lower charge than other work does, down to its own floor. One
+/// that only waiting made urgent goes by the floor of any work.
+#[test]
+fn an_urgent_order_lets_a_charging_robot_go_earlier() {
+    use crate::order::OrderPriority::{self, High, Normal, Urgent};
+    use crate::order::PrioritySetBy::{self, Order, Person, Waiting};
+    use probe_fleet_interface::policy::{Charge, UrgentRelease};
+    use probe_host_interface::{HostOrder, HostSystem};
+
+    let let_go = |release: UrgentRelease, order: OrderPriority, by: PrioritySetBy, soc: f64| {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.set_charge_policy(&Charge {
+            release_for_urgent: release,
+            ..Charge::default()
+        });
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.charge_assignments
+            .get_mut(&robot)
+            .expect("a charge cycle")
+            .stage = ChargeStage::Charging;
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::moving("O", "M").with_priority(order));
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.31, vec![])]);
+        let id = core.orders()[0].order().id();
+        let now = core.clock_reading();
+        core.orders.set_priority(id, order, by, now).unwrap();
+        core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
+        core.charge_assignments[&robot].stage == ChargeStage::Releasing
+    };
+    assert!(!let_go(UrgentRelease::Off, Urgent, Order, 0.6), "off");
+    assert!(let_go(UrgentRelease::Urgent, Urgent, Order, 0.6));
+    assert!(let_go(UrgentRelease::Urgent, Urgent, Person, 0.6));
+    assert!(!let_go(UrgentRelease::Urgent, Urgent, Order, 0.45), "floor");
+    assert!(!let_go(UrgentRelease::Urgent, High, Order, 0.6), "level");
+    assert!(let_go(UrgentRelease::High, High, Order, 0.6));
+    assert!(!let_go(UrgentRelease::High, Normal, Order, 0.6), "normal");
+    assert!(
+        !let_go(UrgentRelease::Urgent, Urgent, Waiting, 0.6),
+        "raised by waiting"
+    );
+}
+
 /// A robot on its way to a wait node that cannot be called back, its move
 /// not yet accepted, counts for no work: a charging robot is let go for
 /// the work instead. One that can be called back is called, and the
