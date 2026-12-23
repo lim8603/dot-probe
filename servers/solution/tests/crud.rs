@@ -674,19 +674,15 @@ async fn a_units_parameters_name_the_capabilities_it_inherits() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {model}");
-    for (serial, params, expected) in [
+    // One no earlier run left behind.
+    let serial = format!("t-{}", uuid::Uuid::new_v4().simple());
+    for (params, expected) in [
         (
-            "P-1",
             json!({"manipulation": {"max_reach_mm": 900}}),
             StatusCode::CREATED,
         ),
+        (json!({"docking": {}}), StatusCode::UNPROCESSABLE_ENTITY),
         (
-            "P-2",
-            json!({"docking": {}}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        ),
-        (
-            "P-3",
             json!({"manipulation": 900}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
