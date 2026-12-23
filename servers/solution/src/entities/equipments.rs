@@ -270,7 +270,7 @@ fn conform_ports(type_ports: &Value, given: &[EquipmentPort]) -> ApiResult<Vec<E
     got.sort_unstable();
     if want != got {
         return Err(ApiError::Validation(format!(
-            "ports follow the type — a unit edits its ports, not their number (ADR-066 결정 4); \
+            "ports follow the type — a unit edits its ports, not their number (ADR-066 decision 4); \
              expected keys [{}], got [{}]",
             expected.join(", "),
             got.join(", ")

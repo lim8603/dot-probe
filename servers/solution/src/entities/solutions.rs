@@ -32,7 +32,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::audit::{self, AuditEntry};
-use super::gate_catalog::{self, CheckResult, GateWaiver};
+use super::gate_catalog::{self, CheckResult, GateWaiver, detail_codes as code};
 use super::promotion_gates::{NewGate, PromotionGate, insert_gate, require_force_reason};
 use super::world_packs::PackError;
 use super::{default_profile, empty_array, valid_profile};
@@ -42,7 +42,7 @@ use crate::auth::{
     require_stop_confirm,
 };
 use crate::error::{ApiError, ApiResult};
-use crate::message_codes as codes;
+use crate::message_codes::{self as codes, Item, Message};
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
@@ -793,12 +793,14 @@ async fn assemble_pack(
     current: &Solution,
     overlay: &Value,
     protocols: &[probe_world::PinnedProtocol],
-) -> ApiResult<Result<super::world_ir::Assembled, String>> {
+) -> ApiResult<Result<super::world_ir::Assembled, Message>> {
     let Some(version_id) = current.map_version_id else {
-        return Ok(Err(
-            "고정된 배경 버전이 없습니다 — 배경을 발행하고 그 버전을 고정해야 승격할 수 있습니다"
-                .to_owned(),
-        ));
+        return Ok(Err(Message::new(
+            code::BACKGROUND_NOT_PINNED,
+            serde_json::json!({}),
+            "no background version is pinned — publish the background and pin that version to \
+             promote",
+        )));
     };
     let background = sqlx::query_as::<_, BackgroundRow>(
         "SELECT id, map_id, version_no, content_hash, crs, extent, layer_mapping
@@ -809,9 +811,11 @@ async fn assemble_pack(
     .fetch_optional(&state.pool)
     .await?;
     let Some(bg) = background else {
-        return Ok(Err(
-            "고정된 배경 버전이 이 배경의 발행 버전이 아닙니다".to_owned()
-        ));
+        return Ok(Err(Message::new(
+            code::BACKGROUND_NOT_PUBLISHED,
+            serde_json::json!({}),
+            "the pinned background version is not a published version of this background",
+        )));
     };
     let refs = super::overlays::equipment_refs(overlay);
     let units = if refs.is_empty() {
@@ -1889,9 +1893,15 @@ async fn clone_solution(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// What the three simulation checks record until their engines exist. Screen
-/// words only: the client shows this string as is.
-const NO_ENGINE: &str = "시뮬레이션 엔진이 아직 없어 검사하지 않았습니다";
+/// The skip the three simulation checks record until their engines exist.
+fn no_engine(key: &'static str) -> CheckResult {
+    CheckResult::skipped_with_code(
+        key,
+        code::NO_ENGINE,
+        serde_json::json!({}),
+        "not checked: there is no simulation engine yet",
+    )
+}
 
 /// The layout side of the gate (`route_connected` and `background_assembles`),
 /// plus the assembled pack when everything held: the very pack promotion stores
@@ -1915,12 +1925,12 @@ async fn layout_checks(
         .filter(|_| overlay_ok)
         .and_then(super::overlays::route_graph_defect);
     let route = if !overlay_ok {
-        CheckResult::skipped(
+        CheckResult::skipped_as(
             gate_catalog::ROUTE_CONNECTED,
-            "오버레이가 먼저 구조 검증을 통과해야 합니다",
+            super::gate_checks::overlay_unchecked(),
         )
-    } else if let Some(defect) = &route_defect {
-        CheckResult::failed(gate_catalog::ROUTE_CONNECTED, defect.clone())
+    } else if let Some(defect) = route_defect {
+        CheckResult::failed_as(gate_catalog::ROUTE_CONNECTED, defect)
     } else {
         CheckResult::passed(gate_catalog::ROUTE_CONNECTED)
     };
@@ -1960,30 +1970,37 @@ async fn layout_checks(
     // verdict: a route defect waived for this site still needs a pack to run.
     let (assembly, assembled) = match overlay_data {
         None => (
-            CheckResult::failed(
+            CheckResult::failed_with_code(
                 gate_catalog::BACKGROUND_ASSEMBLES,
-                "오버레이가 없습니다 — 레이아웃을 그려야 승격할 수 있습니다",
+                code::OVERLAY_MISSING,
+                serde_json::json!({}),
+                "there is no overlay — draw the layout to promote",
             ),
             None,
         ),
         // The save's own words name the item and the rule, a curve's included.
-        Some(_) if !overlay_ok => (
-            CheckResult::failed(
-                gate_catalog::BACKGROUND_ASSEMBLES,
-                format!(
-                    "오버레이가 구조 검증을 통과하지 못했습니다: {} — 편집기에서 고쳐 다시 저장하십시오",
-                    overlay_fault.map_or_else(String::new, |fault| fault.to_string())
+        Some(_) if !overlay_ok => {
+            let reason = overlay_fault.map_or_else(String::new, |fault| fault.to_string());
+            (
+                CheckResult::failed_with_code(
+                    gate_catalog::BACKGROUND_ASSEMBLES,
+                    code::OVERLAY_INVALID,
+                    serde_json::json!({ "reason": reason }),
+                    format!(
+                        "the overlay fails its structure check: {reason} — fix it in the editor \
+                         and save again"
+                    ),
                 ),
-            ),
-            None,
-        ),
+                None,
+            )
+        }
         Some(data) => match assemble_pack(state, current, data, protocols).await? {
             Ok(pack) => (
                 CheckResult::passed(gate_catalog::BACKGROUND_ASSEMBLES),
                 Some(pack),
             ),
             Err(reason) => (
-                CheckResult::failed(gate_catalog::BACKGROUND_ASSEMBLES, reason),
+                CheckResult::failed_as(gate_catalog::BACKGROUND_ASSEMBLES, reason),
                 None,
             ),
         },
@@ -2001,18 +2018,22 @@ async fn layout_checks(
 
 /// `recorded_ports_current` from the ports a rollback's pack carries that the site
 /// has changed since: advisory, so the operator sees which, and the rollback still
-/// runs the pack as recorded.
-fn recorded_ports_current(changed: &[String]) -> CheckResult {
+/// runs the pack as recorded. Every port is named, for no other screen shows them.
+fn recorded_ports_current(changed: &[Item]) -> CheckResult {
     if changed.is_empty() {
         return CheckResult::passed(gate_catalog::RECORDED_PORTS_CURRENT);
     }
-    let ports = changed.join("; ");
+    let named = changed
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
     CheckResult::failed_with_code(
         gate_catalog::RECORDED_PORTS_CURRENT,
-        gate_catalog::detail_codes::RECORDED_PORTS_CHANGED,
-        serde_json::json!({ "count": changed.len(), "ports": ports }),
+        code::RECORDED_PORTS_CHANGED,
+        serde_json::json!({ "count": changed.len(), "ports": changed }),
         format!(
-            "{} port(s) of the recorded pack changed in master data since: {ports}",
+            "{} port(s) of the recorded pack changed in master data since: {named}",
             changed.len()
         ),
     )
@@ -2033,9 +2054,12 @@ async fn restore_check(
 ) -> ApiResult<(CheckResult, Result<String, &'static str>, Option<Value>)> {
     let Some(hash) = current.world_pack_hash.as_deref() else {
         return Ok((
-            CheckResult::failed(
+            CheckResult::failed_with_code(
                 gate_catalog::BACKGROUND_ASSEMBLES,
-                "되살릴 월드팩 기록이 없습니다 — 이 솔루션은 팩 없이 라이브였습니다. 복제해 다시 승격하세요",
+                code::ROLLBACK_PACK_UNRECORDED,
+                serde_json::json!({}),
+                "there is no world pack on record to bring back: this solution was live \
+                 without one — clone it and promote the clone",
             ),
             Err(codes::ROLLBACK_PACK_MISSING),
             None,
@@ -2051,11 +2075,16 @@ async fn restore_check(
         }
         Err(error) => error,
     };
-    let reason = format!("기록된 월드팩을 되살릴 수 없습니다 — {error}");
-    let code = rollback_refusal_code(error)?;
+    let reason = error.to_string();
+    let refusal = rollback_refusal_code(error)?;
     Ok((
-        CheckResult::failed(gate_catalog::BACKGROUND_ASSEMBLES, reason),
-        Err(code),
+        CheckResult::failed_with_code(
+            gate_catalog::BACKGROUND_ASSEMBLES,
+            code::ROLLBACK_PACK_UNUSABLE,
+            serde_json::json!({ "reason": reason }),
+            format!("the recorded world pack cannot be brought back: {reason}"),
+        ),
+        Err(refusal),
         None,
     ))
 }
@@ -2340,7 +2369,7 @@ async fn assigned_envelopes(
         // a row older than the column reads as no slots.
         let slots: probe_world::CellArray = serde_json::from_value(slots).unwrap_or_default();
         envelopes.push(super::gate_geometry::RobotEnvelope {
-            name: name.clone(),
+            name: name.clone().into(),
             width_m: metres(width),
             depth_m: metres(depth),
             drive,
@@ -2504,14 +2533,17 @@ async fn swap_stations(
                     .and_then(Value::as_str)
                     .is_some_and(|kind| kind.eq_ignore_ascii_case("swapstation"))
                 {
-                    let label = placement
-                        .get("label")
-                        .and_then(Value::as_str)
-                        .unwrap_or("교체장치 (개체 미지정)");
-                    out.push(super::gate_checks::SwapStation {
-                        name: label.to_owned(),
-                        spares: None,
-                    });
+                    let name = placement.get("label").and_then(Value::as_str).map_or_else(
+                        || {
+                            Item::from(Message::new(
+                                code::UNNAMED_SWAP_STATION,
+                                serde_json::json!({}),
+                                "swap station (no unit chosen)",
+                            ))
+                        },
+                        Item::from,
+                    );
+                    out.push(super::gate_checks::SwapStation { name, spares: None });
                 }
             }
         }
@@ -2533,7 +2565,7 @@ async fn swap_stations(
     out.extend(
         rows.into_iter()
             .map(|(name, spares)| super::gate_checks::SwapStation {
-                name,
+                name: name.into(),
                 spares: spares.and_then(|n| u32::try_from(n).ok()),
             }),
     );
@@ -2638,9 +2670,12 @@ async fn evaluate_gate(
     let pins_check = if sw_pins_ok && pins_ok {
         CheckResult::passed(gate_catalog::PINS_RESOLVE)
     } else {
-        CheckResult::failed(
+        CheckResult::failed_with_code(
             gate_catalog::PINS_RESOLVE,
-            "고정된 소프트웨어 · 규약 · 작업지시서 · 작업양식 · 릴리즈 중 해석되지 않는 것이 있습니다",
+            code::PINS_UNRESOLVED,
+            serde_json::json!({}),
+            "a pinned software package, protocol, work instruction, job template or release \
+             does not resolve",
         )
     };
     checks.extend([
@@ -2649,9 +2684,9 @@ async fn evaluate_gate(
         assembly,
         ports_current,
         pins_check,
-        CheckResult::skipped(gate_catalog::REPLAY, NO_ENGINE),
-        CheckResult::skipped(gate_catalog::BENCHMARK, NO_ENGINE),
-        CheckResult::skipped(gate_catalog::CONTRACT, NO_ENGINE),
+        no_engine(gate_catalog::REPLAY),
+        no_engine(gate_catalog::BENCHMARK),
+        no_engine(gate_catalog::CONTRACT),
     ]);
     gate_catalog::sort_by_catalog(&mut checks);
     // The solution's own exceptions (ADR-075) turn a failure into `waived`; the

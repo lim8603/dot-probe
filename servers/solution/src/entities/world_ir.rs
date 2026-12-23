@@ -27,6 +27,9 @@ use probe_world::{PinnedProtocol, WorldModel, WorldPack, WorldPackManifest};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::gate_catalog::detail_codes as code;
+use crate::message_codes::{Item, Message, listed};
+
 /// The pinned background version, as promotion reads it from `map_versions`.
 ///
 /// Everything that identifies the drawing a solution was promoted on goes into
@@ -63,14 +66,10 @@ pub struct Assembled {
     pub meta_mapping: Value,
 }
 
-/// How many offending ids a failure detail names before it summarises.
-const IDS_SHOWN: usize = 5;
-
 /// Assembles the pack and hashes it.
 ///
-/// `Err` carries the human-readable reason the promotion gate records for its
-/// `background_assembles` check, in the same register as
-/// `overlays::route_graph_defect`.
+/// `Err` carries the reason the promotion gate records for its
+/// `background_assembles` check.
 ///
 /// # Errors
 ///
@@ -87,10 +86,14 @@ pub fn assemble(
     overlay: &Value,
     units: &[UnitFact],
     protocols: &[PinnedProtocol],
-) -> Result<Assembled, String> {
-    let obj = overlay
-        .as_object()
-        .ok_or_else(|| "오버레이가 객체가 아닙니다".to_owned())?;
+) -> Result<Assembled, Message> {
+    let obj = overlay.as_object().ok_or_else(|| {
+        Message::new(
+            code::OVERLAY_NOT_OBJECT,
+            json!({}),
+            "the overlay is not an object",
+        )
+    })?;
     let zones = zones_of(obj);
     let equipments = equipments_of(obj, units)?;
     let ports = ports_of(obj, protocols)?;
@@ -112,13 +115,13 @@ pub fn assemble(
     // Written only when a port runs a protocol, so a pack without one hashes as
     // it did before protocols travelled.
     if !pinned.is_empty() {
-        world_ir["protocols"] =
-            serde_json::to_value(&pinned).map_err(|e| format!("protocol serialization: {e}"))?;
+        world_ir["protocols"] = serde_json::to_value(&pinned)
+            .map_err(|e| invalid_world_ir(&format!("protocol serialization: {e}")))?;
     }
     // `serde_json::Value` objects are sorted-key maps, so `to_string` is the
     // canonical form the hash keys on.
     let world_ir_json = world_ir.to_string();
-    WorldModel::from_json(&world_ir_json).map_err(|e| format!("월드 IR 조립 실패: {e}"))?;
+    WorldModel::from_json(&world_ir_json).map_err(|e| invalid_world_ir(&e.to_string()))?;
 
     let meta_mapping = json!({
         "map_version_id": background.version_id,
@@ -139,8 +142,8 @@ pub fn assemble(
             background.version_no, background.content_hash
         )),
     };
-    let manifest_value =
-        serde_json::to_value(&manifest).map_err(|e| format!("manifest serialization: {e}"))?;
+    let manifest_value = serde_json::to_value(&manifest)
+        .map_err(|e| invalid_world_ir(&format!("manifest serialization: {e}")))?;
     let pack = WorldPack {
         manifest,
         world_ir_json,
@@ -152,6 +155,14 @@ pub fn assemble(
         world_ir,
         meta_mapping,
     })
+}
+
+fn invalid_world_ir(reason: &str) -> Message {
+    Message::new(
+        code::WORLD_IR_INVALID,
+        json!({ "reason": reason }),
+        format!("the world IR does not assemble: {reason}"),
+    )
 }
 
 const NODE_KEYS: [&str; 8] = [
@@ -254,7 +265,7 @@ fn zones_of(obj: &Map<String, Value>) -> Vec<Value> {
 
 /// Placement -> IR `Equipment`. A referenced placement takes `label` and
 /// `equipment_type` from its unit; a legacy placement keeps its own strings.
-fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Value>, String> {
+fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Value>, Message> {
     let mut missing = Vec::new();
     let out = items(obj, "equipments")
         .iter()
@@ -292,9 +303,14 @@ fn equipments_of(obj: &Map<String, Value>, units: &[UnitFact]) -> Result<Vec<Val
     if missing.is_empty() {
         Ok(out)
     } else {
-        Err(format!(
-            "배치 {} 가 참조하는 설비 개체가 기준정보에 없습니다",
-            summarise(&missing)
+        let ids = listed(&missing);
+        Err(Message::new(
+            code::PLACEMENT_UNITS_MISSING,
+            json!({ "count": missing.len(), "ids": ids.value }),
+            format!(
+                "the equipment referenced by placement(s) {} is not in the master data",
+                ids.text
+            ),
         ))
     }
 }
@@ -338,7 +354,7 @@ fn protocol_ref(port: &Value) -> Option<Value> {
 fn protocols_of(
     ports: &[Value],
     protocols: &[PinnedProtocol],
-) -> Result<Vec<PinnedProtocol>, String> {
+) -> Result<Vec<PinnedProtocol>, Message> {
     let mut missing = Vec::new();
     let mut out: Vec<PinnedProtocol> = Vec::new();
     for port in ports {
@@ -361,10 +377,15 @@ fn protocols_of(
         }
     }
     if !missing.is_empty() {
-        return Err(format!(
-            "규약 본문이 고정되지 않은 포트 {}: {}",
-            missing.len(),
-            summarise(&missing)
+        let ports = listed(&missing);
+        return Err(Message::new(
+            code::PROTOCOL_BODIES_MISSING,
+            json!({ "count": missing.len(), "ports": ports.value }),
+            format!(
+                "{} port(s) whose protocol has no pinned body: {}",
+                missing.len(),
+                ports.text
+            ),
         ));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -386,7 +407,7 @@ fn protocols_of(
 /// unit's design value (`overlays::port_enabled`). The IR
 /// knows one value per port, so the two layers are folded into `enabled` on the
 /// way out.
-fn ports_of(obj: &Map<String, Value>, protocols: &[PinnedProtocol]) -> Result<Vec<Value>, String> {
+fn ports_of(obj: &Map<String, Value>, protocols: &[PinnedProtocol]) -> Result<Vec<Value>, Message> {
     let mut no_node = Vec::new();
     let mut no_address = Vec::new();
     let mut out = Vec::new();
@@ -430,19 +451,31 @@ fn ports_of(obj: &Map<String, Value>, protocols: &[PinnedProtocol]) -> Result<Ve
         out.push(Value::Object(ir_port(p)));
     }
     if !no_address.is_empty() {
-        return Err(format!(
-            "통신 ID 없는 RF 포트 {} — RF 규약은 로봇이 부를 주소가 있어야 합니다 (포트 {})",
-            no_address.len(),
-            summarise(&no_address)
+        let ports = listed(&no_address);
+        return Err(Message::new(
+            code::RF_PORTS_UNADDRESSED,
+            json!({ "count": no_address.len(), "ports": ports.value }),
+            format!(
+                "{} RF port(s) without a communication ID: {} — an RF protocol needs an \
+                 address the robot calls",
+                no_address.len(),
+                ports.text
+            ),
         ));
     }
     if no_node.is_empty() {
         Ok(out)
     } else {
-        Err(format!(
-            "접점 없는 포트 {} — 켜진 포트는 로봇이 서는 노드를 알아야 합니다 (포트 {})",
-            no_node.len(),
-            summarise(&no_node)
+        let ports = listed(&no_node);
+        Err(Message::new(
+            code::PORTS_WITHOUT_NODE,
+            json!({ "count": no_node.len(), "ports": ports.value }),
+            format!(
+                "{} port(s) without a contact node: {} — an enabled port needs the node the \
+                 robot stands on",
+                no_node.len(),
+                ports.text
+            ),
         ))
     }
 }
@@ -491,7 +524,7 @@ pub(crate) fn as_ran_overlay(today: &Value, pack_ir: &Value) -> Value {
 /// the site has changed since, in case a change was physical. Compared through
 /// [`ir_port`], the very encoding the pack was assembled with, so a key the IR does
 /// not carry never reads as a difference.
-pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<String> {
+pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<Item> {
     let recorded = pack_ir
         .pointer("/semantic/ports")
         .and_then(Value::as_array)
@@ -510,7 +543,11 @@ pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<String> {
             .iter()
             .find(|p| p.get("id").and_then(Value::as_str) == Some(id))
         else {
-            out.push(format!("{name} (removed)"));
+            out.push(Item::Message(Message::new(
+                code::PORT_REMOVED,
+                json!({ "port": name }),
+                format!("{name} (removed)"),
+            )));
             continue;
         };
         let now = ir_port(now);
@@ -520,24 +557,10 @@ pub(crate) fn port_drift(pack_ir: &Value, today: &Value) -> Vec<String> {
             .copied()
             .collect();
         if !differs.is_empty() {
-            out.push(format!("{name} ({})", differs.join(", ")));
+            out.push(format!("{name} ({})", differs.join(", ")).into());
         }
     }
     out
-}
-
-fn summarise(ids: &[String]) -> String {
-    let head = ids
-        .iter()
-        .take(IDS_SHOWN)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if ids.len() > IDS_SHOWN {
-        format!("{head} 외 {}개", ids.len() - IDS_SHOWN)
-    } else {
-        head
-    }
 }
 
 #[cfg(test)]
@@ -702,8 +725,8 @@ mod tests {
         let mut ov = overlay();
         ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1" }]);
         let err = assemble(&background(), &ov, &[unit()], &[]).unwrap_err();
-        assert!(err.contains("접점 없는 포트 1"), "{err}");
-        assert!(err.contains("p-tray"), "{err}");
+        assert_eq!(err.code, code::PORTS_WITHOUT_NODE, "{err}");
+        assert_eq!(err.params, json!({ "count": 1, "ports": ["p-tray"] }));
     }
 
     /// The gate counts the **effective** value: a port the unit switched off is
@@ -721,7 +744,7 @@ mod tests {
         ov["ports"] = json!([{ "id": "p-tray", "equip_id": "pl-1",
                                "equipment_enabled": false, "enabled": true }]);
         let err = assemble(&background(), &ov, &[unit()], &[]).unwrap_err();
-        assert!(err.contains("접점 없는 포트 1"), "{err}");
+        assert_eq!(err.code, code::PORTS_WITHOUT_NODE, "{err}");
 
         // The one value the IR carries is the effective one, and the derived key does
         // not travel.
@@ -754,8 +777,8 @@ mod tests {
         };
 
         let err = assemble(&background(), &rf(json!({})), &[unit()], &[pinned("p-1")]).unwrap_err();
-        assert!(err.contains("통신 ID 없는 RF 포트 1"), "{err}");
-        assert!(err.contains("pl-1-A1"), "{err}");
+        assert_eq!(err.code, code::RF_PORTS_UNADDRESSED, "{err}");
+        assert_eq!(err.params, json!({ "count": 1, "ports": ["pl-1-A1"] }));
 
         assert!(
             assemble(
@@ -809,7 +832,7 @@ mod tests {
             ov
         };
         let err = assemble(&background(), &port("IR"), &[unit()], &[pinned("p-1")]).unwrap_err();
-        assert!(err.contains("통신 ID 없는 RF 포트 1"), "{err}");
+        assert_eq!(err.code, code::RF_PORTS_UNADDRESSED, "{err}");
         assert!(
             assemble(
                 &background(),
@@ -867,7 +890,8 @@ mod tests {
         assert!(ports[0]["direct_comm"].get("pause_limit_s").is_none());
 
         let err = assemble(&background(), &ov, &[unit()], &[pinned("p-9")]).unwrap_err();
-        assert!(err.contains("규약 본문이 고정되지 않은 포트 3"), "{err}");
+        assert_eq!(err.code, code::PROTOCOL_BODIES_MISSING, "{err}");
+        assert_eq!(err.params, json!({ "count": 3, "ports": ["A", "B", "C"] }));
 
         let plain = assemble(&background(), &overlay(), &[unit()], &[pinned("p-1")]).unwrap();
         assert!(plain.world_ir.get("protocols").is_none());
@@ -920,7 +944,8 @@ mod tests {
     #[test]
     fn a_placement_whose_unit_is_gone_fails_the_gate() {
         let err = assemble(&background(), &overlay(), &[], &[]).unwrap_err();
-        assert!(err.contains("pl-1"), "{err}");
+        assert_eq!(err.code, code::PLACEMENT_UNITS_MISSING, "{err}");
+        assert_eq!(err.params, json!({ "count": 1, "ids": ["pl-1"] }));
     }
 
     #[test]
@@ -928,7 +953,7 @@ mod tests {
         let mut ov = overlay();
         ov["links"] = json!([{ "id": "L1", "from": "N1", "to": "ghost" }]);
         let err = assemble(&background(), &ov, &[unit()], &[]).unwrap_err();
-        assert!(err.starts_with("월드 IR 조립 실패"), "{err}");
+        assert_eq!(err.code, code::WORLD_IR_INVALID, "{err}");
     }
 
     /// A rollback sees which recorded ports the site changed since, by the keys the
@@ -955,8 +980,12 @@ mod tests {
         assert_eq!(
             port_drift(&ir, &today),
             vec![
-                "inbound (label, enabled)".to_owned(),
-                "outbound (removed)".to_owned()
+                Item::from("inbound (label, enabled)"),
+                Item::from(Message::new(
+                    code::PORT_REMOVED,
+                    json!({ "port": "outbound" }),
+                    "outbound (removed)",
+                )),
             ]
         );
 

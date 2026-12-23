@@ -326,10 +326,10 @@ export default function PromotionGatePanel({
     if (!row.result) return undefined;
     const { status, waiver_reason, detail_code, detail_params } = row.result;
     // A coded detail is drawn in the screen's language; `detail` is its English fallback
-    // and, on checks not yet coded, the text itself (ADR-076).
+    // and, on a verdict without a code, the text itself (ADR-076).
     const detail = detail_code
       ? t(`server.${detail_code}`, {
-          ...messageParams(detail_params),
+          ...messageParams(t, detail_params),
           defaultValue: row.result.detail ?? detail_code,
         })
       : row.result.detail;

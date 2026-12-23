@@ -11,7 +11,7 @@
 //! a robot standing on one node then cuts the route for as long as it stands.
 //! See ADR-105.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use probe_world::{InterferingPair, ModelOutline, SiteLink, SiteNode, interfering_pairs};
 use serde_json::{Value, json};
@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use super::gate_catalog::{self as cat, CheckResult, detail_codes as code};
 use super::gate_checks::Layout;
 use super::gate_doors::runs_door;
-use super::gate_geometry::{NO_DIMENSIONS, RobotEnvelope, STEERING, summarise};
+use super::gate_geometry::{RobotEnvelope, STEERING, no_dimensions};
+use crate::message_codes::{Item, Message, listed};
 
 /// The checks this module records, for the caller to skip without an overlay.
 pub(crate) const KEYS: [&str; 2] = [cat::NODE_PAIRS_SETTLED, cat::NODE_PAIRS_HELD_TOGETHER];
@@ -43,13 +44,13 @@ pub(crate) fn evaluate(layout: &Layout<'_>, robots: &[RobotEnvelope]) -> Vec<Che
     if fitted.is_empty() {
         return KEYS
             .into_iter()
-            .map(|key| CheckResult::skipped(key, NO_DIMENSIONS))
+            .map(|key| CheckResult::skipped_as(key, no_dimensions()))
             .collect();
     }
     let models: Vec<ModelOutline> = fitted
         .iter()
         .map(|r| ModelOutline {
-            id: r.name.clone(),
+            id: r.name.to_string(),
             length_m: r.depth_m.unwrap_or_default(),
             width_m: r.width_m.unwrap_or_default(),
             side_margin_m: r.side_margin_m,
@@ -95,12 +96,24 @@ pub(crate) fn evaluate(layout: &Layout<'_>, robots: &[RobotEnvelope]) -> Vec<Che
             Some(Unsettled::Cuts { from, to }) => {
                 unsettled.push(format!("{} – {} ({gap} · {from} ↛ {to})", pair.a, pair.b));
             }
-            None => held.push(format!(
-                "{} – {} ({gap} · {})",
-                pair.a,
-                pair.b,
-                model_names(pair, &models)
-            )),
+            None => {
+                let named = model_names(pair, &fitted);
+                let run = named
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                held.push(Message::new(
+                    code::NODE_PAIR_HELD,
+                    json!({
+                        "a": pair.a,
+                        "b": pair.b,
+                        "gap": format!("{:.2}", pair.distance_m),
+                        "models": named,
+                    }),
+                    format!("{} – {} ({gap} · {run})", pair.a, pair.b),
+                ));
+            }
         }
     }
     vec![settled_check(&unsettled), held_check(&held)]
@@ -110,45 +123,48 @@ fn settled_check(unsettled: &[String]) -> CheckResult {
     if unsettled.is_empty() {
         return CheckResult::passed(cat::NODE_PAIRS_SETTLED);
     }
+    let pairs = listed(unsettled);
     CheckResult::failed_with_code(
         cat::NODE_PAIRS_SETTLED,
         code::NODE_PAIRS_UNSETTLED,
-        json!({ "count": unsettled.len(), "pairs": summarise(unsettled) }),
+        json!({ "count": unsettled.len(), "pairs": pairs.value }),
         format!(
             "{} interfering node pair(s) traffic cannot hold as one: {} (gap · the equipment \
              whose two ports they are, or the route a robot on one cuts) — space the two nodes \
              apart by the robot's turning circle and side margin",
             unsettled.len(),
-            summarise(unsettled)
+            pairs.text
         ),
     )
 }
 
-fn held_check(held: &[String]) -> CheckResult {
+fn held_check(held: &[Message]) -> CheckResult {
     if held.is_empty() {
         return CheckResult::passed(cat::NODE_PAIRS_HELD_TOGETHER);
     }
+    let pairs = listed(held);
     CheckResult::failed_with_code(
         cat::NODE_PAIRS_HELD_TOGETHER,
         code::NODE_PAIRS_HELD,
-        json!({ "count": held.len(), "pairs": summarise(held) }),
+        json!({ "count": held.len(), "pairs": pairs.value }),
         format!(
             "{} interfering node pair(s) traffic holds as one, so robots never use both nodes \
              at once: {} (gap · models)",
             held.len(),
-            summarise(held)
+            pairs.text
         ),
     )
 }
 
 /// The models whose robots interfere on the pair, by name, without repeats.
-fn model_names(pair: &InterferingPair, models: &[ModelOutline]) -> String {
-    let names: BTreeSet<&str> = pair
+fn model_names(pair: &InterferingPair, robots: &[&RobotEnvelope]) -> Vec<Item> {
+    let names: BTreeMap<String, &Item> = pair
         .models
         .iter()
-        .flat_map(|&(a, b)| [models[a].id.as_str(), models[b].id.as_str()])
+        .flat_map(|&(a, b)| [&robots[a].name, &robots[b].name])
+        .map(|name| (name.to_string(), name))
         .collect();
-    names.into_iter().collect::<Vec<_>>().join(" / ")
+    names.into_values().cloned().collect()
 }
 
 /// What holding the pair leaves unsettled, if anything.
@@ -318,7 +334,7 @@ mod tests {
     /// and 0.6 m across; turning, 0.88 m round.
     fn robot() -> RobotEnvelope {
         RobotEnvelope {
-            name: "amr".to_owned(),
+            name: "amr".into(),
             width_m: Some(0.6),
             depth_m: Some(1.0),
             drive: Some("differential".to_owned()),
@@ -568,7 +584,7 @@ mod tests {
     fn the_widest_model_on_any_link_decides() {
         let overlay = spur(true);
         let steering = RobotEnvelope {
-            name: "steer".to_owned(),
+            name: "steer".into(),
             drive: Some(STEERING.to_owned()),
             ..robot()
         };

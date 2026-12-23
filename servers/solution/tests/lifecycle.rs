@@ -672,11 +672,9 @@ async fn promote_integrity_failure_persists_gate_and_allows_force() {
         "failed"
     );
     assert_eq!(outcome["solution"]["lifecycle"], "draft");
-    let detail = check(&outcome["gate"], "background_assembles")["detail"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(
-        detail.contains("고정된 배경 버전이 없습니다"),
+    assert_eq!(
+        check(&outcome["gate"], "background_assembles")["detail_code"],
+        "gate.background_not_pinned",
         "background_assembles names the missing version: {outcome}"
     );
 
@@ -960,10 +958,11 @@ async fn promote_fails_on_an_unreachable_route_graph_and_names_the_nodes() {
         check(&outcome["gate"], "background_assembles")["status"],
         "passed"
     );
-    let detail = check(&outcome["gate"], "route_connected")["detail"]
-        .as_str()
-        .expect("a failed reachability check records its reason");
-    assert!(detail.contains("출구 없음 dock"), "detail = {detail}");
+    let route = check(&outcome["gate"], "route_connected");
+    assert_eq!(route["detail_code"], "gate.route_disconnected", "{route}");
+    let groups = &route["detail_params"]["groups"];
+    assert_eq!(groups[0]["code"], "gate.nodes_no_exit", "{route}");
+    assert_eq!(groups[0]["params"], json!({ "nodes": ["dock"] }), "{route}");
 
     // Closing the loop makes the same layout promotable — the check is about
     // traversability, not about having drawn fewer nodes.
@@ -1103,11 +1102,10 @@ async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
     );
     let fit = check(&outcome["gate"], "robots_fit_nodes");
     assert_eq!(fit["status"], "failed");
-    assert!(
-        fit["detail"]
-            .as_str()
-            .unwrap()
-            .contains("2대 > 켜진 노드 1개"),
+    assert_eq!(fit["detail_code"], "gate.too_few_nodes", "{fit}");
+    assert_eq!(
+        fit["detail_params"],
+        json!({ "robots": 2, "nodes": 1 }),
         "{fit}"
     );
 
@@ -1133,13 +1131,12 @@ async fn promote_refuses_an_empty_roster_and_names_the_composition_checks() {
     let chargers = check(&outcome["gate"], "chargers_enough");
     assert_eq!(chargers["status"], "failed", "{chargers}");
     assert_eq!(chargers["severity"], "advisory");
-    assert!(
-        chargers["detail"]
-            .as_str()
-            .unwrap()
-            .contains("0대 < 필요 1대"),
+    assert_eq!(
+        chargers["detail_code"], "gate.too_few_chargers",
         "{chargers}"
     );
+    assert_eq!(chargers["detail_params"]["chargers"], 0, "{chargers}");
+    assert_eq!(chargers["detail_params"]["need"], 1, "{chargers}");
 
     sql_cleanup(&fx.pool, &[&id]).await;
     teardown_seed(&fx.pool, &hash).await;
@@ -1498,11 +1495,8 @@ async fn promote_judges_declared_payloads_against_the_roster_and_counts_wait_spo
     assert_eq!(outcome["promoted"], false, "{outcome}");
     let covered = check(&outcome["gate"], "payload_handling_covered");
     assert_eq!(covered["status"], "failed", "{covered}");
-    assert!(
-        covered["detail"]
-            .as_str()
-            .unwrap()
-            .contains("포크 로봇 없음"),
+    assert_eq!(
+        covered["detail_params"]["payloads"][0]["code"], "gate.payload_no_forklift",
         "{covered}"
     );
 
@@ -1727,13 +1721,7 @@ async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
     ]);
     let (first, swap) = swap_verdict(&fx, &hash, "swap-generic", &roster, &generic).await;
     assert_eq!(swap["status"], "skipped", "{swap}");
-    assert!(
-        swap["detail"]
-            .as_str()
-            .unwrap()
-            .contains("가동 · 충전 시간"),
-        "{swap}"
-    );
+    assert_eq!(swap["detail_code"], "gate.model_cycle_missing", "{swap}");
 
     // Give the model its cycle and register a station type with no spares:
     // one robot × 120 ÷ 480 = 0.25 → one spare needed, none there — advisory.
@@ -1764,11 +1752,9 @@ async fn promote_estimates_spare_batteries_from_the_battery_cycle() {
     let (short, swap) = swap_verdict(&fx, &hash, "swap-short", &roster, &placed).await;
     assert_eq!(swap["status"], "failed", "{swap}");
     assert_eq!(swap["severity"], "advisory");
-    assert!(
-        swap["detail"]
-            .as_str()
-            .unwrap()
-            .contains("예비 배터리 0개 < 필요 1개"),
+    assert_eq!(
+        swap["detail_params"],
+        json!({ "spares": 0, "need": 1, "units": 1 }),
         "{swap}"
     );
 
@@ -1844,11 +1830,9 @@ async fn promote_refuses_a_driving_model_without_deviation_limits() {
     let verdict = check(&refused["gate"], "deviation_limits_set");
     assert_eq!(verdict["status"], "failed", "{verdict}");
     assert_eq!(verdict["severity"], "blocking");
-    assert!(
-        verdict["detail"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("「{model_name}」")),
+    assert_eq!(
+        verdict["detail_params"]["names"],
+        json!([model_name]),
         "{verdict}"
     );
 
@@ -1938,12 +1922,14 @@ async fn promote_refuses_a_curve_tighter_than_the_models_floor() {
     let verdict = check(&refused["gate"], "curves_above_radius_floor");
     assert_eq!(verdict["status"], "failed", "{verdict}");
     assert_eq!(verdict["severity"], "blocking");
-    let detail = verdict["detail"].as_str().unwrap();
-    assert!(detail.contains(&format!("「{model_name}」")), "{verdict}");
-    assert!(
-        detail.contains("L12") && detail.contains("L21"),
-        "{verdict}"
-    );
+    assert_eq!(verdict["detail_params"]["model"], model_name, "{verdict}");
+    let curves: Vec<&serde_json::Value> = verdict["detail_params"]["curves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|curve| &curve["params"]["link"])
+        .collect();
+    assert_eq!(curves, ["L12", "L21"], "{verdict}");
 
     sqlx::query("UPDATE robot_models SET curve_radius_floor_mm = 50 WHERE id = $1")
         .bind(model_id)

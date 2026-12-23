@@ -1400,7 +1400,8 @@ async fn a_rollback_judges_the_ports_of_the_pack_it_runs() {
     );
     assert_eq!(drift["detail_params"]["count"], 1, "{drift}");
     assert_eq!(
-        drift["detail_params"]["ports"], "inbound (label)",
+        drift["detail_params"]["ports"],
+        json!(["inbound (label)"]),
         "{drift}"
     );
     // A draft assembles from today's facts: nothing to differ.

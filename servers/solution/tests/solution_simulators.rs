@@ -246,10 +246,11 @@ async fn a_simulation_start_needs_both_simulators() {
         None,
     )
     .await;
-    let message = body.to_string();
     assert!(
-        !message.contains("시뮬레이터"),
-        "simulator absence is no longer the refusal ({status}): {message}"
+        !body["reason_code"]
+            .as_str()
+            .is_some_and(|code| code.contains("simulator")),
+        "simulator absence is no longer the refusal ({status}): {body}"
     );
 
     cleanup(&fx, &id).await;

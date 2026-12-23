@@ -36,8 +36,10 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::gate_catalog::detail_codes as code;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes::{Message, listed};
 use crate::page::{expected_version, json_with_version_etag};
 
 /// Zone taxonomy: the six operational-use values. Mirrors `probe_world::ZoneTaxonomy`.
@@ -45,11 +47,6 @@ const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait
 
 /// Minimum polygon vertices: two points or fewer enclose no area and cannot be a zone.
 const MIN_POLYGON_VERTICES: usize = 3;
-
-/// How many unreachable nodes a reason names before it falls back to a count.
-/// Listing them all would overflow the screen; the first few plus the total are
-/// enough to find them.
-const UNREACHABLE_SHOWN: usize = 5;
 
 /// A solution's overlay document and its optimistic-lock version.
 ///
@@ -260,8 +257,8 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Checks the stored overlay's **route graph reachability** and returns a
-/// human-readable reason when it fails. See ADR-020.
+/// Checks the stored overlay's **route graph reachability** and returns the
+/// reason when it fails. See ADR-020.
 ///
 /// Kept **deliberately apart** from [`validate`]. Structural validation also runs
 /// on every save (PUT), and the editor places nodes one at a time, so a graph
@@ -284,7 +281,7 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
 /// robot stands and leaves the set, and a disabled link is impassable and adds
 /// no edge. Reporting what was drawn and switched off as unreachable would make
 /// switching off impossible.
-pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
+pub(crate) fn route_graph_defect(data: &Value) -> Option<Message> {
     let obj = data.as_object()?;
     let nodes = obj.get("nodes")?.as_array()?;
     let ids: Vec<&str> = nodes
@@ -347,35 +344,33 @@ pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
         }
     }
     let outside = ids.len() - body_size;
-    let parts: Vec<String> = [
-        ("고립", &isolated),
-        ("출구 없음", &no_exit),
-        ("진입 없음", &no_entry),
-        ("본체와 오가지 못함", &cut_off),
+    let groups: Vec<Message> = [
+        (code::NODES_ISOLATED, "isolated", &isolated),
+        (code::NODES_NO_EXIT, "no way out", &no_exit),
+        (code::NODES_NO_ENTRY, "no way in", &no_entry),
+        (code::NODES_CUT_OFF, "cut off from the rest", &cut_off),
     ]
     .into_iter()
-    .filter(|(_, nodes)| !nodes.is_empty())
-    .map(|(why, nodes)| format!("{why} {}", list_nodes(nodes)))
+    .filter(|(.., nodes)| !nodes.is_empty())
+    .map(|(why, words, nodes)| {
+        let named = listed(nodes);
+        Message::new(
+            why,
+            json!({ "nodes": named.value }),
+            format!("{words} ({})", named.text),
+        )
+    })
     .collect();
-    Some(format!(
-        "경로 그래프가 이어져 있지 않습니다 — 본체(노드 {body_size}개) 밖 노드 {outside}개: {} — 링크 연결과 방향을 확인하세요.",
-        parts.join(" · ")
+    let named = listed(&groups);
+    Some(Message::new(
+        code::ROUTE_DISCONNECTED,
+        json!({ "body": body_size, "count": outside, "groups": named.value }),
+        format!(
+            "the route graph is not connected: {outside} node(s) outside the main body of \
+             {body_size}: {} — check the links and their direction",
+            named.text
+        ),
     ))
-}
-
-/// Up to [`UNREACHABLE_SHOWN`] ids, then a count.
-fn list_nodes(ids: &[&str]) -> String {
-    let head = ids
-        .iter()
-        .take(UNREACHABLE_SHOWN)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if ids.len() > UNREACHABLE_SHOWN {
-        format!("{head} 외 {}개", ids.len() - UNREACHABLE_SHOWN)
-    } else {
-        head
-    }
 }
 
 /// Kosaraju's two passes, iterative — component index per node.
@@ -1583,7 +1578,7 @@ mod tests {
         );
         assert!(super::route_graph_defect(&doc).is_none());
         doc["links"][2]["enabled"] = serde_json::json!(false);
-        assert!(super::route_graph_defect(&doc).is_some_and(|s| s.contains('c')));
+        assert!(super::route_graph_defect(&doc).is_some_and(|why| why.text.contains('c')));
         doc["nodes"][2]["enabled"] = serde_json::json!(false);
         assert!(super::route_graph_defect(&doc).is_none());
     }
@@ -1782,7 +1777,17 @@ mod tests {
         let defect =
             super::route_graph_defect(&graph(&["a", "b", "orphan"], &[("a", "b"), ("b", "a")]))
                 .expect("an unlinked node cannot be reached");
-        assert!(defect.contains("orphan"), "{defect}");
+        assert_eq!(defect.code, super::code::ROUTE_DISCONNECTED, "{defect}");
+        assert_eq!(defect.params["body"], 2);
+        assert_eq!(defect.params["count"], 1);
+        assert_eq!(
+            defect.params["groups"][0]["code"],
+            super::code::NODES_ISOLATED
+        );
+        assert_eq!(
+            defect.params["groups"][0]["params"],
+            serde_json::json!({ "nodes": ["orphan"] })
+        );
     }
 
     #[test]
@@ -1796,7 +1801,14 @@ mod tests {
             &[("a", "b"), ("b", "a"), ("b", "sink")],
         ))
         .expect("a node with no way out is a defect");
-        assert!(defect.contains("sink"), "{defect}");
+        assert_eq!(
+            defect.params["groups"][0]["code"],
+            super::code::NODES_NO_EXIT
+        );
+        assert_eq!(
+            defect.params["groups"][0]["params"],
+            serde_json::json!({ "nodes": ["sink"] })
+        );
     }
 
     #[test]
