@@ -70,6 +70,39 @@ class OrdersTest(unittest.TestCase):
         self.assertEqual(len(drill.order_verdict({"a": 2.0}, ["b", "a"])), 1)
 
 
+class AskAfterRestartTest(unittest.TestCase):
+    """The requests of the new run, by which orders a robot had by then."""
+
+    def ask(self, went: set[str], refuse: set[str] = frozenset()) -> tuple[list[tuple], list[str], list[str]]:
+        w = drill.RestartWorld(still_s=60.0)
+        w.went = dict.fromkeys(went, 1.0)
+        asked = []
+
+        def answer(order, level, message=None):
+            asked.append((order, level, message))
+            return {"refusal": "PRIORITY_REFUSAL_ASSIGNED"} if order in refuse else {"accepted": True}
+
+        with unittest.mock.patch.object(drill, "ask_priority", answer):
+            return asked, *drill.ask_after_restart(w, "second", "third", "m-1")
+
+    def test_both_are_sent_while_the_orders_wait(self):
+        asked, refused, unsent = self.ask(set())
+        self.assertEqual(asked, [("third", drill.URGENT, None), ("second", drill.HIGH, "m-1")])
+        self.assertEqual((refused, unsent), ([], []))
+
+    def test_the_level_asked_anew_is_sent_of_an_order_a_robot_has_too(self):
+        asked, refused, unsent = self.ask({"third"})
+        self.assertIn(("third", drill.URGENT, None), asked)
+        self.assertEqual((refused, unsent), ([], []))
+        _, refused, _ = self.ask({"third"}, refuse={"third"})
+        self.assertEqual(len(refused), 1)
+
+    def test_a_message_not_sent_again_is_said(self):
+        asked, refused, unsent = self.ask({"second", "third"})
+        self.assertEqual([order for order, _, _ in asked], ["third"])
+        self.assertEqual((refused, len(unsent)), ([], 1))
+
+
 class UnfitTest(unittest.TestCase):
     def test_low_and_uncharged_with_no_alarm_passes(self):
         self.assertEqual(drill.unfit_verdict([0.297, 0.296], 0.3, []), ([], []))
