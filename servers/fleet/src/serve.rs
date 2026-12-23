@@ -1909,6 +1909,19 @@ pub fn refusal_of(phase: crate::wire::BootPhase) -> Option<&'static str> {
     }
 }
 
+/// The message code of [`refusal_of`]'s sentence in a `phase` that refuses.
+fn refusal_code(phase: crate::wire::BootPhase) -> &'static str {
+    match phase {
+        crate::wire::BootPhase::Standby
+        | crate::wire::BootPhase::StandbyIncompatible
+        | crate::wire::BootPhase::StandbyManual => codes::STANDBY,
+        crate::wire::BootPhase::Stopping => codes::STOPPING,
+        crate::wire::BootPhase::AwaitingHandover
+        | crate::wire::BootPhase::Reclaiming
+        | crate::wire::BootPhase::Serving => codes::STARTING,
+    }
+}
+
 /// The message when the ledger cannot take an order, a cancel or a status read:
 /// beside `FleetNotReady` on intake, an `UNAVAILABLE` status on the others.
 pub const LEDGER_UNAVAILABLE_MESSAGE: &str = "order ledger unavailable";
@@ -4213,7 +4226,10 @@ use axum::response::{IntoResponse, Response as AxumResponse};
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 
-use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, seconds_until};
+use crate::message_codes as codes;
+use crate::ws_auth::{CLOSE_TOKEN_EXPIRED, WS_SUBPROTOCOL, WsAuth, WsAuthError, seconds_until};
+use axum::middleware::map_response;
+use probe_rest::{ErrorBody, json_errors};
 
 /// Entry cap on one live-tail read (the stream is MAXLEN-bounded too) — a
 /// transfer-size guard on the open-segment stitch, not a window policy.
@@ -4455,6 +4471,8 @@ pub fn ws_router(
             "/world/withdraw",
             post(world_withdraw_handler).options(world_preflight),
         )
+        .layer(map_response(json_errors))
+        .layer(map_response(readable_errors))
         .layer(tower_http::compression::CompressionLayer::new())
         .with_state(WsState {
             frames,
@@ -4476,7 +4494,7 @@ pub fn ws_router(
 async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     let run = state.run.status.borrow().clone();
     with_cors(
@@ -4512,16 +4530,10 @@ async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap)
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "releasing the emergency stop requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("releasing the emergency stop requires Administrator");
     }
     let by = crate::estop_latch::Releaser {
         sub: claims.sub.to_string(),
@@ -4532,7 +4544,10 @@ async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap)
             tracing::warn!(sub = %claims.sub, role = %claims.role, "emergency stop latch released");
             with_cors(StatusCode::OK.into_response())
         }
-        Err(e) => with_cors((StatusCode::CONFLICT, e.to_string()).into_response()),
+        Err(e) => refuse(
+            StatusCode::CONFLICT,
+            ErrorBody::coded(codes::NO_ESTOP_LATCHED, e.to_string()),
+        ),
     }
 }
 
@@ -4577,6 +4592,51 @@ fn with_cors(mut response: AxumResponse) -> AxumResponse {
     response
 }
 
+/// Lets the console, served from another origin, read an error no handler answered.
+async fn readable_errors(answer: AxumResponse) -> AxumResponse {
+    let status = answer.status();
+    if status.is_client_error() || status.is_server_error() {
+        with_cors(answer)
+    } else {
+        answer
+    }
+}
+
+/// An error answered as the error body under `status`, readable by the console.
+/// Every refusal of the REST surface goes out through here.
+fn refuse(status: StatusCode, body: ErrorBody) -> AxumResponse {
+    with_cors(probe_rest::response(status, body))
+}
+
+/// The 401 of a missing or refused access token.
+fn token_refused(error: WsAuthError) -> AxumResponse {
+    refuse(
+        StatusCode::UNAUTHORIZED,
+        ErrorBody::coded(codes::TOKEN_REFUSED, error.as_str()),
+    )
+}
+
+/// The 403 of an act below Administrator.
+fn administrator_required(sentence: &str) -> AxumResponse {
+    refuse(
+        StatusCode::FORBIDDEN,
+        ErrorBody::coded(codes::ADMINISTRATOR_REQUIRED, sentence),
+    )
+}
+
+/// The 503 of a fleet loop that takes no command or drops its reply.
+fn not_answering(sentence: &str) -> AxumResponse {
+    refuse(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorBody::coded(codes::NOT_ANSWERING, sentence),
+    )
+}
+
+/// The 500 of a read that failed, its cause in the log.
+fn read_failed(sentence: &str) -> AxumResponse {
+    refuse(StatusCode::INTERNAL_SERVER_ERROR, ErrorBody::new(sentence))
+}
+
 /// Preflight for the bearer-authenticated read routes: the `Authorization`
 /// header makes the browser preflight the request. Allows `GET` only.
 async fn rewind_preflight() -> AxumResponse {
@@ -4612,7 +4672,7 @@ async fn world_preflight() -> AxumResponse {
 async fn policy_applied_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     let (tx, rx) = oneshot::channel();
     if state
@@ -4621,15 +4681,11 @@ async fn policy_applied_handler(State(state): State<WsState>, headers: HeaderMap
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(body) => with_cors(axum::Json(body).into_response()),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -4638,7 +4694,7 @@ async fn policy_applied_handler(State(state): State<WsState>, headers: HeaderMap
 async fn held_missions_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     let (tx, rx) = oneshot::channel();
     if state
@@ -4647,15 +4703,11 @@ async fn held_missions_handler(State(state): State<WsState>, headers: HeaderMap)
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(held) => with_cors(axum::Json(held).into_response()),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -4677,33 +4729,30 @@ async fn order_endings_handler(
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     let days = query
         .days
         .unwrap_or(7)
         .clamp(1, crate::ledger::DEFAULT_RETENTION_DAYS);
     let crate::ledger::Intake::Ledger(ledger) = state.intake.current() else {
-        return with_cors(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "the order ledger is not reached",
-            )
-                .into_response(),
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(codes::LEDGER_NOT_REACHED, "the order ledger is not reached"),
         );
     };
     let (endings, acts) = match ledger.ending_tally(days).await {
         Ok(tally) => tally,
         Err(e) => {
             tracing::warn!("/orders/endings query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let held_since_ms = match ledger.held_since_ms().await {
         Ok(ms) => u64::try_from(ms).unwrap_or(0),
         Err(e) => {
             tracing::warn!("/orders/endings held range query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let count = |n: i64| u64::try_from(n).unwrap_or(0);
@@ -4739,13 +4788,14 @@ async fn order_endings_handler(
 
 /// The answer to a resume or settle the core refused.
 fn hold_refusal(error: crate::payload_hold::HoldError) -> AxumResponse {
-    let status = match error {
-        crate::payload_hold::HoldError::NotHeld => StatusCode::NOT_FOUND,
-        crate::payload_hold::HoldError::NotResumable
-        | crate::payload_hold::HoldError::NotRedirectable => StatusCode::CONFLICT,
-        crate::payload_hold::HoldError::UnknownPlace => StatusCode::BAD_REQUEST,
+    use crate::payload_hold::HoldError;
+    let (status, code) = match error {
+        HoldError::NotHeld => (StatusCode::NOT_FOUND, codes::MISSION_NOT_HELD),
+        HoldError::NotResumable => (StatusCode::CONFLICT, codes::MISSION_NOT_RESUMABLE),
+        HoldError::NotRedirectable => (StatusCode::CONFLICT, codes::MISSION_NOT_REDIRECTABLE),
+        HoldError::UnknownPlace => (StatusCode::BAD_REQUEST, codes::UNKNOWN_PLACE),
     };
-    with_cors((status, error.to_string()).into_response())
+    refuse(status, ErrorBody::coded(code, error.to_string()))
 }
 
 /// How long an answer to a held-mission act waits for the ledger to commit it.
@@ -4800,7 +4850,7 @@ async fn resume_held_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
@@ -4814,9 +4864,7 @@ async fn resume_held_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(HeldAct { result: robot, .. })) => with_cors(
@@ -4829,9 +4877,7 @@ async fn resume_held_handler(
                 .into_response(),
         ),
         Ok(Err(e)) => hold_refusal(e),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -4851,15 +4897,15 @@ async fn redirect_held_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let axum::Json(body) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     let place = body.place.trim().to_owned();
     if place.is_empty() {
-        return with_cors((StatusCode::BAD_REQUEST, "name the place").into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new("name the place"));
     }
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
@@ -4875,9 +4921,7 @@ async fn redirect_held_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(HeldAct { result: robot, .. })) => with_cors(
@@ -4890,9 +4934,7 @@ async fn redirect_held_handler(
                 .into_response(),
         ),
         Ok(Err(e)) => hold_refusal(e),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -4910,7 +4952,7 @@ async fn settle_held_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let settlement = match settlement_of(body) {
         Ok(settlement) => settlement,
@@ -4929,9 +4971,7 @@ async fn settle_held_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(HeldAct { result: place, .. })) => with_cors(
@@ -4944,9 +4984,7 @@ async fn settle_held_handler(
                 .into_response(),
         ),
         Ok(Err(e)) => hold_refusal(e),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -4961,7 +4999,7 @@ async fn drive_limits_handler(
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     let (tx, rx) = oneshot::channel();
     if state
@@ -4973,9 +5011,7 @@ async fn drive_limits_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Some(read)) => with_cors(
@@ -4992,12 +5028,11 @@ async fn drive_limits_handler(
             })
             .into_response(),
         ),
-        Ok(None) => {
-            with_cors((StatusCode::NOT_FOUND, "no such robot in this fleet").into_response())
-        }
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),
         ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5018,11 +5053,11 @@ async fn settle_payload_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let aboard = match body {
         Ok(axum::Json(body)) => body.aboard,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     let (record, recorded) = act_record(&state.intake, &claims);
     let (tx, rx) = oneshot::channel();
@@ -5037,9 +5072,7 @@ async fn settle_payload_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(())) => with_cors(
@@ -5049,22 +5082,15 @@ async fn settle_payload_handler(
             )
                 .into_response(),
         ),
-        Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownRobot)) => {
-            with_cors((StatusCode::NOT_FOUND, e.to_string()).into_response())
-        }
-        Ok(Err(crate::runtime::SettlePayloadError::Busy(busy))) => with_cors(
-            (
-                StatusCode::CONFLICT,
-                axum::Json(crate::wire::PayloadSettleRefused {
-                    error: busy.to_string(),
-                    reason_code: busy.code().to_owned(),
-                }),
-            )
-                .into_response(),
+        Ok(Err(e @ crate::runtime::SettlePayloadError::UnknownRobot)) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, e.to_string()),
         ),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        Ok(Err(crate::runtime::SettlePayloadError::Busy(busy))) => refuse(
+            StatusCode::CONFLICT,
+            ErrorBody::coded(busy.code(), busy.to_string()),
         ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5083,7 +5109,7 @@ async fn release_breaker_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let (tx, rx) = oneshot::channel();
     if state
@@ -5095,9 +5121,7 @@ async fn release_breaker_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(failures)) => {
@@ -5134,15 +5158,15 @@ async fn release_breaker_handler(
                     .into_response(),
             )
         }
-        Ok(Err(e @ crate::runtime::ReleaseBreakerError::UnknownRobot)) => {
-            with_cors((StatusCode::NOT_FOUND, e.to_string()).into_response())
-        }
-        Ok(Err(e @ crate::runtime::ReleaseBreakerError::NotTripped)) => {
-            with_cors((StatusCode::CONFLICT, e.to_string()).into_response())
-        }
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        Ok(Err(e @ crate::runtime::ReleaseBreakerError::UnknownRobot)) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, e.to_string()),
         ),
+        Ok(Err(e @ crate::runtime::ReleaseBreakerError::NotTripped)) => refuse(
+            StatusCode::CONFLICT,
+            ErrorBody::coded(codes::BREAKER_NOT_TRIPPED, e.to_string()),
+        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5159,7 +5183,7 @@ async fn confirm_door_closed_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let (tx, rx) = oneshot::channel();
     if state
@@ -5171,9 +5195,7 @@ async fn confirm_door_closed_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(())) => {
@@ -5201,10 +5223,11 @@ async fn confirm_door_closed_handler(
             };
             with_cors((status, axum::Json(crate::wire::DoorClosed { door })).into_response())
         }
-        Ok(Err(e)) => with_cors((StatusCode::CONFLICT, e.to_string()).into_response()),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        Ok(Err(e)) => refuse(
+            StatusCode::CONFLICT,
+            ErrorBody::coded(codes::DOOR_NOT_LEFT_OPEN, e.to_string()),
         ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5218,23 +5241,21 @@ fn settlement_of(
 ) -> Result<crate::payload_hold::Settlement, AxumResponse> {
     use crate::payload_hold::Settlement;
     let axum::Json(body) =
-        body.map_err(|e| with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()))?;
+        body.map_err(|e| refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())))?;
     match (body.outcome.as_str(), body.place.as_deref().map(str::trim)) {
         ("delivered", _) => Ok(Settlement::Delivered),
         ("returned_to_origin", _) => Ok(Settlement::ReturnedToOrigin),
         ("elsewhere", Some(place)) if !place.is_empty() => Ok(Settlement::Elsewhere {
             place: place.to_owned(),
         }),
-        ("elsewhere", _) => Err(with_cors(
-            (StatusCode::BAD_REQUEST, "`elsewhere` names the place").into_response(),
+        ("elsewhere", _) => Err(refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::new("`elsewhere` names the place"),
         )),
         ("unknown", _) => Ok(Settlement::Unknown),
-        (other, _) => Err(with_cors(
-            (
-                StatusCode::BAD_REQUEST,
-                format!("unknown outcome `{other}`"),
-            )
-                .into_response(),
+        (other, _) => Err(refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::new(format!("unknown outcome `{other}`")),
         )),
     }
 }
@@ -5248,7 +5269,7 @@ async fn unreadable_orders_handler(
 ) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     let crate::ledger::Intake::Ledger(ledger) = state.intake.current() else {
         return with_cors(axum::Json(Vec::<crate::wire::UnreadableOrder>::new()).into_response());
@@ -5270,7 +5291,7 @@ async fn unreadable_orders_handler(
         ),
         Err(e) => {
             tracing::warn!("/orders/unreadable query failed: {e}");
-            with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response())
+            read_failed("query failed")
         }
     }
 }
@@ -5290,19 +5311,19 @@ async fn settle_unreadable_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     let settlement = match settlement_of(body) {
         Ok(settlement) => settlement,
         Err(refusal) => return refusal,
     };
     let not_unreadable = || {
-        with_cors(
-            (
-                StatusCode::NOT_FOUND,
+        refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(
+                codes::ORDER_NOT_UNREADABLE,
                 "not an unfinished order this fleet cannot read",
-            )
-                .into_response(),
+            ),
         )
     };
     let crate::ledger::Intake::Ledger(ledger) = state.intake.current() else {
@@ -5315,7 +5336,7 @@ async fn settle_unreadable_handler(
         },
         Err(e) => {
             tracing::warn!("/orders/{order_id}/settle-unreadable query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let (record, recorded) = act_record(&state.intake, &claims);
@@ -5332,9 +5353,7 @@ async fn settle_unreadable_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Ok(place)) => with_cors(
@@ -5347,9 +5366,7 @@ async fn settle_unreadable_handler(
                 .into_response(),
         ),
         Ok(Err(_)) => not_unreadable(),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5396,13 +5413,11 @@ fn world_status_body(status: crate::runtime::WorldStatus) -> crate::wire::WorldS
 async fn world_get_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     match world_status(&state.commands).await {
         Some(status) => with_cors(axum::Json(world_status_body(status)).into_response()),
-        None => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        ),
+        None => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5414,16 +5429,10 @@ async fn world_withdraw_handler(State(state): State<WsState>, headers: HeaderMap
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     let claims = match state.auth.authenticate_bearer(authorization) {
         Ok(claims) => claims,
-        Err(e) => return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response()),
+        Err(e) => return token_refused(e),
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "withdrawing a world swap requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("withdrawing a world swap requires Administrator");
     }
     let (tx, rx) = oneshot::channel();
     if state
@@ -5432,24 +5441,21 @@ async fn world_withdraw_handler(State(state): State<WsState>, headers: HeaderMap
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-        );
+        return not_answering("fleet loop is not running");
     }
     match rx.await {
         Ok(Some(hash)) => {
             tracing::info!(world = ?hash, "a reserved world swap was withdrawn");
             match world_status(&state.commands).await {
                 Some(status) => with_cors(axum::Json(world_status_body(status)).into_response()),
-                None => with_cors(
-                    (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
-                ),
+                None => not_answering("fleet loop is not running"),
             }
         }
-        Ok(None) => with_cors((StatusCode::CONFLICT, "no world swap is reserved").into_response()),
-        Err(_) => with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet loop is not running").into_response(),
+        Ok(None) => refuse(
+            StatusCode::CONFLICT,
+            ErrorBody::coded(codes::NO_WORLD_SWAP_RESERVED, "no world swap is reserved"),
         ),
+        Err(_) => not_answering("fleet loop is not running"),
     }
 }
 
@@ -5648,33 +5654,30 @@ async fn submit_order_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/orders refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
-    let refusal = refusal_of(state.run.status.borrow().phase);
-    if let Some(refusal) = refusal {
-        return with_cors((StatusCode::SERVICE_UNAVAILABLE, refusal).into_response());
+    let phase = state.run.status.borrow().phase;
+    if let Some(refusal) = refusal_of(phase) {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(refusal_code(phase), refusal),
+        );
     }
     let axum::Json(body) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     // A software update installs on a robot's host: the Solution Server's host
     // install rung. The field orders stay open to every role.
     if matches!(body.kind, ConsoleOrderKind::SoftwareUpdate)
         && !crate::ws_auth::role_at_least_administrator(&claims.role)
     {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "a software update order requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("a software update order requires Administrator");
     }
     let order = match build_console_order(body) {
         Ok(order) => order,
-        Err(msg) => return with_cors((StatusCode::BAD_REQUEST, msg).into_response()),
+        Err(msg) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(msg)),
     };
     let order = match record_console_order(&state.intake, order, &claims).await {
         Ok(order) => order,
@@ -5690,14 +5693,10 @@ async fn submit_order_handler(
         .await
         .is_err()
     {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet is shutting down").into_response(),
-        );
+        return not_answering("fleet is shutting down");
     }
     let Ok(outcome) = reply_rx.await else {
-        return with_cors(
-            (StatusCode::SERVICE_UNAVAILABLE, "fleet did not answer").into_response(),
-        );
+        return not_answering("fleet did not answer");
     };
 
     let receipt = match outcome {
@@ -5717,7 +5716,7 @@ async fn submit_order_handler(
             rejection: Some(reason.name().to_owned()),
         },
         crate::fleet_core::ProcessOutcome::Failed { detail, .. } => {
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, detail).into_response());
+            return refuse(StatusCode::INTERNAL_SERVER_ERROR, ErrorBody::new(detail));
         }
     };
     with_cors(axum::Json(receipt).into_response())
@@ -5729,17 +5728,15 @@ fn replay_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::PathBu
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/rewind replay refused: {e}");
-        return Err(with_cors(
-            (StatusCode::UNAUTHORIZED, e.as_str()).into_response(),
-        ));
+        return Err(token_refused(e));
     }
     state.rewind_dir.clone().ok_or_else(|| {
-        with_cors(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
+        refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(
+                codes::RECORDING_OFF,
                 "rewind unavailable: recording not configured",
-            )
-                .into_response(),
+            ),
         )
     })
 }
@@ -5789,17 +5786,15 @@ fn timeline_gate(state: &WsState, headers: &HeaderMap) -> Result<std::path::Path
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/timeline request refused: {e}");
-        return Err(with_cors(
-            (StatusCode::UNAUTHORIZED, e.as_str()).into_response(),
-        ));
+        return Err(token_refused(e));
     }
     state.timeline_db.clone().ok_or_else(|| {
-        with_cors(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
+        refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(
+                codes::HISTORY_OFF,
                 "timeline unavailable: indexing not configured",
-            )
-                .into_response(),
+            ),
         )
     })
 }
@@ -5860,11 +5855,11 @@ async fn timeline_summary_handler(
         Ok(Ok(counts)) => counts,
         Ok(Err(e)) => {
             tracing::warn!("/timeline/summary query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
         Err(e) => {
             tracing::warn!("/timeline/summary task failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let body = crate::wire::TimelineSummary {
@@ -5908,11 +5903,11 @@ async fn timeline_throughput_handler(
         Ok(Ok(counts)) => counts,
         Ok(Err(e)) => {
             tracing::warn!("/timeline/throughput query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
         Err(e) => {
             tracing::warn!("/timeline/throughput task failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let body = crate::wire::TimelineThroughput {
@@ -5952,11 +5947,11 @@ async fn timeline_list_handler(
         Ok(Ok(page)) => page,
         Ok(Err(e)) => {
             tracing::warn!("/timeline/list query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
         Err(e) => {
             tracing::warn!("/timeline/list task failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let body = crate::wire::TimelineList {
@@ -6028,7 +6023,7 @@ async fn config_comms_get_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/config/comms request refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
@@ -6051,41 +6046,35 @@ async fn config_comms_put_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/config/comms write refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "changing the offline threshold requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("changing the offline threshold requires Administrator");
     }
     let axum::Json(update) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     if let Err(e) = crate::comms_config::check_secs(update.offline_after_secs) {
-        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     if let Some(Err(e)) = update
         .danger_after_mins
         .map(crate::comms_config::check_danger_mins)
     {
-        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-            return with_cors(
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
                     "the fleet database is not reached; the setting could not be kept",
-                )
-                    .into_response(),
+                ),
             );
         }
     };
@@ -6103,12 +6092,12 @@ async fn config_comms_put_handler(
             crate::fleet_settings::save(&ledger, crate::fleet_settings::COMMS, &stored).await
         {
             tracing::error!("/config/comms could not persist: {e}");
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::SETTING_NOT_SAVED,
                     "the offline threshold could not be saved; nothing changed",
-                )
-                    .into_response(),
+                ),
             );
         }
     }
@@ -6140,7 +6129,7 @@ async fn config_sw_update_get_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/config/sw-update request refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     with_cors(axum::Json(sw_update_settings_body(&state.run.sw_update)).into_response())
 }
@@ -6161,35 +6150,31 @@ async fn config_sw_update_put_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/config/sw-update write refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "changing the software-update time limit requires Administrator",
-            )
-                .into_response(),
+        return administrator_required(
+            "changing the software-update time limit requires Administrator",
         );
     }
     let axum::Json(update) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     if let Err(e) = crate::sw_update_config::check_mins(update.timeout_mins) {
-        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-            return with_cors(
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
                     "the fleet database is not reached; the setting could not be kept",
-                )
-                    .into_response(),
+                ),
             );
         }
     };
@@ -6202,12 +6187,12 @@ async fn config_sw_update_put_handler(
             crate::fleet_settings::save(&ledger, crate::fleet_settings::SW_UPDATE, &stored).await
         {
             tracing::error!("/config/sw-update could not persist: {e}");
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::SETTING_NOT_SAVED,
                     "the software-update time limit could not be saved; nothing changed",
-                )
-                    .into_response(),
+                ),
             );
         }
     }
@@ -6238,7 +6223,7 @@ async fn config_drive_stall_get_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/config/drive-stall request refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     with_cors(axum::Json(drive_stall_settings_body(&state.run.drive_stall)).into_response())
 }
@@ -6259,35 +6244,29 @@ async fn config_drive_stall_put_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/config/drive-stall write refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "changing the drive-stall limit requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("changing the drive-stall limit requires Administrator");
     }
     let axum::Json(update) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     if let Err(e) = crate::drive_stall_config::check_s(update.timeout_s) {
-        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-            return with_cors(
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
                     "the fleet database is not reached; the setting could not be kept",
-                )
-                    .into_response(),
+                ),
             );
         }
     };
@@ -6300,12 +6279,12 @@ async fn config_drive_stall_put_handler(
             crate::fleet_settings::save(&ledger, crate::fleet_settings::DRIVE_STALL, &stored).await
         {
             tracing::error!("/config/drive-stall could not persist: {e}");
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::SETTING_NOT_SAVED,
                     "the drive-stall limit could not be saved; nothing changed",
-                )
-                    .into_response(),
+                ),
             );
         }
     }
@@ -6343,7 +6322,7 @@ async fn config_layout_rollout_get_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/config/layout-rollout request refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     with_cors(axum::Json(layout_rollout_settings_body(&state.run.layout_rollout)).into_response())
 }
@@ -6364,36 +6343,30 @@ async fn config_layout_rollout_put_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/config/layout-rollout write refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "changing the layout rollout requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("changing the layout rollout requires Administrator");
     }
     let axum::Json(update) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     if let Err(e) = crate::layout_rollout_config::check(update.take_limit_s, update.fetches_at_once)
     {
-        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-            return with_cors(
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
                     "the fleet database is not reached; the setting could not be kept",
-                )
-                    .into_response(),
+                ),
             );
         }
     };
@@ -6408,12 +6381,12 @@ async fn config_layout_rollout_put_handler(
                 .await
         {
             tracing::error!("/config/layout-rollout could not persist: {e}");
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::SETTING_NOT_SAVED,
                     "the layout rollout could not be saved; nothing changed",
-                )
-                    .into_response(),
+                ),
             );
         }
     }
@@ -6451,7 +6424,7 @@ async fn config_clock_tolerance_get_handler(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/config/clock-tolerance request refused: {e}");
-        return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+        return token_refused(e);
     }
     with_cors(axum::Json(clock_tolerance_settings_body(&state.run.clock_tolerance)).into_response())
 }
@@ -6472,35 +6445,29 @@ async fn config_clock_tolerance_put_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/config/clock-tolerance write refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "changing the clock thresholds requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("changing the clock thresholds requires Administrator");
     }
     let axum::Json(update) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     if let Err(e) = crate::clock_tolerance_config::check(update.warn_ms, update.error_ms) {
-        return with_cors((StatusCode::BAD_REQUEST, e.to_string()).into_response());
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
         crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
-            return with_cors(
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
                     "the fleet database is not reached; the setting could not be kept",
-                )
-                    .into_response(),
+                ),
             );
         }
     };
@@ -6515,12 +6482,12 @@ async fn config_clock_tolerance_put_handler(
                 .await
         {
             tracing::error!("/config/clock-tolerance could not persist: {e}");
-            return with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::SETTING_NOT_SAVED,
                     "the clock thresholds could not be saved; nothing changed",
-                )
-                    .into_response(),
+                ),
             );
         }
     }
@@ -6542,17 +6509,15 @@ fn retention_gate(
     let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
     if let Err(e) = state.auth.authenticate_bearer(authorization) {
         tracing::warn!("/config/retention request refused: {e}");
-        return Err(with_cors(
-            (StatusCode::UNAUTHORIZED, e.as_str()).into_response(),
-        ));
+        return Err(token_refused(e));
     }
     state.retention.clone().ok_or_else(|| {
-        with_cors(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
+        refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(
+                codes::RECORDING_OFF,
                 "retention config unavailable: recording not configured",
-            )
-                .into_response(),
+            ),
         )
     })
 }
@@ -6586,41 +6551,35 @@ async fn config_retention_put_handler(
         Ok(claims) => claims,
         Err(e) => {
             tracing::warn!("/config/retention write refused: {e}");
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
     };
     if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return with_cors(
-            (
-                StatusCode::FORBIDDEN,
-                "changing retention requires Administrator",
-            )
-                .into_response(),
-        );
+        return administrator_required("changing retention requires Administrator");
     }
     let Some(retention) = state.retention.clone() else {
-        return with_cors(
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(
+                codes::RECORDING_OFF,
                 "retention config unavailable: recording not configured",
-            )
-                .into_response(),
+            ),
         );
     };
     let axum::Json(update) = match body {
         Ok(body) => body,
-        Err(e) => return with_cors((StatusCode::BAD_REQUEST, e.body_text()).into_response()),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile | crate::ledger::Intake::Unavailable => None,
         crate::ledger::Intake::Connecting(_) => {
-            return with_cors(
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
+            return refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
                     "the fleet database is not reached; retention could not be kept",
-                )
-                    .into_response(),
+                ),
             );
         }
     };
@@ -6641,28 +6600,28 @@ async fn config_retention_put_handler(
                         .await
                 {
                     tracing::error!("/config/retention could not reach the fleet database: {e}");
-                    return with_cors(
-                        (
-                            StatusCode::INTERNAL_SERVER_ERROR,
+                    return refuse(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        ErrorBody::coded(
+                            codes::RETENTION_NOT_SAVED_FOR_PAIR,
                             "retention applied on this host but not saved for the pair",
-                        )
-                            .into_response(),
+                        ),
                     );
                 }
             }
             with_cors(axum::Json(retention_settings_body(&retention)).into_response())
         }
         Err(crate::retention_config::RetentionError::Invalid(msg)) => {
-            with_cors((StatusCode::BAD_REQUEST, msg).into_response())
+            refuse(StatusCode::BAD_REQUEST, ErrorBody::new(msg))
         }
         Err(crate::retention_config::RetentionError::Io(e)) => {
             tracing::error!("/config/retention could not persist: {e}");
-            with_cors(
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::RETENTION_NOT_SAVED,
                     "retention applied for this run but could not be saved",
-                )
-                    .into_response(),
+                ),
             )
         }
     }
@@ -6681,7 +6640,7 @@ async fn rewind_manifest_handler(State(state): State<WsState>, headers: HeaderMa
         Ok(segments) => segments,
         Err(e) => {
             tracing::warn!("/rewind/manifest scan task failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "scan failed").into_response());
+            return read_failed("scan failed");
         }
     };
     let manifest = crate::wire::RewindManifest {
@@ -6781,12 +6740,9 @@ async fn rewind_window_handler(
         .clamp(1, REWIND_WINDOW_MAX_SPAN_SECS);
     let span_ms = u64::from(span_secs).saturating_mul(1_000);
     let Some(start) = query.start() else {
-        return with_cors(
-            (
-                StatusCode::BAD_REQUEST,
-                "name the window start by one of at_ms and at_wall_ms",
-            )
-                .into_response(),
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::new("name the window start by one of at_ms and at_wall_ms"),
         );
     };
 
@@ -6815,15 +6771,11 @@ async fn rewind_window_handler(
         Ok(Ok(parts)) => parts,
         Ok(Err(e)) => {
             tracing::warn!("/rewind/window read failed: {e}");
-            return with_cors(
-                (StatusCode::INTERNAL_SERVER_ERROR, "segment read failed").into_response(),
-            );
+            return read_failed("segment read failed");
         }
         Err(e) => {
             tracing::warn!("/rewind/window task failed: {e}");
-            return with_cors(
-                (StatusCode::INTERNAL_SERVER_ERROR, "segment read failed").into_response(),
-            );
+            return read_failed("segment read failed");
         }
     };
 
@@ -6905,12 +6857,9 @@ async fn rewind_marks_handler(
     };
     let (from_ms, to_ms) = (query.from_wall_ms, query.to_wall_ms);
     if to_ms <= from_ms {
-        return with_cors(
-            (
-                StatusCode::BAD_REQUEST,
-                "to_wall_ms must be after from_wall_ms",
-            )
-                .into_response(),
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            ErrorBody::new("to_wall_ms must be after from_wall_ms"),
         );
     }
     let buckets = query
@@ -6926,11 +6875,11 @@ async fn rewind_marks_handler(
         Ok(Ok(marks)) => marks,
         Ok(Err(e)) => {
             tracing::warn!("/rewind/marks query failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
         Err(e) => {
             tracing::warn!("/rewind/marks task failed: {e}");
-            return with_cors((StatusCode::INTERNAL_SERVER_ERROR, "query failed").into_response());
+            return read_failed("query failed");
         }
     };
     let body = crate::wire::RewindMarks {
@@ -6962,7 +6911,7 @@ async fn ws_handler(
             // Refused before the upgrade, so the browser sees a plain 401 rather
             // than an opened-then-closed socket.
             tracing::warn!("/ws handshake refused: {e}");
-            return (StatusCode::UNAUTHORIZED, e.as_str()).into_response();
+            return token_refused(e);
         }
     };
 
@@ -7186,7 +7135,7 @@ pub async fn serve_standby_status(
     ) -> AxumResponse {
         let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
         if let Err(e) = auth.authenticate_bearer(authorization) {
-            return with_cors((StatusCode::UNAUTHORIZED, e.as_str()).into_response());
+            return token_refused(e);
         }
         with_cors(
             axum::Json(crate::wire::FleetRunStatus {
@@ -7210,6 +7159,8 @@ pub async fn serve_standby_status(
 
     let app = axum::Router::new()
         .route("/status", get(standby_status).options(rewind_preflight))
+        .layer(map_response(json_errors))
+        .layer(map_response(readable_errors))
         .with_state((auth, epoch, phase));
     match transport {
         probe_tls::ServerTransport::Tls(material) => {

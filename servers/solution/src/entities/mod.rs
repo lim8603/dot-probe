@@ -92,13 +92,19 @@ pub(crate) fn type_swap_record(
 pub(crate) fn refuse_real_to_generic(
     from_is_system: bool,
     to_is_system: bool,
+    code: &str,
     noun: &str,
 ) -> Result<(), crate::error::ApiError> {
     if to_is_system && !from_is_system {
-        return Err(crate::error::ApiError::Conflict(format!(
-            "a unit on a real {noun} is not swapped back to a generic one — clone it for a \
-             simulation run instead (ADR-069)"
-        )));
+        return Err(crate::error::ApiError::coded(
+            axum::http::StatusCode::CONFLICT,
+            code,
+            [],
+            format!(
+                "a unit on a real {noun} is not swapped back to a generic one — clone it for a \
+                 simulation run instead"
+            ),
+        ));
     }
     Ok(())
 }

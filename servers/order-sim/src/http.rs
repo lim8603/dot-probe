@@ -21,11 +21,14 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header::AUTHORIZATION};
+use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use probe_auth::TokenType;
+use probe_rest::{ErrorBody, json_errors, response as refuse};
 
 use crate::SimSnapshot;
+use crate::message_codes as codes;
 
 /// Roles allowed to read or drive the simulator.
 ///
@@ -112,8 +115,26 @@ pub trait OrderWithdrawer: Send + Sync {
     /// So this answers "did the request land", and the row answers the rest.
     ///
     /// # Errors
-    /// The transport failure, as text, when the fleet could not be reached.
-    async fn withdraw(&self, external_id: &str) -> Result<bool, String>;
+    /// The fleet could not be reached, or answered that it cannot.
+    async fn withdraw(&self, external_id: &str) -> Result<bool, WithdrawFailure>;
+}
+
+/// Why a withdrawal did not reach the fleet's queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WithdrawFailure {
+    /// No answer from the fleet: the transport failure, as text.
+    Unreachable(String),
+    /// The fleet answered with an error, in its own words.
+    Refused(String),
+}
+
+impl std::fmt::Display for WithdrawFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(why) => write!(f, "the fleet could not be reached: {why}"),
+            Self::Refused(why) => write!(f, "the fleet refused the withdrawal: {why}"),
+        }
+    }
 }
 
 /// Why a request was turned away. The two are different answers to different
@@ -131,14 +152,17 @@ impl Denial {
     /// The response this denial becomes.
     fn response(self) -> Response {
         match self {
-            Self::Unauthenticated => {
-                (StatusCode::UNAUTHORIZED, "invalid or missing token").into_response()
-            }
-            Self::Forbidden => (
+            Self::Unauthenticated => refuse(
+                StatusCode::UNAUTHORIZED,
+                ErrorBody::coded(codes::TOKEN_REFUSED, "invalid or missing token"),
+            ),
+            Self::Forbidden => refuse(
                 StatusCode::FORBIDDEN,
-                "the simulator requires the Developer or Administrator role",
-            )
-                .into_response(),
+                ErrorBody::coded(
+                    codes::ROLE_REQUIRED,
+                    "the simulator requires the Developer or Administrator role",
+                ),
+            ),
         }
     }
 }
@@ -222,6 +246,9 @@ pub fn router(
             "/control/{action}",
             post(control_handler).options(preflight),
         )
+        // What the framework refuses is the same body as a handler's refusal.
+        .layer(map_response(json_errors))
+        .layer(map_response(readable_errors))
         .with_state(AppState {
             source,
             withdrawer,
@@ -239,6 +266,16 @@ fn with_cors(mut response: Response) -> Response {
         axum::http::HeaderValue::from_static("*"),
     );
     response
+}
+
+/// Lets the console, served from another origin, read an error no handler answered.
+async fn readable_errors(answer: Response) -> Response {
+    let status = answer.status();
+    if status.is_client_error() || status.is_server_error() {
+        with_cors(answer)
+    } else {
+        answer
+    }
 }
 
 /// The `Authorization` header makes the browser preflight the request.
@@ -292,16 +329,32 @@ async fn cancel_handler(
         // Unreachable against today's fleet. Kept because `accepted` is a contract field and
         // a build that starts sending `false` must not be read as success; no screen state
         // should be designed around it firing.
-        Ok(false) => (
+        Ok(false) => refuse(
             StatusCode::CONFLICT,
-            "the fleet did not take the withdrawal",
-        )
-            .into_response(),
+            ErrorBody::coded(
+                codes::WITHDRAWAL_NOT_TAKEN,
+                "the fleet did not take the withdrawal",
+            ),
+        ),
         // Never swallow this: an operator who pressed cancel and got a quiet 202 would go on
         // believing the order was withdrawn.
-        Err(message) => {
-            tracing::warn!("cancel {external_id} failed: {message}");
-            (StatusCode::BAD_GATEWAY, message).into_response()
+        Err(WithdrawFailure::Unreachable(message)) => {
+            tracing::warn!("cancel {external_id} did not reach the fleet: {message}");
+            refuse(
+                StatusCode::BAD_GATEWAY,
+                ErrorBody::coded(codes::FLEET_UNREACHABLE, message),
+            )
+        }
+        Err(WithdrawFailure::Refused(reason)) => {
+            tracing::warn!("the fleet refused to cancel {external_id}: {reason}");
+            let sentence = WithdrawFailure::Refused(reason.clone()).to_string();
+            refuse(
+                StatusCode::BAD_GATEWAY,
+                ErrorBody {
+                    reason_params: Some([("reason".to_owned(), reason)].into()),
+                    ..ErrorBody::coded(codes::WITHDRAWAL_REFUSED, sentence)
+                },
+            )
         }
     };
     with_cors(response)
@@ -324,21 +377,24 @@ async fn control_handler(
         return with_cors(denial.response());
     }
     let Some(control) = Control::parse(&action) else {
-        return with_cors((StatusCode::NOT_FOUND, "unknown control action").into_response());
+        return with_cors(refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::new("unknown control action"),
+        ));
     };
     match state.control.apply(control) {
         ControlOutcome::Applied => with_cors(StatusCode::NO_CONTENT.into_response()),
         // 409, not 403: nothing is wrong with the caller or the request — the
         // simulator is simply not in a state this button acts on, and it will be
         // the moment a solution starts it.
-        ControlOutcome::NotStartedByASolution => with_cors(
-            (
-                StatusCode::CONFLICT,
-                "이 시뮬레이터는 아직 어느 솔루션도 켜지 않았습니다 — \
-                 실행 바는 도는 시나리오를 멈추고 잇는 자리이고, 켜는 것은 솔루션 시작입니다 (ADR-070)",
-            )
-                .into_response(),
-        ),
+        ControlOutcome::NotStartedByASolution => with_cors(refuse(
+            StatusCode::CONFLICT,
+            ErrorBody::coded(
+                codes::NOT_STARTED,
+                "no solution has started this simulator yet: the run bar pauses and resumes a \
+                 running scenario, and starting one is the solution's",
+            ),
+        )),
     }
 }
 

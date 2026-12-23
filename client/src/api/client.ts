@@ -1,3 +1,5 @@
+import i18n from '../i18n';
+import { problemText } from './problemText';
 import { ApiError, type PageQuery, type ProblemDetail } from './types';
 
 /**
@@ -5,7 +7,8 @@ import { ApiError, type PageQuery, type ProblemDetail } from './types';
  *
  * - Base URL: `VITE_API_BASE_URL` (default `/api/v1`).
  * - Auth: a Bearer token from the registered token provider.
- * - Errors: a non-OK response becomes an `ApiError`.
+ * - Errors: a non-OK response becomes an `ApiError`, worded in the operator's language where the
+ *   server gave a code for it, so every view that shows its message shows it translated.
  * - Optimistic locking: `ifMatch` becomes an If-Match header; the `*WithMeta` calls expose the
  *   response ETag.
  */
@@ -177,6 +180,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   // "422 Unprocessable Entity" and never reaches the user. The standard problem shape is checked
   // first, then ours.
   const message =
+    problemText(i18n.getFixedT(null, 'solution'), problem) ??
     problem?.detail ??
     problem?.title ??
     (typeof problem?.error === 'string' && problem.error ? problem.error : undefined) ??

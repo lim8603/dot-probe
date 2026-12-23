@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import i18n from '../i18n';
 import { apiClient, buildPageQuery, setAuthTokenProvider, setSessionHandlers } from './client';
 import { ApiError } from './types';
 
@@ -78,7 +79,7 @@ describe('apiClient', () => {
   // The shape our server really sends; without reading it the screen shows a status code instead of the reason.
   it('reads the server error body `{ error }` as the message', async () => {
     stubFetch(
-      new Response(JSON.stringify({ error: '시뮬레이션 모드로 시작하려면 주문 시뮬레이터 를 지정해야 합니다' }), {
+      new Response(JSON.stringify({ error: 'serial number is required' }), {
         status: 422,
         statusText: 'Unprocessable Entity',
         headers: { 'Content-Type': 'application/json' },
@@ -87,8 +88,31 @@ describe('apiClient', () => {
     await expect(apiClient.get('/solutions/1')).rejects.toMatchObject({
       name: 'ApiError',
       status: 422,
-      message: '시뮬레이션 모드로 시작하려면 주문 시뮬레이터 를 지정해야 합니다',
+      message: 'serial number is required',
     });
+  });
+
+  it('words a coded server error in the console language', async () => {
+    const coded = () =>
+      new Response(
+        JSON.stringify({ error: 'choose the simulators', reason_code: 'solution.simulators_missing', reason_params: {} }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } },
+      );
+    stubFetch(coded());
+    await expect(apiClient.get('/solutions/1')).rejects.toMatchObject({
+      status: 422,
+      message: i18n.getFixedT('ko', 'solution')('server.solution.simulators_missing'),
+      problem: { error: 'choose the simulators' },
+    });
+    await i18n.changeLanguage('en');
+    try {
+      stubFetch(coded());
+      await expect(apiClient.get('/solutions/1')).rejects.toMatchObject({
+        message: i18n.getFixedT('en', 'solution')('server.solution.simulators_missing'),
+      });
+    } finally {
+      await i18n.changeLanguage('ko');
+    }
   });
 
   it('returns undefined on 204 No Content', async () => {

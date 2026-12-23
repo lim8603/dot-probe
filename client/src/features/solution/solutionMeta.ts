@@ -1,4 +1,5 @@
 import type { ChipProps } from '@mui/material';
+import type { TFunction } from 'i18next';
 
 /**
  * Solution display metadata (ADR-020).
@@ -87,19 +88,38 @@ export function shortHash(hash: string): string {
   return hash.length > 8 ? hash.slice(0, 8) : hash;
 }
 
+/** A message a server sends among another message's values (ADR-076). */
+interface NestedMessage {
+  code: string;
+  params?: Record<string, unknown>;
+  text: string;
+}
+
+function isNestedMessage(value: unknown): value is NestedMessage {
+  const message = value as Partial<NestedMessage> | null;
+  return typeof message?.code === 'string' && typeof message.text === 'string';
+}
+
 /**
- * Interpolation values for a coded server message (ADR-076): a list reads as a
- * comma-separated run, anything else as it came.
+ * Interpolation values for a coded server message (ADR-076): a list reads as a comma-separated run,
+ * a message among the values in the operator's language (its English `text` for a code the console
+ * does not know), anything else as it came.
+ *
+ * @param t - Bound to the `solution` namespace.
  */
 export function messageParams(
+  t: TFunction<'solution'>,
   params: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(params ?? {}).map(([name, value]) => [
-      name,
-      Array.isArray(value) ? value.join(', ') : value,
-    ]),
-  );
+  const worded = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(worded).join(', ');
+    if (!isNestedMessage(value)) return value;
+    return t(`server.${value.code}` as 'server.gate', {
+      ...messageParams(t, value.params),
+      defaultValue: value.text,
+    });
+  };
+  return Object.fromEntries(Object.entries(params ?? {}).map(([name, value]) => [name, worded(value)]));
 }
 
 /**

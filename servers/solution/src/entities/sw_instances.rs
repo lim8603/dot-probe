@@ -42,7 +42,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, still_held};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -293,10 +294,17 @@ fn address(field: &str, value: Option<&str>, schemes: &[&str]) -> ApiResult<Opti
     {
         Ok(Some(value.to_owned()))
     } else {
-        Err(ApiError::Validation(format!(
-            "{field} must start with {}",
-            schemes.join(" or ")
-        )))
+        let code = if field == "service_url" {
+            codes::SW_INSTANCE_SERVICE_URL_SCHEME
+        } else {
+            codes::SW_INSTANCE_CONSOLE_URL_SCHEME
+        };
+        Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            code,
+            [],
+            format!("{field} must start with {}", schemes.join(" or ")),
+        ))
     }
 }
 
@@ -355,8 +363,11 @@ fn validate(body: &UpsertSwInstance) -> ApiResult<()> {
         .as_deref()
         .is_some_and(|a| a.chars().any(|c| c.is_whitespace() || c.is_control()))
     {
-        return Err(ApiError::Validation(
-            "host_address must be a host and port with no spaces or line breaks".into(),
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::SW_INSTANCE_HOST_ADDRESS_SPACES,
+            [],
+            "host_address must be a host and port with no spaces or line breaks",
         ));
     }
     // An install binds to at most one machine. The CHECK constraint is the last line, but
@@ -533,7 +544,45 @@ async fn delete(
     .bind(id)
     .bind(expected)
     .fetch_optional(&state.pool)
-    .await?;
+    .await
+    .map_err(|err| {
+        const BY_SOLUTION: &str = "a solution names this install — take it off the solution first";
+        const IN_PAIR: &str = "this install is in a fleet pair — remove the pair first";
+        let by_solution = codes::SW_INSTANCE_USED_BY_SOLUTION;
+        let in_pair = codes::SW_INSTANCE_IN_FLEET_PAIR;
+        still_held(
+            err,
+            &[
+                (
+                    "solutions_fleet_sw_instance_id_fkey",
+                    by_solution,
+                    BY_SOLUTION,
+                ),
+                (
+                    "solutions_fleet_backup_sw_instance_id_fkey",
+                    by_solution,
+                    BY_SOLUTION,
+                ),
+                (
+                    "solutions_sim_order_sw_instance_id_fkey",
+                    by_solution,
+                    BY_SOLUTION,
+                ),
+                (
+                    "solutions_sim_robot_sw_instance_id_fkey",
+                    by_solution,
+                    BY_SOLUTION,
+                ),
+                ("fleet_pairs_main_install_id_fkey", in_pair, IN_PAIR),
+                ("fleet_pairs_backup_install_id_fkey", in_pair, IN_PAIR),
+                (
+                    "sw_instances_agent_instance_id_fkey",
+                    codes::SW_INSTANCE_HOSTS_INSTALLS,
+                    "installs are served by this host agent — delete them first",
+                ),
+            ],
+        )
+    })?;
     let Some((agent_id, address, enrolled_at, token)) = deleted else {
         return Err(stale_or_missing(&state.pool, "sw_instances", id).await);
     };

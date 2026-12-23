@@ -183,7 +183,7 @@ async fn upsert_creates_then_versions_with_optimistic_lock() {
     assert_eq!(body["data"]["zones"].as_array().unwrap().len(), 2);
 
     // Replaying the v1 ETag now targets a stale version.
-    let (status, _, _) = send(
+    let (status, body, _) = send(
         &fx.app,
         "PUT",
         &uri,
@@ -192,6 +192,7 @@ async fn upsert_creates_then_versions_with_optimistic_lock() {
     )
     .await;
     assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(body["reason_code"], "resource.changed", "{body}");
 
     // ...and the stale write did not land.
     let (_, body, _) = send(&fx.app, "GET", &uri, None, None).await;
@@ -287,6 +288,7 @@ async fn live_solution_refuses_overlay_edits() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
+    assert_eq!(body["reason_code"], "overlay.live_solution", "{body}");
 
     // Reading a live solution's overlay stays allowed (the editor opens read-only).
     let (status, body, _) = send(&fx.app, "GET", &uri, None, None).await;

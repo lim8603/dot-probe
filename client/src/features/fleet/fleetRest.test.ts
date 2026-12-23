@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { askFleet, askFleetTogether, FleetRequestError } from './fleetRest';
+import i18n from '../../i18n';
+import { askFleet, askFleetTogether, FleetRequestError, fleetRequest } from './fleetRest';
 
 const MAIN = 'ws://main:8081/ws';
 const BACKUP = 'ws://backup:8081/ws';
@@ -116,5 +117,46 @@ describe('askFleetTogether', () => {
     const down = new TypeError('Failed to fetch');
     const { ask } = asker({ 'http://main:8081': down, 'http://backup:8081': new FleetRequestError('x', 502) });
     await expect(askFleetTogether([MAIN, BACKUP], ask)).rejects.toBe(down);
+  });
+});
+
+describe('fleetRequest', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const refuses = (status: number, body: string) =>
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status, text: async () => body }));
+  const ask = () => fleetRequest('/estop/release', 'tok', { method: 'POST' }, 'http://main:8081');
+
+  it('words a coded refusal in the console language and keeps the problem', async () => {
+    const body = { error: 'no emergency stop is latched', reason_code: 'fleet.no_estop_latched' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      await i18n.changeLanguage(lng);
+      refuses(409, JSON.stringify(body));
+      await expect(ask()).rejects.toMatchObject({
+        name: 'FleetRequestError',
+        status: 409,
+        message: i18n.getFixedT(lng, 'fleet')('server.fleet.no_estop_latched'),
+        problem: body,
+      });
+    }
+    await i18n.changeLanguage('ko');
+  });
+
+  it('reads the server sentence of a refusal it has no words for', async () => {
+    refuses(400, JSON.stringify({ error: 'name the place' }));
+    await expect(ask()).rejects.toMatchObject({ message: 'name the place' });
+    refuses(400, JSON.stringify({ error: 'a newer fleet says why', reason_code: 'fleet.newer' }));
+    await expect(ask()).rejects.toMatchObject({ message: 'a newer fleet says why' });
+  });
+
+  it('keeps a body that is not the error body as its text, and says the status for none', async () => {
+    refuses(502, 'bad gateway');
+    await expect(ask()).rejects.toMatchObject({ message: 'bad gateway', problem: undefined });
+    for (const body of ['', '{}']) {
+      refuses(502, body);
+      await expect(ask()).rejects.toMatchObject({ message: 'HTTP 502' });
+    }
   });
 });

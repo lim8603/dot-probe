@@ -30,6 +30,7 @@ use uuid::Uuid;
 use super::{empty_object, equipments};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -193,8 +194,11 @@ async fn update(
     // and instances registered under it rely on that meaning.
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     if current.is_system && current.kind != body.kind.trim() {
-        return Err(ApiError::Conflict(
-            "system equipment type keeps its kind".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::EQUIPMENT_TYPE_SYSTEM_KEEPS_KIND,
+            [],
+            "system equipment type keeps its kind",
         ));
     }
     // The cells are the units' ports (ADR-066): one transaction changes the
@@ -273,15 +277,23 @@ async fn delete(
     let expected = expected_updated_at(&headers)?;
     let current = fetch(&state, id).await?.ok_or(ApiError::NotFound)?;
     if current.is_system {
-        return Err(ApiError::Conflict(
-            "system equipment type cannot be deleted".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::EQUIPMENT_TYPE_SYSTEM_UNDELETABLE,
+            [],
+            "system equipment type cannot be deleted",
         ));
     }
     if current.instance_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "equipment type is used by {} equipment instance(s)",
-            current.instance_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::EQUIPMENT_TYPE_IN_USE,
+            [("count", current.instance_count.to_string())],
+            format!(
+                "equipment type is used by {} equipment instance(s)",
+                current.instance_count
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM equipment_types

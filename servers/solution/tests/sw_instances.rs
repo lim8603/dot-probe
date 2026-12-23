@@ -408,11 +408,8 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::CONFLICT, "body = {}", reply.body);
-    assert!(
-        reply.body["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("bound to a robot"),
+    assert_eq!(
+        reply.body["reason_code"], "sw_instance.force_stop_bound",
         "the refusal must name the safety boundary: {}",
         reply.body
     );
@@ -445,11 +442,8 @@ async fn force_stop_is_developer_only_and_spares_machine_bound_instances() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::CONFLICT, "body = {}", reply.body);
-    assert!(
-        reply.body["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("did not answer"),
+    assert_eq!(
+        reply.body["reason_code"], "sw_instance.nothing_stopped",
         "an unbound instance reaches connect (binding gate passed): {}",
         reply.body
     );

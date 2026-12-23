@@ -26,7 +26,7 @@
 //! true; ADR-068).
 
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -36,8 +36,10 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::gate_catalog::detail_codes as code;
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes::{self as codes, Message, listed};
 use crate::page::{expected_version, json_with_version_etag};
 
 /// Zone taxonomy: the six operational-use values. Mirrors `probe_world::ZoneTaxonomy`.
@@ -45,11 +47,6 @@ const ZONE_TAXONOMY: [&str; 6] = ["work", "route", "restricted", "charge", "wait
 
 /// Minimum polygon vertices: two points or fewer enclose no area and cannot be a zone.
 const MIN_POLYGON_VERTICES: usize = 3;
-
-/// How many unreachable nodes a reason names before it falls back to a count.
-/// Listing them all would overflow the screen; the first few plus the total are
-/// enough to find them.
-const UNREACHABLE_SHOWN: usize = 5;
 
 /// A solution's overlay document and its optimistic-lock version.
 ///
@@ -220,9 +217,19 @@ async fn refusal(state: &AppState, id: Uuid, expected: Option<i32>) -> ApiError 
         };
     match lifecycle {
         None => ApiError::NotFound,
-        Some(lc) if lc != "draft" => ApiError::Conflict(format!(
-            "a {lc} solution refuses overlay edits — clone it to modify (ADR-020)"
-        )),
+        Some(lc) if lc != "draft" => {
+            let code = if lc == "live" {
+                codes::OVERLAY_LIVE_SOLUTION
+            } else {
+                codes::OVERLAY_RETIRED_SOLUTION
+            };
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                code,
+                [],
+                format!("a {lc} solution refuses overlay edits — clone it to modify"),
+            )
+        }
         // A draft that still matched zero rows has only a version mismatch left. An
         // If-Match other than 0 with no row lands here too, and is equally retryable.
         Some(_) => {
@@ -260,8 +267,8 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Checks the stored overlay's **route graph reachability** and returns a
-/// human-readable reason when it fails. See ADR-020.
+/// Checks the stored overlay's **route graph reachability** and returns the
+/// reason when it fails. See ADR-020.
 ///
 /// Kept **deliberately apart** from [`validate`]. Structural validation also runs
 /// on every save (PUT), and the editor places nodes one at a time, so a graph
@@ -284,7 +291,7 @@ pub(crate) fn validate(data: &Value) -> Result<(), ApiError> {
 /// robot stands and leaves the set, and a disabled link is impassable and adds
 /// no edge. Reporting what was drawn and switched off as unreachable would make
 /// switching off impossible.
-pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
+pub(crate) fn route_graph_defect(data: &Value) -> Option<Message> {
     let obj = data.as_object()?;
     let nodes = obj.get("nodes")?.as_array()?;
     let ids: Vec<&str> = nodes
@@ -347,35 +354,33 @@ pub(crate) fn route_graph_defect(data: &Value) -> Option<String> {
         }
     }
     let outside = ids.len() - body_size;
-    let parts: Vec<String> = [
-        ("고립", &isolated),
-        ("출구 없음", &no_exit),
-        ("진입 없음", &no_entry),
-        ("본체와 오가지 못함", &cut_off),
+    let groups: Vec<Message> = [
+        (code::NODES_ISOLATED, "isolated", &isolated),
+        (code::NODES_NO_EXIT, "no way out", &no_exit),
+        (code::NODES_NO_ENTRY, "no way in", &no_entry),
+        (code::NODES_CUT_OFF, "cut off from the rest", &cut_off),
     ]
     .into_iter()
-    .filter(|(_, nodes)| !nodes.is_empty())
-    .map(|(why, nodes)| format!("{why} {}", list_nodes(nodes)))
+    .filter(|(.., nodes)| !nodes.is_empty())
+    .map(|(why, words, nodes)| {
+        let named = listed(nodes);
+        Message::new(
+            why,
+            json!({ "nodes": named.value }),
+            format!("{words} ({})", named.text),
+        )
+    })
     .collect();
-    Some(format!(
-        "경로 그래프가 이어져 있지 않습니다 — 본체(노드 {body_size}개) 밖 노드 {outside}개: {} — 링크 연결과 방향을 확인하세요.",
-        parts.join(" · ")
+    let named = listed(&groups);
+    Some(Message::new(
+        code::ROUTE_DISCONNECTED,
+        json!({ "body": body_size, "count": outside, "groups": named.value }),
+        format!(
+            "the route graph is not connected: {outside} node(s) outside the main body of \
+             {body_size}: {} — check the links and their direction",
+            named.text
+        ),
     ))
-}
-
-/// Up to [`UNREACHABLE_SHOWN`] ids, then a count.
-fn list_nodes(ids: &[&str]) -> String {
-    let head = ids
-        .iter()
-        .take(UNREACHABLE_SHOWN)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if ids.len() > UNREACHABLE_SHOWN {
-        format!("{head} 외 {}개", ids.len() - UNREACHABLE_SHOWN)
-    } else {
-        head
-    }
 }
 
 /// Kosaraju's two passes, iterative — component index per node.
@@ -547,9 +552,12 @@ fn validate_zones(obj: &serde_json::Map<String, Value>) -> Result<(), ApiError> 
         }
         if let Some(models) = z.get("wait_models") {
             if taxonomy != "wait" {
-                return Err(ApiError::Validation(format!(
-                    "zone[{i}].wait_models is only for a wait zone"
-                )));
+                return Err(ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    codes::OVERLAY_WAIT_MODELS_ON_OTHER_ZONE,
+                    [("zone", id.to_owned())],
+                    format!("zone[{i}].wait_models is only for a wait zone"),
+                ));
             }
             validate_wait_models(models, &format!("zone[{i}].wait_models"))?;
         }
@@ -672,7 +680,7 @@ fn validate_links(
         if l.contains_key("direction") {
             return Err(ApiError::Validation(format!(
                 "{ctx}.direction is retired — a link goes from → to only; \
-                 draw the way back as its own link (ADR-072)"
+                 draw the way back as its own link"
             )));
         }
 
@@ -722,9 +730,19 @@ fn validate_trajectory(
     use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
 
     let refuse = |why: String| ApiError::Validation(format!("{ctx}.trajectory: {why}"));
+    // A curve the editor can draw wrong answers with a code naming its link; a
+    // shape the editor cannot make is refused in English.
+    let id = link.get("id").and_then(Value::as_str).unwrap_or_default();
     let curve =
         serde_json::from_value::<Nurbs>(trajectory.clone()).map_err(|e| refuse(e.to_string()))?;
-    curve.validate().map_err(|e| refuse(e.to_string()))?;
+    curve.validate().map_err(|e| {
+        ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERLAY_CURVE_INVALID,
+            [("link", id.to_owned()), ("reason", e.to_string())],
+            format!("{ctx}.trajectory: {e}"),
+        )
+    })?;
     for (endpoint, end) in [("from", curve.start()), ("to", curve.end())] {
         let node = link
             .get(endpoint)
@@ -734,14 +752,28 @@ fn validate_trajectory(
             .ok_or_else(|| refuse(format!("node `{node}` has no position")))?;
         let gap = (end[0] - at[0]).hypot(end[1] - at[1]);
         if gap > probe_world::entity::TRAJECTORY_END_TOLERANCE_M {
-            return Err(refuse(format!(
-                "the curve's {endpoint} end lies {gap:.3} m from node `{node}` — it must start on \
-                 `from` and end on `to`"
-            )));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::OVERLAY_CURVE_DETACHED,
+                [
+                    ("link", id.to_owned()),
+                    ("node", node.to_owned()),
+                    ("gap", format!("{gap:.3}")),
+                ],
+                format!(
+                    "{ctx}.trajectory: the curve's {endpoint} end lies {gap:.3} m from node \
+                     `{node}` — it must start on `from` and end on `to`"
+                ),
+            ));
         }
     }
     if curve.crosses_itself(DEFAULT_POLYLINE_TOLERANCE_M) {
-        return Err(refuse("the curve crosses itself".to_owned()));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERLAY_CURVE_CROSSES_ITSELF,
+            [("link", id.to_owned())],
+            format!("{ctx}.trajectory: the curve crosses itself"),
+        ));
     }
     Ok(())
 }
@@ -848,6 +880,27 @@ fn validate_ports(
             Some(Value::String(comm))
                 if !comm.trim().is_empty()
                     && comm.len() <= super::equipments::COMM_ID_MAX_BYTES => {}
+            Some(Value::String(comm)) if !comm.trim().is_empty() => {
+                return Err(ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    codes::OVERLAY_COMM_ID_TOO_LONG,
+                    [
+                        (
+                            "port",
+                            p.get("label")
+                                .and_then(Value::as_str)
+                                .or_else(|| p.get("id").and_then(Value::as_str))
+                                .unwrap_or_default()
+                                .to_owned(),
+                        ),
+                        ("max", super::equipments::COMM_ID_MAX_BYTES.to_string()),
+                    ],
+                    format!(
+                        "{ctx}.comm_id must be a non-empty string of at most {} bytes, or null",
+                        super::equipments::COMM_ID_MAX_BYTES
+                    ),
+                ));
+            }
             Some(_) => {
                 return Err(ApiError::Validation(format!(
                     "{ctx}.comm_id must be a non-empty string of at most {} bytes, or null",
@@ -1408,10 +1461,13 @@ async fn check_refs_exist(pool: &sqlx::PgPool, data: &Value) -> ApiResult<()> {
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(ApiError::Validation(format!(
-            "equipment_id not registered in master data: {}",
-            missing.join(", ")
-        )))
+        let units = missing.join(", ");
+        Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::OVERLAY_UNIT_NOT_REGISTERED,
+            [("units", units.clone())],
+            format!("equipment_id not registered in master data: {units}"),
+        ))
     }
 }
 
@@ -1583,7 +1639,7 @@ mod tests {
         );
         assert!(super::route_graph_defect(&doc).is_none());
         doc["links"][2]["enabled"] = serde_json::json!(false);
-        assert!(super::route_graph_defect(&doc).is_some_and(|s| s.contains('c')));
+        assert!(super::route_graph_defect(&doc).is_some_and(|why| why.text.contains('c')));
         doc["nodes"][2]["enabled"] = serde_json::json!(false);
         assert!(super::route_graph_defect(&doc).is_none());
     }
@@ -1782,7 +1838,17 @@ mod tests {
         let defect =
             super::route_graph_defect(&graph(&["a", "b", "orphan"], &[("a", "b"), ("b", "a")]))
                 .expect("an unlinked node cannot be reached");
-        assert!(defect.contains("orphan"), "{defect}");
+        assert_eq!(defect.code, super::code::ROUTE_DISCONNECTED, "{defect}");
+        assert_eq!(defect.params["body"], 2);
+        assert_eq!(defect.params["count"], 1);
+        assert_eq!(
+            defect.params["groups"][0]["code"],
+            super::code::NODES_ISOLATED
+        );
+        assert_eq!(
+            defect.params["groups"][0]["params"],
+            serde_json::json!({ "nodes": ["orphan"] })
+        );
     }
 
     #[test]
@@ -1796,7 +1862,14 @@ mod tests {
             &[("a", "b"), ("b", "a"), ("b", "sink")],
         ))
         .expect("a node with no way out is a defect");
-        assert!(defect.contains("sink"), "{defect}");
+        assert_eq!(
+            defect.params["groups"][0]["code"],
+            super::code::NODES_NO_EXIT
+        );
+        assert_eq!(
+            defect.params["groups"][0]["params"],
+            serde_json::json!({ "nodes": ["sink"] })
+        );
     }
 
     #[test]

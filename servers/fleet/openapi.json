@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header.",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -27,7 +27,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -57,19 +64,54 @@
             }
           },
           "400": {
-            "description": "A threshold outside the range, the warning one past the error one, or a malformed body"
+            "description": "A threshold outside the range, the warning one past the error one, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Not saved; nothing changed"
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet database is configured but not reached"
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -91,7 +133,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -121,19 +170,54 @@
             }
           },
           "400": {
-            "description": "A value outside the range, or a malformed body"
+            "description": "A value outside the range, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Not saved; nothing changed"
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet database is configured but not reached"
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -155,7 +239,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -185,19 +276,54 @@
             }
           },
           "400": {
-            "description": "A value outside the range, or a malformed body"
+            "description": "A value outside the range, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Not saved; nothing changed"
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet database is configured but not reached"
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -219,7 +345,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -249,19 +382,54 @@
             }
           },
           "400": {
-            "description": "A value outside its range, or a malformed body"
+            "description": "A value outside its range, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Not saved; nothing changed"
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet database is configured but not reached"
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -283,10 +451,24 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Recording (and thus retention config) not configured"
+            "description": "Recording (and thus retention config) not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -316,19 +498,54 @@
             }
           },
           "400": {
-            "description": "A value below 1 (both must be at least 1 of their unit), or a malformed body"
+            "description": "A value below 1 (both must be at least 1 of their unit), or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Applied for this run but could not be persisted"
+            "description": "Applied for this run but could not be persisted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Recording (and thus retention config) not configured"
+            "description": "Recording (and thus retention config) not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -350,7 +567,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       },
@@ -380,19 +604,54 @@
             }
           },
           "400": {
-            "description": "A value outside the range, or a malformed body"
+            "description": "A value outside the range, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "Not saved; nothing changed"
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet database is configured but not reached"
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -435,13 +694,34 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "No door_left_open alarm stands against the door"
+            "description": "No door_left_open alarm stands against the door",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -456,13 +736,34 @@
             "description": "Released: dispatch resumes once each robot is released at the vehicle"
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "The role is below Administrator"
+            "description": "The role is below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "No emergency stop is latched"
+            "description": "No emergency stop is latched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -487,10 +788,24 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -536,19 +851,54 @@
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "400": {
-            "description": "No place, or one the running world does not have"
+            "description": "No place, or one the running world does not have",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "The mission is not held"
+            "description": "The mission is not held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "More than one drive is left: settle it instead"
+            "description": "More than one drive is left: settle it instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -584,16 +934,44 @@
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "The mission is not held"
+            "description": "The mission is not held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Withdrawn or overdue: settle it instead"
+            "description": "Withdrawn or overdue: settle it instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -639,16 +1017,44 @@
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "400": {
-            "description": "Unknown outcome, or `elsewhere` without a place"
+            "description": "Unknown outcome, or `elsewhere` without a place",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "The mission is not held"
+            "description": "The mission is not held",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -680,16 +1086,44 @@
             }
           },
           "400": {
-            "description": "Malformed: a field its kind needs is missing, or the body is not JSON"
+            "description": "Malformed: a field its kind needs is missing, or the body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "A software update below Administrator"
+            "description": "A software update below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet is on standby, starting, stopping or shutting down"
+            "description": "The fleet is on standby, starting, stopping or shutting down",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -724,10 +1158,24 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The order ledger is off or not reached"
+            "description": "The order ledger is off or not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -752,7 +1200,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -798,16 +1253,44 @@
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "400": {
-            "description": "Unknown outcome, or `elsewhere` without a place"
+            "description": "Unknown outcome, or `elsewhere` without a place",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Not an unfinished order this fleet cannot read"
+            "description": "Not an unfinished order this fleet cannot read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -829,10 +1312,24 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -855,13 +1352,34 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The recording could not be read"
+            "description": "The recording could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Rewind recording not configured"
+            "description": "Rewind recording not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -919,16 +1437,44 @@
             }
           },
           "400": {
-            "description": "`to_wall_ms` is not after `from_wall_ms`"
+            "description": "`to_wall_ms` is not after `from_wall_ms`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The index could not be read"
+            "description": "The index could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Ops-history indexing not configured"
+            "description": "Ops-history indexing not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -986,16 +1532,44 @@
             }
           },
           "400": {
-            "description": "Neither or both of `at_ms` and `at_wall_ms`"
+            "description": "Neither or both of `at_ms` and `at_wall_ms`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The recording could not be read"
+            "description": "The recording could not be read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Rewind recording not configured"
+            "description": "Rewind recording not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1039,16 +1613,44 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "No such robot in this fleet"
+            "description": "No such robot in this fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "The robot's circuit breaker has not tripped"
+            "description": "The robot's circuit breaker has not tripped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1081,13 +1683,34 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "No such robot in this fleet"
+            "description": "No such robot in this fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1133,26 +1756,54 @@
             "description": "Carried out, but the ledger has not recorded it yet; the record follows once it does"
           },
           "400": {
-            "description": "Malformed body"
+            "description": "Malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "404": {
-            "description": "No such robot in this fleet"
+            "description": "No such robot in this fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
             "description": "The robot has work under way or held: settle that work instead",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PayloadSettleRefused"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1174,7 +1825,14 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1229,13 +1887,34 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The ops-history query failed"
+            "description": "The ops-history query failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Ops-history indexing not configured"
+            "description": "Ops-history indexing not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1269,13 +1948,34 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The ops-history query failed"
+            "description": "The ops-history query failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Ops-history indexing not configured"
+            "description": "Ops-history indexing not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1320,13 +2020,34 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "500": {
-            "description": "The ops-history query failed"
+            "description": "The ops-history query failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "Ops-history indexing not configured"
+            "description": "Ops-history indexing not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1348,10 +2069,24 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1373,16 +2108,44 @@
             }
           },
           "401": {
-            "description": "Missing, invalid, or non-access bearer token"
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Authenticated but below Administrator"
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "409": {
-            "description": "No world swap is reserved"
+            "description": "No world swap is reserved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
-            "description": "The fleet loop is not running"
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -2112,6 +2875,48 @@
           }
         }
       },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every error a REST surface answers.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "The reason as an English sentence, for logs and for a reader that does not\nknow `reason_code`."
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason as a stable code, where it has one."
+          },
+          "reason_params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The values the code's message names.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "retry_after_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Seconds before asking again; 0 = no estimate.",
+            "minimum": 0
+          }
+        }
+      },
       "EventCategory": {
         "type": "string",
         "description": "Which timeline lane an event belongs to — the console's filter chips\n(all, order, mission, robot, alarm).",
@@ -2769,6 +3574,37 @@
           }
         }
       },
+      "MessageCode": {
+        "type": "string",
+        "description": "The code of a message worded in the operator's language. See ADR-076.",
+        "enum": [
+          "fleet.token_refused",
+          "fleet.administrator_required",
+          "fleet.not_answering",
+          "fleet.standby",
+          "fleet.starting",
+          "fleet.stopping",
+          "fleet.no_estop_latched",
+          "fleet.mission_not_held",
+          "fleet.mission_not_resumable",
+          "fleet.mission_not_redirectable",
+          "fleet.unknown_place",
+          "fleet.unknown_robot",
+          "held",
+          "under_way",
+          "fleet.breaker_not_tripped",
+          "fleet.door_not_left_open",
+          "fleet.no_world_swap_reserved",
+          "fleet.order_not_unreadable",
+          "fleet.ledger_not_reached",
+          "fleet.database_not_reached",
+          "fleet.setting_not_saved",
+          "fleet.retention_not_saved",
+          "fleet.retention_not_saved_for_pair",
+          "fleet.recording_off",
+          "fleet.history_off"
+        ]
+      },
       "MissionLive": {
         "type": "object",
         "description": "One active mission, as the console's mission lane lists it.",
@@ -3025,24 +3861,6 @@
               "null"
             ],
             "description": "The pickup's or destination's node or port, for `origin` and `destination`."
-          }
-        }
-      },
-      "PayloadSettleRefused": {
-        "type": "object",
-        "description": "`POST /robots/{id}/payload` refusal (409): the robot's own work says where\nits payload is, and which work that is.",
-        "required": [
-          "error",
-          "reason_code"
-        ],
-        "properties": {
-          "error": {
-            "type": "string",
-            "description": "Why, in English."
-          },
-          "reason_code": {
-            "type": "string",
-            "description": "`held` when a mission of the robot is held, so the hold is settled on\nthe hold; `under_way` when it has work under way."
           }
         }
       },

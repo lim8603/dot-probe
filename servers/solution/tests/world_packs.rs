@@ -190,9 +190,8 @@ async fn map_delete_cascades_packs_unless_pinned() {
         "pinned map delete must be a 409 state conflict, got {status}: {body}"
     );
     // The refusal must not leak driver internals.
-    let message = body["error"].as_str().unwrap_or_default();
-    assert!(
-        message.contains("still referenced"),
+    assert_eq!(
+        body["reason_code"], "background.referenced",
         "refusal must carry the domain message, got: {body}"
     );
     let still_there: i64 =

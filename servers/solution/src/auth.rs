@@ -30,6 +30,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::config::AuthConfig;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 
 /// The four roles of the RBAC model (`requirement_spec` SOL-USR-007), ordered
 /// **from most to least privileged**.
@@ -101,14 +102,19 @@ pub(crate) fn role_at_least(role: &str, minimum: &str) -> bool {
 /// The single place a role meets a tier. Every named guard below delegates here,
 /// so inclusion holds by construction rather than by each author remembering it.
 ///
-/// `message` stays per-caller because the wording is part of the contract: an
-/// operator told *"promotion requires…"* while trying to install would go looking
-/// in the wrong place.
-pub(crate) fn require_min_role(user: &AuthUser, minimum: &str, message: &str) -> ApiResult<()> {
+/// `code` and `message` stay per-caller because the wording is part of the
+/// contract: an operator told *"promotion requires…"* while trying to install
+/// would go looking in the wrong place.
+pub(crate) fn require_min_role(
+    user: &AuthUser,
+    minimum: &str,
+    code: &str,
+    message: &str,
+) -> ApiResult<()> {
     if role_at_least(&user.role, minimum) {
         Ok(())
     } else {
-        Err(ApiError::Forbidden(message.to_owned()))
+        Err(ApiError::coded(StatusCode::FORBIDDEN, code, [], message))
     }
 }
 
@@ -127,9 +133,12 @@ pub(crate) fn reserved_username(username: &str) -> bool {
 /// [`ApiError::Validation`] if the username is reserved.
 pub(crate) fn validate_username(username: &str) -> ApiResult<()> {
     if reserved_username(username) {
-        return Err(ApiError::Validation(format!(
-            "username '{username}' is reserved"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::USER_USERNAME_RESERVED,
+            [("username", username.to_owned())],
+            format!("username '{username}' is reserved"),
+        ));
     }
     Ok(())
 }
@@ -142,14 +151,20 @@ pub(crate) fn validate_username(username: &str) -> ApiResult<()> {
 /// [`ApiError::Validation`] if the password is too short or exceeds 72 bytes.
 pub(crate) fn validate_password(password: &str) -> ApiResult<()> {
     if password.len() < MIN_PASSWORD_LEN {
-        return Err(ApiError::Validation(format!(
-            "password must be at least {MIN_PASSWORD_LEN} characters"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::USER_PASSWORD_TOO_SHORT,
+            [("min", MIN_PASSWORD_LEN.to_string())],
+            format!("password must be at least {MIN_PASSWORD_LEN} characters"),
+        ));
     }
     if password.len() > MAX_PASSWORD_BYTES {
-        return Err(ApiError::Validation(format!(
-            "password must not exceed {MAX_PASSWORD_BYTES} bytes"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::USER_PASSWORD_TOO_LONG,
+            [("max", MAX_PASSWORD_BYTES.to_string())],
+            format!("password must not exceed {MAX_PASSWORD_BYTES} bytes"),
+        ));
     }
     Ok(())
 }
@@ -381,22 +396,31 @@ pub(crate) fn require_user_admin(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_ADMINISTRATOR,
+        codes::PERMISSION_USER_MANAGEMENT,
         "user management requires the Administrator role or above",
     )
 }
 
 /// Authorize handing out `role`, or touching an account that holds it: the
 /// target rung must sit at or below the actor's own. An Administrator can neither
-/// mint a Developer nor edit one; a Developer reaches every rung. `what` names the
-/// attempt ("assigning" / "editing an account holding") so the 403 says which
-/// side of the rule was hit.
-pub(crate) fn require_role_within_reach(user: &AuthUser, role: &str, what: &str) -> ApiResult<()> {
+/// mint a Developer nor edit one; a Developer reaches every rung. `code` and
+/// `what` name the attempt ("assigning" / "editing an account holding") so the
+/// 403 says which side of the rule was hit.
+pub(crate) fn require_role_within_reach(
+    user: &AuthUser,
+    role: &str,
+    code: &str,
+    what: &str,
+) -> ApiResult<()> {
     if role_at_least(&user.role, role) {
         Ok(())
     } else {
-        Err(ApiError::Forbidden(format!(
-            "{what} the {role} role requires that role or above"
-        )))
+        Err(ApiError::coded(
+            StatusCode::FORBIDDEN,
+            code,
+            [],
+            format!("{what} the {role} role requires that role or above"),
+        ))
     }
 }
 
@@ -413,6 +437,7 @@ pub(crate) fn require_administrator(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_ADMINISTRATOR,
+        codes::PERMISSION_PROMOTION,
         "promotion requires the Administrator role or above",
     )
 }
@@ -432,6 +457,7 @@ pub(crate) fn require_sw_install(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_ADMINISTRATOR,
+        codes::PERMISSION_SOFTWARE_INSTALL,
         "installing or updating software on a host requires the Administrator role or above",
     )
 }
@@ -446,6 +472,7 @@ pub(crate) fn require_package_register(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_DEVELOPER,
+        codes::PERMISSION_SOFTWARE_REGISTER,
         "registering a software package requires the Developer role",
     )
 }
@@ -467,6 +494,7 @@ pub(crate) fn require_force_stop(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_DEVELOPER,
+        codes::PERMISSION_FORCE_STOP,
         "force-stopping a host process requires the Developer role",
     )
 }
@@ -481,6 +509,7 @@ pub(crate) fn require_solution_write(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_ADMINISTRATOR,
+        codes::PERMISSION_MASTER_WRITE,
         "writing master data requires the Administrator role or above",
     )
 }
@@ -498,6 +527,7 @@ pub(crate) fn require_stop_confirm(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_ADMINISTRATOR,
+        codes::PERMISSION_CONFIRM_STOP,
         "confirming a stop without the fleet requires the Administrator role or above",
     )
 }
@@ -506,6 +536,7 @@ pub(crate) fn require_solution_operate(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_MANAGER,
+        codes::PERMISSION_SOLUTION_OPERATE,
         "operating a solution requires the Manager role or above",
     )
 }
@@ -525,6 +556,7 @@ pub(crate) fn require_override_write(user: &AuthUser) -> ApiResult<()> {
     require_min_role(
         user,
         MIN_MANAGER,
+        codes::PERMISSION_OVERRIDE_WRITE,
         "turning an object on or off on a live solution requires the Manager role or above",
     )
 }
@@ -596,6 +628,7 @@ pub(crate) async fn require_simulation_domain(
     require_min_role(
         user,
         MIN_ADMINISTRATOR,
+        codes::PERMISSION_SIMULATION,
         "the simulation domain requires the Administrator role or above",
     )?;
     Ok(next.run(request).await)
@@ -740,7 +773,14 @@ async fn login(
 ) -> ApiResult<Json<TokenResponse>> {
     // Generic error for "no such user" and "wrong password" alike, so login
     // cannot be used to enumerate usernames.
-    let invalid = || ApiError::Unauthorized("invalid username or password".to_owned());
+    let invalid = || {
+        ApiError::coded(
+            StatusCode::UNAUTHORIZED,
+            codes::AUTH_INVALID_CREDENTIALS,
+            [],
+            "invalid username or password",
+        )
+    };
 
     let Some(row) = sqlx::query_as::<_, AuthRow>(
         "SELECT id, password_hash, role, state, locked_until, language
@@ -763,8 +803,11 @@ async fn login(
 
     // Still within an active lock window (BR-SOL-06).
     if row.locked_until.is_some_and(|until| until > Utc::now()) {
-        return Err(ApiError::Locked(
-            "account temporarily locked; try again later".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::LOCKED,
+            codes::ACCOUNT_LOCKED,
+            [],
+            "account temporarily locked; try again later",
         ));
     }
 
@@ -810,8 +853,11 @@ async fn login(
             .bind(until)
             .execute(&state.pool)
             .await?;
-            return Err(ApiError::Locked(
-                "too many failed attempts; account locked".to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::LOCKED,
+                codes::ACCOUNT_LOCKED_AFTER_FAILURES,
+                [],
+                "too many failed attempts; account locked",
             ));
         }
         return Err(invalid());
@@ -857,15 +903,30 @@ async fn refresh(
         .bind(claims.sub)
         .fetch_optional(&state.pool)
         .await?
-        .ok_or_else(|| ApiError::Unauthorized("user no longer exists".to_owned()))?;
+        .ok_or_else(|| {
+            ApiError::coded(
+                StatusCode::UNAUTHORIZED,
+                codes::AUTH_USER_GONE,
+                [],
+                "user no longer exists",
+            )
+        })?;
     if account_state == "Deleted" {
-        return Err(ApiError::Unauthorized("account is disabled".to_owned()));
+        return Err(ApiError::coded(
+            StatusCode::UNAUTHORIZED,
+            codes::AUTH_ACCOUNT_DISABLED,
+            [],
+            "account is disabled",
+        ));
     }
     // A locked account must not be able to mint fresh tokens via refresh
     // (BR-SOL-06) — the lock has to cover token rotation, not just the password.
     if locked_until.is_some_and(|until| until > Utc::now()) {
-        return Err(ApiError::Locked(
-            "account temporarily locked; try again later".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::LOCKED,
+            codes::ACCOUNT_LOCKED,
+            [],
+            "account temporarily locked; try again later",
         ));
     }
 

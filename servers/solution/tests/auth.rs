@@ -168,7 +168,7 @@ async fn account_locks_after_repeated_failures() {
     // for_tests policy locks at 5 consecutive failures. The first four are 401,
     // the fifth trips the lock -> 423.
     for attempt in 1..=5 {
-        let (status, _) = send(
+        let (status, body) = send(
             &app,
             "POST",
             "/api/v1/auth/login",
@@ -176,16 +176,17 @@ async fn account_locks_after_repeated_failures() {
             None,
         )
         .await;
-        let expected = if attempt < 5 {
-            StatusCode::UNAUTHORIZED
+        let (expected, code) = if attempt < 5 {
+            (StatusCode::UNAUTHORIZED, "auth.invalid_credentials")
         } else {
-            StatusCode::LOCKED
+            (StatusCode::LOCKED, "account.locked_after_failures")
         };
         assert_eq!(status, expected, "attempt {attempt}");
+        assert_eq!(body["reason_code"], code, "attempt {attempt}: {body}");
     }
 
     // Even the correct password is refused while locked.
-    let (status, _) = send(
+    let (status, body) = send(
         &app,
         "POST",
         "/api/v1/auth/login",
@@ -194,6 +195,19 @@ async fn account_locks_after_repeated_failures() {
     )
     .await;
     assert_eq!(status, StatusCode::LOCKED);
+    assert_eq!(body["reason_code"], "account.locked", "{body}");
+
+    // A name no account has answers like a wrong password.
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/v1/auth/login",
+        Some(json!({ "username": common::name("nobody"), "password": "nope" })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["reason_code"], "auth.invalid_credentials", "{body}");
 
     send(&app, "DELETE", &format!("/api/v1/users/{id}"), None, None).await;
 }
@@ -208,8 +222,8 @@ async fn duplicate_username_and_bad_role() {
     let username = common::name("dup");
     let id = create_user(&app, &username, "pw123456", "Manager").await;
 
-    // Same username -> unique violation -> 409.
-    let (status, _) = send(
+    // Same username -> unique violation -> 409, named for what is taken.
+    let (status, body) = send(
         &app,
         "POST",
         "/api/v1/users",
@@ -218,6 +232,7 @@ async fn duplicate_username_and_bad_role() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["reason_code"], "user.username_taken", "{body}");
 
     // Unknown role -> 422.
     let (status, _) = send(
@@ -231,7 +246,7 @@ async fn duplicate_username_and_bad_role() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     // Password shorter than the minimum -> 422.
-    let (status, _) = send(
+    let (status, body) = send(
         &app,
         "POST",
         "/api/v1/users",
@@ -240,6 +255,8 @@ async fn duplicate_username_and_bad_role() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["reason_code"], "user.password_too_short", "{body}");
+    assert_eq!(body["reason_params"]["min"], "8", "{body}");
 
     send(
         &app,
@@ -283,7 +300,7 @@ async fn user_management_requires_auth_and_admin() {
     assert_eq!(status, StatusCode::OK);
     let op_token = tokens["access_token"].as_str().unwrap().to_owned();
 
-    let (status, _) = send(
+    let (status, body) = send(
         &app,
         "POST",
         "/api/v1/users",
@@ -292,6 +309,7 @@ async fn user_management_requires_auth_and_admin() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["reason_code"], "permission.user_management", "{body}");
 
     let admin = common::auth_token().await;
     send(
@@ -555,18 +573,20 @@ async fn role_assignment_stays_within_actor_reach() {
 
     // Password, lock and delete act on the account too — an Administrator
     // resetting a Developer's password would otherwise sign in as one.
-    for (method, path, body) in [
+    for (method, path, body, code) in [
         (
             "PUT",
             format!("{uri}/password"),
             Some(json!({ "password": "pw654321" })),
+            "permission.set_password",
         ),
         (
             "PUT",
             format!("{uri}/lock"),
             Some(json!({ "locked": true })),
+            "permission.lock_account",
         ),
-        ("DELETE", uri.clone(), None),
+        ("DELETE", uri.clone(), None, "permission.delete_account"),
     ] {
         let (status, resp) = send(&app, method, &path, body, Some(&admin)).await;
         assert_eq!(
@@ -574,6 +594,7 @@ async fn role_assignment_stays_within_actor_reach() {
             StatusCode::FORBIDDEN,
             "admin {method} {path} on a developer: {resp}"
         );
+        assert_eq!(resp["reason_code"], code, "{resp}");
     }
 
     // Editing an account above one's own rung is refused even when the new
@@ -627,6 +648,7 @@ async fn reserved_usernames_are_rejected() {
             StatusCode::UNPROCESSABLE_ENTITY,
             "create '{reserved}': {body}"
         );
+        assert_eq!(body["reason_code"], "user.username_reserved", "{body}");
     }
 
     // Renaming an existing user TO a reserved name is rejected too.

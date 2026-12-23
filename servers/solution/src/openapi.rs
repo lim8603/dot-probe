@@ -57,6 +57,8 @@ use crate::entities::{
         users::SetPassword,
         users::SetLock,
         users::UserActivity,
+        probe_rest::ErrorBody,
+        crate::message_codes::MessageCode,
         batch::SerialSpec,
         organizations::Organization,
         organizations::UpsertOrganization,
@@ -266,6 +268,8 @@ mod tests {
             "JobTemplateVersion",
             "WorldPackRow",
             "ReferenceSheet",
+            "ErrorBody",
+            "MessageCode",
         ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }

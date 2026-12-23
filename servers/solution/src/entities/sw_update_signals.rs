@@ -34,6 +34,7 @@ use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp, require_sw_install};
 use crate::entities::audit;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{ExactKind, ListSpec, PageParams, Paged, fetch_page};
 
 /// The list reads the view, which adds the package and version the release names.
@@ -127,7 +128,10 @@ async fn retry(
           WHERE id = $1 AND status = 'failed'
         RETURNING id",
         "sw_update_signal.retry",
-        "only a failed update can be installed again",
+        (
+            codes::SW_UPDATE_RETRY_NOT_FAILED,
+            "only a failed update can be installed again",
+        ),
     )
     .await
 }
@@ -152,8 +156,11 @@ async fn cancel(
           WHERE id = $1 AND status IN ('failed', 'pending')
         RETURNING id",
         "sw_update_signal.cancel",
-        "only a failed or waiting update can be cancelled — an install in progress is not \
-         interrupted",
+        (
+            codes::SW_UPDATE_CANCEL_NOT_ALLOWED,
+            "only a failed or waiting update can be cancelled — an install in progress is not \
+             interrupted",
+        ),
     )
     .await
 }
@@ -170,7 +177,7 @@ async fn settle(
     id: Uuid,
     change: &'static str,
     action: &str,
-    refusal: &str,
+    (code, refusal): (&str, &str),
 ) -> ApiResult<Json<SwUpdateSignal>> {
     let mut tx = state.pool.begin().await?;
     let changed: Option<Uuid> = sqlx::query_scalar(change)
@@ -185,7 +192,12 @@ async fn settle(
                 .await?;
         return Err(match status {
             None => ApiError::NotFound,
-            Some(status) => ApiError::Conflict(format!("{refusal} (this one is {status})")),
+            Some(status) => ApiError::coded(
+                axum::http::StatusCode::CONFLICT,
+                code,
+                [],
+                format!("{refusal} (this one is {status})"),
+            ),
         });
     }
     audit::record(

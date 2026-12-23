@@ -24,6 +24,7 @@ import {
   putRetention,
   putSwUpdate,
 } from './fleetOpsHistory';
+import { FleetRequestError } from './fleetRest';
 import { fs } from '../../theme/tokens';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { unitAdornment } from '../../components/master/withUnit';
@@ -254,9 +255,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setAppliedHours(s.rewind_retention_hours);
         setOffsetMinutes(s.boundary_utc_offset_minutes);
       } else {
-        // `getRetention` reports `retention:<code>`; a refused connection has no code.
+        // A refused connection carries no status.
         const reason: unknown = retention.reason;
-        const off = reason instanceof Error && reason.message === 'retention:503';
+        const off = reason instanceof FleetRequestError && reason.status === 503;
         setRetentionOff(off);
         setUnreachable(!off);
       }

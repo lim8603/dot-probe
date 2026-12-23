@@ -43,7 +43,7 @@ import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { localClock } from '../fleet/fleetRewind';
 import { fs } from '../../theme/tokens';
 import { FOCUS_RING, activateOnKey } from '../../components/keyboard';
-import { useOrderSim, useRunControl, useWithdraw, type OrderSimState, type WithdrawError } from './useOrderSim';
+import { useOrderSim, useRunControl, useWithdraw, type OrderSimState, type WithdrawFailure } from './useOrderSim';
 import ReservationDialog from './ReservationDialog';
 import { useSimTarget } from './useSimTarget';
 import { bodyOf, useScenario, type SimulationReservation, type UpsertReservation } from './useScenario';
@@ -386,14 +386,14 @@ function RunStatus({ snapshot, error }: { snapshot: SimSnapshot; error: OrderSim
  */
 function RunControls({ url, snapshot }: Run) {
   const { t } = useTranslation('simulation');
-  const { busy, failed, send } = useRunControl(url);
+  const { busy, failed, reason, send } = useRunControl(url);
   // No scenario to start. Shipped builds have no file path (ADR-070), so `none` means no solution
   // has started this simulator yet. A stopped scenario does not count: it must be resumable.
   const cannotStart = !snapshot.running && snapshot.config_source === 'none';
   return (
     <>
       {failed && (
-        <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>{t('runBar.controlFailed')}</Typography>
+        <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>{reason ?? t('runBar.controlFailed')}</Typography>
       )}
       <Button variant="outlined" color="inherit" disabled={busy} onClick={() => send('reset')}>
         {t('runBar.reset')}
@@ -1174,7 +1174,7 @@ function PublicationRow({
   publication: Publication;
   showSchedule: boolean;
   pending: boolean;
-  failed?: WithdrawError;
+  failed?: WithdrawFailure;
   onWithdraw: (externalId: string) => void;
 }) {
   return (
@@ -1223,7 +1223,7 @@ function WithdrawAction({
   externalId: string;
   outcome: OrderOutcome;
   pending: boolean;
-  failed?: WithdrawError;
+  failed?: WithdrawFailure;
   onWithdraw: (externalId: string) => void;
 }) {
   const { t } = useTranslation('simulation');
@@ -1231,7 +1231,7 @@ function WithdrawAction({
   // The reason goes into the accessible name: a tooltip also opens on focus, but screen readers
   // read the name. A narrow table with no room for text must not lose the reason.
   const label = failed
-    ? `${t('recent.withdraw')} — ${t(`recent.withdrawError.${failed}`)}`
+    ? `${t('recent.withdraw')} — ${failed.words ?? t(`recent.withdrawError.${failed.kind}`)}`
     : t(pending ? 'recent.withdrawing' : 'recent.withdraw');
   return (
     <Tooltip title={label}>

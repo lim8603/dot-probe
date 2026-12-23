@@ -60,7 +60,6 @@ import { FilterSelect, SearchField } from '../../components/master/FilterField';
 import { fs } from '../../theme/tokens';
 import { MONO_FONT } from '../../theme/theme';
 import { formatDateTime } from '../../lib/dateFormat';
-import { errorText } from './refusalText';
 import SwAutostartSection from './SwAutostartSection';
 import {
   draftOf,
@@ -266,10 +265,10 @@ export default function SwInstancesPanel({
           setNotice({ tone: 'success', text: successText });
           refresh();
         })
-        .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
+        .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
         .finally(() => setBusy(false));
     },
-    [refresh, t],
+    [refresh],
   );
 
   const state = asInstanceState(selected?.state);
@@ -577,7 +576,7 @@ export default function SwInstancesPanel({
                             refresh();
                             setAutostartTick((n) => n + 1);
                           })
-                          .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
+                          .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
                           .finally(() => setBusy(false));
                       }}
                       saving={busy}

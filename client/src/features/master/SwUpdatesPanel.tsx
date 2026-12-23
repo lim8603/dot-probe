@@ -17,7 +17,6 @@ import { type components } from '../../api/types';
 import { SearchField } from '../../components/master/FilterField';
 import { formatDate } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
-import { errorText } from './refusalText';
 
 type SwUpdateSignal = components['schemas']['SwUpdateSignal'];
 
@@ -78,7 +77,7 @@ export default function SwUpdatesPanel() {
         setNotice({ tone: 'success', text: t(`software.updates.${action}Done`) });
         crud.refresh();
       })
-      .catch((e: Error) => setNotice({ tone: 'error', text: errorText(t, e) }))
+      .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
       .finally(() => {
         setBusy(false);
         setCancelling(null);

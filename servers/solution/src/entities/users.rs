@@ -29,6 +29,7 @@ use crate::auth::{
     reserved_username, valid_role, validate_password, validate_username,
 };
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
 };
@@ -54,6 +55,7 @@ async fn require_target_within_reach(
     conn: &mut sqlx::PgConnection,
     user: &AuthUser,
     id: Uuid,
+    code: &str,
     what: &str,
 ) -> ApiResult<()> {
     let role: Option<String> = sqlx::query_scalar(
@@ -63,7 +65,7 @@ async fn require_target_within_reach(
     .fetch_optional(&mut *conn)
     .await?;
     match role.as_deref() {
-        Some(role) => require_role_within_reach(user, role, what),
+        Some(role) => require_role_within_reach(user, role, code, what),
         None => Ok(()),
     }
 }
@@ -239,6 +241,7 @@ async fn set_password(
         &mut tx,
         &user,
         id,
+        codes::PERMISSION_SET_PASSWORD,
         "setting the password of an account holding",
     )
     .await?;
@@ -277,12 +280,22 @@ async fn set_lock(
 ) -> ApiResult<Response> {
     require_user_admin(&user)?;
     if body.locked && id == user.user_id {
-        return Err(ApiError::Conflict(
-            "cannot lock your own account".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::USER_LOCK_SELF,
+            [],
+            "cannot lock your own account",
         ));
     }
     let mut tx = state.pool.begin().await?;
-    require_target_within_reach(&mut tx, &user, id, "locking an account holding").await?;
+    require_target_within_reach(
+        &mut tx,
+        &user,
+        id,
+        codes::PERMISSION_LOCK_ACCOUNT,
+        "locking an account holding",
+    )
+    .await?;
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET locked_until = $2, failed_login_count = 0, updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
@@ -405,7 +418,12 @@ async fn create(
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
-    require_role_within_reach(&user, &body.role, "assigning")?;
+    require_role_within_reach(
+        &user,
+        &body.role,
+        codes::PERMISSION_ASSIGN_ROLE,
+        "assigning",
+    )?;
     validate_username(&body.username)?;
     validate_password(&body.password)?;
     let note = tidy_note(body.note.clone())?;
@@ -471,6 +489,10 @@ fn guarded_roles() -> Vec<String> {
     vec![crate::BOOTSTRAP_GUARD_ROLE.to_owned()]
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one guard after another around a single write"
+)]
 async fn update(
     State(state): State<AppState>,
     user: AuthUser,
@@ -484,7 +506,12 @@ async fn update(
     if !valid_role(&body.role) {
         return Err(ApiError::Validation(format!("unknown role: {}", body.role)));
     }
-    require_role_within_reach(&user, &body.role, "assigning")?;
+    require_role_within_reach(
+        &user,
+        &body.role,
+        codes::PERMISSION_ASSIGN_ROLE,
+        "assigning",
+    )?;
     // Renaming TO a reserved name is rejected, but a row that already holds one (the
     // bootstrap `admin`) may keep it; otherwise rotating that account's password would
     // be impossible. The exemption is exact-match only: login and the unique index are
@@ -533,7 +560,12 @@ async fn update(
     // Administrator could demote a Developer to Operator and the assignment rule above
     // would be hollow.
     if let Some(previous) = previous_role.as_deref() {
-        require_role_within_reach(&user, previous, "editing an account holding")?;
+        require_role_within_reach(
+            &user,
+            previous,
+            codes::PERMISSION_EDIT_ACCOUNT,
+            "editing an account holding",
+        )?;
     }
     let row = sqlx::query_as::<_, User>(
         "UPDATE users SET
@@ -569,8 +601,11 @@ async fn update(
         // guard first: it is the non-retryable condition, and a 412 would send the client
         // into a refetch-and-retry loop against a guard that never lifts.
         if body.role != crate::BOOTSTRAP_GUARD_ROLE && is_last_active_admin(&state, id).await? {
-            return Err(ApiError::Conflict(
-                "cannot move the last Administrator to another role".to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::USER_LAST_ADMINISTRATOR_ROLE,
+                [],
+                "cannot move the last Administrator to another role",
             ));
         }
         return Err(stale_or_missing_user(&state, id).await);
@@ -609,12 +644,22 @@ async fn delete(
     // self-delete, and no deleting the last Administrator (the bootstrap re-seeder
     // would bring back the default account, a downgrade disguised as recovery).
     if id == user.user_id {
-        return Err(ApiError::Conflict(
-            "cannot delete your own account".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::USER_DELETE_SELF,
+            [],
+            "cannot delete your own account",
         ));
     }
     let mut tx = state.pool.begin().await?;
-    require_target_within_reach(&mut tx, &user, id, "deleting an account holding").await?;
+    require_target_within_reach(
+        &mut tx,
+        &user,
+        id,
+        codes::PERMISSION_DELETE_ACCOUNT,
+        "deleting an account holding",
+    )
+    .await?;
     let deleted: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE users SET state = 'Deleted', updated_at = now()
          WHERE id = $1 AND state <> 'Deleted'
@@ -635,8 +680,11 @@ async fn delete(
         // Zero rows: the guard predicate, a stale If-Match, or a gone row. Report the
         // guard first: it is the non-retryable condition.
         if is_last_active_admin(&state, id).await? {
-            return Err(ApiError::Conflict(
-                "cannot delete the last Administrator".to_owned(),
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::USER_LAST_ADMINISTRATOR_DELETE,
+                [],
+                "cannot delete the last Administrator",
             ));
         }
         return Err(stale_or_missing_user(&state, id).await);

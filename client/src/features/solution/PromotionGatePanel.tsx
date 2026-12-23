@@ -38,7 +38,6 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { asStringArray } from '../master/capabilityList';
 import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
-import { errorText } from '../master/refusalText';
 import { CardRow } from '../../components/master/CardRow';
 
 type Solution = components['schemas']['Solution'];
@@ -247,7 +246,7 @@ export default function PromotionGatePanel({
         }
       } catch (error) {
         setPhase(gate ? 'failed' : 'idle');
-        setRequestError(error instanceof Error ? errorText(t, error) : String(error));
+        setRequestError(error instanceof Error ? error.message : String(error));
       }
     },
     [solution.id, solution.name, reason, gate, dispatch, t, onPromoted],
@@ -327,10 +326,10 @@ export default function PromotionGatePanel({
     if (!row.result) return undefined;
     const { status, waiver_reason, detail_code, detail_params } = row.result;
     // A coded detail is drawn in the screen's language; `detail` is its English fallback
-    // and, on checks not yet coded, the text itself (ADR-076).
+    // and, on a verdict without a code, the text itself (ADR-076).
     const detail = detail_code
       ? t(`server.${detail_code}`, {
-          ...messageParams(detail_params),
+          ...messageParams(t, detail_params),
           defaultValue: row.result.detail ?? detail_code,
         })
       : row.result.detail;

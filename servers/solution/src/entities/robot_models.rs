@@ -20,6 +20,7 @@ use super::drive_limits::checked_profile;
 use super::{empty_array, empty_cell_array, empty_object, validate_cell_array};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -104,8 +105,8 @@ pub const BATTERIES: &[&str] = &[
     "LiFePO₄ 72V",
     "Li-ion 24V",
     "Li-ion 48V",
-    "DC 48V (설비 전원)",
-    "AC 380V (설비 전원)",
+    "DC 48V (equipment power)",
+    "AC 380V (equipment power)",
 ];
 pub const COMMS: &[&str] = &[
     "Wi-Fi 5", "Wi-Fi 6", "Wi-Fi 7", "5G", "EtherCAT", "PROFINET",
@@ -430,8 +431,11 @@ fn validate(body: &UpsertRobotModel) -> ApiResult<()> {
         .body_mass_kg
         .is_some_and(|kg| !(kg.is_finite() && kg > 0.0))
     {
-        return Err(ApiError::Validation(
-            "body_mass_kg must be a number above zero".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::ROBOT_MODEL_BODY_MASS_NOT_POSITIVE,
+            [],
+            "body_mass_kg must be a number above zero",
         ));
     }
     for (name, value) in [
@@ -485,10 +489,15 @@ async fn slot_payloads_exist(pool: &sqlx::PgPool, slots: &Value) -> ApiResult<()
     if missing.is_empty() {
         Ok(())
     } else {
-        Err(ApiError::Validation(format!(
-            "payload_slots name payloads that do not exist: {}",
-            missing.join(", ")
-        )))
+        Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::ROBOT_MODEL_SLOT_PAYLOADS_MISSING,
+            [],
+            format!(
+                "payload_slots name payloads that do not exist: {}",
+                missing.join(", ")
+            ),
+        ))
     }
 }
 
@@ -723,24 +732,37 @@ async fn delete(
     // A generic system model is seed data; like the generic equipment types, it
     // stays.
     if current.is_system {
-        return Err(ApiError::Conflict(
-            "a generic system model cannot be deleted".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_MODEL_SYSTEM_UNDELETABLE,
+            [],
+            "a generic system model cannot be deleted",
         ));
     }
     // A model in use is a state conflict that names the count, not the FK's generic
     // 422. The solution count has no FK behind it (`robot_assignments` is JSON), so
     // without this check a model under a solution's roster would simply vanish.
     if current.instance_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "robot model is used by {} robot instance(s)",
-            current.instance_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_MODEL_IN_USE,
+            [("count", current.instance_count.to_string())],
+            format!(
+                "robot model is used by {} robot instance(s)",
+                current.instance_count
+            ),
+        ));
     }
     if current.solution_count > 0 {
-        return Err(ApiError::Conflict(format!(
-            "robot model is assigned in {} solution(s)",
-            current.solution_count
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_MODEL_ASSIGNED,
+            [("count", current.solution_count.to_string())],
+            format!(
+                "robot model is assigned in {} solution(s)",
+                current.solution_count
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM robot_models

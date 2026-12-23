@@ -11,12 +11,13 @@ use std::collections::{HashMap, HashSet};
 
 use probe_world::nurbs::{DEFAULT_POLYLINE_TOLERANCE_M, Nurbs};
 use probe_world::{LinkDrive, OrientationType, node_constraint};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::gate_catalog::{self as cat, CheckResult};
+use super::gate_catalog::{self as cat, CheckResult, detail_codes as code};
 use super::gate_doors::runs_door;
 use super::overlays::port_enabled;
+use crate::message_codes::{Item, Message, listed};
 
 /// What the field checks read. `overlay` is `None` when there is no saved
 /// overlay or it failed structural validation — the layout checks say so, and
@@ -95,7 +96,7 @@ pub(crate) struct AssignedModel {
 /// One enabled battery swap station in the overlay.
 #[derive(Debug, Clone)]
 pub(crate) struct SwapStation {
-    pub name: String,
+    pub name: Item,
     /// `spare_batteries` of its type spec (a unit's `properties` may override);
     /// `None` = not entered, or a generic placement with no type yet.
     pub spares: Option<u32>,
@@ -104,8 +105,14 @@ pub(crate) struct SwapStation {
 pub(crate) const FORKLIFT: &str = "forklift";
 pub(crate) const FORK_STACKED: &str = "fork_stacked";
 
-const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
-const IDS_SHOWN: usize = 5;
+/// Why a check that reads the layout records `skipped` without one.
+pub(crate) fn overlay_unchecked() -> Message {
+    Message::new(
+        code::OVERLAY_UNCHECKED,
+        json!({}),
+        "the overlay has to pass its structure check first",
+    )
+}
 
 /// The field checks, in no particular order; the caller sorts by catalogue.
 pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
@@ -135,7 +142,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
                 cat::SIGNAL_LESS_PORT_EVIDENCE,
                 cat::INSTRUCTION_TARGETS_RESOLVE,
             ] {
-                out.push(CheckResult::skipped(key, NO_OVERLAY));
+                out.push(CheckResult::skipped_as(key, overlay_unchecked()));
             }
         }
         Some(obj) => {
@@ -186,11 +193,16 @@ pub(crate) fn policy_checks(policy: Option<&Value>) -> [CheckResult; 2] {
             [
                 CheckResult::failed_with_code(
                     cat::POLICY_VALID,
-                    cat::detail_codes::POLICY_INVALID,
-                    serde_json::json!({ "reason": reason }),
+                    code::POLICY_INVALID,
+                    json!({ "reason": reason }),
                     format!("the fleet refuses this policy: {reason}"),
                 ),
-                CheckResult::skipped(cat::POLICY_KEYS_KNOWN, "the policy does not read"),
+                CheckResult::skipped_with_code(
+                    cat::POLICY_KEYS_KNOWN,
+                    code::POLICY_UNREAD,
+                    json!({}),
+                    "the policy does not read",
+                ),
             ]
         }
         Ok((_, unknown)) if unknown.is_empty() => [
@@ -198,14 +210,14 @@ pub(crate) fn policy_checks(policy: Option<&Value>) -> [CheckResult; 2] {
             CheckResult::passed(cat::POLICY_KEYS_KNOWN),
         ],
         Ok((_, unknown)) => {
-            let keys = unknown.join(", ");
+            let keys = listed(&unknown);
             [
                 CheckResult::passed(cat::POLICY_VALID),
                 CheckResult::failed_with_code(
                     cat::POLICY_KEYS_KNOWN,
-                    cat::detail_codes::POLICY_UNKNOWN_KEYS,
-                    serde_json::json!({ "keys": keys }),
-                    format!("keys no fleet option has, left unread: {keys}"),
+                    code::POLICY_UNKNOWN_KEYS,
+                    json!({ "keys": keys.value }),
+                    format!("keys no fleet option has, left unread: {}", keys.text),
                 ),
             ]
         }
@@ -224,9 +236,11 @@ fn robot_count(assignments: &Value) -> usize {
 
 fn robots_assigned(robots: usize) -> CheckResult {
     if robots == 0 {
-        CheckResult::failed(
+        CheckResult::failed_with_code(
             cat::ROBOTS_ASSIGNED,
-            "배정된 로봇이 없습니다 — 로봇 탭에서 최소 한 대를 배정해야 라이브로 갈 수 있습니다",
+            code::NO_ROBOTS,
+            json!({}),
+            "no robot is assigned — assign at least one on the robots tab to go live",
         )
     } else {
         CheckResult::passed(cat::ROBOTS_ASSIGNED)
@@ -235,10 +249,13 @@ fn robots_assigned(robots: usize) -> CheckResult {
 
 fn robots_fit_nodes(robots: usize, enabled_nodes: usize) -> CheckResult {
     if robots > enabled_nodes {
-        CheckResult::failed(
+        CheckResult::failed_with_code(
             cat::ROBOTS_FIT_NODES,
+            code::TOO_FEW_NODES,
+            json!({ "robots": robots, "nodes": enabled_nodes }),
             format!(
-                "배정 로봇 {robots}대 > 켜진 노드 {enabled_nodes}개 — 로봇마다 설 자리(노드)가 있어야 합니다"
+                "{robots} assigned robot(s) > {enabled_nodes} enabled node(s) — every robot needs \
+                 a node to stand on"
             ),
         )
     } else {
@@ -260,11 +277,13 @@ fn chargers_enough(robots: usize, chargers: usize, ratio: f64) -> CheckResult {
         // RATIONALE: display only — a whole-percent rounding of a 0..=1 ratio.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let percent = (ratio * 100.0).round() as u32;
-        CheckResult::failed(
+        CheckResult::failed_with_code(
             cat::CHARGERS_ENOUGH,
+            code::TOO_FEW_CHARGERS,
+            json!({ "chargers": chargers, "need": need, "robots": robots, "percent": percent }),
             format!(
-                "충전기 {chargers}대 < 필요 {need}대 (로봇 {robots}대 × {percent}%) — \
-                 비율은 설정 `gate.charger_ratio` 로 바꿉니다"
+                "{chargers} charger(s) < {need} needed ({robots} robot(s) × {percent}%) — the \
+                 ratio is the setting `gate.charger_ratio`"
             ),
         )
     } else {
@@ -285,25 +304,31 @@ fn deviation_limits_set(models: &[AssignedModel]) -> CheckResult {
         })
         .collect();
     if driving.is_empty() {
-        return CheckResult::skipped(
+        return CheckResult::skipped_with_code(
             cat::DEVIATION_LIMITS_SET,
-            "주행하는 로봇 모델이 배정되지 않았습니다",
+            code::NO_DRIVING_MODEL,
+            json!({}),
+            "no robot model that drives is assigned",
         );
     }
-    let missing: Vec<String> = driving
+    let missing: Vec<&str> = driving
         .iter()
         .filter(|m| m.path_deviation_mm.is_none() || m.heading_deviation_deg.is_none())
-        .map(|m| format!("「{}」", m.name))
+        .map(|m| m.name.as_str())
         .collect();
     if missing.is_empty() {
         CheckResult::passed(cat::DEVIATION_LIMITS_SET)
     } else {
-        CheckResult::failed(
+        let names = listed(&missing);
+        CheckResult::failed_with_code(
             cat::DEVIATION_LIMITS_SET,
+            code::DEVIATION_LIMITS_MISSING,
+            json!({ "count": missing.len(), "names": names.value }),
             format!(
-                "이탈 문턱이 없는 로봇 모델 {}개: {} — 로봇 모델 기준정보에 경로 이탈 거리와 헤딩 오차를 입력하세요",
+                "{} robot model(s) without deviation limits: {} — enter the path deviation \
+                 distance and heading error in the robot model master data",
                 missing.len(),
-                summarise(&missing)
+                names.text
             ),
         )
     }
@@ -536,20 +561,6 @@ fn port_name(port: &Value) -> String {
         .to_owned()
 }
 
-fn summarise(items: &[String]) -> String {
-    let head = items
-        .iter()
-        .take(IDS_SHOWN)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if items.len() > IDS_SHOWN {
-        format!("{head} 외 {}개", items.len() - IDS_SHOWN)
-    } else {
-        head
-    }
-}
-
 /// Steady-state spare batteries: every robot keeps `charge_time / runtime`
 /// batteries on the charger for each one it carries, so the stations must hold
 /// `⌈Σ units × charge_time ÷ runtime⌉` spares.
@@ -559,38 +570,49 @@ fn summarise(items: &[String]) -> String {
 /// check `skipped` rather than guessed.
 fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> CheckResult {
     if stations.is_empty() {
-        return CheckResult::skipped(
+        return CheckResult::skipped_with_code(
             cat::BATTERY_SWAP_ENOUGH,
-            "배터리 교체장치가 배치되지 않았습니다 — 충전 방식 솔루션이면 충전기 수 검사가 대신합니다",
+            code::NO_SWAP_STATION,
+            json!({}),
+            "no battery swap station is placed — for a charging solution the charger check \
+             stands for this one",
         );
     }
-    let no_cycle: Vec<String> = models
+    let no_cycle: Vec<&str> = models
         .iter()
         .filter(|m| m.units > 0 && (m.runtime_min.is_none() || m.charge_time_min.is_none()))
-        .map(|m| format!("「{}」", m.name))
+        .map(|m| m.name.as_str())
         .collect();
     if !no_cycle.is_empty() {
-        return CheckResult::skipped(
+        let names = listed(&no_cycle);
+        return CheckResult::skipped_with_code(
             cat::BATTERY_SWAP_ENOUGH,
+            code::MODEL_CYCLE_MISSING,
+            json!({ "count": no_cycle.len(), "names": names.value }),
             format!(
-                "가동 · 충전 시간이 없는 로봇 모델 {}개: {} — 로봇 모델 기준정보에 만충 가동 시간과 충전 시간을 입력하세요",
+                "{} robot model(s) without working and charging times: {} — enter the working \
+                 time on a full battery and the charging time in the robot model master data",
                 no_cycle.len(),
-                summarise(&no_cycle)
+                names.text
             ),
         );
     }
-    let no_spares: Vec<String> = stations
+    let no_spares: Vec<Item> = stations
         .iter()
         .filter(|s| s.spares.is_none())
-        .map(|s| format!("「{}」", s.name))
+        .map(|s| s.name.clone())
         .collect();
     if !no_spares.is_empty() {
-        return CheckResult::skipped(
+        let names = listed(&no_spares);
+        return CheckResult::skipped_with_code(
             cat::BATTERY_SWAP_ENOUGH,
+            code::STATION_SPARES_MISSING,
+            json!({ "count": no_spares.len(), "names": names.value }),
             format!(
-                "예비 배터리 수가 없는 교체장치 {}개: {} — 설비 타입 제원에 예비 배터리 수를 입력하세요",
+                "{} swap station(s) without a spare battery count: {} — enter it in the \
+                 equipment type's specification",
                 no_spares.len(),
-                summarise(&no_spares)
+                names.text
             ),
         );
     }
@@ -610,10 +632,14 @@ fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> Ch
     let spares: u32 = stations.iter().filter_map(|s| s.spares).sum();
     let units: usize = models.iter().map(|m| m.units).sum();
     if spares < need {
-        CheckResult::failed(
+        CheckResult::failed_with_code(
             cat::BATTERY_SWAP_ENOUGH,
+            code::TOO_FEW_SPARE_BATTERIES,
+            json!({ "spares": spares, "need": need, "units": units }),
             format!(
-                "예비 배터리 {spares}개 < 필요 {need}개 (로봇 {units}대 × 충전 시간 ÷ 가동 시간의 합) — 교체장치의 예비 배터리 수를 늘리거나 로봇 모델의 시간값을 확인하세요"
+                "{spares} spare battery(ies) < {need} needed (charging time ÷ working time, \
+                 summed over {units} robot(s)) — raise the swap stations' spare count or check \
+                 the robot models' times"
             ),
         )
     } else {
@@ -630,12 +656,7 @@ fn battery_swap_enough(models: &[AssignedModel], stations: &[SwapStation]) -> Ch
 /// that no longer resolve are `payload_handling_covered`'s to fail.
 fn payload_weight_set(payloads: &[DeclaredPayload]) -> CheckResult {
     if payloads.is_empty() {
-        return CheckResult::skipped_with_code(
-            cat::PAYLOAD_WEIGHT_SET,
-            cat::detail_codes::PAYLOADS_NOT_DECLARED,
-            serde_json::json!({}),
-            "This solution declares no payloads it carries — choose them on the composition tab",
-        );
+        return CheckResult::skipped_as(cat::PAYLOAD_WEIGHT_SET, no_payloads_declared());
     }
     let unweighed: Vec<&str> = payloads
         .iter()
@@ -645,15 +666,24 @@ fn payload_weight_set(payloads: &[DeclaredPayload]) -> CheckResult {
     if unweighed.is_empty() {
         return CheckResult::passed(cat::PAYLOAD_WEIGHT_SET);
     }
+    let names = listed(&unweighed);
     CheckResult::failed_with_code(
         cat::PAYLOAD_WEIGHT_SET,
-        cat::detail_codes::PAYLOAD_WEIGHT_MISSING,
-        serde_json::json!({ "count": unweighed.len(), "names": unweighed }),
+        code::PAYLOAD_WEIGHT_MISSING,
+        json!({ "count": unweighed.len(), "names": names.value }),
         format!(
             "{} payload(s) without a weight: {} — enter the weight in the payload master data",
             unweighed.len(),
-            unweighed.join(", ")
+            names.text
         ),
+    )
+}
+
+fn no_payloads_declared() -> Message {
+    Message::new(
+        code::PAYLOADS_NOT_DECLARED,
+        json!({}),
+        "This solution declares no payloads it carries — choose them on the composition tab",
     )
 }
 
@@ -665,12 +695,7 @@ fn payload_weight_set(payloads: &[DeclaredPayload]) -> CheckResult {
 /// purpose. The inputs mirror `probe_motion`'s tipping rules. See ADR-099.
 fn payload_tipping_computable(payloads: &[DeclaredPayload]) -> CheckResult {
     if payloads.is_empty() {
-        return CheckResult::skipped_with_code(
-            cat::PAYLOAD_TIPPING_COMPUTABLE,
-            cat::detail_codes::PAYLOADS_NOT_DECLARED,
-            serde_json::json!({}),
-            "This solution declares no payloads it carries — choose them on the composition tab",
-        );
+        return CheckResult::skipped_as(cat::PAYLOAD_TIPPING_COMPUTABLE, no_payloads_declared());
     }
     let unmeasured: Vec<&str> = payloads
         .iter()
@@ -684,14 +709,15 @@ fn payload_tipping_computable(payloads: &[DeclaredPayload]) -> CheckResult {
     if unmeasured.is_empty() {
         return CheckResult::passed(cat::PAYLOAD_TIPPING_COMPUTABLE);
     }
+    let names = listed(&unmeasured);
     CheckResult::failed_with_code(
         cat::PAYLOAD_TIPPING_COMPUTABLE,
-        cat::detail_codes::PAYLOAD_SIZE_MISSING,
-        serde_json::json!({ "count": unmeasured.len(), "names": unmeasured }),
+        code::PAYLOAD_SIZE_MISSING,
+        json!({ "count": unmeasured.len(), "names": names.value }),
         format!(
             "{} payload(s) whose tipping limit cannot be worked out: {} — enter the length, width and height in the payload master data",
             unmeasured.len(),
-            unmeasured.join(", ")
+            names.text
         ),
     )
 }
@@ -702,12 +728,7 @@ fn payload_tipping_computable(payloads: &[DeclaredPayload]) -> CheckResult {
 /// Advisory, as the robot still drives by its other limits. See ADR-099.
 fn model_tipping_computable(payloads: &[DeclaredPayload], models: &[AssignedModel]) -> CheckResult {
     if payloads.is_empty() {
-        return CheckResult::skipped_with_code(
-            cat::MODEL_TIPPING_COMPUTABLE,
-            cat::detail_codes::PAYLOADS_NOT_DECLARED,
-            serde_json::json!({}),
-            "This solution declares no payloads it carries — choose them on the composition tab",
-        );
+        return CheckResult::skipped_as(cat::MODEL_TIPPING_COMPUTABLE, no_payloads_declared());
     }
     let carrying: Vec<&AssignedModel> = models
         .iter()
@@ -716,8 +737,8 @@ fn model_tipping_computable(payloads: &[DeclaredPayload], models: &[AssignedMode
     if carrying.is_empty() {
         return CheckResult::skipped_with_code(
             cat::MODEL_TIPPING_COMPUTABLE,
-            cat::detail_codes::NO_CARRYING_MODEL,
-            serde_json::json!({}),
+            code::NO_CARRYING_MODEL,
+            json!({}),
             "No assigned robot carries a load on board",
         );
     }
@@ -733,14 +754,15 @@ fn model_tipping_computable(payloads: &[DeclaredPayload], models: &[AssignedMode
     if missing.is_empty() {
         return CheckResult::passed(cat::MODEL_TIPPING_COMPUTABLE);
     }
+    let names = listed(&missing);
     CheckResult::failed_with_code(
         cat::MODEL_TIPPING_COMPUTABLE,
-        cat::detail_codes::MODEL_STANCE_MISSING,
-        serde_json::json!({ "count": missing.len(), "names": missing }),
+        code::MODEL_STANCE_MISSING,
+        json!({ "count": missing.len(), "names": names.value }),
         format!(
             "{} robot model(s) whose tipping limit cannot be worked out: {} — enter the support width, deck height and body centre of gravity in the robot model master data",
             missing.len(),
-            missing.join(", ")
+            names.text
         ),
     )
 }
@@ -758,18 +780,18 @@ fn payload_handling_covered(
     models: &[AssignedModel],
 ) -> CheckResult {
     if missing > 0 {
-        return CheckResult::failed(
+        return CheckResult::failed_with_code(
             cat::PAYLOAD_HANDLING_COVERED,
+            code::PAYLOADS_GONE,
+            json!({ "count": missing }),
             format!(
-                "선언한 운반물 {missing}개가 기준정보에 없습니다 — 구성 탭 「운반물」에서 선언을 고치세요"
+                "{missing} declared payload(s) are not in the master data — fix the declaration \
+                 under the composition tab's payloads"
             ),
         );
     }
     if payloads.is_empty() {
-        return CheckResult::skipped(
-            cat::PAYLOAD_HANDLING_COVERED,
-            "이 솔루션이 나르는 운반물을 선언하지 않았습니다 — 구성 탭 「운반물」에서 고르세요",
-        );
+        return CheckResult::skipped_as(cat::PAYLOAD_HANDLING_COVERED, no_payloads_declared());
     }
     let has_forklift = models.iter().any(|m| m.kind == FORKLIFT);
     let has_slots = models.iter().any(|m| m.slots > 0);
@@ -779,33 +801,49 @@ fn payload_handling_covered(
         match p.handling.as_deref() {
             Some(FORK_STACKED) => {
                 if !has_forklift {
-                    uncovered.push(format!("「{}」(팔레트 — 포크 로봇 없음)", p.name));
+                    uncovered.push(Message::new(
+                        code::PAYLOAD_NO_FORKLIFT,
+                        json!({ "name": p.name }),
+                        format!("{} (a pallet, no forklift)", p.name),
+                    ));
                 }
             }
             Some(_) => {
                 if !has_slots {
-                    uncovered.push(format!("「{}」(적재 자리가 있는 로봇 없음)", p.name));
+                    uncovered.push(Message::new(
+                        code::PAYLOAD_NO_SLOT,
+                        json!({ "name": p.name }),
+                        format!("{} (no robot with a load slot)", p.name),
+                    ));
                 }
             }
             None => unknown.push(p.name.clone()),
         }
     }
     if !uncovered.is_empty() {
-        CheckResult::failed(
+        let list = listed(&uncovered);
+        CheckResult::failed_with_code(
             cat::PAYLOAD_HANDLING_COVERED,
+            code::PAYLOADS_UNCARRIED,
+            json!({ "count": uncovered.len(), "payloads": list.value }),
             format!(
-                "배정 로봇이 나를 수 없는 운반물 {}개: {} — 그 운반물을 다루는 로봇 모델을 배정하거나 선언에서 빼세요",
+                "{} payload(s) no assigned robot can carry: {} — assign a robot model that \
+                 takes them or leave them out of the declaration",
                 uncovered.len(),
-                summarise(&uncovered)
+                list.text
             ),
         )
     } else if !unknown.is_empty() {
-        CheckResult::skipped(
+        let names = listed(&unknown);
+        CheckResult::skipped_with_code(
             cat::PAYLOAD_HANDLING_COVERED,
+            code::PAYLOAD_HANDLING_MISSING,
+            json!({ "count": unknown.len(), "names": names.value }),
             format!(
-                "적재 방식이 없는 운반물 {}개: {} — 운반물 기준정보에 적재 방식을 입력하세요",
+                "{} payload(s) without a handling: {} — enter the handling in the payload \
+                 master data",
                 unknown.len(),
-                summarise(&unknown)
+                names.text
             ),
         )
     } else {
@@ -839,10 +877,13 @@ fn wait_nodes_enough(layout: &Layout<'_>, robots: usize, models: &[AssignedModel
         .map(|(id, pos)| (*id, *pos))
         .collect();
     if capable.len() < robots {
-        return CheckResult::failed(
+        return CheckResult::failed_with_code(
             cat::WAIT_NODES_ENOUGH,
+            code::TOO_FEW_WAIT_NODES,
+            json!({ "nodes": capable.len(), "robots": robots }),
             format!(
-                "대기 가능 노드 {}개 < 배정 로봇 {robots}대 — 노드 카드에서 「정비 · 대기 지점」을 켜거나 대기 영역을 그리세요",
+                "{} node(s) a robot may wait on < {robots} assigned robot(s) — switch on the \
+                 service point on node cards or draw a wait zone",
                 capable.len()
             ),
         );
@@ -874,14 +915,15 @@ fn wait_nodes_enough(layout: &Layout<'_>, robots: usize, models: &[AssignedModel
     if short.is_empty() {
         return CheckResult::passed(cat::WAIT_NODES_ENOUGH);
     }
+    let names = listed(&short);
     CheckResult::failed_with_code(
         cat::WAIT_NODES_ENOUGH,
-        cat::detail_codes::WAIT_NODES_SHORT_FOR_MODEL,
-        serde_json::json!({ "count": short.len(), "names": short }),
+        code::WAIT_NODES_SHORT_FOR_MODEL,
+        json!({ "count": short.len(), "names": names.value }),
         format!(
             "{} robot model(s) with fewer wait nodes they may use than robots (wait nodes/robots): {} — list the model on more wait nodes or wait zones",
             short.len(),
-            short.join(", ")
+            names.text
         ),
     )
 }
@@ -936,12 +978,15 @@ fn links_unique(layout: &Layout<'_>) -> CheckResult {
     if dupes.is_empty() {
         CheckResult::passed(cat::LINKS_UNIQUE)
     } else {
-        CheckResult::failed(
+        let links = listed(&dupes);
+        CheckResult::failed_with_code(
             cat::LINKS_UNIQUE,
+            code::LINKS_DUPLICATED,
+            json!({ "count": dupes.len(), "links": links.value }),
             format!(
-                "같은 노드쌍에 링크가 둘 이상입니다 ({}건): {} — 하나만 남기세요",
+                "{} link(s) repeat a pair of nodes: {} — keep one of each",
                 dupes.len(),
-                summarise(&dupes)
+                links.text
             ),
         )
     }
@@ -958,12 +1003,16 @@ fn link_speed_positive(layout: &Layout<'_>) -> CheckResult {
     if zero.is_empty() {
         CheckResult::passed(cat::LINK_SPEED_POSITIVE)
     } else {
-        CheckResult::failed(
+        let links = listed(&zero);
+        CheckResult::failed_with_code(
             cat::LINK_SPEED_POSITIVE,
+            code::LINKS_ZERO_SPEED,
+            json!({ "count": zero.len(), "links": links.value }),
             format!(
-                "속도 제한이 0 인 링크 {}개: {} — 0 은 통행 불가입니다. 미지정이면 비워 두세요",
+                "{} link(s) with a speed limit of 0: {} — 0 means no passage; leave it empty \
+                 where there is no limit",
                 zero.len(),
-                summarise(&zero)
+                links.text
             ),
         )
     }
@@ -1030,12 +1079,16 @@ fn links_not_crossing(layout: &Layout<'_>) -> CheckResult {
     if crossings.is_empty() {
         CheckResult::passed(cat::LINKS_NOT_CROSSING)
     } else {
-        CheckResult::failed(
+        let pairs = listed(&crossings);
+        CheckResult::failed_with_code(
             cat::LINKS_NOT_CROSSING,
+            code::LINKS_CROSSING,
+            json!({ "count": crossings.len(), "pairs": pairs.value }),
             format!(
-                "노드 없이 겹치거나 교차하는 링크 {}쌍: {} — 만나는 자리에 노드를 두거나 링크를 옮기세요",
+                "{} pair(s) of links cross or overlap without a node: {} — put a node where \
+                 they meet or move a link",
                 crossings.len(),
-                summarise(&crossings)
+                pairs.text
             ),
         )
     }
@@ -1125,7 +1178,7 @@ fn port_reachable(layout: &Layout<'_>) -> CheckResult {
         *inbound.entry(l.to).or_default() += 1;
     }
     let lone_node = layout.nodes.len() < 2;
-    let stranded: Vec<String> = layout
+    let stranded: Vec<Message> = layout
         .ports
         .iter()
         .filter_map(|p| {
@@ -1133,25 +1186,35 @@ fn port_reachable(layout: &Layout<'_>) -> CheckResult {
             if node.trim().is_empty() {
                 return None;
             }
-            let reason = if !layout.nodes.contains_key(node) {
-                "노드가 꺼져 있음"
+            let (why, words) = if !layout.nodes.contains_key(node) {
+                (code::PORT_NODE_OFF, "the node is switched off")
             } else if !lone_node && inbound.get(node).copied().unwrap_or(0) == 0 {
-                "들어오는 링크 없음"
+                (code::PORT_NO_INBOUND, "no link arrives")
             } else {
                 return None;
             };
-            Some(format!("{} @ {node} ({reason})", port_name(p)))
+            let port = port_name(p);
+            let text = format!("{port} @ {node} ({words})");
+            Some(Message::new(
+                why,
+                json!({ "port": port, "node": node }),
+                text,
+            ))
         })
         .collect();
     if stranded.is_empty() {
         CheckResult::passed(cat::PORT_REACHABLE)
     } else {
-        CheckResult::failed(
+        let ports = listed(&stranded);
+        CheckResult::failed_with_code(
             cat::PORT_REACHABLE,
+            code::PORTS_UNREACHABLE,
+            json!({ "count": stranded.len(), "ports": ports.value }),
             format!(
-                "로봇이 닿을 수 없는 포트 {}개: {} — 접점 노드로 들어오는 링크(방향)를 확인하세요",
+                "{} port(s) no robot can reach: {} — check the direction of the links into \
+                 the contact node",
                 stranded.len(),
-                summarise(&stranded)
+                ports.text
             ),
         )
     }
@@ -1201,63 +1264,111 @@ fn dock_shape(layout: &Layout<'_>) -> CheckResult {
             entry.2.push(port_name(port));
         }
     }
-    let mut wrong: Vec<String> = Vec::new();
+    let mut wrong: Vec<Message> = Vec::new();
     for (contact, names, unmeasured) in &by_contact {
         if let Some(why) = dock_defect(layout, contact) {
-            wrong.push(format!("{} @ {contact} ({why})", names.join(" · ")));
+            wrong.push(dock_wrong(names, contact, &why));
         }
         if !unmeasured.is_empty() {
-            wrong.push(format!(
-                "{} @ {contact} (접점 기준 오프셋 없음)",
-                unmeasured.join(" · ")
-            ));
+            let why = [Message::new(
+                code::DOCK_OFFSET_MISSING,
+                json!({}),
+                "no offset from the contact node",
+            )];
+            wrong.push(dock_wrong(unmeasured, contact, &why));
         }
     }
     if wrong.is_empty() {
         return CheckResult::passed(cat::DOCK_SHAPE);
     }
-    wrong.sort();
-    CheckResult::failed(
+    wrong.sort_by(|a, b| a.text.cmp(&b.text));
+    let ports = listed(&wrong);
+    CheckResult::failed_with_code(
         cat::DOCK_SHAPE,
+        code::DOCKS_WRONG,
+        json!({ "count": wrong.len(), "ports": ports.value }),
         format!(
-            "도크가 맞지 않는 포트 {}건: {} — 접점에 「도크」 · 「회전 불가」를 달고, 진입 노드 하나에서만 드나들게 진입 · 반대 링크를 정밀 주행으로 그리고 자세를 맞추세요. 설비 포트마다 접점 기준 오프셋을 재어 넣으세요",
+            "{} dock fault(s): {} — mark the contact node dock and no-rotation, draw the way \
+             in and back from one entry node only, both in precise drive and with one heading, \
+             and measure every equipment port's offset from the contact node",
             wrong.len(),
-            summarise(&wrong)
+            ports.text
         ),
     )
 }
 
+/// One entry of `dock_shape`'s list: the ports on `contact` and why they fail.
+fn dock_wrong(ports: &[String], contact: &str, why: &[Message]) -> Message {
+    let ports = ports.join(" · ");
+    let reasons = why
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = format!("{ports} @ {contact} ({reasons})");
+    Message::new(
+        code::DOCK_WRONG,
+        json!({ "ports": ports, "contact": contact, "why": why }),
+        text,
+    )
+}
+
 /// What is wrong with the dock around `contact`, if anything.
-fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
+fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<Vec<Message>> {
     let mut missing = Vec::new();
     if !layout.docks.contains(contact) {
-        missing.push("「도크」 표시 없음");
+        missing.push(Message::new(
+            code::DOCK_NOT_MARKED,
+            json!({}),
+            "not marked dock",
+        ));
     }
     if !layout.no_rotation.contains(contact) {
-        missing.push("「회전 불가」 표시 없음");
+        missing.push(Message::new(
+            code::DOCK_ROTATION_ALLOWED,
+            json!({}),
+            "not marked no-rotation",
+        ));
     }
     if !missing.is_empty() {
-        return Some(missing.join(" · "));
+        return Some(missing);
     }
+    approach_fault(layout, contact).map(|fault| vec![fault])
+}
+
+/// The first fault of the way into and out of a marked contact node.
+fn approach_fault(layout: &Layout<'_>, contact: &str) -> Option<Message> {
     let ins: Vec<&Link<'_>> = layout.links.iter().filter(|l| l.to == contact).collect();
     let outs: Vec<&Link<'_>> = layout.links.iter().filter(|l| l.from == contact).collect();
     let (entry, back) = match (ins.as_slice(), outs.as_slice()) {
         ([entry], [back]) if entry.from == back.to => (*entry, *back),
         _ => {
-            return Some(format!(
-                "막다른 곳이 아님 — 들어오는 링크 {}개 · 나가는 링크 {}개",
-                ins.len(),
-                outs.len()
+            return Some(Message::new(
+                code::DOCK_NOT_DEAD_END,
+                json!({ "ins": ins.len(), "outs": outs.len() }),
+                format!(
+                    "not a dead end: {} link(s) in, {} link(s) out",
+                    ins.len(),
+                    outs.len()
+                ),
             ));
         }
     };
     let precise = |l: &Link<'_>| l.drive.is_some_and(|d| d.precise);
     if !precise(entry) || !precise(back) {
-        return Some("진입 · 반대 링크가 정밀 주행이 아님".to_owned());
+        return Some(Message::new(
+            code::DOCK_NOT_PRECISE,
+            json!({}),
+            "the way in and back are not both in precise drive".to_owned(),
+        ));
     }
     // Docking aligns and drives precisely along a straight line. See ADR-096 D7.
     if entry.curve.is_some() || back.curve.is_some() {
-        return Some("진입 · 반대 링크가 곡선 — 도크는 직선 링크로만 드나듦".to_owned());
+        return Some(Message::new(
+            code::DOCK_CURVED,
+            json!({}),
+            "the way in or back is a curve; a dock is entered on straight links only".to_owned(),
+        ));
     }
     let (Some(e), Some(c)) = (
         layout.nodes.get(entry.from).copied().flatten(),
@@ -1271,8 +1382,13 @@ fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
     let length = (c[0] - e[0]).hypot(c[1] - e[1]);
     let radius = layout.arrival_radius(contact);
     if length <= radius {
-        return Some(format!(
-            "진입 링크 {length:.2} m 가 접점 인식 거리 {radius:.2} m 이하 — 진입 노드에서 이미 접점에 닿은 것으로 봄"
+        return Some(Message::new(
+            code::DOCK_ENTRY_SHORT,
+            json!({ "length": format!("{length:.2}"), "radius": format!("{radius:.2}") }),
+            format!(
+                "the {length:.2} m entry link is no longer than the {radius:.2} m arrival radius \
+                 of the contact: a robot on the entry node counts as at the contact"
+            ),
         ));
     }
     // A robot counts as in the dock once it is past the entry node's arrival
@@ -1280,8 +1396,18 @@ fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
     // contact reads as outside and may start work meant for outside the dock.
     let entry_radius = layout.arrival_radius(entry.from);
     if entry_radius + radius >= length {
-        return Some(format!(
-            "진입 노드 인식 거리 {entry_radius:.2} m + 접점 인식 거리 {radius:.2} m 가 진입 링크 {length:.2} m 이상 — 접점에 선 로봇을 도크 밖으로 봄"
+        return Some(Message::new(
+            code::DOCK_RADII_OVERLAP,
+            json!({
+                "entry_radius": format!("{entry_radius:.2}"),
+                "radius": format!("{radius:.2}"),
+                "length": format!("{length:.2}"),
+            }),
+            format!(
+                "the arrival radii of the entry node ({entry_radius:.2} m) and the contact \
+                 ({radius:.2} m) fill the {length:.2} m entry link: a robot on the contact \
+                 counts as outside the dock"
+            ),
         ));
     }
     let along = (c[1] - e[1]).atan2(c[0] - e[0]);
@@ -1292,12 +1418,18 @@ fn dock_defect(layout: &Layout<'_>, contact: &str) -> Option<String> {
     let arrive = heading(entry.drive.unwrap_or_default(), along);
     let leave = heading(back.drive.unwrap_or_default(), along + std::f64::consts::PI);
     let gap = (arrive - leave).sin().atan2((arrive - leave).cos()).abs();
-    (gap > DOCK_HEADING_TOLERANCE_DEG.to_radians()).then(|| {
+    if gap <= DOCK_HEADING_TOLERANCE_DEG.to_radians() {
+        return None;
+    }
+    let degrees = format!("{:.1}", gap.to_degrees());
+    Some(Message::new(
+        code::DOCK_HEADING_DIFFERS,
+        json!({ "degrees": degrees }),
         format!(
-            "도착 헤딩과 떠나는 헤딩이 {:.1}° 다름 — 접점에서 돌지 않으므로 같아야 함",
-            gap.to_degrees()
-        )
-    })
+            "the arrival and departure headings differ by {degrees}°; they must match, as a \
+             robot does not turn at the contact"
+        ),
+    ))
 }
 
 /// A port that carries an RF address is meant to be talked to, and without a
@@ -1325,12 +1457,16 @@ fn rf_port_has_protocol(layout: &Layout<'_>) -> CheckResult {
     if silent.is_empty() {
         CheckResult::passed(cat::RF_PORT_HAS_PROTOCOL)
     } else {
-        CheckResult::failed(
+        let names = listed(&silent);
+        CheckResult::failed_with_code(
             cat::RF_PORT_HAS_PROTOCOL,
+            code::PORTS_WITHOUT_PROTOCOL,
+            json!({ "count": silent.len(), "names": names.value }),
             format!(
-                "통신 ID 는 있는데 규약이 없는 포트 {}개: {} — 설비 타입의 포트에 규약을 지정하세요",
+                "{} port(s) with a communication ID and no protocol: {} — set the protocol on \
+                 the equipment type's port",
                 silent.len(),
-                summarise(&silent)
+                names.text
             ),
         )
     }
@@ -1358,13 +1494,17 @@ fn signal_less_port_evidence(layout: &Layout<'_>, models: &[AssignedModel]) -> C
     if bare.is_empty() || robot_senses {
         CheckResult::passed(cat::SIGNAL_LESS_PORT_EVIDENCE)
     } else {
-        CheckResult::failed(
+        let names = listed(&bare);
+        CheckResult::failed_with_code(
             cat::SIGNAL_LESS_PORT_EVIDENCE,
+            code::PORTS_UNWITNESSED,
+            json!({ "count": bare.len(), "names": names.value }),
             format!(
-                "신호 없는 이재 포트 {}개에 짐을 확인할 근거가 없습니다: {} — 포트에 재하 감지를 표시하거나 \
-                 짐 센서를 가진 로봇을 배정하세요. 상위 보고만 믿고 운영한다면 이 검사를 면제합니다",
+                "{} signal-less transfer port(s) with nothing to confirm the payload: {} — mark \
+                 payload sensing on the port or assign a robot with a payload sensor. A site that \
+                 runs on the upstream report alone waives this check",
                 bare.len(),
-                summarise(&bare)
+                names.text
             ),
         )
     }
@@ -1392,27 +1532,29 @@ fn job_templates_have_steps(skeletons: &[(String, Value)]) -> CheckResult {
         }
     }
     if !empty.is_empty() {
+        let names = listed(&empty);
         return CheckResult::failed_with_code(
             cat::JOB_TEMPLATES_HAVE_STEPS,
-            cat::detail_codes::JOB_TEMPLATES_WITHOUT_STEPS,
-            serde_json::json!({ "count": empty.len(), "names": empty }),
+            code::JOB_TEMPLATES_WITHOUT_STEPS,
+            json!({ "count": empty.len(), "names": names.value }),
             format!(
                 "{} job template(s) without a step the fleet can run: {} — add at least one step",
                 empty.len(),
-                empty.join(", ")
+                names.text
             ),
         );
     }
     if !unusable.is_empty() {
+        let names = listed(&unusable);
         return CheckResult::failed_with_code(
             cat::JOB_TEMPLATES_HAVE_STEPS,
-            cat::detail_codes::JOB_TEMPLATES_UNUSABLE_STEPS,
-            serde_json::json!({ "count": unusable.len(), "names": unusable }),
+            code::JOB_TEMPLATES_UNUSABLE_STEPS,
+            json!({ "count": unusable.len(), "names": names.value }),
             format!(
                 "{} job template(s) with a step the fleet cannot run: {} — every step needs a \
                 known action and a target",
                 unusable.len(),
-                unusable.join(", ")
+                names.text
             ),
         );
     }
@@ -1441,24 +1583,37 @@ fn instruction_targets_resolve(
                 continue;
             }
             if !layout.names(target, labels) {
-                unresolved.push(format!("「{name}」 {}단계 → {target}", i + 1));
+                unresolved.push(Message::new(
+                    code::JOB_TEMPLATE_STEP,
+                    json!({ "name": name, "step": i + 1, "target": target }),
+                    format!("{name} step {} → {target}", i + 1),
+                ));
             }
         }
     }
     if unresolved.is_empty() {
         CheckResult::passed(cat::INSTRUCTION_TARGETS_RESOLVE)
     } else {
-        CheckResult::failed(
+        let steps = listed(&unresolved);
+        let (why, must_be) = if labels {
+            (
+                code::TARGETS_UNRESOLVED,
+                "a target is a node id, a port id or a port alias",
+            )
+        } else {
+            (
+                code::TARGETS_UNRESOLVED_IDS,
+                "a target is a node id or a port id (the site option order_targets = id)",
+            )
+        };
+        CheckResult::failed_with_code(
             cat::INSTRUCTION_TARGETS_RESOLVE,
+            why,
+            json!({ "count": unresolved.len(), "steps": steps.value }),
             format!(
-                "레이아웃에 없는 목적지를 가리키는 작업양식 단계 {}개: {} — {}",
+                "{} job template step(s) target nothing in the layout: {} — {must_be}",
                 unresolved.len(),
-                summarise(&unresolved),
-                if labels {
-                    "노드 id · 포트 id · 포트 별칭 중 하나여야 합니다"
-                } else {
-                    "노드 id · 포트 id 중 하나여야 합니다(현장 옵션 order_targets = id)"
-                }
+                steps.text
             ),
         )
     }
@@ -1767,7 +1922,7 @@ mod tests {
         );
     }
 
-    /// A named way to draw a dock wrong.
+    /// The dock reason a way of drawing it wrong gives, and that way.
     type Spoil = (&'static str, fn(&mut Value));
 
     fn dock_check(overlay: &Value) -> CheckResult {
@@ -1782,41 +1937,41 @@ mod tests {
         assert_eq!(dock_check(&docked()).status, CheckStatus::Passed);
 
         let spoiled: [Spoil; 11] = [
-            ("곡선", |o| {
+            (code::DOCK_CURVED, |o| {
                 let arc = probe_world::nurbs::Nurbs::arc([5.0, 0.0], 0.5, [7.0, 0.0]).unwrap();
                 o["links"][2]["trajectory"] = serde_json::to_value(arc).unwrap();
             }),
-            ("인식 거리", |o| {
+            (code::DOCK_ENTRY_SHORT, |o| {
                 o["nodes"][2]["arrival_radius"] = json!(2.5);
             }),
-            ("진입 노드 인식 거리", |o| {
+            (code::DOCK_RADII_OVERLAP, |o| {
                 o["nodes"][1]["arrival_radius"] = json!(1.9);
             }),
-            ("인식 거리", |o| {
+            (code::DOCK_ENTRY_SHORT, |o| {
                 o["node_arrival_radius"] = json!(2.0);
             }),
-            ("인식 거리", |o| {
+            (code::DOCK_ENTRY_SHORT, |o| {
                 o["nodes"][2]["position"]["x"] = json!(5.0);
             }),
-            ("no-rotation", |o| {
+            (code::DOCK_ROTATION_ALLOWED, |o| {
                 o["nodes"][2]["constraints"] = json!(["dock"]);
             }),
-            ("막다른 곳", |o| {
+            (code::DOCK_NOT_DEAD_END, |o| {
                 o["links"]
                     .as_array_mut()
                     .unwrap()
                     .push(link("ac", "a", "c"));
             }),
-            ("막다른 곳", |o| {
+            (code::DOCK_NOT_DEAD_END, |o| {
                 o["links"].as_array_mut().unwrap().remove(3);
             }),
-            ("정밀", |o| {
+            (code::DOCK_NOT_PRECISE, |o| {
                 o["links"][2]["drive"]["precise"] = json!(false);
             }),
-            ("헤딩", |o| {
+            (code::DOCK_HEADING_DIFFERS, |o| {
                 o["links"][3]["drive"]["orientation"] = json!(std::f64::consts::PI);
             }),
-            ("헤딩", |o| {
+            (code::DOCK_HEADING_DIFFERS, |o| {
                 o["links"][2]["drive"] = json!({ "precise": true });
             }),
         ];
@@ -1825,8 +1980,10 @@ mod tests {
             spoil(&mut overlay);
             let check = dock_check(&overlay);
             assert_eq!(check.status, CheckStatus::Failed, "{why}");
-            let detail = check.detail.unwrap_or_default();
-            assert!(detail.contains("R-1 · R-2 @ c"), "{detail}");
+            assert_eq!(entry_codes(&check, "ports"), [code::DOCK_WRONG, why]);
+            let params = check.detail_params.expect("params");
+            assert_eq!(params["ports"][0]["params"]["ports"], "R-1 · R-2");
+            assert_eq!(params["ports"][0]["params"]["contact"], "c");
         }
 
         // A port nobody measured from its contact node: the robot would not know
@@ -1838,12 +1995,12 @@ mod tests {
             .remove("contact_offset");
         let check = dock_check(&unmeasured);
         assert_eq!(check.status, CheckStatus::Failed);
-        let detail = check.detail.unwrap_or_default();
-        assert!(
-            detail.contains("R-1 @ c") && detail.contains("오프셋"),
-            "{detail}"
+        assert_eq!(
+            entry_codes(&check, "ports"),
+            [code::DOCK_WRONG, code::DOCK_OFFSET_MISSING]
         );
-        assert!(!detail.contains("R-2"), "{detail}");
+        let params = check.detail_params.expect("params");
+        assert_eq!(params["ports"][0]["params"]["ports"], "R-1");
 
         // A map-fixed heading that keeps the robot facing back into the dock.
         let mut global = docked();
@@ -1937,7 +2094,7 @@ mod tests {
 
     fn station(spares: Option<u32>) -> SwapStation {
         SwapStation {
-            name: "swapper".to_owned(),
+            name: "swapper".into(),
             spares,
         }
     }
@@ -1973,13 +2130,12 @@ mod tests {
         );
         let short = run_swap(&[cycle(5, 480, 120)], &[station(Some(1))]);
         assert_eq!(short.status, CheckStatus::Failed);
-        assert!(
-            short
-                .detail
-                .as_deref()
-                .unwrap()
-                .contains("예비 배터리 1개 < 필요 2개"),
-            "{short:?}"
+        assert_eq!(
+            coded(&short),
+            (
+                Some(code::TOO_FEW_SPARE_BATTERIES),
+                Some(&json!({ "spares": 1, "need": 2, "units": 5 }))
+            )
         );
         // Spares add up across stations.
         assert_eq!(
@@ -2002,10 +2158,48 @@ mod tests {
             &[station(Some(2))],
         );
         assert_eq!(no_cycle.status, CheckStatus::Skipped);
-        assert!(no_cycle.detail.as_deref().unwrap().contains("「amr」"));
+        assert_eq!(
+            coded(&no_cycle),
+            (
+                Some(code::MODEL_CYCLE_MISSING),
+                Some(&json!({ "count": 1, "names": ["amr"] }))
+            )
+        );
         let no_spares = run_swap(&[cycle(1, 480, 120)], &[station(None)]);
         assert_eq!(no_spares.status, CheckStatus::Skipped);
-        assert!(no_spares.detail.as_deref().unwrap().contains("「swapper」"));
+        assert_eq!(
+            coded(&no_spares),
+            (
+                Some(code::STATION_SPARES_MISSING),
+                Some(&json!({ "count": 1, "names": ["swapper"] }))
+            )
+        );
+    }
+
+    fn coded(check: &CheckResult) -> (Option<&str>, Option<&Value>) {
+        (check.detail_code.as_deref(), check.detail_params.as_ref())
+    }
+
+    fn coded_of<'a>(checks: &'a [CheckResult], key: &str) -> (Option<&'a str>, Option<&'a Value>) {
+        coded(checks.iter().find(|c| c.key == key).expect(key))
+    }
+
+    /// The codes of the entries under `list` of a check's params, each followed by
+    /// those of its reasons (`why`).
+    fn entry_codes(check: &CheckResult, list: &str) -> Vec<String> {
+        let entries = check
+            .detail_params
+            .as_ref()
+            .and_then(|p| p[list].as_array());
+        entries
+            .into_iter()
+            .flatten()
+            .flat_map(|e| {
+                let why = e["params"]["why"].as_array().into_iter().flatten();
+                std::iter::once(&e["code"]).chain(why.map(|w| &w["code"]))
+            })
+            .filter_map(|c| c.as_str().map(str::to_owned))
+            .collect()
     }
 
     fn run_deviation(models: &[AssignedModel]) -> CheckResult {
@@ -2047,9 +2241,13 @@ mod tests {
             let name = missing.name.clone();
             let failed = run_deviation(&[model("agv", 0), missing]);
             assert_eq!(failed.status, CheckStatus::Failed);
-            let detail = failed.detail.as_deref().unwrap();
-            assert!(detail.contains(&format!("「{name}」")), "{detail}");
-            assert!(!detail.contains("「agv」"), "{detail}");
+            assert_eq!(
+                coded(&failed),
+                (
+                    Some(code::DEVIATION_LIMITS_MISSING),
+                    Some(&json!({ "count": 1, "names": [name] }))
+                )
+            );
         }
         let arm = AssignedModel {
             path_deviation_mm: None,
@@ -2149,7 +2347,13 @@ mod tests {
         assert_eq!(status(&checks, cat::ROBOTS_ASSIGNED), CheckStatus::Failed);
         let checks = run(&roster(5), Some(&overlay));
         assert_eq!(status(&checks, cat::ROBOTS_FIT_NODES), CheckStatus::Failed);
-        assert!(detail(&checks, cat::ROBOTS_FIT_NODES).contains("5대 > 켜진 노드 4개"));
+        assert_eq!(
+            coded_of(&checks, cat::ROBOTS_FIT_NODES),
+            (
+                Some(code::TOO_FEW_NODES),
+                Some(&json!({ "robots": 5, "nodes": 4 }))
+            )
+        );
         // A disabled node is not a place to stand.
         let mut off = square();
         off["nodes"][3]["enabled"] = json!(false);
@@ -2174,7 +2378,13 @@ mod tests {
             labels_name_ports: true,
         });
         assert_eq!(status(&short, cat::CHARGERS_ENOUGH), CheckStatus::Failed);
-        assert!(detail(&short, cat::CHARGERS_ENOUGH).contains("1대 < 필요 2대"));
+        assert_eq!(
+            coded_of(&short, cat::CHARGERS_ENOUGH),
+            (
+                Some(code::TOO_FEW_CHARGERS),
+                Some(&json!({ "chargers": 1, "need": 2, "robots": 4, "percent": 30 }))
+            )
+        );
         let enough = evaluate(&Inputs {
             assignments: &roster(4),
             overlay: Some(&overlay),
@@ -2292,7 +2502,12 @@ mod tests {
             .push(json!({ "id": "P2", "node_id": "e" }));
         let checks = run(&roster(1), Some(&overlay));
         assert_eq!(status(&checks, cat::PORT_REACHABLE), CheckStatus::Failed);
-        assert!(detail(&checks, cat::PORT_REACHABLE).contains("P2 @ e (들어오는 링크 없음)"));
+        let params = coded_of(&checks, cat::PORT_REACHABLE).1.expect("params");
+        assert_eq!(params["ports"][0]["code"], code::PORT_NO_INBOUND);
+        assert_eq!(
+            params["ports"][0]["params"],
+            json!({ "port": "P2", "node": "e" })
+        );
         // A port on a switched-off node, and a switched-off port on it (ignored).
         let mut off = square();
         off["nodes"][1]["enabled"] = json!(false);
@@ -2301,8 +2516,13 @@ mod tests {
             .unwrap()
             .push(json!({ "id": "P3", "node_id": "b", "enabled": false }));
         let checks = run(&roster(1), Some(&off));
-        assert!(detail(&checks, cat::PORT_REACHABLE).contains("inbound @ b (노드가 꺼져 있음)"));
-        assert!(!detail(&checks, cat::PORT_REACHABLE).contains("P3"));
+        let params = coded_of(&checks, cat::PORT_REACHABLE).1.expect("params");
+        assert_eq!(params["count"], 1);
+        assert_eq!(params["ports"][0]["code"], code::PORT_NODE_OFF);
+        assert_eq!(
+            params["ports"][0]["params"],
+            json!({ "port": "inbound", "node": "b" })
+        );
         // A lone node is its own destination.
         let lone =
             json!({ "nodes": [node("a", 0.0, 0.0)], "ports": [{ "id": "P", "node_id": "a" }] });
@@ -2326,8 +2546,13 @@ mod tests {
             status(&checks, cat::RF_PORT_HAS_PROTOCOL),
             CheckStatus::Failed
         );
-        let d = detail(&checks, cat::RF_PORT_HAS_PROTOCOL);
-        assert!(d.contains("1개: P1"), "{d}");
+        assert_eq!(
+            coded_of(&checks, cat::RF_PORT_HAS_PROTOCOL),
+            (
+                Some(code::PORTS_WITHOUT_PROTOCOL),
+                Some(&json!({ "count": 1, "names": ["P1"] }))
+            )
+        );
     }
 
     #[test]
@@ -2366,19 +2591,12 @@ mod tests {
                 .into_iter()
                 .find(|c| c.key == cat::SIGNAL_LESS_PORT_EVIDENCE)
                 .unwrap();
-            (result.status, result.detail.unwrap_or_default())
+            (result.status, result.detail_params)
         };
         // Only the port with neither a sensor of its own nor a sensing robot is named.
-        let (status, detail) = check(&overlay, &[model("amr", 1)]);
+        let (status, params) = check(&overlay, &[model("amr", 1)]);
         assert_eq!(status, CheckStatus::Failed);
-        assert!(
-            detail.contains("1개") && detail.contains("bare"),
-            "{detail}"
-        );
-        assert!(
-            !detail.contains("sensed") && !detail.contains("off"),
-            "{detail}"
-        );
+        assert_eq!(params, Some(json!({ "count": 1, "names": ["bare"] })));
         // A robot that senses payloads covers every port it may work.
         let mut sensing = model("amr", 1);
         sensing.senses_payload = true;
@@ -2416,9 +2634,14 @@ mod tests {
             status(&checks, cat::INSTRUCTION_TARGETS_RESOLVE),
             CheckStatus::Failed
         );
-        let d = detail(&checks, cat::INSTRUCTION_TARGETS_RESOLVE);
-        assert!(d.contains("「inbound」 4단계 → N-99"), "{d}");
-        assert!(!d.contains("3단계"), "{d}");
+        let (why, params) = coded_of(&checks, cat::INSTRUCTION_TARGETS_RESOLVE);
+        assert_eq!(why, Some(code::TARGETS_UNRESOLVED));
+        let params = params.expect("params");
+        assert_eq!(params["count"], 1);
+        assert_eq!(
+            params["steps"][0]["params"],
+            json!({ "name": "inbound", "step": 4, "target": "N-99" })
+        );
     }
 
     /// A port's label stands for it only where the site lets an order use
@@ -2504,13 +2727,8 @@ mod tests {
         let amr = [model("amr", 1)];
         let c = run_handling(&pallet, &amr);
         assert_eq!(c.status, CheckStatus::Failed);
-        assert!(
-            c.detail
-                .as_deref()
-                .unwrap_or("")
-                .contains("「pallet」(팔레트 — 포크 로봇 없음)"),
-            "{c:?}"
-        );
+        assert_eq!(coded(&c).0, Some(code::PAYLOADS_UNCARRIED));
+        assert_eq!(entry_codes(&c, "payloads"), [code::PAYLOAD_NO_FORKLIFT]);
         let fork = [model("forklift", 0)];
         assert_eq!(run_handling(&pallet, &fork).status, CheckStatus::Passed);
         // A box on a forklift with no slots: nothing on board to put it in.
@@ -2521,9 +2739,12 @@ mod tests {
         let blank = [payload("unnamed", None)];
         let c = run_handling(&blank, &amr);
         assert_eq!(c.status, CheckStatus::Skipped);
-        assert!(
-            c.detail.as_deref().unwrap_or("").contains("unnamed"),
-            "{c:?}"
+        assert_eq!(
+            coded(&c),
+            (
+                Some(code::PAYLOAD_HANDLING_MISSING),
+                Some(&json!({ "count": 1, "names": ["unnamed"] }))
+            )
         );
     }
 
@@ -2533,7 +2754,13 @@ mod tests {
         // Two robots, one service point (`a`).
         let c = run(&roster(2), Some(&overlay));
         assert_eq!(status(&c, cat::WAIT_NODES_ENOUGH), CheckStatus::Failed);
-        assert!(detail(&c, cat::WAIT_NODES_ENOUGH).contains("1개 < 배정 로봇 2대"));
+        assert_eq!(
+            coded_of(&c, cat::WAIT_NODES_ENOUGH),
+            (
+                Some(code::TOO_FEW_WAIT_NODES),
+                Some(&json!({ "nodes": 1, "robots": 2 }))
+            )
+        );
         // Plus a wait zone around `c`.
         overlay["zones"] = json!([{ "id": "w", "taxonomy": "wait",
             "polygon": [[0.9, 0.9], [1.1, 0.9], [1.1, 1.1], [0.9, 1.1]] }]);

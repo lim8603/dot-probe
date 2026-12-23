@@ -96,7 +96,10 @@ async fn a_robot_with_an_unfinished_software_update_refuses_deletion() {
             StatusCode::CONFLICT,
             "{status}, answered={answered}: {body}"
         );
-        assert!(body.to_string().contains("update history"), "{body}");
+        assert_eq!(
+            body["reason_code"], "robot_instance.updates_unfinished",
+            "{body}"
+        );
     }
 
     sqlx::query("UPDATE sw_update_signals SET fleet_reported_at = now() WHERE id = $1")
@@ -132,8 +135,9 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
     // 1. Instances hold it: 409 with the count.
     let (status, body) = delete(app, &format!("/api/v1/robot-models/{model}")).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
-    assert!(
-        body.to_string().contains("1 robot instance"),
+    assert_eq!(body["reason_code"], "robot_model.in_use", "{body}");
+    assert_eq!(
+        body["reason_params"]["count"], "1",
         "names the count: {body}"
     );
 
@@ -154,8 +158,9 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
     assert_eq!(status, StatusCode::NO_CONTENT, "the instance itself goes");
     let (status, body) = delete(app, &format!("/api/v1/robot-models/{model}")).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
-    assert!(
-        body.to_string().contains("1 solution"),
+    assert_eq!(body["reason_code"], "robot_model.assigned", "{body}");
+    assert_eq!(
+        body["reason_params"]["count"], "1",
         "names the solution count: {body}"
     );
 
@@ -166,6 +171,70 @@ async fn a_robot_model_in_use_refuses_deletion_and_names_what_holds_it() {
     assert_eq!(status, StatusCode::NO_CONTENT, "body = {body}");
     let (status, _) = delete(app, &format!("/api/v1/maps/{map}")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+/// A delete the database itself refuses, because another row still holds the one
+/// being deleted, names what holds it rather than a constraint.
+#[tokio::test]
+async fn a_delete_the_database_refuses_names_what_holds_the_row() {
+    let Some(fx) = fixture().await else { return };
+    let developer = common::developer_token().await;
+    let (release, artifact) = common::seed_release(&fx.pool, "linux", "1.0.0").await;
+    let package: Uuid = sqlx::query_scalar("SELECT package_id FROM sw_releases WHERE id = $1")
+        .bind(release)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("package");
+    let (robot, _) = common::seed_robot(&fx.pool).await;
+    let install: Uuid = sqlx::query_scalar(
+        "INSERT INTO sw_instances (artifact_id, host_name, host_kind, robot_instance_id, state)
+         VALUES ($1, $2, 'Robot', $3, 'Running') RETURNING id",
+    )
+    .bind(artifact)
+    .bind(name("held-host"))
+    .bind(robot)
+    .fetch_one(&fx.pool)
+    .await
+    .expect("seed install");
+
+    for (uri, code) in [
+        (
+            format!("/api/v1/sw-releases/{release}"),
+            "release.installed",
+        ),
+        (
+            format!("/api/v1/sw-packages/{package}"),
+            "sw_package.has_releases",
+        ),
+        (
+            format!("/api/v1/robot-instances/{robot}"),
+            "robot_instance.has_install",
+        ),
+    ] {
+        let reply = common::request(
+            &fx.app,
+            "DELETE",
+            &uri,
+            None,
+            common::Opts {
+                token: Some(&developer),
+                ..common::Opts::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{uri}: {}",
+            reply.body
+        );
+        assert_eq!(reply.body["reason_code"], code, "{uri}: {}", reply.body);
+    }
+    sqlx::query("DELETE FROM sw_instances WHERE id = $1")
+        .bind(install)
+        .execute(&fx.pool)
+        .await
+        .expect("drop install");
 }
 
 /// Rule 2: a payload type with instances answers 409 with the count.
@@ -188,8 +257,9 @@ async fn a_payload_type_in_use_refuses_deletion_with_the_count() {
 
     let (status, body) = delete(app, &format!("/api/v1/payloads/{payload}")).await;
     assert_eq!(status, StatusCode::CONFLICT, "body = {body}");
-    assert!(
-        body.to_string().contains("1 payload instance"),
+    assert_eq!(body["reason_code"], "payload.in_use_by_units", "{body}");
+    assert_eq!(
+        body["reason_params"]["count"], "1",
         "names the count, not a bare FK error: {body}"
     );
 

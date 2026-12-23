@@ -1,5 +1,6 @@
-import { fetchWithSession, type SessionRequestInit } from '../../api/sessionFetch';
+import type { SessionRequestInit } from '../../api/sessionFetch';
 import type { ClockToleranceSettings, ClockToleranceSettingsUpdate, CommsSettings, CommsUpdate, DriveStallSettings, DriveStallSettingsUpdate, FleetEvent, LayoutRolloutSettings, LayoutRolloutSettingsUpdate, RetentionSettings, RetentionUpdate, SwUpdateSettings, SwUpdateSettingsUpdate, TimelineList, TimelineRow, TimelineThroughput } from './fleetTypes';
+import { fleetRequest } from './fleetRest';
 
 /**
  * Operations panel day history, the server source of the event list. See ADR-056.
@@ -39,10 +40,7 @@ export async function fetchTimelineThroughput(
       : scope.day
         ? `?day=${encodeURIComponent(scope.day)}`
         : '';
-  const response = await fetchWithSession(`${base}/timeline/throughput${query}`, token, init);
-  if (!response.ok) {
-    throw new Error(`timeline:${response.status}`);
-  }
+  const response = await fleetRequest(`/timeline/throughput${query}`, token, init, base);
   return (await response.json()) as TimelineThroughput;
 }
 
@@ -62,10 +60,7 @@ export async function fetchTimelineList(
   if (opts.cursor != null) params.set('cursor', String(opts.cursor));
   if (opts.limit != null) params.set('limit', String(opts.limit));
   const suffix = params.toString() ? `?${params}` : '';
-  const response = await fetchWithSession(`${base}/timeline/list${suffix}`, token);
-  if (!response.ok) {
-    throw new Error(`timeline:${response.status}`);
-  }
+  const response = await fleetRequest(`/timeline/list${suffix}`, token, {}, base);
   return (await response.json()) as TimelineList;
 }
 
@@ -140,10 +135,7 @@ export function newestFirst(events: readonly FleetEvent[], wallOffsetMs: number 
  * @throws On a non-2xx status (503 = recording not configured; the caller closes the dialog).
  */
 export async function getRetention(base: string, token: string): Promise<RetentionSettings> {
-  const response = await fetchWithSession(`${base}/config/retention`, token);
-  if (!response.ok) {
-    throw new Error(`retention:${response.status}`);
-  }
+  const response = await fleetRequest('/config/retention', token, {}, base);
   return (await response.json()) as RetentionSettings;
 }
 
@@ -159,14 +151,11 @@ export async function putRetention(
   token: string,
   body: RetentionUpdate,
 ): Promise<RetentionSettings> {
-  const response = await fetchWithSession(`${base}/config/retention`, token, {
+  const response = await fleetRequest('/config/retention', token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`retention:${response.status}`);
-  }
+  }, base);
   return (await response.json()) as RetentionSettings;
 }
 
@@ -177,10 +166,7 @@ export async function putRetention(
  * @throws On a non-2xx status.
  */
 export async function getComms(base: string, token: string): Promise<CommsSettings> {
-  const response = await fetchWithSession(`${base}/config/comms`, token);
-  if (!response.ok) {
-    throw new Error(`comms:${response.status}`);
-  }
+  const response = await fleetRequest('/config/comms', token, {}, base);
   return (await response.json()) as CommsSettings;
 }
 
@@ -192,14 +178,11 @@ export async function getComms(base: string, token: string): Promise<CommsSettin
  *   503 = the fleet database is not reached, 500 = save failed).
  */
 export async function putComms(base: string, token: string, body: CommsUpdate): Promise<CommsSettings> {
-  const response = await fetchWithSession(`${base}/config/comms`, token, {
+  const response = await fleetRequest('/config/comms', token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`comms:${response.status}`);
-  }
+  }, base);
   return (await response.json()) as CommsSettings;
 }
 
@@ -207,13 +190,10 @@ export async function putComms(base: string, token: string, body: CommsUpdate): 
  * `GET /config/sw-update`: how long a robot held for a software update may wait for an outcome,
  * with the accepted range. Any signed-in role reads it.
  *
- * @throws With the status code on failure (`sw-update:401`); a refused connection has none.
+ * @throws With the status on failure; a refused connection has none.
  */
 export async function getSwUpdate(base: string, token: string): Promise<SwUpdateSettings> {
-  const response = await fetchWithSession(`${base}/config/sw-update`, token);
-  if (!response.ok) {
-    throw new Error(`sw-update:${response.status}`);
-  }
+  const response = await fleetRequest('/config/sw-update', token, {}, base);
   return (await response.json()) as SwUpdateSettings;
 }
 
@@ -229,14 +209,11 @@ export async function putSwUpdate(
   token: string,
   body: SwUpdateSettingsUpdate,
 ): Promise<SwUpdateSettings> {
-  const response = await fetchWithSession(`${base}/config/sw-update`, token, {
+  const response = await fleetRequest('/config/sw-update', token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`sw-update:${response.status}`);
-  }
+  }, base);
   return (await response.json()) as SwUpdateSettings;
 }
 
@@ -244,13 +221,10 @@ export async function putSwUpdate(
  * `GET /config/drive-stall`: how long a robot holding a move may make no progress before the fleet
  * raises an alarm, with the accepted range. Any signed-in role reads it.
  *
- * @throws With the status code on failure (`drive-stall:401`); a refused connection has none.
+ * @throws With the status on failure; a refused connection has none.
  */
 export async function getDriveStall(base: string, token: string): Promise<DriveStallSettings> {
-  const response = await fetchWithSession(`${base}/config/drive-stall`, token);
-  if (!response.ok) {
-    throw new Error(`drive-stall:${response.status}`);
-  }
+  const response = await fleetRequest('/config/drive-stall', token, {}, base);
   return (await response.json()) as DriveStallSettings;
 }
 
@@ -266,14 +240,11 @@ export async function putDriveStall(
   token: string,
   body: DriveStallSettingsUpdate,
 ): Promise<DriveStallSettings> {
-  const response = await fetchWithSession(`${base}/config/drive-stall`, token, {
+  const response = await fleetRequest('/config/drive-stall', token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`drive-stall:${response.status}`);
-  }
+  }, base);
   return (await response.json()) as DriveStallSettings;
 }
 
@@ -282,14 +253,11 @@ export async function putDriveStall(
  * warns, and before it gives the robot no new work, with the accepted range. Any signed-in role
  * reads it.
  *
- * @throws With the status code on failure (`clock-tolerance:404` from a fleet older than the
- *   setting); a refused connection has none.
+ * @throws With the status on failure (404 from a fleet older than the setting); a refused
+ *   connection has none.
  */
 export async function getClockTolerance(base: string, token: string): Promise<ClockToleranceSettings> {
-  const response = await fetchWithSession(`${base}/config/clock-tolerance`, token);
-  if (!response.ok) {
-    throw new Error(`clock-tolerance:${response.status}`);
-  }
+  const response = await fleetRequest('/config/clock-tolerance', token, {}, base);
   return (await response.json()) as ClockToleranceSettings;
 }
 
@@ -305,14 +273,11 @@ export async function putClockTolerance(
   token: string,
   body: ClockToleranceSettingsUpdate,
 ): Promise<ClockToleranceSettings> {
-  const response = await fetchWithSession(`${base}/config/clock-tolerance`, token, {
+  const response = await fleetRequest('/config/clock-tolerance', token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`clock-tolerance:${response.status}`);
-  }
+  }, base);
   return (await response.json()) as ClockToleranceSettings;
 }
 
@@ -320,14 +285,11 @@ export async function putClockTolerance(
  * `GET /config/layout-rollout`: how the robots fetch a reserved world's layout (how long a swap waits
  * for them, how many fetch at once), with the accepted ranges. Any signed-in role reads it.
  *
- * @throws With the status code on failure (`layout-rollout:404` from a fleet older than the
- *   setting); a refused connection has none.
+ * @throws With the status on failure (404 from a fleet older than the setting); a refused
+ *   connection has none.
  */
 export async function getLayoutRollout(base: string, token: string): Promise<LayoutRolloutSettings> {
-  const response = await fetchWithSession(`${base}/config/layout-rollout`, token);
-  if (!response.ok) {
-    throw new Error(`layout-rollout:${response.status}`);
-  }
+  const response = await fleetRequest('/config/layout-rollout', token, {}, base);
   return (await response.json()) as LayoutRolloutSettings;
 }
 
@@ -343,13 +305,10 @@ export async function putLayoutRollout(
   token: string,
   body: LayoutRolloutSettingsUpdate,
 ): Promise<LayoutRolloutSettings> {
-  const response = await fetchWithSession(`${base}/config/layout-rollout`, token, {
+  const response = await fleetRequest('/config/layout-rollout', token, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    throw new Error(`layout-rollout:${response.status}`);
-  }
+  }, base);
   return (await response.json()) as LayoutRolloutSettings;
 }

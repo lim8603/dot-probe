@@ -105,7 +105,11 @@ test('policy form - a refusal naming an option is shown beside that option, on t
       ? route.fulfill({
           status: 422,
           contentType: 'application/json',
-          body: JSON.stringify({ error: 'policy_json: charge.target_soc must be between 0 and 1, got 2' }),
+          body: JSON.stringify({
+            error: 'policy_json: charge.target_soc must be between 0 and 1, got 2',
+            reason_code: 'solution.policy_out_of_range',
+            reason_params: { key: 'charge.target_soc' },
+          }),
         })
       : route.fallback(),
   );

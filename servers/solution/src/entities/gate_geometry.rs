@@ -11,17 +11,22 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::gate_catalog::{self as cat, CheckResult};
-use super::gate_checks::{DeclaredPayload, FORK_STACKED, FORKLIFT, Layout, Link};
+use super::gate_catalog::{self as cat, CheckResult, detail_codes as code};
+use super::gate_checks::{
+    DeclaredPayload, FORK_STACKED, FORKLIFT, Layout, Link, overlay_unchecked,
+};
 use super::gate_doors::{self, PlacementSize};
 use super::gate_node_pairs;
+use crate::message_codes::{Item, Message, listed};
 
 /// One assigned robot model, in metres.
 pub(crate) struct RobotEnvelope {
-    pub name: String,
+    /// The model as a verdict names it: with the payload it is judged loaded
+    /// with, once [`loaded`] widened it.
+    pub name: Item,
     pub width_m: Option<f64>,
     pub depth_m: Option<f64>,
     /// Drive type from the robot model's kind family; `None` = not declared.
@@ -96,7 +101,11 @@ pub(crate) fn loaded(
             {
                 r.width_m = Some(lw);
                 r.depth_m = Some(ld);
-                r.name = format!("{} · 「{name}」 적재", r.name);
+                r.name = Item::Message(Message::new(
+                    code::LOADED_MODEL,
+                    json!({ "model": r.name, "payload": name }),
+                    format!("{} carrying {name}", r.name),
+                ));
             }
             r
         })
@@ -115,10 +124,16 @@ pub(crate) struct Inputs<'a> {
     pub sizes: &'a HashMap<String, PlacementSize>,
 }
 
-const NO_OVERLAY: &str = "오버레이가 먼저 구조 검증을 통과해야 합니다";
-pub(crate) const NO_DIMENSIONS: &str =
-    "배정 로봇 모델에 폭 · 깊이 치수가 없습니다 — 로봇 모델 기준정보에 입력하세요";
-const IDS_SHOWN: usize = 5;
+/// Why a size check records `skipped` when the assigned models have no size.
+pub(crate) fn no_dimensions() -> Message {
+    Message::new(
+        code::NO_DIMENSIONS,
+        json!({}),
+        "the assigned robot models have no width and depth — enter them in the robot model \
+         master data",
+    )
+}
+
 /// Links within this angle of each other count as parallel lanes.
 const PARALLEL_DEG: f64 = 15.0;
 /// A bend smaller than this is a straight run.
@@ -138,7 +153,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
         .into_iter()
         .chain(gate_node_pairs::KEYS)
         .chain(gate_doors::KEYS)
-        .map(|key| CheckResult::skipped(key, NO_OVERLAY))
+        .map(|key| CheckResult::skipped_as(key, overlay_unchecked()))
         .collect();
     };
     let layout = Layout::read(obj);
@@ -180,7 +195,7 @@ pub(crate) fn evaluate(inputs: &Inputs<'_>) -> Vec<CheckResult> {
 fn curves_above_radius_floor(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let Some((floor, model)) = robots
         .iter()
-        .map(|r| (r.curve_radius_floor_m, r.name.as_str()))
+        .map(|r| (r.curve_radius_floor_m, &r.name))
         .max_by(|a, b| a.0.total_cmp(&b.0))
     else {
         return CheckResult::passed(cat::CURVES_ABOVE_RADIUS_FLOOR);
@@ -189,14 +204,18 @@ fn curves_above_radius_floor(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> 
     if tight.is_empty() {
         return CheckResult::passed(cat::CURVES_ABOVE_RADIUS_FLOOR);
     }
-    tight.sort();
-    CheckResult::failed(
+    tight.sort_by(|a, b| a.text.cmp(&b.text));
+    let curves = listed(&tight);
+    let radius = format!("{:.0}", floor * 1000.0);
+    CheckResult::failed_with_code(
         cat::CURVES_ABOVE_RADIUS_FLOOR,
+        code::CURVES_TOO_TIGHT,
+        json!({ "model": model, "radius": radius, "count": tight.len(), "curves": curves.value }),
         format!(
-            "「{model}」 곡선 하한 반경 {:.0} mm 보다 급하게 굽는 곡선 {}곳: {} — 굽는 자리에 노드를 두어 링크를 나누거나 곡선을 펴세요",
-            floor * 1000.0,
+            "{} curve(s) bend tighter than the {radius} mm floor of {model}: {} — split the link \
+             with a node at the bend or straighten the curve",
             tight.len(),
-            summarise(&tight)
+            curves.text
         ),
     )
 }
@@ -209,30 +228,43 @@ fn curves_above_radius_floor(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> 
 /// layer has no walls to cross and passes.
 fn links_avoid_walls(segments: &[Seg<'_>], walls: Option<&[[[f64; 2]; 2]]>) -> CheckResult {
     let Some(walls) = walls else {
-        return CheckResult::skipped(
+        return CheckResult::skipped_with_code(
             cat::LINKS_AVOID_WALLS,
-            "고정된 배경의 벽을 읽을 수 없습니다 — 배경 버전을 다시 발행하세요",
+            code::WALLS_UNREADABLE,
+            json!({}),
+            "the walls of the pinned background cannot be read — publish the background \
+             version again",
         );
     };
-    let through: Vec<String> = segments
+    let through: Vec<Message> = segments
         .iter()
         .filter_map(|s| {
             let hits = walls
                 .iter()
                 .filter(|[w1, w2]| polyline_crosses(&s.points, *w1, *w2))
                 .count();
-            (hits > 0).then(|| format!("{} (벽 {hits}곳)", s.link.id))
+            (hits > 0).then(|| {
+                Message::new(
+                    code::LINK_WALLS,
+                    json!({ "link": s.link.id, "walls": hits }),
+                    format!("{} ({hits} wall(s))", s.link.id),
+                )
+            })
         })
         .collect();
     if through.is_empty() {
         CheckResult::passed(cat::LINKS_AVOID_WALLS)
     } else {
-        CheckResult::failed(
+        let links = listed(&through);
+        CheckResult::failed_with_code(
             cat::LINKS_AVOID_WALLS,
+            code::LINKS_THROUGH_WALLS,
+            json!({ "count": through.len(), "links": links.value }),
             format!(
-                "벽을 가로지르는 링크 {}개: {} — 노드를 옮기거나 문이면 예외로 두세요",
+                "{} link(s) cross a wall: {} — move the nodes, or waive the check where it is \
+                 a door",
                 through.len(),
-                summarise(&through)
+                links.text
             ),
         )
     }
@@ -385,24 +417,10 @@ fn sub(p: [f64; 2], q: [f64; 2]) -> [f64; 2] {
     [p[0] - q[0], p[1] - q[1]]
 }
 
-pub(crate) fn summarise(items: &[String]) -> String {
-    let head = items
-        .iter()
-        .take(IDS_SHOWN)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if items.len() > IDS_SHOWN {
-        format!("{head} 외 {}개", items.len() - IDS_SHOWN)
-    } else {
-        head
-    }
-}
-
-fn widest_width(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
+fn widest_width(robots: &[RobotEnvelope]) -> Option<(f64, &Item)> {
     robots
         .iter()
-        .filter_map(|r| Some((r.width_m?, r.name.as_str())))
+        .filter_map(|r| Some((r.width_m?, &r.name)))
         .max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
@@ -414,7 +432,7 @@ fn widest_width(robots: &[RobotEnvelope]) -> Option<(f64, &str)> {
 /// links are one piece each.
 fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
     let Some((width, model)) = widest_width(robots) else {
-        return CheckResult::skipped(cat::PARALLEL_LINKS_SPACED, NO_DIMENSIONS);
+        return CheckResult::skipped_as(cat::PARALLEL_LINKS_SPACED, no_dimensions());
     };
     let sin_limit = PARALLEL_DEG.to_radians().sin();
     let mut tight = Vec::new();
@@ -442,12 +460,17 @@ fn parallel_links_spaced(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> Chec
     if tight.is_empty() {
         CheckResult::passed(cat::PARALLEL_LINKS_SPACED)
     } else {
-        CheckResult::failed(
+        let pairs = listed(&tight);
+        let width = format!("{width:.2}");
+        CheckResult::failed_with_code(
             cat::PARALLEL_LINKS_SPACED,
+            code::LINKS_PARALLEL_CLOSE,
+            json!({ "model": model, "width": width, "count": tight.len(), "pairs": pairs.value }),
             format!(
-                "「{model}」 폭 {width:.2} m 보다 좁게 나란한 링크 {}쌍: {} — 한쪽을 옮기거나 예외로 두세요",
+                "{} pair(s) of parallel links closer than the {width} m width of {model}: {} — \
+                 move one of each pair or waive the check",
                 tight.len(),
-                summarise(&tight)
+                pairs.text
             ),
         )
     }
@@ -491,7 +514,7 @@ fn two_way_link_wide(
     walls: Option<&[[[f64; 2]; 2]]>,
 ) -> CheckResult {
     let Some((width, model)) = widest_width(robots) else {
-        return CheckResult::skipped(cat::TWO_WAY_LINK_WIDE, NO_DIMENSIONS);
+        return CheckResult::skipped_as(cat::TWO_WAY_LINK_WIDE, no_dimensions());
     };
     let need = 2.0 * width;
     let mut narrow = Vec::new();
@@ -522,30 +545,43 @@ fn two_way_link_wide(
         }
     }
     if !unlike.is_empty() {
-        CheckResult::failed(
+        let pairs = listed(&unlike);
+        CheckResult::failed_with_code(
             cat::TWO_WAY_LINK_WIDE,
+            code::TWO_WAY_SHAPES_DIFFER,
+            json!({ "count": unlike.len(), "pairs": pairs.value }),
             format!(
-                "두 방향의 모양이 다른 양방향 링크 {}쌍: {} — 한 차선은 한 모양이어야 합니다. 한쪽을 지우고 반대 방향으로 다시 그리세요",
+                "{} two-way link pair(s) whose ways differ in shape: {} — one lane has one \
+                 shape; delete one way and draw it again as the reverse",
                 unlike.len(),
-                summarise(&unlike)
+                pairs.text
             ),
         )
     } else if !narrow.is_empty() {
-        CheckResult::failed(
+        let pairs = listed(&narrow);
+        let need = format!("{need:.2}");
+        CheckResult::failed_with_code(
             cat::TWO_WAY_LINK_WIDE,
+            code::TWO_WAY_NARROW,
+            json!({ "model": model, "need": need, "count": narrow.len(), "pairs": pairs.value }),
             format!(
-                "「{model}」 두 대가 교행하기엔 좁은 양방향 링크 {}쌍 (필요 {need:.2} m): {} — 링크 카드 「폭」으로 실측을 적거나 예외로 두세요",
+                "{} two-way link pair(s) too narrow for two {model} to pass ({need} m needed): \
+                 {} — enter the measured width on the link card or waive the check",
                 narrow.len(),
-                summarise(&narrow)
+                pairs.text
             ),
         )
     } else if !unknown.is_empty() {
-        CheckResult::skipped(
+        let pairs = listed(&unknown);
+        CheckResult::skipped_with_code(
             cat::TWO_WAY_LINK_WIDE,
+            code::TWO_WAY_WIDTH_UNKNOWN,
+            json!({ "count": unknown.len(), "pairs": pairs.value }),
             format!(
-                "폭을 알 수 없는 양방향 링크 {}쌍: {} — 배경에 양쪽 벽이 없고 링크 카드 「폭」도 비어 있습니다",
+                "{} two-way link pair(s) of unknown width: {} — the background has no walls on \
+                 both sides and the link card's width is empty",
                 unknown.len(),
-                summarise(&unknown)
+                pairs.text
             ),
         )
     } else {
@@ -617,18 +653,22 @@ fn piece_corridor((a, b): ([f64; 2], [f64; 2]), walls: &[[[f64; 2]; 2]]) -> Opti
 /// kinematics against that heading, not by a radius along the links. See
 /// ADR-094.
 fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckResult {
-    let undeclared: Vec<String> = robots
+    let undeclared: Vec<Item> = robots
         .iter()
         .filter(|r| r.drive.is_none())
         .map(|r| r.name.clone())
         .collect();
     if !undeclared.is_empty() {
-        return CheckResult::skipped(
+        let names = listed(&undeclared);
+        return CheckResult::skipped_with_code(
             cat::TURNING_RADIUS_FITS,
+            code::DRIVE_MISSING,
+            json!({ "count": undeclared.len(), "names": names.value }),
             format!(
-                "구동방식이 없는 로봇 모델 {}개: {} — 조향식이면 회전 반경도 함께 입력하세요",
+                "{} robot model(s) with no drive type: {} — for a steering drive enter the \
+                 turning radius too",
                 undeclared.len(),
-                summarise(&undeclared)
+                names.text
             ),
         );
     }
@@ -636,28 +676,57 @@ fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckR
         .iter()
         .filter(|r| r.drive.as_deref() == Some(STEERING))
         .collect();
-    let no_radius: Vec<String> = steering
+    let no_radius: Vec<Item> = steering
         .iter()
         .filter(|r| r.turning_radius_m.is_none())
         .map(|r| r.name.clone())
         .collect();
     if !no_radius.is_empty() {
-        return CheckResult::skipped(
+        let names = listed(&no_radius);
+        return CheckResult::skipped_with_code(
             cat::TURNING_RADIUS_FITS,
+            code::TURNING_RADIUS_MISSING,
+            json!({ "count": no_radius.len(), "names": names.value }),
             format!(
-                "회전 반경이 없는 조향식 로봇 모델 {}개: {} — 로봇 모델 기준정보에 입력하세요",
+                "{} steering robot model(s) with no turning radius: {} — enter it in the robot \
+                 model master data",
                 no_radius.len(),
-                summarise(&no_radius)
+                names.text
             ),
         );
     }
     let Some((radius, model)) = steering
         .iter()
-        .filter_map(|r| Some((r.turning_radius_m?, r.name.as_str())))
+        .filter_map(|r| Some((r.turning_radius_m?, &r.name)))
         .max_by(|a, b| a.0.total_cmp(&b.0))
     else {
         return CheckResult::passed(cat::TURNING_RADIUS_FITS);
     };
+    let mut tight = tight_turns(segments, radius);
+    tight.extend(curves_tighter_than(segments, radius));
+    if tight.is_empty() {
+        CheckResult::passed(cat::TURNING_RADIUS_FITS)
+    } else {
+        tight.sort_by(|a, b| a.text.cmp(&b.text));
+        let turns = listed(&tight);
+        let radius = format!("{radius:.2}");
+        CheckResult::failed_with_code(
+            cat::TURNING_RADIUS_FITS,
+            code::TURNS_TOO_TIGHT,
+            json!({ "model": model, "radius": radius, "count": tight.len(), "turns": turns.value }),
+            format!(
+                "{} bend(s) or curve(s) the {radius} m turning radius of {model} cannot follow: \
+                 {} — lengthen the links at the bend, straighten the curve or waive the check",
+                tight.len(),
+                turns.text
+            ),
+        )
+    }
+}
+
+/// The bends, docks apart, whose links are too short for a steering robot of
+/// `radius` to turn in.
+fn tight_turns(segments: &[Seg<'_>], radius: f64) -> Vec<Message> {
     let mut inbound: HashMap<&str, Vec<&Seg<'_>>> = HashMap::new();
     let mut outbound: HashMap<&str, Vec<&Seg<'_>>> = HashMap::new();
     for seg in segments {
@@ -689,41 +758,44 @@ fn turning_radius_fits(segments: &[Seg<'_>], robots: &[RobotEnvelope]) -> CheckR
                 let need = radius * (theta / 2.0).tan();
                 let budget = arrive.len().min(leave.len());
                 if need > budget {
-                    tight.push(format!(
-                        "{node} ({}→{}→{}) 꺾임 {:.0}° · 필요 {need:.2} m > 링크 {budget:.2} m",
-                        arrive.link.from,
-                        node,
-                        leave.link.to,
-                        theta.to_degrees()
+                    let (from, to) = (arrive.link.from, leave.link.to);
+                    let angle = format!("{:.0}", theta.to_degrees());
+                    let need = format!("{need:.2}");
+                    let budget = format!("{budget:.2}");
+                    let text = format!(
+                        "{node} ({from}→{node}→{to}) turns {angle}°: {need} m needed > {budget} m \
+                         of link"
+                    );
+                    tight.push(Message::new(
+                        code::TIGHT_TURN,
+                        json!({
+                            "node": node, "from": from, "to": to,
+                            "angle": angle, "need": need, "budget": budget,
+                        }),
+                        text,
                     ));
                 }
             }
         }
     }
-    tight.extend(curves_tighter_than(segments, radius));
-    if tight.is_empty() {
-        CheckResult::passed(cat::TURNING_RADIUS_FITS)
-    } else {
-        tight.sort();
-        CheckResult::failed(
-            cat::TURNING_RADIUS_FITS,
-            format!(
-                "「{model}」 회전 반경 {radius:.2} m 가 돌지 못하는 꺾임 · 곡선 {}곳: {} — 꺾임 앞뒤 링크를 늘리거나 곡선을 펴거나 예외로 두세요",
-                tight.len(),
-                summarise(&tight)
-            ),
-        )
-    }
+    tight
 }
 
 /// The curved links, docks apart, that bend tighter than `radius` somewhere.
-fn curves_tighter_than(segments: &[Seg<'_>], radius: f64) -> Vec<String> {
+fn curves_tighter_than(segments: &[Seg<'_>], radius: f64) -> Vec<Message> {
     segments
         .iter()
         .filter(|s| !s.link.touches_dock)
         .filter_map(|s| {
             let bend = s.link.curve.as_ref()?.min_radius();
-            (bend < radius).then(|| format!("{} 곡선 최소 반경 {bend:.2} m", s.link.id))
+            (bend < radius).then(|| {
+                let bend = format!("{bend:.2}");
+                Message::new(
+                    code::CURVE_MIN_RADIUS,
+                    json!({ "link": s.link.id, "radius": bend }),
+                    format!("{} curves down to a radius of {bend} m", s.link.id),
+                )
+            })
         })
         .collect()
 }
@@ -750,7 +822,7 @@ mod tests {
         radius: Option<f64>,
     ) -> RobotEnvelope {
         RobotEnvelope {
-            name: name.to_owned(),
+            name: name.into(),
             width_m: Some(w),
             depth_m: Some(d),
             drive: drive.map(str::to_owned),
@@ -844,11 +916,10 @@ mod tests {
         let tight = find(&tight, cat::TURNING_RADIUS_FITS);
         assert_eq!(tight.status, CheckStatus::Failed);
         assert!(
-            tight
-                .detail
-                .as_deref()
-                .unwrap_or("")
-                .contains("ab 곡선 최소 반경 10.00 m"),
+            entries(tight, "turns").contains(&(
+                code::CURVE_MIN_RADIUS,
+                json!({ "link": "ab", "radius": "10.00" })
+            )),
             "{tight:?}"
         );
     }
@@ -910,12 +981,9 @@ mod tests {
         let unlike = run(&pair(None), &small, None);
         let unlike = find(&unlike, cat::TWO_WAY_LINK_WIDE);
         assert_eq!(unlike.status, CheckStatus::Failed);
-        assert!(
-            unlike
-                .detail
-                .as_deref()
-                .unwrap_or("")
-                .contains("모양이 다른"),
+        assert_eq!(
+            unlike.detail_code.as_deref(),
+            Some(code::TWO_WAY_SHAPES_DIFFER),
             "{unlike:?}"
         );
     }
@@ -939,6 +1007,22 @@ mod tests {
             walls,
             sizes: &HashMap::new(),
         })
+    }
+
+    /// The code and params of each message under `list` of a check's params.
+    fn entries(check: &CheckResult, list: &str) -> Vec<(&'static str, Value)> {
+        let found = check
+            .detail_params
+            .as_ref()
+            .and_then(|p| p[list].as_array());
+        found
+            .into_iter()
+            .flatten()
+            .filter_map(|e| {
+                let code = code::ALL.iter().find(|c| e["code"] == **c)?;
+                Some((*code, e["params"].clone()))
+            })
+            .collect()
     }
 
     fn find<'a>(checks: &'a [CheckResult], key: &str) -> &'a CheckResult {
@@ -1009,7 +1093,7 @@ mod tests {
             None,
         );
         let robots_without = [RobotEnvelope {
-            name: "bare".to_owned(),
+            name: "bare".into(),
             width_m: None,
             depth_m: None,
             drive: None,
@@ -1123,25 +1207,21 @@ mod tests {
         let c = find(&run(&overlay, &wide, None), cat::TURNING_RADIUS_FITS).clone();
         assert_eq!(c.status, CheckStatus::Failed);
         assert!(
-            c.detail.as_deref().unwrap_or("").contains("꺾임 90°"),
-            "{c:?}"
-        );
-        assert!(
-            c.detail
-                .as_deref()
-                .unwrap_or("")
-                .contains("필요 1.50 m > 링크 1.00 m"),
+            entries(&c, "turns")
+                .iter()
+                .any(|(why, p)| *why == code::TIGHT_TURN
+                    && p["angle"] == "90"
+                    && p["need"] == "1.50"
+                    && p["budget"] == "1.00"),
             "{c:?}"
         );
         // A steering model without a radius is unknown, not fine.
         let blank = [robot("s", 0.5, 0.8, Some("steering"), None)];
         let c = find(&run(&overlay, &blank, None), cat::TURNING_RADIUS_FITS).clone();
         assert_eq!(c.status, CheckStatus::Skipped);
-        assert!(
-            c.detail
-                .as_deref()
-                .unwrap_or("")
-                .contains("회전 반경이 없는"),
+        assert_eq!(
+            c.detail_code.as_deref(),
+            Some(code::TURNING_RADIUS_MISSING),
             "{c:?}"
         );
     }
@@ -1165,7 +1245,12 @@ mod tests {
             "{:?}",
             out[0].depth_m
         );
-        assert_eq!(out[0].name, "amr · 「box」 적재");
+        let loaded_name = Item::Message(Message::new(
+            code::LOADED_MODEL,
+            json!({ "model": "amr", "payload": "box" }),
+            "amr carrying box",
+        ));
+        assert_eq!(out[0].name, loaded_name);
         // A forklift takes the pallet in front: depth grows by the pallet length.
         let mut fork = robot("fork", 1.0, 2.0, Some("steering"), Some(1.5));
         fork.kind = "forklift".to_owned();
@@ -1183,7 +1268,7 @@ mod tests {
         // box — neither envelope moves for the other's payload.
         let amr = robot("amr", 0.5, 0.5, Some("differential"), None);
         let out = loaded(vec![amr], &pallet);
-        assert_eq!(out[0].name, "amr");
+        assert_eq!(out[0].name, Item::from("amr"));
         assert!((out[0].width_m.unwrap_or(0.0) - 0.5).abs() < 1e-9);
     }
 
@@ -1196,7 +1281,7 @@ mod tests {
         let mut amr = robot("amr", 0.5, 0.5, Some("differential"), None);
         amr.accepts = Some(BTreeSet::from([small.id]));
         let out = loaded(vec![amr], &[small, large]);
-        assert_eq!(out[0].name, "amr · 「tray」 적재");
+        assert_eq!(out[0].name.to_string(), "amr carrying tray");
         assert!((out[0].depth_m.unwrap_or(0.0) - 0.6).abs() < 1e-9);
         assert!((out[0].width_m.unwrap_or(0.0) - 0.5).abs() < 1e-9);
     }
@@ -1221,10 +1306,10 @@ mod tests {
         )
         .clone();
         assert_eq!(c.status, CheckStatus::Failed);
-        let d = c.detail.as_deref().unwrap_or("");
-        assert!(d.contains("ab (벽 1곳)"), "{d}");
-        assert!(!d.contains("bc"), "{d}");
-        assert!(!d.contains("cd"), "{d}");
+        assert_eq!(
+            entries(&c, "links"),
+            [(code::LINK_WALLS, json!({ "link": "ab", "walls": 1 }))]
+        );
     }
 
     /// A curve tighter than the largest floor among the assigned models fails,
@@ -1257,12 +1342,16 @@ mod tests {
         let mixed = [with_floor("fine", 0.02), with_floor("coarse", 0.05)];
         let failed = check(&mixed);
         assert_eq!(failed.status, CheckStatus::Failed);
-        let detail = failed.detail.as_deref().unwrap_or("");
-        assert!(
-            detail.contains("「coarse」") && detail.contains("50 mm"),
-            "{detail}"
+        let params = failed.detail_params.as_ref().expect("params");
+        assert_eq!(params["model"], "coarse");
+        assert_eq!(params["radius"], "50");
+        assert_eq!(
+            entries(&failed, "curves"),
+            [(
+                code::CURVE_MIN_RADIUS,
+                json!({ "link": "ab", "radius": "0.03" })
+            )]
         );
-        assert!(detail.contains("ab 곡선 최소 반경 0.03 m"), "{detail}");
         assert_eq!(check(&[]).status, CheckStatus::Passed);
     }
 

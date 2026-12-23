@@ -18,6 +18,8 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
+use axum::http::StatusCode;
 
 /// Default serial prefix for a robot-instance batch when the caller sends none.
 pub const BATCH_PREFIX_ROBOT: &str = "batch.default_prefix.robot";
@@ -142,9 +144,17 @@ fn normalise(shape: Shape, value: &Value) -> ApiResult<Value> {
                     ApiError::Validation("value must be a non-empty string".to_owned())
                 })?;
             if text.chars().count() > max {
-                return Err(ApiError::Validation(format!(
-                    "value must be at most {max} characters"
-                )));
+                let message = format!("value must be at most {max} characters");
+                return Err(if matches!(shape, Shape::Prefix) {
+                    ApiError::coded(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::SETTINGS_PREFIX_TOO_LONG,
+                        [("max", max.to_string())],
+                        message,
+                    )
+                } else {
+                    ApiError::Validation(message)
+                });
             }
             Ok(Value::String(text.to_owned()))
         }

@@ -210,7 +210,11 @@ async fn a_certificate_of_the_site_that_names_no_robot_is_refused() {
             .await
             .unwrap();
         assert_eq!(refused.status, 403, "{kind:?}");
-        assert!(refused.body.is_empty(), "{kind:?}");
+        let body: serde_json::Value = serde_json::from_slice(&refused.body).unwrap();
+        assert_eq!(
+            body["error"], "the client certificate names no robot",
+            "{kind:?}"
+        );
     }
 }
 

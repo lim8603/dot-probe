@@ -41,6 +41,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::{AuthUser, require_sw_install};
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 
 /// Env var: the UDP port agents listen on for discovery queries. Its default, [`DEFAULT_PORT`],
 /// must match the agent's `DEFAULT_DISCOVERY_PORT`.
@@ -230,14 +231,23 @@ fn resolve_targets(req: &ScanRequest) -> ApiResult<Vec<IpAddr>> {
             .collect(),
     };
     if raw.is_empty() {
-        return Err(ApiError::Validation(format!(
-            "no discovery target: pass `targets` or set {ENV_TARGETS}"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::AGENT_NO_SCAN_TARGET,
+            [("env", ENV_TARGETS.to_owned())],
+            format!("no discovery target: pass `targets` or set {ENV_TARGETS}"),
+        ));
     }
     raw.iter()
         .map(|t| {
-            t.parse::<IpAddr>()
-                .map_err(|_| ApiError::Validation(format!("`{t}` is not an IP address")))
+            t.parse::<IpAddr>().map_err(|_| {
+                ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    codes::AGENT_SCAN_TARGET_INVALID,
+                    [("target", t.clone())],
+                    format!("`{t}` is not an IP address"),
+                )
+            })
         })
         .collect()
 }
@@ -618,13 +628,22 @@ async fn approve(
     if !candidate.clone_addresses.is_empty() {
         let mut addresses = vec![candidate.host_address.clone()];
         addresses.extend(candidate.clone_addresses.iter().cloned());
-        return Err(ApiError::Conflict(format!(
-            "agent id {agent_id} answered from {} addresses ({}) — these hosts were cloned from \
-             one disk image and share an identity. Delete `<root>/agent-id` on all but one and \
-             restart the agent there; it issues a fresh id on the next start.",
-            addresses.len(),
-            addresses.join(", "),
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_CLONED,
+            [
+                ("agent", agent_id.clone()),
+                ("count", addresses.len().to_string()),
+                ("addresses", addresses.join(", ")),
+            ],
+            format!(
+                "agent id {agent_id} answered from {} addresses ({}) — these hosts were cloned \
+                 from one disk image and share an identity. Delete `<root>/agent-id` on all but \
+                 one and restart the agent there; it issues a fresh id on the next start.",
+                addresses.len(),
+                addresses.join(", "),
+            ),
+        ));
     }
 
     // The OS build is not chosen by a person: the candidate already sent its OS in the discovery
@@ -638,10 +657,15 @@ async fn approve(
             .fetch_optional(&state.pool)
             .await?
             .ok_or_else(|| {
-                ApiError::Validation(format!(
-                    "release {} has no build for this host's OS ('{}')",
-                    body.release_id, candidate.os
-                ))
+                ApiError::coded(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    codes::AGENT_NO_BUILD_FOR_OS,
+                    [("os", candidate.os.clone())],
+                    format!(
+                        "release {} has no build for this host's OS ('{}')",
+                        body.release_id, candidate.os
+                    ),
+                )
             })?;
 
     // The agent's announced name is the default; the person may override it. See
@@ -767,17 +791,24 @@ async fn enroll_or_refuse(
     }) = &enrolled
         && *holder == server_id
     {
-        return Err(ApiError::Conflict(
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_ENROLLED_HERE_BEFORE,
+            [],
             "this host is enrolled with this server by an earlier approval whose ledger row is \
-             gone. Approve with take_over to enroll it again."
-                .to_owned(),
+             gone. Approve with take_over to enroll it again.",
         ));
     }
     if let Some(crate::enrollment::Outcome::HeldBy { server_name, .. }) = &enrolled {
-        return Err(ApiError::Conflict(format!(
-            "this host is enrolled with another server ('{server_name}'). Approve with take_over \
-             to move it here; that server can no longer command it."
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_ENROLLED_ELSEWHERE,
+            [("server", server_name.clone())],
+            format!(
+                "this host is enrolled with another server ('{server_name}'). Approve with \
+                 take_over to move it here; that server can no longer command it."
+            ),
+        ));
     }
     Ok(enrolled)
 }
@@ -1044,14 +1075,23 @@ async fn pull_host_info(candidate: &AgentCandidate) -> ApiResult<CandidateHostIn
     // The scheme comes from the environment's TLS material (`endpoint_for`), as for the agent
     // connection.
     let addr = format!("{}:{}", candidate.host_address, candidate.control_port);
-    let endpoint = probe_tls::grpc::endpoint_for(&addr)
-        .map_err(|e| ApiError::Conflict(format!("cannot address {addr}: {e}")))?;
+    let endpoint = probe_tls::grpc::endpoint_for(&addr).map_err(|e| {
+        ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_UNADDRESSABLE,
+            [("address", addr.clone()), ("reason", e.to_string())],
+            format!("cannot address {addr}: {e}"),
+        )
+    })?;
     let channel = probe_tls::grpc::connect(&endpoint.connect_timeout(STATUS_TIMEOUT))
         .await
         .map_err(|_| {
-            ApiError::Conflict(format!(
-                "the host at {addr} did not answer — it may have gone away since the scan"
-            ))
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::AGENT_UNREACHABLE,
+                [("address", addr.clone())],
+                format!("the host at {addr} did not answer — it may have gone away since the scan"),
+            )
         })?;
 
     let info = pb::agent_control_service_client::AgentControlServiceClient::new(channel)
@@ -1060,11 +1100,13 @@ async fn pull_host_info(candidate: &AgentCandidate) -> ApiResult<CandidateHostIn
         // Do not pass `Status` through whole: its `Display` dumps transport details and buries the
         // one sentence the operator reads.
         .map_err(|e| {
-            ApiError::Conflict(format!(
-                "the host refused to describe itself ({:?}): {}",
-                e.code(),
-                e.message()
-            ))
+            let reason = format!("{:?}: {}", e.code(), e.message());
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::AGENT_DESCRIBE_REFUSED,
+                [("reason", reason.clone())],
+                format!("the host refused to describe itself ({reason})"),
+            )
         })?
         .into_inner();
 
@@ -1140,10 +1182,15 @@ async fn rebind(
 
     // A cloned candidate is not bound: nobody would know which machine it was bound to.
     if !candidate.clone_addresses.is_empty() {
-        return Err(ApiError::Conflict(format!(
-            "agent id {agent_id} answered from more than one address — resolve the cloned \
-             identities before binding it to a ledger row"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_CLONED_IDENTITY,
+            [("agent", agent_id.clone())],
+            format!(
+                "agent id {agent_id} answered from more than one address — resolve the cloned \
+                 identities before binding it to a ledger row"
+            ),
+        ));
     }
 
     // An identity already on the ledger is not bound again. One id on two rows would leave the
@@ -1154,11 +1201,21 @@ async fn rebind(
             .fetch_optional(&state.pool)
             .await?;
     if let Some(existing) = taken {
-        return Err(ApiError::Conflict(if existing == body.instance_id {
-            "this row already answers to that identity — nothing to rebind".to_owned()
+        return Err(if existing == body.instance_id {
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::AGENT_ALREADY_THIS_ROW,
+                [],
+                "this row already answers to that identity — nothing to rebind",
+            )
         } else {
-            format!("agent id {agent_id} is already bound to instance {existing}")
-        }));
+            ApiError::coded(
+                StatusCode::CONFLICT,
+                codes::AGENT_IDENTITY_TAKEN,
+                [("agent", agent_id.clone())],
+                format!("agent id {agent_id} is already bound to instance {existing}"),
+            )
+        });
     }
 
     // The target must be a supervisor row. An inheriting install has no `agent_id` to bind, and
@@ -1174,9 +1231,11 @@ async fn rebind(
     .await?;
     let (row_agent_id, host_name, row_os) = target.ok_or(ApiError::NotFound)?;
     if row_agent_id.is_none() {
-        return Err(ApiError::Conflict(
-            "that row is not a host agent — only the supervisor row carries an identity to rebind"
-                .to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_ROW_NOT_HOST_AGENT,
+            [],
+            "that row is not a host agent — only the supervisor row carries an identity to rebind",
         ));
     }
 
@@ -1184,11 +1243,16 @@ async fn rebind(
     // OS. Without this check an operator could revive the wrong row, and the ledger would live on
     // with the installed build and the actual host out of step.
     if row_os != candidate.os {
-        return Err(ApiError::Conflict(format!(
-            "the row runs a {row_os} build but this host reports {} — that is a different machine, \
-             not a lost identity",
-            candidate.os
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::AGENT_OTHER_OS,
+            [("row_os", row_os.clone()), ("os", candidate.os.clone())],
+            format!(
+                "the row runs a {row_os} build but this host reports {} — that is a different \
+                 machine, not a lost identity",
+                candidate.os
+            ),
+        ));
     }
 
     // Ask after binding: nothing unobserved is recorded as `Running`.

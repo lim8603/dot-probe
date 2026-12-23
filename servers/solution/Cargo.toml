@@ -90,6 +90,8 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 jsonwebtoken = { workspace = true }
 probe-auth = { path = "../../core/probe-auth" }
+# The REST error body (ADR-076).
+probe-rest = { path = "../../core/probe-rest", features = ["axum"] }
 bcrypt = { workspace = true }
 ipnet = { workspace = true }
 utoipa = { workspace = true }

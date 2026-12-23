@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import writeSource from '../../../../servers/solution/src/entities/robot_instances.rs?raw';
+import writeSource from '../../../../servers/solution/src/message_codes.rs?raw';
 import i18n from '../../i18n';
 import { ApiError } from '../../api/types';
 import { withoutComments } from '../../locales/rustSource';

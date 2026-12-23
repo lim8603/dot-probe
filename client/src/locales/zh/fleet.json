@@ -1326,5 +1326,34 @@
       "robotClock": "机器人时钟"
     },
     "inEffect": "当前值 {{applied}} {{unit}}"
+  },
+  "server": {
+    "held": "该机器人有异常等待的订单 — 请在该订单中处理",
+    "under_way": "该机器人有进行中的任务 — 请在该任务中处理",
+    "fleet": {
+      "token_refused": "管控未接受登录信息 — 请重新登录。若持续出现，请检查服务器时钟和令牌密钥设置",
+      "administrator_required": "仅管理员（Administrator）及以上可以执行",
+      "not_answering": "管控运行循环无响应 — 管控可能正在停止。请检查管控状态后重试",
+      "standby": "备用管控不接受订单 — 请发送到主用管控",
+      "starting": "管控正在启动，等待解决方案移交 — 请稍后重新发送",
+      "stopping": "管控正在停止 — 请在管控重新启动后发送",
+      "no_estop_latched": "当前没有锁定的急停，无需解除",
+      "mission_not_held": "该任务不在异常等待中 — 已经处理完毕。请重新查看列表",
+      "mission_not_resumable": "该订单已不再需要，无法恢复 — 请指明搬运物位置进行处理",
+      "mission_not_redirectable": "剩余工作不是单一行程，无法改送 — 请改为处理",
+      "unknown_place": "当前世界中该位置不可停留 — 请选择其他目的地；仅通行的节点和充电位不可选",
+      "unknown_robot": "此管控中没有该机器人 — 请确认管控正在服务的解决方案",
+      "breaker_not_tripped": "该机器人未处于断开状态，无需解除",
+      "door_not_left_open": "该门没有未关闭报警 — 门已关闭或他人已确认",
+      "no_world_swap_reserved": "没有预约的世界替换 — 已经替换或已撤回",
+      "order_not_unreadable": "这不是管控无法读取的未完成订单 — 已处理完毕或管控已重新接手",
+      "ledger_not_reached": "订单台账未启用或无法连接 — 请检查管控数据库",
+      "database_not_reached": "无法连接管控数据库，设置未保存 — 请检查数据库后重新保存",
+      "setting_not_saved": "设置保存失败，未做任何更改 — 请重新保存",
+      "retention_not_saved": "保留期限已在本次运行中生效，但未能保存 — 请重新保存",
+      "retention_not_saved_for_pair": "保留期限已在本机生效，但未为冗余对保存 — 请检查管控数据库后重新保存",
+      "recording_off": "未配置记录功能，无法使用回放和保留设置",
+      "history_off": "未配置运行历史"
+    }
   }
 }

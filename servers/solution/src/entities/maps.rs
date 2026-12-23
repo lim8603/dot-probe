@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_version, fetch_page, json_with_version_etag,
     stale_or_missing,
@@ -189,10 +190,12 @@ async fn delete(
     .execute(&state.pool)
     .await
     .map_err(|err| match &err {
-        sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => ApiError::Conflict(
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::BACKGROUND_REFERENCED,
+            [],
             "map is still referenced — a solution pins it or one of its world packs; \
-                 delete those solutions first"
-                .to_owned(),
+             delete those solutions first",
         ),
         _ => ApiError::from(err),
     })?;

@@ -146,13 +146,16 @@ describe('policyProblems', () => {
 });
 
 describe('policyRefusal', () => {
-  it('places a refusal the server words by key on that option', () => {
-    expect(policyRefusal('policy_json: charge.low_soc must be below charge.target_soc 0.9, got 0.95')).toEqual({
+  const refused = (reason_code: string, reason_params: Record<string, string> = {}) =>
+    policyRefusal({ error: 'refused', reason_code, reason_params });
+
+  it('places a refusal that names an option on that option', () => {
+    expect(refused('solution.policy_low_soc_not_below_target')).toEqual({
       kind: 'option',
       key: 'charge.low_soc',
       problem: 'belowTarget',
     });
-    expect(policyRefusal('policy_json: charge.target_soc must be between 0 and 1, got 2')).toEqual({
+    expect(refused('solution.policy_out_of_range', { key: 'charge.target_soc' })).toEqual({
       kind: 'option',
       key: 'charge.target_soc',
       problem: 'range',
@@ -160,11 +163,12 @@ describe('policyRefusal', () => {
   });
 
   it('lists unknown keys, and leaves other refusals about the policy whole', () => {
-    expect(policyRefusal('policy_json: unknown keys charge.lowsoc, aging')).toEqual({
+    expect(refused('solution.policy_unknown_keys', { keys: 'charge.lowsoc, aging' })).toEqual({
       kind: 'unknownKeys',
       keys: ['charge.lowsoc', 'aging'],
     });
-    expect(policyRefusal('policy_json: unknown variant `x`, expected `L1`')).toEqual({ kind: 'other' });
-    expect(policyRefusal('map_version_id is required')).toBeNull();
+    expect(refused('solution.policy_invalid', { reason: 'unknown variant `x`' })).toEqual({ kind: 'other' });
+    expect(refused('solution.map_version_not_published')).toBeNull();
+    expect(policyRefusal(undefined)).toBeNull();
   });
 });

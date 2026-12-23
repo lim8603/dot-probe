@@ -40,7 +40,8 @@ use uuid::Uuid;
 use super::empty_object;
 use crate::app::AppState;
 use crate::auth::AuthUser;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, still_held};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -270,7 +271,7 @@ fn conform_ports(type_ports: &Value, given: &[EquipmentPort]) -> ApiResult<Vec<E
     got.sort_unstable();
     if want != got {
         return Err(ApiError::Validation(format!(
-            "ports follow the type — a unit edits its ports, not their number (ADR-066 결정 4); \
+            "ports follow the type — a unit edits its ports, not their number; \
              expected keys [{}], got [{}]",
             expected.join(", "),
             got.join(", ")
@@ -319,9 +320,12 @@ pub(crate) fn contacts_conflict(cut: &[(String, String, String)]) -> ApiError {
         .map(|(solution, unit, key)| format!("{unit} · {key} @ {solution}"))
         .collect::<Vec<_>>()
         .join(", ");
-    ApiError::Conflict(format!(
-        "these ports are wired to a node in a layout — unwire them first: {wired}"
-    ))
+    ApiError::coded(
+        StatusCode::CONFLICT,
+        codes::EQUIPMENT_PORTS_WIRED,
+        [("wired", wired.clone())],
+        format!("these ports are wired to a node in a layout — unwire them first: {wired}"),
+    )
 }
 
 /// The list as the column stores it. Serializing plain strings, ints and
@@ -365,9 +369,15 @@ fn validate_ports(ports: &[EquipmentPort]) -> Result<(), ApiError> {
             .as_deref()
             .is_some_and(|c| c.len() > COMM_ID_MAX_BYTES)
         {
-            return Err(ApiError::Validation(format!(
-                "ports[{i}].comm_id holds at most {COMM_ID_MAX_BYTES} bytes"
-            )));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::EQUIPMENT_PORT_COMM_ID_TOO_LONG,
+                [
+                    ("port", port.id.clone()),
+                    ("max", COMM_ID_MAX_BYTES.to_string()),
+                ],
+                format!("ports[{i}].comm_id holds at most {COMM_ID_MAX_BYTES} bytes"),
+            ));
         }
         // Catch a typo at save time; an absent direction reads as `Both`.
         if let Some(direction) = &port.direction
@@ -444,22 +454,43 @@ async fn check_port_protocols(
     .await?;
     for (i, id, max_stage) in refs {
         let ctx = format!("ports[{i}].direct_comm");
+        let port = ports[i].id.clone();
         let Some((_, name, org, is_system, stage_count)) = facts.iter().find(|f| f.0 == id) else {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.protocol_id `{id}` is not a registered protocol"
-            )));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::EQUIPMENT_PORT_PROTOCOL_MISSING,
+                [("port", port)],
+                format!("{ctx}.protocol_id `{id}` is not a registered protocol"),
+            ));
         };
         if !is_system && *org != organization_id {
-            return Err(ApiError::Validation(format!(
-                "{ctx}: protocol `{name}` belongs to another organization — only standard templates and this unit's organization's protocols can be referenced"
-            )));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::EQUIPMENT_PORT_PROTOCOL_OTHER_ORGANIZATION,
+                [("port", port), ("protocol", name.clone())],
+                format!(
+                    "{ctx}: protocol `{name}` belongs to another organization — only standard \
+                     templates and this unit's organization's protocols can be referenced"
+                ),
+            ));
         }
         if let Some(stage) = max_stage
             && i64::from(stage) >= i64::from(*stage_count)
         {
-            return Err(ApiError::Validation(format!(
-                "{ctx}.timeout_overrides: stage {stage} is out of range — protocol `{name}` has {stage_count} stage(s)"
-            )));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::EQUIPMENT_PORT_STAGE_OUT_OF_RANGE,
+                [
+                    ("port", port),
+                    ("protocol", name.clone()),
+                    ("stage", stage.to_string()),
+                    ("count", stage_count.to_string()),
+                ],
+                format!(
+                    "{ctx}.timeout_overrides: stage {stage} is out of range — protocol `{name}` \
+                     has {stage_count} stage(s)"
+                ),
+            ));
         }
     }
     Ok(())
@@ -684,12 +715,22 @@ async fn type_swap(
         return Err(ApiError::Validation("unknown type_id".to_owned()));
     };
     if to_kind != current.equipment_type {
-        return Err(ApiError::Conflict(format!(
-            "a swap keeps the kind — the unit is a {} type, `{to_name}` is {to_kind}",
-            current.equipment_type
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::EQUIPMENT_KIND_MISMATCH,
+            [("name", to_name.clone())],
+            format!(
+                "a swap keeps the kind — the unit is a {} type, `{to_name}` is {to_kind}",
+                current.equipment_type
+            ),
+        ));
     }
-    super::refuse_real_to_generic(current.type_is_system, to_system, "equipment type")?;
+    super::refuse_real_to_generic(
+        current.type_is_system,
+        to_system,
+        codes::EQUIPMENT_REAL_TO_GENERIC,
+        "equipment type",
+    )?;
     Ok(Some(super::type_swap_record(
         current.type_id,
         &current.type_name,
@@ -774,9 +815,14 @@ async fn delete(
         .map(Vec::len)
         .filter(|n| *n > 0)
     {
-        return Err(ApiError::Conflict(format!(
-            "equipment is placed in {n} solution overlay(s) — remove it from the layout first"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::EQUIPMENT_PLACED,
+            [("count", n.to_string())],
+            format!(
+                "equipment is placed in {n} solution overlay(s) — remove it from the layout first"
+            ),
+        ));
     }
     let result = sqlx::query(
         "DELETE FROM equipments
@@ -785,7 +831,17 @@ async fn delete(
     .bind(id)
     .bind(expected)
     .execute(&state.pool)
-    .await?;
+    .await
+    .map_err(|err| {
+        still_held(
+            err,
+            &[(
+                "sw_instances_equipment_id_fkey",
+                codes::EQUIPMENT_HAS_INSTALL,
+                "a software install is bound to this equipment — delete it first",
+            )],
+        )
+    })?;
     if result.rows_affected() == 0 {
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
     }

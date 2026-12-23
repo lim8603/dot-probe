@@ -190,9 +190,10 @@ async fn a_simulation_start_needs_both_simulators() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
-    let message = body.to_string();
-    assert!(message.contains("주문 시뮬레이터"), "names both: {message}");
-    assert!(message.contains("로봇 시뮬레이터"), "names both: {message}");
+    assert_eq!(
+        body["reason_code"], "solution.simulators_missing",
+        "names both: {body}"
+    );
 
     // 2. With one filled in, **only the missing one** is named.
     let (status, body) = send(
@@ -214,14 +215,9 @@ async fn a_simulation_start_needs_both_simulators() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body = {body}");
-    let message = body.to_string();
-    assert!(
-        !message.contains("주문 시뮬레이터"),
-        "only the missing one: {message}"
-    );
-    assert!(
-        message.contains("로봇 시뮬레이터"),
-        "only the missing one: {message}"
+    assert_eq!(
+        body["reason_code"], "solution.robot_simulator_missing",
+        "only the missing one: {body}"
     );
 
     // 3. With both filled in, this check passes. Later steps (commissioning,
@@ -250,10 +246,11 @@ async fn a_simulation_start_needs_both_simulators() {
         None,
     )
     .await;
-    let message = body.to_string();
     assert!(
-        !message.contains("시뮬레이터"),
-        "simulator absence is no longer the refusal ({status}): {message}"
+        !body["reason_code"]
+            .as_str()
+            .is_some_and(|code| code.contains("simulator")),
+        "simulator absence is no longer the refusal ({status}): {body}"
     );
 
     cleanup(&fx, &id).await;

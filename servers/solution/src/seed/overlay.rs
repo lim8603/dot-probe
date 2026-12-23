@@ -257,7 +257,7 @@ pub fn judge(
     front_margin_m: Option<f64>,
 ) -> Verdict {
     let saved = overlays::validate(doc).map_err(|e| e.to_string());
-    let route = overlays::route_graph_defect(doc);
+    let route = overlays::route_graph_defect(doc).map(|why| why.text);
     let assignments = Value::Array(
         site.models
             .iter()
@@ -359,7 +359,7 @@ fn assigned(i: usize, m: &Model) -> AssignedModel {
 fn envelope(m: &Model, front_margin_m: Option<f64>) -> RobotEnvelope {
     let side = f64::from(DEFAULT_FIELD_SIDE_MARGIN_MM) / 1000.0;
     RobotEnvelope {
-        name: m.name.clone(),
+        name: m.name.clone().into(),
         width_m: Some(m.width),
         depth_m: Some(m.length),
         drive: Some("differential".to_owned()),

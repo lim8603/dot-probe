@@ -45,6 +45,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult, Refusal};
+use crate::message_codes as codes;
 
 /// Transaction-scoped advisory lock key shared by every write that reads these rules.
 const LOCK_KEY: i64 = 0x5052_4F42_4546_4C54;
@@ -129,6 +130,7 @@ pub async fn prune(conn: &mut PgConnection) -> ApiResult<()> {
 /// A 409 with `code`, the English `message` and `params`.
 fn refused(code: &str, message: String, params: &[(&str, String)]) -> ApiError {
     ApiError::Refused(Box::new(Refusal {
+        status: axum::http::StatusCode::CONFLICT,
         message,
         code: code.to_owned(),
         params: params
@@ -191,7 +193,14 @@ async fn host_of(conn: &mut PgConnection, install: Uuid) -> ApiResult<String> {
         .bind(install)
         .fetch_optional(conn)
         .await?
-        .ok_or_else(|| ApiError::Validation(format!("{install} is not a software instance")))
+        .ok_or_else(|| {
+            ApiError::coded(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                codes::SW_INSTANCE_NOT_REGISTERED,
+                [("id", install.to_string())],
+                format!("{install} is not a software instance"),
+            )
+        })
 }
 
 /// An install chosen without redundancy must not belong to a pair.
@@ -212,7 +221,7 @@ async fn alone(conn: &mut PgConnection, main: Uuid) -> ApiResult<()> {
         )
     };
     Err(refused(
-        "fleet_in_pair_alone",
+        codes::FLEET_IN_PAIR_ALONE,
         format!(
             "{host} is the redundancy {} of pair {} — {redo}, or stop using it there first{}",
             member.role(),
@@ -253,7 +262,7 @@ async fn pair_for(
             return Ok(());
         }
         return Err(refused(
-            "fleet_pair_main",
+            codes::FLEET_PAIR_MAIN,
             format!(
                 "{main_host} and {backup_host} are pair {pair}, and the pair's main is \
                  {backup_host} — choose it as the main"
@@ -269,7 +278,7 @@ async fn pair_for(
     for (field, install, host) in [("main", main, &main_host), ("backup", backup, &backup_host)] {
         if let Some(member) = membership(conn, install).await? {
             return Err(refused(
-                "fleet_in_other_pair",
+                codes::FLEET_IN_OTHER_PAIR,
                 format!(
                     "{host} is the redundancy {} of pair {} with {} — a fleet install belongs to \
                      one pair{}",
@@ -306,7 +315,7 @@ async fn pair_for(
     if let Some((install, host, other)) = alone {
         let field = if install == main { "main" } else { "backup" };
         return Err(refused(
-            "fleet_used_alone",
+            codes::FLEET_USED_ALONE,
             format!(
                 "{host} is the fleet of solution {other}, which runs on it without redundancy — \
                  a pair cannot be made from it; turn redundancy on there or choose another install"
@@ -321,7 +330,7 @@ async fn pair_for(
     }
     if main_host.eq_ignore_ascii_case(&backup_host) {
         return Err(refused(
-            "fleet_same_host",
+            codes::FLEET_SAME_HOST,
             format!(
                 "both fleet installs are on host {main_host} — a redundant pair needs two hosts"
             ),
@@ -392,7 +401,7 @@ async fn live_reserved(
     for &(field, install) in installs {
         if let Some(owner) = live_owner(conn, solution, install).await? {
             return Ok(Some(refused(
-                "fleet_live_reserved",
+                codes::FLEET_LIVE_RESERVED,
                 format!(
                     "{} is the live fleet of background {} (solution {}) — choose another \
                      fleet install",
@@ -417,7 +426,7 @@ async fn live_reserved(
 #[must_use]
 pub fn fleet_missing(solution: &str) -> ApiError {
     refused(
-        "fleet_missing",
+        codes::FLEET_MISSING,
         format!(
             "the live solution {solution} names no main fleet install — choose one while it \
              is stopped"
@@ -514,9 +523,17 @@ async fn make_pair(
             return Ok(());
         }
     }
-    Err(ApiError::Conflict(format!(
-        "cannot name a pair for {main_host} and {backup_host} — rename one of the pairs so named"
-    )))
+    Err(ApiError::coded(
+        axum::http::StatusCode::CONFLICT,
+        codes::FLEET_PAIR_UNNAMEABLE,
+        [
+            ("main", main_host.to_owned()),
+            ("backup", backup_host.to_owned()),
+        ],
+        format!(
+            "cannot name a pair for {main_host} and {backup_host} — rename one of the pairs so named"
+        ),
+    ))
 }
 
 /// Why solution `solution` cannot start on its fleet now, as the 409 to answer
@@ -743,7 +760,7 @@ pub async fn serving_elsewhere(
             format!("{fleet} is serving solution {other}")
         };
         refused(
-            "fleet_serving",
+            codes::FLEET_SERVING,
             message,
             &[
                 (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppSelector } from '../../app/hooks';
-import { cancelSimOrder, controlSim, fetchSimState } from './orderSimApi';
+import { OrderSimRequestError, cancelSimOrder, controlSim, fetchSimState } from './orderSimApi';
 import type { SimControl } from './orderSimApi';
 import type { SimSnapshot } from './orderSimTypes';
 
@@ -50,7 +50,7 @@ export function useOrderSim(url: string | null): OrderSimState {
       setHeld({ url, snapshot: next, error: null, answered: true });
     } catch (e) {
       if (!alive.current) return;
-      const reason = e instanceof Error && e.message === 'orderSim:401' ? 'unauthorized' : 'unreachable';
+      const reason = e instanceof OrderSimRequestError && e.status === 401 ? 'unauthorized' : 'unreachable';
       setHeld((prev) => ({
         url,
         snapshot: prev.url === url ? prev.snapshot : null,
@@ -84,6 +84,8 @@ export interface RunControlState {
   busy: boolean;
   /** The last attempt failed (e.g. permission). */
   failed: boolean;
+  /** Why, in the operator's language, when the simulator gave the failure a code. */
+  reason: string | null;
   send: (action: SimControl) => void;
 }
 
@@ -101,20 +103,25 @@ export function useRunControl(url: string): RunControlState {
   const token = useAppSelector((s) => s.auth.fleetToken);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [reason, setReason] = useState<string | null>(null);
 
   const send = useCallback(
     (action: SimControl) => {
       if (!token) return;
       setBusy(true);
       setFailed(false);
+      setReason(null);
       void controlSim(url, token, action)
-        .catch(() => setFailed(true))
+        .catch((e: unknown) => {
+          setFailed(true);
+          setReason(e instanceof OrderSimRequestError && e.problem?.reason_code ? e.message : null);
+        })
         .finally(() => setBusy(false));
     },
     [token, url],
   );
 
-  return { busy, failed, send };
+  return { busy, failed, reason, send };
 }
 
 /**
@@ -126,11 +133,31 @@ export function useRunControl(url: string): RunControlState {
  */
 export type WithdrawError = 'forbidden' | 'refused' | 'unreachable';
 
+/** A cancel that did not go through: which way, and the fleet's own reason where it gave one. */
+export interface WithdrawFailure {
+  kind: WithdrawError;
+  words?: string;
+}
+
+/**
+ * Tells how a cancel failed. The simulator answers one status for a fleet it could not reach and for
+ * one that answered it cannot, so the code tells the two apart: the second reached the fleet, and
+ * its reason is what the person has to act on.
+ */
+export function withdrawFailure(error: unknown): WithdrawFailure {
+  if (!(error instanceof OrderSimRequestError)) return { kind: 'unreachable' };
+  if (error.problem?.reason_code === 'order_sim.withdrawal_refused') {
+    return { kind: 'refused', words: error.message };
+  }
+  if (error.status === 403) return { kind: 'forbidden' };
+  return { kind: error.status === 409 ? 'refused' : 'unreachable' };
+}
+
 export interface WithdrawState {
   /** `external_id`s waiting for a response. */
   pending: Record<string, true>;
   /** Last failure; cleared on success or on the next press. */
-  failed: Record<string, WithdrawError>;
+  failed: Record<string, WithdrawFailure>;
   withdraw: (externalId: string) => void;
 }
 
@@ -155,7 +182,7 @@ function forget<T>(map: Record<string, T>, key: string): Record<string, T> {
 export function useWithdraw(url: string): WithdrawState {
   const token = useAppSelector((s) => s.auth.fleetToken);
   const [pending, setPending] = useState<Record<string, true>>({});
-  const [failed, setFailed] = useState<Record<string, WithdrawError>>({});
+  const [failed, setFailed] = useState<Record<string, WithdrawFailure>>({});
 
   const withdraw = useCallback(
     (externalId: string) => {
@@ -164,14 +191,7 @@ export function useWithdraw(url: string): WithdrawState {
       setFailed((f) => forget(f, externalId));
       void cancelSimOrder(url, token, externalId)
         .catch((e: unknown) => {
-          const status = e instanceof Error ? e.message : '';
-          const reason: WithdrawError =
-            status === 'orderSim:403'
-              ? 'forbidden'
-              : status === 'orderSim:409'
-                ? 'refused'
-                : 'unreachable';
-          setFailed((f) => ({ ...f, [externalId]: reason }));
+          setFailed((f) => ({ ...f, [externalId]: withdrawFailure(e) }));
         })
         .finally(() => {
           setPending((p) => forget(p, externalId));

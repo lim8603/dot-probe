@@ -7,6 +7,8 @@
  * fails the test until the form has it.
  */
 
+import type { ProblemDetail } from '../../api/types';
+
 /** Dotted path of one option in the document, as the server names it in a refusal. */
 export type PolicyKey =
   | 'charge.low_soc'
@@ -210,24 +212,23 @@ export function policyProblems(values: PolicyValues): Partial<Record<PolicyKey, 
 }
 
 /**
- * Where a save refusal about the policy belongs.
- *
- * The server words a refusal `policy_json: <dotted key> <why>` for a value out of range and
- * `policy_json: unknown keys <a, b>` for keys that are no option; anything else about the policy
- * (a word outside an option's vocabulary) comes back as the reader's text. `null` = the refusal is
- * not about the policy.
+ * Where a save refusal about the policy belongs, read from its code: a value out of range names its
+ * option, unknown keys are listed, and anything else about the policy (a word outside an option's
+ * vocabulary) stays as the server worded it. `null` = the refusal is not about the policy.
  */
 export function policyRefusal(
-  message: string,
+  problem: ProblemDetail | undefined,
 ): { kind: 'option'; key: PolicyKey; problem: PolicyProblem } | { kind: 'unknownKeys'; keys: string[] } | { kind: 'other' } | null {
-  const body = /^policy_json:\s*(.*)$/s.exec(message.trim())?.[1];
-  if (body === undefined) return null;
-  const unknown = /^unknown keys\s+(.+)$/s.exec(body);
-  if (unknown) return { kind: 'unknownKeys', keys: unknown[1].split(',').map((k) => k.trim()).filter(Boolean) };
-  const keyed = /^([a-z_]+(?:\.[a-z_]+)?)\s+(.*)$/s.exec(body);
-  if (keyed && OPTION_BY_KEY.has(keyed[1] as PolicyKey)) {
-    const key = keyed[1] as PolicyKey;
-    return { kind: 'option', key, problem: /must be below/.test(keyed[2]) ? 'belowTarget' : 'range' };
+  const code = problem?.reason_code;
+  const params = (problem?.reason_params ?? {}) as Record<string, string>;
+  if (code === 'solution.policy_low_soc_not_below_target') {
+    return { kind: 'option', key: 'charge.low_soc', problem: 'belowTarget' };
   }
-  return { kind: 'other' };
+  if (code === 'solution.policy_unknown_keys') {
+    return { kind: 'unknownKeys', keys: (params.keys ?? '').split(',').map((k) => k.trim()).filter(Boolean) };
+  }
+  if (code === 'solution.policy_invalid') return { kind: 'other' };
+  if (code !== 'solution.policy_out_of_range') return null;
+  const key = params.key as PolicyKey;
+  return OPTION_BY_KEY.has(key) ? { kind: 'option', key, problem: 'range' } : { kind: 'other' };
 }

@@ -1,4 +1,4 @@
-import type { components } from '../../api/generatedFleet';
+import type { ProblemDetail } from '../../api/types';
 import type { AlarmLive, Robot } from './fleetTypes';
 import { FleetRequestError, fleetRequest as send } from './fleetRest';
 
@@ -64,19 +64,12 @@ export function payloadMark(payload: RobotPayload | null): 'laden' | 'mismatch' 
  */
 export type PayloadSettleResult = 'settled' | 'held' | 'under_way' | 'refused';
 
-type PayloadSettleRefused = components['schemas']['PayloadSettleRefused'];
-
 /**
- * Which work a 409 body names. A body that is not the fleet's JSON (a proxy's page, an empty body)
- * names none: the write was still refused, so it reads as a refusal rather than a failure.
+ * Which work a 409 names. A body that is not the fleet's JSON (a proxy's page, an empty body) names
+ * none: the write was still refused, so it reads as a refusal rather than a failure.
  */
-function refusalOf(body: string): PayloadSettleResult {
-  let code: unknown;
-  try {
-    code = (JSON.parse(body) as PayloadSettleRefused).reason_code;
-  } catch {
-    return 'refused';
-  }
+function refusalOf(problem: ProblemDetail | undefined): PayloadSettleResult {
+  const code = problem?.reason_code;
   return code === 'held' || code === 'under_way' ? code : 'refused';
 }
 
@@ -100,7 +93,7 @@ export async function settleRobotPayload(
     });
     return 'settled';
   } catch (err) {
-    if (err instanceof FleetRequestError && err.status === 409) return refusalOf(err.message);
+    if (err instanceof FleetRequestError && err.status === 409) return refusalOf(err.problem);
     throw err;
   }
 }

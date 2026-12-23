@@ -534,7 +534,7 @@ test('run mode - not asked at creation, read-only on the compose tab, live is se
   const runModeRow = page.getByTestId('solution-run-mode-row');
   await expect(runModeRow).toBeVisible();
   await page.getByRole('button', { name: '시작', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('주문 시뮬레이터 · 로봇 시뮬레이터');
+  await expect(page.getByRole('alert')).toContainText('주문 시뮬레이터와 로봇 시뮬레이터');
 
   // (4) The compose tab's mode is **read-only**: both options show but are disabled, and the tooltip says how it changes.
   const segment = runModeRow.getByTestId('solution-run-mode');

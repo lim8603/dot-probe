@@ -1,5 +1,7 @@
 //! HTTP application assembly — shared state and the top-level router.
 
+use axum::http::StatusCode;
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, middleware};
 use sqlx::PgPool;
@@ -113,12 +115,28 @@ pub fn build_router(state: AppState) -> Router {
         auth::require_auth,
     ));
 
-    let api = Router::new().merge(auth::public_routes()).merge(protected);
+    // Outermost, so an error the framework words itself (a path, a body or a
+    // method it refuses) answers the error body too.
+    let api = Router::new()
+        .merge(auth::public_routes())
+        .merge(protected)
+        // Its own, so a path the API does not serve is not answered with the
+        // console's page.
+        .fallback(no_such_route)
+        .layer(middleware::map_response(probe_rest::json_errors));
 
     Router::new()
         .route("/health", get(health))
         .nest("/api/v1", api)
         .with_state(state)
+}
+
+/// The answer for a path under the API that no route serves.
+async fn no_such_route() -> Response {
+    probe_rest::response(
+        StatusCode::NOT_FOUND,
+        probe_rest::ErrorBody::new("no such API path"),
+    )
 }
 
 /// Liveness probe — returns 200 with a small JSON body.

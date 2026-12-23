@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 
 use super::gate_catalog::{self as cat, CheckResult, detail_codes as code};
 use super::gate_checks::Layout;
-use super::gate_geometry::{NO_DIMENSIONS, RobotEnvelope};
+use super::gate_geometry::{RobotEnvelope, no_dimensions};
+use crate::message_codes::{Message, listed};
 
 /// The checks this module records, for the caller to skip without an overlay.
 pub(crate) const KEYS: [&str; 4] = [
@@ -279,15 +280,16 @@ fn door_drawn(doors: &[Door<'_>], spans: &[Span<'_>]) -> CheckResult {
     if wrong.is_empty() {
         return CheckResult::passed(cat::DOOR_DRAWN);
     }
+    let names = listed(&wrong);
     CheckResult::failed_with_code(
         cat::DOOR_DRAWN,
         code::DOORS_MISDRAWN,
-        json!({ "count": wrong.len(), "doors": wrong }),
+        json!({ "count": wrong.len(), "doors": names.value }),
         format!(
             "{} door(s) not drawn as a door: {} — put one robot-run port on each side, on two \
              different nodes joined by a link, with the door between them",
             wrong.len(),
-            wrong.join(", ")
+            names.text
         ),
     )
 }
@@ -309,15 +311,16 @@ fn door_links_speed_limited(spans: &[Span<'_>]) -> CheckResult {
         return CheckResult::passed(cat::DOOR_LINKS_SPEED_LIMITED);
     }
     unlimited.sort_unstable();
+    let links = listed(&unlimited);
     CheckResult::failed_with_code(
         cat::DOOR_LINKS_SPEED_LIMITED,
         code::DOOR_LINKS_UNLIMITED,
-        json!({ "count": unlimited.len(), "links": unlimited }),
+        json!({ "count": unlimited.len(), "links": links.value }),
         format!(
             "{} link(s) through a door without a speed limit: {} — set a speed at which the \
              scanner field stays inside the door",
             unlimited.len(),
-            unlimited.join(", ")
+            links.text
         ),
     )
 }
@@ -350,15 +353,16 @@ fn passed_doors<'s, 'r>(
 }
 
 fn size_missing(key: &'static str, doors: &[&str]) -> CheckResult {
+    let names = listed(doors);
     CheckResult::failed_with_code(
         key,
         code::DOOR_SIZE_MISSING,
-        json!({ "count": doors.len(), "doors": doors }),
+        json!({ "count": doors.len(), "doors": names.value }),
         format!(
             "{} door(s) without their size: {} — enter the width and depth on the door's \
              equipment type",
             doors.len(),
-            doors.join(", ")
+            names.text
         ),
     )
 }
@@ -391,32 +395,38 @@ fn door_wide_enough(
         unmeasured |= passers.iter().any(|r| r.width_m.is_none());
         let widest = passers
             .iter()
-            .filter_map(|r| Some((r.width_m?, r.name.as_str())))
+            .filter_map(|r| Some((r.width_m?, &r.name)))
             .max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((width, model)) = widest
             && width > opening + EPSILON_M
         {
-            narrow.push(format!(
-                "{} {opening:.2} m < {model} {width:.2} m",
-                span.door.name
+            let door = &span.door.name;
+            let opening = format!("{opening:.2}");
+            let width = format!("{width:.2}");
+            let text = format!("{door} {opening} m < {model} {width} m");
+            narrow.push(Message::new(
+                code::DOOR_NARROW,
+                json!({ "door": door, "opening": opening, "model": model, "width": width }),
+                text,
             ));
         }
     }
     if !narrow.is_empty() {
+        let doors = listed(&narrow);
         return CheckResult::failed_with_code(
             key,
             code::DOORS_TOO_NARROW,
-            json!({ "count": narrow.len(), "doors": narrow }),
+            json!({ "count": narrow.len(), "doors": doors.value }),
             format!(
                 "{} door(s) narrower than a model that drives through: {} — check the door \
                  type's width (its opening)",
                 narrow.len(),
-                narrow.join(", ")
+                doors.text
             ),
         );
     }
     if unmeasured {
-        return CheckResult::skipped(key, NO_DIMENSIONS);
+        return CheckResult::skipped_as(key, no_dimensions());
     }
     CheckResult::passed(key)
 }
@@ -452,7 +462,7 @@ fn door_leaf_clear(
         unmeasured |= passers.iter().any(|r| r.depth_m.is_none());
         let longest = passers
             .iter()
-            .filter_map(|r| Some((r.depth_m?, r.name.as_str())))
+            .filter_map(|r| Some((r.depth_m?, &r.name)))
             .max_by(|a, b| a.0.total_cmp(&b.0));
         let (Some((length, model)), Some(centre), Some(along), Some(leaf)) = (
             longest,
@@ -469,29 +479,33 @@ fn door_leaf_clear(
             let from_door = ((p[0] - centre[0]) * along[0] + (p[1] - centre[1]) * along[1]).abs();
             let need = leaf / 2.0 + layout.arrival_radius(node) + length / 2.0;
             if from_door + EPSILON_M < need {
-                near.push(format!(
-                    "{node} +{:.2} m ({}, {model})",
-                    need - from_door,
-                    span.door.name
+                let door = &span.door.name;
+                let distance = format!("{:.2}", need - from_door);
+                let text = format!("{node} +{distance} m ({door}, {model})");
+                near.push(Message::new(
+                    code::DOOR_LEAF_NODE,
+                    json!({ "node": node, "distance": distance, "door": door, "model": model }),
+                    text,
                 ));
             }
         }
     }
     if !near.is_empty() {
+        let nodes = listed(&near);
         return CheckResult::failed_with_code(
             key,
             code::DOOR_LEAF_REACHES,
-            json!({ "count": near.len(), "nodes": near }),
+            json!({ "count": near.len(), "nodes": nodes.value }),
             format!(
                 "{} node(s) where a stopped robot stands in a door's leaf: {} — move each node \
                  that much farther from the door, and its neighbours a little if they come too near",
                 near.len(),
-                near.join(", ")
+                nodes.text
             ),
         );
     }
     if unmeasured {
-        return CheckResult::skipped(key, NO_DIMENSIONS);
+        return CheckResult::skipped_as(key, no_dimensions());
     }
     CheckResult::passed(key)
 }
@@ -557,7 +571,7 @@ mod tests {
 
     fn robot(name: &str, width: f64, length: f64, pio: &[&str]) -> RobotEnvelope {
         RobotEnvelope {
-            name: name.to_owned(),
+            name: name.into(),
             width_m: Some(width),
             depth_m: Some(length),
             drive: Some("differential".to_owned()),
@@ -716,7 +730,11 @@ mod tests {
         let (status, detail, params) = check(&wide);
         assert_eq!(status, CheckStatus::Failed);
         assert_eq!(detail.as_deref(), Some(code::DOORS_TOO_NARROW));
-        assert_eq!(params["doors"], json!(["Speed door 1.40 m < Wide 1.60 m"]));
+        assert_eq!(params["doors"][0]["code"], code::DOOR_NARROW);
+        assert_eq!(
+            params["doors"][0]["params"],
+            json!({ "door": "Speed door", "opening": "1.40", "model": "Wide", "width": "1.60" })
+        );
 
         let infrared = [
             robot("AMR", 1.0, 1.2, &["pio_rf"]),
@@ -739,7 +757,10 @@ mod tests {
         ));
         assert_eq!(status, CheckStatus::Failed);
         assert_eq!(detail.as_deref(), Some(code::DOOR_LEAF_REACHES));
-        assert_eq!(params["nodes"], json!(["E +0.30 m (Speed door, AMR)"]));
+        let reached =
+            json!({ "node": "E", "distance": "0.30", "door": "Speed door", "model": "AMR" });
+        assert_eq!(params["nodes"][0]["code"], code::DOOR_LEAF_NODE);
+        assert_eq!(params["nodes"][0]["params"], reached);
 
         // The node's own radius counts, so a wider one asks for more room.
         overlay["nodes"][2]["position"]["x"] = json!(6.3);
@@ -752,7 +773,7 @@ mod tests {
             &run(&overlay, &passer(), &sized()),
             cat::DOOR_LEAF_CLEAR,
         ));
-        assert_eq!(params["nodes"], json!(["E +0.30 m (Speed door, AMR)"]));
+        assert_eq!(params["nodes"][0]["params"], reached);
     }
 
     #[test]

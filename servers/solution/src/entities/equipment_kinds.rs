@@ -60,24 +60,24 @@ pub fn definitions() -> Vec<EquipmentKindDef> {
                 "properties": {
                     "rated_power_kw": {
                         "type": "number",
-                        "title": "정격 출력",
+                        "title": "Rated power",
                         "x-unit": "kW",
                         "minimum": 0
                     },
                     "connector_type": {
                         "type": "string",
-                        "title": "커넥터 타입",
+                        "title": "Connector type",
                         "enum": ["CCS", "PinContact", "Wireless"]
                     },
                     "supported_voltage_v": {
                         "type": "number",
-                        "title": "지원 로봇 전압",
+                        "title": "Supported robot voltage",
                         "x-unit": "V",
                         "minimum": 0
                     },
                     "auto_docking": {
                         "type": "boolean",
-                        "title": "자동 도킹"
+                        "title": "Auto docking"
                     }
                 },
                 "required": ["rated_power_kw", "supported_voltage_v", "connector_type"]
@@ -103,18 +103,18 @@ pub fn definitions() -> Vec<EquipmentKindDef> {
                 "properties": {
                     "belt_width_mm": {
                         "type": "number",
-                        "title": "벨트 폭",
+                        "title": "Belt width",
                         "x-unit": "mm",
                         "minimum": 0
                     },
                     "transfer_direction": {
                         "type": "string",
-                        "title": "반송 방향",
+                        "title": "Transfer direction",
                         "enum": ["Forward", "Reverse", "Bidirectional"]
                     },
                     "drive_speed_mps": {
                         "type": "number",
-                        "title": "구동 속도",
+                        "title": "Drive speed",
                         "x-unit": "m/s",
                         "minimum": 0
                     }
@@ -144,12 +144,12 @@ fn swap_station_schema() -> Value {
         "properties": {
             "spare_batteries": {
                 "type": "integer",
-                "title": "예비 배터리 수",
+                "title": "Spare batteries",
                 "minimum": 0
             },
             "swap_time_min": {
                 "type": "number",
-                "title": "교체 소요 시간",
+                "title": "Swap time",
                 "x-unit": "min",
                 "minimum": 0
             }

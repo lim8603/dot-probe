@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{AuthUser, ClientIp};
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, still_held};
+use crate::message_codes as codes;
 use crate::page::{
     ExactKind, ListSpec, PageParams, Paged, expected_updated_at, fetch_page, json_with_etag,
     stale_or_missing,
@@ -180,6 +181,7 @@ async fn replace_part(
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_MANAGER,
+        codes::PERMISSION_PART_REPLACEMENT,
         "recording a part replacement requires the Manager role or above",
     )?;
     let part = body.part.trim().to_owned();
@@ -222,6 +224,7 @@ async fn set_baseline(
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_DEVELOPER,
+        codes::PERMISSION_FACTORY_BASELINE,
         "setting a robot's factory baseline requires the Developer role",
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
@@ -269,12 +272,14 @@ async fn restore(
     crate::auth::require_min_role(
         &user,
         crate::auth::MIN_MANAGER,
+        codes::PERMISSION_COUNTERS_RESTORE,
         "restoring a robot's counters requires the Manager role or above",
     )?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let request_id = body.request_id.unwrap_or_else(Uuid::new_v4);
     let refused = |code: &str, message: &str, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
+            status: axum::http::StatusCode::CONFLICT,
             message: message.to_owned(),
             code: code.to_owned(),
             params: std::collections::BTreeMap::new(),
@@ -287,7 +292,7 @@ async fn restore(
         && restore_recorded_before(&state, id, request_id).await?
     {
         return Err(refused(
-            "robot_counters_request_outdated",
+            codes::ROBOT_COUNTERS_REQUEST_OUTDATED,
             "the restore was asked before restores named the controller they are meant for: ask a new one",
             0,
         ));
@@ -304,28 +309,28 @@ async fn restore(
         }
         Err(AskRefusal::NoCopy) => {
             return Err(refused(
-                "robot_counters_no_copy",
+                codes::ROBOT_COUNTERS_NO_COPY,
                 "no counters of the robot are held to restore from",
                 0,
             ));
         }
         Err(AskRefusal::NotConnected) => {
             return Err(refused(
-                "robot_counters_not_connected",
+                codes::ROBOT_COUNTERS_NOT_CONNECTED,
                 "the robot is not heard, so the controller to restore is not known",
                 5,
             ));
         }
         Err(AskRefusal::NeedsUpdate) => {
             return Err(refused(
-                "robot_counters_restore_target_unsupported",
+                codes::ROBOT_COUNTERS_RESTORE_TARGET_UNSUPPORTED,
                 "the robot's software does not carry restores aimed at a controller: update it first",
                 0,
             ));
         }
         Err(AskRefusal::NotRestorable) => {
             return Err(refused(
-                "robot_counters_not_restorable",
+                codes::ROBOT_COUNTERS_NOT_RESTORABLE,
                 "the controller connected is not one waiting for a restore",
                 0,
             ));
@@ -333,7 +338,7 @@ async fn restore(
     };
     let Some(head) = restores::copy_row(&state.pool, id, &asked).await? else {
         return Err(refused(
-            "robot_counters_no_copy",
+            codes::ROBOT_COUNTERS_NO_COPY,
             "the row the restore copies is no longer held",
             0,
         ));
@@ -418,6 +423,7 @@ async fn counters_write(
     }
     let refused = |code: &str, message: String, retry_after_secs: u32| {
         ApiError::Refused(Box::new(crate::error::Refusal {
+            status: axum::http::StatusCode::CONFLICT,
             message,
             code: code.to_owned(),
             params: std::collections::BTreeMap::new(),
@@ -445,13 +451,13 @@ async fn counters_write(
     if !restore && target_of(&detail).is_none() && !write_recorded(state, request_id).await? {
         return Err(match why_unnamed {
             Some(Unnamed::NeedsUpdate) => refused(
-                "robot_counters_unsupported",
+                codes::ROBOT_COUNTERS_UNSUPPORTED,
                 "the robot's software is older than writes aimed at a controller: update it first"
                     .to_owned(),
                 0,
             ),
             _ => refused(
-                "robot_counters_not_connected",
+                codes::ROBOT_COUNTERS_NOT_CONNECTED,
                 "the robot is not heard, so the controller the write is meant for is not known"
                     .to_owned(),
                 5,
@@ -462,7 +468,7 @@ async fn counters_write(
     if !restore {
         let Some(target) = target_of(&held) else {
             return Err(refused(
-                "robot_counters_request_outdated",
+                codes::ROBOT_COUNTERS_REQUEST_OUTDATED,
                 "the write was recorded before writes named the controller they are meant for: ask a new one"
                     .to_owned(),
                 0,
@@ -482,43 +488,49 @@ async fn counters_write(
             if restore {
                 crate::robot_counters::restores::refused(&state.pool, request_id).await?;
             }
-            return Err(ApiError::Validation(why));
+            return Err(ApiError::coded(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                codes::ROBOT_INSTANCE_COUNTERS_REFUSED,
+                [("reason", why.clone())],
+                why,
+            ));
         }
         Err(WriteError::WrongController(why)) => {
             if restore {
                 crate::robot_counters::restores::wrong_controller(&state.pool, request_id).await?;
             }
-            return Err(refused("robot_counters_wrong_controller", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_WRONG_CONTROLLER, why, 0));
         }
         Err(WriteError::RowRefused { message, reason }) => {
             return Err(ApiError::Refused(Box::new(crate::error::Refusal {
+                status: axum::http::StatusCode::CONFLICT,
                 message,
-                code: "robot_counters_row_refused".to_owned(),
+                code: codes::ROBOT_COUNTERS_ROW_REFUSED.to_owned(),
                 params: std::collections::BTreeMap::from([("reason".to_owned(), reason)]),
                 retry_after_secs: 0,
             })));
         }
         Err(WriteError::NoFleet) => {
             return Err(refused(
-                "robot_counters_no_fleet",
+                codes::ROBOT_COUNTERS_NO_FLEET,
                 "no running solution holds the robot".to_owned(),
                 0,
             ));
         }
         Err(WriteError::NotConnected(why)) => {
-            return Err(refused("robot_counters_not_connected", why, 5));
+            return Err(refused(codes::ROBOT_COUNTERS_NOT_CONNECTED, why, 5));
         }
         Err(WriteError::Unsupported(why)) => {
-            return Err(refused("robot_counters_unsupported", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_UNSUPPORTED, why, 0));
         }
         Err(WriteError::Failed(why) | WriteError::Fleet(why)) => {
-            return Err(refused("robot_counters_failed", why, 5));
+            return Err(refused(codes::ROBOT_COUNTERS_FAILED, why, 5));
         }
         Err(WriteError::AnswerMismatch(why)) => {
-            return Err(refused("robot_counters_answer_mismatch", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_ANSWER_MISMATCH, why, 0));
         }
         Err(WriteError::CopyStale(why)) => {
-            return Err(refused("robot_counters_copy_stale", why, 0));
+            return Err(refused(codes::ROBOT_COUNTERS_COPY_STALE, why, 0));
         }
         Err(WriteError::Database(why)) => return Err(ApiError::Internal(why)),
     };
@@ -782,8 +794,11 @@ async fn swap_model(
         return Err(ApiError::PreconditionFailed);
     }
     if body.model_id == old_model {
-        return Err(ApiError::Conflict(
-            "the unit already points at this model".to_owned(),
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_ALREADY_THIS_MODEL,
+            [],
+            "the unit already points at this model",
         ));
     }
     let from = model_facts(&mut tx, old_model)
@@ -793,12 +808,22 @@ async fn swap_model(
         .await?
         .ok_or_else(|| ApiError::Validation("unknown model_id".to_owned()))?;
     if to.robot_kind != from.robot_kind {
-        return Err(ApiError::Conflict(format!(
-            "a swap keeps the kind — the unit is a {} model, `{}` is {}",
-            from.robot_kind, to.name, to.robot_kind
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_KIND_MISMATCH,
+            [("name", to.name.clone())],
+            format!(
+                "a swap keeps the kind — the unit is a {} model, `{}` is {}",
+                from.robot_kind, to.name, to.robot_kind
+            ),
+        ));
     }
-    super::refuse_real_to_generic(from.is_system, to.is_system, "model")?;
+    super::refuse_real_to_generic(
+        from.is_system,
+        to.is_system,
+        codes::ROBOT_INSTANCE_REAL_TO_GENERIC,
+        "model",
+    )?;
     let moved = move_assignment_rows(&mut tx, id, old_model, body.model_id).await?;
     sqlx::query(
         "UPDATE robot_instances
@@ -1019,15 +1044,30 @@ async fn delete(
     .fetch_one(&mut *tx)
     .await?;
     if unfinished > 0 {
-        return Err(ApiError::Conflict(format!(
-            "this robot has {unfinished} unfinished software update(s) — finish them in the \
-             update history first"
-        )));
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_UPDATES_UNFINISHED,
+            [("count", unfinished.to_string())],
+            format!(
+                "this robot has {unfinished} unfinished software update(s) — finish them in the \
+                 update history first"
+            ),
+        ));
     }
     sqlx::query("DELETE FROM robot_instances WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|err| {
+            still_held(
+                err,
+                &[(
+                    "sw_instances_robot_instance_id_fkey",
+                    codes::ROBOT_INSTANCE_HAS_INSTALL,
+                    "a software install is bound to this robot — delete it first",
+                )],
+            )
+        })?;
     tx.commit().await?;
     // The unit is gone from master data, so its declaration leaves the running
     // fleets too. See ADR-039.

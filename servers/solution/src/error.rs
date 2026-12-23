@@ -1,9 +1,65 @@
 //! REST error type — maps domain/database failures to HTTP responses.
 
-use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use probe_rest::ErrorBody;
+
+use crate::message_codes as codes;
+
+/// The unique constraints a person runs into, each with the code that names what
+/// is taken. Any other unique constraint answers [`codes::RECORD_DUPLICATE`].
+const UNIQUE_CONSTRAINTS: &[(&str, &str)] = &[
+    ("equipment_types_name_key", codes::EQUIPMENT_TYPE_NAME_TAKEN),
+    ("organizations_code_key", codes::ORGANIZATION_CODE_TAKEN),
+    ("organizations_name_unique", codes::ORGANIZATION_NAME_TAKEN),
+    ("payload_tags_name_key", codes::PAYLOAD_TAG_NAME_TAKEN),
+    ("payloads_name_unique", codes::PAYLOAD_NAME_TAKEN),
+    ("protocols_name_per_owner", codes::PROTOCOL_NAME_TAKEN),
+    (
+        "idx_payload_instances_serial",
+        codes::PAYLOAD_INSTANCE_SERIAL_TAKEN,
+    ),
+    (
+        "idx_robot_instances_serial",
+        codes::ROBOT_INSTANCE_SERIAL_TAKEN,
+    ),
+    ("idx_sw_packages_name", codes::SW_PACKAGE_NAME_TAKEN),
+    (
+        "idx_sw_releases_package_version",
+        codes::RELEASE_VERSION_TAKEN,
+    ),
+    (
+        "idx_sw_release_artifacts_release_os",
+        codes::RELEASE_OS_REGISTERED,
+    ),
+    (
+        "idx_sw_release_artifacts_hash",
+        codes::RELEASE_BUILD_REGISTERED,
+    ),
+    ("idx_users_username", codes::USER_USERNAME_TAKEN),
+    (
+        "idx_sw_instances_agent_id",
+        codes::SW_INSTANCE_AGENT_REGISTERED,
+    ),
+    (
+        "idx_sw_instances_host_artifact",
+        codes::SW_INSTANCE_DUPLICATE_ON_HOST,
+    ),
+    ("fleet_pairs_name_key", codes::FLEET_PAIR_NAME_TAKEN),
+    (
+        "fleet_pairs_main_install_id_key",
+        codes::FLEET_PAIR_INSTALL_PAIRED,
+    ),
+    (
+        "fleet_pairs_backup_install_id_key",
+        codes::FLEET_PAIR_INSTALL_PAIRED,
+    ),
+    ("uniq_solutions_live_per_map", codes::SOLUTION_LIVE_EXISTS),
+    (
+        "simulation_jobs_one_active",
+        codes::SIMULATION_JOB_ALREADY_ACTIVE,
+    ),
+];
 
 /// Errors surfaced by the Solution REST API.
 #[derive(Debug, thiserror::Error)]
@@ -50,15 +106,17 @@ pub enum ApiError {
     #[error("{0}")]
     Internal(String),
 
-    /// The managed software refused (409), with its reason as a code and values when it gave
-    /// one, so the console words it in the operator's language.
+    /// A refusal with its reason as a code and values, so the console words it in the
+    /// operator's language: this server's own, or one the managed software gave.
     #[error("{}", .0.message)]
     Refused(Box<Refusal>),
 }
 
-/// A refusal by the managed software, as the operator reads it and as a code.
+/// A refusal, as the operator reads it and as a code. See ADR-076.
 #[derive(Debug)]
 pub struct Refusal {
+    /// The status it answers with.
+    pub status: StatusCode,
     /// The sentence, read when the console has no words for `code`.
     pub message: String,
     /// Stable code; empty when the software gave none.
@@ -69,8 +127,50 @@ pub struct Refusal {
     pub retry_after_secs: u32,
 }
 
+impl ApiError {
+    /// An error the console words by `code`, one of [`crate::message_codes`], with
+    /// `params` filling it in. `message` is the English sentence for logs and for a
+    /// reader that does not know the code.
+    #[must_use]
+    pub fn coded<const N: usize>(
+        status: StatusCode,
+        code: &str,
+        params: [(&str, String); N],
+        message: impl Into<String>,
+    ) -> Self {
+        Self::Refused(Box::new(Refusal {
+            status,
+            message: message.into(),
+            code: code.to_owned(),
+            params: params
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect(),
+            retry_after_secs: 0,
+        }))
+    }
+}
+
 /// Convenience alias for handler results.
 pub type ApiResult<T> = Result<T, ApiError>;
+
+/// What a delete answers when another row still holds the one being deleted:
+/// `holders` names the foreign key, the code and the English sentence for each
+/// way that happens. Any other error reads as it usually does.
+pub(crate) fn still_held(err: sqlx::Error, holders: &[(&str, &str, &str)]) -> ApiError {
+    let held = match &err {
+        sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => holders
+            .iter()
+            .find(|(constraint, ..)| db.constraint() == Some(constraint)),
+        _ => None,
+    };
+    match held {
+        Some((_, code, message)) => {
+            ApiError::coded(StatusCode::UNPROCESSABLE_ENTITY, code, [], *message)
+        }
+        None => err.into(),
+    }
+}
 
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
@@ -80,20 +180,30 @@ impl From<sqlx::Error> for ApiError {
         match &err {
             sqlx::Error::RowNotFound => Self::NotFound,
             sqlx::Error::Database(db) => {
-                let constraint = || db.constraint().unwrap_or("unknown").to_owned();
-                match db.code().as_deref() {
+                let constraint = db.constraint().unwrap_or("unknown").to_owned();
+                let (status, code, message) = match db.code().as_deref() {
                     // 23505 unique, 23503 foreign key, 23514 check
-                    Some("23505") => {
-                        Self::Conflict(format!("duplicate value (constraint {})", constraint()))
-                    }
-                    Some("23503") => {
-                        Self::Validation(format!("invalid reference (constraint {})", constraint()))
-                    }
-                    Some("23514") => {
-                        Self::Validation(format!("constraint {} violated", constraint()))
-                    }
-                    _ => Self::Database(err),
-                }
+                    Some("23505") => (
+                        StatusCode::CONFLICT,
+                        UNIQUE_CONSTRAINTS
+                            .iter()
+                            .find(|(name, _)| *name == constraint)
+                            .map_or(codes::RECORD_DUPLICATE, |(_, code)| code),
+                        format!("duplicate value (constraint {constraint})"),
+                    ),
+                    Some("23503") => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::RECORD_REFERENCE_INVALID,
+                        format!("invalid reference (constraint {constraint})"),
+                    ),
+                    Some("23514") => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        codes::RECORD_CHECK_VIOLATED,
+                        format!("constraint {constraint} violated"),
+                    ),
+                    _ => return Self::Database(err),
+                };
+                Self::coded(status, code, [("constraint", constraint)], message)
             }
             _ => Self::Database(err),
         }
@@ -102,44 +212,48 @@ impl From<sqlx::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = match self {
+        let status = match &self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::Locked(_) => StatusCode::LOCKED,
-            Self::Conflict(_) | Self::Refused(_) => StatusCode::CONFLICT,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Refused(refusal) => refusal.status,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::Database(ref err) => {
+            Self::Database(err) => {
                 tracing::error!(error = %err, "database error");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
-            Self::Internal(ref msg) => {
+            Self::Internal(msg) => {
                 tracing::error!(error = %msg, "internal error");
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         };
-        if let Self::Refused(refusal) = &self
-            && !refusal.code.is_empty()
-        {
-            return (
-                status,
-                Json(json!({
-                    "error": refusal.message,
-                    "reason_code": refusal.code,
-                    "reason_params": refusal.params,
-                    "retry_after_secs": refusal.retry_after_secs,
-                })),
-            )
-                .into_response();
-        }
-        (status, Json(json!({ "error": self.to_string() }))).into_response()
+        let body = match self {
+            Self::Refused(refusal) if !refusal.code.is_empty() => ErrorBody {
+                reason_params: Some(refusal.params),
+                retry_after_secs: Some(refusal.retry_after_secs),
+                ..ErrorBody::coded(&refusal.code, refusal.message)
+            },
+            Self::NotFound => {
+                ErrorBody::coded(codes::RESOURCE_NOT_FOUND, Self::NotFound.to_string())
+            }
+            Self::PreconditionFailed => ErrorBody::coded(
+                codes::RESOURCE_CHANGED,
+                Self::PreconditionFailed.to_string(),
+            ),
+            other => ErrorBody::new(other.to_string()),
+        };
+        probe_rest::response(status, body)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     async fn body_of(error: ApiError) -> (StatusCode, serde_json::Value) {
@@ -157,6 +271,7 @@ mod tests {
     async fn a_refusal_carries_its_code_beside_the_sentence() {
         let refusal = |code: &str| {
             ApiError::Refused(Box::new(Refusal {
+                status: StatusCode::CONFLICT,
                 message: "stop refused — fleet: busy".to_owned(),
                 code: code.to_owned(),
                 params: [("missions".to_owned(), "2".to_owned())]
@@ -175,5 +290,29 @@ mod tests {
         let (status, body) = body_of(refusal("")).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body, json!({ "error": "stop refused — fleet: busy" }));
+    }
+
+    #[test]
+    fn every_named_unique_constraint_is_in_the_schema() {
+        let schema = include_str!("../migrations/0001_baseline.sql");
+        for (name, _) in UNIQUE_CONSTRAINTS {
+            assert!(schema.contains(&format!(" {name} ")), "{name}");
+        }
+    }
+
+    /// A code goes with whatever status the error answers.
+    #[tokio::test]
+    async fn a_coded_error_keeps_its_own_status() {
+        let (status, body) = body_of(ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "solution.simulators_missing",
+            [("solution", "line-1".to_owned())],
+            "choose the simulators first",
+        ))
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"], "choose the simulators first");
+        assert_eq!(body["reason_code"], "solution.simulators_missing");
+        assert_eq!(body["reason_params"], json!({ "solution": "line-1" }));
     }
 }

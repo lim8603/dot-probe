@@ -557,8 +557,8 @@ impl PayloadBusy {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
-            Self::Held => "held",
-            Self::UnderWay => "under_way",
+            Self::Held => crate::message_codes::HELD,
+            Self::UnderWay => crate::message_codes::UNDER_WAY,
         }
     }
 }

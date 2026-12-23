@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::message_codes::Message;
+
 /// The five groups the promotion checklist shows. See ADR-075.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -285,8 +287,9 @@ fn position(key: &str) -> usize {
         .unwrap_or(CATALOG.len())
 }
 
-/// Message codes a check's `detail_code` may carry (ADR-076). The client
-/// translates each under `server.<code>`; a test holds the locales to this list.
+/// Message codes a check's `detail_code`, or a message among its params, may carry
+/// (ADR-076). The client translates each under `server.<code>`; a test holds the
+/// locales to this list.
 pub mod detail_codes {
     /// The policy holds a value outside its key's vocabulary or range, or is
     /// no JSON object: the fleet refuses its hand-over. Params: `reason`.
@@ -392,8 +395,284 @@ pub mod detail_codes {
     pub const NODE_PAIRS_UNSETTLED: &str = "gate.node_pairs_unsettled";
 
     /// A failed `node_pairs_held_together`: interfering node pairs traffic holds
-    /// as one. Params: `count`, `pairs` (each with its gap and models).
+    /// as one. Params: `count`, `pairs` (each a [`NODE_PAIR_HELD`]).
     pub const NODE_PAIRS_HELD: &str = "gate.node_pairs_held";
+
+    /// One entry of [`NODE_PAIRS_HELD`]. Params: `a`, `b`, `gap` (m), `models`.
+    pub const NODE_PAIR_HELD: &str = "gate.node_pair_held";
+
+    /// The last entry of a list cut short. Params: `count` (the entries left out).
+    pub const AND_MORE: &str = "gate.and_more";
+
+    /// A model named with the payload it is judged loaded with. Params: `model`,
+    /// `payload`.
+    pub const LOADED_MODEL: &str = "gate.loaded_model";
+
+    /// A skipped layout check: the overlay is missing or fails its structure
+    /// check.
+    pub const OVERLAY_UNCHECKED: &str = "gate.overlay_unchecked";
+
+    /// A skipped size check: no assigned model has its width and depth.
+    pub const NO_DIMENSIONS: &str = "gate.no_dimensions";
+
+    /// A failed `robots_assigned`.
+    pub const NO_ROBOTS: &str = "gate.no_robots";
+
+    /// A failed `robots_fit_nodes`. Params: `robots`, `nodes`.
+    pub const TOO_FEW_NODES: &str = "gate.too_few_nodes";
+
+    /// A failed `chargers_enough`. Params: `chargers`, `need`, `robots`,
+    /// `percent`.
+    pub const TOO_FEW_CHARGERS: &str = "gate.too_few_chargers";
+
+    /// A skipped `deviation_limits_set`: no assigned model drives.
+    pub const NO_DRIVING_MODEL: &str = "gate.no_driving_model";
+
+    /// A failed `deviation_limits_set`. Params: `count`, `names`.
+    pub const DEVIATION_LIMITS_MISSING: &str = "gate.deviation_limits_missing";
+
+    /// A skipped `battery_swap_enough`: no swap station is placed.
+    pub const NO_SWAP_STATION: &str = "gate.no_swap_station";
+
+    /// A skipped `battery_swap_enough`: models without their working and charging
+    /// times. Params: `count`, `names`.
+    pub const MODEL_CYCLE_MISSING: &str = "gate.model_cycle_missing";
+
+    /// A skipped `battery_swap_enough`: swap stations without a spare count.
+    /// Params: `count`, `names`.
+    pub const STATION_SPARES_MISSING: &str = "gate.station_spares_missing";
+
+    /// A swap station placement with neither a unit nor a label, as a name.
+    pub const UNNAMED_SWAP_STATION: &str = "gate.unnamed_swap_station";
+
+    /// A failed `battery_swap_enough`. Params: `spares`, `need`, `units`.
+    pub const TOO_FEW_SPARE_BATTERIES: &str = "gate.too_few_spare_batteries";
+
+    /// A skipped `policy_keys_known`: the policy does not read.
+    pub const POLICY_UNREAD: &str = "gate.policy_unread";
+
+    /// A failed `payload_handling_covered`: declared payloads that are not in the
+    /// master data. Params: `count`.
+    pub const PAYLOADS_GONE: &str = "gate.payloads_gone";
+
+    /// A failed `payload_handling_covered`. Params: `count`, `payloads` (each a
+    /// [`PAYLOAD_NO_FORKLIFT`] or a [`PAYLOAD_NO_SLOT`]).
+    pub const PAYLOADS_UNCARRIED: &str = "gate.payloads_uncarried";
+
+    /// A pallet with no forklift to take it. Params: `name`.
+    pub const PAYLOAD_NO_FORKLIFT: &str = "gate.payload_no_forklift";
+
+    /// A payload with no robot that has a load slot. Params: `name`.
+    pub const PAYLOAD_NO_SLOT: &str = "gate.payload_no_slot";
+
+    /// A skipped `payload_handling_covered`: payloads without their handling.
+    /// Params: `count`, `names`.
+    pub const PAYLOAD_HANDLING_MISSING: &str = "gate.payload_handling_missing";
+
+    /// A failed `wait_nodes_enough`: fewer wait nodes in all than robots. Params:
+    /// `nodes`, `robots`.
+    pub const TOO_FEW_WAIT_NODES: &str = "gate.too_few_wait_nodes";
+
+    /// A failed `links_unique`. Params: `count`, `links`.
+    pub const LINKS_DUPLICATED: &str = "gate.links_duplicated";
+
+    /// A failed `link_speed_positive`. Params: `count`, `links`.
+    pub const LINKS_ZERO_SPEED: &str = "gate.links_zero_speed";
+
+    /// A failed `links_not_crossing`. Params: `count`, `pairs`.
+    pub const LINKS_CROSSING: &str = "gate.links_crossing";
+
+    /// A failed `port_reachable`. Params: `count`, `ports` (each a
+    /// [`PORT_NODE_OFF`] or a [`PORT_NO_INBOUND`]).
+    pub const PORTS_UNREACHABLE: &str = "gate.ports_unreachable";
+
+    /// A port whose contact node is switched off. Params: `port`, `node`.
+    pub const PORT_NODE_OFF: &str = "gate.port_node_off";
+
+    /// A port whose contact node no link arrives at. Params: `port`, `node`.
+    pub const PORT_NO_INBOUND: &str = "gate.port_no_inbound";
+
+    /// A failed `dock_shape`. Params: `count`, `ports` (each a [`DOCK_WRONG`]).
+    pub const DOCKS_WRONG: &str = "gate.docks_wrong";
+
+    /// The ports on one contact node and what is wrong there. Params: `ports`,
+    /// `contact`, `why` (each one of the dock reasons below).
+    pub const DOCK_WRONG: &str = "gate.dock_wrong";
+
+    /// The contact node is not marked `dock`.
+    pub const DOCK_NOT_MARKED: &str = "gate.dock_not_marked";
+
+    /// The contact node is not marked `no-rotation`.
+    pub const DOCK_ROTATION_ALLOWED: &str = "gate.dock_rotation_allowed";
+
+    /// The contact node is not a dead end of one entry node. Params: `ins`,
+    /// `outs`.
+    pub const DOCK_NOT_DEAD_END: &str = "gate.dock_not_dead_end";
+
+    /// The links into and out of the dock are not both driven precisely.
+    pub const DOCK_NOT_PRECISE: &str = "gate.dock_not_precise";
+
+    /// A link into or out of the dock is a curve.
+    pub const DOCK_CURVED: &str = "gate.dock_curved";
+
+    /// The entry link is no longer than the contact's arrival radius. Params:
+    /// `length`, `radius` (m).
+    pub const DOCK_ENTRY_SHORT: &str = "gate.dock_entry_short";
+
+    /// The two arrival radii do not fit in the entry link. Params:
+    /// `entry_radius`, `radius`, `length` (m).
+    pub const DOCK_RADII_OVERLAP: &str = "gate.dock_radii_overlap";
+
+    /// The robot arrives and leaves with different headings. Params: `degrees`.
+    pub const DOCK_HEADING_DIFFERS: &str = "gate.dock_heading_differs";
+
+    /// A port without its offset from the contact node.
+    pub const DOCK_OFFSET_MISSING: &str = "gate.dock_offset_missing";
+
+    /// A failed `rf_port_has_protocol`. Params: `count`, `names`.
+    pub const PORTS_WITHOUT_PROTOCOL: &str = "gate.ports_without_protocol";
+
+    /// A failed `signal_less_port_evidence`. Params: `count`, `names`.
+    pub const PORTS_UNWITNESSED: &str = "gate.ports_unwitnessed";
+
+    /// A failed `instruction_targets_resolve` where a port's label may name it.
+    /// Params: `count`, `steps` (each a [`JOB_TEMPLATE_STEP`]).
+    pub const TARGETS_UNRESOLVED: &str = "gate.targets_unresolved";
+
+    /// The same where only ids name a target. Params as [`TARGETS_UNRESOLVED`].
+    pub const TARGETS_UNRESOLVED_IDS: &str = "gate.targets_unresolved_ids";
+
+    /// A job template step and its target. Params: `name`, `step`, `target`.
+    pub const JOB_TEMPLATE_STEP: &str = "gate.job_template_step";
+
+    /// A failed `curves_above_radius_floor`. Params: `model`, `radius` (mm),
+    /// `count`, `curves` (each a [`CURVE_MIN_RADIUS`]).
+    pub const CURVES_TOO_TIGHT: &str = "gate.curves_too_tight";
+
+    /// A curved link and the tightest radius it bends to. Params: `link`,
+    /// `radius` (m).
+    pub const CURVE_MIN_RADIUS: &str = "gate.curve_min_radius";
+
+    /// A skipped `links_avoid_walls`: the background's walls cannot be read.
+    pub const WALLS_UNREADABLE: &str = "gate.walls_unreadable";
+
+    /// A failed `links_avoid_walls`. Params: `count`, `links` (each a
+    /// [`LINK_WALLS`]).
+    pub const LINKS_THROUGH_WALLS: &str = "gate.links_through_walls";
+
+    /// A link and how many walls it crosses. Params: `link`, `walls`.
+    pub const LINK_WALLS: &str = "gate.link_walls";
+
+    /// A failed `parallel_links_spaced`. Params: `model`, `width` (m), `count`,
+    /// `pairs`.
+    pub const LINKS_PARALLEL_CLOSE: &str = "gate.links_parallel_close";
+
+    /// A failed `two_way_link_wide`: the two ways differ in shape. Params:
+    /// `count`, `pairs`.
+    pub const TWO_WAY_SHAPES_DIFFER: &str = "gate.two_way_shapes_differ";
+
+    /// A failed `two_way_link_wide`. Params: `model`, `need` (m), `count`,
+    /// `pairs`.
+    pub const TWO_WAY_NARROW: &str = "gate.two_way_narrow";
+
+    /// A skipped `two_way_link_wide`: lanes of unknown width. Params: `count`,
+    /// `pairs`.
+    pub const TWO_WAY_WIDTH_UNKNOWN: &str = "gate.two_way_width_unknown";
+
+    /// A skipped `turning_radius_fits`: models with no drive declared. Params:
+    /// `count`, `names`.
+    pub const DRIVE_MISSING: &str = "gate.drive_missing";
+
+    /// A skipped `turning_radius_fits`: steering models with no turning radius.
+    /// Params: `count`, `names`.
+    pub const TURNING_RADIUS_MISSING: &str = "gate.turning_radius_missing";
+
+    /// A failed `turning_radius_fits`. Params: `model`, `radius` (m), `count`,
+    /// `turns` (each a [`TIGHT_TURN`] or a [`CURVE_MIN_RADIUS`]).
+    pub const TURNS_TOO_TIGHT: &str = "gate.turns_too_tight";
+
+    /// A bend too tight for its links. Params: `node`, `from`, `to`, `angle`
+    /// (degrees), `need`, `budget` (m).
+    pub const TIGHT_TURN: &str = "gate.tight_turn";
+
+    /// One entry of [`DOORS_TOO_NARROW`]. Params: `door`, `opening` (m), `model`,
+    /// `width` (m).
+    pub const DOOR_NARROW: &str = "gate.door_narrow";
+
+    /// One entry of [`DOOR_LEAF_REACHES`]. Params: `node`, `distance` (m), `door`,
+    /// `model`.
+    pub const DOOR_LEAF_NODE: &str = "gate.door_leaf_node";
+
+    /// A failed `background_assembles`: the overlay is no object.
+    pub const OVERLAY_NOT_OBJECT: &str = "gate.overlay_not_object";
+
+    /// A failed `background_assembles`: placements whose unit is gone. Params:
+    /// `count`, `ids`.
+    pub const PLACEMENT_UNITS_MISSING: &str = "gate.placement_units_missing";
+
+    /// A failed `background_assembles`: ports whose protocol has no pinned body.
+    /// Params: `count`, `ports`.
+    pub const PROTOCOL_BODIES_MISSING: &str = "gate.protocol_bodies_missing";
+
+    /// A failed `background_assembles`: RF ports without a communication ID.
+    /// Params: `count`, `ports`.
+    pub const RF_PORTS_UNADDRESSED: &str = "gate.rf_ports_unaddressed";
+
+    /// A failed `background_assembles`: ports without a contact node. Params:
+    /// `count`, `ports`.
+    pub const PORTS_WITHOUT_NODE: &str = "gate.ports_without_node";
+
+    /// A failed `background_assembles`: the world IR does not build. Params:
+    /// `reason`.
+    pub const WORLD_IR_INVALID: &str = "gate.world_ir_invalid";
+
+    /// A failed `route_connected`. Params: `body` (nodes of the largest connected
+    /// part), `count` (nodes outside it), `groups`.
+    pub const ROUTE_DISCONNECTED: &str = "gate.route_disconnected";
+
+    /// Nodes with no link at all. Params: `nodes`.
+    pub const NODES_ISOLATED: &str = "gate.nodes_isolated";
+
+    /// Nodes with no way out. Params: `nodes`.
+    pub const NODES_NO_EXIT: &str = "gate.nodes_no_exit";
+
+    /// Nodes with no way in. Params: `nodes`.
+    pub const NODES_NO_ENTRY: &str = "gate.nodes_no_entry";
+
+    /// Nodes linked both ways that still cannot travel to and from the rest.
+    /// Params: `nodes`.
+    pub const NODES_CUT_OFF: &str = "gate.nodes_cut_off";
+
+    /// A failed `background_assembles`: no background version is pinned.
+    pub const BACKGROUND_NOT_PINNED: &str = "gate.background_not_pinned";
+
+    /// A failed `background_assembles`: the pin is no published version of this
+    /// background.
+    pub const BACKGROUND_NOT_PUBLISHED: &str = "gate.background_not_published";
+
+    /// A failed `background_assembles`: no overlay is saved.
+    pub const OVERLAY_MISSING: &str = "gate.overlay_missing";
+
+    /// A failed `background_assembles`: the overlay fails its structure check.
+    /// Params: `reason`.
+    pub const OVERLAY_INVALID: &str = "gate.overlay_invalid";
+
+    /// A rollback's failed `background_assembles`: it never had a world pack.
+    pub const ROLLBACK_PACK_UNRECORDED: &str = "gate.rollback_pack_unrecorded";
+
+    /// A rollback's failed `background_assembles`: the recorded pack cannot be
+    /// brought back. Params: `reason`.
+    pub const ROLLBACK_PACK_UNUSABLE: &str = "gate.rollback_pack_unusable";
+
+    /// A skipped simulation check: there is no engine to run it.
+    pub const NO_ENGINE: &str = "gate.no_engine";
+
+    /// A failed `pins_resolve`.
+    pub const PINS_UNRESOLVED: &str = "gate.pins_unresolved";
+
+    /// An entry of [`RECORDED_PORTS_CHANGED`] for a port the unit no longer has.
+    /// Params: `port`.
+    pub const PORT_REMOVED: &str = "gate.port_removed";
 
     /// Every code above.
     pub const ALL: &[&str] = &[
@@ -423,6 +702,85 @@ pub mod detail_codes {
         DOOR_SIZE_MISSING,
         DOORS_TOO_NARROW,
         DOOR_LEAF_REACHES,
+        NODE_PAIR_HELD,
+        AND_MORE,
+        LOADED_MODEL,
+        OVERLAY_UNCHECKED,
+        NO_DIMENSIONS,
+        NO_ROBOTS,
+        TOO_FEW_NODES,
+        TOO_FEW_CHARGERS,
+        NO_DRIVING_MODEL,
+        DEVIATION_LIMITS_MISSING,
+        NO_SWAP_STATION,
+        MODEL_CYCLE_MISSING,
+        STATION_SPARES_MISSING,
+        UNNAMED_SWAP_STATION,
+        TOO_FEW_SPARE_BATTERIES,
+        POLICY_UNREAD,
+        PAYLOADS_GONE,
+        PAYLOADS_UNCARRIED,
+        PAYLOAD_NO_FORKLIFT,
+        PAYLOAD_NO_SLOT,
+        PAYLOAD_HANDLING_MISSING,
+        TOO_FEW_WAIT_NODES,
+        LINKS_DUPLICATED,
+        LINKS_ZERO_SPEED,
+        LINKS_CROSSING,
+        PORTS_UNREACHABLE,
+        PORT_NODE_OFF,
+        PORT_NO_INBOUND,
+        DOCKS_WRONG,
+        DOCK_WRONG,
+        DOCK_NOT_MARKED,
+        DOCK_ROTATION_ALLOWED,
+        DOCK_NOT_DEAD_END,
+        DOCK_NOT_PRECISE,
+        DOCK_CURVED,
+        DOCK_ENTRY_SHORT,
+        DOCK_RADII_OVERLAP,
+        DOCK_HEADING_DIFFERS,
+        DOCK_OFFSET_MISSING,
+        PORTS_WITHOUT_PROTOCOL,
+        PORTS_UNWITNESSED,
+        TARGETS_UNRESOLVED,
+        TARGETS_UNRESOLVED_IDS,
+        JOB_TEMPLATE_STEP,
+        CURVES_TOO_TIGHT,
+        CURVE_MIN_RADIUS,
+        WALLS_UNREADABLE,
+        LINKS_THROUGH_WALLS,
+        LINK_WALLS,
+        LINKS_PARALLEL_CLOSE,
+        TWO_WAY_SHAPES_DIFFER,
+        TWO_WAY_NARROW,
+        TWO_WAY_WIDTH_UNKNOWN,
+        DRIVE_MISSING,
+        TURNING_RADIUS_MISSING,
+        TURNS_TOO_TIGHT,
+        TIGHT_TURN,
+        DOOR_NARROW,
+        DOOR_LEAF_NODE,
+        OVERLAY_NOT_OBJECT,
+        PLACEMENT_UNITS_MISSING,
+        PROTOCOL_BODIES_MISSING,
+        RF_PORTS_UNADDRESSED,
+        PORTS_WITHOUT_NODE,
+        WORLD_IR_INVALID,
+        ROUTE_DISCONNECTED,
+        NODES_ISOLATED,
+        NODES_NO_EXIT,
+        NODES_NO_ENTRY,
+        NODES_CUT_OFF,
+        BACKGROUND_NOT_PINNED,
+        BACKGROUND_NOT_PUBLISHED,
+        OVERLAY_MISSING,
+        OVERLAY_INVALID,
+        ROLLBACK_PACK_UNRECORDED,
+        ROLLBACK_PACK_UNUSABLE,
+        NO_ENGINE,
+        PINS_UNRESOLVED,
+        PORT_REMOVED,
     ];
 }
 
@@ -438,11 +796,12 @@ pub struct CheckResult {
     pub detail: Option<String>,
     /// The waiver's reason when `status == Waived`.
     pub waiver_reason: Option<String>,
-    /// Message code the screen translates `detail` from (ADR-076). Absent on
-    /// checks not yet moved to codes and on records made before them.
+    /// Message code the screen translates `detail` from (ADR-076). Absent on a
+    /// manually recorded verdict and on records made before the codes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_code: Option<String>,
-    /// Named values the `detail_code` message fills in.
+    /// Named values the `detail_code` message fills in. A value, or an entry of a
+    /// list, may be a message of its own: `{code, params, text}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<std::collections::HashMap<String, serde_json::Value>>)]
     pub detail_params: Option<serde_json::Value>,
@@ -509,6 +868,18 @@ impl CheckResult {
     #[must_use]
     pub fn skipped(key: &'static str, why: impl Into<String>) -> Self {
         Self::new(known(key), CheckStatus::Skipped, Some(why.into()))
+    }
+
+    /// A failure whose reason arrives as a [`Message`].
+    #[must_use]
+    pub fn failed_as(key: &'static str, why: Message) -> Self {
+        Self::failed_with_code(key, why.code, why.params, why.text)
+    }
+
+    /// A skip whose reason arrives as a [`Message`].
+    #[must_use]
+    pub fn skipped_as(key: &'static str, why: Message) -> Self {
+        Self::skipped_with_code(key, why.code, why.params, why.text)
     }
 
     /// A skip told as a message code with its params and an English `fallback`

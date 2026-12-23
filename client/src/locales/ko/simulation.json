@@ -186,5 +186,15 @@
     "pause": "일시정지",
     "resume": "재개",
     "edit": "편집"
+  },
+  "server": {
+    "order_sim": {
+      "token_refused": "주문 시뮬레이터가 로그인 정보를 받아들이지 않았습니다 — 다시 로그인하세요",
+      "role_required": "주문 시뮬레이터는 Developer 또는 Administrator 역할만 다룰 수 있습니다",
+      "not_started": "아직 어느 솔루션도 이 시뮬레이터를 켜지 않았습니다 — 솔루션을 시뮬레이션 모드로 시작하세요",
+      "withdrawal_not_taken": "관제가 주문 취소를 받지 않았습니다",
+      "withdrawal_refused": "관제가 주문 취소를 거절했습니다: {{reason}}",
+      "fleet_unreachable": "관제에 닿지 못해 주문을 취소하지 못했습니다 — 관제가 켜져 있는지 확인하세요"
+    }
   }
 }
