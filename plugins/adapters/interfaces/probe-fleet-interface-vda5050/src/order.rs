@@ -286,15 +286,15 @@ impl OrderBook {
     ///
     /// The report names the nodes ahead but not where they are, so the order can be
     /// followed and cancelled at once and released further only after
-    /// [`Self::learn`].
+    /// [`Self::learn`]. Its end is read from its id: a robot told to give it up may
+    /// report only the nodes to where it stops, and arriving there is not the end.
     #[must_use]
     pub fn resumed(state: &State) -> Option<Self> {
-        task_of(&state.order_id)?;
+        let last = named(&state.order_id)?.last;
         let at = state.last_node_sequence_id / 2;
         let left = || state.node_states.iter().map(|n| n.sequence_id / 2);
         let next = left().min();
-        let last = left().max().unwrap_or(at);
-        if last > MOST_NODES {
+        if last > MOST_NODES || left().max().unwrap_or(at) > last {
             return None;
         }
         let traversed = next.map_or(at, |next| next.saturating_sub(1));

@@ -10,7 +10,7 @@
 //! in the standard: it keeps the layout, and reports it as the robot's only while the
 //! robot has that map switched on.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -140,6 +140,10 @@ struct Asked {
 }
 
 /// One robot's channel. See the module.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each holds of the robot or not, apart from the others"
+)]
 pub struct RobotLink {
     robot_id: Uuid,
     /// The serial the robot is entered under.
@@ -179,6 +183,9 @@ pub struct RobotLink {
     stops_over: Vec<String>,
     /// The robot gave a state since it connected.
     said: bool,
+    /// Traffic wants the robot to drive: a pause of traffic's it reports is ended,
+    /// however late the pause got to it.
+    let_go: bool,
     /// The order that ended last other than well.
     given_up: Option<String>,
 
@@ -225,6 +232,7 @@ impl RobotLink {
             stop: false,
             stops_over: Vec::new(),
             said: false,
+            let_go: false,
             given_up: None,
             orders_sent: 0,
             instants_sent: 0,
@@ -293,6 +301,10 @@ impl RobotLink {
         }
         self.note_stop(&state);
         self.said = true;
+        let settled = !self.stopped() && self.pause.is_none();
+        if self.let_go && settled && held_by_traffic(&state) {
+            self.ask_pause("stopPause", GO, now, out);
+        }
         if self.job.is_none()
             && under_way(&state)
             && let Some(order) = OrderBook::resumed(&state)
@@ -349,6 +361,8 @@ impl RobotLink {
             .instant_action_states
             .iter()
             .filter(|a| is_for(&a.action_id, STOP) && a.action_status != ActionStatus::Failed)
+            // While a stop stands, its run asks for no pause of traffic's nor its end.
+            .filter(|a| last_of_its_run(state, &a.action_id))
             .collect();
         if state.paused || stops.iter().any(|a| !ended(a.action_status)) {
             self.stop |= stops
@@ -590,13 +604,24 @@ impl RobotLink {
             // would read as traffic's.
             Interrupt::Pause if self.stopped() => Ok(()),
             Interrupt::Resume if self.stopped() => {
+                // Traffic's own pause goes with it, should one still be on its way.
+                self.let_go = true;
+                self.pause.take_if(|p| is_for(&p.action.action_id, HOLD));
                 Err("stopped by the fleet's emergency stop: a person ends the pause at the robot")
             }
+            // It may stand in an emergency stop of a fleet run before this one.
+            Interrupt::Resume if self.state.is_none() => {
+                self.let_go = true;
+                self.pause = None;
+                Ok(())
+            }
             Interrupt::Pause => {
+                self.let_go = false;
                 self.ask_pause("startPause", HOLD, now, &mut out);
                 Ok(())
             }
             Interrupt::Resume => {
+                self.let_go = true;
                 self.ask_pause("stopPause", GO, now, &mut out);
                 Ok(())
             }
@@ -693,6 +718,7 @@ impl RobotLink {
         }
         if !again && !init.emergency_stop && !self.stopped() {
             let hold = init.paused || verdict == Some(ReclaimAction::Hold);
+            self.let_go = !hold;
             if hold {
                 self.ask_pause("startPause", HOLD, now, &mut out);
             } else if self.state.as_ref().is_some_and(held_by_traffic) {
@@ -1140,27 +1166,28 @@ fn lists_for(state: &State, why: &str) -> bool {
 /// of the list, so the number in the id tells which was last. A pause a person set at
 /// the robot is not listed.
 fn held_by_traffic(state: &State) -> bool {
-    let mut last: HashMap<&str, (u64, bool)> = HashMap::new();
-    for action in &state.instant_action_states {
-        let mut parts = action.action_id.split('.');
-        let (Some(run), Some(why), Some(number)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let Some(number) = number
-            .parse()
-            .ok()
-            .filter(|_| [HOLD, STOP, GO].contains(&why))
-        else {
-            continue;
-        };
-        let holds = why == HOLD && (state.paused || !ended(action.action_status));
-        let entry = last.entry(run).or_insert((number, holds));
-        if number >= entry.0 {
-            *entry = (number, holds);
-        }
-    }
-    last.values().any(|(_, holds)| *holds)
+    state.instant_action_states.iter().any(|a| {
+        is_for(&a.action_id, HOLD)
+            && (state.paused || !ended(a.action_status))
+            && last_of_its_run(state, &a.action_id)
+    })
+}
+
+/// Whether the robot lists no later pause, or end of one, that the same fleet run asked
+/// for than `action_id`.
+fn last_of_its_run(state: &State, action_id: &str) -> bool {
+    let read = |id: &str| {
+        let mut parts = id.split('.');
+        let (run, why, number) = (parts.next()?, parts.next()?, parts.next()?);
+        let number: u64 = number.parse().ok()?;
+        let ours = [HOLD, STOP, GO].contains(&why);
+        ours.then(|| (run.to_owned(), number))
+    };
+    let Some((run, number)) = read(action_id) else {
+        return false;
+    };
+    let mut listed = state.instant_action_states.iter();
+    !listed.any(|a| read(&a.action_id).is_some_and(|(r, n)| r == run && n > number))
 }
 
 /// Whether the fleet asked for the action of this id as `why`.

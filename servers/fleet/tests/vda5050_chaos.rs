@@ -1,0 +1,748 @@
+//! The fleet's VDA 5050 adapter against the virtual robot, on a link that loses, keeps
+//! back and breaks, with a fleet that restarts and stops its robots at any time. No
+//! network and no real clock: each run follows from its seed, and a rule that breaks
+//! names it.
+// Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
+// functions but not the fixture helpers they call, and a panic in setup *is*
+// this suite failing.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::{
+    AdapterAck, BundleNotice, DispatchReceipt, EMERGENCY_STOP, EquipmentStep, InitRobot, Interrupt,
+    LayoutRef, RobotStateUpdated, RobotTaskEvent, TaskSpec, route_hash,
+};
+use probe_fleet_interface_vda5050::link::{Layouts, Now, Out, RobotLink, STOPPED_BY_PAUSE};
+use probe_vda_robot::catalogue::factsheet;
+use probe_vda_robot::message::{ActionState, ActionStatus, Events, Header};
+use probe_vda_robot::robot::Robot;
+use probe_vda_robot::roster::Roster;
+use probe_world::{LAYOUT_FORMAT, LayoutBundle};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const MAP: &str = "floor-1";
+const HASH: &str = "h1";
+const SERIAL: &str = "VDA-01";
+/// The nodes of a line, 5 m apart.
+const LINE: [&str; 5] = ["A", "B", "C", "D", "E"];
+
+/// Seconds of one step.
+const STEP: f64 = 0.1;
+/// Everything goes wrong until here,
+const CHAOS_S: f64 = 90.0;
+/// and nothing from here on: the work must come to run again.
+const CALM_S: f64 = 90.0;
+/// How long the fleet lets a robot say nothing of work it gave it.
+const LOST_AFTER_S: f64 = 25.0;
+
+/// Repeatable chance.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self) -> u64 {
+        // SplitMix64.
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.roll() % n as u64).unwrap()
+    }
+
+    /// True once in `n` on average.
+    fn once_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+
+    fn seconds(&mut self, most: usize) -> f64 {
+        f64::from(u32::try_from(self.below(most * 10)).unwrap()) / 10.0
+    }
+}
+
+fn bundle() -> Vec<u8> {
+    let nodes: Vec<Value> = (0_u8..)
+        .zip(LINE)
+        .map(|(i, id)| {
+            json!({"id": id, "x": 5.0 * f64::from(i), "y": 0.0, "theta": 0.0,
+                   "constraints": [], "service_point": false, "enabled": true})
+        })
+        .collect();
+    let link = |from: &str, to: &str| {
+        json!({"id": format!("{from}{to}"), "from": from, "to": to, "speed_limit": null,
+               "cost": null, "enabled": true})
+    };
+    let links: Vec<Value> = LINE
+        .windows(2)
+        .flat_map(|pair| [link(pair[0], pair[1]), link(pair[1], pair[0])])
+        .collect();
+    let bundle = json!({"format": LAYOUT_FORMAT, "map": MAP, "frame": "cad",
+                        "node_arrival_radius": 0.2, "nodes": nodes, "links": links});
+    serde_json::from_value::<LayoutBundle>(bundle)
+        .unwrap()
+        .to_bytes()
+}
+
+/// Work the fleet gave the robot.
+struct Job {
+    spec: TaskSpec,
+    released: u32,
+    revision: u32,
+    receipt: Option<DispatchReceipt>,
+    /// The fleet told the robot to give it up.
+    called_off: bool,
+    /// The fleet restarted with it under way.
+    restored: bool,
+    /// When the robot last said it was on it, or it was sent.
+    seen: f64,
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each holds of the run or not, apart from the others"
+)]
+struct Play {
+    seed: u64,
+    dice: Dice,
+    now: f64,
+    began: Instant,
+    layouts: Layouts,
+
+    link: RobotLink,
+    run: u32,
+    robot: Robot,
+    robot_id: Uuid,
+    /// What is on its way to the fleet and to the robot.
+    up: VecDeque<(&'static str, Value)>,
+    down: VecDeque<(&'static str, Vec<u8>)>,
+    said: Option<(Events, f64)>,
+    headers: u32,
+    /// The robot is off the broker until then.
+    away_until: Option<f64>,
+    /// It keeps what it says while away and sends it first.
+    keeps: bool,
+    /// One message in this many is lost; 0 loses none.
+    loses: usize,
+
+    boot: Option<String>,
+    state: Option<RobotStateUpdated>,
+    job: Option<Job>,
+    tasks: u128,
+    retry_at: f64,
+    held_by_traffic: bool,
+    fleet_stop: bool,
+
+    /// The robot stood in the pause of a stop, and nobody let it go yet.
+    stands_stopped: bool,
+    /// The stops the robot lists that were over before.
+    stops_over: BTreeSet<String>,
+    truly_done: BTreeSet<Uuid>,
+    done: BTreeSet<Uuid>,
+    done_in_calm: u32,
+}
+
+impl Play {
+    fn new(seed: u64) -> Self {
+        let mut dice = Dice(seed);
+        let robot_id = Uuid::from_u128(1);
+        let roster = format!(
+            "[fleet]\nbroker = \"x:1\"\n[[robots]]\nid = \"{robot_id}\"\n\
+             serial_number = \"{SERIAL}\"\nstart = {{ x = 0.0, y = 0.0, map = \"{MAP}\" }}\n\
+             maps = [{{ id = \"{MAP}\", version = \"1\" }}]\nmaximum_speed = 2.0\n\
+             acceleration = 1.0\nmaximum_angular_speed = 3.0\ntransfer_s = 1.0\n\
+             drain_per_metre = 0.0\ncancels_at_node = {}\nstate_interval_s = {}",
+            dice.once_in(2),
+            [1.0, 5.0, 30.0][dice.below(3)],
+        );
+        let mut roster = Roster::parse(&roster, std::path::Path::new(".")).unwrap();
+        let bytes: Arc<[u8]> = Arc::from(bundle());
+        let layouts: Layouts = Arc::new(move |_: &str| Some(Arc::clone(&bytes)));
+        let mut play = Self {
+            seed,
+            keeps: dice.once_in(2),
+            loses: [0, 10, 3][dice.below(3)],
+            dice,
+            now: 0.0,
+            began: Instant::now(),
+            link: RobotLink::new(robot_id, SERIAL, Arc::clone(&layouts)),
+            layouts,
+            run: 1,
+            robot: Robot::new(roster.robots.remove(0)),
+            robot_id,
+            up: VecDeque::new(),
+            down: VecDeque::new(),
+            said: None,
+            headers: 0,
+            away_until: None,
+            boot: None,
+            state: None,
+            job: None,
+            tasks: 100,
+            retry_at: 0.0,
+            held_by_traffic: false,
+            fleet_stop: false,
+            stands_stopped: false,
+            stops_over: BTreeSet::new(),
+            truly_done: BTreeSet::new(),
+            done: BTreeSet::new(),
+            done_in_calm: 0,
+        };
+        play.come_online();
+        play
+    }
+
+    #[track_caller]
+    fn fail(&self, rule: &str) -> ! {
+        let job = self.job.as_ref().map(|job| {
+            let spec = &job.spec;
+            (
+                &spec.route,
+                &spec.task_type,
+                spec.attempt,
+                job.released,
+                job.called_off,
+            )
+        });
+        panic!(
+            "seed {} at {:.1} s: {rule}\njob: {job:?}\nrobot: {:#?}\nfleet's state: {:#?}",
+            self.seed,
+            self.now,
+            self.robot.events(),
+            self.state,
+        );
+    }
+
+    fn at(&self) -> Now {
+        let since = Duration::from_secs_f64(self.now);
+        Now {
+            at: self.began + since,
+            wall_ms: 1_766_577_600_000 + i64::try_from(since.as_millis()).unwrap(),
+        }
+    }
+
+    fn calm(&self) -> bool {
+        self.now >= CHAOS_S
+    }
+
+    fn run(mut self) -> Self {
+        while self.now < CHAOS_S + CALM_S {
+            self.now += STEP;
+            if self.calm() {
+                self.loses = 0;
+            } else {
+                self.go_wrong();
+            }
+            self.people();
+            self.robot.tick(STEP);
+            self.watch_the_robot();
+            self.speak();
+            self.carry();
+            let out = self.link.tick(self.at());
+            self.take(out);
+            self.fleet();
+        }
+        if self.done_in_calm == 0 {
+            self.fail("no work was done once all was well again");
+        }
+        self
+    }
+
+    // --- what goes wrong ---------------------------------------------------------
+
+    fn go_wrong(&mut self) {
+        if self.dice.once_in(300) {
+            self.restart();
+        }
+        if self.dice.once_in(300) {
+            self.drop_link();
+            let will = self.connection("CONNECTION_BROKEN");
+            self.up.push_back(("connection", will));
+        }
+        if self.dice.once_in(400) && !self.fleet_stop {
+            self.fleet_stop = true;
+            if let Some(job) = &mut self.job {
+                job.called_off = true;
+            }
+            self.interrupt(&Interrupt::EmergencyStop);
+        }
+        if self.dice.once_in(200) {
+            self.held_by_traffic = !self.held_by_traffic;
+            let ask = if self.held_by_traffic {
+                Interrupt::Pause
+            } else {
+                Interrupt::Resume
+            };
+            self.interrupt(&ask);
+        }
+        if self.dice.once_in(300)
+            && let Some(job) = &mut self.job
+        {
+            job.called_off = true;
+            let task_id = job.spec.task_id;
+            self.interrupt(&Interrupt::CancelTask { task_id });
+        }
+    }
+
+    /// The fleet lets its stop and traffic's hold go in time, and only then a person at
+    /// the robot ends the pause of a stop.
+    fn people(&mut self) {
+        let soon = if self.calm() { 10 } else { 50 };
+        if self.fleet_stop && self.dice.once_in(soon) {
+            self.fleet_stop = false;
+        }
+        if self.calm() && self.held_by_traffic {
+            self.held_by_traffic = false;
+            self.interrupt(&Interrupt::Resume);
+        }
+        // A restarted fleet cannot tell a stop that is over from one that stands while the
+        // robot is paused, and calls a person for it all the same.
+        let called = self.state.as_ref().is_some_and(|s| {
+            let mut codes = s.alarms.iter().map(|a| a.code.as_str());
+            s.paused && codes.any(|code| code == STOPPED_BY_PAUSE)
+        });
+        let looks = self.stands_stopped || called && self.robot.events().paused;
+        if looks && !self.fleet_stop && self.dice.once_in(soon) {
+            self.stands_stopped = false;
+            self.headers += 1;
+            let id = format!("panel{}", self.headers);
+            let message = json!({
+                "headerId": self.headers, "timestamp": "2026-12-24T12:00:00.000Z",
+                "version": "3.0.1", "manufacturer": "Probe", "serialNumber": SERIAL,
+                "actions": [{"actionType": "stopPause", "actionId": id, "blockingType": "NONE"}],
+            });
+            self.robot
+                .on_instant_actions(message.to_string().as_bytes());
+        }
+    }
+
+    fn drop_link(&mut self) {
+        self.up.clear();
+        self.down.clear();
+        self.away_until = Some(self.now + 0.3 + self.dice.seconds(5));
+    }
+
+    fn restart(&mut self) {
+        self.drop_link();
+        self.link = RobotLink::new(self.robot_id, SERIAL, Arc::clone(&self.layouts));
+        self.run += 1;
+        self.boot = None;
+        self.state = None;
+        if let Some(job) = &mut self.job {
+            job.receipt = None;
+            job.restored = true;
+            job.seen = self.now;
+        }
+    }
+
+    // --- the robot ---------------------------------------------------------------
+
+    fn header(&mut self) -> Header {
+        self.headers += 1;
+        Header {
+            header_id: self.headers,
+            timestamp: "2026-12-24T12:00:00.000Z".to_owned(),
+            version: "3.0.1".to_owned(),
+            manufacturer: "Probe".to_owned(),
+            serial_number: SERIAL.to_owned(),
+        }
+    }
+
+    fn connection(&mut self, state: &str) -> Value {
+        let mut message = serde_json::to_value(self.header()).unwrap();
+        message["connectionState"] = json!(state);
+        message
+    }
+
+    fn come_online(&mut self) {
+        self.away_until = None;
+        let online = self.connection("ONLINE");
+        self.up.push_back(("connection", online));
+        self.say_facts();
+        self.say_state();
+    }
+
+    fn say_facts(&mut self) {
+        let header = self.header();
+        let sheet = factsheet(&header, self.robot.config());
+        self.up.push_back(("factsheet", sheet));
+    }
+
+    fn say_state(&mut self) {
+        let events = self.robot.events();
+        let header = self.header();
+        let state = serde_json::to_value(self.robot.state(header, events.clone())).unwrap();
+        self.up.push_back(("state", state));
+        self.said = Some((events, self.now));
+    }
+
+    fn speak(&mut self) {
+        if let Some(until) = self.away_until {
+            if self.now >= until {
+                self.come_online();
+            } else if self.keeps
+                && self
+                    .said
+                    .as_ref()
+                    .is_none_or(|(e, _)| *e != self.robot.events())
+            {
+                self.say_state();
+            }
+            return;
+        }
+        if self.robot.take_factsheet_wanted() {
+            self.say_facts();
+        }
+        let wanted = self.robot.take_state_wanted();
+        let interval = self.robot.config().state_interval_s;
+        let (events, at) = self.said.as_ref().expect("said since it came online");
+        if wanted || *events != self.robot.events() || self.now - at >= interval {
+            self.say_state();
+        }
+    }
+
+    /// What the robot really did, whatever anybody was told.
+    fn watch_the_robot(&mut self) {
+        let events = self.robot.events();
+        let stops = events
+            .instant_action_states
+            .iter()
+            .map(|a| &a.action_id)
+            .filter(|id| id.split('.').nth(1) == Some("stop"));
+        if events.paused {
+            self.stands_stopped |= stops.clone().any(|id| !self.stops_over.contains(id));
+        } else if self.stands_stopped {
+            self.fail("the robot left the pause of a stop and nobody let it go");
+        } else {
+            let running = |a: &&ActionState| {
+                a.action_type == "startPause" && a.action_status == ActionStatus::Running
+            };
+            let mut listed = events.instant_action_states.iter();
+            if listed.find(running).is_none() {
+                self.stops_over = stops.cloned().collect();
+            }
+        }
+        let Some(job) = &self.job else { return };
+        let task = job.spec.task_id;
+        let attempt = format!("{task}.{}.", job.spec.attempt);
+        if !events.order_id.starts_with(&attempt) {
+            return;
+        }
+        let lead = u32::from(events.order_id.rsplit('.').next() == Some("in"));
+        let furthest = events.node_states.iter().filter(|n| n.released);
+        if furthest
+            .map(|n| (n.sequence_id / 2).saturating_sub(lead))
+            .max()
+            .is_some_and(|until| until > job.released)
+        {
+            self.fail("the robot may drive farther than the fleet released");
+        }
+        let finished = events.node_states.is_empty()
+            && events
+                .action_states
+                .iter()
+                .all(|a| a.action_status == ActionStatus::Finished);
+        if finished && Some(&events.last_node_id) == job.spec.route.last() {
+            self.truly_done.insert(task);
+        }
+    }
+
+    // --- the way between ---------------------------------------------------------
+
+    fn carry(&mut self) {
+        if self.away_until.is_some() {
+            // The will goes out though the robot is gone.
+            let will = self.up.iter().position(|(topic, _)| *topic == "connection");
+            if let Some((topic, message)) = will.and_then(|i| self.up.remove(i)) {
+                self.hear(topic, &message);
+            }
+            self.down.clear();
+            return;
+        }
+        for (topic, message) in std::mem::take(&mut self.up) {
+            // Only states travel at most once and unkept.
+            let lost = topic == "state" && self.loses > 0 && self.dice.once_in(self.loses);
+            if !lost {
+                self.hear(topic, &message);
+            }
+        }
+        for (topic, payload) in std::mem::take(&mut self.down) {
+            if self.loses > 0 && self.dice.once_in(self.loses) {
+                continue;
+            }
+            if topic == "order" {
+                self.robot.on_order(&payload);
+            } else {
+                self.robot.on_instant_actions(&payload);
+            }
+        }
+    }
+
+    fn hear(&mut self, topic: &str, message: &Value) {
+        let out = self
+            .link
+            .hear(topic, message.to_string().as_bytes(), self.at());
+        self.take(out);
+    }
+
+    fn interrupt(&mut self, interrupt: &Interrupt) -> bool {
+        let (ack, out) = self.link.interrupt(interrupt, self.at());
+        self.take(out);
+        ack.is_accepted()
+    }
+
+    // --- the fleet ---------------------------------------------------------------
+
+    fn take(&mut self, out: Vec<Out>) {
+        for out in out {
+            match out {
+                Out::Order(payload) => self.down.push_back(("order", payload)),
+                Out::Instant(payload) => self.down.push_back(("instantActions", payload)),
+                Out::Announce(announce) => {
+                    self.boot = Some(announce.boot_id.clone());
+                    self.init();
+                }
+                Out::State(state) => {
+                    self.state = Some(*state);
+                    self.read_state();
+                }
+                Out::Event(RobotTaskEvent::TaskFailed { task_id, error, .. }) => {
+                    if self
+                        .job
+                        .as_ref()
+                        .is_some_and(|job| job.spec.task_id == task_id)
+                    {
+                        self.end_failed(&error);
+                    }
+                }
+                Out::Event(_) => {}
+            }
+        }
+    }
+
+    fn init(&mut self) {
+        let init = InitRobot {
+            robot_id: self.robot_id,
+            boot_id: self.boot.clone().unwrap(),
+            fleet_epoch: format!("run-{}", self.run),
+            reclaim: Vec::new(),
+            layout_current: Some(BundleNotice {
+                kind: "layout".into(),
+                map: MAP.into(),
+                hash: HASH.into(),
+                size: 1,
+                url: String::new(),
+            }),
+            layout_next: None,
+            emergency_stop: self.fleet_stop,
+            paused: self.held_by_traffic,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 1,
+            robot_settings: None,
+            robot_settings_generation: 0,
+        };
+        let out = self.link.init(&init, self.at());
+        self.take(out);
+    }
+
+    fn end_failed(&mut self, error: &str) {
+        let job = self.job.take().unwrap();
+        let done = self.truly_done.contains(&job.spec.task_id);
+        // An order with its action ahead cannot be told more after a restart.
+        let cannot_be_told = job.restored && job.spec.equipment.is_some();
+        // Nor can a restarted fleet always tell that a stop is over: it ends the work.
+        let taken_for_stopped = job.restored && error == EMERGENCY_STOP;
+        if !job.called_off && !cannot_be_told && !taken_for_stopped {
+            self.job = Some(job);
+            self.fail(&format!(
+                "the work failed for no reason ({error}); truly done: {done}"
+            ));
+        }
+        self.retry_at = self.now + 1.0;
+    }
+
+    fn read_state(&mut self) {
+        let state = self.state.as_ref().unwrap();
+        for task in &state.completed_tasks {
+            if !self.truly_done.contains(task) {
+                self.fail(&format!("{task} is told as done and is not"));
+            }
+        }
+        let Some(job) = &mut self.job else { return };
+        let task = job.spec.task_id;
+        if state.completed_tasks.contains(&task) {
+            self.done.insert(task);
+            self.job = None;
+            self.done_in_calm += u32::from(self.calm());
+        } else if state.executing_task == Some(task) {
+            job.seen = self.now;
+            job.receipt = None;
+        }
+    }
+
+    fn fleet(&mut self) {
+        if self.job.is_none() {
+            self.give_work();
+            return;
+        }
+        let answer = {
+            let job = self.job.as_mut().unwrap();
+            job.receipt.as_mut().and_then(DispatchReceipt::try_take)
+        };
+        match answer {
+            Some(Ok(AdapterAck::Accepted)) => {
+                let job = self.job.as_mut().unwrap();
+                job.receipt = None;
+                job.seen = self.now;
+            }
+            Some(_) => {
+                self.job = None;
+                self.retry_at = self.now + 1.0;
+                return;
+            }
+            None => {}
+        }
+        let more = self.dice.once_in(10);
+        let job = self.job.as_mut().unwrap();
+        let last = u32::try_from(job.spec.route.len() - 1).unwrap();
+        if more && job.receipt.is_none() && job.released < last {
+            job.released += 1;
+            job.revision += 1;
+        }
+        if self.now - job.seen > LOST_AFTER_S && self.away_until.is_none() {
+            // Nothing is said of it: allowed only of work called off or never taken.
+            let excused = job.called_off || job.receipt.is_some() || job.restored;
+            if !excused || self.truly_done.contains(&job.spec.task_id) && !job.called_off {
+                self.fail("the robot's work is never told of again");
+            }
+            self.job = None;
+            return;
+        }
+        // The fleet tells a release again until the robot says it holds it.
+        let held = self.state.as_ref().and_then(|s| s.release);
+        let released = job.released;
+        if job.receipt.is_none() && held.is_none_or(|held| held.until < released) {
+            let release = Interrupt::Release {
+                task_id: job.spec.task_id,
+                attempt: job.spec.attempt,
+                revision: job.revision,
+                released_until: released,
+                released_beyond_mm: 0,
+                route_hash: route_hash(job.spec.layout.as_ref(), false, false, &job.spec.route),
+            };
+            self.interrupt(&release);
+        }
+    }
+
+    fn give_work(&mut self) {
+        let ready = self.state.as_ref().is_some_and(|s| {
+            !s.paused
+                && s.executing_task.is_none()
+                && s.localized
+                && !s.alarms.iter().any(|a| a.blocks_work == Some(true))
+        });
+        let free = !self.held_by_traffic && !self.fleet_stop && self.away_until.is_none();
+        if !ready || !free || self.now < self.retry_at {
+            return;
+        }
+        // From where the fleet believes the robot to be.
+        let x = self.state.as_ref().unwrap().x;
+        let near = |i: &usize| {
+            let at = 5.0 * f64::from(u32::try_from(*i).unwrap());
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "millimetres of a 20 m line"
+            )]
+            let mm = ((at - x).abs() * 1000.0) as i64;
+            mm
+        };
+        let from = (0..LINE.len()).min_by_key(near).unwrap();
+        let to = self.dice.below(LINE.len());
+        let mut route: Vec<String> = Vec::new();
+        let mut i = from;
+        route.push(LINE[i].to_owned());
+        while i != to {
+            i = if to > i { i + 1 } else { i - 1 };
+            route.push(LINE[i].to_owned());
+        }
+        self.tasks += 1;
+        let laden = !self.robot.events().loads.is_empty();
+        let kind = match (self.dice.once_in(2), laden) {
+            (true, _) => "navigate",
+            (false, true) => "drop",
+            (false, false) => "pick",
+        };
+        let mut spec = TaskSpec::new(Uuid::from_u128(self.tasks), kind);
+        if kind != "navigate" {
+            spec.equipment = Some(EquipmentStep {
+                equipment_id: "EQ-1".into(),
+                port: "P-1".into(),
+                contact_node: LINE[to].into(),
+                level: None,
+                contact_offset: None,
+                dock_tolerance: None,
+                direction: None,
+                protocol: None,
+                comm_id: None,
+                retries: 0,
+                slot: None,
+            });
+        }
+        spec.route = route;
+        spec.layout = Some(LayoutRef {
+            map: MAP.into(),
+            hash: HASH.into(),
+        });
+        let released = u32::try_from(self.dice.below(spec.route.len())).unwrap();
+        spec.released_until = Some(released);
+        spec.attempt = 1;
+        let (receipt, out) = self.link.dispatch(&spec, self.at());
+        self.job = Some(Job {
+            spec,
+            released,
+            revision: 0,
+            receipt: Some(receipt),
+            called_off: false,
+            restored: false,
+            seen: self.now,
+        });
+        self.take(out);
+    }
+}
+
+fn play(seeds: std::ops::Range<u64>) {
+    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as u64;
+    let done: usize = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..workers)
+            .map(|worker| {
+                let mine = seeds.clone().filter(move |seed| seed % workers == worker);
+                scope.spawn(move || {
+                    mine.map(|seed| Play::new(seed).run().done.len())
+                        .sum::<usize>()
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|part| part.join().expect("a rule broke"))
+            .sum()
+    });
+    assert!(done > 0);
+}
+
+#[test]
+fn whatever_the_link_does_the_fleet_and_the_robot_agree_on_the_work() {
+    play(0..300);
+}
+
+#[test]
+#[ignore = "minutes on every core, for a change of the adapter"]
+fn whatever_the_link_does_over_many_more_runs() {
+    play(1_000..21_000);
+}

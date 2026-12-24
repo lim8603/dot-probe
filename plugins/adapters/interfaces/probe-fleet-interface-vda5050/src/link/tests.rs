@@ -857,6 +857,32 @@ fn a_restarted_fleet_leaves_a_pause_a_person_set_after_traffics() {
     assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
 }
 
+/// A restarted fleet that lets traffic's pause go before it heard the robot waits for
+/// the robot's word: the pause it stands in may be a stop.
+#[test]
+fn a_pause_is_ended_only_once_the_robot_said_whose_it_is() {
+    for (id, ends) in [("old.hold.3", true), ("old.stop.3", false)] {
+        for by_init in [true, false] {
+            let mut bench = Bench::new();
+            bench.connect();
+            bench.factsheet(&[]);
+            bench.init(|init| init.paused = !by_init);
+            if !by_init {
+                assert!(bench.interrupt(&Interrupt::Resume));
+            }
+            let sent = bench.instants();
+            assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+            bench.state["instantActionStates"] =
+                json!([{"actionId": id, "actionStatus": "FINISHED"}]);
+            bench.state["paused"] = json!(true);
+            bench.say();
+            let sent = bench.instants();
+            let ended = sent.iter().any(|(kind, _)| kind == "stopPause");
+            assert_eq!(ended, ends, "{id} {by_init}");
+        }
+    }
+}
+
 /// The standard lets a robot stay quiet for 30 s. It is asked for its state before
 /// the fleet takes it for lost, and told to clear the list the asking fills.
 #[test]
@@ -1102,6 +1128,30 @@ fn an_order_taken_up_at_its_end_is_not_called_off() {
     bench.state["actionStates"][0]["actionStatus"] = json!("FINISHED");
     bench.say();
     assert_eq!(bench.report().completed_tasks, [work.task_id]);
+}
+
+/// Told to give its order up, a robot may drive to the next node first and report
+/// only the way there. A fleet that takes the order up then does not take that node
+/// for its end.
+#[test]
+fn an_order_cut_short_is_not_done_where_it_stops() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C"], 2);
+    let _ = before.dispatch(&work);
+    let mut order = before.orders().remove(0);
+    order.nodes.truncate(2);
+    order.edges.truncate(1);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.state = before.state.clone();
+    bench.say();
+    bench.init(|_| {});
+    bench.hold(&order, 2);
+    assert!(bench.report().completed_tasks.is_empty());
+    assert_eq!(bench.failure(), PATH_DROPPED);
 }
 
 /// An order that ended otherwise is not told as done too, though the robot stands
