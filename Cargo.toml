@@ -79,6 +79,8 @@ members = [
     # ADR-016 R1: servers/ = hexagon (drive simulation server, many virtual robots; ADR-070)
     "servers/robot-sim",
 ]
+# Third-party source with its own fixes; its lints and tests are its authors'.
+exclude = ["vendor"]
 
 [workspace.package]
 edition = "2024"
@@ -227,6 +229,10 @@ wasm-bindgen = "0.2"
 serde-wasm-bindgen = "0.6"
 js-sys = "0.3"
 getrandom = { version = "0.2", features = ["js"] }
+
+# The published rumqttd 0.20.0 with fixes of our own (vendor/README.md).
+[patch.crates-io]
+rumqttd = { path = "vendor/rumqttd" }
 
 # Build profile — debug info trimmed.
 #
