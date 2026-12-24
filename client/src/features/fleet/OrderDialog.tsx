@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -159,6 +159,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
     </Stack>
   );
 }
+
+/** Robots a refused order is named by before the rest are counted, so its name stays short. */
+const NAMED_ROBOTS_SHOWN = 3;
 
 /** Location field: picks one place from the mixed zone and equipment list, by typing part of it. */
 function LocationSelect({
@@ -477,8 +480,10 @@ function OrderForm({
 
   // Whether this opening is on screen when its order's answer comes. The dialog may be closed while
   // the order is out, as a fleet slow to answer must not hold the person off the monitoring screen.
+  // A layout effect, as a passive one may be cleaned up only after the screen has gone: an answer in
+  // between would be written into the removed form and lost.
   const onScreen = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onScreen.current = open;
     return () => {
       onScreen.current = false;
@@ -570,13 +575,24 @@ function OrderForm({
       return;
     }
 
-    const order = sw
+    const ordered = sw
       ? t('order.named.sw', { line: sw.line.name, version: sw.version })
       : what === 'move'
         ? t('order.named.move', { dest: locLabel(moveDest) })
         : what === 'job'
           ? t('order.named.job', { template: currentJobTemplate?.name ?? '' })
           : t('order.named.carry', { origin: locLabel(carryOrigin), dest: locLabel(carryDest) });
+    // Orders to one place differ by the robots they name; one that names none is said without.
+    const named = sw ? sw.robots : body?.robot ? [body.robot] : [];
+    const shown = named.slice(0, NAMED_ROBOTS_SHOWN).join(', ');
+    const rest = named.length - NAMED_ROBOTS_SHOWN;
+    const order =
+      named.length === 0
+        ? ordered
+        : t('order.named.withRobots', {
+            order: ordered,
+            robots: rest > 0 ? t('order.named.moreRobots', { robots: shown, count: rest }) : shown,
+          });
     // With the dialog gone there is no form to say it in, so a toast says which order and why.
     const refused = (reason: string) => {
       if (onScreen.current) setRejects([reason]);

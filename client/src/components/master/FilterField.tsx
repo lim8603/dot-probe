@@ -16,10 +16,11 @@ interface SearchFieldProps {
   onKeyDown?: KeyboardEventHandler;
   /** Takes its own line above a list rather than a share of a toolbar. */
   block?: boolean;
+  disabled?: boolean;
 }
 
 /** Search field with a leading magnifier; the placeholder names it. */
-export function SearchField({ placeholder, defaultValue, value, onChange, onKeyDown, block }: SearchFieldProps) {
+export function SearchField({ placeholder, defaultValue, value, onChange, onKeyDown, block, disabled }: SearchFieldProps) {
   return (
     <TextField
       placeholder={placeholder}
@@ -27,6 +28,7 @@ export function SearchField({ placeholder, defaultValue, value, onChange, onKeyD
       value={value}
       onChange={(e) => onChange(e.target.value.trim())}
       onKeyDown={onKeyDown}
+      disabled={disabled}
       sx={block ? { flex: 'none', width: '100%' } : { flex: '1 1 140px', minWidth: 100 }}
       slotProps={{
         htmlInput: { 'aria-label': placeholder },

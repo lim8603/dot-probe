@@ -1236,7 +1236,9 @@
       "sw": "{{line}} {{version}} 업데이트 주문",
       "move": "이동 주문 · {{dest}}",
       "carry": "운반 주문 · {{origin}} → {{dest}}",
-      "job": "작업양식 주문 · {{template}}"
+      "job": "작업양식 주문 · {{template}}",
+      "withRobots": "{{order}} · {{robots}}",
+      "moreRobots": "{{robots}} 외 {{count}}대"
     },
     "refusedAway": "{{order}} — {{reason}}",
     "notice": {
