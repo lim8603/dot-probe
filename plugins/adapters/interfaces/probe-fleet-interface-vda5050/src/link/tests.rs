@@ -616,6 +616,7 @@ fn a_pause_is_asked_for_until_the_robot_lists_it() {
     // The fleet came back and holds the robot for nothing: its own pause goes.
     bench.connect();
     bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.say();
     bench.instant_of("stopPause");
 
     let mut bench = Bench::ready();
@@ -682,6 +683,7 @@ fn a_pause_the_robot_still_brakes_for_counts_as_one() {
     bench.say();
     bench.connect();
     bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.say();
     bench.instant_of("stopPause");
 }
 
@@ -881,6 +883,115 @@ fn a_pause_is_ended_only_once_the_robot_said_whose_it_is() {
             assert_eq!(ended, ends, "{id} {by_init}");
         }
     }
+}
+
+/// The id of the `number`th action a fleet run asked for as `why`.
+fn asked_by(run: Uuid, why: &str, number: u32) -> String {
+    format!("{run}.{why}.{number}")
+}
+
+/// A person pauses the robot after a pause of traffic's is over, whichever fleet run
+/// asked for that one and for its end. Only a person ends it.
+#[test]
+fn a_pause_a_person_set_is_left_standing() {
+    let runs = [Uuid::now_v7(), Uuid::now_v7()];
+    let of_two_runs = [asked_by(runs[0], "hold", 5), asked_by(runs[1], "go", 1)];
+    let of_one_run = [asked_by(runs[0], "hold", 1), asked_by(runs[0], "go", 2)];
+    let of_none_to_end_it = [asked_by(runs[0], "hold", 1), String::new()];
+    for (ids, hears_it_drive) in [
+        (&of_two_runs, false),
+        (&of_two_runs, true),
+        (&of_one_run, false),
+        (&of_none_to_end_it, true),
+    ] {
+        let mut bench = Bench::ready();
+        for id in ids.iter().filter(|id| !id.is_empty()) {
+            bench.lists("startPause", id, "FINISHED");
+        }
+        if hears_it_drive {
+            bench.say();
+        }
+        bench.state["paused"] = json!(true);
+        bench.say();
+        for ask in [Interrupt::Pause, Interrupt::Resume] {
+            assert!(bench.interrupt(&ask));
+            bench.pass(AGAIN_AFTER);
+            bench.say();
+        }
+        let sent = bench.instants();
+        let pauses = sent.iter().filter(|(kind, _)| kind.ends_with("Pause"));
+        assert_eq!(pauses.count(), 0, "{ids:?} {hears_it_drive}: {sent:?}");
+    }
+}
+
+/// A robot a person or the emergency stop has standing is held for traffic once that is
+/// over, if traffic still wants it to stand.
+#[test]
+fn traffic_holds_the_robot_once_another_pause_is_over() {
+    for (stopped, resumed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut bench = Bench::ready();
+        if stopped {
+            assert!(bench.interrupt(&Interrupt::EmergencyStop));
+            let id = bench.instant_of("startPause");
+            bench.lists("startPause", &id, "FINISHED");
+        }
+        bench.state["paused"] = json!(true);
+        bench.say();
+        bench.interrupt(&Interrupt::Resume);
+        assert!(bench.interrupt(&Interrupt::Pause));
+        if resumed {
+            bench.interrupt(&Interrupt::Resume);
+        }
+        let early = bench.instants();
+        assert!(
+            early.iter().all(|(kind, _)| !kind.ends_with("Pause")),
+            "{early:?}"
+        );
+        bench.state["paused"] = json!(false);
+        bench.say();
+        let sent = bench.instants();
+        let held = sent.iter().any(|(kind, _)| kind == "startPause");
+        assert_eq!(held, !resumed, "stopped {stopped}: {sent:?}");
+        assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+    }
+}
+
+/// What the robot refused changed nothing: a stop asked for twice stands though the
+/// second was refused, a pause whose end was refused is ended again in a while, and a
+/// refused pause is not why the robot stands.
+#[test]
+fn a_refused_pause_or_end_of_one_counts_for_nothing() {
+    let before = Uuid::now_v7();
+    let mut bench = Bench::ready();
+    bench.lists("startPause", &asked_by(before, "stop", 1), "FINISHED");
+    bench.lists("startPause", &asked_by(before, "stop", 2), "FAILED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.link.stopped());
+
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    bench.lists("stopPause", &go, "FAILED");
+    bench.say();
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+    bench.pass(AGAIN_AFTER);
+    bench.say();
+    assert_ne!(bench.instant_of("stopPause"), go);
+
+    let mut bench = Bench::ready();
+    bench.lists("startPause", &asked_by(before, "hold", 1), "FAILED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
 }
 
 /// The standard lets a robot stay quiet for 30 s. It is asked for its state before
@@ -1233,6 +1344,7 @@ fn a_reclaim_verdict_is_carried_out() {
                 action,
             }];
         });
+        bench.say();
         let sent = bench.instants();
         let first = sent.first().map(|(kind, _)| kind.as_str());
         assert_eq!(first, asks, "{action:?}");
