@@ -1296,6 +1296,7 @@ fn a_charger_in_a_dock_the_robot_cannot_drive_is_passed_over() {
             follows_curves: false,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
             kinematics,
             transfer_sides_mrad: sides.to_vec(),
             depart_mrad: 87,
@@ -1347,6 +1348,7 @@ fn docking_loader(robot: Uuid, x: f64, sides: &[i32]) -> RobotInput {
         follows_curves: false,
         joins_links: false,
         stops_on_links: false,
+        takes_speed_caps: true,
         kinematics: Kinematics::Differential,
         transfer_sides_mrad: sides.to_vec(),
         depart_mrad: 87,
@@ -2003,6 +2005,7 @@ fn a_robot_that_drives_no_curve_is_asked_only_a_straight_rejoin() {
             follows_curves,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
         });
         tick(&mut core, std::slice::from_ref(&input));
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
@@ -2041,6 +2044,7 @@ fn a_mecanum_robot_is_asked_a_rejoin_onto_a_node_beside_it() {
             follows_curves: true,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
         });
         tick(&mut core, std::slice::from_ref(&input));
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
@@ -2376,6 +2380,7 @@ fn a_curve_let_on_holds_the_node_beside_it_within_the_tick() {
             follows_curves: true,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
         });
         robot.route_next = Some(next);
         robot.reported_executing = Some(task);
@@ -2461,6 +2466,7 @@ fn a_curve_and_a_node_its_bulge_reaches_are_held_as_one() {
             follows_curves: true,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
         });
         robot.route_next = Some(next);
         robot.reported_executing = Some(task);
@@ -2591,6 +2597,7 @@ fn a_robot_paused_on_a_curve_is_let_go_past_the_stretch_beside_a_robot() {
             follows_curves: true,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
         });
         on_curve.route_next = Some(2);
         on_curve.reported_task = Some(task);

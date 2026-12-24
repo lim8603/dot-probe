@@ -53,9 +53,11 @@ use std::time::Duration;
 
 use probe_event_stream::EventStream;
 use probe_event_stream_redis::RedisEventStream;
+use probe_fleet_interface::capability::Channel;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_fleet_interface_conduit::ConduitHub;
 use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
+use probe_fleet_interface_vda5050::hub::Vda5050Hub;
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
 use probe_fleet_server::lease::{self, HaMode, LeaseLost, LeaseTerms, LoopBeat};
@@ -66,9 +68,9 @@ use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
 use probe_fleet_server::recorder::RecorderHandle;
 use probe_fleet_server::replication::{self, SyncGuard};
 use probe_fleet_server::retention_config::RetentionConfig;
-use probe_fleet_server::runtime::{FleetRuntime, RunState, WorldInstall};
+use probe_fleet_server::runtime::{ChannelRequest, FleetRuntime, RunState, WorldInstall};
 use probe_fleet_server::serve::{
-    ConduitConnector, FleetServerHandle, ReplaySources, ServerCommand, serve, spawn_fleet_loop,
+    FleetServerHandle, ReplaySources, RobotConnector, ServerCommand, serve, spawn_fleet_loop,
 };
 use probe_fleet_server::session::RobotSession;
 use probe_fleet_server::task::{Task, TaskDag};
@@ -528,15 +530,21 @@ fn nav_caps() -> Capabilities {
     caps
 }
 
-/// Embedded conduit MQTT broker (ADR-053), started on its own thread when
+/// The fleet's links to its embedded broker, one to each channel robots speak over it.
+struct Hubs {
+    conduit: ConduitHub,
+    vda5050: Vda5050Hub,
+}
+
+/// Embedded MQTT broker of the robots (ADR-053), started on its own thread when
 /// `CONDUIT_MQTT_LISTEN` names a bind address (e.g. `0.0.0.0:1883`). Returns the
-/// fleet's link to it, or `None` when conduit MQTT is not configured.
+/// fleet's links to it, or `None` when it is not configured.
 ///
 /// Robots dial the listener; the fleet does not. Under mTLS the broker keeps every
 /// client that dials it inside the topics its certificate names
 /// (`/tenants/{robot}/`), and the fleet needs the topics of all its robots, so it
 /// holds an in-process link the broker leaves unconfined.
-fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Error + Send + Sync>> {
+fn start_conduit_broker() -> Result<Option<Hubs>, Box<dyn std::error::Error + Send + Sync>> {
     let Ok(listen) = std::env::var("CONDUIT_MQTT_LISTEN") else {
         return Ok(None);
     };
@@ -558,7 +566,7 @@ fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Erro
         probe_tls::env_path(probe_tls::ENV_CLIENT_CA),
     )?;
     let tls_on = broker_tls.is_some();
-    let hub = start_broker(addr, broker_tls)?;
+    let hubs = start_broker(addr, broker_tls)?;
     println!(
         "conduit MQTT broker (rumqttd) listening on {addr} (CONDUIT_MQTT_LISTEN){}",
         if tls_on {
@@ -567,18 +575,18 @@ fn start_conduit_broker() -> Result<Option<ConduitHub>, Box<dyn std::error::Erro
             ""
         }
     );
-    Ok(Some(hub))
+    Ok(Some(hubs))
 }
 
 /// Starts the rumqttd broker on `addr` on its own thread and returns the fleet's
-/// link to it.
+/// links to it.
 ///
 /// Blocks until the broker accepts connections, so a robot told the fleet is up
 /// finds the listener there.
 fn start_broker(
     addr: std::net::SocketAddr,
     broker_tls: Option<rumqttd::TlsConfig>,
-) -> Result<ConduitHub, String> {
+) -> Result<Hubs, String> {
     use std::collections::HashMap;
     // rumqttd binds on a thread of its own and only logs a failed bind, and the
     // readiness dial below would then reach whoever holds the port. Binding here
@@ -613,7 +621,11 @@ fn start_broker(
     };
     let mut broker = rumqttd::Broker::new(config);
     // Before `start`, which never returns and takes the broker with it.
-    let hub = ConduitHub::attach(&broker).map_err(|e| format!("conduit MQTT broker: {e}"))?;
+    let refused = |e| format!("conduit MQTT broker: {e}");
+    let hubs = Hubs {
+        conduit: ConduitHub::attach(&broker).map_err(refused)?,
+        vda5050: Vda5050Hub::attach(&broker).map_err(refused)?,
+    };
     std::thread::spawn(move || {
         if let Err(e) = broker.start() {
             eprintln!("conduit MQTT broker stopped: {e}");
@@ -630,7 +642,7 @@ fn start_broker(
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    Ok(hub)
+    Ok(hubs)
 }
 
 /// The broker's listener TLS, decided by the same `probe_tls` rule as the gRPC
@@ -691,7 +703,7 @@ fn broker_dial_addr(listen: std::net::SocketAddr) -> std::net::SocketAddr {
 /// listeners.
 async fn wire_robot_links(
     runtime: &mut FleetRuntime,
-) -> Result<(Option<ConduitConnector>, Listening), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(Option<RobotConnector>, Listening), Box<dyn std::error::Error + Send + Sync>> {
     let conduit = wire_conduit_robots(runtime)?;
     let shelf = runtime.bundle_shelf();
     let files: Listening = match wire_bundle_files(&shelf).await? {
@@ -785,28 +797,41 @@ fn conduit_robot_ids() -> Result<Vec<Uuid>, Box<dyn std::error::Error + Send + S
         .collect()
 }
 
-/// Start the embedded conduit broker (if configured) and return the connector
-/// that opens a conduit channel to one robot through it — what the gRPC layer uses
-/// for robots whose roster declares `conduit`. Robots named by the
+/// Start the embedded broker (if configured) and return the connector that opens the
+/// channel one robot declares through it, conduit or VDA 5050. Robots named by the
 /// `CONDUIT_MQTT_ROBOTS` override are connected here and registered as a
 /// [`RobotSession`], the same seam the stub robots use (ADR-053). `None` when
 /// `CONDUIT_MQTT_LISTEN` is unset.
 fn wire_conduit_robots(
     runtime: &mut FleetRuntime,
-) -> Result<Option<ConduitConnector>, Box<dyn std::error::Error + Send + Sync>> {
-    let Some(hub) = start_conduit_broker()? else {
+) -> Result<Option<RobotConnector>, Box<dyn std::error::Error + Send + Sync>> {
+    let Some(hubs) = start_conduit_broker()? else {
         return Ok(None);
     };
-    let connector: ConduitConnector = Arc::new(move |robot_id| {
-        let adapter = hub
-            .adapter(robot_id, nav_caps())
-            .map_err(|e| format!("conduit robot {robot_id}: {e}"))?;
-        Ok(Box::new(adapter) as Box<dyn probe_fleet_interface::FleetInterfacePort>)
+    let shelf = runtime.bundle_shelf();
+    let layouts: probe_fleet_interface_vda5050::link::Layouts =
+        Arc::new(move |hash| shelf.get(probe_world::BUNDLE_KIND_LAYOUT, hash));
+    let connector: RobotConnector = Arc::new(move |request| {
+        let (id, serial) = (request.robot_id, &request.serial_number);
+        let failed = |e| format!("robot {serial}: {e}");
+        Ok(match request.channel {
+            Channel::Conduit => Box::new(hubs.conduit.adapter(id, nav_caps()).map_err(failed)?)
+                as Box<dyn probe_fleet_interface::FleetInterfacePort>,
+            Channel::Vda5050 => Box::new(
+                hubs.vda5050
+                    .adapter(id, serial, nav_caps(), Arc::clone(&layouts))
+                    .map_err(failed)?,
+            ),
+        })
     });
     for (i, robot_id) in conduit_robot_ids()?.into_iter().enumerate() {
-        let adapter = connector(robot_id)?;
-        let session =
-            RobotSession::new(adapter).with_serial_number(format!("CONDUIT-{:02}", i + 1));
+        let request = ChannelRequest {
+            serial_number: format!("CONDUIT-{:02}", i + 1),
+            robot_id,
+            channel: Channel::Conduit,
+        };
+        let adapter = connector(&request)?;
+        let session = RobotSession::new(adapter).with_serial_number(request.serial_number);
         runtime.register_robot(session);
         println!(
             "conduit robot {robot_id} (CONDUIT-{:02}) channel open on the embedded broker",
@@ -2563,7 +2588,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         outbox,
     );
     if let Some(connector) = conduit {
-        handle = handle.with_conduit(connector);
+        handle = handle.with_connector(connector);
     }
     handle = handle.with_stream_lag(stream_lag);
     spawn_replication_alarms(&handle);

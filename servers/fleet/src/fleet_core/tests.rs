@@ -328,6 +328,7 @@ pub(super) fn announcing_drive(robot: RobotInput, follows_curves: bool) -> Robot
         follows_curves,
         joins_links: false,
         stops_on_links: false,
+        takes_speed_caps: true,
     });
     robot
 }

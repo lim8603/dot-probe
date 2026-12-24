@@ -179,7 +179,7 @@ fn a_robot_starting_up_is_nowhere() {
 #[test]
 fn progress_reads_as_the_node_the_robot_drives_to_next() {
     let progress = Progress {
-        reached: Some(2),
+        next: Some(3),
         released: Some(4),
         revision: 3,
     };

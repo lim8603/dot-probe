@@ -58,6 +58,7 @@ fn order() -> Order {
     );
     let route = Route {
         map_id: "floor-1".into(),
+        lead_in: false,
         nodes: vec![
             node("a", 0.0, None),
             node("b", 2.0, Some(4.0)),
@@ -105,6 +106,7 @@ fn instant_actions_pass_their_schema() {
     let mut book_cancel = {
         let route = Route {
             map_id: "floor-1".into(),
+            lead_in: false,
             nodes: vec![RouteNode {
                 id: "a".into(),
                 x: 0.0,

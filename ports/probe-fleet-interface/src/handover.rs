@@ -268,6 +268,10 @@ impl RobotAnnounce {
 /// Angles are whole milliradians: the announcement is compared for change, and
 /// a float would leave it without `Eq`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing a robot does or not, said apart from the others"
+)]
 pub struct AnnouncedDrive {
     pub kinematics: Kinematics,
     /// The faces its transfer devices work through, each as an angle from the
@@ -294,6 +298,17 @@ pub struct AnnouncedDrive {
     /// See ADR-113.
     #[serde(default)]
     pub stops_on_links: bool,
+    /// Whether it holds its speed to a cap on a stretch it was already let drive
+    /// ([`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap)). A robot that speaks
+    /// the contract does; one behind a channel with no way to say it does not, and
+    /// is sent none: a cap smooths traffic, and what keeps robots apart is the
+    /// release. See ADR-103.
+    #[serde(default = "yes")]
+    pub takes_speed_caps: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// What a robot's hardware can do at all, axis by axis: the ceiling its drive

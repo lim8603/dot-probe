@@ -20,8 +20,8 @@ use crate::order::task_of;
 /// counts nodes of the order, which only the sender can place on the route.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// The route index of the last node traversed.
-    pub reached: Option<u32>,
+    /// The route index of the node it drives to next.
+    pub next: Option<u32>,
     /// The route index of the last node the robot says it may drive to.
     pub released: Option<u32>,
     /// The fleet's number for that release.
@@ -66,7 +66,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         executing_task: task_under_way(state),
         executing_mission: None,
         completed_tasks: Vec::new(),
-        route_next: progress.reached.map(|reached| reached + 1),
+        route_next: progress.next,
         release: progress.released.map(|until| ReleaseHeld {
             revision: progress.revision,
             until,

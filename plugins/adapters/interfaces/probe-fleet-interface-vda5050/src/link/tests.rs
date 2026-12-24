@@ -1,0 +1,844 @@
+use std::collections::BTreeSet;
+
+use probe_fleet_interface::handover::ReclaimVerdict;
+use probe_fleet_interface::{EquipmentStep, HandoverReport};
+use probe_world::LayoutBundle;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::messages::Order;
+
+const HASH: &str = "h1";
+
+/// A - B - C along y = 0, 10 m apart; C to D is a curve.
+fn bundle() -> Vec<u8> {
+    let node = |id: &str, x: f64, y: f64| {
+        json!({"id": id, "x": x, "y": y, "theta": 0.0, "constraints": [],
+               "service_point": false, "enabled": true})
+    };
+    let link = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to, "speed_limit": null, "cost": null,
+               "enabled": true})
+    };
+    let mut bend = link("CD", "C", "D");
+    bend["trajectory"] = json!({
+        "degree": 2, "knot_vector": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        "control_points": [{"x": 20.0, "y": 0.0}, {"x": 30.0, "y": 0.0}, {"x": 30.0, "y": 10.0}]
+    });
+    let bundle = json!({
+        "format": probe_world::LAYOUT_FORMAT, "map": "floor-1", "frame": "cad",
+        "node_arrival_radius": 0.2,
+        "nodes": [node("A", 0.0, 0.0), node("B", 10.0, 0.0), node("C", 20.0, 0.0),
+                  node("D", 30.0, 10.0)],
+        "links": [link("AB", "A", "B"), link("BC", "B", "C"), bend],
+    });
+    let bundle: LayoutBundle = serde_json::from_value(bundle).unwrap();
+    bundle.to_bytes()
+}
+
+fn layout_ref() -> LayoutRef {
+    LayoutRef {
+        map: "floor-1".into(),
+        hash: HASH.into(),
+    }
+}
+
+fn notice(hash: &str) -> BundleNotice {
+    BundleNotice {
+        kind: "layout".into(),
+        map: "floor-1".into(),
+        hash: hash.into(),
+        size: 1,
+        url: String::new(),
+    }
+}
+
+/// The fleet's side of one channel, with a robot the test speaks for.
+struct Bench {
+    link: RobotLink,
+    now: Now,
+    state: Value,
+    /// Everything that came out and was not taken yet.
+    out: Vec<Out>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let layouts: Layouts = Arc::new(|_: &str| Some(Arc::from(bundle())));
+        let mut state: Value =
+            serde_json::from_str(include_str!("../../tests/least_state.json")).unwrap();
+        state["mobileRobotPosition"] =
+            json!({"x": 0.0, "y": 0.0, "theta": 0.0, "mapId": "floor-1", "localized": true});
+        Self {
+            link: RobotLink::new(Uuid::from_u128(1), "VR-001", layouts),
+            now: Now {
+                at: Instant::now(),
+                wall_ms: 1_766_577_600_000,
+            },
+            state,
+            out: Vec::new(),
+        }
+    }
+
+    /// A robot that connected, said what it can do and took the fleet's handover.
+    fn ready() -> Self {
+        let mut bench = Self::new();
+        bench.connect();
+        bench.factsheet(&["order.edges.trajectory"]);
+        bench.say();
+        bench.init(|_| {});
+        bench.out.clear();
+        bench
+    }
+
+    fn hear(&mut self, topic: &str, message: &Value) {
+        let out = self
+            .link
+            .hear(topic, message.to_string().as_bytes(), self.now);
+        self.out.extend(out);
+    }
+
+    fn connection(&mut self, state: &str) {
+        let message = json!({
+            "headerId": 1, "timestamp": "2026-12-24T12:00:00.000Z", "version": "3.0.1",
+            "manufacturer": "Maker", "serialNumber": "VR-001", "connectionState": state,
+        });
+        self.hear("connection", &message);
+    }
+
+    fn connect(&mut self) {
+        self.connection("ONLINE");
+    }
+
+    fn factsheet(&mut self, reads: &[&str]) {
+        let reads: Vec<Value> = reads
+            .iter()
+            .map(|p| json!({"parameter": p, "support": "SUPPORTED"}))
+            .collect();
+        let act = |name: &str, scope: &str| json!({"actionType": name, "actionScopes": [scope]});
+        let sheet = json!({
+            "headerId": 1, "timestamp": "2026-12-24T12:00:00.000Z", "version": "3.0.1",
+            "manufacturer": "Maker", "serialNumber": "VR-001",
+            "typeSpecification": {"seriesName": "Mover", "mobileRobotKinematics": "DIFFERENTIAL",
+                                  "maximumLoadMass": 100.0},
+            "physicalParameters": {"maximumSpeed": 1.5, "maximumAcceleration": 0.5,
+                                   "maximumDeceleration": 0.5, "width": 0.6, "length": 0.9},
+            "protocolFeatures": {"optionalParameters": reads, "mobileRobotActions": [
+                act("pick", "NODE"), act("drop", "NODE"), act("clearInstantActions", "INSTANT"),
+            ]},
+        });
+        self.hear("factsheet", &sheet);
+    }
+
+    /// The robot publishes its state as it stands.
+    fn say(&mut self) {
+        let state = self.state.clone();
+        self.hear("state", &state);
+    }
+
+    fn init(&mut self, change: impl FnOnce(&mut InitRobot)) {
+        let mut init = InitRobot {
+            robot_id: Uuid::from_u128(1),
+            boot_id: self.link.boot_id.clone(),
+            fleet_epoch: "run-1".into(),
+            reclaim: Vec::new(),
+            layout_current: Some(notice(HASH)),
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 1,
+            robot_settings: None,
+            robot_settings_generation: 0,
+        };
+        change(&mut init);
+        let out = self.link.init(&init, self.now);
+        self.out.extend(out);
+    }
+
+    fn pass(&mut self, time: Duration) {
+        self.now.at += time;
+        self.now.wall_ms += i64::try_from(time.as_millis()).unwrap();
+        let out = self.link.tick(self.now);
+        self.out.extend(out);
+    }
+
+    fn dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
+        let (receipt, out) = self.link.dispatch(task, self.now);
+        self.out.extend(out);
+        receipt
+    }
+
+    fn interrupt(&mut self, interrupt: &Interrupt) -> bool {
+        let (ack, out) = self.link.interrupt(interrupt, self.now);
+        self.out.extend(out);
+        ack.is_accepted()
+    }
+
+    fn orders(&mut self) -> Vec<Order> {
+        self.take(|out| match out {
+            Out::Order(payload) => Some(serde_json::from_slice(payload).unwrap()),
+            _ => None,
+        })
+    }
+
+    /// The instant actions sent, as their type and id.
+    fn instants(&mut self) -> Vec<(String, String)> {
+        let sent: Vec<InstantActions> = self.take(|out| match out {
+            Out::Instant(payload) => Some(serde_json::from_slice(payload).unwrap()),
+            _ => None,
+        });
+        sent.into_iter()
+            .flat_map(|m| m.actions)
+            .map(|a| (a.action_type, a.action_id))
+            .collect()
+    }
+
+    fn instant_of(&mut self, action: &str) -> String {
+        let sent = self.instants();
+        let found = sent.iter().find(|(kind, _)| kind == action);
+        found
+            .unwrap_or_else(|| panic!("no {action} in {sent:?}"))
+            .1
+            .clone()
+    }
+
+    fn events(&mut self) -> Vec<RobotTaskEvent> {
+        self.take(|out| match out {
+            Out::Event(event) => Some(event.clone()),
+            _ => None,
+        })
+    }
+
+    /// The error of the one task that ended other than well.
+    fn failure(&mut self) -> String {
+        match &self.events()[..] {
+            [RobotTaskEvent::TaskFailed { error, .. }] => error.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The latest report, and forgets those before it.
+    fn report(&mut self) -> RobotStateUpdated {
+        let mut all = self.take(|out| match out {
+            Out::State(state) => Some((**state).clone()),
+            _ => None,
+        });
+        all.pop().expect("a report")
+    }
+
+    fn take<T>(&mut self, pick: impl Fn(&Out) -> Option<T>) -> Vec<T> {
+        let taken = self.out.iter().filter_map(&pick).collect();
+        self.out.retain(|out| pick(out).is_none());
+        taken
+    }
+
+    /// The robot takes `order` and has traversed its node numbered `at`.
+    fn hold(&mut self, order: &Order, at: u32) {
+        let node = order.nodes.iter().find(|n| n.sequence_id == at);
+        self.state["orderId"] = json!(order.order_id);
+        self.state["orderUpdateId"] = json!(order.order_update_id);
+        if let Some(node) = node {
+            self.state["lastNodeId"] = json!(node.node_id);
+            self.state["lastNodeSequenceId"] = json!(at);
+        }
+        let left = |sequence: u32| sequence > at;
+        self.state["nodeStates"] = order
+            .nodes
+            .iter()
+            .filter(|n| left(n.sequence_id))
+            .map(|n| json!({"nodeId": n.node_id, "sequenceId": n.sequence_id, "released": n.released}))
+            .collect();
+        self.state["edgeStates"] = order
+            .edges
+            .iter()
+            .filter(|e| left(e.sequence_id))
+            .map(|e| json!({"edgeId": e.edge_id, "sequenceId": e.sequence_id, "released": e.released}))
+            .collect();
+        self.state["actionStates"] = order
+            .nodes
+            .iter()
+            .flat_map(|n| &n.actions)
+            .map(|a| json!({"actionId": a.action_id, "actionType": a.action_type, "actionStatus": "WAITING"}))
+            .collect();
+        self.say();
+    }
+
+    /// The robot gives its order up and says so.
+    fn clear_order(&mut self) {
+        self.state["nodeStates"] = json!([]);
+        self.state["edgeStates"] = json!([]);
+        self.state["actionStates"] = json!([]);
+        self.say();
+    }
+
+    fn lists(&mut self, action: &str, id: &str, status: &str) {
+        let entry = json!({"actionId": id, "actionType": action, "actionStatus": status});
+        self.state["instantActionStates"]
+            .as_array_mut()
+            .unwrap()
+            .push(entry);
+    }
+}
+
+fn task(route: &[&str], released: u32) -> TaskSpec {
+    let mut task = TaskSpec::new(Uuid::from_u128(7), "navigate");
+    task.route = route.iter().map(|id| (*id).to_owned()).collect();
+    task.layout = Some(layout_ref());
+    task.released_until = Some(released);
+    task.attempt = 1;
+    task
+}
+
+fn release(task: &TaskSpec, revision: u32, until: u32) -> Interrupt {
+    Interrupt::Release {
+        task_id: task.task_id,
+        attempt: task.attempt,
+        revision,
+        released_until: until,
+        released_beyond_mm: 0,
+        route_hash: route_hash(task.layout.as_ref(), false, false, &task.route),
+    }
+}
+
+fn accepted(receipt: &mut DispatchReceipt) -> Option<bool> {
+    receipt
+        .try_take()
+        .map(|answer| answer.expect("an answer").is_accepted())
+}
+
+fn reason(receipt: DispatchReceipt) -> String {
+    match receipt.wait().unwrap() {
+        AdapterAck::Rejected { reason } => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn codes(robot: &RobotStateUpdated) -> BTreeSet<&str> {
+    robot.alarms.iter().map(|a| a.code.as_str()).collect()
+}
+
+/// The adapter announces the robot once it knows what it can do, and reports the
+/// handover taken as the robot's.
+#[test]
+fn a_robot_that_connects_is_announced_and_takes_the_handover() {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&["order.edges.trajectory"]);
+    let announced = bench.take(|out| match out {
+        Out::Announce(announce) => Some((**announce).clone()),
+        _ => None,
+    });
+    let [announce] = &announced[..] else {
+        panic!("{announced:?}")
+    };
+    assert!(announce.speaks_contract());
+    assert_eq!(announce.capabilities, ["load_handling"]);
+    let drive = announce.drive.as_ref().unwrap();
+    assert!(drive.follows_curves && !drive.takes_speed_caps && !drive.stops_on_links);
+
+    bench.say();
+    assert_eq!(bench.report().handover.handover_boot_id, None);
+    bench.init(|_| {});
+    let HandoverReport {
+        boot_id,
+        handover_boot_id,
+        layout_active,
+        wall_clock_ms,
+        ..
+    } = bench.report().handover;
+    assert_eq!(boot_id.as_deref(), Some(announce.boot_id.as_str()));
+    assert_eq!(handover_boot_id, boot_id);
+    assert_eq!(layout_active.unwrap().layout, Some(layout_ref()));
+    assert!(wall_clock_ms.is_some());
+}
+
+/// Lost on the way, an order goes out again with the same content until the robot
+/// says it holds it, and only then is the dispatch answered.
+#[test]
+fn an_order_goes_out_again_until_the_robot_says_it_holds_it() {
+    let mut bench = Bench::ready();
+    let mut receipt = bench.dispatch(&task(&["A", "B", "C"], 1));
+    let first = bench.orders().remove(0);
+    let released: Vec<bool> = first.nodes.iter().map(|n| n.released).collect();
+    assert_eq!(released, [true, true, false]);
+    bench.pass(AGAIN_AFTER);
+    let again = bench.orders().remove(0);
+    assert_eq!((&again.nodes, &again.edges), (&first.nodes, &first.edges));
+    assert_eq!(again.order_update_id, 0);
+    assert_eq!(accepted(&mut receipt), None, "the robot has said nothing");
+
+    bench.hold(&again, 0);
+    assert_eq!(accepted(&mut receipt), Some(true));
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(Uuid::from_u128(7)));
+    assert_eq!(robot.route_next, Some(1));
+    assert_eq!(robot.release.unwrap().until, 1);
+    bench.pass(AGAIN_AFTER);
+    assert!(bench.orders().is_empty(), "nothing is owed");
+}
+
+/// An answer the fleet waited for in vain is not chased for ever, and the next
+/// dispatch takes the order's place.
+#[test]
+fn an_order_nobody_answers_is_let_go() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    bench.pass(ANSWER_WITHIN);
+    bench.orders();
+    bench.pass(AGAIN_AFTER);
+    assert!(bench.orders().is_empty());
+    let mut other = task(&["A", "B"], 1);
+    other.task_id = Uuid::from_u128(8);
+    let _ = bench.dispatch(&other);
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// A release reaches the robot as an update from the end of what it holds. The fleet
+/// is told of it once the robot says it holds it.
+#[test]
+fn a_release_grows_the_order_and_counts_once_held() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&release(&work, 3, 2)));
+    let update = bench.orders().remove(0);
+    assert_eq!(update.order_update_id, 1);
+    assert_eq!(update.nodes[0].node_id, "B");
+    assert!(update.nodes.iter().all(|n| n.released));
+    bench.say();
+    let held = bench.report().release.unwrap();
+    assert_eq!((held.until, held.revision), (1, 0), "not held yet");
+    bench.hold(&update, 2);
+    let robot = bench.report();
+    let held = robot.release.unwrap();
+    assert_eq!((held.until, held.revision), (2, 3));
+    assert_eq!(robot.route_next, Some(2));
+}
+
+/// A release that names another route or try is left, as the contract has it.
+#[test]
+fn a_release_of_another_route_is_left() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let mut other = work.clone();
+    other.route = vec!["A".into(), "B".into()];
+    bench.interrupt(&release(&other, 1, 2));
+    other = work;
+    other.attempt = 2;
+    bench.interrupt(&release(&other, 1, 2));
+    assert!(bench.orders().is_empty());
+}
+
+#[test]
+fn a_finished_order_is_reported_as_the_task_done() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 2);
+    let robot = bench.report();
+    assert_eq!(robot.completed_tasks, [Uuid::from_u128(7)]);
+    assert_eq!(robot.executing_task, None);
+    assert!(bench.events().is_empty());
+}
+
+/// Standing off the route's first node, a robot refuses an order that starts there.
+/// It is led in from where it stands, and the fleet's indices do not shift.
+#[test]
+fn a_robot_off_its_first_node_is_led_in() {
+    let mut bench = Bench::ready();
+    bench.state["mobileRobotPosition"]["x"] = json!(-2.0);
+    bench.say();
+    let work = task(&["A", "B", "C"], 0);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    let start = order.nodes[0].node_position.as_ref().unwrap();
+    assert_eq!((start.x, start.y), (-2.0, 0.0));
+    let ways: Vec<(&str, bool)> = order
+        .nodes
+        .iter()
+        .map(|n| (n.node_id.as_str(), n.released))
+        .collect();
+    assert_eq!(
+        ways,
+        [("before.A", true), ("A", true), ("B", false), ("C", false)]
+    );
+    bench.hold(&order, 0);
+    let robot = bench.report();
+    assert_eq!(robot.route_next, Some(0), "on its way to the first node");
+    assert_eq!(robot.release.unwrap().until, 0);
+    bench.interrupt(&release(&work, 1, 1));
+    let update = bench.orders().remove(0);
+    assert_eq!(update.nodes[0].node_id, "A");
+    bench.hold(&update, 2);
+    assert_eq!(bench.report().route_next, Some(1));
+}
+
+#[test]
+fn work_the_robot_cannot_take_is_refused_with_the_reason() {
+    let mut bench = Bench::ready();
+    let mut other = task(&["A", "B"], 1);
+    other.layout = None;
+    let answer = bench.dispatch(&other);
+    assert_eq!(reason(answer), LAYOUT_MISMATCH);
+    let mut lift = task(&["A"], 0);
+    lift.task_type = "scan".into();
+    let answer = bench.dispatch(&lift);
+    assert!(reason(answer).contains("scan"));
+    bench.factsheet(&[]);
+    let answer = bench.dispatch(&task(&["C", "D"], 1));
+    assert!(reason(answer).contains("curve"));
+    assert!(bench.orders().is_empty());
+
+    let mut bench = Bench::new();
+    let (answer, _) = bench.link.dispatch(&task(&["A"], 0), bench.now);
+    assert!(matches!(answer.wait(), Err(AdapterError::NotConnected(_))));
+}
+
+/// An order of its maker's or another fleet's is not taken from the robot.
+#[test]
+fn a_robot_on_an_order_of_others_is_busy() {
+    let mut bench = Bench::ready();
+    bench.state["orderId"] = json!("theirs");
+    bench.state["nodeStates"] = json!([{"nodeId": "x", "sequenceId": 2, "released": true}]);
+    bench.say();
+    let answer = bench.dispatch(&task(&["A", "B"], 1));
+    assert_eq!(reason(answer), BUSY);
+}
+
+/// The robot's refusal of a new order answers the dispatch; one of an update leaves
+/// the robot driving what it holds, so the order is called off before the fleet
+/// hears that the task ended.
+#[test]
+fn a_refused_order_answers_and_a_refused_update_is_called_off() {
+    let refusal = |bench: &mut Bench, order: &Order| {
+        bench.state["errors"] = json!([{
+            "errorType": "VALIDATION_FAILURE", "errorLevel": "WARNING",
+            "errorReferences": [
+                {"referenceKey": "orderId", "referenceValue": order.order_id},
+                {"referenceKey": "orderUpdateId",
+                 "referenceValue": order.order_update_id.to_string()}],
+        }]);
+        bench.say();
+    };
+    let mut bench = Bench::ready();
+    let receipt = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    refusal(&mut bench, &order);
+    assert!(reason(receipt).starts_with("VALIDATION_FAILURE"));
+
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    bench.interrupt(&release(&work, 1, 2));
+    let update = bench.orders().remove(0);
+    refusal(&mut bench, &update);
+    bench.instant_of("cancelOrder");
+    assert!(bench.events().is_empty(), "it still drives");
+    bench.clear_order();
+    assert_eq!(bench.failure(), PATH_REFUSED);
+}
+
+/// A cancel is told until the robot has given the order up, as one action, and one
+/// left unanswered stands as an alarm.
+#[test]
+fn a_cancel_is_told_again_until_the_robot_stands_without_the_order() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let cancel = Interrupt::CancelTask {
+        task_id: work.task_id,
+    };
+    assert!(bench.interrupt(&cancel));
+    let id = bench.instant_of("cancelOrder");
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(bench.instant_of("cancelOrder"), id);
+    bench.pass(CANCEL_WITHIN);
+    bench.say();
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    let other = Interrupt::CancelTask {
+        task_id: Uuid::from_u128(99),
+    };
+    assert!(!bench.interrupt(&other), "it holds no such task");
+}
+
+/// A pause goes out until the robot lists it, and its end does not lift a pause a
+/// person set.
+#[test]
+fn a_pause_is_asked_for_until_the_robot_lists_it() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let id = bench.instant_of("startPause");
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(bench.instant_of("startPause"), id);
+    bench.lists("startPause", &id, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.instants();
+    bench.pass(AGAIN_AFTER);
+    assert!(
+        bench
+            .instants()
+            .iter()
+            .all(|(kind, _)| kind != "startPause")
+    );
+
+    // The fleet came back and holds the robot for nothing: its own pause goes.
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.instant_of("stopPause");
+
+    let mut bench = Bench::ready();
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(bench.instants().iter().all(|(kind, _)| kind != "stopPause"));
+}
+
+/// The standard has no emergency stop to ask for. The robot is paused and its order
+/// called off, that is said, and traffic does not let it go.
+#[test]
+fn an_emergency_stop_pauses_and_only_a_person_ends_it() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let sent = bench.instants();
+    let id = &sent
+        .iter()
+        .find(|(kind, _)| kind == "startPause")
+        .unwrap()
+        .1;
+    assert!(sent.iter().any(|(kind, _)| kind == "cancelOrder"));
+    assert!(!bench.interrupt(&Interrupt::Resume), "just told to stop");
+    bench.lists("startPause", id, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.clear_order();
+    assert_eq!(bench.failure(), EMERGENCY_STOP);
+    let robot = bench.report();
+    assert!(codes(&robot).contains(STOPPED_BY_PAUSE));
+    assert_eq!(robot.fault, probe_fleet_interface::RobotFaultState::None);
+    assert!(!bench.interrupt(&Interrupt::Resume));
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(bench.instants().iter().all(|(kind, _)| kind != "stopPause"));
+
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+}
+
+/// The standard lets a robot stay quiet for 30 s. It is asked for its state before
+/// the fleet takes it for lost, and told to clear the list the asking fills.
+#[test]
+fn a_quiet_robot_is_asked_for_its_state() {
+    let mut bench = Bench::ready();
+    bench.pass(Duration::from_secs(1));
+    assert!(bench.instants().is_empty());
+    let mut ids = BTreeSet::new();
+    for _ in 0..CLEAR_AFTER {
+        bench.pass(ASK_STATE_AFTER);
+        let id = bench.instant_of("stateRequest");
+        bench.lists("stateRequest", &id, "FINISHED");
+        ids.insert(id);
+        bench.say();
+    }
+    assert_eq!(ids.len(), CLEAR_AFTER, "each is a request of its own");
+    bench.pass(Duration::from_millis(200));
+    bench.instant_of("clearInstantActions");
+}
+
+#[test]
+fn a_robot_gone_from_the_broker_is_asked_nothing() {
+    let mut bench = Bench::ready();
+    bench.connection("CONNECTION_BROKEN");
+    bench.pass(ASK_STATE_AFTER);
+    assert!(bench.out.is_empty(), "{:?}", bench.out);
+    let answer = bench.dispatch(&task(&["A", "B"], 1));
+    assert!(matches!(answer.wait(), Err(AdapterError::NotConnected(_))));
+}
+
+/// What keeps work from the robot is said, by the layout it reports and an alarm.
+#[test]
+fn a_robot_without_the_fleets_map_says_so_and_takes_no_work() {
+    let mut bench = Bench::ready();
+    bench.state["maps"] = json!([
+        {"mapId": "floor-1", "mapVersion": "1", "mapStatus": "DISABLED"}
+    ]);
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.handover.layout_active.as_ref().unwrap().layout, None);
+    assert!(codes(&robot).contains(MAP_NOT_ENABLED));
+    let answer = bench.dispatch(&task(&["A", "B"], 1));
+    assert_eq!(reason(answer), MAP_NOT_ENABLED);
+}
+
+#[test]
+fn a_robot_that_sends_no_factsheet_is_asked_and_named() {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.say();
+    assert!(bench.out.is_empty(), "the factsheet may be on its way");
+    bench.pass(ASK_FACTS_AFTER);
+    bench.instant_of("factsheetRequest");
+    bench.say();
+    let robot = bench.report();
+    assert!(codes(&robot).contains(NO_FACTSHEET));
+    assert!(robot.alarms[0].refuses_work());
+}
+
+#[test]
+fn a_robot_with_another_serial_is_shown_and_given_no_work() {
+    let mut bench = Bench::ready();
+    bench.state["serialNumber"] = json!("VR-999");
+    bench.say();
+    let robot = bench.report();
+    let alarm = robot
+        .alarms
+        .iter()
+        .find(|a| a.code == SERIAL_MISMATCH)
+        .unwrap();
+    assert!(alarm.refuses_work());
+    assert_eq!(alarm.params["says"], "VR-999");
+}
+
+/// A new layout is switched on once the robot holds no order planned on the old one.
+#[test]
+fn a_new_layout_waits_for_the_order_under_way() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let sync = SyncRobot {
+        robot_id: Uuid::from_u128(1),
+        hash: "x".into(),
+        scope: SyncScope::Layout {
+            current: Some(notice("h2")),
+            next: None,
+        },
+        fleet_epoch: "run-1".into(),
+        generation: 2,
+    };
+    bench.out.extend(bench.link.sync(&sync, bench.now));
+    let active = |robot: RobotStateUpdated| robot.handover.layout_active.unwrap().layout;
+    assert_eq!(active(bench.report()).unwrap().hash, HASH);
+    bench.hold(&order, 2);
+    assert_eq!(active(bench.report()).unwrap().hash, "h2");
+}
+
+/// A restarted fleet finds the robot on its order. It follows it from the robot's
+/// report, releases more of it, and counts the route as the fleet does.
+#[test]
+fn a_restarted_fleet_goes_on_with_the_order_the_robot_carries() {
+    for from in [0.0, -2.0] {
+        let mut before = Bench::ready();
+        before.state["mobileRobotPosition"]["x"] = json!(from);
+        before.say();
+        let work = task(&["A", "B", "C", "D"], 1);
+        let _ = before.dispatch(&work);
+        let order = before.orders().remove(0);
+        let at_a = if from == 0.0 { 0 } else { 2 };
+        before.hold(&order, at_a);
+
+        let mut bench = Bench::new();
+        bench.state = before.state.clone();
+        bench.connect();
+        bench.factsheet(&["order.edges.trajectory"]);
+        bench.say();
+        let robot = bench.report();
+        assert_eq!(robot.executing_task, Some(work.task_id));
+        assert_eq!(robot.route_next, Some(1));
+        assert_eq!(robot.release.unwrap().until, 1);
+        assert_eq!(robot.held_route, None, "what lies behind is not known");
+        bench.init(|_| {});
+        bench.interrupt(&release(&work, 4, 3));
+        let update = bench.orders().remove(0);
+        assert_eq!(update.order_id, order.order_id);
+        assert_eq!(update.order_update_id, 1);
+        let ids: Vec<&str> = update.nodes.iter().map(|n| n.node_id.as_str()).collect();
+        assert_eq!(ids, ["B", "C", "D"]);
+        assert_eq!(update.nodes[0].sequence_id, at_a + 2);
+        assert!(update.edges[1].trajectory.is_some());
+        bench.hold(&update, at_a + 6);
+        assert_eq!(bench.report().completed_tasks, [work.task_id]);
+    }
+}
+
+/// The parameters of an action still ahead are not in the robot's report, so an
+/// order with one cannot be released further: it is called off, to go out again.
+#[test]
+fn an_order_that_cannot_be_told_more_is_called_off() {
+    let mut before = Bench::ready();
+    let mut work = task(&["A", "B", "C"], 1);
+    work.task_type = "pick".into();
+    work.equipment = Some(EquipmentStep {
+        equipment_id: "EQ-1".into(),
+        port: "P-1".into(),
+        contact_node: "C".into(),
+        level: None,
+        contact_offset: None,
+        dock_tolerance: None,
+        direction: None,
+        protocol: None,
+        comm_id: None,
+        retries: 0,
+        slot: None,
+    });
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.instants();
+    bench.interrupt(&release(&work, 1, 2));
+    assert!(bench.orders().is_empty());
+    bench.instant_of("cancelOrder");
+    bench.clear_order();
+    assert_eq!(bench.failure(), PATH_DROPPED);
+}
+
+/// The fleet's word on the order a robot came back with is carried out.
+#[test]
+fn a_reclaim_verdict_is_carried_out() {
+    for (action, asks) in [
+        (ReclaimAction::Continue, None),
+        (ReclaimAction::Cancel, Some("cancelOrder")),
+        (ReclaimAction::Hold, Some("startPause")),
+    ] {
+        let mut bench = Bench::ready();
+        let work = task(&["A", "B"], 1);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        bench.connect();
+        bench.init(|init| {
+            init.reclaim = vec![ReclaimVerdict {
+                task_id: work.task_id,
+                action,
+            }];
+        });
+        let sent = bench.instants();
+        let first = sent.first().map(|(kind, _)| kind.as_str());
+        assert_eq!(first, asks, "{action:?}");
+    }
+}

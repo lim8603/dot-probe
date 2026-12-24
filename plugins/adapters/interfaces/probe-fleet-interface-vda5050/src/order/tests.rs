@@ -11,6 +11,7 @@ fn header() -> Header {
 fn route(nodes: u8) -> Route {
     Route {
         map_id: "floor-1".into(),
+        lead_in: false,
         nodes: (0..nodes)
             .map(|i| RouteNode {
                 id: format!("n{i}"),
@@ -232,9 +233,9 @@ fn a_number_left_from_an_earlier_order_is_not_progress() {
     state.last_node_sequence_id = 8;
     state.last_node_id = "elsewhere".into();
     assert_eq!(book.read(&state), Outcome::UnderWay);
-    assert_eq!(book.reached(), Some(0));
+    assert_eq!(book.next(), Some(1));
     book.read(&holding(&order, 6));
-    assert_eq!(book.reached(), Some(3));
+    assert_eq!(book.next(), Some(4));
 }
 
 /// The task is done once the last node is traversed and its action finished, not
@@ -246,7 +247,7 @@ fn an_order_is_done_with_its_last_action() {
     let mut state = holding(&order, 4);
     state.action_states[0].action_status = ActionStatus::Running;
     assert_eq!(book.read(&state), Outcome::UnderWay);
-    assert_eq!(book.reached(), Some(2));
+    assert_eq!(book.next(), Some(3));
     state.action_states[0].action_status = ActionStatus::Finished;
     assert_eq!(book.read(&state), Outcome::Done);
 }
@@ -403,7 +404,7 @@ fn a_robot_waiting_at_the_end_of_its_base_still_holds_the_order() {
     let mut book = book(5, 1, Vec::new());
     let order = book.message(header());
     assert_eq!(book.read(&holding(&order, 2)), Outcome::UnderWay);
-    assert_eq!(book.reached(), Some(1));
+    assert_eq!(book.next(), Some(2));
 }
 
 #[test]

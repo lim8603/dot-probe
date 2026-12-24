@@ -5,14 +5,25 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-description = "VDA 5050 3.0.1 messages, and the translation between them and the fleet's tasks and robot states (no MQTT I/O)."
+description = "VDA 5050 3.0.1 messages, and the fleet's adapter for the robots that speak it."
 
 [dependencies]
 probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
+probe-motion = { path = "../../../../core/probe-motion" }
+probe-world = { path = "../../../../core/probe-world" }
+chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+# The fleet's seat on the broker embedded in its own process (`hub`): the one its
+# conduit robots are on, built with the same features (ADR-053).
+rumqttd = { workspace = true, features = ["validate-tenant-prefix"], optional = true }
+
+[features]
+embedded-broker = ["dep:rumqttd"]
 
 [dev-dependencies]
 # Checks messages against the standard's schemas. No network: its default features fetch.

@@ -1,0 +1,182 @@
+//! The fleet's layout as the way an order drives: where its nodes are, and how each
+//! link between them is driven.
+
+use std::collections::HashMap;
+
+use probe_fleet_interface::LayoutRef;
+use probe_world::{LayoutBundle, LayoutLink, OrientationType};
+
+use crate::facts::Facts;
+use crate::messages::ControlPoint;
+use crate::order::{Heading, Route, RouteLink, RouteNode, trajectory};
+
+/// How near (m) its first node a robot has to stand for the order to start there.
+/// Farther off, the order starts where the robot stands and leads to that node. The
+/// standard leaves the distance to the robot, so this is about how exactly a robot
+/// stops on a node.
+const ON_NODE_M: f64 = 0.05;
+
+/// One layout, ready to look nodes and links up in.
+#[derive(Debug)]
+pub struct Layout {
+    reference: LayoutRef,
+    nodes: HashMap<String, (f64, f64)>,
+    links: HashMap<String, HashMap<String, LayoutLink>>,
+}
+
+impl Layout {
+    /// Reads the bundle bytes the fleet names `reference`.
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with the bytes.
+    pub fn read(reference: LayoutRef, bytes: &[u8]) -> Result<Self, String> {
+        let bundle = LayoutBundle::from_bytes(bytes).map_err(|e| e.to_string())?;
+        let nodes = bundle
+            .nodes
+            .into_iter()
+            .map(|n| (n.id, (n.x, n.y)))
+            .collect();
+        let mut links: HashMap<String, HashMap<String, LayoutLink>> = HashMap::new();
+        for link in bundle.links.into_iter().filter(|l| l.enabled) {
+            links
+                .entry(link.from.clone())
+                .or_default()
+                .entry(link.to.clone())
+                .or_insert(link);
+        }
+        Ok(Self {
+            reference,
+            nodes,
+            links,
+        })
+    }
+
+    #[must_use]
+    pub const fn reference(&self) -> &LayoutRef {
+        &self.reference
+    }
+
+    /// The way through `ids` for a robot that stands at `from`, with a lead-in when
+    /// that is off the first of them. Without `from` it starts at the first.
+    ///
+    /// # Errors
+    ///
+    /// Why the robot cannot be sent it: a node or link this layout lacks, or a link
+    /// that has to be driven in a way the robot does not take orders for. Leaving
+    /// that out of the order would have it drive the link another way.
+    pub fn route(
+        &self,
+        ids: &[String],
+        from: Option<(f64, f64)>,
+        facts: &Facts,
+    ) -> Result<Route, String> {
+        let mut nodes = Vec::with_capacity(ids.len() + 1);
+        for id in ids {
+            let (x, y) = *self
+                .nodes
+                .get(id)
+                .ok_or_else(|| format!("the layout has no node `{id}`"))?;
+            nodes.push(RouteNode {
+                id: id.clone(),
+                x,
+                y,
+                theta: None,
+            });
+        }
+        let mut links = Vec::with_capacity(ids.len());
+        for pair in ids.windows(2) {
+            let link = self
+                .links
+                .get(&pair[0])
+                .and_then(|to| to.get(&pair[1]))
+                .ok_or_else(|| {
+                    format!("the layout has no link from `{}` to `{}`", pair[0], pair[1])
+                })?;
+            links.push(as_edge(link, facts)?);
+        }
+        let off = from
+            .zip(nodes.first())
+            .filter(|((x, y), first)| (x - first.x).hypot(y - first.y) > ON_NODE_M);
+        let lead_in = off.is_some();
+        if let Some(((x, y), first)) = off {
+            let to = first.id.clone();
+            nodes.insert(
+                0,
+                RouteNode {
+                    id: format!("before.{to}"),
+                    x,
+                    y,
+                    theta: None,
+                },
+            );
+            links.insert(
+                0,
+                RouteLink {
+                    id: format!("to.{to}"),
+                    ..RouteLink::default()
+                },
+            );
+        }
+        Ok(Route {
+            map_id: self.reference.map.clone(),
+            lead_in,
+            nodes,
+            links,
+        })
+    }
+}
+
+fn as_edge(link: &LayoutLink, facts: &Facts) -> Result<RouteLink, String> {
+    let id = &link.id;
+    let slower = link.speed_limit.filter(|limit| *limit < facts.max_speed);
+    if slower.is_some() && !facts.reads("order.edges.maximumSpeed") {
+        return Err(format!(
+            "link `{id}` has a speed limit, and the robot reads none in an order"
+        ));
+    }
+    let drive = link.drive.unwrap_or_default();
+    let forward = drive.orientation_type == OrientationType::Tangential && drive.orientation == 0.0;
+    let turns = facts.reads("order.edges.orientation");
+    if !forward && !turns {
+        return Err(format!(
+            "link `{id}` is not driven forward, and the robot reads no heading in an order"
+        ));
+    }
+    let heading = turns.then_some(match drive.orientation_type {
+        OrientationType::Global => Heading::Map(drive.orientation),
+        OrientationType::Tangential => Heading::Path(drive.orientation),
+    });
+    let curve = match &link.trajectory {
+        None => None,
+        Some(_) if !facts.follows_curves() => {
+            return Err(format!(
+                "link `{id}` is a curve, and the robot follows none"
+            ));
+        }
+        Some(curve) => {
+            let points = curve
+                .control_points
+                .iter()
+                .map(|p| ControlPoint {
+                    x: p.x,
+                    y: p.y,
+                    weight: p.weight,
+                })
+                .collect();
+            let degree = u32::try_from(curve.degree).unwrap_or(u32::MAX);
+            let curve = trajectory(degree, &curve.knot_vector, points)
+                .ok_or_else(|| format!("link `{id}` has a curve with no length"))?;
+            Some(curve)
+        }
+    };
+    Ok(RouteLink {
+        id: id.clone(),
+        max_speed: slower,
+        heading,
+        curve,
+    })
+}
+
+#[cfg(test)]
+mod tests;

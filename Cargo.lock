@@ -3172,12 +3172,17 @@ dependencies = [
 name = "probe-fleet-interface-vda5050"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "jsonschema",
  "probe-fleet-interface",
  "probe-math",
+ "probe-motion",
+ "probe-world",
+ "rumqttd",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "tracing",
  "uuid",
 ]
 
@@ -3202,6 +3207,7 @@ dependencies = [
  "probe-fleet-interface",
  "probe-fleet-interface-conduit",
  "probe-fleet-interface-stub",
+ "probe-fleet-interface-vda5050",
  "probe-host-interface",
  "probe-motion",
  "probe-orchestration",

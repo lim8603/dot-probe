@@ -54,6 +54,11 @@ pub struct RouteLink {
 pub struct Route {
     /// The map the coordinates are on, by the name the robot knows it.
     pub map_id: String,
+    /// The first node is the place the robot stands on, off every node, and the
+    /// first link the straight way from there: the fleet's route starts at the
+    /// second. The standard has a robot refuse an order whose first node it does not
+    /// stand on.
+    pub lead_in: bool,
     pub nodes: Vec<RouteNode>,
     /// One fewer than the nodes.
     pub links: Vec<RouteLink>,
@@ -118,11 +123,27 @@ struct Sent {
     until: u32,
 }
 
+/// What the order id of a route with a [lead-in](Route::lead_in) ends in: a
+/// restarted fleet reads from it which node its own route starts at.
+const LEAD_IN: &str = ".in";
+
+/// The most nodes an order taken up from a robot's report may have. A route is
+/// tens of nodes; a number read off a broken report must not size a list.
+const MOST_NODES: u32 = 10_000;
+
 /// A task under way as an order.
+///
+/// Route indices going in and coming out count the fleet's own route, without a
+/// lead-in.
 #[derive(Debug, Clone)]
 pub struct OrderBook {
     id: String,
     route: Route,
+    /// How many nodes come before the fleet's route: 1 with a lead-in.
+    lead: u32,
+    /// Whether the route past the base is known well enough to release more of it:
+    /// not on an order taken up from a report, until [`Self::learn`].
+    known: bool,
     /// Done on the route's last node, in this order.
     actions: Vec<Action>,
     last: u32,
@@ -150,6 +171,7 @@ pub fn order_id(task: Uuid, attempt: u32) -> String {
 #[must_use]
 pub fn task_of(order_id: &str) -> Option<(Uuid, u32)> {
     let (task, attempt) = order_id.split_once('.')?;
+    let attempt = attempt.strip_suffix(LEAD_IN).unwrap_or(attempt);
     Some((Uuid::parse_str(task).ok()?, attempt.parse().ok()?))
 }
 
@@ -180,14 +202,20 @@ impl OrderBook {
             .ok()
             .filter(|last| last.checked_mul(2).is_some())
             .ok_or(RouteError::TooLong)?;
-        let id = order_id(task, attempt);
+        let mut id = order_id(task, attempt);
+        if route.lead_in {
+            id.push_str(LEAD_IN);
+        }
+        let lead = u32::from(route.lead_in);
         for (i, action) in actions.iter_mut().enumerate() {
             action.action_id = format!("{id}.{i}");
         }
-        let until = released.min(last);
+        let until = released.saturating_add(lead).min(last);
         Ok(Self {
             id,
             route,
+            lead,
+            known: true,
             actions,
             last,
             sent: Sent {
@@ -203,9 +231,129 @@ impl OrderBook {
         })
     }
 
+    /// The order `state`'s robot carries, taken up from its report alone, as after a
+    /// fleet restart; `None` when it is not an order of this fleet's.
+    ///
+    /// The report names the nodes ahead but not where they are, so the order can be
+    /// followed and cancelled at once and released further only after
+    /// [`Self::learn`].
+    #[must_use]
+    pub fn resumed(state: &State) -> Option<Self> {
+        task_of(&state.order_id)?;
+        let at = state.last_node_sequence_id / 2;
+        let left = || state.node_states.iter().map(|n| n.sequence_id / 2);
+        let next = left().min();
+        let last = left().max().unwrap_or(at);
+        if last > MOST_NODES {
+            return None;
+        }
+        let traversed = next.map_or(at, |next| next.saturating_sub(1));
+        let until = state
+            .node_states
+            .iter()
+            .filter(|n| n.released)
+            .map(|n| n.sequence_id / 2)
+            .max()
+            .unwrap_or(traversed);
+        let blank = RouteNode {
+            id: String::new(),
+            x: 0.0,
+            y: 0.0,
+            theta: None,
+        };
+        let mut nodes = vec![blank; last as usize + 1];
+        nodes[traversed as usize].id.clone_from(&state.last_node_id);
+        for node in &state.node_states {
+            nodes[(node.sequence_id / 2) as usize]
+                .id
+                .clone_from(&node.node_id);
+        }
+        let ours = format!("{}.", state.order_id);
+        let actions = state
+            .action_states
+            .iter()
+            .filter(|a| a.action_id.starts_with(&ours))
+            .map(|a| Action {
+                action_type: a.action_type.clone().unwrap_or_default(),
+                action_id: a.action_id.clone(),
+                blocking_type: BlockingType::Hard,
+                action_parameters: Vec::new(),
+            })
+            .collect();
+        let lead_in = state.order_id.ends_with(LEAD_IN);
+        Some(Self {
+            id: state.order_id.clone(),
+            route: Route {
+                map_id: String::new(),
+                lead_in,
+                links: vec![RouteLink::default(); last as usize],
+                nodes,
+            },
+            lead: u32::from(lead_in),
+            known: until == last,
+            actions,
+            last,
+            sent: Sent {
+                update: state.order_update_id,
+                from: until,
+                until,
+            },
+            held: true,
+            taken: true,
+            released: until,
+            reached: None,
+            cancel: None,
+        })
+    }
+
+    /// The nodes from the end of the base to the order's end, by id: what
+    /// [`Self::learn`] needs the places of. `None` when nothing is missing, or what
+    /// is cannot be had: an action still in the horizon goes out again with every
+    /// update, and the report does not say its parameters.
+    #[must_use]
+    pub fn unknown_ahead(&self) -> Option<Vec<String>> {
+        (!self.known && self.actions.is_empty()).then(|| {
+            self.route.nodes[self.sent.until as usize..]
+                .iter()
+                .map(|n| n.id.clone())
+                .collect()
+        })
+    }
+
+    /// Takes the places of the nodes [`Self::unknown_ahead`] named, and the links
+    /// between them. A route of another length is left.
+    pub fn learn(&mut self, ahead: Route) {
+        let from = self.sent.until as usize;
+        if self.known || ahead.nodes.len() != self.route.nodes.len() - from {
+            return;
+        }
+        self.route.map_id = ahead.map_id;
+        self.route.nodes.splice(from.., ahead.nodes);
+        self.route.links.splice(from.., ahead.links);
+        self.known = true;
+    }
+
+    /// Whether the fleet has released more than the robot can be told.
+    #[must_use]
+    pub const fn cannot_grow(&self) -> bool {
+        !self.known && self.released > self.sent.until
+    }
+
     #[must_use]
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// Whether the robot has ever said it holds the order.
+    #[must_use]
+    pub const fn taken(&self) -> bool {
+        self.taken
+    }
+
+    /// Whether the robot has been told to give the order up.
+    #[must_use]
+    pub const fn cancelling(&self) -> bool {
+        self.cancel.is_some()
     }
 
     /// Whether the robot has yet to report holding the message sent last, so the
@@ -220,30 +368,34 @@ impl OrderBook {
     #[must_use]
     pub const fn released_to_robot(&self) -> Option<u32> {
         match (self.held, self.taken) {
-            (true, _) => Some(self.sent.until),
+            (true, _) => Some(self.sent.until.saturating_sub(self.lead)),
             // It holds the update before: this one starts where that one ends.
-            (false, true) => Some(self.sent.from),
+            (false, true) => Some(self.sent.from.saturating_sub(self.lead)),
             (false, false) => None,
         }
     }
 
-    /// The route index of the last node the robot traversed.
+    /// The route index of the node the robot drives to next, the route's length once
+    /// it traversed the last; `None` until it says it holds the order.
     #[must_use]
-    pub const fn reached(&self) -> Option<u32> {
-        self.reached
+    pub fn next(&self) -> Option<u32> {
+        let next = self.reached.map_or(0, |reached| reached + 1);
+        self.taken.then(|| next.saturating_sub(self.lead))
     }
 
     /// Releases the route up to the node at `until`. A release never shrinks: the
     /// robot may have driven it already.
     pub fn release(&mut self, until: u32) {
-        self.released = self.released.max(until.min(self.last));
+        let until = until.saturating_add(self.lead).min(self.last);
+        self.released = self.released.max(until);
     }
 
     /// Moves on to the next update if there is more to release and the robot holds
     /// the last; says whether it did, and the caller then sends
     /// [`message`](Self::message).
     pub fn advance(&mut self) -> bool {
-        if !self.held || self.cancel.is_some() || self.released <= self.sent.until {
+        let more = self.known && self.released > self.sent.until;
+        if !self.held || self.cancel.is_some() || !more {
             return false;
         }
         self.sent = Sent {

@@ -5,10 +5,19 @@
 //! - [`order`] - one task as an order: its updates, its progress and its end.
 //! - [`work`] - what the fleet asks for as actions.
 //! - [`report`] - a robot's state as the fleet reads one.
+//! - [`facts`] - what a robot can do, from its factsheet.
+//! - [`layout`] - the fleet's layout as the way an order drives.
+//! - [`link`] - one robot's channel, all of the above put together.
+//! - `hub` - the fleet's seat on its embedded broker, and the adapter of each robot
+//!   (feature `embedded-broker`).
 //!
-//! It does no MQTT I/O: nothing in the workspace publishes these messages yet.
 //! The standard's schemas the tests check against are in `data/vda5050/3.0.1/`.
 
+pub mod facts;
+#[cfg(feature = "embedded-broker")]
+pub mod hub;
+pub mod layout;
+pub mod link;
 pub mod messages;
 pub mod order;
 pub mod report;

@@ -356,6 +356,8 @@ fn drive_from_pb(drive: &pb::AnnouncedDrive) -> Option<AnnouncedDrive> {
         follows_curves: drive.follows_curves,
         joins_links: drive.joins_links,
         stops_on_links: drive.stops_on_links,
+        // By the contract a conduit robot speaks.
+        takes_speed_caps: true,
     })
 }
 
@@ -625,6 +627,7 @@ mod tests {
                 follows_curves: true,
                 joins_links: true,
                 stops_on_links: true,
+                takes_speed_caps: true,
             }),
             ..announce
         };
