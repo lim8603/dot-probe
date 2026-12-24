@@ -76,29 +76,51 @@ impl FleetCore {
     }
 
     /// Whether `mission`, not begun, starts by putting down a payload that is not to
-    /// be aboard yet: the robot is not known to carry one, and the fleet received
-    /// another pick or drop for it before this, which comes first. Such a drop says
-    /// nothing of what the robot carries now. The order received counts, not the
-    /// urgency: which payload a drop means is told by what came before it. On a robot
-    /// known to carry one, a drop means that one. See ADR-035.
+    /// be aboard yet, for work the fleet received for the robot before it. Such a drop
+    /// says nothing of what the robot carries now. The order received counts, not the
+    /// urgency: which payload a drop means is told by what came before it.
+    ///
+    /// On a robot known to carry a payload, the drop received first means that one,
+    /// and those after it later ones. On any other a drop comes after every pick and
+    /// drop before it, and after other work that waits, which may lead to where its
+    /// payload is put on the robot; a robot that reads loaded has it already. See
+    /// ADR-035.
     pub(super) fn drops_later(&self, mission: &Mission) -> bool {
-        if Self::under_way(mission) || !crate::payload_hold::starts_laden(mission) {
+        use crate::payload_hold::{hands_over, starts_laden};
+        if Self::under_way(mission) || !starts_laden(mission) {
             return false;
         }
         let Some(robot) = self.mission_robot.get(&mission.id()) else {
             return false;
         };
-        !self.laden.contains(robot)
-            && self
-                .missions
-                .iter()
-                .take_while(|m| m.id() != mission.id())
-                .any(|m| self.is_for(m, *robot) && crate::payload_hold::hands_over(m))
+        if self.laden.contains(robot) {
+            return self.payload_is_anothers(mission, *robot);
+        }
+        let reads_loaded = self.loads_read.get(robot) == Some(&true);
+        self.received_before(mission, *robot)
+            .any(|m| hands_over(m) || !reads_loaded && !Self::under_way(m))
+    }
+
+    /// Whether what `robot` carries is for other work than the drop `mission`: that of
+    /// a drop received before it, or of a pick or drop under way.
+    fn payload_is_anothers(&self, mission: &Mission, robot: Uuid) -> bool {
+        use crate::payload_hold::{hands_over, starts_laden};
+        self.received_before(mission, robot)
+            .any(|m| starts_laden(m) || hands_over(m) && Self::under_way(m))
+    }
+
+    /// The missions of `robot`'s not ended that the fleet received before `mission`.
+    fn received_before(&self, mission: &Mission, robot: Uuid) -> impl Iterator<Item = &Mission> {
+        let own = mission.id();
+        self.missions
+            .iter()
+            .take_while(move |m| m.id() != own)
+            .filter(move |m| self.is_for(m, robot))
     }
 
     /// Whether `mission`, a pick or a drop its robot has not begun, waits for other
     /// work of the robot's: any it has begun, whose end says what is aboard; for a
-    /// drop, what brings its payload ([`Self::drops_later`]); for a pick, a drop
+    /// drop, what comes before its payload ([`Self::drops_later`]); for a pick, a drop
     /// received before it, and on a robot known to carry a payload any drop. So a
     /// robot takes a payload on only once the one before it is off, whichever order
     /// is the more urgent. See ADR-035.
@@ -133,24 +155,22 @@ impl FleetCore {
     }
 
     /// Whether the payload `mission` starts by putting down is not aboard its robot:
-    /// nothing of it went to the robot, and it is yet to be picked up, or the fleet
-    /// remembers none and the robot reads empty.
+    /// nothing of it went to the robot, and it is yet to come, or the robot reads
+    /// empty and the fleet remembers none. One that reads loaded with what the fleet
+    /// does not remember may carry it, unless that is for work received before.
     pub(super) fn drop_not_aboard(&self, mission: &Mission) -> bool {
-        if !crate::payload_hold::starts_laden(mission) || !self.awaits_robot(mission) {
+        if !crate::payload_hold::starts_laden(mission) || !self.nothing_sent(mission) {
             return false;
         }
-        let reads_empty = |robot: &Uuid| {
-            !self.laden.contains(robot)
-                && self.readiness.get(robot).is_some_and(|judged| {
-                    let missing = crate::readiness::Unready::Payload { expected: true };
-                    judged.unready.contains(&missing)
-                })
+        let Some(robot) = self.mission_robot.get(&mission.id()) else {
+            return false;
         };
-        self.drops_later(mission)
-            || self
-                .mission_robot
-                .get(&mission.id())
-                .is_some_and(reads_empty)
+        match self.loads_read.get(robot) {
+            Some(aboard) if !self.laden.contains(robot) => {
+                !aboard || self.payload_is_anothers(mission, *robot)
+            }
+            _ => self.drops_later(mission),
+        }
     }
 
     /// The robots that may carry a payload or are held: bound to an unfinished
@@ -599,9 +619,13 @@ impl FleetCore {
         among: impl Fn(&RobotInput) -> bool,
     ) -> Vec<RobotView> {
         // A held mission's robot may carry its payload: no other work. A robot
-        // a finished order left carrying takes only work pinned to it.
+        // a finished order left carrying takes only work pinned to it. So does one
+        // whose mission is ending: what that leaves aboard is known, and the robot
+        // free for all, only once it has ended.
         let mut locked = self.held_robots();
         locked.extend(self.laden.iter().copied());
+        let begun = self.missions.iter().filter(|m| Self::under_way(m));
+        locked.extend(begun.filter_map(|m| self.mission_robot.get(&m.id())));
         inputs
             .iter()
             .filter(|input| among(input))

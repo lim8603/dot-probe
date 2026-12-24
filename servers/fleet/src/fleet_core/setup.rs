@@ -171,6 +171,7 @@ impl FleetCore {
             handovers: HandoverTracker::default(),
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
+            loads_read: HashMap::new(),
             payload_marks: Vec::new(),
             priority_raises: Vec::new(),
             awaited_answers: HashSet::new(),

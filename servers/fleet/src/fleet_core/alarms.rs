@@ -465,6 +465,12 @@ impl FleetCore {
                 .iter()
                 .any(|i| i.robot_id == *robot && i.handover.awaits_announce())
         });
+        let reads = |i: &RobotInput| Some((i.robot_id, i.reported_load?));
+        self.loads_read = inputs
+            .iter()
+            .filter(|i| !i.silent)
+            .filter_map(reads)
+            .collect();
         let bound = self.bound_missions();
         self.readiness = inputs
             .iter()
@@ -548,9 +554,8 @@ impl FleetCore {
 
     /// Whether `input`'s robot carries what it should to start `mission`, whose turn
     /// has come ([`Self::awaits_turn`]), as far as its load sensor tells: something
-    /// for a drop; for other work, what the fleet expects aboard or what it
-    /// remembers, for a drop that waits behind that work need not have its payload
-    /// yet. `bound` as in [`Self::expected_payload`].
+    /// for a drop, what the fleet remembers for a pick, and what it expects for other
+    /// work. `bound` as in [`Self::expected_payload`].
     pub(super) fn payload_fits(
         &self,
         input: &RobotInput,
@@ -566,10 +571,11 @@ impl FleetCore {
         if crate::payload_hold::starts_laden(mission) {
             return aboard;
         }
-        aboard == self.laden.contains(&input.robot_id)
-            || self
-                .expected_payload(input, bound)
-                .is_none_or(|expected| expected == aboard)
+        if crate::payload_hold::hands_over(mission) {
+            return aboard == self.laden.contains(&input.robot_id);
+        }
+        self.expected_payload(input, bound)
+            .is_none_or(|expected| expected == aboard)
     }
 
     /// The missions not ended that are bound to each robot, each by its place

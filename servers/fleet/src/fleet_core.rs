@@ -2534,6 +2534,9 @@ pub struct FleetCore {
     /// a person settles it, and take only work pinned to them meanwhile. See
     /// ADR-035 Amendment 2.
     laden: HashSet<Uuid>,
+    /// What each robot's load sensor reads this tick: whether something is aboard. A
+    /// robot without a reading, or out of contact, is not in it.
+    loads_read: HashMap<Uuid, bool>,
     /// Changes an ending order made to [`laden`](Self::laden) since the last
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.

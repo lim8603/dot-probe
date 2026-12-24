@@ -434,6 +434,187 @@ fn a_move_ordered_together_with_a_drop_goes_out() {
     }
 }
 
+/// The orders sent to R-1, in turn, as it does each at once and its sensor reads what
+/// the last pick or drop left; `at` hands in more by the number of the tick.
+fn orders_run(
+    core: &mut super::super::FleetCore,
+    robot: Uuid,
+    mut aboard: bool,
+    at: impl Fn(u32),
+) -> Vec<String> {
+    let mut done = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    for tick in 0..24 {
+        at(tick);
+        let mut reads = sensing(robot, 0.0, Some(aboard));
+        reads.task_events = std::mem::take(&mut done);
+        let decision = core.begin_tick(&[reads]);
+        for sent in &decision.dispatches {
+            core.confirm_dispatch(sent.task_uuid, robot);
+            match sent.spec.task_type.as_str() {
+                "pick" => aboard = true,
+                "drop" => aboard = false,
+                _ => {}
+            }
+            ids.extend(sent.spec.external_id.clone());
+            done.push(RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: sent.task_uuid,
+            });
+        }
+        core.finish_tick();
+    }
+    ids.dedup();
+    ids
+}
+
+/// In the tick a robot ends its work the fleet does not know yet what is aboard. No
+/// work that names no robot takes it then: it would go for a second payload, and the
+/// orders that name it would wait for as long as other work does.
+#[test]
+fn work_that_names_no_robot_does_not_take_one_between_its_orders() {
+    use probe_host_interface::HostOrder;
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    let host = pinned_handovers(&mut core, &[(Pick, "M"), (Drop, "B")]);
+    for i in 0..3 {
+        host.submit(HostOrder::moving(format!("FREE-{i}"), "A"));
+    }
+    let ids = orders_run(&mut core, robot, false, |_| {});
+    assert_eq!(ids[..2], ["H-0", "H-1"], "{ids:?}");
+    assert_eq!(ids.len(), 5, "{ids:?}");
+
+    let mut core = core_with_world();
+    let host = pinned_handovers(&mut core, &[]);
+    for i in 0..5 {
+        host.submit(HostOrder::moving(format!("FREE-{i}"), "A"));
+    }
+    let ids = orders_run(&mut core, robot, false, |tick| {
+        if tick == 1 {
+            host.submit(pinned_step("PICK", Pick, "M"));
+        }
+    });
+    assert_eq!(ids[1], "PICK", "{ids:?}");
+}
+
+/// Of two drops the one received first is of the payload aboard, though the other is
+/// the more urgent.
+#[test]
+fn drops_that_wait_for_one_robot_run_as_received() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    use probe_host_interface::OrderPriority::{Normal, Urgent};
+    let robot = Uuid::new_v4();
+    let (mut core, _) = laden_core(robot);
+    let host = pinned_handovers(&mut core, &[]);
+    for (id, kind, at, priority) in [
+        ("DX", Drop, "B", Normal),
+        ("PY", Pick, "M", Urgent),
+        ("DY", Drop, "A", Urgent),
+    ] {
+        host.submit(pinned_step(id, kind, at).with_priority(priority));
+    }
+    assert_eq!(
+        orders_run(&mut core, robot, true, |_| {}),
+        ["DX", "PY", "DY"]
+    );
+}
+
+/// The orders of one piece of work are withdrawn at once, in whatever order, or while
+/// the robot is on its way to where the payload is: the drop holds no empty robot, and
+/// the upstream is not told that the payload is aboard.
+#[test]
+fn a_drop_withdrawn_with_its_pick_or_on_the_way_there_holds_no_robot() {
+    use probe_host_interface::HostStepKind::{Drop, Move, Pick};
+    let not_aboard = |core: &super::super::FleetCore, host: &crate::host_queue::QueuedHost| {
+        assert!(core.held().is_empty(), "{:?}", core.held());
+        let report = host.status_of("H-1").expect("a report");
+        assert_eq!(report.state, HostOrderState::Cancelled);
+        let told = report.payload_location;
+        let aboard = matches!(
+            told,
+            Some(probe_host_interface::HostPayloadLocation::OnRobot { .. })
+        );
+        assert!(!aboard, "{told:?}");
+    };
+    for load in [Some(false), None] {
+        for ids in [["H-0", "H-1"], ["H-1", "H-0"]] {
+            let mut core = core_with_world();
+            let host = pinned_handovers(&mut core, &[(Pick, "M"), (Drop, "B")]);
+            let mut busy = sensing(Uuid::new_v4(), 0.0, load);
+            busy.available = false;
+            core.begin_tick(std::slice::from_ref(&busy));
+            core.finish_tick();
+            for id in ids {
+                host.cancel(id);
+            }
+            core.begin_tick(&[busy]);
+            core.finish_tick();
+            not_aboard(&core, &host);
+        }
+    }
+
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    let host = pinned_handovers(&mut core, &[(Move, "M")]);
+    let first = core.begin_tick(&[sensing(robot, 0.0, Some(false))]);
+    core.confirm_dispatch(first.dispatches[0].task_uuid, robot);
+    core.finish_tick();
+    host.submit(pinned_step("H-1", Drop, "B"));
+    for _ in 0..2 {
+        core.begin_tick(&[sensing(robot, 5.0, Some(false))]);
+        core.finish_tick();
+    }
+    host.cancel("H-1");
+    core.begin_tick(&[sensing(robot, 5.0, Some(false))]);
+    core.finish_tick();
+    not_aboard(&core, &host);
+}
+
+/// A drop that waits behind a move is no reason to keep the robot from the move, nor
+/// from a charger, though the two came while it could take neither.
+#[test]
+fn a_drop_behind_a_move_keeps_an_empty_robot_from_nothing() {
+    use probe_host_interface::HostStepKind::{Drop, Move};
+    for (soc, load) in [(0.85, Some(false)), (0.2, Some(false)), (0.2, None)] {
+        let robot = Uuid::new_v4();
+        let mut core = core_with_world()
+            .with_charger(Box::new(probe_charger::StubCharger::new(
+                "dock",
+                (0.0, 0.0),
+                7_000.0,
+            )))
+            .with_energy_policy(0.3, 0.9);
+        pinned_handovers(&mut core, &[(Move, "M"), (Drop, "B")]);
+        let reads = RobotInput {
+            battery: soc,
+            ..sensing(robot, 0.0, load)
+        };
+        for _ in 0..3 {
+            let busy = RobotInput {
+                available: false,
+                ..reads.clone()
+            };
+            core.begin_tick(&[busy]);
+            core.finish_tick();
+        }
+        assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+        let sent: Vec<_> = core
+            .begin_tick(&[reads])
+            .dispatches
+            .into_iter()
+            .filter_map(|d| d.spec.external_id)
+            .collect();
+        let low = soc < 0.3;
+        assert_eq!(
+            core.charge_assignments.contains_key(&robot),
+            low,
+            "{load:?}"
+        );
+        assert_eq!(sent, if low { vec![] } else { vec!["H-0".to_owned()] });
+    }
+}
+
 /// Between the steps of its own order a robot's sensor reads what the order
 /// just did, ahead of what the fleet remembers: it is not judged, and the
 /// order runs through.
