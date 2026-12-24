@@ -138,6 +138,14 @@ class Rosters(unittest.TestCase):
         _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["plain"], None)
         self.assertNotIn("panel", tomllib.loads(vda)["robots"][0])
 
+    def test_the_first_robots_start_at_the_charges_given(self):
+        _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["plain"], None, None, (28.0,), ("drain_per_metre = 0.015",))
+        first, *rest = tomllib.loads(vda)["robots"]
+        self.assertEqual((first["start_charge"], first["drain_per_metre"]), (28.0, 0.015))
+        _, plain, _ = tool.split(ROSTER, MAP, "b:1", ["plain"], None)
+        self.assertEqual([r.get("start_charge") for r in rest],
+                         [r.get("start_charge") for r in tomllib.loads(plain)["robots"][1:]])
+
     def test_a_roster_with_nothing_to_split_is_refused(self):
         with self.assertRaisesRegex(ValueError, "nothing to mix"):
             tool.split(ROSTER[:ROSTER.index("# V-RL-2")], MAP, "b:1", ["plain"], None)
