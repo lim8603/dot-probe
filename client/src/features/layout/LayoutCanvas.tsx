@@ -683,14 +683,22 @@ const ALARM_RING_GAP = 3;
 const ALARM_MIN_SCALE = 0.8;
 /** Draw order of a robot's disc: above the alarm tags, whose order is their grade's rank (1 – 5). */
 const ROBOT_DISC_Z = 10;
+/**
+ * Free space between a robot's outline and its own name, px. The outline keeps every name off the
+ * robot, its own included, so a name that touched it would never be drawn.
+ */
+const ROBOT_NAME_GAP = 2;
+/** Holds a place on the map without being seen. */
+const UNSEEN = new Fill({ color: [0, 0, 0, 0] });
 /** Side padding of the alarm tag's name plate, px. */
 const ALARM_TAG_PAD = 4;
 
 /**
  * Name tag of a robot with an alarm: a glyph tile and the name, above the disc where the usual names
- * do not go. Tile and name share one style, so they are kept or dropped together.
+ * do not go, its lower edge `clear` px over the robot's centre. Tile and name share one style, so they
+ * are kept or dropped together.
  */
-function alarmTag(theme: Theme, mark: AlarmMark, name: string, lift: number, zIndex: number, keep: boolean): Style {
+function alarmTag(theme: Theme, mark: AlarmMark, name: string, clear: number, zIndex: number, keep: boolean): Style {
   const tone = theme.palette[mark.tone];
   const canvas = theme.palette.probe.mapCanvas;
   const ground = mark.filled ? tone.main : canvas;
@@ -698,6 +706,7 @@ function alarmTag(theme: Theme, mark: AlarmMark, name: string, lift: number, zIn
   const plate = measureTextWidth(SMALL_LABEL_FONT, name) + 2 * ALARM_TAG_PAD;
   // As tall as the plate: the line, its padding and its outline.
   const tile = Math.round(measureTextHeight(SMALL_LABEL_FONT)) + 3;
+  const lift = clear + tile / 2;
   const declutterMode = keep ? ('none' as const) : ('declutter' as const);
   return new Style({
     zIndex,
@@ -1710,29 +1719,37 @@ export default function LayoutCanvas({
       // and its robot keeps the ring. A robot with an alarm is drawn over the others, by grade.
       const discZ = ROBOT_DISC_Z + (alarm ? alarm.rank * 3 : 0);
       const markZ = discZ + 1;
+      // Outside the selection's own ring, so a picked robot shows both.
+      const ringRadius = discSize / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
+      // How far the robot reaches from its centre, half the ring's line included.
+      const outline = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + 1 : discSize / 2;
       const styles = [
         new Style({
           zIndex: discZ,
           // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
-          image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'obstacle' }),
+          image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'none' }),
+        }),
+        // What names keep off. Not the disc's icon, whose square is twice as wide as the disc.
+        new Style({
+          zIndex: discZ,
+          image: new CircleStyle({ radius: outline, fill: UNSEEN, declutterMode: 'obstacle' }),
         }),
       ];
       if (!alarm?.named) {
-        // Just under the disc, whatever its size.
-        const text = pointLabel(name, color, theme.palette.probe.mapCanvas, discSize / 2 + 7.5, selected);
+        // Just under the robot, whatever its size: half the line and the plate's upper padding.
+        const drop = outline + ROBOT_NAME_GAP + measureTextHeight(SMALL_LABEL_FONT) / 2 + 1;
+        const text = pointLabel(name, color, theme.palette.probe.mapCanvas, drop, selected);
         if (text) styles.push(new Style({ zIndex: 0, text }));
       }
       if (alarm) {
         const tone = theme.palette[alarm.tone].main;
-        // Outside the selection's own ring, so a picked robot shows both.
-        const radius = discSize / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
         styles.push(
           new Style({
             // Under the disc, whose colour stays the status's, and over the marks of a lower grade.
             zIndex: discZ - 1,
             image: new CircleStyle({
-              radius,
-              declutterMode: 'obstacle',
+              radius: ringRadius,
+              declutterMode: 'none',
               stroke: new Stroke({ color: tone, width: 2 }),
               ...(alarm.filled ? { fill: new Fill({ color: alpha(tone, 0.3) }) } : {}),
             }),
@@ -1743,18 +1760,17 @@ export default function LayoutCanvas({
             new Style({
               zIndex: discZ - 1,
               image: new CircleStyle({
-                radius: radius + ALARM_RING_GAP,
-                declutterMode: 'obstacle',
+                radius: ringRadius + ALARM_RING_GAP,
+                declutterMode: 'none',
                 stroke: new Stroke({ color: alpha(tone, 0.55), width: 2 }),
               }),
             }),
           );
         }
-        const lift = radius + (alarm.doubled ? ALARM_RING_GAP : 0) + 13;
-        if (alarm.named) styles.push(alarmTag(theme, alarm, name, lift, alarm.rank, selected));
+        if (alarm.named) styles.push(alarmTag(theme, alarm, name, outline + ROBOT_NAME_GAP, alarm.rank, selected));
       }
-      // What sits on the disc goes above it: the disc is drawn with the decluttered names, after what is
-      // not decluttered, so at the same z-index it would paint over these.
+      // What sits on a disc goes above every disc of its grade, so robots standing close still show
+      // which way each one heads.
       if (parts.arrow) {
         styles.push(
           new Style({
@@ -1857,7 +1873,7 @@ export default function LayoutCanvas({
   // Overlapping point labels (nodes, equipment, robots) are decluttered, in the editor as on the
   // monitor: symbols are always drawn and only labels drop out, since labels piled on one another
   // read as none. A picked item's label is kept (`pointLabel`), and zooming in brings the rest back.
-  // Robot discs and alarm rings are obstacles, so no other label lands on them.
+  // A robot's outline, alarm ring included, is an obstacle, so no label lands on it.
   //
   // Zone names join in the editor only. On the monitor a zone also carries its occupancy chip,
   // which must never drop, so there a zone name drops only when its zone is too narrow on screen

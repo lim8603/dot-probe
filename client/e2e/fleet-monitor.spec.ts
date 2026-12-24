@@ -1992,6 +1992,52 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
   );
 }
 
+/**
+ * The robots whose names are on the map now. A style only asks for a name: the map drops it where it
+ * would cover something, so this reads the boxes the last frame gave room to. A robot's own outline has
+ * one as well, and is told apart by holding the robot's centre.
+ */
+async function namedOnMap(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((done) => {
+        interface Placed {
+          minX: number;
+          minY: number;
+          maxX: number;
+          maxY: number;
+          value: { get(key: string): unknown; getGeometry(): { getCoordinates(): number[] } };
+        }
+        interface Frame {
+          pixelRatio: number;
+          declutter: Record<string, { all(): Placed[] }> | null;
+        }
+        const { map } = (
+          window as unknown as {
+            __probeLayoutTest: {
+              map: {
+                once(type: 'postrender', listener: (event: { frameState: Frame | null }) => void): void;
+                render(): void;
+                getPixelFromCoordinate(c: number[]): number[];
+              };
+            };
+          }
+        ).__probeLayoutTest;
+        map.once('postrender', ({ frameState }) => {
+          const names = new Set<string>();
+          for (const box of Object.values(frameState?.declutter ?? {}).flatMap((tree) => tree.all())) {
+            if (box.value.get('featureKind') !== 'robot') continue;
+            const [x, y] = map.getPixelFromCoordinate(box.value.getGeometry().getCoordinates()).map((v) => v * frameState!.pixelRatio);
+            const around = box.minX <= x && x <= box.maxX && box.minY <= y && y <= box.maxY;
+            if (!around) names.add(box.value.get('featureId') as string);
+          }
+          done([...names].sort());
+        });
+        map.render();
+      }),
+  );
+}
+
 test('monitor map - a robot with an alarm is drawn over the others and named above a caution', async ({
   page,
   request,
@@ -2034,6 +2080,8 @@ test('monitor map - a robot with an alarm is drawn over the others and named abo
   // No name may cover a robot: every disc is placed, and drawn, before any of them.
   const labelTop = Math.max(...(await Promise.all([calm, cautioned, warned, urgent].map(drawn))).flat().filter((s) => s.text).map((s) => s.z));
   for (const robot of [calm, cautioned, warned, urgent]) expect(await top(robot)).toBeGreaterThan(labelTop);
+  // Standing apart, all four have room for their names, with an alarm or without.
+  await expect.poll(() => namedOnMap(page)).toEqual([calm, cautioned, warned, urgent].map((r) => r.robot_id).sort());
 });
 
 test('monitor map - a press on a robot standing where a higher alarm would put its name picks that robot', async ({
@@ -2068,11 +2116,13 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   const tagLift = async () =>
     (await drawnOnMap(page, 'robots', warned.robot_id, resolution))?.find((style) => style.text)?.lift ?? 0;
   await expect.poll(tagLift).toBeGreaterThan(0);
+  await expect.poll(() => namedOnMap(page)).toContain(warned.robot_id);
   cautioned.y += (await tagLift()) * resolution;
   socket!.send(seen([warned, cautioned]));
   await expect
     .poll(async () => (await drawnOnMap(page, 'robots', cautioned.robot_id, resolution))?.length ?? 0)
     .toBeGreaterThan(0);
+  await expect.poll(() => namedOnMap(page)).not.toContain(warned.robot_id);
 
   const at = await pagePoint(page, cautioned.x, cautioned.y);
   await page.mouse.click(at.x, at.y);
