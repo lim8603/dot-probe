@@ -43,9 +43,10 @@ const DRAIN_DRIVE_SHARE: f64 = 0.25;
 const TRIP_STALL_GAIN_S: f64 = 30.0;
 
 impl FleetCore {
-    /// Raises [`CHARGE_HELD_LADEN_CODE`] for each robot left carrying a payload
-    /// whose charge is down to where it would be sent to charge, and clears it
-    /// for any other. A silent robot's stands as it is.
+    /// Raises [`CHARGE_HELD_LADEN_CODE`] for each robot left carrying a payload, or
+    /// reading one the fleet does not know of with no work under way, whose charge is
+    /// down to where it would be sent to charge, and clears it for any other. A
+    /// silent robot's stands as it is.
     ///
     /// The grade only rises while the alarm stands: a robot carrying a payload
     /// is not charging, so a reading that climbs back is the sensor's noise, and
@@ -55,7 +56,10 @@ impl FleetCore {
         for input in inputs.iter().filter(|i| !i.silent) {
             let source = input.robot_id.to_string();
             let low = input.battery.is_finite() && input.battery <= self.low_soc;
-            let alarm = (low && self.laden.contains(&input.robot_id)).then(|| {
+            let carries = low
+                && (self.laden.contains(&input.robot_id)
+                    || input.reported_load == Some(true) && !self.is_at_work(input.robot_id));
+            let alarm = carries.then(|| {
                 Alarm::new(
                     CHARGE_HELD_LADEN_CODE,
                     self.held_charge_grade(CHARGE_HELD_LADEN_CODE, &source, input.battery),
@@ -71,6 +75,13 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_HELD_LADEN_CODE, &source, alarm);
         }
+    }
+
+    /// Whether a mission of `robot`'s is under way.
+    fn is_at_work(&self, robot: Uuid) -> bool {
+        self.missions.iter().any(|mission| {
+            Self::under_way(mission) && self.mission_robot.get(&mission.id()) == Some(&robot)
+        })
     }
 
     /// The grade of `code` on a robot that needs charging and is not charging:

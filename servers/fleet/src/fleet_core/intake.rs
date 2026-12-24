@@ -214,6 +214,9 @@ impl FleetCore {
                 self.report_outcome(&external_id, &outcome);
             }
         }
+        if !self.received_before_restart.is_empty() {
+            self.put_in_order_received();
+        }
         let dt_ms = self.clock.tick_interval_ms();
         let (polled, source) = {
             let Some(host) = self.host.as_mut() else {
@@ -881,7 +884,8 @@ impl FleetCore {
         let now_ms = self.clock.sim_time_ms();
         let overdue = self.orders.overdue(now_ms);
         let mut interrupts = Vec::new();
-        for (order_id, external_id, missions) in overdue {
+        // The last received first, as in `intake_cancellations`.
+        for (order_id, external_id, missions) in overdue.into_iter().rev() {
             // A held order waits for its payload to be settled; the deadline
             // alarm was raised when it was held for it, or its hold says why.
             if missions

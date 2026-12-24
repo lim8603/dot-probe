@@ -174,8 +174,9 @@ impl FleetCore {
     }
 
     /// The robots that may carry a payload or are held: bound to an unfinished
-    /// mission past its first leg, laden, or held whatever the hold judges. A
-    /// held robot takes no other work and no charge until a person settles it.
+    /// mission past its first leg, laden, reading loaded whatever the fleet knows, or
+    /// held whatever the hold judges. A held robot takes no other work and no charge
+    /// until a person settles it.
     pub(super) fn carrying_robots(&self) -> HashSet<Uuid> {
         let mut robots: HashSet<Uuid> = self
             .payload_judgements()
@@ -184,6 +185,8 @@ impl FleetCore {
             .map(|(robot, _)| robot)
             .collect();
         robots.extend(self.held_robots());
+        let read = self.loads_read.iter().filter(|(_, aboard)| **aboard);
+        robots.extend(read.map(|(robot, _)| *robot));
         robots
     }
 

@@ -29,7 +29,8 @@ use super::super::{
     ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
-    BTreeSet, CONTRACT_VERSION, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
+    BTreeSet, CHARGE_HELD_LADEN_CODE, CONTRACT_VERSION, PAYLOAD_MISMATCH_CODE,
+    SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
@@ -449,6 +450,36 @@ fn a_robot_back_from_a_silence_is_not_judged_by_its_old_charge() {
     assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_some());
     let d = core.begin_tick(&said);
     assert_eq!(d.dispatches.len(), 1, "said again: {:?}", d.dispatches);
+}
+
+/// A robot whose sensor reads a payload the fleet does not know of is not sent to
+/// charge with it: a person settles what it carries, and is told as well that it
+/// runs low. The charger goes to a robot that carries nothing.
+#[test]
+fn a_robot_that_reads_loaded_is_not_sent_to_charge() {
+    let (loaded, empty) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut core = charge_core();
+    let reads = |robot, x, load| RobotInput {
+        reported_load: Some(load),
+        ..charge_input(robot, x, 0.0, true, 0.2, vec![])
+    };
+    for _ in 0..3 {
+        core.begin_tick(&[reads(loaded, 10.0, true)]);
+        core.finish_tick();
+        assert!(!core.charge_assignments.contains_key(&loaded));
+    }
+    assert!(standing(&core, PAYLOAD_MISMATCH_CODE, loaded).is_some());
+    assert!(standing(&core, CHARGE_HELD_LADEN_CODE, loaded).is_some());
+
+    core.begin_tick(&[reads(loaded, 10.0, true), reads(empty, 0.0, false)]);
+    core.finish_tick();
+    assert!(core.charge_assignments.contains_key(&empty));
+
+    let mut core = charge_core();
+    core.begin_tick(&[reads(loaded, 10.0, false)]);
+    core.finish_tick();
+    assert!(core.charge_assignments.contains_key(&loaded), "taken off");
+    assert!(standing(&core, CHARGE_HELD_LADEN_CODE, loaded).is_none());
 }
 
 /// An order that names its robot waits like any other while the fleet does not

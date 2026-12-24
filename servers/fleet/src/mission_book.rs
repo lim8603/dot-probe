@@ -11,7 +11,7 @@
 //! be noted as the mission comes in, and stays right while the missions keep
 //! their places. Missions come in by [`MissionBook::push`] and
 //! [`MissionBook::extend`] and leave by [`MissionBook::take_where`], which notes
-//! the places of those left afresh.
+//! the places of those left afresh, as [`MissionBook::sort_by_key`] does.
 //!
 //! A mission can be changed only through the book: by [`MissionBook::task_mut`],
 //! [`MissionBook::of_id_mut`] or its place (`book[place]`), each of which gives
@@ -75,6 +75,13 @@ impl MissionBook {
         let taken = self.missions.take_where(gone);
         self.note_places();
         taken
+    }
+
+    /// Puts the missions in the order of `key`, those of one key as they stood. Each
+    /// keeps its revision.
+    pub fn sort_by_key<K: Ord>(&mut self, key: impl FnMut(&Mission) -> K) {
+        self.missions.sort_by_key(key);
+        self.note_places();
     }
 
     /// The mission of `id`: the first of that id.

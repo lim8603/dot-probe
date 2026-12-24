@@ -626,7 +626,15 @@ impl OrderManager {
         self.records.get(*self.place_of_mission.get(&mission_id)?)
     }
 
-    /// Notes afresh which order each linked mission is of, after orders left.
+    /// Puts the orders in the order of `key`, those of one key as they stood. Each
+    /// keeps its revision.
+    pub fn sort_by_key<K: Ord>(&mut self, key: impl FnMut(&OrderRecord) -> K) {
+        self.records.sort_by_key(key);
+        self.note_missions();
+    }
+
+    /// Notes afresh which order each linked mission is of, after orders left or
+    /// changed places.
     fn note_missions(&mut self) {
         self.place_of_mission.clear();
         for (place, record) in self.records.iter().enumerate() {
