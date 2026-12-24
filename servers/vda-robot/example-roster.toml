@@ -1,0 +1,46 @@
+# Virtual VDA 5050 robots on a local broker in plaintext:
+#
+#   cargo run -p probe-vda-robot-server --bin vda-robot-serve -- servers/vda-robot/example-roster.toml
+#
+# Over mutual TLS, [fleet] names the CA and each robot its own certificate:
+#
+#   [fleet]
+#   ca = "certs/ca.crt"
+#   [[robots]]
+#   cert = "certs/robot-1111.crt"
+#   key = "certs/robot-1111.key"
+#
+# Every key of a robot, with what it does and its default, is a field of
+# RobotConfig in src/roster.rs.
+
+[fleet]
+broker = "127.0.0.1:1883"
+
+# A robot as good as they come.
+[[robots]]
+id = "11111111-1111-1111-1111-111111111111"
+serial_number = "VDA-01"
+start = { x = 0.0, y = 0.0, map = "floor-1" }
+maps = [{ id = "floor-1", version = "1" }]
+
+# One on a weak radio that says where it is only every 30 s and at events, loses
+# every third order message and drops off the broker for 10 s every minute.
+[[robots]]
+id = "22222222-2222-2222-2222-222222222222"
+serial_number = "VDA-02"
+start = { x = 0.0, y = 5.0, map = "floor-1" }
+maps = [{ id = "floor-1", version = "1" }]
+state_interval_s = 30.0
+lose_order_every = 3
+drop_link = { after_s = 60.0, for_s = 10.0 }
+
+# One that follows no curves, stops for a cancel only on a node, and does not say
+# how much charge it has.
+[[robots]]
+id = "33333333-3333-3333-3333-333333333333"
+serial_number = "VDA-03"
+start = { x = 0.0, y = 10.0, map = "floor-1" }
+maps = [{ id = "floor-1", version = "1" }]
+trajectories = false
+cancels_at_node = true
+hide_charge = true
