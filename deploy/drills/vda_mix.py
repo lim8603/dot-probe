@@ -6,7 +6,7 @@ Two steps, with the seed brought into Solution between them:
     python deploy/seed_reference.py <new folder> --promote ...
     python deploy/drills/vda_mix.py rosters <new folder>/roster.toml --map <map id> \\
         --sim <robot-sim roster> --vda <vda-robot roster> [--behaviours all] [--person-after 120] \\
-        [--certs deploy/certs]
+        [--start-charges 28,32] [--drain-per-metre 0.015] [--charge-per-second 0.05] [--certs deploy/certs]
 
 `bundle` copies the seed. In the copy each model that loses robots gets a twin,
 `<model>_vda5050`, that declares the channel `vda5050` in place of `conduit` and is the
@@ -24,6 +24,9 @@ them, one set to a robot in turn: `none`, `all`, or some of the names in BEHAVIO
 `--person-after` has somebody end each pause at the robot after that many seconds,
 whoever began it, on the robots whose behaviour has nobody at the panel: a pause the
 fleet leaves to a person stands to the end of the run without.
+`--start-charges` gives the first robots these charges in place of the roster's, %: one
+under the policy's `low_soc` has a short run see a charge. The two rates put the
+batteries on the clock of the site's own, which the seed's models set.
 """
 
 import argparse
@@ -155,7 +158,8 @@ def value(lines: str, key: str) -> str | None:
 
 
 def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathlib.Path | None,
-              person_after: float | None = None) -> str:
+              person_after: float | None = None, start_charge: float | None = None,
+              more: tuple[str, ...] = ()) -> str:
     """The robot of `lines` as an entry of a vda-robot roster."""
     robot_id = value(lines, "id")
     start = value(lines, "start")
@@ -165,7 +169,9 @@ def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathl
     start = re.sub(r"\s*\}$", f', map = "{map_id}" }}', start)
     out = [f"\n# {behaviour}", "[[robots]]", f"id = {robot_id}", f'serial_number = "{serial}"',
            f"start = {start}", f'maps = [{{ id = "{map_id}", version = "1" }}]']
-    if soc := value(lines, "start_soc"):
+    if start_charge is not None:
+        out.append(f"start_charge = {start_charge:.1f}")
+    elif soc := value(lines, "start_soc"):
         out.append(f"start_charge = {float(soc) * 100:.1f}")
     if certs:
         stem = (certs / f"robot-{robot_id.strip(chr(34)).replace('-', '')}").as_posix()
@@ -174,11 +180,13 @@ def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathl
         out.append(BEHAVIOURS[behaviour])
     if person_after is not None and "panel" not in BEHAVIOURS[behaviour]:
         out.append(f"panel = {{ resumes_after_s = {float(person_after)} }}")
+    out += more
     return "\n".join(out) + "\n"
 
 
 def split(text: str, map_id: str, broker: str, behaviours: list[str],
-          certs: pathlib.Path | None, person_after: float | None = None) -> tuple[str, str, list[str]]:
+          certs: pathlib.Path | None, person_after: float | None = None,
+          start_charges: tuple[float, ...] = (), more: tuple[str, ...] = ()) -> tuple[str, str, list[str]]:
     """The robot-sim roster and the vda-robot roster of `text`, and the ids of the
     robots of the second."""
     head, robots = entries(text)
@@ -190,7 +198,8 @@ def split(text: str, map_id: str, broker: str, behaviours: list[str],
     if certs:
         fleet += f'ca = "{(certs / "ca.crt").as_posix()}"\n'
     vda = fleet + "".join(
-        vda_entry(s, lines, map_id, behaviours[i % len(behaviours)], certs, person_after)
+        vda_entry(s, lines, map_id, behaviours[i % len(behaviours)], certs, person_after,
+                  start_charges[i] if i < len(start_charges) else None, more)
         for i, (s, lines) in enumerate(theirs))
     ids = [value(lines, "id").strip('"') for _, lines in theirs]
     return head + "".join(lines for _, lines in ours), vda, ids
@@ -219,8 +228,11 @@ def make_bundle(args) -> None:
 
 def make_rosters(args) -> None:
     certs = args.certs.resolve() if args.certs else None
+    charges = tuple(float(c) for c in args.start_charges.split(",") if c)
+    rates = tuple(f"{key} = {float(rate)}" for key, rate in (
+        ("drain_per_metre", args.drain_per_metre), ("charge_per_second", args.charge_per_second)) if rate is not None)
     sim, vda, ids = split(args.roster.read_text(encoding="utf-8"), args.map, args.broker,
-                          dealt(args.behaviours), certs, args.person_after)
+                          dealt(args.behaviours), certs, args.person_after, charges, rates)
     write(args.sim, sim)
     write(args.vda, vda)
     print(f"{len(ids)} VDA 5050 robots -> {args.vda}, the rest -> {args.sim}")
@@ -248,6 +260,9 @@ def main() -> int:
     two.add_argument("--broker", default="127.0.0.1:1883")
     two.add_argument("--behaviours", default="none")
     two.add_argument("--person-after", type=float, help="s until somebody ends a pause at the robot; nobody without")
+    two.add_argument("--start-charges", default="", help="%% of the first robots, in place of the roster's")
+    two.add_argument("--drain-per-metre", type=float, help="%% a metre")
+    two.add_argument("--charge-per-second", type=float, help="%% a second on a charger")
     two.add_argument("--certs", type=pathlib.Path, help="the folder of the certificates; plaintext without")
     two.set_defaults(run=make_rosters)
     args = parser.parse_args()
