@@ -44,3 +44,25 @@ maps = [{ id = "floor-1", version = "1" }]
 trajectories = false
 cancels_at_node = true
 hide_charge = true
+
+# One whose people pause it at its panel for 15 s every two minutes, which a
+# stopPause does not end. It takes its time over every instant action, fails the
+# first cancelOrder and cannot clear its list of them.
+[[robots]]
+id = "44444444-4444-4444-4444-444444444444"
+serial_number = "VDA-04"
+start = { x = 0.0, y = 15.0, map = "floor-1" }
+maps = [{ id = "floor-1", version = "1" }]
+panel = { pauses_after_s = 120.0, resumes_after_s = 15.0, yields = false }
+instant_action_phases = { waiting_s = 0.5, initializing_s = 0.5, running_s = 1.0 }
+refuses = { cancelOrder = 1 }
+lacks = ["clearInstantActions"]
+
+# One that says where it is every 30 s and at no event in between.
+[[robots]]
+id = "55555555-5555-5555-5555-555555555555"
+serial_number = "VDA-05"
+start = { x = 0.0, y = 20.0, map = "floor-1" }
+maps = [{ id = "floor-1", version = "1" }]
+state_interval_s = 30.0
+minimum_state_interval_s = 30.0

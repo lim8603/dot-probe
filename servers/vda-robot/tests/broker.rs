@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+#[path = "support/schema.rs"]
+mod schema;
+
 const ID: &str = "11111111-1111-1111-1111-111111111111";
 /// How long a message may take to come, far past what any takes.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -111,6 +114,7 @@ impl Fleet {
     }
 
     fn send(&mut self, name: &str, message: &Value) {
+        schema::check(name, message);
         self.sends
             .publish(topic(name), message.to_string())
             .unwrap();
@@ -130,6 +134,7 @@ impl Fleet {
                 && forward.publish.topic == topic.as_bytes()
             {
                 let message: Value = serde_json::from_slice(&forward.publish.payload).unwrap();
+                schema::check(name, &message);
                 if wanted(&message) {
                     return message;
                 }
@@ -161,6 +166,7 @@ fn topic(name: &str) -> String {
 struct Running {
     stop: watch::Sender<bool>,
     link: JoinHandle<()>,
+    recorded: std::sync::mpsc::Receiver<String>,
 }
 
 /// Runs a robot at the origin of map `m` with `more` keys in its roster.
@@ -185,10 +191,12 @@ fn run(port: u16, pki: Option<&Pki>, more: &str) -> Running {
     let robot = roster.robots[0].clone();
     let tls = roster.fleet.tls_for(&robot).unwrap();
     let (stop, stopping) = watch::channel(false);
-    let link = Link::new(Robot::new(robot), roster.fleet.address().unwrap(), tls);
+    let (record, recorded) = std::sync::mpsc::channel();
+    let link = Link::new(Robot::new(robot), roster.fleet.address().unwrap(), tls).recorded(record);
     Running {
         stop,
         link: tokio::spawn(link.run(stopping)),
+        recorded,
     }
 }
 
@@ -242,6 +250,49 @@ async fn drives_an_order_and_leaves(pki: Option<&Pki>) {
     robot.stop.send(true).unwrap();
     robot.link.await.unwrap();
     fleet.connection("OFFLINE").await;
+
+    // The record has both sides of it, in order, and no state without news.
+    let lines: Vec<Value> = robot
+        .recorded
+        .try_iter()
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect();
+    let told: Vec<_> = lines
+        .iter()
+        .filter(|l| l["topic"] != "state")
+        .map(|l| (l["way"].as_str().unwrap(), l["topic"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("out", "connection"),
+            ("out", "factsheet"),
+            ("in", "order"),
+            ("in", "instantActions"),
+            ("out", "factsheet"),
+            ("out", "connection"),
+        ]
+    );
+    assert!(lines.iter().all(|l| l["robot"] == "V1" && l["at"].is_i64()));
+    let states: Vec<_> = lines.iter().filter(|l| l["topic"] == "state").collect();
+    let last = &states[states.len() - 1]["message"];
+    assert_eq!(last["lastNodeId"], "B");
+    let news = |state: &Value| {
+        let mut news = state["message"].clone();
+        for (part, key) in [
+            ("", "headerId"),
+            ("", "timestamp"),
+            ("", "mobileRobotPosition"),
+            ("", "velocity"),
+            ("", "distanceSinceLastNode"),
+            ("/powerSupply", "stateOfCharge"),
+        ] {
+            let part = news.pointer_mut(part).unwrap().as_object_mut().unwrap();
+            part.remove(key).unwrap();
+        }
+        news
+    };
+    assert!(states.windows(2).all(|two| news(two[0]) != news(two[1])));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -352,6 +403,47 @@ async fn a_sparse_robot_speaks_at_events_only() {
         .await;
     let sent = there["headerId"].as_u64().unwrap() - taken["headerId"].as_u64().unwrap();
     assert!(sent <= 4, "{sent} states for one edge");
+}
+
+/// A robot whose shortest interval is its longest speaks at no event: what changed
+/// in between is told with the next state, and asking brings none sooner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_robot_on_a_fixed_interval_speaks_at_no_event() {
+    let mut fleet = Fleet::new(None);
+    let _robot = run(
+        fleet.port,
+        None,
+        "state_interval_s = 3.0\nminimum_state_interval_s = 3.0",
+    );
+    let sheet = fleet.hear("factsheet", |_| true).await;
+    assert_eq!(
+        sheet["protocolLimits"]["timing"]["minimumStateInterval"],
+        3.0
+    );
+    let first = fleet.hear("state", |_| true).await;
+    fleet.send("order", &order("o1", 0.5));
+    let mut asked = header();
+    asked["actions"] =
+        json!([{ "actionId": "s", "actionType": "stateRequest", "blockingType": "NONE" }]);
+    fleet.send("instantActions", &asked);
+    let began = Instant::now();
+    let next = fleet.hear("state", |_| true).await;
+    assert!(
+        began.elapsed() > Duration::from_secs(2),
+        "a state after {:?}",
+        began.elapsed()
+    );
+    assert_eq!(
+        next["headerId"].as_u64().unwrap(),
+        first["headerId"].as_u64().unwrap() + 1
+    );
+    assert_eq!(
+        (
+            &next["orderId"],
+            &next["instantActionStates"][0]["actionId"]
+        ),
+        (&json!("o1"), &json!("s"))
+    );
 }
 
 /// A broker that takes its time to answer is dialled once, not over and over.

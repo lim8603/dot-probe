@@ -10,11 +10,12 @@ use rumqttc::{
     SubscribeFilter, TlsConfiguration, Transport,
 };
 use serde::Serialize;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
-use crate::catalogue::{MINIMUM_STATE_INTERVAL_S, factsheet};
+use crate::catalogue::factsheet;
 use crate::message::{Connection, ConnectionState, Events, Header, VERSION, timestamp};
 use crate::robot::Robot;
 
@@ -48,6 +49,7 @@ pub struct Link {
     sent: Option<(Events, Instant)>,
     orders_heard: u32,
     ticked: Instant,
+    record: Option<std::sync::mpsc::Sender<String>>,
 }
 
 /// A connection's event loop on a task of its own. Dialling takes as long as the
@@ -113,6 +115,30 @@ impl Link {
             sent: None,
             orders_heard: 0,
             ticked: Instant::now(),
+            record: None,
+        }
+    }
+
+    /// Has the robot tell `to` every message it sends or hears and every end of its
+    /// connection, each a line of JSON. A state that carries no event is left out:
+    /// it says only where the robot is by then.
+    #[must_use]
+    pub fn recorded(mut self, to: std::sync::mpsc::Sender<String>) -> Self {
+        self.record = Some(to);
+        self
+    }
+
+    fn note(&self, way: &str, topic: &str, message: impl FnOnce() -> Value) {
+        if let Some(record) = &self.record {
+            let line = json!({
+                "at": Utc::now().timestamp_millis(),
+                "robot": self.name(),
+                "way": way,
+                "topic": topic,
+                "message": message(),
+            });
+            // Nobody reads the record any more: the process is on its way out.
+            let _ = record.send(line.to_string());
         }
     }
 
@@ -125,10 +151,12 @@ impl Link {
                 End::Stopped => return,
                 End::Dropped(wait) => {
                     tracing::info!(robot = self.name(), "the link is dropped");
+                    self.note("link", "dropped", || Value::Null);
                     wait
                 }
                 End::Lost(why) => {
                     tracing::warn!(robot = self.name(), "no link: {why}");
+                    self.note("link", "lost", || json!(why));
                     REDIAL
                 }
             };
@@ -287,7 +315,9 @@ impl Link {
     }
 
     fn hear(&mut self, topic: &str, payload: &[u8]) {
-        if topic.ends_with("/instantActions") {
+        let name = topic.rsplit('/').next().unwrap_or(topic);
+        if name == "instantActions" {
+            self.note("in", name, || heard(payload));
             self.robot.on_instant_actions(payload);
             return;
         }
@@ -295,8 +325,10 @@ impl Link {
         let every = self.robot.config().lose_order_every;
         if every > 0 && self.orders_heard.is_multiple_of(every) {
             tracing::info!(robot = self.name(), "an order message is lost");
+            self.note("lost", name, || heard(payload));
             return;
         }
+        self.note("in", name, || heard(payload));
         self.robot.on_order(payload);
     }
 
@@ -305,14 +337,13 @@ impl Link {
         if self.robot.take_factsheet_wanted() {
             self.send_factsheet(client)?;
         }
-        let interval = self.robot.config().state_interval_s;
-        let due = self.sent.as_ref().is_none_or(|(_, at)| {
-            at.elapsed().as_secs_f64() >= interval.max(MINIMUM_STATE_INTERVAL_S)
-        });
-        let may = self
-            .sent
-            .as_ref()
-            .is_none_or(|(_, at)| at.elapsed().as_secs_f64() >= MINIMUM_STATE_INTERVAL_S);
+        let shortest = self.robot.config().minimum_state_interval_s;
+        let interval = self.robot.config().state_interval_s.max(shortest);
+        let silent_for = |s: f64| {
+            let sent = self.sent.as_ref();
+            sent.is_none_or(|(_, at)| at.elapsed().as_secs_f64() >= s)
+        };
+        let (due, may) = (silent_for(interval), silent_for(shortest));
         let changed = || {
             let events = self.robot.events();
             self.sent.as_ref().is_none_or(|(last, _)| *last != events)
@@ -331,6 +362,9 @@ impl Link {
         let header = self.header(id);
         let state = self.robot.state(header, events.clone());
         self.publish(client, "state", &state)?;
+        if self.sent.as_ref().is_none_or(|(last, _)| *last != events) {
+            self.note("out", "state", || json!(state));
+        }
         self.sent = Some((events, Instant::now()));
         Ok(())
     }
@@ -360,8 +394,17 @@ impl Link {
                 retain,
                 encoded(message),
             )
-            .map_err(|e| format!("{name}: {e}"))
+            .map_err(|e| format!("{name}: {e}"))?;
+        if name != "state" {
+            self.note("out", name, || json!(message));
+        }
+        Ok(())
     }
+}
+
+/// `payload` as JSON, or as text where it is none.
+fn heard(payload: &[u8]) -> Value {
+    serde_json::from_slice(payload).unwrap_or_else(|_| json!(String::from_utf8_lossy(payload)))
 }
 
 /// The next `headerId` of a topic, the first one 0.

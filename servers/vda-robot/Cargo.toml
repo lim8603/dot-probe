@@ -29,6 +29,8 @@ tracing-subscriber = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# Holds the messages against the standard's own schemas (data/vda5050).
+jsonschema = { version = "0.67", default-features = false }
 # Issues the certificates of a test's broker and robots.
 probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }

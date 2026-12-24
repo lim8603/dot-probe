@@ -4,6 +4,9 @@ use serde_json::json;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::path::Path;
 
+#[path = "../../tests/support/schema.rs"]
+mod schema;
+
 const DT: f64 = 0.05;
 
 /// A robot at the origin facing +x on map `m`, with `more` keys in its roster.
@@ -37,8 +40,17 @@ fn header() -> Header {
     }
 }
 
+/// What the robot would send now, which must be a state message by the standard's
+/// schema.
 fn state(robot: &Robot) -> Value {
-    serde_json::to_value(robot.state(header(), robot.events())).unwrap()
+    let state = serde_json::to_value(robot.state(header(), robot.events())).unwrap();
+    let mut held = state.clone();
+    if robot.config.hide_charge {
+        // The one field such a robot leaves out against the standard.
+        held["powerSupply"]["stateOfCharge"] = json!(0.0);
+    }
+    schema::check("state", &held);
+    state
 }
 
 fn node(sequence: u32, id: &str, x: f64, y: f64) -> Value {
@@ -72,6 +84,7 @@ fn order(id: &str, update: u32, nodes: &[Value]) -> Value {
     order["orderUpdateId"] = json!(update);
     order["nodes"] = json!(nodes);
     order["edges"] = json!(edges);
+    schema::check("order", &order);
     order
 }
 
@@ -926,6 +939,211 @@ fn a_pause_holds_the_robot_and_its_transfer_until_it_ends() {
     assert_eq!(
         (status_of(&r, "p").as_str(), r.last_node_id.as_str()),
         ("FINISHED", "C")
+    );
+}
+
+/// Ticks for `seconds` of the robot's time.
+fn pass(robot: &mut Robot, seconds: f64) {
+    let end = (seconds / DT).round();
+    let mut ticks = 0.0;
+    while ticks < end {
+        robot.tick(DT);
+        ticks += 1.0;
+    }
+}
+
+#[test]
+fn a_pause_at_the_panel_shows_in_paused_alone() {
+    let mut r = robot("panel = { pauses_after_s = 2.0, resumes_after_s = 3.0 }");
+    send(&mut r, &order("o1", 0, &three()));
+    until(&mut r, "paused", |r| r.paused);
+    let s = state(&r);
+    assert_eq!(
+        (&s["paused"], &s["driving"], &s["instantActionStates"]),
+        (&json!(true), &json!(false), &json!([]))
+    );
+    let x = r.x;
+    assert!(x > 0.0 && x < 4.0, "it was on its way: {x}");
+    pass(&mut r, 2.9);
+    assert!(r.paused && (r.x - x).abs() < 1e-9);
+    pass(&mut r, 0.2);
+    let s = state(&r);
+    assert_eq!(
+        (&s["paused"], &s["instantActionStates"]),
+        (&json!(false), &json!([]))
+    );
+    until(&mut r, "paused again", |r| r.paused);
+    until(&mut r, "done", Robot::idle);
+    assert!(errors(&r).is_empty() && r.last_node_id == "C");
+}
+
+#[test]
+fn the_fleet_and_the_panel_end_each_others_pauses_as_the_robot_is_set() {
+    // Someone at the panel ends the fleet's pause, whose action stays done.
+    let mut r = robot("panel = { resumes_after_s = 3.0 }");
+    send(&mut r, &order("o1", 0, &three()));
+    instant(&mut r, &action("s", "startPause", "NONE"));
+    until(&mut r, "paused", |r| r.paused);
+    until(&mut r, "let go on", |r| !r.paused);
+    assert_eq!(status_of(&r, "s"), "FINISHED");
+    until(&mut r, "done", Robot::idle);
+
+    let panel = "panel = { pauses_after_s = 1.0 }";
+    let mut r = robot(panel);
+    until(&mut r, "paused", |r| r.paused);
+    instant(&mut r, &action("t", "stopPause", "NONE"));
+    assert_eq!((status_of(&r, "t").as_str(), r.paused), ("FINISHED", false));
+
+    let mut r = robot(&panel.replace(" }", ", yields = false }"));
+    until(&mut r, "paused", |r| r.paused);
+    instant(&mut r, &action("s", "startPause", "NONE"));
+    assert_eq!(status_of(&r, "s"), "FINISHED", "it is paused already");
+    instant(&mut r, &action("t", "stopPause", "NONE"));
+    assert_eq!((status_of(&r, "t").as_str(), r.paused), ("FAILED", true));
+    assert_eq!(
+        errors(&r),
+        [(
+            "INVALID_INSTANT_ACTION".to_owned(),
+            "WARNING".to_owned(),
+            "actionId=t".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn an_instant_action_goes_through_its_phases_before_it_takes_effect() {
+    let phases =
+        "instant_action_phases = { waiting_s = 0.5, initializing_s = 0.5, running_s = 0.5 }";
+    let mut r = robot(phases);
+    send(&mut r, &order("o1", 0, &three()));
+    until(&mut r, "under way", |r| r.v > 0.5);
+    instant(&mut r, &action("p", "startPause", "NONE"));
+    instant(&mut r, &action("q", "stateRequest", "NONE"));
+    let _ = r.take_state_wanted();
+    let mut seen = vec![status_of(&r, "p")];
+    let mut asked = vec![status_of(&r, "q")];
+    for _ in 0..200 {
+        let v = r.v;
+        r.tick(DT);
+        let now = status_of(&r, "p");
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+        let now = status_of(&r, "q");
+        if asked.last() != Some(&now) {
+            asked.push(now);
+        }
+        // The robot goes on as before until the action takes effect.
+        assert!(r.v >= v || !r.coming.iter().any(|c| c.action.action_id == "p"));
+    }
+    assert_eq!(seen, ["WAITING", "INITIALIZING", "RUNNING", "FINISHED"]);
+    assert!(r.paused);
+    // A request has nothing to do while running.
+    assert_eq!(asked, ["WAITING", "INITIALIZING", "FINISHED"]);
+    assert!(r.take_state_wanted());
+
+    // Two that contradict each other take effect in the order they came.
+    instant(&mut r, &action("t", "stopPause", "NONE"));
+    instant(&mut r, &action("u", "startPause", "NONE"));
+    pass(&mut r, 1.25);
+    assert_eq!((status_of(&r, "t").as_str(), r.paused), ("RUNNING", true));
+    pass(&mut r, 1.0);
+    assert_eq!(
+        (status_of(&r, "t").as_str(), status_of(&r, "u").as_str()),
+        ("FINISHED", "FINISHED")
+    );
+    assert!(r.paused);
+
+    // An order goes on until its cancel takes effect, and one done by then has
+    // nothing left to cancel.
+    let mut r = robot(phases);
+    send(&mut r, &order("o1", 0, &three()));
+    instant(&mut r, &action("c", "cancelOrder", "NONE"));
+    pass(&mut r, 1.4);
+    assert!(!r.canceled && r.v > 0.0);
+    until(&mut r, "canceled", |r| status_of(r, "c") == "FINISHED");
+    assert!(r.idle() && r.last_node_id == "A");
+    let mut next = order(
+        "o2",
+        0,
+        &[node(0, "H", r.x, 0.0), node(2, "I", r.x + 0.1, 0.0)],
+    );
+    next["nodes"][0]["nodePosition"]["allowedDeviationXY"] =
+        json!({ "a": 1.0, "b": 1.0, "theta": 0.0 });
+    send(&mut r, &next);
+    assert!(errors(&r).is_empty() && !r.idle());
+    instant(&mut r, &action("d", "cancelOrder", "NONE"));
+    until(&mut r, "over", |r| status_of(r, "d") == "FAILED");
+    assert_eq!(errors(&r)[0].0, "NO_ORDER_TO_CANCEL");
+}
+
+#[test]
+fn a_refused_instant_action_fails_and_changes_nothing() {
+    let mut r = robot("refuses = { startPause = 1, stopPause = 1, cancelOrder = 2 }");
+    send(&mut r, &order("o1", 0, &three()));
+    let refused = |r: &mut Robot, id: &str, kind: &str| {
+        instant(r, &action(id, kind, "NONE"));
+        assert_eq!(status_of(r, id), "FAILED");
+        assert_eq!(
+            errors(r),
+            [(
+                "INVALID_INSTANT_ACTION".to_owned(),
+                "WARNING".to_owned(),
+                format!("actionId={id}")
+            )]
+        );
+    };
+    refused(&mut r, "s1", "startPause");
+    pass(&mut r, 1.0);
+    assert!(!r.paused && r.v > 0.0);
+    refused(&mut r, "c1", "cancelOrder");
+    refused(&mut r, "c2", "cancelOrder");
+    assert!(!r.canceled && !r.idle());
+
+    // The next of its kind is done, and the error is over with it.
+    instant(&mut r, &action("s2", "startPause", "NONE"));
+    assert!(errors(&r).is_empty());
+    until(&mut r, "paused", |r| r.paused);
+    refused(&mut r, "t1", "stopPause");
+    pass(&mut r, 1.0);
+    assert!(r.paused);
+    instant(&mut r, &action("t2", "stopPause", "NONE"));
+    assert!(!r.paused);
+    instant(&mut r, &action("c3", "cancelOrder", "NONE"));
+    until(&mut r, "canceled", |r| status_of(r, "c3") == "FINISHED");
+}
+
+#[test]
+fn an_action_the_robot_lacks_is_in_no_factsheet_and_is_refused() {
+    let named = |r: &Robot| -> Vec<String> {
+        let sheet = catalogue::factsheet(&header(), r.config());
+        schema::check("factsheet", &sheet);
+        ids(
+            &sheet["protocolFeatures"]["mobileRobotActions"],
+            "actionType",
+        )
+    };
+    let whole = named(&robot(""));
+    let mut r = robot("lacks = [\"clearInstantActions\", \"pick\"]");
+    let gone: Vec<_> = whole.iter().filter(|a| !named(&r).contains(a)).collect();
+    assert_eq!(gone, ["pick", "clearInstantActions"]);
+
+    instant(&mut r, &action("q", "stateRequest", "NONE"));
+    instant(&mut r, &action("x", "clearInstantActions", "NONE"));
+    assert_eq!(status_of(&r, "x"), "FAILED");
+    assert_eq!(errors(&r)[0].2, "actionId=x");
+    assert_eq!(
+        ids(&state(&r)["instantActionStates"], "actionId"),
+        ["q", "x"],
+        "nothing was cleared"
+    );
+    let mut o = order("o1", 0, &three());
+    o["nodes"][1]["actions"] = json!([action("p", "pick", "HARD")]);
+    send(&mut r, &o);
+    assert!(
+        errors(&r)
+            .iter()
+            .any(|e| e.0 == "INVALID_ORDER_ACTION" && e.2.contains("actionId=p"))
     );
 }
 
