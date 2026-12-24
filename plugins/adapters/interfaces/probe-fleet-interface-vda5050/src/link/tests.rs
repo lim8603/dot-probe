@@ -956,6 +956,40 @@ fn traffic_holds_the_robot_once_another_pause_is_over() {
     }
 }
 
+/// The link breaks with a pause or its end on the way, and a person pauses the robot
+/// meanwhile. Neither goes out again before the robot has said how it stands; a stop
+/// does.
+#[test]
+fn what_traffic_asked_before_the_link_broke_waits_for_the_robot() {
+    for (ask, kind) in [
+        (Interrupt::Pause, "startPause"),
+        (Interrupt::Resume, "stopPause"),
+        (Interrupt::EmergencyStop, "startPause"),
+    ] {
+        let mut bench = Bench::ready();
+        if kind == "stopPause" {
+            assert!(bench.interrupt(&Interrupt::Pause));
+        }
+        assert!(bench.interrupt(&ask));
+        let id = bench.instant_of(kind);
+        bench.connection("CONNECTION_BROKEN");
+        bench.connect();
+        bench.pass(AGAIN_AFTER);
+        let again = bench.instants().iter().any(|(_, sent)| *sent == id);
+        let stops = matches!(ask, Interrupt::EmergencyStop);
+        assert_eq!(again, stops, "{ask:?}");
+        if stops {
+            continue;
+        }
+        bench.state["paused"] = json!(true);
+        bench.say();
+        bench.pass(AGAIN_AFTER);
+        let sent = bench.instants();
+        let pauses = sent.iter().filter(|(kind, _)| kind.ends_with("Pause"));
+        assert_eq!(pauses.count(), 0, "{ask:?}: {sent:?}");
+    }
+}
+
 /// What the robot refused changed nothing: a stop asked for twice stands though the
 /// second was refused, a pause whose end was refused is ended again in a while, and a
 /// refused pause is not why the robot stands.
@@ -982,7 +1016,6 @@ fn a_refused_pause_or_end_of_one_counts_for_nothing() {
     let sent = bench.instants();
     assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
     bench.pass(AGAIN_AFTER);
-    bench.say();
     assert_ne!(bench.instant_of("stopPause"), go);
 
     let mut bench = Bench::ready();

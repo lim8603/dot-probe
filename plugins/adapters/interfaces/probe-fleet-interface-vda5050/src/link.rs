@@ -864,7 +864,10 @@ impl RobotLink {
             self.asked_state = Some(now.at);
             self.ask("stateRequest", now, &mut out);
         }
+        // What traffic asked for before the robot connected waits for its first word: it
+        // may stand in a pause of a person's by now. A stop does not wait.
         if let Some(asked) = &self.pause
+            && (self.said || is_for(&asked.action.action_id, STOP))
             && due(Some(asked.sent_at), AGAIN_AFTER)
         {
             let action = asked.action.clone();
@@ -873,6 +876,12 @@ impl RobotLink {
                 sent_at: now.at,
             });
             self.send_instant(action, now, &mut out);
+        }
+        if self.said
+            && let Some(state) = self.state.take()
+        {
+            self.settle_pause(&state, now, &mut out);
+            self.state = Some(state);
         }
         // Never heard of again, long after the fleet was told so. Should the robot
         // have it after all, its report brings the order back.
