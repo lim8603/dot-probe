@@ -22,6 +22,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
-    setupFiles: ['scripts/vitestWasm.ts'],
+    setupFiles: ['scripts/vitestWasm.ts', 'src/locales/testSetup.ts'],
   },
 });
