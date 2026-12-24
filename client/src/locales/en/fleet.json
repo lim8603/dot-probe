@@ -109,7 +109,7 @@
       "other": "Other"
     },
     "recovery": {
-      "Manual": "On-site reset",
+      "Manual": "On-site action",
       "Auto": "Auto-recovering"
     },
     "empty": {
