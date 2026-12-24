@@ -585,12 +585,14 @@ function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
 }
 
 /**
- * 45° hatch fill pattern (zone occupancy), a non-colour cue for occupancy. One `CanvasPattern` per
+ * 45° hatch fill pattern, a non-colour cue for occupancy; `barred` = thin lines leaning the other way,
+ * for a zone nobody may enter, so the two never read as one another. One `CanvasPattern` per
  * colour string is cached, because style functions run every frame.
  */
 const hatchCache = new Map<string, CanvasPattern>();
-function hatchFill(color: string): CanvasPattern | string {
-  const cached = hatchCache.get(color);
+function hatchFill(color: string, barred = false): CanvasPattern | string {
+  const key = `${color}|${barred ? 'b' : ''}`;
+  const cached = hatchCache.get(key);
   if (cached) return cached;
   const tile = document.createElement('canvas');
   tile.width = 9;
@@ -598,16 +600,16 @@ function hatchFill(color: string): CanvasPattern | string {
   const ctx = tile.getContext('2d');
   if (!ctx) return color;
   ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = barred ? 2 : 4;
   for (const offset of [-9, 0, 9]) {
     ctx.beginPath();
-    ctx.moveTo(offset - 4.5, 13.5);
-    ctx.lineTo(offset + 13.5, -4.5);
+    ctx.moveTo(offset - 4.5, barred ? -4.5 : 13.5);
+    ctx.lineTo(offset + 13.5, barred ? 13.5 : -4.5);
     ctx.stroke();
   }
   const pattern = ctx.createPattern(tile, 'repeat');
   if (!pattern) return color;
-  hatchCache.set(color, pattern);
+  hatchCache.set(key, pattern);
   return pattern;
 }
 
@@ -679,6 +681,8 @@ function pointLabel(
 const ALARM_RING_GAP = 3;
 /** Least share of full size for a robot with a named alarm, which stays findable on a whole-site view. */
 const ALARM_MIN_SCALE = 0.8;
+/** Draw order of a robot's disc: above the alarm tags, whose order is their grade's rank (1 – 5). */
+const ROBOT_DISC_Z = 10;
 /** Side padding of the alarm tag's name plate, px. */
 const ALARM_TAG_PAD = 4;
 
@@ -1701,25 +1705,23 @@ export default function LayoutCanvas({
       const heading = Math.PI / 2 - marker.theta;
       const label = marker.label.slice(robotLabelHeadRef.current.length);
       const name = offDuty ? (offText(label, offLabel) ?? label) : label;
-      // A robot with an alarm is drawn over the others, by grade. Names are placed from the highest
-      // z-index down, so where tags would overlap the higher grade keeps its name; the rings all stay.
-      const discZ = alarm ? alarm.rank * 3 : 0;
+      // Names are placed from the highest z-index down: first every disc and ring, which no name may
+      // cover, then the alarm tags by grade, then the usual labels at 0. A tag with no room is dropped
+      // and its robot keeps the ring. A robot with an alarm is drawn over the others, by grade.
+      const discZ = ROBOT_DISC_Z + (alarm ? alarm.rank * 3 : 0);
       const markZ = discZ + 1;
       const styles = [
         new Style({
           zIndex: discZ,
           // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
           image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'obstacle' }),
-          text: pointLabel(
-            alarm?.named ? undefined : name,
-            color,
-            theme.palette.probe.mapCanvas,
-            // Just under the disc, whatever its size.
-            discSize / 2 + 7.5,
-            selected,
-          ),
         }),
       ];
+      if (!alarm?.named) {
+        // Just under the disc, whatever its size.
+        const text = pointLabel(name, color, theme.palette.probe.mapCanvas, discSize / 2 + 7.5, selected);
+        if (text) styles.push(new Style({ zIndex: 0, text }));
+      }
       if (alarm) {
         const tone = theme.palette[alarm.tone].main;
         // Outside the selection's own ring, so a picked robot shows both.
@@ -1730,16 +1732,29 @@ export default function LayoutCanvas({
             zIndex: discZ - 1,
             image: new CircleStyle({
               radius,
-              declutterMode: 'none',
+              declutterMode: 'obstacle',
               stroke: new Stroke({ color: tone, width: 2 }),
               ...(alarm.filled ? { fill: new Fill({ color: alpha(tone, 0.3) }) } : {}),
             }),
           }),
         );
-        if (alarm.named) styles.push(alarmTag(theme, alarm, name, radius + 12, markZ, selected));
+        if (alarm.doubled) {
+          styles.push(
+            new Style({
+              zIndex: discZ - 1,
+              image: new CircleStyle({
+                radius: radius + ALARM_RING_GAP,
+                declutterMode: 'obstacle',
+                stroke: new Stroke({ color: alpha(tone, 0.55), width: 2 }),
+              }),
+            }),
+          );
+        }
+        const lift = radius + (alarm.doubled ? ALARM_RING_GAP : 0) + 13;
+        if (alarm.named) styles.push(alarmTag(theme, alarm, name, lift, alarm.rank, selected));
       }
-      // What sits on the disc goes above it: with labels decluttered OL holds an image that shares a
-      // style with text until the text is drawn, so at the same z-index the disc would paint over it.
+      // What sits on the disc goes above it: the disc is drawn with the decluttered names, after what is
+      // not decluttered, so at the same z-index it would paint over these.
       if (parts.arrow) {
         styles.push(
           new Style({
@@ -1842,7 +1857,7 @@ export default function LayoutCanvas({
   // Overlapping point labels (nodes, equipment, robots) are decluttered, in the editor as on the
   // monitor: symbols are always drawn and only labels drop out, since labels piled on one another
   // read as none. A picked item's label is kept (`pointLabel`), and zooming in brings the rest back.
-  // Robot discs are obstacles, so no other label lands on them.
+  // Robot discs and alarm rings are obstacles, so no other label lands on them.
   //
   // Zone names join in the editor only. On the monitor a zone also carries its occupancy chip,
   // which must never drop, so there a zone name drops only when its zone is too narrow on screen
@@ -2412,7 +2427,7 @@ export default function LayoutCanvas({
       return new Style({
         fill: new Fill({
           color: barred
-            ? hatchFill(alpha(neutral, dark ? 0.3 : 0.22))
+            ? hatchFill(alpha(neutral, dark ? 0.45 : 0.35), true)
             : quiet
               ? alpha(neutral, 0.05)
               : alpha(color, dark ? 0.16 : 0.12),

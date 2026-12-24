@@ -7,12 +7,21 @@ const DRIVE_STALLED_CODE = 'robot_drive_stalled';
 export interface AlarmQueue {
   /** Names the queue across frames, whatever joins or leaves behind its front. */
   key: string;
-  /** The robot everyone waits behind, by name; `null` for a ring, which has no front. */
-  front: string | null;
-  /** The robots of a ring in the order they wait, by name; empty for a queue with a front. */
+  /**
+   * The robots the queue waits for that do not wait in it themselves, by the name the fleet gives them
+   * (the serial, or the id of a robot without one). Several can stand in one zone, and any of them may
+   * be the one to go to. Empty for a ring, which has no front.
+   */
+  fronts: string[];
+  /** The robots of a ring, by name and in no order of waiting; empty for a queue with a front. */
   ring: string[];
   /** The alarms of the robots waiting, in the order given. */
   alarms: AlarmLive[];
+  /**
+   * The alarms that say what holds the queue and what to do: those right behind a front, or in the
+   * ring, one for each wording.
+   */
+  leads: AlarmLive[];
 }
 
 export type AlarmEntry = { alarm: AlarmLive; queue?: undefined } | { queue: AlarmQueue; alarm?: undefined };
@@ -28,66 +37,75 @@ function namesIn(value: string | undefined): string[] {
 /**
  * Folds the alarms of robots stopped behind one another into one entry per queue.
  *
- * A stalled robot's alarm names only the robot right in front of it, and the one at the front usually
+ * A stalled robot's alarm names only the robots right in front of it, and the one at the front usually
  * has no alarm at all, so on a list of rows a person has to follow the names to find whom to go to.
- * This follows them. An alarm that names nobody in front, or a queue of one, stays a row of its own.
- * Every alarm given is in exactly one entry; an entry stands where its first alarm stood.
+ * This follows them, by the first name where there are several. An alarm that names nobody in front, or
+ * a queue of one, stays a row of its own. Every alarm given is in exactly one entry; an entry stands
+ * where its first alarm stood.
  */
 export function groupAlarmQueues(
   alarms: readonly AlarmLive[],
   robotName: (robotId: string) => string | null,
 ): AlarmEntry[] {
-  const stalls = new Map<string, { next: string | null; ring: string[] }>();
+  /** The name the fleet writes into other robots' alarms for this one. */
+  const nameOf = (alarm: AlarmLive) =>
+    alarm.code === DRIVE_STALLED_CODE ? (robotName(alarm.source) ?? alarm.source) : null;
+
+  const stalls = new Map<string, { holders: string[]; ring: string[] }>();
   for (const alarm of alarms) {
-    const name = alarm.code === DRIVE_STALLED_CODE ? robotName(alarm.source) : null;
+    const name = nameOf(alarm);
     if (name === null) continue;
-    stalls.set(name, { next: namesIn(alarm.params?.holders)[0] ?? null, ring: namesIn(alarm.params?.ring) });
+    stalls.set(name, { holders: namesIn(alarm.params?.holders), ring: namesIn(alarm.params?.ring) });
   }
 
-  const ends = new Map<string, Pick<AlarmQueue, 'key' | 'front' | 'ring'> | null>();
-  const ringOf = (ring: string[]) => ({ key: `ring:${[...ring].sort().join(',')}`, front: null, ring });
+  const ringOf = (ring: string[]) => ({ key: `ring:${[...ring].sort().join(',')}`, ring: [...ring].sort() });
   /** Where the waits lead from `start`; `null` when it waits behind nobody. */
-  const endOf = (start: string) => {
+  const endOf = (start: string): Pick<AlarmQueue, 'key' | 'ring'> | null => {
     const passed: string[] = [];
     let at = start;
     for (;;) {
       const stall = stalls.get(at);
       if (stall && stall.ring.length > 1) return ringOf(stall.ring);
-      if (!stall?.next) return at === start ? null : { key: `behind:${at}`, front: at, ring: [] };
+      if (!stall?.holders.length) return at === start ? null : { key: `behind:${at}`, ring: [] };
       const seen = passed.indexOf(at);
       if (seen >= 0) return ringOf(passed.slice(seen));
       passed.push(at);
-      at = stall.next;
+      at = stall.holders[0];
     }
   };
-  for (const name of stalls.keys()) ends.set(name, endOf(name));
+  const ends = new Map([...stalls.keys()].map((name) => [name, endOf(name)] as const));
 
-  const keyOf = (alarm: AlarmLive) => {
-    const name = alarm.code === DRIVE_STALLED_CODE ? robotName(alarm.source) : null;
-    return (name !== null && ends.get(name)) || null;
-  };
-  const sizes = new Map<string, number>();
+  const members = new Map<string, AlarmLive[]>();
+  const endOfAlarm = (alarm: AlarmLive) => ends.get(nameOf(alarm) ?? '') ?? null;
   for (const alarm of alarms) {
-    const end = keyOf(alarm);
-    if (end) sizes.set(end.key, (sizes.get(end.key) ?? 0) + 1);
+    const end = endOfAlarm(alarm);
+    if (end) members.set(end.key, [...(members.get(end.key) ?? []), alarm]);
   }
 
   const entries: AlarmEntry[] = [];
-  const queues = new Map<string, AlarmQueue>();
+  const opened = new Set<string>();
   for (const alarm of alarms) {
-    const end = keyOf(alarm);
-    if (!end || (sizes.get(end.key) ?? 0) < 2) {
+    const end = endOfAlarm(alarm);
+    const waiting = end ? (members.get(end.key) ?? []) : [];
+    if (!end || waiting.length < 2) {
       entries.push({ alarm });
       continue;
     }
-    const queue = queues.get(end.key);
-    if (queue) {
-      queue.alarms.push(alarm);
-      continue;
+    if (opened.has(end.key)) continue;
+    opened.add(end.key);
+    const names = new Set(waiting.map(nameOf));
+    const holdersOf = (one: AlarmLive) => stalls.get(nameOf(one) ?? '')?.holders ?? [];
+    const fronts = end.ring.length
+      ? []
+      : [...new Set(waiting.flatMap(holdersOf).filter((holder) => !names.has(holder)))];
+    const atTheFront = (one: AlarmLive) =>
+      end.ring.length ? end.ring.includes(nameOf(one) ?? '') : holdersOf(one).some((holder) => fronts.includes(holder));
+    const worded = new Map<string, AlarmLive>();
+    for (const one of waiting) {
+      const wording = one.params?.variant ?? '';
+      if (atTheFront(one) && !worded.has(wording)) worded.set(wording, one);
     }
-    const opened = { ...end, alarms: [alarm] };
-    queues.set(end.key, opened);
-    entries.push({ queue: opened });
+    entries.push({ queue: { ...end, fronts, alarms: waiting, leads: [...worded.values()] } });
   }
   return entries;
 }

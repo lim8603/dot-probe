@@ -368,7 +368,7 @@ test('monitor view - robots stopped behind one another are one alarm row, which 
     serial_number: `E2E-Q-${n}`,
     status,
   });
-  const [front, second, third, fourth, alone] = [1, 2, 3, 4, 5].map((n) => robot(n));
+  const [front, second, third, fourth, alone, stopped] = [1, 2, 3, 4, 5, 6].map((n) => robot(n));
   const stalled = (who: { robot_id: string }, holder: { serial_number: string }, raised: number) => ({
     ...ACTIVE_ALARMS[0],
     code: 'robot_drive_stalled',
@@ -379,13 +379,15 @@ test('monitor view - robots stopped behind one another are one alarm row, which 
   await mockFleetSocket(
     page,
     frame({
-      robots: [front, second, third, fourth, alone],
+      robots: [front, second, third, fourth, alone, stopped],
       events: [],
       alarms: [
         { ...ACTIVE_ALARMS[0], source: alone.robot_id, raised_at_ms: 100 },
-        stalled(second, front, 1000),
+        // Two stand in its way, and the second named is the one with an alarm of its own.
+        stalled(second, { serial_number: `${front.serial_number}, ${stopped.serial_number}` }, 1000),
         stalled(third, second, 2000),
         stalled(fourth, third, 3000),
+        { ...ACTIVE_ALARMS[1], source: stopped.robot_id, raised_at_ms: 500 },
       ],
     }),
   );
@@ -395,14 +397,19 @@ test('monitor view - robots stopped behind one another are one alarm row, which 
   const activeStat = opsPanel.locator('[data-stat="active"]');
   await activeStat.click();
 
-  // Four alarms on two rows; the count stays the alarms'.
-  await expect(activeStat).toContainText('4');
+  // Five alarms on three rows; the count stays the alarms'.
+  await expect(activeStat).toContainText('5');
   const rows = opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
-  await expect(rows).toHaveCount(2);
-  const queue = rows.nth(1);
+  await expect(rows).toHaveCount(3);
+  const queue = opsPanel.locator('[data-alarm-queue]');
   await expect(queue).toContainText(ko.alarm.queue.behind.replace('{{count}}', '3'));
-  await expect(queue).toContainText(ko.alarm.queue.front.replace('{{robot}}', front.serial_number));
-  await expect(queue).toContainText(ko.alarm.queue.frontNoAlarm);
+  // Both are named, the one with the alarm first, and why they wait is said in the row itself.
+  const fronts = queue.locator('[data-alarm-queue-front]');
+  await expect(fronts).toHaveCount(2);
+  await expect(fronts.nth(0)).toContainText(stopped.serial_number);
+  await expect(fronts.nth(0)).toContainText(ko.alarm.grade.Emergency);
+  await expect(fronts.nth(1)).toContainText(ko.alarm.queue.frontNoAlarm);
+  await expect(queue).toContainText('허가받았습니다');
   for (const waiting of [second, third, fourth]) {
     await expect(queue.getByRole('button', { name: waiting.serial_number, exact: true })).toBeVisible();
   }
@@ -412,7 +419,7 @@ test('monitor view - robots stopped behind one another are one alarm row, which 
   await expect(queue.getByRole('button', { name: third.serial_number, exact: true })).toHaveAttribute('aria-pressed', 'true');
   await queue.getByText(ko.alarm.queue.frontNoAlarm).click();
   await page.locator('[data-chip="robot"]').click();
-  await expect(page.getByRole('option', { selected: true })).toContainText(front.serial_number);
+  await expect(page.getByRole('option', { selected: true })).toContainText(stopped.serial_number);
 });
 
 test('monitor view - the timeline is seeded from recorded history on connect', async ({ page }) => {
@@ -2010,7 +2017,7 @@ test('monitor map - a robot with an alarm is drawn over the others and named abo
   const drawn = async (robot: { robot_id: string }) => (await drawnOnMap(page, 'robots', robot.robot_id, 0.5)) ?? [];
   const top = async (robot: { robot_id: string }) => Math.max(0, ...(await drawn(robot)).map((style) => style.z));
   const names = async (robot: { robot_id: string }) =>
-    (await drawn(robot)).flatMap((style) => (style.text === null ? [] : [{ text: style.text, raised: style.z > 1 }]));
+    (await drawn(robot)).flatMap((style) => (style.text === null ? [] : [{ text: style.text, raised: style.z > 0 }]));
   await expect.poll(async () => (await drawn(warned)).length).toBeGreaterThan(0);
 
   // Higher grades over lower ones, and any alarm over none.
@@ -2022,6 +2029,9 @@ test('monitor map - a robot with an alarm is drawn over the others and named abo
   expect((await names(calm))[0].raised).toBe(false);
   expect((await names(warned))[0]).toEqual({ text: '004', raised: true });
   expect((await names(urgent))[0]).toEqual({ text: '002', raised: true });
+  // No name may cover a robot: every disc is placed, and drawn, before any of them.
+  const labelTop = Math.max(...(await Promise.all([calm, cautioned, warned, urgent].map(drawn))).flat().filter((s) => s.text).map((s) => s.z));
+  for (const robot of [calm, cautioned, warned, urgent]) expect(await top(robot)).toBeGreaterThan(labelTop);
 });
 
 test('monitor map - seen whole the site is drawn neutral, and close in its zones take their colours back', async ({

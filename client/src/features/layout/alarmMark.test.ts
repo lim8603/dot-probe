@@ -18,6 +18,15 @@ describe('alarmMarkOf', () => {
     expect(GRADES.filter((grade) => !alarmMarkOf(grade)?.named)).toEqual(['Caution']);
   });
 
+  it('draws no two grades alike, colour left out', () => {
+    const shapes = GRADES.map((grade) => {
+      const { filled, doubled, named, tone } = alarmMarkOf(grade)!;
+      // The tone shows in the glyph's shape too.
+      return JSON.stringify([filled, doubled, named, tone]);
+    });
+    expect(new Set(shapes).size).toBe(GRADES.length);
+  });
+
   it('marks nothing without an alarm or for a grade it does not know', () => {
     for (const grade of [null, undefined, 'None', 'Later']) expect(alarmMarkOf(grade)).toBeNull();
   });

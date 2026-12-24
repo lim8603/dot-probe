@@ -11,6 +11,8 @@ export interface AlarmMark {
   tone: 'warning' | 'error';
   /** Filled or outlined tag, which keeps grades of one tone apart without colour. */
   filled: boolean;
+  /** A second ring outside the first, for the highest grade alone, as on the alarm list's chip. */
+  doubled: boolean;
   /**
    * The robot's name stands in a tag above it. A caution is ringed only: it asks for nobody to go, and a
    * name for each would bury the ones that do.
@@ -22,15 +24,15 @@ export interface AlarmMark {
 export function alarmMarkOf(grade: string | null | undefined): AlarmMark | null {
   switch (grade) {
     case 'Critical':
-      return { rank: 5, tone: 'error', filled: true, named: true };
+      return { rank: 5, tone: 'error', filled: true, doubled: true, named: true };
     case 'Emergency':
-      return { rank: 4, tone: 'error', filled: true, named: true };
+      return { rank: 4, tone: 'error', filled: true, doubled: false, named: true };
     case 'Danger':
-      return { rank: 3, tone: 'error', filled: false, named: true };
+      return { rank: 3, tone: 'error', filled: false, doubled: false, named: true };
     case 'Warning':
-      return { rank: 2, tone: 'warning', filled: true, named: true };
+      return { rank: 2, tone: 'warning', filled: true, doubled: false, named: true };
     case 'Caution':
-      return { rank: 1, tone: 'warning', filled: false, named: false };
+      return { rank: 1, tone: 'warning', filled: false, doubled: false, named: false };
     default:
       return null;
   }

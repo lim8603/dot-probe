@@ -19,7 +19,7 @@ const nameOf = (id: string) => (id.startsWith('id-') ? id.slice(3) : null);
 const shape = (alarms: AlarmLive[]) =>
   groupAlarmQueues(alarms, nameOf).map((entry) =>
     entry.queue
-      ? [entry.queue.front ?? entry.queue.ring.join('>'), entry.queue.alarms.map((a) => nameOf(a.source))]
+      ? [[...entry.queue.fronts, ...entry.queue.ring].join('+'), entry.queue.alarms.map((a) => nameOf(a.source))]
       : nameOf(entry.alarm.source),
   );
 
@@ -47,14 +47,26 @@ describe('groupAlarmQueues', () => {
 
   it('takes a ring as one entry with whoever waits behind it, told by the fleet or found from the names', () => {
     const told = ['R1', 'R2'].map((robot) => stalled(robot, { ring: 'R1, R2', variant: 'traffic_ring' }));
-    expect(shape([...told, behind('R3', 'R2')])).toEqual([['R1>R2', ['R1', 'R2', 'R3']]]);
+    expect(shape([...told, behind('R3', 'R2')])).toEqual([['R1+R2', ['R1', 'R2', 'R3']]]);
     expect(shape([behind('R1', 'R2'), behind('R2', 'R1'), behind('R3', 'R1')])).toEqual([
-      ['R1>R2', ['R1', 'R2', 'R3']],
+      ['R1+R2', ['R1', 'R2', 'R3']],
     ]);
   });
 
-  it('follows the first name when several robots are in the way', () => {
-    expect(shape([behind('R1', 'R8, R9'), behind('R2', 'R8')])).toEqual([['R8', ['R1', 'R2']]]);
+  it('names every robot in the way, not only the one it follows', () => {
+    expect(shape([behind('R1', 'R8, R9'), behind('R2', 'R1')])).toEqual([['R8+R9', ['R1', 'R2']]]);
+  });
+
+  it('gives the ring in the order of its names, as the fleet does not send the order of waiting', () => {
+    // R1 waits for R3, R3 for R2 and R2 for R1.
+    const alarms = [behind('R1', 'R3'), behind('R3', 'R2'), behind('R2', 'R1')];
+    expect(shape(alarms)).toEqual([['R1+R2+R3', ['R1', 'R3', 'R2']]]);
+  });
+
+  it('keeps one alarm of each wording from right behind the front, which say what to do', () => {
+    const idle = stalled('R3', { holders: 'R9', variant: 'traffic_no_wait_node' });
+    const [entry] = groupAlarmQueues([behind('R1', 'R2'), behind('R2', 'R9'), idle, behind('R4', 'R9')], nameOf);
+    expect(entry.queue?.leads.map((a) => nameOf(a.source))).toEqual(['R2', 'R3']);
   });
 
   it('holds every alarm once, whatever the waits look like', () => {
@@ -64,8 +76,10 @@ describe('groupAlarmQueues', () => {
     expect(held.map((a) => a.source).sort()).toEqual(alarms.map((a) => a.source).sort());
   });
 
-  it('leaves the alarm of a source the roster does not know as a row', () => {
-    const unknown = { ...behind('R1', 'R9'), source: 'gone' };
-    expect(groupAlarmQueues([unknown, behind('R2', 'R9')], nameOf)).toHaveLength(2);
+  it('follows a robot without a serial by the id the fleet names it by', () => {
+    const nameless = { ...behind('R1', 'R9'), source: 'gone' };
+    const [entry, ...rest] = groupAlarmQueues([nameless, behind('R2', 'gone')], nameOf);
+    expect(rest).toEqual([]);
+    expect(entry.queue?.fronts).toEqual(['R9']);
   });
 });
