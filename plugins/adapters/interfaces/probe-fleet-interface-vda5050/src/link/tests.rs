@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use probe_fleet_interface::handover::ReclaimVerdict;
-use probe_fleet_interface::{EquipmentStep, HandoverReport};
+use probe_fleet_interface::{CHARGE_ENDED, EquipmentStep, HandoverReport};
 use probe_world::LayoutBundle;
 use serde_json::{Value, json};
 
@@ -1674,13 +1674,20 @@ fn at_charger(bench: &mut Bench, order: &Order, charging: bool, percent: f64) {
     bench.say();
 }
 
+/// A charge at a charger the fleet commands, on `node`.
+fn charge_at(node: &str) -> TaskSpec {
+    let mut task = TaskSpec::new(Uuid::from_u128(7), "charge")
+        .with_target(probe_world::TaskBinding::node(node));
+    task.layout = Some(layout_ref());
+    task
+}
+
 /// The robot charges for the fleet's task, which it was sent as an order.
 fn charging() -> (Bench, TaskSpec, Order) {
     let mut bench = Bench::ready();
     bench.state["lastNodeId"] = json!("A");
     bench.say();
-    let mut task = TaskSpec::new(Uuid::from_u128(7), "charge");
-    task.layout = Some(layout_ref());
+    let task = charge_at("A");
     let mut receipt = bench.dispatch(&task);
     let order = bench.orders().remove(0);
     let ends: Vec<_> = order.nodes.iter().map(|n| n.node_id.as_str()).collect();
@@ -1750,7 +1757,91 @@ fn a_charge_the_robot_ends_is_told() {
 
     let (mut bench, _, order) = charging();
     at_charger(&mut bench, &order, false, 50.0);
-    assert!(bench.failure().contains("stopped charging"));
+    assert_eq!(bench.failure(), CHARGE_ENDED);
+
+    // Full as it was asked, it had nothing to begin.
+    let mut bench = Bench::ready();
+    let task = charge_at("A");
+    let _ = bench.dispatch(&task);
+    let order = bench.orders().remove(0);
+    at_charger(&mut bench, &order, false, 100.0);
+    bench.state["actionStates"][0]["actionStatus"] = json!("FAILED");
+    bench.say();
+    assert!(bench.events().is_empty());
+    assert_eq!(bench.report().completed_tasks, [task.task_id]);
+}
+
+/// The robot charges at the charger it stands at, whichever node it passed last: one
+/// stopped as it arrived names the node before, and one moved by hand names none. Sent to
+/// that node it would drive off with no way kept clear for it.
+#[test]
+fn a_robot_is_not_driven_off_its_charger_to_charge() {
+    for last in ["A", ""] {
+        let mut bench = Bench::ready();
+        bench.state["lastNodeId"] = json!(last);
+        bench.state["mobileRobotPosition"]["x"] = json!(9.9);
+        bench.say();
+        let _ = bench.dispatch(&charge_at("B"));
+        let order = bench.orders().remove(0);
+        assert_eq!(order.nodes.last().unwrap().node_id, "B", "after {last:?}");
+    }
+    let mut bench = Bench::ready();
+    bench.state["mobileRobotPosition"]["x"] = json!(9.0);
+    bench.say();
+    let nowhere = {
+        let mut task = charge_at("B");
+        task.target = None;
+        task
+    };
+    for task in [charge_at("B"), charge_at("A"), nowhere] {
+        assert_ne!(reason(bench.dispatch(&task)), "");
+        assert!(bench.orders().is_empty(), "{:?}", task.target);
+    }
+}
+
+/// A robot ignores an action it has refused already. A fleet that restarts asks for the end
+/// of an order by a number that is new to the robot, not from the first again.
+#[test]
+fn a_restarted_fleet_asks_for_the_end_by_a_new_number() {
+    let (before, task, order) = charging();
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    let first = format!("{}.uncharge", order.order_id);
+    bench.lists("stopCharging", &first, "FAILED");
+    bench.lists("stopCharging", &format!("{first}.1"), "FAILED");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    assert_eq!(bench.instant_of("stopCharging"), format!("{first}.2"));
+}
+
+/// The battery filled up while no fleet ran: the charge is over, and the charger free.
+#[test]
+fn a_charge_that_filled_the_battery_meanwhile_is_done() {
+    let (before, task, _) = charging();
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["powerSupply"] = json!({"stateOfCharge": 100.0, "charging": false});
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    assert_eq!(bench.report().completed_tasks, [task.task_id]);
+}
+
+/// A robot that leaves out how full its battery is breaks the standard there, and is
+/// heard in all the rest.
+#[test]
+fn a_robot_that_leaves_its_charge_out_is_heard() {
+    let mut bench = Bench::ready();
+    bench.state["powerSupply"] = json!({"charging": false});
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.battery, None);
+    assert!(robot.localized);
 }
 
 /// The order was called off before the robot charged: that is a cancel like any other.
@@ -1759,8 +1850,7 @@ fn a_charge_called_off_before_it_began_is_a_cancel() {
     let mut bench = Bench::ready();
     bench.state["lastNodeId"] = json!("A");
     bench.say();
-    let mut task = TaskSpec::new(Uuid::from_u128(7), "charge");
-    task.layout = Some(layout_ref());
+    let task = charge_at("A");
     let _ = bench.dispatch(&task);
     let order = bench.orders().remove(0);
     bench.hold(&order, 0);

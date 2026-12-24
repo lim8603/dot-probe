@@ -2291,6 +2291,44 @@ fn a_robot_low_on_its_charger_charges_where_it_stands() {
     ));
 }
 
+/// A charge at a charger the fleet commands says which node the charger stands on. The
+/// robot may last have passed another.
+#[test]
+fn a_charge_names_the_node_of_its_charger() {
+    let mut core = charge_core();
+    let robot = Uuid::new_v4();
+    let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+    let node = core.world.as_ref().unwrap().nearest_node_id(20.0, 0.0);
+    let target = d.dispatches[0].spec.target.as_ref().map(TaskBinding::place);
+    assert!(node.is_some());
+    assert_eq!(target, node);
+}
+
+/// A robot that ends its charge by itself charged enough if it has what the fleet was
+/// charging it to: it may charge no fuller. Short of that the charge failed.
+#[test]
+fn a_charge_the_robot_ends_is_done_at_the_fleets_target() {
+    for (battery, done) in [(0.9, true), (0.7, false)] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (_, charge) = charging_at_any(&mut core, robot);
+        let ended = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: charge,
+            error: probe_fleet_interface::CHARGE_ENDED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, battery, vec![ended])]);
+        let completed = event_names(&core).contains(&"ChargingCompleted");
+        assert_eq!(completed, done, "at {battery}");
+        let failed = standing(&core, CHARGE_FAILED_CODE, robot).is_some();
+        assert_eq!(failed, !done, "at {battery}");
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+    }
+}
+
 /// Of two free chargers, a robot standing on one charges on that one, though
 /// the other comes first.
 #[test]
@@ -3006,7 +3044,11 @@ fn a_charger_the_fleet_works_is_commanded_as_before() {
     let d2 = core.begin_tick(&[charge_input(robot, 21.0, 0.0, true, 0.2, vec![arrived])]);
     assert_eq!(dock_status(&core), ChargerStatus::Charging);
     assert_eq!(d2.dispatches[0].spec.equipment, None);
-    assert_eq!(d2.dispatches[0].spec.target, None);
+    assert_eq!(
+        d2.dispatches[0].spec.target,
+        Some(TaskBinding::node("B")),
+        "the charger's node, and not its port"
+    );
 }
 
 /// A charger whose port has the robot run a protocol the world carries no
@@ -3103,6 +3145,23 @@ fn a_robot_unfit_for_the_charger_is_not_sent_to_it() {
     assert_eq!(d.dispatches.len(), 1);
     assert_eq!(dock_status(&core), ChargerStatus::Reserved);
     assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+}
+
+/// A charger the fleet commands is no use to a robot that says it cannot charge when told
+/// to: it would stand there refusing, and keep the charger from the others.
+#[test]
+fn a_robot_that_says_it_cannot_charge_is_not_sent_to_a_commanded_charger() {
+    use probe_fleet_interface::CONTRACT_VERSION;
+    for (announced, goes) in [(vec![], false), (vec![capability::CHARGE_CONTACTOR], true)] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let mut input = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+        input.capabilities.add(capability::CHARGE_CONTACTOR);
+        let d = core.begin_tick(&[handed_over(input, CONTRACT_VERSION, &announced)]);
+        assert_eq!(d.dispatches.len(), usize::from(goes), "{:?}", d.dispatches);
+        let held = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some();
+        assert_eq!(held, !goes);
+    }
 }
 
 /// The fit is judged on what the robot announced it has fitted, not on the

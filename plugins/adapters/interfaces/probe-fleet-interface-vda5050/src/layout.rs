@@ -16,11 +16,17 @@ use crate::order::{Heading, Route, RouteLink, RouteNode, trajectory};
 /// stops on a node.
 const ON_NODE_M: f64 = 0.05;
 
+/// How much farther (m) than a node's arrival radius a robot may stand from a charger
+/// and still be at it. The fleet judged it nearer than that, a moment before.
+const AT_CHARGER_SLACK_M: f64 = 0.3;
+
 /// One layout, ready to look nodes and links up in.
 #[derive(Debug)]
 pub struct Layout {
     reference: LayoutRef,
     nodes: HashMap<String, (f64, f64)>,
+    /// How near (m) each node a robot has arrived at it.
+    radii: HashMap<String, f64>,
     links: HashMap<String, HashMap<String, LayoutLink>>,
 }
 
@@ -32,6 +38,12 @@ impl Layout {
     /// What is wrong with the bytes.
     pub fn read(reference: LayoutRef, bytes: &[u8]) -> Result<Self, String> {
         let bundle = LayoutBundle::from_bytes(bytes).map_err(|e| e.to_string())?;
+        let every = bundle.node_arrival_radius;
+        let radii = bundle
+            .nodes
+            .iter()
+            .map(|n| (n.id.clone(), n.arrival_radius.unwrap_or(every)))
+            .collect();
         let nodes = bundle
             .nodes
             .into_iter()
@@ -48,8 +60,16 @@ impl Layout {
         Ok(Self {
             reference,
             nodes,
+            radii,
             links,
         })
+    }
+
+    /// Whether a robot at `(x, y)` is at the charger that stands on the node `id`.
+    #[must_use]
+    pub fn at_charger(&self, id: &str, (x, y): (f64, f64)) -> bool {
+        let node = self.nodes.get(id).zip(self.radii.get(id));
+        node.is_some_and(|((nx, ny), radius)| (nx - x).hypot(ny - y) <= radius + AT_CHARGER_SLACK_M)
     }
 
     #[must_use]

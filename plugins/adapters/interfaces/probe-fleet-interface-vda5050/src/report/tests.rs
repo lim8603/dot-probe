@@ -45,7 +45,7 @@ fn a_charge_that_is_no_percentage_is_not_known() {
     assert_eq!(read(&state).battery, None);
     for percent in [-1.0, 100.5, f64::NAN] {
         state.power_supply = Some(crate::messages::PowerSupply {
-            state_of_charge: percent,
+            state_of_charge: Some(percent),
             charging: false,
         });
         assert_eq!(read(&state).battery, None, "{percent}");

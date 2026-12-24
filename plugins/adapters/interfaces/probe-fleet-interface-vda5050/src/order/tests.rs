@@ -162,8 +162,6 @@ fn the_first_order_releases_up_to_the_node_the_fleet_named() {
     );
 }
 
-/// An update starts at the last node of the base before it, whose content it
-/// repeats, and numbers on from there.
 /// A long route goes out in parts to a robot that names how many nodes it takes. It is
 /// driven to its end all the same.
 #[test]
@@ -198,6 +196,39 @@ fn an_order_with_no_limit_goes_out_whole() {
     assert_eq!(book.message(header()).nodes.len(), 50);
 }
 
+/// The rest of a long route waits until the robot has driven enough of what it holds:
+/// one that counts both together takes no more than its limit.
+#[test]
+fn the_rest_of_a_long_order_waits_for_room() {
+    for most in [3_usize, 4, 7, 20] {
+        let mut book = book(30, 29, Vec::new());
+        book.limit_nodes(u32::try_from(most).ok());
+        let first = book.message(header());
+        let mut state = holding(&first, 0);
+        while state.last_node_sequence_id < 58 {
+            assert_eq!(book.read(&state), Outcome::UnderWay);
+            let at = state.last_node_sequence_id;
+            if book.advance() {
+                // What is new comes after the base the robot has left.
+                let update = book.message(header());
+                let from = update.nodes[0].sequence_id;
+                state.node_states.retain(|n| n.sequence_id <= from);
+                let new = holding(&update, from).node_states;
+                state.node_states.extend(new);
+                state.order_update_id = update.order_update_id;
+                assert!(state.node_states.len() <= most, "at {at} of {most}");
+            } else {
+                let next = state.node_states.remove(0);
+                assert!(next.released, "left standing at {at} of {most}");
+                state.last_node_id = next.node_id;
+                state.last_node_sequence_id = next.sequence_id;
+            }
+        }
+    }
+}
+
+/// An update starts at the last node of the base before it, whose content it
+/// repeats, and numbers on from there.
 #[test]
 fn an_update_is_stitched_on_at_the_end_of_the_base() {
     let mut book = book(5, 2, Vec::new());

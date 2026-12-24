@@ -20,6 +20,15 @@ impl FleetCore {
                 if self.take_answer(input, event) {
                     continue;
                 }
+                if self.charged_enough(input, event) {
+                    let task_id = event.task_id();
+                    self.watch_before_charge_done(input, task_id);
+                    self.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+                        robot_id: input.robot_id,
+                        task_id,
+                    });
+                    continue;
+                }
                 if let RobotTaskEvent::TaskFailed {
                     task_id, handshake, ..
                 } = event
@@ -57,6 +66,18 @@ impl FleetCore {
                 self.apply_robot_event(event);
             }
         }
+    }
+
+    /// Whether `event` says that `input`'s robot ended its charge by itself with the
+    /// `SoC` the fleet was charging it to: the charge is done, whoever ended it.
+    fn charged_enough(&self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        let ended = matches!(event, RobotTaskEvent::TaskFailed { error, .. }
+            if error == probe_fleet_interface::CHARGE_ENDED);
+        let cycle = self.charge_assignments.get(&input.robot_id);
+        ended
+            && cycle.is_some_and(|cycle| {
+                cycle.charge_task == event.task_id() && input.battery >= cycle.target_soc
+            })
     }
 
     /// Watches the `SoC` of `input`'s frame before the charger's word that its

@@ -105,6 +105,10 @@ pub const HANDSHAKE: &str = "handshake";
 /// separation the charger protocol runs. See ADR-085 and ADR-079.
 pub const CHARGE_STOPPED: &str = "charge_stopped";
 
+/// A task's ending: the robot ended its charge by itself. It may charge no fuller than
+/// this, so whether it was enough is for the fleet to judge.
+pub const CHARGE_ENDED: &str = "charge_ended";
+
 /// A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes.
 /// See ADR-087.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

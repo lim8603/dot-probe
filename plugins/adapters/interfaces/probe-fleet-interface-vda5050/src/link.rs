@@ -33,7 +33,7 @@ use crate::messages::{
     Action, ActionState, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState, Factsheet,
     Header, InstantActions, State,
 };
-use crate::order::{OrderBook, Outcome, charges_for_order, finished_in};
+use crate::order::{LEAST_NODES, OrderBook, Outcome, charges_for_order, finished_in};
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
 
@@ -932,8 +932,6 @@ impl RobotLink {
             ));
         }
         let ids = match (&task.route[..], &task.equipment, &task.target) {
-            // At a charger the fleet commands, where the drive before this one ended.
-            ([], None, None) if task.task_type == CHARGE => vec![state.last_node_id.clone()],
             ([], Some(step), _) => vec![step.contact_node.clone()],
             ([], None, Some(target)) => vec![target.place().to_owned()],
             (route, ..) => route.to_vec(),
@@ -941,6 +939,12 @@ impl RobotLink {
         let Some(at) = state.mobile_robot_position.as_ref().filter(|p| p.localized) else {
             return Err(refused("the robot does not say where it is"));
         };
+        // The order is released whole, and the fleet keeps no way clear for a robot it
+        // takes to stand at its charger already.
+        let charger = (task.task_type == CHARGE && task.equipment.is_none()).then(|| ids.last());
+        if charger.is_some_and(|c| !c.is_some_and(|c| layout.at_charger(c, (at.x, at.y)))) {
+            return Err(refused("the robot does not stand at the charger's node"));
+        }
         let route = layout
             .route(&ids, Some((at.x, at.y)), facts)
             .map_err(|why| refused(&why))?;
@@ -952,6 +956,13 @@ impl RobotLink {
             if off.sin().atan2(off.cos()).abs() > REJOIN_MAX_OFF_AXIS_RAD {
                 return Err(refused(REJOIN_NEEDS_TURN));
             }
+        }
+        if let Some(most) = facts.most_nodes.filter(|most| *most < LEAST_NODES)
+            && route.nodes.len() > most as usize
+        {
+            return Err(refused(&format!(
+                "the robot takes only {most} nodes of an order"
+            )));
         }
         let released = task.released_until.unwrap_or(u32::MAX);
         let mut order = OrderBook::new(task.task_id, task.attempt, route, actions, released)
@@ -1032,7 +1043,11 @@ impl RobotLink {
                 });
                 if let Some(job) = job {
                     job.order.release(*released_until);
-                    job.releases.push((*revision, *released_until));
+                    // Told again until the robot says it holds it.
+                    let told = (*revision, *released_until);
+                    if job.releases.last() != Some(&told) {
+                        job.releases.push(told);
+                    }
                     self.go_on(now, &mut out);
                 }
                 Ok(())

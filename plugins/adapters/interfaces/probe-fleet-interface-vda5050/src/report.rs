@@ -47,7 +47,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         velocity: state.velocity.map_or(0.0, |v| v.vx.hypot(v.vy)),
         battery: state
             .power_supply
-            .map(|p| p.state_of_charge)
+            .and_then(|p| p.state_of_charge)
             .filter(|percent| (0.0..=100.0).contains(percent))
             .map(|percent| percent / 100.0),
         localized,

@@ -12,11 +12,12 @@
 //!   ignores the copy, as long as its content is the same.
 //! - What the robot may drive is what it says it holds, never what was sent.
 
+use probe_fleet_interface::CHARGE_ENDED;
 use uuid::Uuid;
 
 use crate::messages::{
     Action, ActionParameter, ActionStatus, BlockingType, Edge, Header, Node, NodePosition, Order,
-    OrientationType, RobotError, State, Trajectory,
+    OrientationType, PowerSupply, RobotError, State, Trajectory,
 };
 use crate::work::{START_CHARGING, STOP_CHARGING, instant};
 
@@ -135,6 +136,10 @@ const FULL_PERCENT: f64 = 95.0;
 /// tens of nodes; a number read off a broken report must not size a list.
 const MOST_NODES: u32 = 10_000;
 
+/// The fewest nodes a message can have and still take the robot on: the one it was
+/// released to, the next, and one not released.
+pub const LEAST_NODES: u32 = 3;
+
 /// What the id of the action that has the robot charge ends in: the report may leave out
 /// what type an action is.
 const CHARGING: &str = ".charging";
@@ -191,6 +196,11 @@ pub struct OrderBook {
     charge: Charge,
     /// The most nodes a message may have.
     most: u32,
+    /// The most nodes the robot may hold.
+    limit: u32,
+    /// The first number to ask for the order's end by, and the charge's: a fleet run before
+    /// has used those below, and a robot ignores one it has refused.
+    ask_from: (u32, u32),
 }
 
 /// The order id of a task's `attempt`: each try is an order of its own, so a
@@ -249,15 +259,49 @@ pub fn finished_in(state: &State) -> Option<Uuid> {
     // order before, which may have the same number.
     let arrived = mark(&state.last_node_id) == named.end
         && (named.last == 0 || named.last.checked_mul(2) == Some(state.last_node_sequence_id));
-    let done = state
-        .action_states
-        .iter()
-        .filter(|a| a.action_id.starts_with(&ours))
-        .all(|a| a.action_status == ActionStatus::Finished);
+    // A charge begun is not done: the fleet ends it, unless the battery is full.
+    let done = match charge_of(state) {
+        Some(charge) => {
+            let over = matches!(charge, ActionStatus::Finished | ActionStatus::Failed);
+            over && state
+                .power_supply
+                .is_some_and(|p| !p.charging && is_full(p))
+        }
+        None => state
+            .action_states
+            .iter()
+            .filter(|a| a.action_id.starts_with(&ours))
+            .all(|a| a.action_status == ActionStatus::Finished),
+    };
     let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
-    // A charge begun is not done: the fleet ends it.
-    let charge = charge_of(state).is_some();
-    (arrived && done && !left && !charge).then_some(named.task)
+    (arrived && done && !left).then_some(named.task)
+}
+
+/// What the ids of the instant actions that end an order and a charge have after its id.
+const CANCEL: &str = "cancel";
+const UNCHARGE: &str = "uncharge";
+
+/// The id of the ask for the end of `order` after the robot refused `before` others.
+fn ask_id(order: &str, what: &str, before: u32) -> String {
+    if before == 0 {
+        format!("{order}.{what}")
+    } else {
+        format!("{order}.{what}.{before}")
+    }
+}
+
+/// The first number `state`'s robot can still be asked by for the end of its order.
+fn unasked(state: &State, what: &str) -> u32 {
+    let first = ask_id(&state.order_id, what, 0);
+    let listed = state.instant_action_states.iter().filter_map(|a| {
+        let number = match a.action_id.strip_prefix(&first)? {
+            "" => 0,
+            rest => rest.strip_prefix('.')?.parse::<u32>().ok()?,
+        };
+        let refused = a.action_status == ActionStatus::Failed;
+        Some(number.saturating_add(u32::from(refused)))
+    });
+    listed.max().unwrap_or(0)
 }
 
 /// What the robot says of the action by which this fleet's order has it charge.
@@ -266,6 +310,10 @@ fn charge_of(state: &State) -> Option<ActionStatus> {
     let mut actions = state.action_states.iter();
     let listed = actions.find(|a| a.action_id == id);
     listed.map(|a| a.action_status)
+}
+
+fn is_full(power: PowerSupply) -> bool {
+    power.state_of_charge.is_some_and(|c| c >= FULL_PERCENT)
 }
 
 /// Whether the robot charges as an order of this fleet's asked it to.
@@ -334,6 +382,8 @@ impl OrderBook {
             cancel: None,
             charge,
             most: u32::MAX,
+            limit: u32::MAX,
+            ask_from: (0, 0),
         })
     }
 
@@ -342,7 +392,8 @@ impl OrderBook {
     /// route goes out as it drives. A fleet that restarts meanwhile does not find the
     /// whole way in the robot's report, and has to give the order up and out again.
     pub fn limit_nodes(&mut self, most: Option<u32>) {
-        self.most = most.map_or(u32::MAX, |most| (most / 2).max(3));
+        self.most = most.map_or(u32::MAX, |most| (most / 2).max(LEAST_NODES));
+        self.limit = most.map_or(u32::MAX, |most| most.max(LEAST_NODES));
         if !self.taken && self.sent.update == 0 {
             self.sent.until = self.sent.until.min(self.furthest_released_from(0));
         }
@@ -435,6 +486,8 @@ impl OrderBook {
             cancel: None,
             charge,
             most: u32::MAX,
+            limit: u32::MAX,
+            ask_from: (unasked(state, CANCEL), unasked(state, UNCHARGE)),
         })
     }
 
@@ -522,12 +575,18 @@ impl OrderBook {
         self.released = self.released.max(until);
     }
 
-    /// Moves on to the next update if there is more to release and the robot holds
-    /// the last; says whether it did, and the caller then sends
+    /// Moves on to the next update if there is more to release, the robot holds the
+    /// last and has room for more; says whether it did, and the caller then sends
     /// [`message`](Self::message).
     pub fn advance(&mut self) -> bool {
         let more = self.known && self.released > self.sent.until;
         if !self.held || self.cancel.is_some() || !more {
+            return false;
+        }
+        let next = self.reached.map_or(0, |reached| reached + 1);
+        let left = (self.sent.until + 1).saturating_sub(next);
+        let added = self.furthest_from(self.sent.until) - self.sent.until;
+        if left.saturating_add(added) > self.limit {
             return false;
         }
         self.sent = Sent {
@@ -618,16 +677,20 @@ impl OrderBook {
     pub fn cancel(&mut self) -> Action {
         let ends_charge = self.charging();
         self.cancel.take_if(|c| c.ends_charge != ends_charge);
-        let what = if ends_charge { "uncharge" } else { "cancel" };
+        let (what, before) = if ends_charge {
+            (UNCHARGE, self.ask_from.1)
+        } else {
+            (CANCEL, self.ask_from.0)
+        };
         let cancel = self.cancel.get_or_insert_with(|| Cancel {
-            id: format!("{}.{what}", self.id),
+            id: ask_id(&self.id, what, before),
             ends_charge,
-            before: 0,
+            before,
             refused: false,
         });
         if std::mem::take(&mut cancel.refused) {
             cancel.before += 1;
-            cancel.id = format!("{}.{what}.{}", self.id, cancel.before);
+            cancel.id = ask_id(&self.id, what, cancel.before);
         }
         if ends_charge {
             return instant(STOP_CHARGING, cancel.id.clone());
@@ -726,11 +789,16 @@ impl OrderBook {
         if let (Charge::On, Some(power)) = (self.charge, power) {
             return Some(if self.cancel.is_some() {
                 Outcome::Cancelled
-            } else if power.state_of_charge >= FULL_PERCENT {
+            } else if is_full(power) {
                 Outcome::Done
             } else {
-                Outcome::Failed("the robot stopped charging before it was full".to_owned())
+                Outcome::Failed(CHARGE_ENDED.to_owned())
             });
+        }
+        // Full already, it had no charge to begin.
+        let refused = charge_of(state) == Some(ActionStatus::Failed);
+        if refused && self.cancel.is_none() && power.is_some_and(is_full) {
+            return Some(Outcome::Done);
         }
         // Begun, by its word, with no word yet that it charges. The fleet watches the
         // battery, and calls off a charge that does not raise it.

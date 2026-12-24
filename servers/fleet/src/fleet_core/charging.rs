@@ -883,15 +883,18 @@ impl FleetCore {
 
     /// Whether `input`'s robot carries what a charger whose port has it run `step`
     /// asks for: one it works over its own PIO module asks for a charge contactor
-    /// and the module the protocol's medium speaks. Any robot fits a charger the
-    /// fleet commands.
+    /// and the module the protocol's medium speaks. A charger the fleet commands
+    /// fits any robot that has not announced to be without its contactor.
     pub(super) fn charger_equipped(
         &self,
         input: &RobotInput,
         step: Option<&EquipmentStep>,
     ) -> bool {
         let Some(step) = step else {
-            return true;
+            let announced = self.readiness.get(&input.robot_id);
+            let without = announced
+                .is_some_and(|r| r.missing.iter().any(|c| c == capability::CHARGE_CONTACTOR));
+            return !without;
         };
         let pio = self
             .world
@@ -1392,7 +1395,12 @@ impl FleetCore {
                 spec.stay_docked = true;
                 spec
             }
-            None => spec,
+            // The robot is taken to be there by where it stands: the node it last passed
+            // may be another.
+            None => match &assignment.dock_node {
+                Some(node) => spec.with_target(TaskBinding::node(node.clone())),
+                None => spec,
+            },
         }
     }
 

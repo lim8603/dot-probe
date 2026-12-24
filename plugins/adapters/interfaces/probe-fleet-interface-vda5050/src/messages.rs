@@ -232,8 +232,10 @@ pub struct Velocity {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PowerSupply {
-    /// Percent, 0 to 100.
-    pub state_of_charge: f64,
+    /// Percent, 0 to 100. The standard requires it; a robot that leaves it out is heard
+    /// all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_of_charge: Option<f64>,
     pub charging: bool,
 }
 

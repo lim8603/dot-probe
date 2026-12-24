@@ -23,7 +23,7 @@ use probe_vda_robot::catalogue::factsheet;
 use probe_vda_robot::message::{ActionState, ActionStatus, Events, Header};
 use probe_vda_robot::robot::Robot;
 use probe_vda_robot::roster::Roster;
-use probe_world::{LAYOUT_FORMAT, LayoutBundle};
+use probe_world::{LAYOUT_FORMAT, LayoutBundle, TaskBinding};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -32,6 +32,11 @@ const HASH: &str = "h1";
 const SERIAL: &str = "VDA-01";
 /// The nodes of a line, 5 m apart.
 const LINE: [&str; 5] = ["A", "B", "C", "D", "E"];
+
+/// How near (m) a node the fleet takes a robot to stand on it.
+const ON_NODE_M: f64 = 0.25;
+/// How far (m) a robot may move to charge where it stands: onto the node, and no farther.
+const TO_CHARGE_M: f64 = 0.5;
 
 /// Seconds of one step.
 const STEP: f64 = 0.1;
@@ -131,6 +136,8 @@ struct Job {
     cancel_there: bool,
     /// When the robot last said it was on it, or it was sent.
     seen: f64,
+    /// Where the robot was sent it to charge there and then, with no way to drive.
+    charges_at: Option<f64>,
 }
 
 #[expect(
@@ -167,6 +174,8 @@ struct Play {
     refuses: usize,
     /// It takes its time to end a pause, and says so meanwhile.
     leaves_slowly: bool,
+    /// The most nodes of an order it says it takes, in one message and in all.
+    most_nodes: Option<usize>,
     /// What the robot lists besides what [`Robot`] does: what it refused.
     refused: Vec<Value>,
     /// The end of a pause it is at, and when it is through with it.
@@ -220,9 +229,12 @@ impl Play {
              serial_number = \"{SERIAL}\"\nstart = {{ x = 0.0, y = 0.0, map = \"{MAP}\" }}\n\
              maps = [{{ id = \"{MAP}\", version = \"1\" }}]\nmaximum_speed = 2.0\n\
              acceleration = 1.0\nmaximum_angular_speed = 3.0\ntransfer_s = 1.0\n\
-             drain_per_metre = 0.0\ncancels_at_node = {}\nstate_interval_s = {}",
+             drain_per_metre = 0.0\ncancels_at_node = {}\nstate_interval_s = {}\n\
+             start_charge = {:?}\ncharge_per_second = {:?}",
             dice.once_in(2),
             [1.0, 5.0, 30.0][dice.below(3)],
+            [50.0, 94.0, 99.5][dice.below(3)],
+            [0.1, 0.5][dice.below(2)],
         );
         let mut roster = Roster::parse(&roster, std::path::Path::new(".")).unwrap();
         let bytes: Arc<[u8]> = Arc::from(bundle());
@@ -234,6 +246,7 @@ impl Play {
             hides_panel: dice.once_in(2),
             refuses: [0, 5, 2][dice.below(3)],
             leaves_slowly: dice.once_in(2),
+            most_nodes: [None, Some(3), Some(4)][dice.below(3)],
             refused: Vec::new(),
             leaving: None,
             listed_anew: false,
@@ -520,7 +533,12 @@ impl Play {
 
     fn say_facts(&mut self) {
         let header = self.header();
-        let sheet = factsheet(&header, self.robot.config());
+        let mut sheet = factsheet(&header, self.robot.config());
+        if let Some(most) = self.most_nodes {
+            let limits = &mut sheet["protocolLimits"]["maximumArrayLengths"];
+            limits["order.nodes"] = json!(most);
+            limits["state.nodeStates"] = json!(most);
+        }
         self.send_up("factsheet", sheet);
     }
 
@@ -610,13 +628,66 @@ impl Play {
         {
             self.fail("the robot may drive farther than the fleet released");
         }
-        let finished = events.node_states.is_empty()
-            && events
-                .action_states
-                .iter()
-                .all(|a| a.action_status == ActionStatus::Finished);
-        if finished && Some(&events.last_node_id) == job.spec.route.last() {
+        if let Some(from) = job.charges_at
+            && (self.x() - from).abs() > TO_CHARGE_M
+        {
+            self.fail("the robot left the charger it was to charge at");
+        }
+        let mut actions = events.action_states.iter().map(|a| a.action_status);
+        let finished = if job.spec.task_type == "charge" {
+            // Begun is not done: the battery is full, or was as it was asked.
+            let over = |s| matches!(s, ActionStatus::Finished | ActionStatus::Failed);
+            !events.charging && self.battery() >= 95.0 && actions.all(over)
+        } else {
+            actions.all(|s| s == ActionStatus::Finished)
+        };
+        let place = job.spec.target.as_ref().map(TaskBinding::place);
+        let end = job.spec.route.last().map(String::as_str).or(place);
+        if finished && events.node_states.is_empty() && Some(events.last_node_id.as_str()) == end {
             self.truly_done.insert(task);
+        }
+    }
+
+    /// What the robot says of itself at any moment, sent or not.
+    fn itself(&self) -> Value {
+        let header = Header {
+            header_id: 0,
+            timestamp: String::new(),
+            version: String::new(),
+            manufacturer: String::new(),
+            serial_number: String::new(),
+        };
+        serde_json::to_value(self.robot.state(header, self.robot.events())).unwrap()
+    }
+
+    fn x(&self) -> f64 {
+        self.itself()["mobileRobotPosition"]["x"].as_f64().unwrap()
+    }
+
+    /// Percent.
+    fn battery(&self) -> f64 {
+        let charge = &self.itself()["powerSupply"]["stateOfCharge"];
+        charge.as_f64().unwrap()
+    }
+
+    /// Whether the robot charges for `task`.
+    fn charges_for(&self, task: Uuid) -> bool {
+        let events = self.robot.events();
+        events.charging && events.order_id.starts_with(&task.to_string())
+    }
+
+    /// An order of the fleet's gets to the robot.
+    fn on_order(&mut self, payload: &[u8]) {
+        let message: Value = serde_json::from_slice(payload).unwrap();
+        let sent = message["nodes"].as_array().unwrap().len();
+        let before = self.robot.events();
+        if before.charging && message["orderId"] != json!(before.order_id) {
+            self.fail("the robot is sent new work while it charges");
+        }
+        self.robot.on_order(payload);
+        let held = self.robot.events().node_states.len();
+        if self.most_nodes.is_some_and(|most| sent.max(held) > most) {
+            self.fail("the robot is sent more nodes than it takes");
         }
     }
 
@@ -640,7 +711,10 @@ impl Play {
         if self.refuses > 0 && self.dice.once_in(self.refuses) {
             self.refused.push(listed_as(payload, "FAILED"));
         } else {
-            if action_of(payload).1 != "cancelOrder" {
+            if !matches!(
+                action_of(payload).1.as_str(),
+                "cancelOrder" | "stopCharging"
+            ) {
                 self.last_asked = Some(action_of(payload).0);
             }
             self.robot.on_instant_actions(payload);
@@ -655,7 +729,7 @@ impl Play {
             return;
         }
         match kind.as_str() {
-            "startPause" | "stopPause" | "cancelOrder" => {}
+            "startPause" | "stopPause" | "cancelOrder" | "stopCharging" => {}
             other => {
                 if other == "clearInstantActions" {
                     self.refused.clear();
@@ -668,6 +742,10 @@ impl Play {
         let mut listed = events.instant_action_states.iter();
         let at_it = self.leaving.as_ref();
         if listed.any(|a| a.action_id == id) || at_it.is_some_and(|(p, _)| action_of(p).0 == id) {
+            return;
+        }
+        if kind == "stopCharging" {
+            self.take_pause(payload);
             return;
         }
         if kind == "cancelOrder" {
@@ -753,7 +831,7 @@ impl Play {
                 continue;
             }
             if topic == "order" {
-                self.robot.on_order(&payload);
+                self.on_order(&payload);
             } else {
                 self.on_instant(&payload);
             }
@@ -840,17 +918,24 @@ impl Play {
 
     fn end_failed(&mut self, error: &str) {
         let job = self.job.take().unwrap();
+        if job.spec.task_type == "charge" && self.charges_for(job.spec.task_id) {
+            self.job = Some(job);
+            self.fail(&format!("the charge is told as over ({error}) and goes on"));
+        }
         // How a charge ends.
         let charged = job.spec.task_type == "charge" && error == CANCELLED;
         self.done_in_calm += u32::from(charged && self.calm());
         let done = self.truly_done.contains(&job.spec.task_id);
         // An order with its action ahead cannot be told more after a restart.
         let cannot_be_told = job.restored && job.spec.equipment.is_some();
+        // Nor can one of which the robot was told only a part.
+        let told_in_part = job.restored && self.most_nodes.is_some() && error == PATH_DROPPED;
         // Nor can a restarted fleet always tell that a stop is over: it ends the work.
         let taken_for_stopped = job.restored && error == EMERGENCY_STOP;
         // A run before gave it up, and this one finds it cut short.
         let cut_short = job.restored && job.cancel_there && error == PATH_DROPPED;
-        if !job.called_off && !cannot_be_told && !taken_for_stopped && !cut_short {
+        let excused = cannot_be_told || told_in_part || taken_for_stopped || cut_short;
+        if !job.called_off && !excused {
             self.job = Some(job);
             self.fail(&format!(
                 "the work failed for no reason ({error}); truly done: {done}"
@@ -958,7 +1043,7 @@ impl Play {
             }
         }
         let job = self.job.as_mut().unwrap();
-        let last = u32::try_from(job.spec.route.len() - 1).unwrap();
+        let last = u32::try_from(job.spec.route.len().saturating_sub(1)).unwrap();
         if more && job.receipt.is_none() && job.released < last {
             job.released += 1;
             job.revision += 1;
@@ -1028,7 +1113,13 @@ impl Play {
             (false, false) => "pick",
         };
         let mut spec = TaskSpec::new(Uuid::from_u128(self.tasks), kind);
-        if kind != "navigate" {
+        // As the fleet asks for one at a charger it commands: the drive there was other work.
+        let stands = (5.0 * f64::from(u32::try_from(from).unwrap()) - x).abs() <= ON_NODE_M;
+        let in_place = kind == "charge" && stands && self.dice.once_in(2);
+        if in_place {
+            route.clear();
+            spec.target = Some(TaskBinding::node(LINE[from]));
+        } else if kind != "navigate" {
             spec.equipment = Some(EquipmentStep {
                 equipment_id: "EQ-1".into(),
                 port: "P-1".into(),
@@ -1048,8 +1139,8 @@ impl Play {
             map: MAP.into(),
             hash: HASH.into(),
         });
-        let released = u32::try_from(self.dice.below(spec.route.len())).unwrap();
-        spec.released_until = Some(released);
+        let released = u32::try_from(self.dice.below(spec.route.len().max(1))).unwrap();
+        spec.released_until = (!in_place).then_some(released);
         spec.attempt = 1;
         let (receipt, out) = self.link.dispatch(&spec, self.at());
         self.job = Some(Job {
@@ -1061,6 +1152,7 @@ impl Play {
             restored: false,
             cancel_there: false,
             seen: self.now,
+            charges_at: in_place.then(|| self.x()),
         });
         self.take(out);
     }
