@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#609)** — S0 · S1 · S2 · S4 · S5 끝 · S3 = 하지 않음 · 남은 것 = merge · Sage 리뷰 · S6 |
+| 상태 | **In Progress (#609)** — S0 · S1 · S2 · S4 · S5 끝(S3 = 이미 되는 일이라 하지 않음) · 남은 것 = merge · 리뷰 · S6 |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(프런트엔드 좌석) · 흐름 · 호스트 창 · merge = Forge · 검증 = Sage |
 | 근거 | Master 12-25 「권고대로 작업하면 되겠다. TASK, STEP 잘 생성해서 스캐쥴 잡아서 진행해」 — 개선 제안서(as-is · to-be 그림)를 보고 승인 |
