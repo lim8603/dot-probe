@@ -516,10 +516,8 @@ impl FleetCore {
     /// part for a moment by design and the work's own evidence speaks (ADR-085).
     ///
     /// A finished order left it carrying, or an order pinned to it waits to
-    /// start with a drop: its upstream says the payload is aboard. Not while
-    /// another pinned to it waits to start with a pick, which may be what brings it
-    /// aboard; the drop itself waits for the payload then (see
-    /// [`Self::payload_fits`]).
+    /// start with a drop: its upstream says the payload is aboard, unless
+    /// another comes first (see [`Self::drops_later`]).
     ///
     /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
     fn expected_payload(
@@ -532,7 +530,6 @@ impl FleetCore {
             return None;
         }
         let mut drop_first = false;
-        let mut pick_first = false;
         for mission in bound
             .get(&robot)
             .into_iter()
@@ -542,24 +539,23 @@ impl FleetCore {
             if Self::under_way(mission) {
                 return None;
             }
-            drop_first |= crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
-                == PayloadJudgement::Present;
-            pick_first |= crate::payload_hold::picks_first(mission);
+            drop_first |= !self.drops_later(mission)
+                && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                    == PayloadJudgement::Present;
         }
-        Some(self.laden.contains(&robot) || drop_first && !pick_first)
+        Some(self.laden.contains(&robot) || drop_first)
     }
 
-    /// Whether `input`'s load sensor lets its robot start `mission`: it reads what
-    /// the fleet expects aboard, and not empty for one that starts by putting its
-    /// payload down. A robot that cannot tell starts it. `bound` as in
-    /// [`Self::expected_payload`].
+    /// Whether `input`'s robot carries what it should to start `mission`: its load
+    /// sensor reads what the fleet expects aboard or cannot tell, and a drop's turn
+    /// has come. `bound` as in [`Self::expected_payload`].
     pub(super) fn payload_fits(
         &self,
         input: &RobotInput,
         mission: &Mission,
         bound: &HashMap<Uuid, Vec<usize>>,
     ) -> bool {
-        if input.reported_load == Some(false) && crate::payload_hold::starts_laden(mission) {
+        if self.drops_later(mission) {
             return false;
         }
         let expected = self.expected_payload(input, bound);

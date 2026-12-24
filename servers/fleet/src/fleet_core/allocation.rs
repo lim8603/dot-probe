@@ -626,15 +626,17 @@ impl FleetCore {
 
     /// Whether `mission`, naming `input`'s robot, waits because the robot is low or
     /// its charge is not known. The robot finishes what it began, and puts down a
-    /// payload it carries, which keeps it from a charger; it takes nothing else. An
+    /// payload it carries, which keeps it from a charger; it takes nothing else. A
+    /// payload it has yet to take on keeps it from none ([`Self::drops_later`]). An
     /// update has a rule of its own for a low robot, once it arrives.
     fn waits_for_charge(&self, mission: &Mission, input: &RobotInput) -> bool {
         let is_update = || {
             let tasks = mission.dag().tasks();
             tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE)
         };
+        let puts_down = crate::payload_hold::starts_laden(mission) && !self.drops_later(mission);
         !Self::under_way(mission)
-            && !crate::payload_hold::starts_laden(mission)
+            && !puts_down
             && (self.charge_unknown(input) || self.needs_charging(input) && !is_update())
     }
 

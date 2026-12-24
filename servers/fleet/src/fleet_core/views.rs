@@ -52,7 +52,9 @@ impl FleetCore {
             if tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE) {
                 continue;
             }
-            if let Some(&robot) = self.mission_robot.get(&mission.id()) {
+            if let Some(&robot) = self.mission_robot.get(&mission.id())
+                && !self.drops_later(mission)
+            {
                 note(
                     robot,
                     crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0,
@@ -66,6 +68,26 @@ impl FleetCore {
             judged.insert(robot, PayloadJudgement::Present);
         }
         judged
+    }
+
+    /// Whether `mission`, not begun, starts by putting down a payload that is not to
+    /// be aboard yet: the fleet received another pick or drop for its robot before
+    /// it, and that one comes first. Such a drop says nothing of what the robot
+    /// carries now, and waits its turn. The order received counts, not the urgency:
+    /// which payload a drop means is told by what came before it. See ADR-035.
+    pub(super) fn drops_later(&self, mission: &Mission) -> bool {
+        if Self::under_way(mission) || !crate::payload_hold::starts_laden(mission) {
+            return false;
+        }
+        let robot = self.mission_robot.get(&mission.id());
+        self.missions
+            .iter()
+            .take_while(|m| m.id() != mission.id())
+            .any(|m| {
+                !m.state().is_terminal()
+                    && self.mission_robot.get(&m.id()) == robot
+                    && crate::payload_hold::hands_over(m)
+            })
     }
 
     /// The robots that may carry a payload or are held: bound to an unfinished

@@ -242,9 +242,9 @@ pub(crate) fn starts_laden(mission: &Mission) -> bool {
     first_handover(&in_order(mission)) == Some("drop")
 }
 
-/// Whether `mission` takes its payload on itself: its first pick or drop is a pick.
-pub(crate) fn picks_first(mission: &Mission) -> bool {
-    first_handover(&in_order(mission)) == Some("pick")
+/// Whether `mission` picks or drops anything.
+pub(crate) fn hands_over(mission: &Mission) -> bool {
+    first_handover(&in_order(mission)).is_some()
 }
 
 fn first_handover<'a>(ordered: &[&'a Task]) -> Option<&'a str> {

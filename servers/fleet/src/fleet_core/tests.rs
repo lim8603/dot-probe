@@ -880,7 +880,14 @@ pub(super) fn transport_order() -> Order {
 /// delivery leg: `(core, host, carrier, delivery leg)`.
 pub(super) fn transport_past_the_pickup() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid)
 {
-    let mut core = core_with_world();
+    transport_past_the_pickup_in(core_with_world())
+}
+
+/// [`transport_past_the_pickup`] in `core`'s world, which has the nodes A, M and B of
+/// the line.
+fn transport_past_the_pickup_in(
+    mut core: FleetCore,
+) -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
     let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
     core.set_host(Box::new(host.clone()));
     core.submit_order(transport_order(), "MES-H").unwrap();
@@ -932,7 +939,14 @@ pub(super) fn takes_new_work(core: &mut FleetCore, robot: Uuid) -> bool {
 /// A transport held while its carrier drove the delivery leg:
 /// `(core, host, carrier, held mission id)`.
 pub(crate) fn held_transport() -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
-    let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    held_transport_in(core_with_world())
+}
+
+/// [`held_transport`] in `core`'s world, as [`transport_past_the_pickup_in`].
+pub(super) fn held_transport_in(
+    core: FleetCore,
+) -> (FleetCore, crate::host_queue::QueuedHost, Uuid, Uuid) {
+    let (mut core, host, carrier, delivery) = transport_past_the_pickup_in(core);
     report(
         &mut core,
         carrier,

@@ -1,10 +1,11 @@
 use super::super::tests::{
-    core_with_service_points, core_with_world, input, laden_core, loader, order_state,
-    pinned_steps_order, run_dispatches, run_sensed_order, sensing, standing, through_the_ledger,
-    with_serial,
+    RefusingCharger, core_with_service_points, core_with_world, input, laden_core, loader,
+    order_state, pinned_steps_order, run_dispatches, run_sensed_order, sensing, standing,
+    through_the_ledger, with_serial,
 };
 use super::super::{
-    AlarmGrade, HostOrderState, OrderState, PAYLOAD_MISMATCH_CODE, RobotInput, Uuid,
+    AlarmGrade, CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, DEFAULT_TICK_DT_MS, HostOrderState,
+    OrderState, PAYLOAD_MISMATCH_CODE, RobotInput, Uuid,
 };
 use probe_fleet_interface::RobotTaskEvent;
 use probe_host_interface::{HostEndReason, HostSystem};
@@ -123,56 +124,134 @@ fn a_pinned_drop_never_goes_to_a_robot_that_reads_empty() {
     }
 }
 
-/// A pick and the drop of what it picks can come as two orders in one tick, in
-/// either order. The pick goes out to the empty robot, and the drop once the payload
-/// is aboard; nothing is amiss meanwhile.
-#[test]
-fn a_pick_and_its_drop_ordered_together_run_one_after_the_other() {
-    use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, OrderIntent};
-    let order = |id: &str, kind: HostStepKind, at: &str| {
+/// `orders`, each one pick or drop naming R-1, in the order they are received.
+fn pinned_handovers(
+    core: &mut super::super::FleetCore,
+    orders: &[(probe_host_interface::HostStepKind, &str)],
+) {
+    use probe_host_interface::{HostOrder, HostOrderStep, OrderIntent};
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    for (i, (kind, at)) in orders.iter().enumerate() {
         let intent = OrderIntent::Move {
-            destination: at.to_owned(),
+            destination: (*at).to_owned(),
             robot: Some("R-1".to_owned()),
         };
-        let mut order = HostOrder::from_intent(id, intent);
-        order.steps = vec![HostOrderStep::new(kind, at)];
-        order
-    };
-    let pick = order("PICK", HostStepKind::Pick, "M");
-    let drop = order("DROP", HostStepKind::Drop, "B");
-    for orders in [[pick.clone(), drop.clone()], [drop, pick]] {
+        let mut order = HostOrder::from_intent(format!("H-{i}"), intent);
+        order.steps = vec![HostOrderStep::new(*kind, *at)];
+        host.submit(order);
+    }
+}
+
+/// The picks and drops R-1 is sent as it does its work, its sensor reading what the
+/// last one left; and whether a payload mismatch stood after the tick the orders
+/// came in.
+fn handovers_run(
+    core: &mut super::super::FleetCore,
+    robot: Uuid,
+    mut aboard: bool,
+) -> (Vec<String>, bool) {
+    let mut done = Vec::new();
+    let mut kinds = Vec::new();
+    let mut amiss = false;
+    for tick in 0..12 {
+        let mut reads = sensing(robot, 0.0, Some(aboard));
+        reads.task_events = std::mem::take(&mut done);
+        let decision = core.begin_tick(&[reads]);
+        amiss |= tick > 0 && standing(core, PAYLOAD_MISMATCH_CODE, robot).is_some();
+        for sent in &decision.dispatches {
+            core.confirm_dispatch(sent.task_uuid, robot);
+            match sent.spec.task_type.as_str() {
+                "pick" => aboard = true,
+                "drop" => aboard = false,
+                _ => {}
+            }
+            kinds.push(sent.spec.task_type.clone());
+            done.push(RobotTaskEvent::TaskCompleted {
+                robot_id: robot,
+                task_id: sent.task_uuid,
+            });
+        }
+        core.finish_tick();
+    }
+    kinds.retain(|kind| kind != "navigate");
+    (kinds, amiss)
+}
+
+/// Orders of one pick or drop each can come together. They run as they were
+/// received: a pick and then the drop of what it took on, or a drop of what is
+/// aboard and then the next pick.
+#[test]
+fn a_pick_and_a_drop_ordered_together_run_as_received() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    for (orders, aboard, runs) in [
+        ([(Pick, "M"), (Drop, "B")], false, ["pick", "drop"]),
+        ([(Drop, "B"), (Pick, "M")], true, ["drop", "pick"]),
+    ] {
         let robot = Uuid::new_v4();
         let mut core = core_with_world();
-        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
-        core.set_host(Box::new(host.clone()));
-        for order in orders {
-            host.submit(order);
-        }
-        let mut aboard = false;
-        let mut done = Vec::new();
-        let mut kinds = Vec::new();
-        for _ in 0..12 {
-            let mut reads = sensing(robot, 0.0, Some(aboard));
-            reads.task_events = std::mem::take(&mut done);
-            let decision = core.begin_tick(&[reads]);
-            assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
-            for sent in &decision.dispatches {
-                core.confirm_dispatch(sent.task_uuid, robot);
-                match sent.spec.task_type.as_str() {
-                    "pick" => aboard = true,
-                    "drop" => aboard = false,
-                    _ => {}
-                }
-                kinds.push(sent.spec.task_type.clone());
-                done.push(RobotTaskEvent::TaskCompleted {
-                    robot_id: robot,
-                    task_id: sent.task_uuid,
-                });
+        pinned_handovers(&mut core, &orders);
+        let (kinds, amiss) = handovers_run(&mut core, robot, aboard);
+        assert_eq!(kinds, runs);
+        assert!(!amiss, "{runs:?}");
+    }
+}
+
+/// A drop received before a pick is of a payload that should be aboard already. On an
+/// empty robot neither runs: the pick's payload would be put down in its place.
+#[test]
+fn a_drop_received_first_of_a_payload_not_aboard_stops_both() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    pinned_handovers(&mut core, &[(Drop, "B"), (Pick, "M")]);
+    let (kinds, _) = handovers_run(&mut core, robot, false);
+    assert!(kinds.is_empty(), "{kinds:?}");
+    let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot).expect("raised");
+    assert_eq!(alarm.params["variant"], "missing");
+}
+
+/// A robot low on charge, empty, with a pick and then its drop to do, goes to charge
+/// first: the drop's payload is not aboard yet, so it neither keeps the robot from
+/// the charger nor goes ahead of the pick. With no charger free, the wait is said.
+#[test]
+fn a_low_robot_with_a_pick_and_its_drop_to_do_charges_first() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    for load in [Some(false), None] {
+        for free in [true, false] {
+            let robot = Uuid::new_v4();
+            let dock = probe_charger::StubCharger::new("dock", (0.0, 0.0), 7_000.0);
+            let charger: Box<dyn probe_charger::ChargerPort> = if free {
+                Box::new(dock)
+            } else {
+                Box::new(RefusingCharger(dock))
+            };
+            let mut core = core_with_world()
+                .with_charger(charger)
+                .with_energy_policy(0.3, 0.9);
+            pinned_handovers(&mut core, &[(Pick, "M"), (Drop, "B")]);
+            let low = RobotInput {
+                battery: 0.2,
+                ..sensing(robot, 10.0, load)
+            };
+            let ticks = if free {
+                3
+            } else {
+                CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS + 2
+            };
+            for _ in 0..ticks {
+                let decision = core.begin_tick(std::slice::from_ref(&low));
+                core.finish_tick();
+                let orders = decision
+                    .dispatches
+                    .iter()
+                    .any(|d| d.spec.external_id.is_some());
+                assert!(!orders, "{load:?}: {:?}", decision.dispatches);
             }
-            core.finish_tick();
+            assert_eq!(core.charge_assignments.contains_key(&robot), free);
+            let waits = standing(&core, CHARGE_WAITING_CODE, robot).is_some();
+            assert_eq!(waits, !free, "{load:?}");
         }
-        kinds.retain(|kind| kind != "navigate");
-        assert_eq!(kinds, ["pick", "drop"]);
     }
 }
 
