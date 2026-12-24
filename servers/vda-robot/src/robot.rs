@@ -8,7 +8,7 @@
 //! counts a node as traversed when it is on the node's position, and at the
 //! heading the node asks for where it asks for one.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use probe_math::normalize_angle;
 use serde_json::Value;
@@ -86,6 +86,15 @@ struct Job {
     left_s: f64,
 }
 
+/// An instant action on its way to take effect.
+#[derive(Debug, Clone)]
+struct Coming {
+    action: Action,
+    kind: ActionKind,
+    /// How long ago it came, s.
+    since_s: f64,
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is true or not whatever the others are"
@@ -120,9 +129,19 @@ pub struct Robot {
     action_states: Vec<ActionState>,
     instant_action_states: Vec<ActionState>,
     errors: Vec<Error>,
+    /// In the order they came.
+    coming: VecDeque<Coming>,
+    /// How many times it still fails to do an instant action, by name.
+    refusals: BTreeMap<String, u32>,
     paused: bool,
     /// The `startPause` actions under way: the robot is still coming to a stop.
     pausing: Vec<String>,
+    /// Whether the robot is coming to a stop for a pause begun at its panel.
+    panel_pausing: bool,
+    /// Whether the pause, or the one under way, was begun at the panel.
+    panel_holds: bool,
+    /// How long the robot has been paused, or not, s.
+    pause_changed_s: f64,
     /// The `cancelOrder` actions under way.
     canceling: Vec<String>,
 
@@ -158,8 +177,13 @@ impl Robot {
             action_states: Vec::new(),
             instant_action_states: Vec::new(),
             errors: Vec::new(),
+            coming: VecDeque::new(),
+            refusals: config.refuses.clone(),
             paused: false,
             pausing: Vec::new(),
+            panel_pausing: false,
+            panel_holds: false,
+            pause_changed_s: 0.0,
             canceling: Vec::new(),
             loads: Vec::new(),
             charge: config.start_charge,
@@ -402,7 +426,7 @@ impl Robot {
         let on_nodes = order.nodes.iter().flat_map(|n| &n.actions);
         let on_edges = order.edges.iter().flat_map(|e| &e.actions);
         let unable = on_nodes
-            .filter_map(|a| Some((a, catalogue::usable(a, Scope::Node).err()?)))
+            .filter_map(|a| Some((a, catalogue::usable(a, Scope::Node, &self.config).err()?)))
             .chain(on_edges.map(|a| (a, "the robot does no action on an edge".to_owned())))
             .next();
         match unable {
@@ -571,7 +595,7 @@ impl Robot {
             return;
         }
         let mode = self.config.operating_mode;
-        let kind = catalogue::usable(action, Scope::Instant).and_then(|kind| {
+        let kind = catalogue::usable(action, Scope::Instant, &self.config).and_then(|kind| {
             if mode.runs_orders() || (mode.takes_orders() && kind == ActionKind::CancelOrder) {
                 Ok(kind)
             } else {
@@ -581,18 +605,83 @@ impl Robot {
         let kind = match kind {
             Ok(kind) => kind,
             Err(why) => {
-                self.instant(action, ActionStatus::Failed);
-                self.report(error(
-                    INVALID_INSTANT_ACTION,
-                    ErrorLevel::Warning,
-                    why,
-                    &[("actionId", &action.action_id)],
-                ));
+                let status = self.refuse(action, why);
+                self.instant(action, status);
                 return;
             }
         };
         self.clear_error(INVALID_INSTANT_ACTION);
-        let status = match kind {
+        let status = if let Some(status) = self.phase(kind, 0.0) {
+            self.coming.push_back(Coming {
+                action: action.clone(),
+                kind,
+                since_s: 0.0,
+            });
+            status
+        } else {
+            self.carry_out(kind, action)
+        };
+        self.instant(action, status);
+    }
+
+    /// What an instant action of `kind` that came `since_s` ago waits in; `None` when
+    /// it is to take effect.
+    fn phase(&self, kind: ActionKind, since_s: f64) -> Option<ActionStatus> {
+        let phases = self.config.instant_action_phases;
+        let running_s = if catalogue::runs(kind) {
+            phases.running_s
+        } else {
+            0.0
+        };
+        let mut ends = 0.0;
+        [
+            (ActionStatus::Waiting, phases.waiting_s),
+            (ActionStatus::Initializing, phases.initializing_s),
+            (ActionStatus::Running, running_s),
+        ]
+        .into_iter()
+        .find_map(|(status, lasts)| {
+            ends += lasts;
+            (since_s + 1e-9 < ends).then_some(status)
+        })
+    }
+
+    /// Moves the instant actions that came before on, and has those whose time it is
+    /// take effect.
+    fn bring_on(&mut self, dt: f64) {
+        for mut coming in std::mem::take(&mut self.coming) {
+            coming.since_s += dt;
+            let id = coming.action.action_id.clone();
+            let status = if let Some(status) = self.phase(coming.kind, coming.since_s) {
+                self.coming.push_back(coming);
+                status
+            } else {
+                self.carry_out(coming.kind, &coming.action)
+            };
+            set(&mut self.instant_action_states, &id, status);
+        }
+    }
+
+    /// Reports `action` as one the robot cannot execute, and the status that has.
+    fn refuse(&mut self, action: &Action, why: impl Into<String>) -> ActionStatus {
+        self.report(error(
+            INVALID_INSTANT_ACTION,
+            ErrorLevel::Warning,
+            why,
+            &[("actionId", &action.action_id)],
+        ));
+        ActionStatus::Failed
+    }
+
+    /// Has an instant action take effect, and returns the status it has then.
+    fn carry_out(&mut self, kind: ActionKind, action: &Action) -> ActionStatus {
+        if let Some(left) = self.refusals.get_mut(&action.action_type)
+            && *left > 0
+        {
+            *left -= 1;
+            return self.refuse(action, "the robot could not do it");
+        }
+        match kind {
             ActionKind::CancelOrder => self.cancel(action),
             ActionKind::StartPause => {
                 if self.paused {
@@ -603,10 +692,10 @@ impl Robot {
                 }
             }
             ActionKind::StopPause => {
-                self.paused = false;
-                for id in std::mem::take(&mut self.pausing) {
-                    set(&mut self.instant_action_states, &id, ActionStatus::Failed);
+                if self.panel_holds && !self.config.panel.yields {
+                    return self.refuse(action, "the pause was begun at the robot's panel");
                 }
+                self.resume();
                 ActionStatus::Finished
             }
             ActionKind::StartCharging | ActionKind::StopCharging => self.charge_by(kind, action),
@@ -624,12 +713,42 @@ impl Robot {
                 ActionStatus::Finished
             }
             ActionKind::Pick | ActionKind::Drop => ActionStatus::Failed,
-        };
-        self.instant(action, status);
+        }
     }
 
     fn instant(&mut self, action: &Action, status: ActionStatus) {
         self.instant_action_states.push(reported(action, status));
+    }
+
+    /// Ends the pause, or the way to one, whoever began it: the robot has only one.
+    fn resume(&mut self) {
+        if self.paused || self.stopping_for_pause() {
+            self.pause_changed_s = 0.0;
+        }
+        self.paused = false;
+        self.panel_pausing = false;
+        self.panel_holds = false;
+        for id in std::mem::take(&mut self.pausing) {
+            set(&mut self.instant_action_states, &id, ActionStatus::Failed);
+        }
+    }
+
+    /// Presses the button on the robot when it is time to.
+    fn work_panel(&mut self, dt: f64) {
+        self.pause_changed_s += dt;
+        let due = |after: Option<f64>| after.is_some_and(|s| self.pause_changed_s + 1e-9 >= s);
+        if self.paused {
+            if due(self.config.panel.resumes_after_s) {
+                self.resume();
+            }
+        } else if !self.stopping_for_pause() && due(self.config.panel.pauses_after_s) {
+            self.panel_pausing = true;
+            self.panel_holds = true;
+        }
+    }
+
+    fn stopping_for_pause(&self) -> bool {
+        self.panel_pausing || !self.pausing.is_empty()
     }
 
     /// Starts to cancel the order; the robot is done with it in [`Self::settle`].
@@ -692,6 +811,8 @@ impl Robot {
                 self.charging = false;
             }
         }
+        self.bring_on(dt);
+        self.work_panel(dt);
         self.work(dt);
         self.drive(dt);
         self.settle();
@@ -701,8 +822,10 @@ impl Robot {
     /// Ends a pause and a cancel that wait for the robot to stand.
     fn settle(&mut self) {
         let stands = self.v <= 0.0 && self.omega.abs() <= 0.0;
-        if !self.pausing.is_empty() && stands {
+        if self.stopping_for_pause() && stands {
             self.paused = true;
+            self.panel_pausing = false;
+            self.pause_changed_s = 0.0;
             for id in std::mem::take(&mut self.pausing) {
                 set(&mut self.instant_action_states, &id, ActionStatus::Finished);
             }
@@ -736,7 +859,7 @@ impl Robot {
     /// about to be, in a mode that runs none, or stopped by an error of its own.
     fn held(&self) -> bool {
         self.paused
-            || !self.pausing.is_empty()
+            || self.stopping_for_pause()
             || !self.config.operating_mode.runs_orders()
             || self
                 .errors
@@ -749,7 +872,7 @@ impl Robot {
     /// Runs the actions of the nodes traversed, by the standard's Figure 11: in the
     /// order of their lists, side by side but for those that run alone.
     fn work(&mut self, dt: f64) {
-        let pause = self.paused || !self.pausing.is_empty();
+        let pause = self.paused || self.stopping_for_pause();
         for i in 0..self.jobs.len() {
             let job = &mut self.jobs[i];
             let id = job.action.action_id.clone();
@@ -877,7 +1000,7 @@ impl Robot {
         for action in &node.actions {
             // A canceled order's actions have failed already.
             if status(&self.action_states, &action.action_id) == Some(ActionStatus::Waiting)
-                && let Ok(kind) = catalogue::usable(action, Scope::Node)
+                && let Ok(kind) = catalogue::usable(action, Scope::Node, &self.config)
             {
                 let takes = matches!(kind, ActionKind::Pick | ActionKind::Drop);
                 self.jobs.push_back(Job {

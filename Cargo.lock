@@ -3700,6 +3700,7 @@ name = "probe-vda-robot-server"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "jsonschema",
  "probe-math",
  "probe-tls",
  "rumqttc",

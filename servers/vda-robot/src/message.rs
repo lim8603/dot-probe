@@ -342,6 +342,7 @@ pub struct ActionState {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ActionStatus {
     Waiting,
+    Initializing,
     Running,
     Paused,
     Finished,

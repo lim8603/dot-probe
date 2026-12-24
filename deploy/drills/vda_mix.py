@@ -1,0 +1,255 @@
+"""Turns part of a seed's robots into VDA 5050 robots, for a run that mixes them with the site's own.
+
+Two steps, with the seed brought into Solution between them:
+
+    python deploy/drills/vda_mix.py bundle <seed folder> <new folder> --robots 20 [--seed 1]
+    python deploy/seed_reference.py <new folder> --promote ...
+    python deploy/drills/vda_mix.py rosters <new folder>/roster.toml --map <map id> \\
+        --sim <robot-sim roster> --vda <vda-robot roster> [--behaviours all] [--certs deploy/certs]
+
+`bundle` copies the seed. In the copy each model that loses robots gets a twin,
+`<model>_vda5050`, that declares the channel `vda5050` in place of `conduit` and is the
+same otherwise, and waits wherever the model may. The robots taken are drawn with
+`--seed` in proportion to their models and become new robots of the twin, `V-<serial>`,
+at the same places: Solution keeps the originals, and the seed's own folder brings them
+back. The solution keeps its name, so the mixed one takes the place of the live one when
+promoted.
+
+`rosters` splits the roster that `seed_reference.py` wrote: the site's robots go to
+robot-sim (`run-local-stack.ps1 -Conduit -Roster`), the others to `vda-robot-serve`.
+`--map` is the map's id in Solution, which is what the fleet's orders call it.
+`--behaviours` deals the things the standard lets a robot do differently out among
+them, one set to a robot in turn: `none`, `all`, or some of the names in BEHAVIOURS.
+"""
+
+import argparse
+import json
+import pathlib
+import random
+import re
+import shutil
+import sys
+
+SUFFIX = "_vda5050"
+PREFIX = "V-"
+
+# Each is what one robot does differently, as keys of its entry in the roster of
+# servers/vda-robot (RobotConfig says what they mean). The times are a site's, not a
+# test's: a pause every ten minutes, a dead spot every five.
+BEHAVIOURS = {
+    "plain": "",
+    "sparse": "state_interval_s = 30.0",
+    "fixed_interval": "state_interval_s = 30.0\nminimum_state_interval_s = 30.0",
+    "weak_radio": "drop_link = { after_s = 300.0, for_s = 10.0 }\nlose_order_every = 5",
+    "panel": "panel = { pauses_after_s = 600.0, resumes_after_s = 20.0 }",
+    "stubborn_panel": "panel = { pauses_after_s = 600.0, resumes_after_s = 20.0, yields = false }",
+    "slow_to_act": "instant_action_phases = { waiting_s = 0.5, initializing_s = 0.5, running_s = 1.0 }",
+    "refusing": "refuses = { startPause = 1, stopPause = 1, cancelOrder = 1 }",
+    "keeps_its_list": 'lacks = ["clearInstantActions"]',
+    "stops_at_nodes": "cancels_at_node = true",
+    "no_curves": "trajectories = false",
+    "hides_charge": "hide_charge = true",
+}
+
+ENTRY = re.compile(r"^\s*\[\[robots\]\]\s*$")
+NAMED = re.compile(r"^# (\S+) at (\S+)\s*$")
+
+
+def shares(sizes: dict[str, int], taken: int) -> dict[str, int]:
+    """How many of `taken` robots each model gives, in proportion to its size, by
+    largest remainder."""
+    total = sum(sizes.values())
+    if not 0 < taken <= total:
+        raise ValueError(f"--robots must be 1 to {total}, the seed's robots")
+    exact = {model: taken * size / total for model, size in sizes.items()}
+    given = {model: int(e) for model, e in exact.items()}
+    rest = sorted(exact, key=lambda model: given[model] - exact[model])
+    for model in rest[:taken - sum(given.values())]:
+        given[model] += 1
+    return given
+
+
+def mixed(bundle: dict, overlay: dict, taken: int, seed: int) -> list[str]:
+    """Turns `taken` robots of `bundle` into VDA 5050 robots, in place, and lets their
+    models wait in `overlay` where the models they come from may. Returns the serials
+    of the robots taken."""
+    if any(m["name"].endswith(SUFFIX) for m in bundle["robot_models"]):
+        raise ValueError("the seed has VDA 5050 robots already: start from the seed's own folder")
+    of_model: dict[str, list] = {}
+    for robot in bundle["robots"]:
+        of_model.setdefault(robot["model"], []).append(robot)
+    drawn = random.Random(seed)
+    serials = []
+    twins = {}
+    for model, count in shares({m: len(r) for m, r in of_model.items()}, taken).items():
+        for robot in drawn.sample(of_model[model], count):
+            serials.append(robot["serial"])
+            robot["serial"] = PREFIX + robot["serial"]
+            robot["model"] = model + SUFFIX
+            # What robot-sim would run it as.
+            robot.pop("sim_model", None)
+            twins[model] = model + SUFFIX
+
+    stand_ins = {}
+    for row in [m for m in bundle["robot_models"] if m["name"] in twins]:
+        twin = json.loads(json.dumps(row))
+        twin["name"] = twin["body"]["name"] = twins[row["name"]]
+        capabilities = twin["body"]["capabilities"]
+        if "conduit" not in capabilities:
+            raise ValueError(f"model {row['name']} does not declare conduit: {capabilities}")
+        twin["body"]["capabilities"] = sorted({*capabilities, "vda5050"} - {"conduit"})
+        if "stand_in" in row:
+            twin["stand_in"] = f"5eed0000-0000-4000-9001-{len(stand_ins):012x}"
+            stand_ins[row["stand_in"]] = twin["stand_in"]
+        bundle["robot_models"].append(twin)
+    for item in overlay.get("nodes", []) + overlay.get("zones", []):
+        if "wait_models" in item:
+            item["wait_models"] += [stand_ins[m] for m in item["wait_models"] if m in stand_ins]
+
+    # A model none of whose robots is left would stand on the solution unused.
+    left = {r["model"] for r in bundle["robots"]}
+    bundle["robot_models"] = [m for m in bundle["robot_models"] if m["name"] in left]
+    return serials
+
+
+def entries(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """A roster's head, and each robot's serial with its lines as written."""
+    head, robots, serial = [], [], None
+    for line in text.splitlines(keepends=True):
+        if named := NAMED.match(line):
+            serial = named[1]
+            robots.append((serial, [line]))
+        elif robots:
+            if ENTRY.match(line) and serial is None:
+                raise ValueError("a robot without its `# <serial> at <node>` line")
+            if ENTRY.match(line):
+                serial = None
+            robots[-1][1].append(line)
+        elif ENTRY.match(line):
+            raise ValueError("a robot without its `# <serial> at <node>` line")
+        else:
+            head.append(line)
+    return "".join(head), [(name, "".join(lines)) for name, lines in robots]
+
+
+def dealt(names: str) -> list[str]:
+    """The behaviours `--behaviours` names, in the order they are dealt."""
+    if names == "none":
+        return ["plain"]
+    if names == "all":
+        return list(BEHAVIOURS)
+    chosen = names.split(",")
+    unknown = [n for n in chosen if n not in BEHAVIOURS]
+    if unknown:
+        raise ValueError(f"no behaviour {', '.join(unknown)}: there are {', '.join(BEHAVIOURS)}")
+    return chosen
+
+
+def value(lines: str, key: str) -> str | None:
+    found = re.search(rf"^\s*{key}\s*=\s*(.+?)\s*$", lines, re.M)
+    return found[1] if found else None
+
+
+def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathlib.Path | None) -> str:
+    """The robot of `lines` as an entry of a vda-robot roster."""
+    robot_id = value(lines, "id")
+    start = value(lines, "start")
+    if not robot_id or not start:
+        raise ValueError(f"{serial}: no id or no start")
+    # The start's table with the map in it.
+    start = re.sub(r"\s*\}$", f', map = "{map_id}" }}', start)
+    out = [f"\n# {behaviour}", "[[robots]]", f"id = {robot_id}", f'serial_number = "{serial}"',
+           f"start = {start}", f'maps = [{{ id = "{map_id}", version = "1" }}]']
+    if soc := value(lines, "start_soc"):
+        out.append(f"start_charge = {float(soc) * 100:.1f}")
+    if certs:
+        stem = (certs / f"robot-{robot_id.strip(chr(34)).replace('-', '')}").as_posix()
+        out += [f'cert = "{stem}.crt"', f'key = "{stem}.key"']
+    if BEHAVIOURS[behaviour]:
+        out.append(BEHAVIOURS[behaviour])
+    return "\n".join(out) + "\n"
+
+
+def split(text: str, map_id: str, broker: str, behaviours: list[str],
+          certs: pathlib.Path | None) -> tuple[str, str, list[str]]:
+    """The robot-sim roster and the vda-robot roster of `text`, and the ids of the
+    robots of the second."""
+    head, robots = entries(text)
+    ours = [(s, lines) for s, lines in robots if not s.startswith(PREFIX)]
+    theirs = [(s, lines) for s, lines in robots if s.startswith(PREFIX)]
+    if not ours or not theirs:
+        raise ValueError(f"{len(ours)} robots of the site and {len(theirs)} VDA 5050 robots: nothing to mix")
+    fleet = f'# Written by deploy/drills/vda_mix.py.\n[fleet]\nbroker = "{broker}"\n'
+    if certs:
+        fleet += f'ca = "{(certs / "ca.crt").as_posix()}"\n'
+    vda = fleet + "".join(
+        vda_entry(s, lines, map_id, behaviours[i % len(behaviours)], certs)
+        for i, (s, lines) in enumerate(theirs))
+    ids = [value(lines, "id").strip('"') for _, lines in theirs]
+    return head + "".join(lines for _, lines in ours), vda, ids
+
+
+def write(path: pathlib.Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def make_bundle(args) -> None:
+    if args.out.exists():
+        raise ValueError(f"{args.out} is there already")
+    bundle = json.loads((args.folder / "bundle.json").read_text(encoding="utf-8"))
+    overlay = json.loads((args.folder / bundle["overlay"]).read_text(encoding="utf-8"))
+    serials = mixed(bundle, overlay, args.robots, args.seed)
+    args.out.mkdir(parents=True)
+    # The roster is written anew when the seed goes in.
+    for file in args.folder.iterdir():
+        if file.is_file() and file.name not in ("bundle.json", bundle["overlay"], "roster.toml"):
+            shutil.copy2(file, args.out / file.name)
+    write(args.out / "bundle.json", json.dumps(bundle, ensure_ascii=False, indent=1) + "\n")
+    write(args.out / bundle["overlay"], json.dumps(overlay, ensure_ascii=False) + "\n")
+    print(f"{len(serials)} of {len(bundle['robots'])} robots speak VDA 5050: {', '.join(sorted(serials))}")
+
+
+def make_rosters(args) -> None:
+    certs = args.certs.resolve() if args.certs else None
+    sim, vda, ids = split(args.roster.read_text(encoding="utf-8"), args.map, args.broker,
+                          dealt(args.behaviours), certs)
+    write(args.sim, sim)
+    write(args.vda, vda)
+    print(f"{len(ids)} VDA 5050 robots -> {args.vda}, the rest -> {args.sim}")
+    if certs:
+        missing = [i for i in ids if not (certs / f"robot-{i.replace('-', '')}.crt").exists()]
+        if missing:
+            print("their certificates are still to be issued:\n  cargo run -p probe-tls --bin "
+                  f"probe-cert-issue -- --out {args.certs} " + " ".join(f"--robot {i}" for i in missing))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    steps = parser.add_subparsers(required=True)
+    one = steps.add_parser("bundle", help="a seed's folder with part of its robots turned")
+    one.add_argument("folder", type=pathlib.Path)
+    one.add_argument("out", type=pathlib.Path)
+    one.add_argument("--robots", type=int, required=True, help="how many to turn")
+    one.add_argument("--seed", type=int, default=1, help="draws which")
+    one.set_defaults(run=make_bundle)
+    two = steps.add_parser("rosters", help="the two rosters of a seed that has gone in")
+    two.add_argument("roster", type=pathlib.Path)
+    two.add_argument("--map", required=True, help="the map's id in Solution")
+    two.add_argument("--sim", type=pathlib.Path, required=True)
+    two.add_argument("--vda", type=pathlib.Path, required=True)
+    two.add_argument("--broker", default="127.0.0.1:1883")
+    two.add_argument("--behaviours", default="none")
+    two.add_argument("--certs", type=pathlib.Path, help="the folder of the certificates; plaintext without")
+    two.set_defaults(run=make_rosters)
+    args = parser.parse_args()
+    try:
+        args.run(args)
+    except (ValueError, OSError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

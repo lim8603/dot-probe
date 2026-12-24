@@ -13,8 +13,8 @@ pub const LOAD_POSITION: &str = "LHD1";
 pub const MAXIMUM_LIFT_M: f64 = 2.0;
 /// Most nodes an order may have.
 pub const MAXIMUM_NODES: usize = 200;
-/// Shortest time between two state messages, s.
-pub const MINIMUM_STATE_INTERVAL_S: f64 = 0.1;
+/// The actions every robot supports, by section 6.2.3 of the standard.
+pub const MANDATORY: [&str; 3] = ["cancelOrder", "startPause", "stopPause"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionKind {
@@ -122,15 +122,43 @@ const ACTIONS: [Spec; 10] = [
     instant(ActionKind::ClearInstantActions, "clearInstantActions", &[]),
 ];
 
-/// The kind of `action` where the robot can do it as asked in `scope`.
+/// Whether `name` is an action of these robots.
+#[must_use]
+pub fn known(name: &str) -> bool {
+    ACTIONS.iter().any(|s| s.name == name)
+}
+
+/// Whether `name` is an action of these robots in `scope`.
+#[must_use]
+pub fn known_in(name: &str, scope: Scope) -> bool {
+    ACTIONS
+        .iter()
+        .any(|s| s.name == name && s.scopes.contains(&scope))
+}
+
+/// Whether the standard gives an instant action of `kind` something to do while it
+/// is 'RUNNING' (Table 5).
+#[must_use]
+pub const fn runs(kind: ActionKind) -> bool {
+    matches!(
+        kind,
+        ActionKind::StartPause
+            | ActionKind::StopPause
+            | ActionKind::CancelOrder
+            | ActionKind::StartCharging
+            | ActionKind::StopCharging
+    )
+}
+
+/// The kind of `action` where `robot` can do it as asked in `scope`.
 ///
 /// # Errors
 /// What it cannot do about it.
-pub fn usable(action: &Action, scope: Scope) -> Result<ActionKind, String> {
+pub fn usable(action: &Action, scope: Scope, robot: &RobotConfig) -> Result<ActionKind, String> {
     let name = &action.action_type;
     let spec = ACTIONS
         .iter()
-        .find(|s| s.name == name && s.scopes.contains(&scope))
+        .find(|s| s.name == name && s.scopes.contains(&scope) && !robot.lacks.contains(name))
         .ok_or_else(|| format!("no action {name} here"))?;
     let blocking = match scope {
         Scope::Instant => &[BlockingType::None],
@@ -294,13 +322,17 @@ pub fn factsheet(header: &Header, robot: &RobotConfig) -> Value {
             },
             "timing": {
                 "minimumOrderInterval": 0.0,
-                "minimumStateInterval": MINIMUM_STATE_INTERVAL_S,
+                "minimumStateInterval": robot.minimum_state_interval_s,
                 "defaultStateInterval": robot.state_interval_s,
             },
         },
         "protocolFeatures": {
             "optionalParameters": optional,
-            "mobileRobotActions": ACTIONS.iter().map(described).collect::<Vec<_>>(),
+            "mobileRobotActions": ACTIONS
+                .iter()
+                .filter(|s| !robot.lacks.iter().any(|name| name == s.name))
+                .map(described)
+                .collect::<Vec<_>>(),
         },
         "mobileRobotGeometry": {
             "envelopes2d": [{

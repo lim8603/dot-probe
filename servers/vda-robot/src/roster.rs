@@ -18,12 +18,13 @@
 //! Every other key of a robot is one of [`RobotConfig`]'s and has a default. A
 //! relative path is read from the roster file's folder.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
 
+use crate::catalogue::{self, Scope};
 use crate::message::{Map, MapStatus, OperatingMode};
 
 #[derive(Debug, Deserialize)]
@@ -86,6 +87,11 @@ pub struct RobotConfig {
     /// 30: a robot set to that says where it is only as often, and at events.
     #[serde(default = "default_state_interval")]
     pub state_interval_s: f64,
+    /// Shortest time between two state messages, s, as its factsheet says. A change
+    /// that comes sooner waits, and one undone meanwhile is never told: set to
+    /// `state_interval_s`, the robot speaks at that interval and at no event.
+    #[serde(default = "default_minimum_state_interval")]
+    pub minimum_state_interval_s: f64,
     /// Whether it follows an edge's `trajectory`. It refuses one otherwise.
     #[serde(default = "yes")]
     pub trajectories: bool,
@@ -96,6 +102,21 @@ pub struct RobotConfig {
     /// Never leaves this mode. In one that takes no orders it refuses each.
     #[serde(default = "default_mode")]
     pub operating_mode: OperatingMode,
+    /// Predefined actions it does not support, by name. Its factsheet leaves them
+    /// out. `cancelOrder`, `startPause` and `stopPause` are every robot's.
+    #[serde(default)]
+    pub lacks: Vec<String>,
+    /// How many times it fails to do an instant action it supports, by the action's
+    /// name. After those it does it; with more than will ever come, it never does.
+    #[serde(default)]
+    pub refuses: BTreeMap<String, u32>,
+    /// What each instant action goes through before it takes effect.
+    #[serde(default)]
+    pub instant_action_phases: Phases,
+    /// Somebody at its panel, who pauses it and lets it go on. No instant action
+    /// comes of that: only `paused` tells.
+    #[serde(default)]
+    pub panel: Panel,
     /// Nodes it cannot reach: it refuses an order with one.
     #[serde(default)]
     pub unreachable_nodes: Vec<String>,
@@ -149,6 +170,41 @@ impl HeldMap {
     }
 }
 
+/// How long an instant action is in each status before it takes effect, s. Without
+/// any of them it takes effect as it comes, and is not reported before.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Phases {
+    pub waiting_s: f64,
+    pub initializing_s: f64,
+    /// Only for the actions the standard gives something to do while 'RUNNING'
+    /// (Table 5). The robot goes on as before meanwhile: it does not yet slow down
+    /// for a `startPause` or a `cancelOrder`.
+    pub running_s: f64,
+}
+
+/// When the pause button on the robot is pressed.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Panel {
+    /// Pauses the robot each time it has gone this long without a pause, s.
+    pub pauses_after_s: Option<f64>,
+    /// Ends each pause after this long, s, whoever began it.
+    pub resumes_after_s: Option<f64>,
+    /// Whether a `stopPause` ends a pause begun at the panel. It fails otherwise.
+    pub yields: bool,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            pauses_after_s: None,
+            resumes_after_s: None,
+            yields: true,
+        }
+    }
+}
+
 /// A connection that breaks `after_s` s into it and stays broken for `for_s` s.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -184,6 +240,9 @@ const fn default_gain() -> f64 {
 const fn default_state_interval() -> f64 {
     1.0
 }
+const fn default_minimum_state_interval() -> f64 {
+    0.1
+}
 const fn default_mode() -> OperatingMode {
     OperatingMode::Automatic
 }
@@ -207,8 +266,9 @@ impl Roster {
     ///
     /// # Errors
     /// Not TOML of the roster's shape; no robot, or one listed twice; a number no
-    /// robot can have; more than one version of a map enabled; or a robot whose
-    /// certificate and key do not come together, or are missing beside a CA.
+    /// robot can have; an action the robot would do without that is none of its own
+    /// or that every robot has; more than one version of a map enabled; or a robot
+    /// whose certificate and key do not come together, or are missing beside a CA.
     pub fn parse(text: &str, base: &Path) -> Result<Self, String> {
         let mut roster: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         if roster.robots.is_empty() {
@@ -251,6 +311,12 @@ impl RobotConfig {
             ("transfer_s", self.transfer_s),
             ("drain_per_metre", self.drain_per_metre),
             ("charge_per_second", self.charge_per_second),
+            ("minimum_state_interval_s", self.minimum_state_interval_s),
+            ("waiting_s", self.instant_action_phases.waiting_s),
+            ("initializing_s", self.instant_action_phases.initializing_s),
+            ("running_s", self.instant_action_phases.running_s),
+            ("pauses_after_s", self.panel.pauses_after_s.unwrap_or(0.0)),
+            ("resumes_after_s", self.panel.resumes_after_s.unwrap_or(0.0)),
         ] {
             if !(value.is_finite() && value >= 0.0) {
                 return Err(format!("{name} must not be negative"));
@@ -270,6 +336,21 @@ impl RobotConfig {
             .is_some_and(|d| !(d.after_s > 0.0 && d.for_s >= 0.0 && (d.after_s + d.for_s) < 1e9))
         {
             return Err("drop_link needs after_s above 0 and for_s not negative".to_owned());
+        }
+        for name in &self.lacks {
+            if !catalogue::known(name) {
+                return Err(format!("lacks: no action {name}"));
+            }
+            if catalogue::MANDATORY.contains(&name.as_str()) {
+                return Err(format!("lacks: every robot supports {name}"));
+            }
+        }
+        if let Some(name) = self
+            .refuses
+            .keys()
+            .find(|name| !catalogue::known_in(name, Scope::Instant))
+        {
+            return Err(format!("refuses: no instant action {name}"));
         }
         let mut enabled = HashSet::new();
         if let Some(twice) = self
@@ -374,7 +455,7 @@ maps = [{ id = "m", version = "1" }]
     #[test]
     fn the_example_roster_is_one() {
         let roster = parse(include_str!("../example-roster.toml")).unwrap();
-        assert_eq!(roster.robots.len(), 3);
+        assert_eq!(roster.robots.len(), 5);
     }
 
     #[test]
@@ -386,6 +467,21 @@ maps = [{ id = "m", version = "1" }]
             (plain("start_charge = 101.0\n"), "start_charge"),
             (plain("modle = 1\n"), "unknown field"),
             (plain("cert = \"a.crt\"\n"), "go together"),
+            (
+                plain("minimum_state_interval_s = -1.0\n"),
+                "minimum_state_interval_s",
+            ),
+            (
+                plain("instant_action_phases = { running_s = -1.0 }\n"),
+                "running_s",
+            ),
+            (
+                plain("panel = { pauses_after_s = nan }\n"),
+                "pauses_after_s",
+            ),
+            (plain("lacks = [\"dance\"]\n"), "no action dance"),
+            (plain("lacks = [\"stopPause\"]\n"), "every robot"),
+            (plain("refuses = { pick = 1 }\n"), "no instant action pick"),
             (
                 plain("drop_link = { after_s = 0.0, for_s = 1.0 }\n"),
                 "drop_link",
