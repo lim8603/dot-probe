@@ -115,7 +115,7 @@ impl FleetCore {
             })
             .collect();
         let carrying = self.carrying_robots();
-        let on_work = self.robots_on_work();
+        let on_work = self.robots_on_work(inputs);
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
@@ -219,11 +219,16 @@ impl FleetCore {
         if !input.heard {
             return None;
         }
+        let heard = input.handover.heard_wall_ms;
         if input.battery_said {
-            self.soc_said_at.insert(robot, now);
+            // The same report read again says nothing new.
+            let read_before = |last: &(u64, Option<i64>)| heard.is_some() && last.1 == heard;
+            if !self.soc_said_at.get(&robot).is_some_and(read_before) {
+                self.soc_said_at.insert(robot, (now, heard));
+            }
             return None;
         }
-        let said = *self.soc_said_at.entry(robot).or_insert(now);
+        let (said, _) = *self.soc_said_at.entry(robot).or_insert((now, None));
         if self.chargers.is_empty() || now.saturating_sub(said) < SOC_UNKNOWN_AFTER_MS {
             return None;
         }
@@ -239,10 +244,11 @@ impl FleetCore {
     }
 
     /// The robots bound to a mission, which wait for its work to end rather than
-    /// for a charger. One with only its update hold to take is not among them:
-    /// low, it waits for a charger.
-    fn robots_on_work(&self) -> HashSet<Uuid> {
-        let mut on_work: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+    /// for a charger. One with only its update hold to take, or only work that
+    /// waits for its charge, is not among them: low, it waits for a charger.
+    fn robots_on_work(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
+        let bound: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+        let mut on_work = &bound - &self.waiting_on_charge(inputs);
         for robot in self.robots_awaiting_hold() {
             if !self.has_work_out(robot) {
                 on_work.remove(&robot);

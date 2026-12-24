@@ -87,7 +87,7 @@ impl FleetCore {
             return;
         }
         let mut unpushed = HashSet::new();
-        let mut busy = self.busy_robots();
+        let mut busy = &self.busy_robots() - &self.waiting_on_charge(inputs);
         for (blocker, InTheWay { holds, off }) in self.in_the_way(inputs, field_stopped) {
             let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
                 continue;
@@ -223,7 +223,7 @@ impl FleetCore {
                 .entry(input.robot_id)
                 .or_insert(now);
         }
-        let busy = self.busy_robots();
+        let busy = &self.busy_robots() - &self.waiting_on_charge(inputs);
         let mut stopped = Vec::new();
         for input in inputs {
             let Some(since) = self.field_stopped_since.get(&input.robot_id) else {

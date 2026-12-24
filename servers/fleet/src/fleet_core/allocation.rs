@@ -4,8 +4,9 @@
 use super::{
     Allocation, AllocationContext, Arc, Bound, Capabilities, CapabilityId, ChargeCommand,
     ChargeStage, Closed, DispatchIntent, Dock, Exit, FleetCore, HashMap, HashSet, HeldBack,
-    Interrupt, InterruptIntent, Lap, LeftWaiting, NodeHolds, Phase, PlaceEstimates, PlanError,
-    Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
+    Interrupt, InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates,
+    PlanError, Reach, RobotInput, RobotView, SOFTWARE_UPDATE, TaskView, Uuid, drive_ms,
+    drives_by_release,
 };
 use crate::order::{OrderPriority, PrioritySetBy};
 use std::cmp::Reverse;
@@ -584,16 +585,10 @@ impl FleetCore {
             if !self.takes_work(robot_id) && !self.goes_on_regardless(view.task_id) {
                 continue;
             }
-            // Low, or with a charge nobody knows, it finishes what it began and is
-            // rid of a payload it was left with, and takes nothing else.
-            let short_of_charge = |input: &RobotInput| {
-                (self.needs_charging(input) || self.charge_unknown(input))
-                    && !self.laden.contains(&robot_id)
-                    && !self.mission_under_way(view.task_id)
-            };
+            let mission = self.mission_of(view.task_id);
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
-                    && !short_of_charge(input)
+                    && !mission.is_some_and(|m| self.waits_for_charge(m, input))
                     && input.available
                     && !input.tripped
                     && self.robot_in_service(input)
@@ -609,6 +604,43 @@ impl FleetCore {
             }
         }
         allocations
+    }
+
+    /// Whether `mission`, naming `input`'s robot, waits because the robot is low or
+    /// its charge is not known. The robot finishes what it began, and puts down a
+    /// payload it carries, which keeps it from a charger; it takes nothing else. An
+    /// update has a rule of its own for a low robot, once it arrives.
+    fn waits_for_charge(&self, mission: &Mission, input: &RobotInput) -> bool {
+        let is_update = || {
+            let tasks = mission.dag().tasks();
+            tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE)
+        };
+        !Self::under_way(mission)
+            && !crate::payload_hold::starts_laden(mission)
+            && (self.charge_unknown(input) || self.needs_charging(input) && !is_update())
+    }
+
+    /// The robots with nothing to do but work that waits for their charge
+    /// ([`Self::waits_for_charge`]). That work is not one they are on: they can be
+    /// moved out of the way, and wait for a charger as an idle robot does.
+    pub(super) fn waiting_on_charge(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
+        let mut waiting = HashSet::new();
+        let mut on_other_work = self.held_robots();
+        on_other_work.extend(self.task_robot.values());
+        for mission in self.missions.iter().filter(|m| !m.state().is_terminal()) {
+            let Some(robot) = self.mission_robot.get(&mission.id()) else {
+                continue;
+            };
+            let waits = inputs
+                .iter()
+                .any(|i| i.robot_id == *robot && self.waits_for_charge(mission, i));
+            if waits {
+                waiting.insert(*robot);
+            } else {
+                on_other_work.insert(*robot);
+            }
+        }
+        &waiting - &on_other_work
     }
 
     /// Whether the site has this robot in service. See ADR-068.
@@ -679,9 +711,13 @@ impl FleetCore {
     pub(super) fn charge_unknown(&self, input: &RobotInput) -> bool {
         let long_unsaid = || {
             !input.battery_said
-                && self.soc_said_at.get(&input.robot_id).is_some_and(|said| {
-                    self.clock.sim_time_ms().saturating_sub(*said) >= super::SOC_UNKNOWN_AFTER_MS
-                })
+                && self
+                    .soc_said_at
+                    .get(&input.robot_id)
+                    .is_some_and(|(said, _)| {
+                        self.clock.sim_time_ms().saturating_sub(*said)
+                            >= super::SOC_UNKNOWN_AFTER_MS
+                    })
         };
         !self.chargers.is_empty() && (!input.battery.is_finite() || long_unsaid())
     }

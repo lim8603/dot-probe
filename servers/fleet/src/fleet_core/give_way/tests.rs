@@ -65,6 +65,49 @@ fn one_robot_must_field_the_whole_sequence() {
     );
 }
 
+/// A robot whose only work waits for its charge is moved out of the way as an idle
+/// one is; one whose work can go out is left to it.
+#[test]
+fn a_robot_whose_work_waits_for_its_charge_is_moved_out_of_the_way() {
+    use probe_host_interface::HostOrder;
+    for (soc, moved) in [(f64::NAN, true), (0.2, true), (0.85, false)] {
+        let mut core = push_core()
+            .with_charger(Box::new(probe_charger::StubCharger::new(
+                "far",
+                (900.0, 900.0),
+                7_000.0,
+            )))
+            .with_energy_policy(0.3, 0.9);
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        let (waiting, named) = (Uuid::new_v4(), Uuid::new_v4());
+        host.submit(HostOrder::moving("NAMED", "B").pinned_to(Some("AMR-1".to_owned())));
+        let robots = [
+            input(waiting, 0.0, 0.0, false),
+            RobotInput {
+                serial_number: Some("AMR-1".to_owned()),
+                battery: soc,
+                battery_said: soc.is_finite(),
+                ..input(named, 10.0, 0.0, true)
+            },
+        ];
+        core.begin_tick(&robots);
+        core.finish_tick();
+        core.routes
+            .insert(waiting, ["A", "M", "B"].map(str::to_owned).to_vec());
+        core.node_waits.insert(
+            waiting,
+            NodeWait {
+                node: "M".to_owned(),
+                holders: vec![named],
+                kind: WaitKind::Node,
+            },
+        );
+        core.push_idle_blockers(&robots, &HashSet::new());
+        assert_eq!(core.wait_moves.contains_key(&named), moved, "{soc}");
+    }
+}
+
 /// An idle robot at the node a held robot's release stops short of is
 /// moved to a wait node, as one standing in a zone it waits for is.
 #[test]

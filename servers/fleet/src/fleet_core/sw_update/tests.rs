@@ -1485,22 +1485,80 @@ fn a_stop_that_holds_unstarted_work_sends_no_robot_to_its_update() {
     assert_eq!(next.dispatches.len(), 1, "{:?}", next.dispatches);
 }
 
-/// A charger no route reaches is none to wait for: the robot is held as on a
-/// site with no charger.
+/// A payload the fleet remembers aboard does not stand in for a charge it does
+/// not know: the robot is not held for an install until it says its charge.
 #[test]
-fn a_low_robot_no_route_takes_to_a_charger_is_held() {
+fn a_robot_remembered_laden_is_not_held_before_its_charge_is_known() {
+    let (mut core, robot, task) = driving_for_update(update_world(false, false));
+    core.laden.insert(robot);
+    let at_sl = |events| RobotInput {
+        battery: f64::NAN,
+        battery_said: false,
+        task_events: events,
+        ..with_serial(input(robot, -10.0, 0.0, true), "AMR-1")
+    };
+    let mut signals = core.begin_tick(&[at_sl(drive_done(robot, task))]).signals;
+    core.finish_tick();
+    signals.extend(core.begin_tick(&[at_sl(Vec::new())]).signals);
+    assert!(signals.is_empty(), "{signals:?}");
+}
+
+/// A low robot already where it is updated, with no way to a charger, is held
+/// there: being low keeps new work from it, not the update.
+#[test]
+fn a_low_robot_already_at_its_service_point_is_held_there() {
+    use probe_host_interface::{HostOrder, OrderIntent};
+    let mut core = service_point_and_a_charger_no_route_reaches();
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::from_intent(
+        "SW-OWN",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["AMR-1".to_owned()],
+        },
+    ));
+    let robot = Uuid::new_v4();
+    let low = |events| RobotInput {
+        battery: 0.1,
+        task_events: events,
+        ..with_serial(input(robot, -10.0, 0.0, true), "AMR-1")
+    };
+    let first = core.begin_tick(&[low(Vec::new())]);
+    core.finish_tick();
+    let mut signals = first.signals;
+    for sent in first.dispatches {
+        core.confirm_dispatch(sent.task_uuid, robot);
+        signals.extend(
+            core.begin_tick(&[low(drive_done(robot, sent.task_uuid))])
+                .signals,
+        );
+        core.finish_tick();
+    }
+    assert_eq!(signals.len(), 1, "{signals:?}");
+}
+
+/// A world with the service point SL, and a charger no route reaches.
+fn service_point_and_a_charger_no_route_reaches() -> FleetCore {
     let mut park = node("SL", -10.0, 0.0);
     park.service_point = true;
     let nodes = vec![park, node("A", 0.0, 0.0), node("FAR", 100.0, 0.0)];
     let graph = RouteGraph::from_nodes_and_links(nodes, &two_way("SLA", "SL", "A"));
-    let core = FleetCore::new(
+    FleetCore::new(
         Box::new(GreedyScheduler::new()),
         Box::new(AstarRouter::new(graph.clone())),
         Box::new(BasicTrafficManager::new()),
     )
     .with_world(graph, Vec::new())
     .with_charger(dock_at(100.0))
-    .with_energy_policy(0.3, 0.9);
+    .with_energy_policy(0.3, 0.9)
+}
+
+/// A charger no route reaches is none to wait for: the robot is held as on a
+/// site with no charger.
+#[test]
+fn a_low_robot_no_route_takes_to_a_charger_is_held() {
+    let core = service_point_and_a_charger_no_route_reaches();
     let (mut core, robot, arrival) = arrived_for_update(core, low_on_arrival);
 
     let mut low = idle_at_sl(robot, plain);

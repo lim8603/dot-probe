@@ -478,17 +478,16 @@ impl FleetCore {
         let Some(mission_id) = self.mission_of_task(task_uuid) else {
             return false;
         };
-        self.mission_under_way(task_uuid)
+        self.mission_of(task_uuid).is_some_and(Self::under_way)
             || self.orders.record_of_mission(mission_id).is_some_and(|r| {
                 matches!(r.order().spec().intent, OrderIntent::SoftwareUpdate { .. })
             })
     }
 
-    /// Whether the mission `task_uuid` belongs to has begun.
-    pub(super) fn mission_under_way(&self, task_uuid: Uuid) -> bool {
-        self.mission_of_task(task_uuid)
-            .and_then(|id| self.missions.iter().find(|m| m.id() == id))
-            .is_some_and(Self::under_way)
+    /// The mission `task_uuid` belongs to.
+    pub(super) fn mission_of(&self, task_uuid: Uuid) -> Option<&Mission> {
+        let id = self.mission_of_task(task_uuid)?;
+        self.missions.iter().find(|m| m.id() == id)
     }
 
     pub(super) fn gather_robot_views(&self, inputs: &[RobotInput]) -> Vec<RobotView> {

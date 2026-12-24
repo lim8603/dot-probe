@@ -217,11 +217,10 @@ impl FleetCore {
     /// So does one whose charge the fleet does not know, until it says it: its
     /// alarm calls a person to it meanwhile.
     fn waits_for_power(&self, input: &RobotInput) -> bool {
-        if input.reported_load == Some(true) || self.carrying_robots().contains(&input.robot_id) {
-            return false;
-        }
         self.charge_unknown(input)
             || self.needs_charging(input)
+                && input.reported_load != Some(true)
+                && !self.carrying_robots().contains(&input.robot_id)
                 && self.chargers.iter().any(|charger| {
                     let step = self
                         .world
