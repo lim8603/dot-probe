@@ -34,7 +34,8 @@ use crate::messages::{
     Header, InstantActions, State,
 };
 use crate::order::{
-    LEAST_NODES, OrderBook, Outcome, Route, charges_for_order, cut_short_in, finished_in,
+    LEAST_NODES, OrderBook, Outcome, Route, called_off_in, charges_for_order, cut_short_in,
+    finished_in,
 };
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
@@ -1419,8 +1420,10 @@ impl RobotLink {
         } else if job.order.advance() {
             self.send_order(now, out);
         } else if job.order.cannot_grow() && self.active.is_some() && self.facts.is_some() {
-            tracing::warn!(robot = %self.serial, task = %job.task, "the way of an order taken up from the robot is not known: it is called off, to go out again");
-            job.give_up(PATH_DROPPED, now);
+            tracing::warn!(robot = %self.serial, task = %job.task, "the way of an order taken up from the robot is not known: it is called off");
+            // The run before had called it off, and what the robot reports ends there.
+            let before = self.state.as_ref().is_some_and(called_off_in);
+            job.give_up(if before { CANCELLED } else { PATH_DROPPED }, now);
             self.send_cancel(now, out);
         }
     }

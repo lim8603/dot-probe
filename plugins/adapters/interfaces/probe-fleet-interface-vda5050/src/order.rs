@@ -304,10 +304,33 @@ fn unasked(state: &State, what: &str) -> u32 {
     listed.max().unwrap_or(0)
 }
 
+/// Whether `state`'s robot is through with what a fleet run asked of it by `what` for the
+/// end of `order`, carried out or refused; `None` when it lists no such ask.
+fn through_with(state: &State, order: &str, what: &str) -> Option<bool> {
+    let first = ask_id(order, what, 0);
+    let asks = state.instant_action_states.iter().filter(|a| {
+        let rest = a.action_id.strip_prefix(&first);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    });
+    asks.map(|a| {
+        matches!(
+            a.action_status,
+            ActionStatus::Finished | ActionStatus::Failed
+        )
+    })
+    .reduce(|all, this| all && this)
+}
+
+/// Whether a fleet run asked `state`'s robot to give its order up, whatever became of it.
+#[must_use]
+pub fn called_off_in(state: &State) -> bool {
+    through_with(state, &state.order_id, CANCEL).is_some()
+}
+
 /// The task and try of this fleet's order that `state`'s robot no longer holds and did not
 /// carry out, with whether a fleet run told it to give the order up; `None` when that cannot
-/// be told from the report. Told only of an order that ended short of its last node, where
-/// nothing of its work is done, and of a charge the fleet ended.
+/// be told from the report, or not yet. Told only of an order that ended short of its last
+/// node, where nothing of its work is done, and of a charge the fleet ended.
 #[must_use]
 pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
     let named = named(&state.order_id)?;
@@ -318,21 +341,19 @@ pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
     if state.driving || !state.node_states.is_empty() || !state.edge_states.is_empty() {
         return None;
     }
-    let told = |what| {
-        let first = ask_id(&state.order_id, what, 0);
-        state.instant_action_states.iter().any(|a| {
-            a.action_status == ActionStatus::Finished
-                && a.action_id
-                    .strip_prefix(&first)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-        })
-    };
+    let through = |what| through_with(state, &state.order_id, what);
     if charge_of(state) == Some(ActionStatus::Finished) {
         let over = state.power_supply.is_some_and(|p| !p.charging);
-        return (over && told(UNCHARGE)).then_some((named.task, named.attempt, true));
+        let told = through(UNCHARGE) == Some(true);
+        return (over && told).then_some((named.task, named.attempt, true));
     }
+    let told = through(CANCEL);
     let at_end = mark(&state.last_node_id) == named.end;
-    (!begun && !at_end).then(|| (named.task, named.attempt, told(CANCEL)))
+    (!begun && !at_end && told != Some(false)).then_some((
+        named.task,
+        named.attempt,
+        told.is_some(),
+    ))
 }
 
 /// What the robot says of the action by which this fleet's order has it charge.
@@ -788,6 +809,18 @@ impl OrderBook {
             // Kept though the list is cleared of it.
             cancel.refused |= answer.is_some_and(|a| a.action_status == ActionStatus::Failed);
             return Outcome::UnderWay;
+        }
+        // Told to by the run before, while this one had taken the order up.
+        if cleared
+            && !self.arrived(state)
+            && let Some(through) = through_with(state, &self.id, CANCEL)
+        {
+            let over = through && !busy && !state.driving;
+            return if over {
+                Outcome::Cancelled
+            } else {
+                Outcome::UnderWay
+            };
         }
         if let Some(why) = self.failure(state) {
             return Outcome::Failed(why);

@@ -7,7 +7,7 @@
 // this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -174,6 +174,10 @@ struct Play {
     refuses: usize,
     /// It takes its time to end a pause, and says so meanwhile.
     leaves_slowly: bool,
+    /// It lets go of an order before it lists the cancel as finished.
+    lists_late: bool,
+    /// When it lists each cancel it is through with as finished.
+    listed_from: BTreeMap<String, f64>,
     /// The most nodes of an order it says it takes, in one message and in all.
     most_nodes: Option<usize>,
     /// What the robot lists besides what [`Robot`] does: what it refused.
@@ -246,6 +250,8 @@ impl Play {
             hides_panel: dice.once_in(2),
             refuses: [0, 5, 2][dice.below(3)],
             leaves_slowly: dice.once_in(2),
+            lists_late: dice.once_in(2),
+            listed_from: BTreeMap::new(),
             most_nodes: [None, Some(3), Some(4)][dice.below(3)],
             refused: Vec::new(),
             leaving: None,
@@ -551,6 +557,18 @@ impl Play {
             let panel = |a: &Value| a["actionId"].as_str().unwrap().starts_with("panel");
             listed.retain(|a| !panel(a));
         }
+        if self.lists_late {
+            let through = |a: &&mut Value| {
+                a["actionType"] == json!("cancelOrder") && a["actionStatus"] == json!("FINISHED")
+            };
+            for a in listed.iter_mut().filter(through) {
+                let id = a["actionId"].as_str().unwrap().to_owned();
+                let from = self.listed_from.entry(id);
+                if self.now < *from.or_insert_with(|| self.now + 0.2 + self.dice.seconds(2)) {
+                    a["actionStatus"] = json!("RUNNING");
+                }
+            }
+        }
         listed.extend(self.refused.iter().cloned());
         if let Some((payload, _)) = &self.leaving {
             listed.push(listed_as(payload, "RUNNING"));
@@ -576,6 +594,9 @@ impl Play {
         if self.robot.take_factsheet_wanted() {
             self.say_facts();
         }
+        let since = self.said.as_ref().map_or(0.0, |(_, at)| *at);
+        let mut listed = self.listed_from.values();
+        self.listed_anew |= listed.any(|from| since < *from && *from <= self.now);
         let wanted = self.robot.take_state_wanted() | std::mem::take(&mut self.listed_anew);
         let interval = self.robot.config().state_interval_s;
         let (events, at) = self.said.as_ref().expect("said since it came online");
@@ -932,10 +953,21 @@ impl Play {
         let told_in_part = job.restored && self.most_nodes.is_some() && error == PATH_DROPPED;
         // Nor can a restarted fleet always tell that a stop is over: it ends the work.
         let taken_for_stopped = job.restored && error == EMERGENCY_STOP;
-        // A run before gave it up, and this one finds it cut short.
-        let cut_short =
-            job.restored && job.cancel_there && (error == PATH_DROPPED || error == CANCELLED);
+        // A run before gave it up, and this one finds it cut short. Told as anything but
+        // cancelled, the fleet fails work it only wanted back.
+        let cut_short = job.restored && job.cancel_there && !done && error == CANCELLED;
         let excused = cannot_be_told || told_in_part || taken_for_stopped || cut_short;
+        // Every order it lets go of here it was told to: the fleet takes only that for its
+        // own doing.
+        let cancel = format!("{}.{}.", job.spec.task_id, job.spec.attempt);
+        let events = self.robot.events();
+        let mut listed = events.instant_action_states.iter();
+        let told_to =
+            listed.any(|a| a.action_type == "cancelOrder" && a.action_id.starts_with(&cancel));
+        if told_to && error == PATH_DROPPED && !cannot_be_told && !told_in_part {
+            self.job = Some(job);
+            self.fail("an order the fleet called off is told as let go by the robot");
+        }
         if !job.called_off && !excused {
             self.job = Some(job);
             self.fail(&format!(

@@ -1905,6 +1905,15 @@ fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
     assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
     let mut bench = hear(&|bench| bench.lists("cancelOrder", &format!("{cancel}.2"), "FINISHED"));
     assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Refused, and the order is gone all the same: the fleet wanted it back either way.
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "FAILED"));
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Not through with it yet, it is not judged before it is.
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "RUNNING"));
+    assert_eq!(told(&mut bench), None);
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
     // Nobody told it to: a person took it over.
     let mut bench = hear(&|_| {});
     assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
@@ -2387,6 +2396,38 @@ fn an_order_cut_short_is_not_done_where_it_stops() {
     bench.hold(&order, 2);
     assert!(bench.report().completed_tasks.is_empty());
     assert_eq!(bench.failure(), PATH_DROPPED);
+}
+
+/// A robot slowing down for a cancel of the run before is taken up with its order. It
+/// lets go of it for that cancel, though this run asked for none yet: also when it
+/// reports only the way to where it stops, and this run cannot tell it the rest.
+#[test]
+fn an_order_cancelled_by_the_run_before_is_told_as_cancelled() {
+    for cut in [false, true] {
+        let mut before = Bench::ready();
+        let work = task(&["A", "B", "C"], 2);
+        let _ = before.dispatch(&work);
+        let mut order = before.orders().remove(0);
+        let cancel = format!("{}.cancel", order.order_id);
+        before.lists("cancelOrder", &cancel, "RUNNING");
+        if cut {
+            order.nodes.truncate(2);
+            order.edges.truncate(1);
+        }
+        before.hold(&order, 0);
+
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.state = before.state.clone();
+        bench.say();
+        bench.init(|_| {});
+        bench.clear_order();
+        assert!(bench.events().is_empty(), "it is still at the cancel");
+        bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+        bench.say();
+        assert_eq!(bench.failure(), CANCELLED, "cut short: {cut}");
+    }
 }
 
 /// An order that ended otherwise is not told as done too, though the robot stands
