@@ -417,7 +417,9 @@ impl Robot {
                 )
             });
         }
-        if self.nodes.len() + order.nodes.len() > catalogue::MAXIMUM_NODES {
+        // The factsheet's `order.nodes` is the length of the array in one message. The
+        // nodes of an update come in the place of the horizon, not on top of it.
+        if order.nodes.len() > catalogue::MAXIMUM_NODES {
             return Err(Error {
                 error_level: ErrorLevel::Urgent,
                 ..refusal("INSUFFICIENT_MEMORY", "too many nodes", id, &[])
@@ -977,8 +979,18 @@ impl Robot {
             ));
             return ActionStatus::Failed;
         }
+        // 'FINISHED' would say that it charges now (Table 5).
+        if start && self.charge >= 100.0 {
+            self.report(error(
+                CHARGING_FAILED,
+                ErrorLevel::Warning,
+                "the battery is full",
+                &[("actionId", &action.action_id)],
+            ));
+            return ActionStatus::Failed;
+        }
         self.clear_error(CHARGING_FAILED);
-        self.charging = start && self.charge < 100.0;
+        self.charging = start;
         ActionStatus::Finished
     }
 

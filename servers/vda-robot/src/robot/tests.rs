@@ -502,6 +502,28 @@ fn an_order_the_robot_cannot_take_is_refused_by_its_error() {
     assert_eq!(errors(&r)[1].1, "URGENT");
 }
 
+/// The limit is on one message: the horizon an update replaces does not count.
+#[test]
+fn an_update_may_be_as_long_as_the_horizon_it_replaces() {
+    let mut r = robot("");
+    let way = |from: u32, released: u32| -> Vec<Value> {
+        (from..200)
+            .map(|i| {
+                let n = node(2 * i, &format!("n{i}"), f64::from(i), 0.0);
+                if i < released { n } else { horizon(n) }
+            })
+            .collect()
+    };
+    send(&mut r, &order("o1", 0, &way(0, 3)));
+    assert_eq!(state(&r)["nodeStates"].as_array().unwrap().len(), 199);
+    send(&mut r, &order("o1", 1, &way(2, 5)));
+    assert_eq!((errors(&r), r.order_update_id), (vec![], 1));
+    assert_eq!(state(&r)["nodeStates"].as_array().unwrap().len(), 199);
+    until(&mut r, "at the end of the new base", |r| {
+        r.last_node_id == "n4"
+    });
+}
+
 /// Every refusal of section 6.1.4 against an order under way, which goes on.
 #[test]
 fn an_order_under_way_goes_on_past_every_refused_one() {
@@ -1181,6 +1203,73 @@ fn a_battery_drains_driving_and_fills_charging() {
     instant(&mut r, &action("e", "startCharging", "NONE"));
     assert_eq!(status_of(&r, "e"), "FAILED");
     assert_eq!(errors(&r)[0].0, "CHARGING_FAILED");
+}
+
+/// 'FINISHED' says that the charge has begun or ended (Table 5), and the robot says
+/// so in `powerSupply.charging` at once, which is an event (section 6.6).
+#[test]
+fn a_charge_begun_or_ended_is_told_with_its_action() {
+    let mut r = robot("start_charge = 50.0");
+    let resting = r.events();
+    instant(&mut r, &action("a", "startCharging", "NONE"));
+    let s = state(&r);
+    assert_eq!(
+        (status_of(&r, "a").as_str(), &s["powerSupply"]["charging"]),
+        ("FINISHED", &json!(true))
+    );
+    assert!(resting.charging != r.events().charging && resting != r.events());
+    // Idempotent (Table 4).
+    instant(&mut r, &action("b", "startCharging", "NONE"));
+    assert!(status_of(&r, "b") == "FINISHED" && r.charging);
+    for id in ["c", "d"] {
+        instant(&mut r, &action(id, "stopCharging", "NONE"));
+        assert!(status_of(&r, id) == "FINISHED" && !r.charging);
+    }
+    assert!(errors(&r).is_empty());
+
+    let mut full = robot("start_charge = 100.0");
+    instant(&mut full, &action("a", "startCharging", "NONE"));
+    assert!(status_of(&full, "a") == "FAILED" && !full.charging);
+    assert_eq!(
+        errors(&full),
+        [(
+            "CHARGING_FAILED".to_owned(),
+            "WARNING".to_owned(),
+            "actionId=a".to_owned()
+        )]
+    );
+}
+
+/// A charge begun is an action done: the robot is idle (section 6.6.8), takes a new
+/// order as it charges, and charges on until the order stops it or drives it off.
+#[test]
+fn a_charging_robot_takes_a_new_order() {
+    let charging = || {
+        let mut r = robot("start_charge = 50.0");
+        let mut o = order("o1", 0, &three()[..2]);
+        o["nodes"][1]["actions"] = json!([action("c", "startCharging", "HARD")]);
+        send(&mut r, &o);
+        until(&mut r, "charging", |r| r.charging);
+        assert!(r.idle());
+        r
+    };
+    let away = [node(0, "B", 4.0, 0.0), node(2, "C", 4.0, 4.0)];
+
+    let mut r = charging();
+    let mut o = order("o2", 0, &away);
+    o["nodes"][0]["actions"] = json!([action("s", "stopCharging", "HARD")]);
+    send(&mut r, &o);
+    assert!(errors(&r).is_empty() && r.charging);
+    until(&mut r, "stopped charging", |r| !r.charging);
+    assert_eq!(status_of(&r, "s"), "FINISHED");
+    assert!(near(&r, 4.0, 0.0), "before it leaves");
+    until(&mut r, "at C", |r| r.last_node_id == "C");
+
+    let mut r = charging();
+    send(&mut r, &order("o2", 0, &away));
+    assert!(errors(&r).is_empty() && r.charging);
+    until(&mut r, "at C", |r| r.last_node_id == "C");
+    assert!(!r.charging);
 }
 
 #[test]
