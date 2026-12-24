@@ -282,7 +282,7 @@ fn an_action_that_fails_fails_the_task_with_the_robots_reason() {
 fn a_refusal_names_the_order_it_refuses() {
     let mut book = book(3, 2, Vec::new());
     let id = book.id().to_owned();
-    let other = order_id(Uuid::from_u128(8), 1);
+    let other = order_id(Uuid::from_u128(8), 1, 2);
     assert_eq!(
         book.read(&refusing("OTHER_ORDER_ACTIVE", &[("orderId", &other)])),
         Outcome::Unheard
@@ -410,7 +410,7 @@ fn a_robot_waiting_at_the_end_of_its_base_still_holds_the_order() {
 #[test]
 fn an_order_id_reads_back_as_its_task_and_try() {
     let task = Uuid::from_u128(9);
-    assert_eq!(task_of(&order_id(task, 3)), Some((task, 3)));
+    assert_eq!(task_of(&order_id(task, 3, 4)), Some((task, 3)));
     assert_eq!(task_of(""), None);
     assert_eq!(task_of("ORD-001"), None);
 }

@@ -162,17 +162,48 @@ pub struct OrderBook {
 
 /// The order id of a task's `attempt`: each try is an order of its own, so a
 /// late report of an earlier one is told apart.
+///
+/// It says the index of the order's last node too. A robot keeps the id once
+/// nothing is left of the order, and a fleet that starts then has only this to tell
+/// one driven to its end from one given up: see [`finished_in`].
 #[must_use]
-pub fn order_id(task: Uuid, attempt: u32) -> String {
-    format!("{task}.{attempt}")
+pub fn order_id(task: Uuid, attempt: u32, last: u32) -> String {
+    format!("{task}.{attempt}.{last}")
+}
+
+/// The task, the try and the last node's index an [`order_id`] names; `None` for
+/// another fleet's order.
+fn named(order_id: &str) -> Option<(Uuid, u32, u32)> {
+    let own = order_id.strip_suffix(LEAD_IN).unwrap_or(order_id);
+    let (task, rest) = own.split_once('.')?;
+    let (attempt, last) = rest.split_once('.')?;
+    Some((
+        Uuid::parse_str(task).ok()?,
+        attempt.parse().ok()?,
+        last.parse().ok()?,
+    ))
 }
 
 /// The task and the try an [`order_id`] names; `None` for another fleet's order.
 #[must_use]
 pub fn task_of(order_id: &str) -> Option<(Uuid, u32)> {
-    let (task, attempt) = order_id.split_once('.')?;
-    let attempt = attempt.strip_suffix(LEAD_IN).unwrap_or(attempt);
-    Some((Uuid::parse_str(task).ok()?, attempt.parse().ok()?))
+    named(order_id).map(|(task, attempt, _)| (task, attempt))
+}
+
+/// The task whose order `state`'s robot has carried out to its end, read from the
+/// report alone; `None` while something is left of it, or when it ended otherwise.
+#[must_use]
+pub fn finished_in(state: &State) -> Option<Uuid> {
+    let (task, _, last) = named(&state.order_id)?;
+    let ours = format!("{}.", state.order_id);
+    let arrived = last == 0 || last.checked_mul(2) == Some(state.last_node_sequence_id);
+    let done = state
+        .action_states
+        .iter()
+        .filter(|a| a.action_id.starts_with(&ours))
+        .all(|a| a.action_status == ActionStatus::Finished);
+    let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
+    (arrived && done && !left).then_some(task)
 }
 
 impl OrderBook {
@@ -202,7 +233,7 @@ impl OrderBook {
             .ok()
             .filter(|last| last.checked_mul(2).is_some())
             .ok_or(RouteError::TooLong)?;
-        let mut id = order_id(task, attempt);
+        let mut id = order_id(task, attempt, last);
         if route.lead_in {
             id.push_str(LEAD_IN);
         }

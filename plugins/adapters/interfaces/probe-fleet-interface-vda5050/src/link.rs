@@ -33,7 +33,7 @@ use crate::messages::{
     Action, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState, Factsheet, Header,
     InstantActions, State,
 };
-use crate::order::{OrderBook, Outcome};
+use crate::order::{OrderBook, Outcome, finished_in};
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{instant, task_actions};
 
@@ -295,6 +295,12 @@ impl RobotLink {
             });
         }
         self.read_order(&state, now, out);
+        // Carried out while no fleet ran, so no order here told of it.
+        if self.job.is_none()
+            && let Some(task) = finished_in(&state)
+        {
+            self.note_finished(task);
+        }
         self.state = Some(state);
         self.switch_layout();
         self.learn_way();
@@ -354,12 +360,7 @@ impl RobotLink {
         let (robot_id, task_id, attempt) = (self.robot_id, job.task, job.attempt);
         self.job = None;
         match ended {
-            None => {
-                if self.finished.len() == FINISHED_KEPT {
-                    self.finished.pop_front();
-                }
-                self.finished.push_back(task_id);
-            }
+            None => self.note_finished(task_id),
             Some(error) => out.push(Out::Event(RobotTaskEvent::TaskFailed {
                 robot_id,
                 task_id,
@@ -369,6 +370,16 @@ impl RobotLink {
                 attempt,
             })),
         }
+    }
+
+    fn note_finished(&mut self, task: Uuid) {
+        if self.finished.contains(&task) {
+            return;
+        }
+        if self.finished.len() == FINISHED_KEPT {
+            self.finished.pop_front();
+        }
+        self.finished.push_back(task);
     }
 
     // --- what the fleet asks -----------------------------------------------------
@@ -716,8 +727,6 @@ impl RobotLink {
     fn clear_instants(&mut self, now: Now, out: &mut Vec<Out>) {
         let waits = self.pause.is_some() || self.job.as_ref().is_some_and(|j| j.ending.is_some());
         let piled = self.state.as_ref().is_some_and(|state| {
-            let ended =
-                |s: ActionStatus| matches!(s, ActionStatus::Finished | ActionStatus::Failed);
             let count = state
                 .instant_action_states
                 .iter()
@@ -1035,9 +1044,12 @@ impl Job {
     }
 }
 
+const fn ended(status: ActionStatus) -> bool {
+    matches!(status, ActionStatus::Finished | ActionStatus::Failed)
+}
+
 /// Whether the robot still carries out the order it names.
 fn under_way(state: &State) -> bool {
-    let ended = |s: ActionStatus| matches!(s, ActionStatus::Finished | ActionStatus::Failed);
     let over = state.node_states.is_empty()
         && state.edge_states.is_empty()
         && state.action_states.iter().all(|a| ended(a.action_status));
@@ -1051,18 +1063,20 @@ fn lists(state: &State, action_id: &str) -> bool {
         .any(|a| a.action_id == action_id)
 }
 
-/// Whether the pause the robot stands in is one the fleet asked for as `why`: the
-/// last pause or end of one it lists. One a person set at the robot is not listed.
+/// Whether the pause the robot stands in, or still brakes for, is one the fleet
+/// asked for as `why`: the last pause or end of one it lists. One a person set at the
+/// robot is not listed.
 fn paused_by(state: &State, why: &str) -> bool {
     let last = state
         .instant_action_states
         .iter()
         .rev()
         .find(|a| matches!(a.action_type.as_deref(), Some("startPause" | "stopPause")));
-    state.paused
-        && last.is_some_and(|a| {
-            a.action_type.as_deref() == Some("startPause") && is_for(&a.action_id, why)
-        })
+    last.is_some_and(|a| {
+        a.action_type.as_deref() == Some("startPause")
+            && is_for(&a.action_id, why)
+            && (state.paused || !ended(a.action_status))
+    })
 }
 
 /// Whether the fleet asked for the action of this id as `why`.

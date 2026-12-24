@@ -291,6 +291,23 @@ fn task(route: &[&str], released: u32) -> TaskSpec {
     task
 }
 
+/// Work at a port reached from `node`.
+fn contact(node: &str) -> EquipmentStep {
+    EquipmentStep {
+        equipment_id: "EQ-1".into(),
+        port: "P-1".into(),
+        contact_node: node.into(),
+        level: None,
+        contact_offset: None,
+        dock_tolerance: None,
+        direction: None,
+        protocol: None,
+        comm_id: None,
+        retries: 0,
+        slot: None,
+    }
+}
+
 fn release(task: &TaskSpec, revision: u32, until: u32) -> Interrupt {
     Interrupt::Release {
         task_id: task.task_id,
@@ -643,6 +660,31 @@ fn an_emergency_stop_pauses_and_only_a_person_ends_it() {
     assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
 }
 
+/// A robot lists the pause while it still brakes and stands in it only later.
+/// Traffic does not take the stop's place by then, and a fleet that comes back ends
+/// a pause of traffic's that far along.
+#[test]
+fn a_pause_the_robot_still_brakes_for_counts_as_one() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let id = bench.instant_of("startPause");
+    bench.lists("startPause", &id, "RUNNING");
+    bench.say();
+    assert!(!bench.interrupt(&Interrupt::Resume));
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| !kind.ends_with("Pause")));
+
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let id = bench.instant_of("startPause");
+    bench.lists("startPause", &id, "RUNNING");
+    bench.say();
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.instant_of("stopPause");
+}
+
 /// The standard lets a robot stay quiet for 30 s. It is asked for its state before
 /// the fleet takes it for lost, and told to clear the list the asking fills.
 #[test]
@@ -779,6 +821,41 @@ fn a_restarted_fleet_goes_on_with_the_order_the_robot_carries() {
     }
 }
 
+/// The robot drove what it held while no fleet ran, and keeps the order's id with
+/// nothing left of it. A fleet that starts then hears that the task is done, and
+/// hears it only of an order that was: one called off leaves nothing either.
+#[test]
+fn an_order_finished_while_no_fleet_ran_is_reported_done() {
+    for (route, at, status, done) in [
+        (&["A", "B"][..], 2, "FINISHED", true),
+        (&["A", "B"][..], 0, "FINISHED", false),
+        (&["A", "B"][..], 2, "FAILED", false),
+        (&["A"][..], 0, "FINISHED", true),
+    ] {
+        let mut before = Bench::ready();
+        let mut work = task(route, 1);
+        work.equipment = Some(contact(route[route.len() - 1]));
+        work.task_type = "pick".into();
+        let _ = before.dispatch(&work);
+        let order = before.orders().remove(0);
+        before.hold(&order, at);
+
+        let mut bench = Bench::new();
+        bench.state = before.state.clone();
+        bench.state["nodeStates"] = json!([]);
+        bench.state["edgeStates"] = json!([]);
+        bench.state["actionStates"][0]["actionStatus"] = json!(status);
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.say();
+        bench.say();
+        let robot = bench.report();
+        let told: &[Uuid] = if done { &[work.task_id] } else { &[] };
+        assert_eq!(robot.completed_tasks, told, "{route:?} {at} {status}");
+        assert_eq!(robot.executing_task, None);
+    }
+}
+
 /// The parameters of an action still ahead are not in the robot's report, so an
 /// order with one cannot be released further: it is called off, to go out again.
 #[test]
@@ -786,19 +863,7 @@ fn an_order_that_cannot_be_told_more_is_called_off() {
     let mut before = Bench::ready();
     let mut work = task(&["A", "B", "C"], 1);
     work.task_type = "pick".into();
-    work.equipment = Some(EquipmentStep {
-        equipment_id: "EQ-1".into(),
-        port: "P-1".into(),
-        contact_node: "C".into(),
-        level: None,
-        contact_offset: None,
-        dock_tolerance: None,
-        direction: None,
-        protocol: None,
-        comm_id: None,
-        retries: 0,
-        slot: None,
-    });
+    work.equipment = Some(contact("C"));
     let _ = before.dispatch(&work);
     let order = before.orders().remove(0);
     before.hold(&order, 0);
