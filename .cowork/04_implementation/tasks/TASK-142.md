@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#612)** — S0 – S4 만듦(develop 에 합치지 않음) · 다음 = S3 리뷰 → S5 |
+| 상태 | **In Progress (#614)** — S0 – S4 만듦 · S3 리뷰 끝(develop 에 합치지 않음) · 다음 = S5 |
 | 담당 | Forge(관제 쪽) + Pulse(가상 VDA5050 로봇) + Sage |
 | Milestone | MS-006 |
 | Intent | INT-003 |
