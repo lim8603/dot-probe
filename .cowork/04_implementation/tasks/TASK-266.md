@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#609)** — S0 · S1 · S2 · S5 끝(S3 = 이미 되는 일이라 하지 않음) · S4 = 끝(그리기 p95 +0.5 – 0.9 ms 를 Master 가 받아들임 · §4) · merge 요청함 · 그 뒤 리뷰 · S6 = 고침과 측정 끝 · Forge 가 서버 쪽 압축을 얹는 중 · e2e 실패 하나는 다시 나오지 않음(원인 모름 · §4) |
+| 상태 | **In Progress (#621)** — S0 · S1 · S2 · S4 · S5 끝(S3 = 이미 되는 일이라 하지 않음 · 그리기 p95 +0.5 – 0.9 ms 를 Master 가 받아들임 → 되돌리는 일 = TASK-267) · S6 = 고침 · 측정 · 서버의 gzip 확인 끝 · `forge/first-load` 에 둘을 합침 · 다음 = 합친 콘솔의 e2e 전체 → develop → 독립 리뷰 |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(프런트엔드 좌석) · 흐름 · 호스트 창 · merge = Forge · 검증 = Sage |
 | 근거 | Master 12-25 「권고대로 작업하면 되겠다. TASK, STEP 잘 생성해서 스캐쥴 잡아서 진행해」 — 개선 제안서(as-is · to-be 그림)를 보고 승인 |
