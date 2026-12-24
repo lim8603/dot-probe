@@ -1,0 +1,404 @@
+//! The roster: which virtual robots one process runs, how each reaches the
+//! broker, and what each does differently.
+//!
+//! ```toml
+//! [fleet]
+//! broker = "127.0.0.1:1883"
+//! ca = "certs/ca.crt"         # plaintext without it
+//!
+//! [[robots]]
+//! id = "11111111-1111-1111-1111-111111111111"  # its topics' part of the broker
+//! serial_number = "VDA-01"
+//! start = { x = 14.0, y = 30.0, theta = 0.0, map = "floor-1" }
+//! maps = [{ id = "floor-1", version = "1" }]
+//! cert = "certs/robot-1111.crt"
+//! key = "certs/robot-1111.key"
+//! ```
+//!
+//! Every other key of a robot is one of [`RobotConfig`]'s and has a default. A
+//! relative path is read from the roster file's folder.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use crate::message::{Map, MapStatus, OperatingMode};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roster {
+    pub fleet: Fleet,
+    pub robots: Vec<RobotConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fleet {
+    /// The broker, `host:port`.
+    pub broker: String,
+    #[serde(default)]
+    ca: Option<PathBuf>,
+}
+
+/// One virtual robot.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RobotConfig {
+    /// Names its topics, `/tenants/<id>/vda5050/<topic>`, and its certificate.
+    pub id: uuid::Uuid,
+    pub serial_number: String,
+    #[serde(default = "default_manufacturer")]
+    pub manufacturer: String,
+    pub start: Start,
+    /// The maps it holds. An order on any other is refused.
+    pub maps: Vec<HeldMap>,
+    #[serde(default)]
+    pub cert: Option<PathBuf>,
+    #[serde(default)]
+    pub key: Option<PathBuf>,
+
+    /// Drives at most this fast, m/s.
+    #[serde(default = "default_speed")]
+    pub maximum_speed: f64,
+    /// Speeds up and brakes by this much, m/s².
+    #[serde(default = "default_acceleration")]
+    pub acceleration: f64,
+    /// Turns at most this fast, rad/s.
+    #[serde(default = "default_angular_speed")]
+    pub maximum_angular_speed: f64,
+    /// How long a pick or a drop takes, s.
+    #[serde(default = "default_transfer")]
+    pub transfer_s: f64,
+
+    /// Its charge at the start, %.
+    #[serde(default = "default_charge")]
+    pub start_charge: f64,
+    /// Charge used by each metre driven, %.
+    #[serde(default = "default_drain")]
+    pub drain_per_metre: f64,
+    /// Charge gained in each second on a charger, %.
+    #[serde(default = "default_gain")]
+    pub charge_per_second: f64,
+
+    /// Longest it goes without a state message, s. The standard's upper limit is
+    /// 30: a robot set to that says where it is only as often, and at events.
+    #[serde(default = "default_state_interval")]
+    pub state_interval_s: f64,
+    /// Whether it follows an edge's `trajectory`. It refuses one otherwise.
+    #[serde(default = "yes")]
+    pub trajectories: bool,
+    /// Whether `cancelOrder` stops it only at the next node of its base, not where
+    /// it is.
+    #[serde(default)]
+    pub cancels_at_node: bool,
+    /// Never leaves this mode. In one that takes no orders it refuses each.
+    #[serde(default = "default_mode")]
+    pub operating_mode: OperatingMode,
+    /// Nodes it cannot reach: it refuses an order with one.
+    #[serde(default)]
+    pub unreachable_nodes: Vec<String>,
+    /// Loses every n-th order message as a weak radio would: nothing it sends tells
+    /// the message came. 1 loses all, 0 none.
+    #[serde(default)]
+    pub lose_order_every: u32,
+    /// Leaves out how much charge it has. The standard requires the field, so its
+    /// states break the standard there and nowhere else.
+    #[serde(default)]
+    pub hide_charge: bool,
+    /// Drops its connection without a word, over and over.
+    #[serde(default)]
+    pub drop_link: Option<DropLink>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub theta: f64,
+    pub map: String,
+    /// The node it stands on, when it knows.
+    #[serde(default)]
+    pub node: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldMap {
+    pub id: String,
+    pub version: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+impl HeldMap {
+    #[must_use]
+    pub fn reported(&self) -> Map {
+        Map {
+            map_id: self.id.clone(),
+            map_version: self.version.clone(),
+            map_status: if self.enabled {
+                MapStatus::Enabled
+            } else {
+                MapStatus::Disabled
+            },
+        }
+    }
+}
+
+/// A connection that breaks `after_s` s into it and stays broken for `for_s` s.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropLink {
+    pub after_s: f64,
+    pub for_s: f64,
+}
+
+fn default_manufacturer() -> String {
+    "Probe".to_owned()
+}
+const fn default_speed() -> f64 {
+    1.5
+}
+const fn default_acceleration() -> f64 {
+    0.5
+}
+const fn default_angular_speed() -> f64 {
+    1.0
+}
+const fn default_transfer() -> f64 {
+    5.0
+}
+const fn default_charge() -> f64 {
+    80.0
+}
+const fn default_drain() -> f64 {
+    0.01
+}
+const fn default_gain() -> f64 {
+    0.1
+}
+const fn default_state_interval() -> f64 {
+    1.0
+}
+const fn default_mode() -> OperatingMode {
+    OperatingMode::Automatic
+}
+const fn yes() -> bool {
+    true
+}
+
+impl Roster {
+    /// Reads the roster at `path`.
+    ///
+    /// # Errors
+    /// The file cannot be read, or [`Self::parse`] refuses it.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text =
+            std::fs::read_to_string(path).map_err(|e| format!("roster {}: {e}", path.display()))?;
+        Self::parse(&text, path.parent().unwrap_or(Path::new(".")))
+            .map_err(|e| format!("roster {}: {e}", path.display()))
+    }
+
+    /// Reads a roster from `text`, its relative paths taken from `base`.
+    ///
+    /// # Errors
+    /// Not TOML of the roster's shape; no robot, or one listed twice; a number no
+    /// robot can have; more than one version of a map enabled; or a robot whose
+    /// certificate and key do not come together, or are missing beside a CA.
+    pub fn parse(text: &str, base: &Path) -> Result<Self, String> {
+        let mut roster: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        if roster.robots.is_empty() {
+            return Err("lists no robot".to_owned());
+        }
+        let place = |p: &mut Option<PathBuf>| {
+            if let Some(p) = p.as_mut() {
+                *p = base.join(&*p);
+            }
+        };
+        place(&mut roster.fleet.ca);
+        let mut seen = HashSet::new();
+        for robot in &mut roster.robots {
+            place(&mut robot.cert);
+            place(&mut robot.key);
+            if !seen.insert(robot.id) {
+                return Err(format!("robot {} is listed twice", robot.id));
+            }
+            robot
+                .check(roster.fleet.ca.is_some())
+                .map_err(|e| format!("robot {}: {e}", robot.serial_number))?;
+        }
+        Ok(roster)
+    }
+}
+
+impl RobotConfig {
+    fn check(&self, tls: bool) -> Result<(), String> {
+        for (name, value) in [
+            ("maximum_speed", self.maximum_speed),
+            ("acceleration", self.acceleration),
+            ("maximum_angular_speed", self.maximum_angular_speed),
+            ("state_interval_s", self.state_interval_s),
+        ] {
+            if !(value.is_finite() && value > 0.0) {
+                return Err(format!("{name} must be above 0"));
+            }
+        }
+        for (name, value) in [
+            ("transfer_s", self.transfer_s),
+            ("drain_per_metre", self.drain_per_metre),
+            ("charge_per_second", self.charge_per_second),
+        ] {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(format!("{name} must not be negative"));
+            }
+        }
+        if !(0.0..=100.0).contains(&self.start_charge) {
+            return Err("start_charge must be 0 to 100".to_owned());
+        }
+        if ![self.start.x, self.start.y, self.start.theta]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err("start must be finite".to_owned());
+        }
+        if self
+            .drop_link
+            .is_some_and(|d| !(d.after_s > 0.0 && d.for_s >= 0.0 && (d.after_s + d.for_s) < 1e9))
+        {
+            return Err("drop_link needs after_s above 0 and for_s not negative".to_owned());
+        }
+        let mut enabled = HashSet::new();
+        if let Some(twice) = self
+            .maps
+            .iter()
+            .find(|m| m.enabled && !enabled.insert(&m.id))
+        {
+            return Err(format!("two versions of map {} are enabled", twice.id));
+        }
+        match (&self.cert, &self.key) {
+            (None, None) if tls => {
+                Err("a broker over TLS takes a robot only with its cert and key".to_owned())
+            }
+            (Some(_), Some(_)) | (None, None) => Ok(()),
+            _ => Err("cert and key go together".to_owned()),
+        }
+    }
+
+    /// The robot's topic `name`.
+    ///
+    /// A broker that keeps each robot to its own topics reads the robot from its
+    /// certificate and takes only topics under `/tenants/<robot>/`.
+    #[must_use]
+    pub fn topic(&self, name: &str) -> String {
+        format!("/tenants/{}/vda5050/{name}", self.id.simple())
+    }
+}
+
+impl Fleet {
+    /// The broker's host and port.
+    ///
+    /// # Errors
+    /// It is not `host:port`.
+    pub fn address(&self) -> Result<(String, u16), String> {
+        self.broker
+            .rsplit_once(':')
+            .and_then(|(host, port)| Some((host.to_owned(), port.parse().ok()?)))
+            .ok_or_else(|| format!("broker `{}`: expected host:port", self.broker))
+    }
+
+    /// How `robot` proves itself to the broker; `None` in plaintext.
+    ///
+    /// # Errors
+    /// A file cannot be read, or holds no usable certificate or key.
+    pub fn tls_for(
+        &self,
+        robot: &RobotConfig,
+    ) -> Result<Option<Arc<rustls::ClientConfig>>, String> {
+        let Some(ca) = &self.ca else {
+            return Ok(None);
+        };
+        let read = |p: &PathBuf| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let identity = match (&robot.cert, &robot.key) {
+            (Some(cert), Some(key)) => Some((read(cert)?, read(key)?)),
+            _ => None,
+        };
+        probe_tls::rustls_client_config(&probe_tls::ClientTlsMaterial {
+            ca_pem: read(ca)?,
+            identity,
+        })
+        .map(Some)
+        .map_err(|e| format!("robot {}: TLS: {e:#}", robot.serial_number))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROBOT: &str = r#"
+[[robots]]
+id = "11111111-1111-1111-1111-111111111111"
+serial_number = "V1"
+start = { x = 1.0, y = 2.0, map = "m" }
+maps = [{ id = "m", version = "1" }]
+"#;
+
+    fn parse(text: &str) -> Result<Roster, String> {
+        Roster::parse(text, Path::new("site"))
+    }
+
+    fn plain(more: &str) -> String {
+        format!("[fleet]\nbroker = \"127.0.0.1:1883\"\n{ROBOT}{more}")
+    }
+
+    #[test]
+    fn a_robot_needs_only_its_name_place_and_maps() {
+        let roster = parse(&plain("")).unwrap();
+        assert_eq!(
+            roster.fleet.address().unwrap(),
+            ("127.0.0.1".to_owned(), 1883)
+        );
+        let robot = &roster.robots[0];
+        assert!(roster.fleet.tls_for(robot).unwrap().is_none());
+        assert_eq!(
+            robot.topic("order"),
+            "/tenants/11111111111111111111111111111111/vda5050/order"
+        );
+        assert!(robot.trajectories && !robot.hide_charge && robot.lose_order_every == 0);
+    }
+
+    #[test]
+    fn the_example_roster_is_one() {
+        let roster = parse(include_str!("../example-roster.toml")).unwrap();
+        assert_eq!(roster.robots.len(), 3);
+    }
+
+    #[test]
+    fn a_roster_refuses_what_would_fail_later() {
+        let tls = format!("[fleet]\nbroker = \"b:1\"\nca = \"ca.crt\"\n{ROBOT}");
+        for (text, why) in [
+            (plain(ROBOT), "listed twice"),
+            (plain("maximum_speed = 0.0\n"), "maximum_speed"),
+            (plain("start_charge = 101.0\n"), "start_charge"),
+            (plain("modle = 1\n"), "unknown field"),
+            (plain("cert = \"a.crt\"\n"), "go together"),
+            (
+                plain("drop_link = { after_s = 0.0, for_s = 1.0 }\n"),
+                "drop_link",
+            ),
+            (tls, "cert and key"),
+        ] {
+            let err = parse(&text).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+        }
+        let two = plain("").replace(
+            "maps = [{ id = \"m\", version = \"1\" }]",
+            "maps = [{ id = \"m\", version = \"1\" }, { id = \"m\", version = \"2\" }]",
+        );
+        assert!(parse(&two).unwrap_err().contains("two versions"));
+    }
+}
