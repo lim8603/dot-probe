@@ -442,6 +442,9 @@ struct ReleaseStep {
     robot: Uuid,
     held: Vec<String>,
     window: usize,
+    /// Whether the window reaches past a row of nodes the robot may not stand
+    /// on: it is let on to the window's end or not at all.
+    row: bool,
     first: Option<(usize, Vec<String>)>,
     exit: usize,
     beyond: Option<usize>,

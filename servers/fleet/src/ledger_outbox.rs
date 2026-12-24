@@ -786,12 +786,23 @@ impl Batch {
     /// Lets go of each payload change older than one of its robot already
     /// written, by `written`: the number of the last one written of each robot.
     /// Written after it, the older would be the robot's last word. Whoever waits
-    /// to hear of its commit hears of none.
+    /// to hear of its commit hears of none, so a person's is said in the log, the
+    /// one place left that holds it. See ADR-035.
     fn drop_superseded(&mut self, written: &HashMap<Uuid, u64>) {
         self.payloads.retain(|(made, row)| {
-            written
+            let kept = written
                 .get(&row.robot_id)
-                .is_none_or(|newest| newest < made)
+                .is_none_or(|newest| newest < made);
+            if !kept && let Some(actor) = &row.actor {
+                tracing::error!(
+                    "order ledger: robot {}: a person's payload change is not recorded, a later one was written before it: aboard = {}, by {} ({})",
+                    row.robot_id,
+                    row.aboard,
+                    actor.sub,
+                    actor.role
+                );
+            }
+            kept
         });
     }
 

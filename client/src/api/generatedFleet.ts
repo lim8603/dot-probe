@@ -4333,7 +4333,7 @@ export interface operations {
                     "application/json": components["schemas"]["RobotPayloadSettled"];
                 };
             };
-            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does */
+            /** @description Carried out, but the ledger has not recorded it yet; the record follows once it does, or stays in the fleet's log alone where a later change of the same robot is recorded first */
             202: {
                 headers: {
                     [name: string]: unknown;

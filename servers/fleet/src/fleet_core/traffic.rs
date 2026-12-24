@@ -490,7 +490,14 @@ impl FleetCore {
         let (routes, releases) = (&self.routes, &self.releases);
         self.turn_wait_since.retain(|robot, (waited, _)| {
             match waiting.iter().find(|(other, _)| other == robot) {
-                Some((_, now)) => now == waited,
+                // The zones behind the first may come and go with what stands
+                // past them; the robot waits at the first all the while.
+                Some((_, now)) => match (now, &*waited) {
+                    (WaitedFor::Zones(now), WaitedFor::Zones(waited)) => {
+                        now.first() == waited.first()
+                    }
+                    _ => now == waited,
+                },
                 None => match waited {
                     WaitedFor::Node(node) => routes
                         .get(robot)
@@ -543,8 +550,16 @@ impl FleetCore {
         for turn in turns {
             let (robot, zones, way_out) = match turn {
                 TrafficTurn::Release(step) => {
-                    let way_out = self.way_out(step, &holds, progress);
-                    (step.robot, step.asks(way_out.as_ref()), way_out)
+                    let way_out = self
+                        .way_out(step, &holds, progress)
+                        .or_else(|| self.shadowed_out(step));
+                    // Called back, it is let no further (see `grow_release`).
+                    let asks = if self.calling_back.contains_key(&step.robot) {
+                        Vec::new()
+                    } else {
+                        step.asks(way_out.as_ref())
+                    };
+                    (step.robot, asks, way_out)
                 }
                 TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
             };
@@ -599,6 +614,34 @@ impl FleetCore {
                     && self.goes_on(*holder, node, step.robot, progress)
             });
         (!leaving).then_some(held)
+    }
+
+    /// What the drive shadow holds `step`'s robot short of the zones ahead for, as
+    /// robots are let on so far this tick: on its way up to them and into the
+    /// first, and all the way out where it may stand nowhere on it (see
+    /// [`ReleaseStep::row`]). Granted zones it would not drive into, it would only
+    /// keep others out of them.
+    fn shadowed_out(&self, step: &ReleaseStep) -> Option<Held> {
+        let (before, _) = step.first.as_ref()?;
+        let route = self.routes.get(&step.robot)?;
+        let release = self.releases.get(&step.robot)?;
+        let world = self.world.as_ref().filter(|w| w.shadow.ready())?;
+        let mine = self.robot_places.get(&step.robot)?;
+        let end = if step.row { step.exit } else { before + 1 };
+        let (index, holders) = first_shadowed(
+            &world.shadow.spans(),
+            &world.graph,
+            route,
+            (release.until, end),
+            (step.robot, mine.outline),
+            &self.shadow_held,
+        )?;
+        let link = (route[index - 1].clone(), route[index].clone());
+        Some(Held {
+            index,
+            holders,
+            kind: WaitKind::Shadow(link),
+        })
     }
 
     /// Whether `holder` can go on from `node` once `robot` has moved: it was
@@ -744,6 +787,15 @@ impl FleetCore {
             if let Some(node) = no_way_on {
                 if self.charging_at(robot, node) || docked_idle {
                     holds.take_charging(node, robot, world);
+                    // Its charge due to end but the entry node held, it takes the
+                    // node from the robots let on from now: with one after another
+                    // let through it, the node would never be free.
+                    if self.charging_at(robot, node)
+                        && self.back_out_held_since.contains_key(&robot)
+                        && let Some(entry) = world.dock_entry(node)
+                    {
+                        holds.take(entry, robot);
+                    }
                 } else {
                     holds.take_standing(node, robot, world);
                 }
@@ -1079,7 +1131,7 @@ impl FleetCore {
             }
             None => end,
         };
-        let end = holds.where_to_stand(route, end, step.robot, release.until, &mut short_of);
+        let end = holds.where_to_stand(route, end, step.robot, release, world, &mut short_of);
         if let Some(held) = short_of {
             self.node_waits.insert(
                 step.robot,
@@ -1090,7 +1142,6 @@ impl FleetCore {
                 },
             );
         }
-        let end = world.release_end(route, end, release.floor, &release.doors);
         if end <= release.until {
             return None;
         }
