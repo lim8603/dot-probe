@@ -20,6 +20,10 @@ use super::{
 /// where the fleet runs without a world.
 const CHARGER_STAND_M: f64 = 0.5;
 
+/// How far (m) from where it stood as it was asked to charge a robot that did not take the
+/// charge yet has left the charger. Pushed about at its contacts it moves less.
+const LEFT_CHARGER_M: f64 = 1.0;
+
 /// How many free chargers, the nearest by straight line, are routed to find
 /// the one a robot reaches soonest: a farther one is rarely sooner, and each
 /// route is a search. More are only where none of these can be gone to.
@@ -266,6 +270,13 @@ impl FleetCore {
                     });
                 }
                 ChargeStage::Docking => {
+                    if self.left_before_charging(input) {
+                        tracing::info!(robot = %robot_id, charger = %assignment.charger, "the robot is no longer at the charger it was to charge at: the charger is let go, and the robot sent again");
+                        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
+                        self.end_charge_cycle(robot_id);
+                        self.clear_route(robot_id);
+                        continue;
+                    }
                     // (Re)emit the charge dispatch until the robot accepts.
                     dispatches.push(DispatchIntent {
                         robot_id,
@@ -496,6 +507,20 @@ impl FleetCore {
         })
     }
 
+    /// Whether `input`'s robot was moved off the charger it reached before it took the
+    /// charge there. It refuses the charge from anywhere else, so its cycle would keep the
+    /// charger from the others until people brought it back.
+    fn left_before_charging(&mut self, input: &RobotInput) -> bool {
+        let Some(cycle) = self.charge_assignments.get_mut(&input.robot_id) else {
+            return false;
+        };
+        if !input.localized || input.reported_executing == Some(cycle.charge_task) {
+            return false;
+        }
+        let (x, y) = *cycle.docked_at.get_or_insert(input.position);
+        (input.position.0 - x).hypot(input.position.1 - y) > LEFT_CHARGER_M
+    }
+
     /// Opens a charge cycle for `input`'s robot at `charger`, reserved for it
     /// already: the drive there, or the charge where it stands.
     fn begin_charge_cycle(
@@ -525,6 +550,7 @@ impl FleetCore {
             dock_xy,
             step,
             releasing_since_ms: None,
+            docked_at: in_place.then_some(input.position),
             charging_from: None,
             for_work: false,
             rise_from: None,

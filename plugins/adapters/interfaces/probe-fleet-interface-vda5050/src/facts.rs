@@ -54,11 +54,12 @@ impl Facts {
             let given = given.and_then(serde_json::Value::as_u64).filter(|n| *n > 0);
             given.map(|n| u32::try_from(n).unwrap_or(u32::MAX))
         };
-        // What the robot holds of an order it says by another.
-        let held = most("state.nodeStates");
-        let by_edges = ["order.edges", "state.edgeStates"]
+        // What the robot holds of an order it says by others. It has an edge to every node
+        // ahead of it.
+        let held = most("state.nodeStates")
             .into_iter()
-            .filter_map(|path| most(path).map(|edges| edges.saturating_add(1)));
+            .chain(most("state.edgeStates"));
+        let by_edges = most("order.edges").map(|edges| edges.saturating_add(1));
         Self {
             model: sheet.type_specification.series_name.clone(),
             version: sheet.header.version.clone(),

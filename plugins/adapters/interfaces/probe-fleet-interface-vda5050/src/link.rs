@@ -79,6 +79,9 @@ pub const NO_FACTSHEET: &str = "VDA5050_NO_FACTSHEET";
 pub const SERIAL_MISMATCH: &str = "VDA5050_SERIAL_MISMATCH";
 /// The robot does not have the fleet's current map switched on.
 pub const MAP_NOT_ENABLED: &str = "VDA5050_MAP_NOT_ENABLED";
+/// The robot leaves so long between two reports that it is out of contact for the fleet most
+/// of the time. On its way it would learn of each release late, and hold up those behind it.
+pub const REPORTS_RARELY: &str = "VDA5050_REPORTS_RARELY";
 /// The robot was told to give its order up and has not.
 pub const CANCEL_UNANSWERED: &str = "VDA5050_CANCEL_UNANSWERED";
 /// The robot says an emergency stop stands on it.
@@ -131,6 +134,11 @@ pub enum Out {
 
 /// The robot's answer to a dispatch, or that there is none.
 type Answer = Result<AdapterAck, AdapterError>;
+
+/// Whether the robot, asked for its state, may still be unheard as long as one that is gone.
+fn reports_rarely(facts: &Facts) -> bool {
+    facts.min_state_interval >= UNHEARD.as_secs_f64()
+}
 
 /// The way `task` has the robot drive, from where it stands.
 fn way_of(task: &TaskSpec, state: &State, layout: &Layout, facts: &Facts) -> Result<Route, Answer> {
@@ -912,6 +920,9 @@ impl RobotLink {
             return Err(refused(EMERGENCY_STOP));
         }
         let facts = self.facts.as_ref().ok_or_else(|| refused(NO_FACTSHEET))?;
+        if reports_rarely(facts) {
+            return Err(refused(REPORTS_RARELY));
+        }
         Ok((state, facts))
     }
 
@@ -1579,6 +1590,17 @@ impl RobotLink {
                 false,
                 "the robot does not have the fleet's current map switched on, so it is given no work - load the map on the robot or switch it on",
                 &[("map", &layout.reference().map)],
+            );
+        }
+        if let Some(facts) = self.facts.as_ref().filter(|f| reports_rarely(f)) {
+            raise(
+                REPORTS_RARELY,
+                true,
+                "the robot leaves so long between two reports that it would hold up the robots behind it, so it is given no work - shorten its minimumStateInterval",
+                &[(
+                    "seconds",
+                    &format!("{:.0}", facts.min_state_interval.ceil()),
+                )],
             );
         }
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;

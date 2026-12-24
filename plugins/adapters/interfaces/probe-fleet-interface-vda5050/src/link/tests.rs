@@ -111,12 +111,16 @@ impl Bench {
     }
 
     fn factsheet(&mut self, reads: &[&str]) {
+        self.factsheet_with(reads, |_| {});
+    }
+
+    fn factsheet_with(&mut self, reads: &[&str], change: impl FnOnce(&mut Value)) {
         let reads: Vec<Value> = reads
             .iter()
             .map(|p| json!({"parameter": p, "support": "SUPPORTED"}))
             .collect();
         let act = |name: &str, scope: &str| json!({"actionType": name, "actionScopes": [scope]});
-        let sheet = json!({
+        let mut sheet = json!({
             "headerId": 1, "timestamp": "2026-12-24T12:00:00.000Z", "version": "3.0.1",
             "manufacturer": "Maker", "serialNumber": "VR-001",
             "typeSpecification": {"seriesName": "Mover", "mobileRobotKinematics": "DIFFERENTIAL",
@@ -128,6 +132,7 @@ impl Bench {
                 act("startCharging", "NODE"), act("stopCharging", "INSTANT"),
             ]},
         });
+        change(&mut sheet);
         self.hear("factsheet", &sheet);
     }
 
@@ -1825,7 +1830,39 @@ fn a_restarted_fleet_asks_for_the_end_by_a_new_number() {
     assert_eq!(bench.instant_of("stopCharging"), format!("{first}.2"));
 }
 
-/// Work at a port goes out with no way once the robot has driven there. People may have
+/// A robot that will not report more often than every half minute is within the standard,
+/// and out of contact for the fleet most of the time. It is given no work, from its first
+/// report on: sent out by a fleet that had just restarted, two such robots stood in the way
+/// of others for ten minutes. Its alarm says why, where one for lost contact would send
+/// people to its network.
+#[test]
+fn a_robot_that_reports_rarely_is_given_no_work() {
+    for (seconds, works) in [(1.0, true), (30.0, false)] {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["protocolLimits"] = json!({
+                "timing": {"minimumOrderInterval": 0.0, "minimumStateInterval": seconds},
+            });
+        });
+        bench.say();
+        let robot = bench.report();
+        let alarm = robot.alarms.iter().find(|a| a.code == REPORTS_RARELY);
+        assert_eq!(alarm.is_none(), works, "every {seconds} s");
+        if let Some(alarm) = alarm {
+            assert_eq!(alarm.params["seconds"], "30");
+            assert_eq!(alarm.blocks_work, Some(true));
+        }
+        bench.init(|_| {});
+        let answer = bench.dispatch(&task(&["A", "B"], 1));
+        assert_eq!(bench.orders().len(), usize::from(works));
+        if !works {
+            assert_eq!(reason(answer), REPORTS_RARELY);
+        }
+    }
+}
+
+/// Work goes out with no way once the robot has driven there. People may have
 /// moved it since, and it must not come back by itself across the site.
 #[test]
 fn work_where_the_robot_does_not_stand_is_refused() {

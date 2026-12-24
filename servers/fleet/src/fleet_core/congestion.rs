@@ -502,6 +502,7 @@ mod tests {
                         dock_xy: (10.0, -2.5),
                         step: None,
                         releasing_since_ms: None,
+                        docked_at: None,
                         charging_from: None,
                         for_work: false,
                         rise_from: None,

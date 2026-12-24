@@ -216,6 +216,7 @@ impl KeptCharge {
             dock_xy: self.dock_xy,
             step: self.step,
             releasing_since_ms,
+            docked_at: None,
             charging_from: None,
             for_work: self.for_work,
             rise_from: None,

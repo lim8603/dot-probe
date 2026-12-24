@@ -2291,6 +2291,43 @@ fn a_robot_low_on_its_charger_charges_where_it_stands() {
     ));
 }
 
+/// People moved a robot off its charger before it took the charge: the charger is free
+/// again and the robot is sent to one from where it is. Nudged at the contacts, or on the
+/// charge already, it keeps its cycle.
+#[test]
+fn a_robot_moved_off_before_it_charges_lets_its_charger_go() {
+    for (x, takes, keeps) in [
+        (12.0, false, false),
+        (19.5, false, true),
+        (12.0, true, true),
+    ] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+        let charge = d.dispatches[0].task_uuid;
+        assert_eq!(d.dispatches[0].spec.task_type, "charge");
+        core.finish_tick();
+        let mut moved = charge_input(robot, x, 0.0, true, 0.2, vec![]);
+        moved.reported_executing = takes.then_some(charge);
+        core.begin_tick(std::slice::from_ref(&moved));
+        core.finish_tick();
+        let cycle = core.charge_assignments.get(&robot);
+        let kept = cycle.is_some_and(|c| c.charge_task == charge);
+        assert_eq!(kept, keeps, "at {x}, charging {takes}");
+        if keeps {
+            continue;
+        }
+        let mut sent = Vec::new();
+        for _ in 0..3 {
+            sent.extend(core.begin_tick(std::slice::from_ref(&moved)).dispatches);
+            core.finish_tick();
+        }
+        let kinds: Vec<_> = sent.iter().map(|d| d.spec.task_type.as_str()).collect();
+        assert!(kinds.contains(&"navigate"), "driven there again: {kinds:?}");
+        assert!(!kinds.contains(&"charge"), "{kinds:?}");
+    }
+}
+
 /// A charge at a charger the fleet commands says which node the charger stands on. The
 /// robot may last have passed another.
 #[test]
