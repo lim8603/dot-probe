@@ -38,6 +38,13 @@ fixed by then. A modified file says so in its first line.
    for ever** (`src/server/broker.rs`). The accept loop waited for each handshake
    to end, so one client that went silent kept all others out. Each handshake now
    runs on its own task and gets `connection_timeout_ms`.
+4. **A client that connects anew keeps its own will** (`src/router/`,
+   `src/link/`, `src/server/broker.rs`). Wills were known by client id alone, so
+   the end of the earlier connection published the new one's will and removed it:
+   when the client really was lost later, nothing said so. The router now settles
+   the earlier will as it takes the new connection in, and each will carries the
+   number of the connection that left it. A client that takes over without a
+   clean session also has its earlier will published, as MQTT 3.1.1 asks.
 
 `Cargo.toml` also turns off the lints this source fails: cargo hides the warnings
 of a crate from crates.io, and not those of one built from a path.

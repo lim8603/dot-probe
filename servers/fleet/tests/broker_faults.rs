@@ -35,6 +35,9 @@ const BUSY_PUBLISHES: usize = 20;
 /// two dials, for as long as the shortest sleep of the host's timer.
 const ACCEPT: Duration = Duration::from_millis(20);
 
+/// The topic a robot says on whether it is there, as its will does for it.
+const LIFE: &str = "life";
+
 /// A site's CA with the broker's certificate, as the files the broker reads.
 struct Site {
     dir: PathBuf,
@@ -195,6 +198,37 @@ impl Fleet {
         }
     }
 
+    /// [`Self::hear`] as text, "nothing" when nothing comes.
+    async fn heard(&mut self) -> String {
+        let payload = self.hear().await.unwrap_or_else(|| b"nothing".to_vec());
+        String::from_utf8(payload).unwrap()
+    }
+
+    /// What the broker keeps on [`LIFE`] for one who subscribes only now.
+    async fn retained(&self) -> String {
+        let mut late = self.dial().await;
+        let client = format!("late-{}", Uuid::new_v4().simple());
+        assert!(accepted(&mut late, &client).await);
+        let mut body = vec![0, 1];
+        body.extend(text(LIFE));
+        body.push(0);
+        late.write_all(&packet(0x82, &body)).await.unwrap();
+        // The SUBACK and the retained PUBLISH, in either order.
+        for _ in 0..2 {
+            let mut head = [0; 2];
+            timeout(PATIENCE, late.read_exact(&mut head))
+                .await
+                .expect("a retained message")
+                .unwrap();
+            let mut body = vec![0; head[1].into()];
+            late.read_exact(&mut body).await.unwrap();
+            if head[0] >> 4 == 3 {
+                return String::from_utf8(body.split_off(2 + LIFE.len())).unwrap();
+            }
+        }
+        panic!("no retained message");
+    }
+
     /// The payload of the next message heard, `None` when none comes.
     async fn hear(&mut self) -> Option<Vec<u8>> {
         timeout(PATIENCE, async {
@@ -230,16 +264,35 @@ fn connect(client: &str) -> Vec<u8> {
     packet(0x10, &body)
 }
 
+/// The CONNECT of `client` with a retained will that says `will` on [`LIFE`].
+fn connect_with_will(client: &str, clean: bool, will: &str) -> Vec<u8> {
+    let mut body = text("MQTT");
+    body.extend([4, 0b10_0100 | u8::from(clean) << 1, 0, 60]);
+    body.extend(text(client));
+    body.extend(text(LIFE));
+    body.extend(text(will));
+    packet(0x10, &body)
+}
+
+/// A retained publish of `what` on [`LIFE`].
+fn tell(what: &str) -> Vec<u8> {
+    let mut body = text(LIFE);
+    body.extend(what.as_bytes());
+    packet(0x31, &body)
+}
+
 /// Whether the broker answers `client`'s CONNECT on `stream` with an accepting CONNACK.
 async fn accepted(stream: &mut (impl AsyncRead + AsyncWrite + Unpin), client: &str) -> bool {
-    if stream.write_all(&connect(client)).await.is_err() {
-        return false;
-    }
+    stream.write_all(&connect(client)).await.is_ok() && acknowledged(stream).await
+}
+
+/// Whether what the broker sends next on `stream` is an accepting CONNACK.
+async fn acknowledged(stream: &mut (impl AsyncRead + Unpin)) -> bool {
     let mut ack = [0; 4];
     matches!(
         timeout(PATIENCE, stream.read_exact(&mut ack)).await,
         Ok(Ok(_))
-    ) && ack == [0x20, 2, 0, 0]
+    ) && matches!(ack, [0x20, 2, _, 0])
 }
 
 /// One robot whose link breaks as it connects, again and again.
@@ -343,6 +396,59 @@ async fn a_robot_reaches_only_its_own_topics() {
             );
         } else {
             assert_eq!(fleet.hear().await.as_deref(), Some(payload.as_bytes()));
+        }
+    }
+}
+
+/// How a robot's earlier connection stands when the robot connects anew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Earlier {
+    /// Still open: the robot lost its radio and the broker has not noticed.
+    Open,
+    /// Breaking off at the same moment.
+    Breaking,
+    /// Ended by a DISCONNECT, which takes the will back.
+    SaidGoodbye,
+}
+
+/// The will of a robot that connects anew is its own: the earlier connection's
+/// comes out first, once, and never in its stead.
+#[tokio::test]
+async fn a_robot_that_connects_anew_keeps_its_will() {
+    let mut fleet = Fleet::new(None, Duration::from_secs(10), LIFE, 0).await;
+    let cases = [Earlier::Open, Earlier::Breaking, Earlier::SaidGoodbye];
+    for round in 0..10 {
+        for (earlier, clean) in cases.into_iter().flat_map(|e| [(e, true), (e, false)]) {
+            let case = format!("{earlier:?}, clean session {clean}, round {round}");
+            let robot = format!("robot-{earlier:?}-{clean}-{round}");
+            let mut first = fleet.dial().await;
+            let will = connect_with_will(&robot, clean, "first lost");
+            first.write_all(&will).await.unwrap();
+            assert!(acknowledged(&mut first).await, "{case}");
+            first.write_all(&tell("first here")).await.unwrap();
+            assert_eq!(fleet.heard().await, "first here", "{case}");
+
+            if earlier == Earlier::SaidGoodbye {
+                first.write_all(&packet(0xE0, &[])).await.unwrap();
+            }
+            let mut second = fleet.dial().await;
+            let will = connect_with_will(&robot, clean, "second lost");
+            second.write_all(&will).await.unwrap();
+            if earlier == Earlier::Breaking {
+                first.set_zero_linger().unwrap();
+                drop(first);
+            }
+            assert!(acknowledged(&mut second).await, "{case}");
+            second.write_all(&tell("second here")).await.unwrap();
+            if earlier != Earlier::SaidGoodbye {
+                assert_eq!(fleet.heard().await, "first lost", "{case}");
+            }
+            assert_eq!(fleet.heard().await, "second here", "{case}");
+            assert_eq!(fleet.retained().await, "second here", "{case}");
+
+            drop(second);
+            assert_eq!(fleet.heard().await, "second lost", "{case}");
+            assert_eq!(fleet.retained().await, "second lost", "{case}");
         }
     }
 }

@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use crate::protocol::{
     ConnAck, ConnAckProperties, ConnectReturnCode, Disconnect, DisconnectReasonCode, LastWill,
     LastWillProperties, Packet, PingResp, PubAck, PubAckReason, PubComp, PubCompReason, PubRec,
@@ -100,8 +101,8 @@ pub struct Router {
     cache: Option<VecDeque<Packet>>,
     /// Shared subscriptions map <group-name, group>
     shared_subscriptions: HashMap<String, SharedGroup>,
-    /// Will messages per client_id
-    last_wills: HashMap<String, (LastWill, Option<LastWillProperties>)>,
+    /// Will messages per client_id, with the `will_id` of the connection that left each
+    last_wills: HashMap<String, (u64, LastWill, Option<LastWillProperties>)>,
 }
 
 impl Router {
@@ -256,11 +257,11 @@ impl Router {
                 self.send_meters();
             }
             Event::PrintStatus(metrics) => print_status(self, metrics),
-            Event::PublishWill((client_id, _tenant_id)) => self.handle_last_will(
+            Event::PublishWill {
                 client_id,
-                #[cfg(feature = "validate-tenant-prefix")]
-                _tenant_id,
-            ),
+                tenant_id,
+                will_id,
+            } => self.handle_last_will(client_id, tenant_id, will_id),
         }
     }
 
@@ -290,6 +291,16 @@ impl Router {
                     connection_id
                 );
                 self.handle_disconnection(*connection_id, None);
+            }
+        }
+
+        // A will that an earlier connection of this client left is settled before
+        // this connection's takes its place, and so before anything this one
+        // publishes. Only a delayed will goes unsaid, when its session lives on.
+        if let Some((_, will, props)) = self.last_wills.remove(&client_id) {
+            let delay = props.as_ref().and_then(|p| p.delay_interval);
+            if connection.clean || delay.unwrap_or(0) == 0 {
+                self.publish_will(will, props, connection.tenant_prefix.clone());
             }
         }
 
@@ -350,7 +361,11 @@ impl Router {
         if let Some(will) = connection.last_will.take() {
             self.last_wills.insert(
                 client_id.clone(),
-                (will, connection.last_will_properties.take()),
+                (
+                    connection.will_id,
+                    will,
+                    connection.last_will_properties.take(),
+                ),
             );
         }
 
@@ -1092,18 +1107,24 @@ impl Router {
         Some(())
     }
 
-    pub fn handle_last_will(
-        &mut self,
-        client_id: String,
-        #[cfg(feature = "validate-tenant-prefix")] tenant_id: Option<String>,
-    ) {
-        #[cfg(feature = "validate-tenant-prefix")]
-        let tenant_prefix = tenant_id.map(|id| format!("/tenants/{id}/"));
-
-        let Some((will, will_props)) = self.last_wills.remove(&client_id) else {
+    pub fn handle_last_will(&mut self, client_id: String, tenant_id: Option<String>, will_id: u64) {
+        let left_by = self.last_wills.get(&client_id).map(|(id, ..)| *id);
+        if left_by != Some(will_id) {
             return;
-        };
+        }
+        if let Some((_, will, will_props)) = self.last_wills.remove(&client_id) {
+            let tenant_prefix = tenant_id.map(|id| format!("/tenants/{id}/"));
+            self.publish_will(will, will_props, tenant_prefix);
+        }
+    }
 
+    fn publish_will(
+        &mut self,
+        will: LastWill,
+        will_props: Option<LastWillProperties>,
+        #[cfg_attr(not(feature = "validate-tenant-prefix"), allow(unused_variables))]
+        tenant_prefix: Option<String>,
+    ) {
         let publish = Publish {
             dup: false,
             qos: will.qos,

@@ -14,6 +14,7 @@ use crate::{meters, ConnectionSettings, Meter};
 use flume::{RecvError, SendError, Sender};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{error, field, info, warn, Instrument};
 use uuid::Uuid;
@@ -339,17 +340,14 @@ pub enum LinkType {
     Remote,
 }
 
-#[derive(PartialEq)]
-enum AwaitingWill {
-    Cancel,
-    Fire,
-}
+/// The next `will_id`.
+static WILLS: AtomicU64 = AtomicU64::new(1);
 
 pub struct Server<P> {
     config: ServerSettings,
     router_tx: Sender<(ConnectionId, Event)>,
     protocol: P,
-    awaiting_will_handler: Arc<Mutex<HashMap<String, Sender<AwaitingWill>>>>,
+    awaiting_will_handler: Arc<Mutex<HashMap<String, Sender<()>>>>,
 }
 
 impl<P: Protocol + Clone + Send + 'static> Server<P> {
@@ -519,7 +517,7 @@ async fn remote<P: Protocol>(
     router_tx: Sender<(ConnectionId, Event)>,
     stream: Box<dyn N>,
     protocol: P,
-    will_handlers: Arc<Mutex<HashMap<String, Sender<AwaitingWill>>>>,
+    will_handlers: Arc<Mutex<HashMap<String, Sender<()>>>>,
 ) {
     let mut network = Network::new(
         stream,
@@ -538,10 +536,8 @@ async fn remote<P: Protocol>(
         }
     };
 
-    let (mut client_id, clean_session) = match &connect_packet {
-        Packet::Connect(ref connect, _, _, _, _) => {
-            (connect.client_id.clone(), connect.clean_session)
-        }
+    let mut client_id = match &connect_packet {
+        Packet::Connect(ref connect, _, _, _, _) => connect.client_id.clone(),
         _ => unreachable!(),
     };
 
@@ -559,20 +555,18 @@ async fn remote<P: Protocol>(
         client_id = format!("{tenant_id}.{client_id}");
     }
 
-    // The lock is let go before the send: held in the `if let` itself, it would
+    // A previous connection need not wait out its will's delay: the router settles
+    // that will as it takes this connection in.
+    // The lock is let go before the send: held in an `if let` around both, it would
     // last through the body, and a panic there would poison it for every client.
     let previous = will_handlers.lock().unwrap().remove(&client_id);
     if let Some(sender) = previous {
-        let awaiting_will = if clean_session {
-            AwaitingWill::Fire
-        } else {
-            AwaitingWill::Cancel
-        };
         // The previous connection may have ended already, with nobody left to tell.
-        let _ = sender.try_send(awaiting_will);
+        let _ = sender.try_send(());
     }
 
-    let (will_tx, will_rx) = flume::bounded::<AwaitingWill>(1);
+    let (will_tx, will_rx) = flume::bounded::<()>(1);
+    let will_id = WILLS.fetch_add(1, Ordering::Relaxed);
     will_handlers
         .lock()
         .unwrap()
@@ -586,6 +580,7 @@ async fn remote<P: Protocol>(
         connect_packet,
         dynamic_filters,
         assigned_client_id,
+        will_id,
     )
     .await
     {
@@ -637,7 +632,7 @@ async fn remote<P: Protocol>(
     )
     .await
     {
-        Ok(w) => w.is_ok_and(|k| k == AwaitingWill::Fire),
+        Ok(_) => false,
         Err(_) => {
             // no need to keep the sender after timeout
             will_handlers.lock().unwrap().remove(&client_id);
@@ -647,7 +642,11 @@ async fn remote<P: Protocol>(
     };
 
     if publish_will {
-        let message = Event::PublishWill((client_id, tenant_id));
+        let message = Event::PublishWill {
+            client_id,
+            tenant_id,
+            will_id,
+        };
         // is this connection_id really correct at this point?
         // as we have disconnected already, some other connection
         // might be using this connection ID!

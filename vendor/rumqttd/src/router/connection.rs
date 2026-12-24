@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use slab::Slab;
 
 use crate::protocol::LastWillProperties;
@@ -25,6 +26,8 @@ pub struct Connection {
     pub last_will: Option<LastWill>,
     /// Properties of Last will
     pub last_will_properties: Option<LastWillProperties>,
+    /// Tells this connection's will from those of the client's other connections
+    pub(crate) will_id: u64,
     /// Connection events
     pub events: ConnectionEvents,
     /// Topic aliases set by clients
@@ -62,6 +65,7 @@ impl Connection {
             subscriptions: HashSet::default(),
             last_will: None,
             last_will_properties: None,
+            will_id: 0,
             events: ConnectionEvents::default(),
             topic_aliases: HashMap::new(),
             broker_topic_aliases: None,

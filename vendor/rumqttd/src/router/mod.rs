@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fmt,
@@ -63,8 +64,13 @@ pub enum Event {
     SendMeters,
     /// Get metrics of a connection or all connections
     PrintStatus(Print),
-    /// Publish Will message
-    PublishWill((String, Option<String>)),
+    /// Publish the will the connection of this `will_id` left, unless a later
+    /// connection of the client has settled it
+    PublishWill {
+        client_id: String,
+        tenant_id: Option<String>,
+        will_id: u64,
+    },
 }
 
 /// Notification from router to connection

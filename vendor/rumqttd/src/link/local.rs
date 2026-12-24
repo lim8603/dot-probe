@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use crate::protocol::{
     Filter, LastWill, LastWillProperties, Packet, Publish, QoS, RetainForwardRule, Subscribe,
     Unsubscribe,
@@ -45,6 +46,7 @@ pub struct LinkBuilder<'a> {
     clean_session: bool,
     last_will: Option<LastWill>,
     last_will_properties: Option<LastWillProperties>,
+    will_id: u64,
     // false by default
     dynamic_filters: bool,
     // default to 0, indicating to not use topic alias
@@ -60,6 +62,7 @@ impl<'a> LinkBuilder<'a> {
             clean_session: true,
             last_will: None,
             last_will_properties: None,
+            will_id: 0,
             dynamic_filters: false,
             topic_alias_max: 0,
         }
@@ -80,6 +83,11 @@ impl<'a> LinkBuilder<'a> {
         last_will_properties: Option<LastWillProperties>,
     ) -> Self {
         self.last_will_properties = last_will_properties;
+        self
+    }
+
+    pub(crate) fn will_id(mut self, will_id: u64) -> Self {
+        self.will_id = will_id;
         self
     }
 
@@ -111,6 +119,7 @@ impl<'a> LinkBuilder<'a> {
         connection
             .last_will(self.last_will, self.last_will_properties)
             .topic_alias_max(self.topic_alias_max);
+        connection.will_id = self.will_id;
         let incoming = Incoming::new(connection.client_id.to_owned());
         let (outgoing, link_rx) = Outgoing::new(connection.client_id.to_owned());
         let outgoing_data_buffer = outgoing.buffer();

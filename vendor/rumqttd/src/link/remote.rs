@@ -71,6 +71,7 @@ impl<P: Protocol> RemoteLink<P> {
         connect_packet: Packet,
         dynamic_filters: bool,
         assigned_client_id: Option<String>,
+        will_id: u64,
     ) -> Result<RemoteLink<P>, Error> {
         let Packet::Connect(connect, props, lastwill, lastwill_props, _) = connect_packet else {
             return Err(Error::NotConnectPacket(connect_packet));
@@ -101,6 +102,7 @@ impl<P: Protocol> RemoteLink<P> {
             .clean_session(clean_session)
             .last_will(lastwill)
             .last_will_properties(lastwill_props)
+            .will_id(will_id)
             .dynamic_filters(dynamic_filters)
             .topic_alias_max(topic_alias_max.unwrap_or(0))
             .build()?;
