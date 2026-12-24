@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use crate::link::alerts::{self};
 use crate::link::console::ConsoleLink;
 use crate::link::network::{self, Network, N};
@@ -366,9 +367,12 @@ impl<P: Protocol + Clone + Send + 'static> Server<P> {
     }
 
     // Depending on TLS or not create a new Network
-    async fn tls_accept(&self, stream: TcpStream) -> Result<(Box<dyn N>, Option<String>), Error> {
+    async fn tls_accept(
+        config: &ServerSettings,
+        stream: TcpStream,
+    ) -> Result<(Box<dyn N>, Option<String>), Error> {
         #[cfg(any(feature = "use-rustls", feature = "use-native-tls"))]
-        match &self.config.tls {
+        match &config.tls {
             Some(c) => {
                 let (tenant_id, network) = TLSAcceptor::new(c)?.accept(stream).await?;
                 Ok((network, tenant_id))
@@ -384,7 +388,10 @@ impl<P: Protocol + Clone + Send + 'static> Server<P> {
         let delay = Duration::from_millis(self.config.next_connection_delay_ms);
         let mut count: usize = 0;
 
+        let settings = Arc::new(self.config.clone());
         let config = Arc::new(self.config.connections.clone());
+        // A handshake gets as long as the MQTT CONNECT that follows it.
+        let handshake_timeout = Duration::from_millis(config.connection_timeout_ms.into());
         info!(
             config = self.config.name,
             listen_addr = self.config.listen.to_string(),
@@ -400,66 +407,83 @@ impl<P: Protocol + Clone + Send + 'static> Server<P> {
                 }
             };
 
-            let (network, tenant_id) = match self.tls_accept(stream).await {
-                Ok(o) => o,
-                Err(e) => {
-                    error!(error=?e, "Tls accept error");
-                    continue;
-                }
-            };
-
-            info!(
-                name=?self.config.name, ?addr, count, tenant=?tenant_id, "accept"
-            );
-
+            let settings = settings.clone();
             let config = config.clone();
             let router_tx = self.router_tx.clone();
+            let protocol = self.protocol.clone();
+            let will_handlers = self.awaiting_will_handler.clone();
+            let connection = count;
             count += 1;
 
-            let protocol = self.protocol.clone();
-            match link_type {
-                #[cfg(feature = "websocket")]
-                LinkType::Websocket => {
-                    let stream = match accept_hdr_async(network, WSCallback).await {
-                        Ok(s) => Box::new(WsStream::new(s)),
-                        Err(e) => {
-                            error!(error=?e, "Websocket failed handshake");
-                            continue;
-                        }
-                    };
-                    task::spawn(
+            // Each handshake runs on its own task, so that a client which goes silent
+            // in the middle of one does not keep the next client waiting.
+            task::spawn(async move {
+                let accepted =
+                    time::timeout(handshake_timeout, Self::tls_accept(&settings, stream)).await;
+                let (network, tenant_id) = match accepted.map_err(Error::from).and_then(|o| o) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        error!(error=?e, "Tls accept error");
+                        return;
+                    }
+                };
+
+                info!(
+                    name=?settings.name, ?addr, count = connection, tenant=?tenant_id, "accept"
+                );
+
+                match link_type {
+                    #[cfg(feature = "websocket")]
+                    LinkType::Websocket => {
+                        let accepted =
+                            time::timeout(handshake_timeout, accept_hdr_async(network, WSCallback))
+                                .await;
+                        let stream = match accepted {
+                            Ok(Ok(s)) => Box::new(WsStream::new(s)),
+                            Ok(Err(e)) => {
+                                error!(error=?e, "Websocket failed handshake");
+                                return;
+                            }
+                            Err(e) => {
+                                error!(error=?e, "Websocket failed handshake");
+                                return;
+                            }
+                        };
                         remote(
                             config,
-                            tenant_id.clone(),
+                            tenant_id,
                             router_tx,
                             stream,
                             protocol,
-                            self.awaiting_will_handler.clone(),
+                            will_handlers,
                         )
                         .instrument(tracing::info_span!(
                             "websocket_link",
                             client_id = field::Empty,
                             connection_id = field::Empty
-                        )),
-                    )
+                        ))
+                        .await
+                    }
+                    LinkType::Remote => {
+                        let span = tracing::error_span!(
+                            "remote_link",
+                            ?tenant_id,
+                            client_id = field::Empty,
+                            connection_id = field::Empty,
+                        );
+                        remote(
+                            config,
+                            tenant_id,
+                            router_tx,
+                            network,
+                            protocol,
+                            will_handlers,
+                        )
+                        .instrument(span)
+                        .await
+                    }
                 }
-                LinkType::Remote => task::spawn(
-                    remote(
-                        config,
-                        tenant_id.clone(),
-                        router_tx,
-                        network,
-                        protocol,
-                        self.awaiting_will_handler.clone(),
-                    )
-                    .instrument(tracing::error_span!(
-                        "remote_link",
-                        ?tenant_id,
-                        client_id = field::Empty,
-                        connection_id = field::Empty,
-                    )),
-                ),
-            };
+            });
 
             time::sleep(delay).await;
         }
@@ -535,13 +559,17 @@ async fn remote<P: Protocol>(
         client_id = format!("{tenant_id}.{client_id}");
     }
 
-    if let Some(sender) = will_handlers.lock().unwrap().remove(&client_id) {
+    // The lock is let go before the send: held in the `if let` itself, it would
+    // last through the body, and a panic there would poison it for every client.
+    let previous = will_handlers.lock().unwrap().remove(&client_id);
+    if let Some(sender) = previous {
         let awaiting_will = if clean_session {
             AwaitingWill::Fire
         } else {
             AwaitingWill::Cancel
         };
-        sender.try_send(awaiting_will).unwrap();
+        // The previous connection may have ended already, with nobody left to tell.
+        let _ = sender.try_send(awaiting_will);
     }
 
     let (will_tx, will_rx) = flume::bounded::<AwaitingWill>(1);
@@ -564,6 +592,7 @@ async fn remote<P: Protocol>(
         Ok(l) => l,
         Err(e) => {
             error!(error=?e, "Remote link error");
+            will_handlers.lock().unwrap().remove(&client_id);
             return;
         }
     };

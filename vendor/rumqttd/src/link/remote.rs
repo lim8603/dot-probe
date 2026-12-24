@@ -1,3 +1,4 @@
+// Modified from rumqttd 0.20.0 as published: see vendor/README.md.
 use crate::link::local::{LinkError, LinkRx, LinkTx};
 use crate::link::network;
 use crate::link::network::Network;
@@ -52,6 +53,8 @@ pub enum Error {
 /// Orchestrates between Router and Network.
 pub struct RemoteLink<P> {
     connect: Connect,
+    /// The answer to the client's CONNECT, until [`RemoteLink::start`] sends it.
+    connack: Option<Packet>,
     pub(crate) connection_id: ConnectionId,
     network: Network<P>,
     link_tx: LinkTx,
@@ -64,7 +67,7 @@ impl<P: Protocol> RemoteLink<P> {
     pub async fn new(
         router_tx: Sender<(ConnectionId, Event)>,
         tenant_id: Option<String>,
-        mut network: Network<P>,
+        network: Network<P>,
         connect_packet: Packet,
         dynamic_filters: bool,
         assigned_client_id: Option<String>,
@@ -105,17 +108,22 @@ impl<P: Protocol> RemoteLink<P> {
         let id = link_rx.id();
         Span::current().record("connection_id", id);
 
+        // From here on the router holds a place for this connection, which only a
+        // disconnect gives back. The CONNACK is therefore sent by `start`, whose
+        // caller disconnects however it ends, and not here.
+        let mut connack = None;
         if let Some(mut packet) = notification.into() {
             if let Packet::ConnAck(_ack, props) = &mut packet {
                 let mut new_props = props.clone().unwrap_or_default();
                 new_props.assigned_client_identifier = assigned_client_id;
                 *props = Some(new_props);
-                network.write(packet).await?;
+                connack = Some(packet);
             }
         }
 
         Ok(RemoteLink {
             connect,
+            connack,
             connection_id: id,
             network,
             link_tx,
@@ -127,6 +135,9 @@ impl<P: Protocol> RemoteLink<P> {
 
     pub async fn start(&mut self) -> Result<(), Error> {
         self.network.set_keepalive(self.connect.keep_alive);
+        if let Some(connack) = self.connack.take() {
+            self.network.write(connack).await?;
+        }
 
         // Note:
         // Shouldn't result in bounded queue deadlocks because of blocking n/w send
