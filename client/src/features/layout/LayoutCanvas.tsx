@@ -688,8 +688,18 @@ const ROBOT_DISC_Z = 10;
  * robot, its own included, so a name that touched it would never be drawn.
  */
 const ROBOT_NAME_GAP = 2;
-/** Holds a place on the map without being seen. */
-const UNSEEN = new Fill({ color: [0, 0, 0, 0] });
+/**
+ * An unseen disc that keeps names off a robot. One per size is shared by every robot and frame: OL
+ * draws a hit canvas for each unseen shape made, and 300 of those a frame slowed the whole map.
+ */
+const outlineCache = new Map<number, CircleStyle>();
+function robotOutline(radius: number): CircleStyle {
+  const cached = outlineCache.get(radius);
+  if (cached) return cached;
+  const made = new CircleStyle({ radius, fill: new Fill({ color: [0, 0, 0, 0] }), declutterMode: 'obstacle' });
+  outlineCache.set(radius, made);
+  return made;
+}
 /** Side padding of the alarm tag's name plate, px. */
 const ALARM_TAG_PAD = 4;
 
@@ -1721,8 +1731,10 @@ export default function LayoutCanvas({
       const markZ = discZ + 1;
       // Outside the selection's own ring, so a picked robot shows both.
       const ringRadius = discSize / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
-      // How far the robot reaches from its centre, half the ring's line included.
-      const outline = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + 1 : discSize / 2;
+      // How far the robot reaches from its centre, half the ring's line included; in half pixels, so
+      // that zooming asks for few sizes.
+      const reach = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + 1 : discSize / 2;
+      const outline = Math.ceil(reach * 2) / 2;
       const styles = [
         new Style({
           zIndex: discZ,
@@ -1730,10 +1742,7 @@ export default function LayoutCanvas({
           image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'none' }),
         }),
         // What names keep off. Not the disc's icon, whose square is twice as wide as the disc.
-        new Style({
-          zIndex: discZ,
-          image: new CircleStyle({ radius: outline, fill: UNSEEN, declutterMode: 'obstacle' }),
-        }),
+        new Style({ zIndex: discZ, image: robotOutline(outline) }),
       ];
       if (!alarm?.named) {
         // Just under the robot, whatever its size: half the line and the plate's upper padding.
