@@ -28,6 +28,11 @@ Development started in March 2026.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
+## Plans
+
+`.cowork/` holds how Probe is designed and built, work not started included. Plans
+there may change or be dropped, and are not a promise.
+
 ## License
 
 Licensed under either of
