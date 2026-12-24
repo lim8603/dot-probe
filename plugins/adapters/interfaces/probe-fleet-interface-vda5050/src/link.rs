@@ -34,8 +34,8 @@ use crate::messages::{
     Header, InstantActions, State,
 };
 use crate::order::{
-    LEAST_NODES, OrderBook, Outcome, Route, called_off_in, charges_for_order, cut_short_in,
-    finished_in,
+    LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in, charges_for_order,
+    cut_short_in, finished_in,
 };
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
@@ -492,8 +492,10 @@ impl RobotLink {
         if self.said {
             self.settle_pause(&state, now, out);
         }
+        // An order let go of for a cancel it is still at is not over: the fleet asks for that
+        // cancel once more, and one refused would make it forget why it was sent.
         if self.job.is_none()
-            && (under_way(&state) || charges_for_order(&state))
+            && (under_way(&state) || charges_for_order(&state) || at_cancel_in(&state))
             && let Some(order) = OrderBook::resumed(&state)
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {

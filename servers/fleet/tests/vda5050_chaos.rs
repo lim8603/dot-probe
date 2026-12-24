@@ -122,6 +122,17 @@ fn listed_as(payload: &[u8], status: &str) -> Value {
     json!({"actionId": id, "actionType": kind, "actionStatus": status})
 }
 
+/// What a restarted fleet knows of why it called its work off.
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    /// It does.
+    Known,
+    /// It read it back, and asks for the cancel once more when it hears the robot.
+    ReadBack,
+    /// That cancel was refused.
+    Forgotten,
+}
+
 /// Work the fleet gave the robot.
 struct Job {
     spec: TaskSpec,
@@ -130,6 +141,7 @@ struct Job {
     receipt: Option<DispatchReceipt>,
     /// The fleet told the robot to give it up.
     called_off: bool,
+    why: Why,
     /// The fleet restarted with it under way.
     restored: bool,
     /// The robot was told to give it up.
@@ -490,6 +502,9 @@ impl Play {
         if let Some(job) = &mut self.job {
             job.receipt = None;
             job.restored = true;
+            if job.called_off && job.why == Why::Known {
+                job.why = Why::ReadBack;
+            }
             job.seen = self.now;
         }
     }
@@ -968,6 +983,10 @@ impl Play {
             self.job = Some(job);
             self.fail("an order the fleet called off is told as let go by the robot");
         }
+        if told_to && error == CANCELLED && job.why == Why::Forgotten {
+            self.job = Some(job);
+            self.fail("the fleet's cancel is refused, and then told as carried out");
+        }
         if !job.called_off && !excused {
             self.job = Some(job);
             self.fail(&format!(
@@ -1024,6 +1043,15 @@ impl Play {
 
     fn fleet(&mut self) {
         self.watch_for_silence();
+        let read_back = self.job.as_ref().filter(|job| job.why == Why::ReadBack);
+        if let Some(task_id) = read_back.map(|job| job.spec.task_id)
+            && self.state.is_some()
+        {
+            let taken = self.interrupt(&Interrupt::CancelTask { task_id });
+            if let Some(job) = &mut self.job {
+                job.why = if taken { Why::Known } else { Why::Forgotten };
+            }
+        }
         let stray = self.state.as_ref().and_then(|s| s.executing_task);
         let stray = stray.filter(|task| self.job.as_ref().is_none_or(|j| j.spec.task_id != *task));
         if let Some(task_id) = stray
@@ -1194,6 +1222,7 @@ impl Play {
             revision: 0,
             receipt: Some(receipt),
             called_off: false,
+            why: Why::Known,
             restored: false,
             cancel_there: false,
             seen: self.now,

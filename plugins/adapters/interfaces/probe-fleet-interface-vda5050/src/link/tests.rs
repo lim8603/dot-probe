@@ -1751,6 +1751,40 @@ fn a_refused_end_of_a_charge_is_asked_for_again() {
     assert_ne!(bench.instant_of("stopCharging"), stop);
 }
 
+/// Called off by the run before on its way to the charger, a robot with a full battery has
+/// not charged: its charge failed because it never got there.
+#[test]
+fn a_charge_called_off_on_the_way_is_not_done_for_a_full_battery() {
+    let mut before = Bench::ready();
+    let mut work = charge_at("C");
+    work.route = task(&["A", "B", "C"], 2).route;
+    work.released_until = Some(2);
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    let action = &order.nodes.last().unwrap().actions[0].action_id;
+    before.hold(&order, 2);
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.state["actionStates"] = json!([{"actionId": action, "actionStatus": "FAILED"}]);
+    bench.state["powerSupply"] = json!({"stateOfCharge": 100.0, "charging": false});
+    bench.lists(
+        "cancelOrder",
+        &format!("{}.cancel", order.order_id),
+        "RUNNING",
+    );
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    assert!(bench.report().completed_tasks.is_empty());
+    assert!(bench.events().is_empty(), "it is still at the cancel");
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
 /// The charger or the robot may end the charge: with the battery full that is its end,
 /// and otherwise the fleet hears that it failed.
 #[test]
@@ -1908,12 +1942,30 @@ fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
     // Refused, and the order is gone all the same: the fleet wanted it back either way.
     let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "FAILED"));
     assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
-    // Not through with it yet, it is not judged before it is.
+    // Unless it went on after that, and its work failed: where the payload is, a person says.
+    let mut bench = hear(&|bench| {
+        bench.lists("cancelOrder", &cancel, "FAILED");
+        let id = format!("{}.0", order.order_id);
+        bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+    });
+    assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
+    // Not through with it yet, it is not judged before it is. The next run asks for the
+    // cancel once more, and forgets why it was sent when it is refused.
     let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "RUNNING"));
     assert_eq!(told(&mut bench), None);
+    let task_id = work.task_id;
+    assert!(bench.interrupt(&Interrupt::CancelTask { task_id }));
     bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
     bench.say();
     assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Its last node is one of the order before, of the number this one's end has.
+    let mut bench = hear(&|bench| {
+        bench.lists("cancelOrder", &cancel, "RUNNING");
+        bench.state["lastNodeId"] = json!("D");
+        bench.state["lastNodeSequenceId"] = json!(4);
+    });
+    assert_eq!(told(&mut bench), None);
+    assert!(bench.report().completed_tasks.is_empty(), "it never went");
     // Nobody told it to: a person took it over.
     let mut bench = hear(&|_| {});
     assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));

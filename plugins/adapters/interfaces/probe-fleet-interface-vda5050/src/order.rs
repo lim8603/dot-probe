@@ -304,21 +304,32 @@ fn unasked(state: &State, what: &str) -> u32 {
     listed.max().unwrap_or(0)
 }
 
-/// Whether `state`'s robot is through with what a fleet run asked of it by `what` for the
-/// end of `order`, carried out or refused; `None` when it lists no such ask.
-fn through_with(state: &State, order: &str, what: &str) -> Option<bool> {
+/// What `state`'s robot lists of each ask by `what` for the end of `order`.
+fn asks<'a>(
+    state: &'a State,
+    order: &str,
+    what: &str,
+) -> impl Iterator<Item = ActionStatus> + use<'a> {
     let first = ask_id(order, what, 0);
-    let asks = state.instant_action_states.iter().filter(|a| {
+    let listed = state.instant_action_states.iter().filter(move |a| {
         let rest = a.action_id.strip_prefix(&first);
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     });
-    asks.map(|a| {
-        matches!(
-            a.action_status,
-            ActionStatus::Finished | ActionStatus::Failed
-        )
-    })
-    .reduce(|all, this| all && this)
+    listed.map(|a| a.action_status)
+}
+
+/// Whether `state`'s robot is through with what a fleet run asked of it by `what` for the
+/// end of `order`, carried out or refused; `None` when it lists no such ask.
+fn through_with(state: &State, order: &str, what: &str) -> Option<bool> {
+    asks(state, order, what)
+        .map(|status| matches!(status, ActionStatus::Finished | ActionStatus::Failed))
+        .reduce(|all, this| all && this)
+}
+
+/// Whether `state`'s robot is still at a fleet run's ask to give its order up.
+#[must_use]
+pub fn at_cancel_in(state: &State) -> bool {
+    through_with(state, &state.order_id, CANCEL) == Some(false)
 }
 
 /// Whether a fleet run asked `state`'s robot to give its order up, whatever became of it.
@@ -347,7 +358,14 @@ pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
         let told = through(UNCHARGE) == Some(true);
         return (over && told).then_some((named.task, named.attempt, true));
     }
-    let told = through(CANCEL);
+    // Refused, it was not what ended the work that failed.
+    let failed = !begun
+        && state
+            .action_states
+            .iter()
+            .any(|a| a.action_id.starts_with(&ours));
+    let cancelled = asks(state, &state.order_id, CANCEL).any(|s| s == ActionStatus::Finished);
+    let told = through(CANCEL).filter(|_| cancelled || !failed);
     let at_end = mark(&state.last_node_id) == named.end;
     (!begun && !at_end && told != Some(false)).then_some((
         named.task,
@@ -472,7 +490,7 @@ impl OrderBook {
     /// report only the nodes to where it stops, and arriving there is not the end.
     #[must_use]
     pub fn resumed(state: &State) -> Option<Self> {
-        let last = named(&state.order_id)?.last;
+        let Named { last, end, .. } = named(&state.order_id)?;
         let at = state.last_node_sequence_id / 2;
         let left = || state.node_states.iter().map(|n| n.sequence_id / 2);
         let next = left().min();
@@ -494,7 +512,10 @@ impl OrderBook {
             theta: None,
         };
         let mut nodes = vec![blank; last as usize + 1];
-        nodes[traversed as usize].id.clone_from(&state.last_node_id);
+        // Before it traverses a node of this order, its last one is of the order before.
+        if traversed < last || mark(&state.last_node_id) == end {
+            nodes[traversed as usize].id.clone_from(&state.last_node_id);
+        }
         for node in &state.node_states {
             nodes[(node.sequence_id / 2) as usize]
                 .id
@@ -871,7 +892,8 @@ impl OrderBook {
             charge_of(state),
             Some(ActionStatus::Finished | ActionStatus::Failed)
         );
-        if over && self.cancel.is_none() && power.is_some_and(is_full) {
+        let there = self.cancel.is_none() && self.arrived(state);
+        if over && there && power.is_some_and(is_full) {
             return Some(Outcome::Done);
         }
         // Begun, by its word, with no word yet that it charges. The fleet watches the
