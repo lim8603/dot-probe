@@ -402,6 +402,7 @@ impl FleetCore {
                         && input.battery >= lowest
                         // At or below it, the robot would go back to charge first.
                         && input.battery > self.low_soc
+                        && !self.charge_unknown(input)
                         && !input.silent
                         && !input.tripped
                 })
@@ -654,6 +655,27 @@ impl FleetCore {
     /// charge is not low (see [`Self::start_charge_cycles`]).
     pub(super) fn needs_charging(&self, input: &RobotInput) -> bool {
         !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
+    }
+
+    /// Whether the fleet does not know how charged `input`'s robot is, on a site
+    /// with a charger: the robot has not said it since it started, or has left it
+    /// unsaid for [`SOC_UNKNOWN_AFTER_MS`]. It takes no new work then. The fleet
+    /// cannot tell when to send it to charge, and a robot run flat on the road
+    /// blocks the ones behind it, where one left out costs only its own work.
+    /// Work it already has it finishes. With no charger on the site, charging it
+    /// is not the fleet's to do. See ADR-114.
+    pub(super) fn charge_unknown(&self, input: &RobotInput) -> bool {
+        let long_unsaid = || {
+            !input.battery_said
+                && self
+                    .soc_unknown_since
+                    .get(&input.robot_id)
+                    .is_some_and(|since| {
+                        self.clock.sim_time_ms().saturating_sub(*since)
+                            >= super::SOC_UNKNOWN_AFTER_MS
+                    })
+        };
+        !self.chargers.is_empty() && (!input.battery.is_finite() || long_unsaid())
     }
 
     /// The least `SoC` a charging robot is let go at for `task`: lower for an

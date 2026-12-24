@@ -540,6 +540,7 @@ impl FleetCore {
                         .values()
                         .any(|robot| *robot == input.robot_id)
                     && !self.needs_charging(input)
+                    && !self.charge_unknown(input)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
             })

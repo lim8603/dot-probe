@@ -2656,7 +2656,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(alarms_until(&process, |a| a.contains(codes::DEVICE_NO_ANSWER_AT_BOOT)).await);
+        assert!(alarms_until(&process, |a| a.contains(codes::BMS_NO_REPORT_AT_BOOT)).await);
         assert!(
             duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle
                 && d.fault == probe_robot::RobotFaultState::Fault)
@@ -2727,7 +2727,7 @@ mod tests {
         assert_eq!(step.waiting_for, probe_robot::DeviceSet::NONE.with(0));
         assert_eq!(step.limit_ms, Some(600), "the BMS's time");
 
-        assert!(alarms_until(&process, |a| a.contains(codes::DEVICE_NO_ANSWER_AT_BOOT)).await);
+        assert!(alarms_until(&process, |a| a.contains(codes::BMS_NO_REPORT_AT_BOOT)).await);
         assert!(
             duty_until(&process, |d| d.run == probe_robot::RobotRunState::Idle
                 && d.fault == probe_robot::RobotFaultState::Fault)
@@ -2737,7 +2737,7 @@ mod tests {
         let (finished, step) = answers(&process);
         assert!(finished, "start-up is over, failed");
         assert_eq!(step.state, probe_robot::StepState::Failed);
-        assert_eq!(step.code, Some(codes::DEVICE_NO_ANSWER_AT_BOOT));
+        assert_eq!(step.code, Some(codes::BMS_NO_REPORT_AT_BOOT));
 
         silent.store(false, std::sync::atomic::Ordering::Relaxed);
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -2746,7 +2746,7 @@ mod tests {
                 .async_handle
                 .alarms_rx
                 .borrow()
-                .contains(codes::DEVICE_NO_ANSWER_AT_BOOT)
+                .contains(codes::BMS_NO_REPORT_AT_BOOT)
         );
         assert_eq!(
             process.async_handle.duty_rx.borrow().fault,

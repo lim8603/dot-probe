@@ -175,6 +175,7 @@ pub const BATTERY_ALARMS: ActiveAlarms = ActiveAlarms::of(&[
     codes::BMS_CHARGE_OVERCURRENT,
     codes::BMS_CELL_IMBALANCE,
     codes::BMS_COMMUNICATION_LOST,
+    codes::BMS_NO_REPORT_AT_BOOT,
     codes::BMS_CALIBRATION_INVALID,
     codes::BMS_SENSOR_FAULT,
     codes::BMS_CHARGE_OVERCURRENT_WARNING,
@@ -397,6 +398,10 @@ catalog! {
     /// device that answered once and then fell silent raises its own communication
     /// code instead. See ADR-090.
     DEVICE_NO_ANSWER_AT_BOOT = Critical, Communication, Reset;
+    /// `DEVICE_NO_ANSWER_AT_BOOT` for the battery's BMS: it gave no telemetry within
+    /// its first-answer time after the robot started, so nobody knows how charged the
+    /// robot is. Named apart so a person goes to the battery. See ADR-090.
+    BMS_NO_REPORT_AT_BOOT = Critical, Power, Reset;
     /// The robot cannot keep what it must on its own disk: its lifetime counters or
     /// the mark that it stands docked. That means trouble with the host's disk or file
     /// system, so the robot slows for a person to look, and goes on working. It clears

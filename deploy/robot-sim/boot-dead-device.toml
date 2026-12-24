@@ -1,6 +1,6 @@
 # The boot-check drill's robot (deploy/drills/boot_check_drill.py, TASK-206 S6):
 # dev-amr.toml whose battery answers nothing for its first 20 s, past the 8 s it may
-# take: the robot faults with DEVICE_NO_ANSWER_AT_BOOT and its late answer
+# take: the robot faults with BMS_NO_REPORT_AT_BOOT and its late answer
 # does not clear it.
 # See ADR-090.
 

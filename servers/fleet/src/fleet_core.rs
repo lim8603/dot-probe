@@ -952,10 +952,9 @@ pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 pub const SOC_FELL_CODE: &str = "robot_soc_fell";
 
 /// A heard robot has not said its charge for [`SOC_UNKNOWN_AFTER_MS`], at a site
-/// with a charger. The fleet judges it by the last one it said, and one that never
-/// did keeps working until its battery runs out. It clears with the next charge
-/// reported.
-/// See ADR-114.
+/// with a charger. It takes no new work while this stands, and one that never said
+/// its charge takes none from the start (see [`FleetCore::charge_unknown`]). It
+/// clears with the next charge reported. See ADR-114.
 pub const SOC_UNKNOWN_CODE: &str = "robot_soc_unknown";
 
 /// A robot needs charging and has had no charge cycle for

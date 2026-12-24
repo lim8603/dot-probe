@@ -13,7 +13,7 @@ runs a model under deploy/robot-sim that makes its start go one way:
                                                  start-up with no alarm and no
                                                  work, then goes on
   --run 2  CONDUIT-01 boot-dead-device.toml  (b) its battery is silent for 20 s,
-                                                 past its 8 s: DEVICE_NO_ANSWER_AT_BOOT
+                                                 past its 8 s: BMS_NO_REPORT_AT_BOOT
                                                  and a fault the late answer does
                                                  not clear, and no work
            CONDUIT-02 boot-self-test-fails.toml (c) its scanner fails its self
@@ -69,7 +69,7 @@ from robot_sim_orders import CELLS, ENDED, grpc
 # How long a robot that must get no work is watched, s.
 NO_WORK_S = 60
 WAITING = "DevicesAnswer"
-NO_ANSWER = "DEVICE_NO_ANSWER_AT_BOOT"
+NO_ANSWER = "BMS_NO_REPORT_AT_BOOT"
 SELF_TEST = "SafetySelfTest"
 SELF_TEST_FAILED = "SAFETY_SELF_TEST_FAILED"
 UNCONFIRMED = "BRAKE_REENGAGE_UNCONFIRMED"

@@ -167,7 +167,7 @@ class SelfTestFailsTest(unittest.TestCase):
     FAILED_STEP = [{"item": "SafetySelfTest", "state": "Failed", "code": "SAFETY_SELF_TEST_FAILED"}]
 
     def test_a_fault_on_another_alarm_does_not_pass(self):
-        self.assertTrue(verdict(frame([("DEVICE_NO_ANSWER_AT_BOOT", "Critical")])))
+        self.assertTrue(verdict(frame([("BMS_NO_REPORT_AT_BOOT", "Critical")])))
 
     def test_the_scanner_failing_its_self_test_passes(self):
         self.assertEqual(verdict(frame([("SAFETY_SELF_TEST_FAILED", "Critical"), ("CRITICAL_FAULT", "Critical")],

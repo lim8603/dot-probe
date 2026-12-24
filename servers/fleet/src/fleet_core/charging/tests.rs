@@ -360,6 +360,93 @@ fn a_robot_that_needs_charging_takes_no_new_work_while_it_waits_for_a_charger() 
     assert_eq!(d.dispatches[0].robot_id, low);
 }
 
+/// A robot that never said its charge takes no new work until it says it: the
+/// fleet could not send it to charge, and it would run flat on the road. On a
+/// site with no charger it works on.
+#[test]
+fn a_robot_that_never_said_its_charge_takes_no_new_work_until_it_does() {
+    let robot = Uuid::new_v4();
+    let says = |battery: f64| [charge_input(robot, 0.0, 0.0, true, battery, vec![])];
+    let mut core = charge_core();
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&says(f64::NAN));
+    core.finish_tick();
+    assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    let d = core.begin_tick(&says(0.85));
+    assert_eq!(d.dispatches.len(), 1, "said: {:?}", d.dispatches);
+
+    let (graph, zones) = line_world();
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, zones);
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&says(f64::NAN));
+    assert_eq!(d.dispatches.len(), 1, "no charger: {:?}", d.dispatches);
+}
+
+/// A robot that stops saying its charge is judged by the last it said for
+/// [`SOC_UNKNOWN_AFTER_MS`], so a report or two without it costs no work; past
+/// that it takes no new work until it says it again.
+#[test]
+fn a_robot_that_stops_saying_its_charge_takes_no_new_work_after_a_while() {
+    let long = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for (unsaid_ticks, works) in [(3, true), (long, false)] {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let said = [charge_input(robot, 0.0, 0.0, true, 0.85, vec![])];
+        let mut unsaid = said.clone();
+        unsaid[0].battery_said = false;
+        core.begin_tick(&said);
+        core.finish_tick();
+        for _ in 0..unsaid_ticks {
+            core.begin_tick(&unsaid);
+            core.finish_tick();
+        }
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&unsaid);
+        core.finish_tick();
+        assert_eq!(!d.dispatches.is_empty(), works, "{:?}", d.dispatches);
+        if !works {
+            let d = core.begin_tick(&said);
+            assert_eq!(d.dispatches.len(), 1, "said again: {:?}", d.dispatches);
+        }
+    }
+}
+
+/// A robot charging without saying its charge is not let go for work: once off
+/// the charger it would take none.
+#[test]
+fn a_charge_nobody_can_see_is_not_ended_for_work() {
+    let ticks = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for said in [true, false] {
+        let robot = Uuid::new_v4();
+        let mut core = charging_core(robot);
+        let mut at_85 = charge_input(robot, 20.0, 0.0, false, 0.85, vec![]);
+        at_85.battery_said = said;
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&at_85));
+            core.finish_tick();
+        }
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        for _ in 0..2 {
+            core.begin_tick(std::slice::from_ref(&at_85));
+            core.finish_tick();
+        }
+        let let_go = core
+            .charge_assignments
+            .get(&robot)
+            .is_none_or(|cycle| cycle.for_work);
+        assert_eq!(let_go, said, "{said}");
+    }
+}
+
 /// Work no other robot can take lets a charging robot go once it holds
 /// [`WORK_FROM_CHARGE_SOC`]: its charge ends as one that reached its
 /// target does. Below that it charges on, and with a free robot the work

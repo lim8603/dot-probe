@@ -227,8 +227,9 @@ impl FleetCore {
         Some(Alarm::new(
             SOC_UNKNOWN_CODE,
             AlarmGrade::Warning,
-            "the robot does not say its battery charge, so the fleet cannot send it to charge \
-             in time — check its battery management and charge it by hand until it reads",
+            "the robot does not say its battery charge, so the fleet gives it no new work: it \
+             could run flat on the road — check its battery management and charge it by hand \
+             until it reads",
             robot.to_string(),
             now,
         ))
