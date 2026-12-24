@@ -28,9 +28,6 @@ mod determinism;
 mod adapter_robot;
 
 #[cfg(test)]
-mod vda5050_mapping;
-
-#[cfg(test)]
 mod adapter_determinism;
 
 #[cfg(test)]

@@ -20,7 +20,6 @@ probe-localization = { path = "../../ports/probe-localization" }
 probe-navigation = { path = "../../ports/probe-navigation" }
 probe-perception = { path = "../../ports/probe-perception" }
 probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-stub" }
-probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050" }
 # Runtime composition test: virtual device/attachment + real maintenance store
 probe-device-bms-virtual = { path = "../../plugins/devices/bms/probe-device-bms-virtual" }
 # The virtual devices' cycles under the allocation guard

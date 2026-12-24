@@ -23,7 +23,7 @@ The legacy top-level `adapters/probe-fleet-interface-*` crates were merged here
 
 `FleetInterfacePort` (the trait formerly called `RobotAdapter`, ADR-001 —
 renamed #061) is the bidirectional command/state/event channel between a robot
-and the control system. `probe-fleet-interface-vda5050` (VDA5050 mapping) and
+and the control system. `probe-fleet-interface-vda5050` (VDA 5050 messages and orders) and
 `probe-fleet-interface-stub` (contract-test double, ADR-017 de-sim) implement it.
 
 `HostInterfacePort` handles communication between the Fleet server and

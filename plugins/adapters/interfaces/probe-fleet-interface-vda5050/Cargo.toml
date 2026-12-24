@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-description = "VDA5050 3.0 domain types and Probe mapping layer (draft — no MQTT I/O)."
+description = "VDA 5050 3.0.1 messages, and the translation between them and the fleet's tasks and robot states (no MQTT I/O)."
 
 [dependencies]
 probe-fleet-interface = { path = "../../../../ports/probe-fleet-interface" }
@@ -13,6 +13,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+# Checks messages against the standard's schemas. No network: its default features fetch.
+jsonschema = { version = "0.67", default-features = false }
+probe-math = { path = "../../../../core/probe-math" }
 
 [lints]
 workspace = true

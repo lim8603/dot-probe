@@ -37,6 +37,19 @@ Under OFL-1.1 the Reserved Font Name applies: a modified version of this font
 must not be distributed under the name "Pretendard".
 
 --------------------------------------------------------------------------------
+VDA 5050 JSON schemas — MIT License
+--------------------------------------------------------------------------------
+Copyright 2026 Verband der Automobilindustrie
+https://github.com/VDA5050/VDA5050 (release 3.0.1)
+
+The message schemas are kept unchanged for the tests of the VDA5050 adapter, with
+their license, in:
+
+    data/vda5050/3.0.1/
+
+Not redistributed as part of the running program.
+
+--------------------------------------------------------------------------------
 caniuse-lite — Creative Commons Attribution 4.0 International (CC-BY-4.0)
 --------------------------------------------------------------------------------
 Browser support data from the caniuse.com database.

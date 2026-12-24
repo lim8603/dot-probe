@@ -1,0 +1,513 @@
+//! One task as a VDA 5050 order: what to send, and what the robot's reports say
+//! became of it. No I/O and no clock: the caller sends, waits and sends again.
+//!
+//! The fleet releases a route piece by piece (ADR-103); the standard calls the
+//! released part the base and the rest the horizon, and grows the base by order
+//! updates. Orders travel at most once (level 0 in MQTT), so any may be lost. Hence:
+//!
+//! - An update starts at the last node of the base before it, so a robot that
+//!   missed one can take none after it. The next update is made only once the
+//!   robot reports holding the last.
+//! - Until it does, the same message goes out again. A robot that has it already
+//!   ignores the copy, as long as its content is the same.
+//! - What the robot may drive is what it says it holds, never what was sent.
+
+use uuid::Uuid;
+
+use crate::messages::{
+    Action, ActionParameter, ActionStatus, BlockingType, Edge, Header, Node, NodePosition, Order,
+    OrientationType, RobotError, State, Trajectory,
+};
+
+/// A node of the route, as the layout has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteNode {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    /// The heading the robot must stand in; `None` leaves it to the robot.
+    pub theta: Option<f64>,
+}
+
+/// How the robot is turned while it drives a link.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Heading {
+    /// To the map, rad: for a robot that moves in any direction.
+    Map(f64),
+    /// To the path, rad: 0 forward, pi backward.
+    Path(f64),
+}
+
+/// The link from one route node to the next.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RouteLink {
+    pub id: String,
+    /// m/s.
+    pub max_speed: Option<f64>,
+    pub heading: Option<Heading>,
+    /// `None` on a straight link.
+    pub curve: Option<Trajectory>,
+}
+
+/// The way a task drives, every node and link of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    /// The map the coordinates are on, by the name the robot knows it.
+    pub map_id: String,
+    pub nodes: Vec<RouteNode>,
+    /// One fewer than the nodes.
+    pub links: Vec<RouteLink>,
+}
+
+/// Why a route makes no order.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RouteError {
+    #[error("the route has no node")]
+    Empty,
+    #[error("the route has {nodes} nodes and {links} links between them")]
+    Links { nodes: usize, links: usize },
+    #[error("the route is too long to number")]
+    TooLong,
+}
+
+/// What a report says became of the order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing: the robot has not said it holds the order.
+    Unheard,
+    /// The robot refused the message sent last, for the reason it names.
+    Refused(String),
+    /// The robot carries the order out.
+    UnderWay,
+    /// Every node is traversed and every action finished.
+    Done,
+    /// An action failed, for the reason the robot gives.
+    Failed(String),
+    /// The robot gave the order up as told to.
+    Cancelled,
+    /// The robot no longer holds the order, and nobody told it to give it up: a
+    /// person took it over, or it restarted.
+    Dropped,
+}
+
+/// The error types by which a robot refuses an order or an update of one.
+const REFUSALS: [&str; 14] = [
+    "VALIDATION_FAILURE",
+    "UNSUPPORTED_PARAMETER",
+    "INVALID_ORDER_ACTION",
+    "OUTDATED_ORDER_UPDATE",
+    "SAME_ORDER_UPDATE_ID",
+    "ORDER_UPDATE_FOLLOWING_CANCEL",
+    "INSUFFICIENT_MEMORY",
+    "OTHER_ORDER_ACTIVE",
+    "START_NODE_OUT_OF_RANGE",
+    "NO_ROUTE_TO_TARGET",
+    "MOBILE_ROBOT_NOT_AVAILABLE",
+    "UNKNOWN_MAP_ID",
+    "ORIENTATION_UNREACHABLE",
+    "NODE_UNREACHABLE",
+];
+
+/// The message sent last: which update it is and which stretch it releases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sent {
+    update: u32,
+    /// The route index it starts at: the end of the base before it.
+    from: u32,
+    /// The route index of the last node it releases.
+    until: u32,
+}
+
+/// A task under way as an order.
+#[derive(Debug, Clone)]
+pub struct OrderBook {
+    id: String,
+    route: Route,
+    /// Done on the route's last node, in this order.
+    actions: Vec<Action>,
+    last: u32,
+    sent: Sent,
+    /// Whether the robot has reported holding `sent`.
+    held: bool,
+    /// Whether it ever reported holding the order.
+    taken: bool,
+    /// How far the fleet has released, which may be past `sent`.
+    released: u32,
+    /// The route index of the last node the robot traversed.
+    reached: Option<u32>,
+    /// The id of the instant action that told the robot to give the order up.
+    cancel: Option<String>,
+}
+
+/// The order id of a task's `attempt`: each try is an order of its own, so a
+/// late report of an earlier one is told apart.
+#[must_use]
+pub fn order_id(task: Uuid, attempt: u32) -> String {
+    format!("{task}.{attempt}")
+}
+
+/// The task and the try an [`order_id`] names; `None` for another fleet's order.
+#[must_use]
+pub fn task_of(order_id: &str) -> Option<(Uuid, u32)> {
+    let (task, attempt) = order_id.split_once('.')?;
+    Some((Uuid::parse_str(task).ok()?, attempt.parse().ok()?))
+}
+
+impl OrderBook {
+    /// The order for `task`, released up to the route node at `released`; `actions`
+    /// are done on the last node. Each is given the id the robot reports it by.
+    ///
+    /// # Errors
+    ///
+    /// [`RouteError`] when the route is not one a robot could drive.
+    pub fn new(
+        task: Uuid,
+        attempt: u32,
+        route: Route,
+        mut actions: Vec<Action>,
+        released: u32,
+    ) -> Result<Self, RouteError> {
+        if route.nodes.is_empty() {
+            return Err(RouteError::Empty);
+        }
+        if route.links.len() + 1 != route.nodes.len() {
+            return Err(RouteError::Links {
+                nodes: route.nodes.len(),
+                links: route.links.len(),
+            });
+        }
+        let last = u32::try_from(route.nodes.len() - 1)
+            .ok()
+            .filter(|last| last.checked_mul(2).is_some())
+            .ok_or(RouteError::TooLong)?;
+        let id = order_id(task, attempt);
+        for (i, action) in actions.iter_mut().enumerate() {
+            action.action_id = format!("{id}.{i}");
+        }
+        let until = released.min(last);
+        Ok(Self {
+            id,
+            route,
+            actions,
+            last,
+            sent: Sent {
+                update: 0,
+                from: 0,
+                until,
+            },
+            held: false,
+            taken: false,
+            released: until,
+            reached: None,
+            cancel: None,
+        })
+    }
+
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Whether the robot has yet to report holding the message sent last, so the
+    /// caller sends it again.
+    #[must_use]
+    pub const fn awaits_word(&self) -> bool {
+        !self.held && self.cancel.is_none()
+    }
+
+    /// The route index of the last node the robot says it may drive to; `None`
+    /// until it says it holds the order.
+    #[must_use]
+    pub const fn released_to_robot(&self) -> Option<u32> {
+        match (self.held, self.taken) {
+            (true, _) => Some(self.sent.until),
+            // It holds the update before: this one starts where that one ends.
+            (false, true) => Some(self.sent.from),
+            (false, false) => None,
+        }
+    }
+
+    /// The route index of the last node the robot traversed.
+    #[must_use]
+    pub const fn reached(&self) -> Option<u32> {
+        self.reached
+    }
+
+    /// Releases the route up to the node at `until`. A release never shrinks: the
+    /// robot may have driven it already.
+    pub fn release(&mut self, until: u32) {
+        self.released = self.released.max(until.min(self.last));
+    }
+
+    /// Moves on to the next update if there is more to release and the robot holds
+    /// the last; says whether it did, and the caller then sends
+    /// [`message`](Self::message).
+    pub fn advance(&mut self) -> bool {
+        if !self.held || self.cancel.is_some() || self.released <= self.sent.until {
+            return false;
+        }
+        self.sent = Sent {
+            update: self.sent.update + 1,
+            from: self.sent.until,
+            until: self.released,
+        };
+        self.held = false;
+        true
+    }
+
+    /// The message to send now. Called again before the robot answers, it gives
+    /// the same content under the header given.
+    #[must_use]
+    pub fn message(&self, header: Header) -> Order {
+        let first = self.sent.from;
+        let nodes = (first..=self.last).map(|i| self.node(i)).collect();
+        let edges = (first..self.last).map(|i| self.edge(i)).collect();
+        Order {
+            header,
+            order_id: self.id.clone(),
+            order_update_id: self.sent.update,
+            nodes,
+            edges,
+        }
+    }
+
+    fn node(&self, i: u32) -> Node {
+        let node = &self.route.nodes[i as usize];
+        Node {
+            node_id: node.id.clone(),
+            sequence_id: 2 * i,
+            released: i <= self.sent.until,
+            node_position: Some(NodePosition {
+                x: node.x,
+                y: node.y,
+                theta: node.theta.map(wrapped),
+                map_id: self.route.map_id.clone(),
+            }),
+            actions: if i == self.last {
+                self.actions.clone()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    fn edge(&self, i: u32) -> Edge {
+        let link = &self.route.links[i as usize];
+        let (orientation, orientation_type) = match link.heading {
+            Some(Heading::Map(rad)) => (Some(wrapped(rad)), Some(OrientationType::Global)),
+            Some(Heading::Path(rad)) => (Some(wrapped(rad)), Some(OrientationType::Tangential)),
+            None => (None, None),
+        };
+        Edge {
+            edge_id: link.id.clone(),
+            sequence_id: 2 * i + 1,
+            // An edge is released only with the node at its end.
+            released: i < self.sent.until,
+            maximum_speed: link.max_speed,
+            orientation,
+            orientation_type,
+            trajectory: link.curve.clone(),
+            actions: Vec::new(),
+        }
+    }
+
+    /// The instant action that tells the robot to give the order up. Asked for
+    /// again, it is the same action, so one that got through is not done twice.
+    pub fn cancel(&mut self) -> Action {
+        let id = self
+            .cancel
+            .get_or_insert_with(|| format!("{}.cancel", self.id))
+            .clone();
+        Action {
+            action_type: "cancelOrder".to_owned(),
+            action_id: id,
+            blocking_type: BlockingType::None,
+            action_parameters: vec![ActionParameter {
+                key: "orderId".to_owned(),
+                value: self.id.clone().into(),
+            }],
+        }
+    }
+
+    /// Reads a report and says what became of the order.
+    pub fn read(&mut self, state: &State) -> Outcome {
+        if state.order_id != self.id {
+            if self.taken {
+                return if self.cancel.is_some() {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::Dropped
+                };
+            }
+            return match self.refusal(&state.errors) {
+                Some(why) => Outcome::Refused(why),
+                None => self.cancelled_unheard(state),
+            };
+        }
+        self.taken = true;
+        if state.order_update_id == self.sent.update {
+            self.held = true;
+        }
+        self.note_progress(state);
+
+        let cleared = state.node_states.is_empty() && state.edge_states.is_empty();
+        if cleared && self.arrived(state) && self.all_actions(state, ActionStatus::Finished) {
+            return Outcome::Done;
+        }
+        let busy = state.action_states.iter().any(|a| {
+            !matches!(
+                a.action_status,
+                ActionStatus::Finished | ActionStatus::Failed
+            )
+        });
+        if self.cancel.is_some() {
+            // A robot told to give up says so by clearing the order and letting its
+            // actions end, whatever becomes of the instant action itself.
+            return if cleared && !busy && !state.driving {
+                Outcome::Cancelled
+            } else {
+                Outcome::UnderWay
+            };
+        }
+        if let Some(why) = self.failure(state) {
+            return Outcome::Failed(why);
+        }
+        if cleared && !self.arrived(state) {
+            return Outcome::Dropped;
+        }
+        if !self.held
+            && let Some(why) = self.refusal(&state.errors)
+        {
+            return Outcome::Refused(why);
+        }
+        Outcome::UnderWay
+    }
+
+    /// The order given up before the robot ever said it held it: done once the
+    /// robot has dealt with the instant action.
+    fn cancelled_unheard(&self, state: &State) -> Outcome {
+        let dealt_with = self.cancel.as_ref().is_some_and(|cancel| {
+            state.instant_action_states.iter().any(|a| {
+                &a.action_id == cancel
+                    && matches!(
+                        a.action_status,
+                        ActionStatus::Finished | ActionStatus::Failed
+                    )
+            })
+        });
+        if dealt_with {
+            Outcome::Cancelled
+        } else {
+            Outcome::Unheard
+        }
+    }
+
+    /// Reads how far the robot has got from the nodes it has left. Its last node's
+    /// number may still be the one of an order before this until it traverses a
+    /// node of this one.
+    fn note_progress(&mut self, state: &State) {
+        let next = state.node_states.iter().map(|n| n.sequence_id / 2).min();
+        let reached = match next {
+            Some(next) => next.checked_sub(1),
+            None if self.arrived(state) => Some(self.last),
+            None => return,
+        };
+        self.reached = self.reached.max(reached.map(|i| i.min(self.last)));
+    }
+
+    fn arrived(&self, state: &State) -> bool {
+        let end = &self.route.nodes[self.last as usize];
+        state.last_node_id == end.id
+            && (self.last == 0 || state.last_node_sequence_id == 2 * self.last)
+    }
+
+    fn all_actions(&self, state: &State, status: ActionStatus) -> bool {
+        self.actions.iter().all(|sent| {
+            state
+                .action_states
+                .iter()
+                .any(|a| a.action_id == sent.action_id && a.action_status == status)
+        })
+    }
+
+    /// Why an action of the order failed. One that waits to be told to try again
+    /// has failed too: the fleet asks for no action to wait so.
+    fn failure(&self, state: &State) -> Option<String> {
+        state
+            .action_states
+            .iter()
+            .filter(|a| {
+                self.actions
+                    .iter()
+                    .any(|sent| sent.action_id == a.action_id)
+            })
+            .find(|a| {
+                matches!(
+                    a.action_status,
+                    ActionStatus::Failed | ActionStatus::Retriable
+                )
+            })
+            .map(|a| {
+                a.action_result
+                    .clone()
+                    .filter(|why| !why.is_empty())
+                    .unwrap_or_else(|| "the robot gives no reason".to_owned())
+            })
+    }
+
+    /// Why the robot refused the message sent last. Only an error that names this
+    /// order counts: one left from an order before stands until the robot takes
+    /// a new one.
+    fn refusal(&self, errors: &[RobotError]) -> Option<String> {
+        errors
+            .iter()
+            .filter(|e| REFUSALS.contains(&e.error_type.as_str()))
+            .find(|e| {
+                let names = |key: &str| {
+                    e.error_references
+                        .iter()
+                        .find(|r| r.reference_key == key)
+                        .map(|r| r.reference_value.as_str())
+                };
+                names("orderId") == Some(self.id.as_str())
+                    && names("orderUpdateId").is_none_or(|u| u == self.sent.update.to_string())
+            })
+            .map(|e| match &e.error_description {
+                Some(text) if !text.is_empty() => format!("{}: {text}", e.error_type),
+                _ => e.error_type.clone(),
+            })
+    }
+}
+
+/// `rad` within the `[-pi, pi]` the standard takes angles in.
+fn wrapped(rad: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    if (-PI..=PI).contains(&rad) {
+        rad
+    } else {
+        (rad + PI).rem_euclid(TAU) - PI
+    }
+}
+
+/// A clamped NURBS with its knots spread over `[0, 1]`, as the standard has them.
+/// Scaling the knots leaves the curve where it was. `None` when they span nothing.
+#[must_use]
+pub fn trajectory(
+    degree: u32,
+    knots: &[f64],
+    control_points: Vec<crate::messages::ControlPoint>,
+) -> Option<Trajectory> {
+    let (first, last) = (*knots.first()?, *knots.last()?);
+    let span = last - first;
+    (span.is_finite() && span > 0.0).then(|| Trajectory {
+        degree,
+        knot_vector: knots
+            .iter()
+            .map(|k| ((k - first) / span).clamp(0.0, 1.0))
+            .collect(),
+        control_points,
+    })
+}
+
+#[cfg(test)]
+mod tests;
