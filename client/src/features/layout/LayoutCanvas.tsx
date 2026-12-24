@@ -693,8 +693,10 @@ function pointLabel(
     : undefined;
 }
 
-/** Gap between a robot's disc and its alarm ring, px. */
-const ALARM_RING_GAP = 3;
+/** Steps outward from a robot's disc to its alarm ring, and to the second one, at full size, px. */
+const ALARM_RING_GAP = 3.5;
+/** Line of an alarm ring at full size, px. It still reads on the smallest marker. */
+const ALARM_RING_LINE = 2.5;
 /** Least share of full size for a robot with a named alarm, which stays findable on a whole-site view. */
 const ALARM_MIN_SCALE = 0.8;
 /** Draw order of a robot's disc: above the alarm tags, whose order is their grade's rank (1 – 5). */
@@ -759,9 +761,18 @@ function alarmTag(theme: Theme, mark: AlarmMark, name: string, clear: number, zI
 /**
  * Disc icon: status-colour fill, white edge and shadow, plus an outer halo ring when selected.
  * Shadow and ring cannot be drawn with `CircleStyle`, so this is SVG. The grid is fixed at 44 and
- * only the radius changes: one scale keeps the anchor aligned.
+ * only the radius changes: one scale keeps the anchor aligned. An alarm's rings are part of the icon,
+ * on a grid that holds them, so a ring is no image of its own when every robot has an alarm.
  */
 const ROBOT_DISC_GRID = 44;
+const ALARMED_DISC_GRID = 52;
+interface AlarmRings {
+  tone: string;
+  /** Radius of the inner ring. */
+  radius: number;
+  filled: boolean;
+  doubled: boolean;
+}
 const discSrcCache = new Map<string, string>();
 function robotDiscSrc(
   fill: string,
@@ -770,20 +781,30 @@ function robotDiscSrc(
   radius: number,
   /** Dashed edge for an out-of-service robot (ADR-068), a cue besides colour. */
   dashed = false,
+  alarm: AlarmRings | null = null,
 ): string {
-  const key = `${fill}|${edge}|${ring ?? ''}|${radius}|${dashed ? 'd' : ''}`;
+  const key = `${fill}|${edge}|${ring ?? ''}|${radius}|${dashed ? 'd' : ''}|${alarm ? Object.values(alarm).join() : ''}`;
   const cached = discSrcCache.get(key);
   if (cached) return cached;
-  const c = ROBOT_DISC_GRID / 2;
+  const grid = alarm ? ALARMED_DISC_GRID : ROBOT_DISC_GRID;
+  const c = grid / 2;
+  const rings = alarm
+    ? `<circle cx="${c}" cy="${c}" r="${alarm.radius}" fill="${alarm.filled ? alpha(alarm.tone, 0.3) : 'none'}" ` +
+      `stroke="${alarm.tone}" stroke-width="${ALARM_RING_LINE}"/>` +
+      (alarm.doubled
+        ? `<circle cx="${c}" cy="${c}" r="${alarm.radius + ALARM_RING_GAP}" fill="none" ` +
+          `stroke="${alpha(alarm.tone, 0.55)}" stroke-width="${ALARM_RING_LINE}"/>`
+        : '')
+    : '';
   const halo = ring
     ? `<circle cx="${c}" cy="${c}" r="${radius + 2.5}" fill="none" stroke="${ring}" stroke-width="3"/>`
     : '';
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${ROBOT_DISC_GRID * 2}" height="${ROBOT_DISC_GRID * 2}" ` +
-    `viewBox="0 0 ${ROBOT_DISC_GRID} ${ROBOT_DISC_GRID}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${grid * 2}" height="${grid * 2}" ` +
+    `viewBox="0 0 ${grid} ${grid}">` +
     `<defs><filter id="d" x="-50%" y="-50%" width="200%" height="200%">` +
     `<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="${common.black}" flood-opacity="0.28"/>` +
-    `</filter></defs>${halo}` +
+    `</filter></defs>${rings}${halo}` +
     `<circle cx="${c}" cy="${c}" r="${radius}" fill="${fill}" stroke="${edge}" stroke-width="2"` +
     `${dashed ? ' stroke-dasharray="3 2.5"' : ''} filter="url(#d)"/>` +
     `</svg>`;
@@ -1740,12 +1761,20 @@ export default function LayoutCanvas({
       const discSize = fullDisc * k;
       const arrowSize = (selected ? 15 : 12) * k;
       const edge = alpha(theme.palette.common.white, dark ? 0.92 : 1);
+      // Outside the selection's own ring, so a picked robot shows both.
+      const ringRadius = fullDisc / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
       const discSrc = robotDiscSrc(
         color,
         edge,
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
         fullDisc / 2,
         offDuty,
+        alarm && {
+          tone: theme.palette[alarm.tone].main,
+          radius: ringRadius,
+          filled: alarm.filled,
+          doubled: alarm.doubled,
+        },
       );
       const mark = robotMarkOf(marker.kind);
       const parts = robotMarkParts(mark, discSize);
@@ -1758,12 +1787,10 @@ export default function LayoutCanvas({
       // and its robot keeps the ring. A robot with an alarm is drawn over the others, by grade.
       const discZ = ROBOT_DISC_Z + (alarm ? alarm.rank * 3 : 0);
       const markZ = discZ + 1;
-      // Outside the selection's own ring, so a picked robot shows both.
-      const ringRadius = discSize / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
       // How far the robot reaches from its centre, half the ring's line included; in half pixels, so
       // that zooming asks for few sizes.
-      const reach = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + 1 : discSize / 2;
-      const outline = Math.ceil(reach * 2) / 2;
+      const reach = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + ALARM_RING_LINE / 2 : fullDisc / 2;
+      const outline = Math.ceil(reach * k * 2) / 2;
       const styles = [
         new Style({
           zIndex: discZ,
@@ -1779,34 +1806,7 @@ export default function LayoutCanvas({
         const text = pointLabel(name, color, theme.palette.probe.mapCanvas, drop, selected);
         if (text) styles.push(new Style({ zIndex: 0, text }));
       }
-      if (alarm) {
-        const tone = theme.palette[alarm.tone].main;
-        styles.push(
-          new Style({
-            // Under the disc, whose colour stays the status's, and over the marks of a lower grade.
-            zIndex: discZ - 1,
-            image: new CircleStyle({
-              radius: ringRadius,
-              declutterMode: 'none',
-              stroke: new Stroke({ color: tone, width: 2 }),
-              ...(alarm.filled ? { fill: new Fill({ color: alpha(tone, 0.3) }) } : {}),
-            }),
-          }),
-        );
-        if (alarm.doubled) {
-          styles.push(
-            new Style({
-              zIndex: discZ - 1,
-              image: new CircleStyle({
-                radius: ringRadius + ALARM_RING_GAP,
-                declutterMode: 'none',
-                stroke: new Stroke({ color: alpha(tone, 0.55), width: 2 }),
-              }),
-            }),
-          );
-        }
-        if (alarm.named) styles.push(alarmTag(theme, alarm, name, outline + ROBOT_NAME_GAP, alarm.rank, selected));
-      }
+      if (alarm?.named) styles.push(alarmTag(theme, alarm, name, outline + ROBOT_NAME_GAP, alarm.rank, selected));
       // What sits on a disc goes above every disc of its grade, so robots standing close still show
       // which way each one heads.
       if (parts.arrow) {
