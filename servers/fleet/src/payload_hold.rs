@@ -239,14 +239,17 @@ pub(crate) const HANDOVER_STEPS: [&str; 2] = ["pick", "drop"];
 /// Whether `mission` starts with its payload aboard: its first pick or drop is a
 /// drop.
 pub(crate) fn starts_laden(mission: &Mission) -> bool {
-    puts_down_first(&in_order(mission))
+    first_handover(&in_order(mission)) == Some("drop")
 }
 
-fn puts_down_first(ordered: &[&Task]) -> bool {
-    ordered
-        .iter()
-        .find(|t| HANDOVER_STEPS.contains(&t.task_type()))
-        .is_some_and(|t| t.task_type() == "drop")
+/// Whether `mission` takes its payload on itself: its first pick or drop is a pick.
+pub(crate) fn picks_first(mission: &Mission) -> bool {
+    first_handover(&in_order(mission)) == Some("pick")
+}
+
+fn first_handover<'a>(ordered: &[&'a Task]) -> Option<&'a str> {
+    let mut kinds = ordered.iter().map(|t| t.task_type());
+    kinds.find(|kind| HANDOVER_STEPS.contains(kind))
 }
 
 /// Judge from `mission`'s progress whether `robot` carries its payload, and
@@ -271,7 +274,7 @@ pub fn judge<S: BuildHasher>(
     let Some(first) = ordered.first() else {
         return (PayloadJudgement::Absent, PayloadPlace::Unknown);
     };
-    let starts_laden = puts_down_first(&ordered);
+    let starts_laden = first_handover(&ordered) == Some("drop");
     if starts_laden && first.state() != TaskState::Completed {
         return (PayloadJudgement::Present, PayloadPlace::OnRobot { robot });
     }

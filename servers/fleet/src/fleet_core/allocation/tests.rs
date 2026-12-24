@@ -123,6 +123,59 @@ fn a_pinned_drop_never_goes_to_a_robot_that_reads_empty() {
     }
 }
 
+/// A pick and the drop of what it picks can come as two orders in one tick, in
+/// either order. The pick goes out to the empty robot, and the drop once the payload
+/// is aboard; nothing is amiss meanwhile.
+#[test]
+fn a_pick_and_its_drop_ordered_together_run_one_after_the_other() {
+    use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind, OrderIntent};
+    let order = |id: &str, kind: HostStepKind, at: &str| {
+        let intent = OrderIntent::Move {
+            destination: at.to_owned(),
+            robot: Some("R-1".to_owned()),
+        };
+        let mut order = HostOrder::from_intent(id, intent);
+        order.steps = vec![HostOrderStep::new(kind, at)];
+        order
+    };
+    let pick = order("PICK", HostStepKind::Pick, "M");
+    let drop = order("DROP", HostStepKind::Drop, "B");
+    for orders in [[pick.clone(), drop.clone()], [drop, pick]] {
+        let robot = Uuid::new_v4();
+        let mut core = core_with_world();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        for order in orders {
+            host.submit(order);
+        }
+        let mut aboard = false;
+        let mut done = Vec::new();
+        let mut kinds = Vec::new();
+        for _ in 0..12 {
+            let mut reads = sensing(robot, 0.0, Some(aboard));
+            reads.task_events = std::mem::take(&mut done);
+            let decision = core.begin_tick(&[reads]);
+            assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+            for sent in &decision.dispatches {
+                core.confirm_dispatch(sent.task_uuid, robot);
+                match sent.spec.task_type.as_str() {
+                    "pick" => aboard = true,
+                    "drop" => aboard = false,
+                    _ => {}
+                }
+                kinds.push(sent.spec.task_type.clone());
+                done.push(RobotTaskEvent::TaskCompleted {
+                    robot_id: robot,
+                    task_id: sent.task_uuid,
+                });
+            }
+            core.finish_tick();
+        }
+        kinds.retain(|kind| kind != "navigate");
+        assert_eq!(kinds, ["pick", "drop"]);
+    }
+}
+
 /// Between the steps of its own order a robot's sensor reads what the order
 /// just did, ahead of what the fleet remembers: it is not judged, and the
 /// order runs through.

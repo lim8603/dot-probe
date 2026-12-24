@@ -6,10 +6,10 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    MISMATCH_CODE, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE,
-    Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE,
-    UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery,
-    alarm_params, order_alarm,
+    MISMATCH_CODE, Mission, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent,
+    ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
+    SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory,
+    WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -516,7 +516,10 @@ impl FleetCore {
     /// part for a moment by design and the work's own evidence speaks (ADR-085).
     ///
     /// A finished order left it carrying, or an order pinned to it waits to
-    /// start with a drop: its upstream says the payload is aboard.
+    /// start with a drop: its upstream says the payload is aboard. Not while
+    /// another pinned to it waits to start with a pick, which may be what brings it
+    /// aboard; the drop itself waits for the payload then (see
+    /// [`Self::payload_fits`]).
     ///
     /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
     fn expected_payload(
@@ -529,6 +532,7 @@ impl FleetCore {
             return None;
         }
         let mut drop_first = false;
+        let mut pick_first = false;
         for mission in bound
             .get(&robot)
             .into_iter()
@@ -540,17 +544,24 @@ impl FleetCore {
             }
             drop_first |= crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
                 == PayloadJudgement::Present;
+            pick_first |= crate::payload_hold::picks_first(mission);
         }
-        Some(self.laden.contains(&robot) || drop_first)
+        Some(self.laden.contains(&robot) || drop_first && !pick_first)
     }
 
-    /// Whether `input`'s load sensor reads what the fleet expects aboard, or one of
-    /// the two says nothing. `bound` as in [`Self::expected_payload`].
-    pub(super) fn payload_agrees(
+    /// Whether `input`'s load sensor lets its robot start `mission`: it reads what
+    /// the fleet expects aboard, and not empty for one that starts by putting its
+    /// payload down. A robot that cannot tell starts it. `bound` as in
+    /// [`Self::expected_payload`].
+    pub(super) fn payload_fits(
         &self,
         input: &RobotInput,
+        mission: &Mission,
         bound: &HashMap<Uuid, Vec<usize>>,
     ) -> bool {
+        if input.reported_load == Some(false) && crate::payload_hold::starts_laden(mission) {
+            return false;
+        }
         let expected = self.expected_payload(input, bound);
         crate::readiness::judge_payload(expected, input.reported_load).is_none()
     }

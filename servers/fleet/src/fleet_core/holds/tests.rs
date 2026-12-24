@@ -8,7 +8,7 @@ use super::super::tests::{
     handshake_report, held_transport, input, loader, move_to, named_robot, nav_mission_to,
     order_alarm_on, order_naming_a_robot, order_state, pinned, report, rf_loader, sent_to, silent,
     standing, step_state, steps_order, takes_new_work, task_mismatch, through_the_ledger, tick,
-    transport_order, transport_past_the_pickup, withdrawn_mid, withdrawn_mid_step,
+    transport_order, transport_past_the_pickup, with_serial, withdrawn_mid, withdrawn_mid_step,
 };
 use super::super::{
     AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeSet, CONTRACT_VERSION, CancelKind,
@@ -1938,4 +1938,29 @@ fn a_zone_a_link_runs_through_is_asked_for_before_entering() {
         input(holder, 1.5, 0.0, false),
     ]);
     assert!(!paused(&verdicts), "a zone it has driven past");
+}
+
+/// A robot held with a payload whose place is not settled takes no new work, work
+/// naming it included, whatever that is: a person settles the hold first.
+#[test]
+fn a_held_robot_is_sent_no_new_work_that_names_it() {
+    use probe_host_interface::{HostOrder, OrderIntent};
+    let moving = HostOrder::moving("NEXT", "A").pinned_to(Some("R-1".to_owned()));
+    let update = HostOrder::from_intent(
+        "UPDATE",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["R-1".to_owned()],
+        },
+    );
+    for order in [moving, update] {
+        let (mut core, host, carrier, _) = held_transport();
+        host.submit(order);
+        let robot = with_serial(input(carrier, 20.0, 0.0, true), "R-1");
+        for _ in 0..3 {
+            let decision = core.begin_tick(std::slice::from_ref(&robot));
+            core.finish_tick();
+            assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        }
+    }
 }
