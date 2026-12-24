@@ -3152,11 +3152,19 @@ fn a_robot_unfit_for_the_charger_is_not_sent_to_it() {
 #[test]
 fn a_robot_that_says_it_cannot_charge_is_not_sent_to_a_commanded_charger() {
     use probe_fleet_interface::CONTRACT_VERSION;
-    for (announced, goes) in [(vec![], false), (vec![capability::CHARGE_CONTACTOR], true)] {
+    let fitted = || vec![capability::CHARGE_CONTACTOR];
+    // A roster that leaves it out is right about the robot, and sends it nowhere either.
+    for (on_roster, announced, goes) in [
+        (true, vec![], false),
+        (false, vec![], false),
+        (true, fitted(), true),
+    ] {
         let mut core = charge_core();
         let robot = Uuid::new_v4();
         let mut input = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
-        input.capabilities.add(capability::CHARGE_CONTACTOR);
+        if on_roster {
+            input.capabilities.add(capability::CHARGE_CONTACTOR);
+        }
         let d = core.begin_tick(&[handed_over(input, CONTRACT_VERSION, &announced)]);
         assert_eq!(d.dispatches.len(), usize::from(goes), "{:?}", d.dispatches);
         let held = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some();

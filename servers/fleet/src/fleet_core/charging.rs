@@ -893,7 +893,7 @@ impl FleetCore {
         let Some(step) = step else {
             let announced = self.readiness.get(&input.robot_id);
             let without = announced
-                .is_some_and(|r| r.missing.iter().any(|c| c == capability::CHARGE_CONTACTOR));
+                .is_some_and(|r| r.unfitted.iter().any(|c| c == capability::CHARGE_CONTACTOR));
             return !without;
         };
         let pio = self

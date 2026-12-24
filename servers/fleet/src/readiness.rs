@@ -159,6 +159,8 @@ pub struct Readiness {
     /// Fitted capabilities the roster gives the robot and its announcement does
     /// not list. Work that needs one is not given to it; other work is.
     pub missing: Vec<String>,
+    /// Fitted capabilities the robot's announcement does not list, on the roster or not.
+    pub unfitted: Vec<String>,
     /// The items there was no input to judge it on.
     pub unjudged: Vec<Input>,
     /// A robot that announces itself has booted and not yet announced this
@@ -214,14 +216,16 @@ pub fn judge(
                 .unready
                 .push(Unready::Contract(announce.contract_version));
         }
-        readiness.missing = FITTED
+        readiness.unfitted = FITTED
             .iter()
             .filter(|id| {
                 let mut said = announce.capabilities.iter().chain(&announce.unsaid);
-                roster.has(id) && !said.any(|c| c == *id)
+                !said.any(|c| c == *id)
             })
             .map(|id| (*id).to_owned())
             .collect();
+        let missing = readiness.unfitted.iter().filter(|id| roster.has(id));
+        readiness.missing = missing.cloned().collect();
     } else {
         readiness
             .unjudged

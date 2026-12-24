@@ -33,7 +33,7 @@ use crate::messages::{
     Action, ActionState, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState, Factsheet,
     Header, InstantActions, State,
 };
-use crate::order::{LEAST_NODES, OrderBook, Outcome, charges_for_order, finished_in};
+use crate::order::{LEAST_NODES, OrderBook, Outcome, Route, charges_for_order, finished_in};
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
 
@@ -131,6 +131,44 @@ pub enum Out {
 
 /// The robot's answer to a dispatch, or that there is none.
 type Answer = Result<AdapterAck, AdapterError>;
+
+/// The way `task` has the robot drive, from where it stands.
+fn way_of(task: &TaskSpec, state: &State, layout: &Layout, facts: &Facts) -> Result<Route, Answer> {
+    let ids = match (&task.route[..], &task.equipment, &task.target) {
+        ([], Some(step), _) => vec![step.contact_node.clone()],
+        ([], None, Some(target)) => vec![target.place().to_owned()],
+        (route, ..) => route.to_vec(),
+    };
+    let position = state.mobile_robot_position.as_ref();
+    let Some(at) = position.filter(|p| p.localized) else {
+        return Err(refused("the robot does not say where it is"));
+    };
+    let route = layout
+        .route(&ids, Some((at.x, at.y)), facts)
+        .map_err(|why| refused(&why))?;
+    // Work with no way to it is done where the drive before it ended. Its order is released
+    // whole and the fleet keeps no way clear for it, so it must not fetch a robot that people
+    // moved meanwhile.
+    if task.route.is_empty()
+        && !ids
+            .last()
+            .is_some_and(|node| layout.stands_at(node, (at.x, at.y)))
+    {
+        return Err(refused(&format!(
+            "the robot does not stand at `{}`, where its work is",
+            ids.concat()
+        )));
+    }
+    // Brought back onto the network, the robot must not turn on the spot where it stands.
+    if task.rejoin && route.lead_in {
+        let way = (route.nodes[1].y - at.y).atan2(route.nodes[1].x - at.x);
+        let off = way - at.theta;
+        if off.sin().atan2(off.cos()).abs() > REJOIN_MAX_OFF_AXIS_RAD {
+            return Err(refused(REJOIN_NEEDS_TURN));
+        }
+    }
+    Ok(route)
+}
 
 #[expect(
     clippy::unnecessary_wraps,
@@ -931,32 +969,7 @@ impl RobotLink {
                 "the robot's factsheet does not list stopCharging as an instant action, so the fleet could not end the charge",
             ));
         }
-        let ids = match (&task.route[..], &task.equipment, &task.target) {
-            ([], Some(step), _) => vec![step.contact_node.clone()],
-            ([], None, Some(target)) => vec![target.place().to_owned()],
-            (route, ..) => route.to_vec(),
-        };
-        let Some(at) = state.mobile_robot_position.as_ref().filter(|p| p.localized) else {
-            return Err(refused("the robot does not say where it is"));
-        };
-        // The order is released whole, and the fleet keeps no way clear for a robot it
-        // takes to stand at its charger already.
-        let charger = (task.task_type == CHARGE && task.equipment.is_none()).then(|| ids.last());
-        if charger.is_some_and(|c| !c.is_some_and(|c| layout.at_charger(c, (at.x, at.y)))) {
-            return Err(refused("the robot does not stand at the charger's node"));
-        }
-        let route = layout
-            .route(&ids, Some((at.x, at.y)), facts)
-            .map_err(|why| refused(&why))?;
-        // Brought back onto the network, the robot must not turn on the spot where
-        // it stands.
-        if task.rejoin && route.lead_in {
-            let way = (route.nodes[1].y - at.y).atan2(route.nodes[1].x - at.x);
-            let off = way - at.theta;
-            if off.sin().atan2(off.cos()).abs() > REJOIN_MAX_OFF_AXIS_RAD {
-                return Err(refused(REJOIN_NEEDS_TURN));
-            }
-        }
+        let route = way_of(task, state, layout, facts)?;
         if let Some(most) = facts.most_nodes.filter(|most| *most < LEAST_NODES)
             && route.nodes.len() > most as usize
         {

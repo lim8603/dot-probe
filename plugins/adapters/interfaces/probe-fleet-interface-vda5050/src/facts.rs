@@ -56,7 +56,9 @@ impl Facts {
         };
         // What the robot holds of an order it says by another.
         let held = most("state.nodeStates");
-        let by_edges = most("order.edges").map(|edges| edges.saturating_add(1));
+        let by_edges = ["order.edges", "state.edgeStates"]
+            .into_iter()
+            .filter_map(|path| most(path).map(|edges| edges.saturating_add(1)));
         Self {
             model: sheet.type_specification.series_name.clone(),
             version: sheet.header.version.clone(),

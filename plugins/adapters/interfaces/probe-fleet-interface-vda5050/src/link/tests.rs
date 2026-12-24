@@ -1759,16 +1759,22 @@ fn a_charge_the_robot_ends_is_told() {
     at_charger(&mut bench, &order, false, 50.0);
     assert_eq!(bench.failure(), CHARGE_ENDED);
 
-    // Full as it was asked, it had nothing to begin.
-    let mut bench = Bench::ready();
-    let task = charge_at("A");
-    let _ = bench.dispatch(&task);
-    let order = bench.orders().remove(0);
-    at_charger(&mut bench, &order, false, 100.0);
-    bench.state["actionStates"][0]["actionStatus"] = json!("FAILED");
-    bench.say();
-    assert!(bench.events().is_empty());
-    assert_eq!(bench.report().completed_tasks, [task.task_id]);
+    // Full as it was asked, it had nothing to begin. Full a moment later, it may be
+    // through with it before the fleet hears that it charges.
+    for began in ["FAILED", "FINISHED"] {
+        let mut bench = Bench::ready();
+        let task = charge_at("A");
+        let _ = bench.dispatch(&task);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        at_charger(&mut bench, &order, false, 90.0);
+        assert!(bench.report().completed_tasks.is_empty(), "not full");
+        bench.state["powerSupply"]["stateOfCharge"] = json!(100.0);
+        bench.state["actionStates"][0]["actionStatus"] = json!(began);
+        bench.say();
+        assert!(bench.events().is_empty());
+        assert_eq!(bench.report().completed_tasks, [task.task_id], "{began}");
+    }
 }
 
 /// The robot charges at the charger it stands at, whichever node it passed last: one
@@ -1817,6 +1823,42 @@ fn a_restarted_fleet_asks_for_the_end_by_a_new_number() {
         task_id: task.task_id,
     }));
     assert_eq!(bench.instant_of("stopCharging"), format!("{first}.2"));
+}
+
+/// Work at a port goes out with no way once the robot has driven there. People may have
+/// moved it since, and it must not come back by itself across the site.
+#[test]
+fn work_where_the_robot_does_not_stand_is_refused() {
+    for kind in ["pick", "drop", "charge"] {
+        for (x, goes) in [(9.8, true), (9.0, false)] {
+            let mut bench = Bench::ready();
+            bench.state["mobileRobotPosition"]["x"] = json!(x);
+            bench.say();
+            let mut work = TaskSpec::new(Uuid::from_u128(7), kind);
+            work.layout = Some(layout_ref());
+            work.equipment = Some(contact("B"));
+            let receipt = bench.dispatch(&work);
+            assert_eq!(bench.orders().len(), usize::from(goes), "{kind} at {x}");
+            if !goes {
+                assert!(reason(receipt).contains("`B`"), "it says where");
+            }
+        }
+    }
+}
+
+/// A robot that says it is through with ending its charge and goes on with it is asked
+/// again, by an action that is new to it.
+#[test]
+fn a_charge_that_goes_on_after_its_end_is_ended_again() {
+    let (mut bench, task, _) = charging();
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    let stop = bench.instant_of("stopCharging");
+    bench.lists("stopCharging", &stop, "FINISHED");
+    bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    assert_ne!(bench.instant_of("stopCharging"), stop);
 }
 
 /// The battery filled up while no fleet ran: the charge is over, and the charger free.

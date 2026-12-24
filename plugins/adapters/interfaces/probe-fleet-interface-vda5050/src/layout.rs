@@ -16,9 +16,9 @@ use crate::order::{Heading, Route, RouteLink, RouteNode, trajectory};
 /// stops on a node.
 const ON_NODE_M: f64 = 0.05;
 
-/// How much farther (m) than a node's arrival radius a robot may stand from a charger
-/// and still be at it. The fleet judged it nearer than that, a moment before.
-const AT_CHARGER_SLACK_M: f64 = 0.3;
+/// How much farther (m) than a node's arrival radius a robot may be and still stand at
+/// it. The fleet took it to have arrived, by its own word or nearer than this.
+const STANDS_SLACK_M: f64 = 0.3;
 
 /// One layout, ready to look nodes and links up in.
 #[derive(Debug)]
@@ -65,11 +65,11 @@ impl Layout {
         })
     }
 
-    /// Whether a robot at `(x, y)` is at the charger that stands on the node `id`.
+    /// Whether a robot at `(x, y)` stands at the node `id`.
     #[must_use]
-    pub fn at_charger(&self, id: &str, (x, y): (f64, f64)) -> bool {
+    pub fn stands_at(&self, id: &str, (x, y): (f64, f64)) -> bool {
         let node = self.nodes.get(id).zip(self.radii.get(id));
-        node.is_some_and(|((nx, ny), radius)| (nx - x).hypot(ny - y) <= radius + AT_CHARGER_SLACK_M)
+        node.is_some_and(|((nx, ny), radius)| (nx - x).hypot(ny - y) <= radius + STANDS_SLACK_M)
     }
 
     #[must_use]

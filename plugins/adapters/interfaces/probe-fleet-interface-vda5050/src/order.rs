@@ -780,9 +780,15 @@ impl OrderBook {
         if power.is_some_and(|p| p.charging) {
             self.charge = Charge::On;
             if let Some(cancel) = self.cancel.as_mut().filter(|c| c.ends_charge) {
+                // Through with it and charging all the same, it needs another as well.
                 let mut listed = state.instant_action_states.iter();
-                cancel.refused |= listed
-                    .any(|a| a.action_id == cancel.id && a.action_status == ActionStatus::Failed);
+                cancel.refused |= listed.any(|a| {
+                    let over = matches!(
+                        a.action_status,
+                        ActionStatus::Finished | ActionStatus::Failed
+                    );
+                    a.action_id == cancel.id && over
+                });
             }
             return Some(Outcome::UnderWay);
         }
@@ -795,9 +801,13 @@ impl OrderBook {
                 Outcome::Failed(CHARGE_ENDED.to_owned())
             });
         }
-        // Full already, it had no charge to begin.
-        let refused = charge_of(state) == Some(ActionStatus::Failed);
-        if refused && self.cancel.is_none() && power.is_some_and(is_full) {
+        // Full already, it had no charge to begin, or was through with it before a report
+        // got here.
+        let over = matches!(
+            charge_of(state),
+            Some(ActionStatus::Finished | ActionStatus::Failed)
+        );
+        if over && self.cancel.is_none() && power.is_some_and(is_full) {
             return Some(Outcome::Done);
         }
         // Begun, by its word, with no word yet that it charges. The fleet watches the
