@@ -18,6 +18,7 @@ use crate::messages::{
     Action, ActionParameter, ActionStatus, BlockingType, Edge, Header, Node, NodePosition, Order,
     OrientationType, RobotError, State, Trajectory,
 };
+use crate::work::{START_CHARGING, STOP_CHARGING, instant};
 
 /// A node of the route, as the layout has it.
 #[derive(Debug, Clone, PartialEq)]
@@ -127,14 +128,33 @@ struct Sent {
 /// restarted fleet reads from it which node its own route starts at.
 const LEAD_IN: &str = ".in";
 
+/// Percent: a robot that ends its charge with as much did so for being full.
+const FULL_PERCENT: f64 = 95.0;
+
 /// The most nodes an order taken up from a robot's report may have. A route is
 /// tens of nodes; a number read off a broken report must not size a list.
 const MOST_NODES: u32 = 10_000;
+
+/// What the id of the action that has the robot charge ends in: the report may leave out
+/// what type an action is.
+const CHARGING: &str = ".charging";
+
+/// The charge an order asks for, which goes on once nothing is left of the order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Charge {
+    /// The order asks for none.
+    None,
+    Asked,
+    /// The robot charges.
+    On,
+}
 
 /// The instant action that gives the order up.
 #[derive(Debug, Clone)]
 struct Cancel {
     id: String,
+    /// It ends the charge that the order has begun, not the order.
+    ends_charge: bool,
     /// How many before it the robot refused.
     before: u32,
     /// The robot refused it too, and goes on with the order.
@@ -168,6 +188,9 @@ pub struct OrderBook {
     reached: Option<u32>,
     /// The id of the instant action that told the robot to give the order up.
     cancel: Option<Cancel>,
+    charge: Charge,
+    /// The most nodes a message may have.
+    most: u32,
 }
 
 /// The order id of a task's `attempt`: each try is an order of its own, so a
@@ -232,7 +255,23 @@ pub fn finished_in(state: &State) -> Option<Uuid> {
         .filter(|a| a.action_id.starts_with(&ours))
         .all(|a| a.action_status == ActionStatus::Finished);
     let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
-    (arrived && done && !left).then_some(named.task)
+    // A charge begun is not done: the fleet ends it.
+    let charge = charge_of(state).is_some();
+    (arrived && done && !left && !charge).then_some(named.task)
+}
+
+/// What the robot says of the action by which this fleet's order has it charge.
+fn charge_of(state: &State) -> Option<ActionStatus> {
+    let id = format!("{}{CHARGING}", state.order_id);
+    let mut actions = state.action_states.iter();
+    let listed = actions.find(|a| a.action_id == id);
+    listed.map(|a| a.action_status)
+}
+
+/// Whether the robot charges as an order of this fleet's asked it to.
+#[must_use]
+pub fn charges_for_order(state: &State) -> bool {
+    charge_of(state).is_some() && state.power_supply.is_some_and(|p| p.charging)
 }
 
 impl OrderBook {
@@ -267,8 +306,13 @@ impl OrderBook {
             id.push_str(LEAD_IN);
         }
         let lead = u32::from(route.lead_in);
+        let mut charge = Charge::None;
         for (i, action) in actions.iter_mut().enumerate() {
             action.action_id = format!("{id}.{i}");
+            if action.action_type == START_CHARGING {
+                action.action_id = format!("{id}{CHARGING}");
+                charge = Charge::Asked;
+            }
         }
         let until = released.saturating_add(lead).min(last);
         Ok(Self {
@@ -288,7 +332,32 @@ impl OrderBook {
             released: until,
             reached: None,
             cancel: None,
+            charge,
+            most: u32::MAX,
         })
+    }
+
+    /// Keeps each message to a robot that takes `most` nodes of an order within half of
+    /// that: it may count what it still holds beside what it is sent. The rest of the
+    /// route goes out as it drives. A fleet that restarts meanwhile does not find the
+    /// whole way in the robot's report, and has to give the order up and out again.
+    pub fn limit_nodes(&mut self, most: Option<u32>) {
+        self.most = most.map_or(u32::MAX, |most| (most / 2).max(3));
+        if !self.taken && self.sent.update == 0 {
+            self.sent.until = self.sent.until.min(self.furthest_released_from(0));
+        }
+    }
+
+    /// The last node a message that starts at `from` may release. One not released is left
+    /// after it where the route goes on: with nothing ahead, the robot would be done.
+    fn furthest_released_from(&self, from: u32) -> u32 {
+        let end = self.furthest_from(from);
+        if end < self.last { end - 1 } else { end }
+    }
+
+    /// The last node of a message that starts at `from`.
+    fn furthest_from(&self, from: u32) -> u32 {
+        from.saturating_add(self.most - 1).min(self.last)
     }
 
     /// The order `state`'s robot carries, taken up from its report alone, as after a
@@ -341,6 +410,7 @@ impl OrderBook {
             })
             .collect();
         let lead_in = state.order_id.ends_with(LEAD_IN);
+        let charge = charge_of(state).map_or(Charge::None, |_| Charge::Asked);
         Some(Self {
             id: state.order_id.clone(),
             route: Route {
@@ -363,6 +433,8 @@ impl OrderBook {
             released: until,
             reached: None,
             cancel: None,
+            charge,
+            most: u32::MAX,
         })
     }
 
@@ -461,7 +533,9 @@ impl OrderBook {
         self.sent = Sent {
             update: self.sent.update + 1,
             from: self.sent.until,
-            until: self.released,
+            until: self
+                .released
+                .min(self.furthest_released_from(self.sent.until)),
         };
         self.held = false;
         true
@@ -472,8 +546,9 @@ impl OrderBook {
     #[must_use]
     pub fn message(&self, header: Header) -> Order {
         let first = self.sent.from;
-        let nodes = (first..=self.last).map(|i| self.node(i)).collect();
-        let edges = (first..self.last).map(|i| self.edge(i)).collect();
+        let end = self.furthest_from(first);
+        let nodes = (first..=end).map(|i| self.node(i)).collect();
+        let edges = (first..end).map(|i| self.edge(i)).collect();
         Order {
             header,
             order_id: self.id.clone(),
@@ -530,18 +605,32 @@ impl OrderBook {
         self.cancel.as_ref().is_some_and(|cancel| cancel.refused)
     }
 
-    /// The instant action that tells the robot to give the order up. Asked for
-    /// again, it is the same action, so one that got through is not done twice, until the
-    /// robot refuses it.
+    /// Whether the robot charges as the order asked. The task lasts on though nothing is
+    /// left of the order.
+    #[must_use]
+    pub fn charging(&self) -> bool {
+        self.charge == Charge::On
+    }
+
+    /// The instant action that tells the robot to give the order up, or to end the charge
+    /// once that is all there is of it. Asked for again, it is the same action, so one
+    /// that got through is not done twice, until the robot refuses it.
     pub fn cancel(&mut self) -> Action {
+        let ends_charge = self.charging();
+        self.cancel.take_if(|c| c.ends_charge != ends_charge);
+        let what = if ends_charge { "uncharge" } else { "cancel" };
         let cancel = self.cancel.get_or_insert_with(|| Cancel {
-            id: format!("{}.cancel", self.id),
+            id: format!("{}.{what}", self.id),
+            ends_charge,
             before: 0,
             refused: false,
         });
         if std::mem::take(&mut cancel.refused) {
             cancel.before += 1;
-            cancel.id = format!("{}.cancel.{}", self.id, cancel.before);
+            cancel.id = format!("{}.{what}.{}", self.id, cancel.before);
+        }
+        if ends_charge {
+            return instant(STOP_CHARGING, cancel.id.clone());
         }
         Action {
             action_type: "cancelOrder".to_owned(),
@@ -574,6 +663,11 @@ impl OrderBook {
         self.note_progress(state);
 
         let cleared = state.node_states.is_empty() && state.edge_states.is_empty();
+        if self.charge != Charge::None
+            && let Some(outcome) = self.read_charge(state, cleared)
+        {
+            return outcome;
+        }
         if cleared && self.arrived(state) && self.all_actions(state, ActionStatus::Finished) {
             return Outcome::Done;
         }
@@ -613,6 +707,35 @@ impl OrderBook {
             return Outcome::Refused(why);
         }
         Outcome::UnderWay
+    }
+
+    /// Reads what became of the charge once the robot is at the charger; `None` before.
+    /// The robot is done with the action as soon as it charges, and the fleet with the
+    /// task only once it ends the charge, or the robot does with its battery full.
+    fn read_charge(&mut self, state: &State, cleared: bool) -> Option<Outcome> {
+        let power = state.power_supply.filter(|_| cleared);
+        if power.is_some_and(|p| p.charging) {
+            self.charge = Charge::On;
+            if let Some(cancel) = self.cancel.as_mut().filter(|c| c.ends_charge) {
+                let mut listed = state.instant_action_states.iter();
+                cancel.refused |= listed
+                    .any(|a| a.action_id == cancel.id && a.action_status == ActionStatus::Failed);
+            }
+            return Some(Outcome::UnderWay);
+        }
+        if let (Charge::On, Some(power)) = (self.charge, power) {
+            return Some(if self.cancel.is_some() {
+                Outcome::Cancelled
+            } else if power.state_of_charge >= FULL_PERCENT {
+                Outcome::Done
+            } else {
+                Outcome::Failed("the robot stopped charging before it was full".to_owned())
+            });
+        }
+        // Begun, by its word, with no word yet that it charges. The fleet watches the
+        // battery, and calls off a charge that does not raise it.
+        let begun = cleared && charge_of(state) == Some(ActionStatus::Finished);
+        (begun && self.cancel.is_none()).then_some(Outcome::UnderWay)
     }
 
     /// Reads which update the robot holds and how far that releases it. What was sent

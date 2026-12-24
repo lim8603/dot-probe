@@ -445,6 +445,12 @@ pub struct Timing {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProtocolLimits {
+    /// The longest arrays the robot takes, by the array's path. 0 is no limit.
+    #[serde(
+        rename = "maximumArrayLengths",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub maximum_array_lengths: std::collections::BTreeMap<String, serde_json::Value>,
     pub timing: Timing,
 }
 

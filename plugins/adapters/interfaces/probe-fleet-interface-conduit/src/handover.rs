@@ -367,6 +367,7 @@ fn drive_from_pb(drive: &pb::AnnouncedDrive) -> Option<AnnouncedDrive> {
 pub fn announce_from_pb(msg: &pb::RobotAnnounce) -> Option<RobotAnnounce> {
     let robot_id = Uuid::parse_str(&msg.robot_id).ok()?;
     (!msg.boot_id.is_empty()).then(|| RobotAnnounce {
+        unsaid: Vec::new(),
         robot_id,
         boot_id: msg.boot_id.clone(),
         software_version: msg.software_version.clone(),
@@ -598,6 +599,7 @@ mod tests {
         );
 
         let announce = RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id: Uuid::new_v4(),
             boot_id: "boot-7".into(),
             software_version: "1.2.3".into(),
@@ -642,6 +644,7 @@ mod tests {
     #[test]
     fn a_hardware_ceiling_survives_the_wire() {
         let bounded = RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id: Uuid::new_v4(),
             boot_id: "boot-7".into(),
             software_version: "1.2.3".into(),
@@ -671,6 +674,7 @@ mod tests {
     #[test]
     fn a_drive_without_kinematics_reads_as_none() {
         let mut msg = announce_to_pb(&RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id: Uuid::new_v4(),
             boot_id: "b".into(),
             software_version: "1".into(),

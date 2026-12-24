@@ -378,6 +378,7 @@ mod tests {
     fn announced(boot: &str, announcement: u64) -> HandoverInput {
         HandoverInput {
             announce: Some(RobotAnnounce {
+                unsaid: Vec::new(),
                 robot_id: Uuid::nil(),
                 boot_id: boot.into(),
                 software_version: "1".into(),

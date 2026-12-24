@@ -194,6 +194,11 @@ pub struct RobotAnnounce {
     pub model: String,
     /// What is actually fitted.
     pub capabilities: Vec<String>,
+    /// Fitted capabilities its channel has no way to say, whether it has them or not:
+    /// for these the roster's word is taken. Empty over a channel that says them all.
+    /// See ADR-088.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaid: Vec<String>,
     /// Its wall clock when it announced, Unix ms, UTC.
     pub announced_at_ms: i64,
     /// How its model drives into a dock, so the fleet gives a dock's work only

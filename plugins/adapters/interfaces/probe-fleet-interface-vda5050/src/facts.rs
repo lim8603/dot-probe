@@ -9,6 +9,7 @@ use probe_motion::drive_limits::Axes;
 use uuid::Uuid;
 
 use crate::messages::{Factsheet, Support};
+use crate::work::{START_CHARGING, STOP_CHARGING};
 
 /// How far off a link's axis (mrad) a robot is taken to hold its heading: the
 /// factsheet has no field for it. Five degrees, as our own models announce.
@@ -27,6 +28,8 @@ pub struct Facts {
     reads: HashSet<String>,
     /// The actions the robot does, each with where it may be asked for.
     actions: HashMap<String, Vec<String>>,
+    /// How many nodes of an order the robot takes; `None` when it names no limit.
+    pub most_nodes: Option<u32>,
     /// Seconds: the shortest time the robot leaves between two states.
     pub min_state_interval: f64,
     /// Seconds: the shortest time the fleet may leave between two orders.
@@ -46,6 +49,14 @@ impl Facts {
         let positive = |v: f64| Some(v).filter(|v| v.is_finite() && *v > 0.0);
         let seconds = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
         let features = &sheet.protocol_features;
+        let most = |path: &str| {
+            let given = sheet.protocol_limits.maximum_array_lengths.get(path);
+            let given = given.and_then(serde_json::Value::as_u64).filter(|n| *n > 0);
+            given.map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+        };
+        // What the robot holds of an order it says by another.
+        let held = most("state.nodeStates");
+        let by_edges = most("order.edges").map(|edges| edges.saturating_add(1));
         Self {
             model: sheet.type_specification.series_name.clone(),
             version: sheet.header.version.clone(),
@@ -69,6 +80,11 @@ impl Facts {
                 .iter()
                 .map(|a| (a.action_type.clone(), a.action_scopes.clone()))
                 .collect(),
+            most_nodes: most("order.nodes")
+                .into_iter()
+                .chain(by_edges)
+                .chain(held)
+                .min(),
             min_state_interval: seconds(sheet.protocol_limits.timing.minimum_state_interval),
             min_order_interval: seconds(sheet.protocol_limits.timing.minimum_order_interval),
         }
@@ -99,6 +115,13 @@ impl Facts {
         self.does(action, "INSTANT")
     }
 
+    /// Whether the robot charges when an order asks it to, and ends that when told at
+    /// once: the fleet decides how long it charges.
+    #[must_use]
+    pub fn charges(&self) -> bool {
+        self.does_on_node(START_CHARGING) && self.does_at_once(STOP_CHARGING)
+    }
+
     fn does(&self, action: &str, scope: &str) -> bool {
         self.actions
             .get(action)
@@ -110,8 +133,9 @@ impl Facts {
     /// partway, to stop partway along one, and to hold a speed below that of the
     /// links it was already released on.
     ///
-    /// Only what is fitted is compared with the roster, and of that a factsheet says
-    /// one thing: that the robot takes payloads.
+    /// Only what is fitted is compared with the roster. Of that a factsheet says whether
+    /// the robot takes payloads and whether it charges at a charger it signals with. It
+    /// has no field for what the robot signals over, nor for a load sensor.
     #[must_use]
     pub fn announce(&self, robot_id: Uuid, boot_id: &str, now_ms: i64) -> RobotAnnounce {
         let handles_loads = self.does_on_node("pick") && self.does_on_node("drop");
@@ -121,10 +145,21 @@ impl Facts {
             software_version: format!("VDA 5050 {}", self.version),
             contract_version: CONTRACT_VERSION,
             model: self.model.clone(),
-            capabilities: handles_loads
-                .then(|| capability::LOAD_HANDLING.to_owned())
-                .into_iter()
-                .collect(),
+            capabilities: [
+                (handles_loads, capability::LOAD_HANDLING),
+                (self.charges(), capability::CHARGE_CONTACTOR),
+            ]
+            .into_iter()
+            .filter(|(fitted, _)| *fitted)
+            .map(|(_, name)| name.to_owned())
+            .collect(),
+            unsaid: [
+                capability::PAYLOAD_PRESENCE_DETECTION,
+                capability::PIO_RF,
+                capability::PIO_IR,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
             announced_at_ms: now_ms,
             drive: self.kinematics.map(|kinematics| AnnouncedDrive {
                 kinematics,

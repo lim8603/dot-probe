@@ -164,6 +164,40 @@ fn the_first_order_releases_up_to_the_node_the_fleet_named() {
 
 /// An update starts at the last node of the base before it, whose content it
 /// repeats, and numbers on from there.
+/// A long route goes out in parts to a robot that names how many nodes it takes. It is
+/// driven to its end all the same.
+#[test]
+fn an_order_stays_within_what_the_robot_takes() {
+    let mut book = book(50, 49, vec![pick()]);
+    book.limit_nodes(Some(20));
+    let mut at = 0;
+    for update in 0.. {
+        let order = book.message(header());
+        assert_eq!(order.order_update_id, update);
+        assert!(order.nodes.len() <= 10, "{}", order.nodes.len());
+        assert_eq!(order.edges.len() + 1, order.nodes.len());
+        assert_eq!(order.nodes[0].sequence_id, 2 * at, "stitched on");
+        at = released(&order).0.into_iter().max().unwrap() / 2;
+        let ends = at == 49;
+        let last = order.nodes.last().unwrap();
+        assert_eq!(!last.actions.is_empty(), ends, "the pick is at the end");
+        let state = holding(&order, 2 * at);
+        if ends {
+            break;
+        }
+        assert_eq!(book.read(&state), Outcome::UnderWay);
+        assert!(book.advance());
+    }
+}
+
+/// A robot that names no limit is told the whole way at once.
+#[test]
+fn an_order_with_no_limit_goes_out_whole() {
+    let mut book = book(50, 0, Vec::new());
+    book.limit_nodes(None);
+    assert_eq!(book.message(header()).nodes.len(), 50);
+}
+
 #[test]
 fn an_update_is_stitched_on_at_the_end_of_the_base() {
     let mut book = book(5, 2, Vec::new());

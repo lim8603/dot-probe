@@ -519,6 +519,7 @@ fn on_its_route(
     };
     if releases {
         robot.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id: *id,
             boot_id: "b".into(),
             software_version: "1".into(),

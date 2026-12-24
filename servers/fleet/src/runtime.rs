@@ -7930,6 +7930,7 @@ mod tests {
                 .unwrap();
             announce_tx
                 .send(probe_fleet_interface::RobotAnnounce {
+                    unsaid: Vec::new(),
                     robot_id,
                     boot_id: "boot-1".to_owned(),
                     software_version: "1.0.0".to_owned(),
@@ -8134,6 +8135,7 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(port)));
         announces
             .send(probe_fleet_interface::RobotAnnounce {
+                unsaid: Vec::new(),
                 robot_id: robot,
                 boot_id: announced_boot.to_owned(),
                 software_version: "1.0.0".to_owned(),

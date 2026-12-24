@@ -125,6 +125,7 @@ impl Bench {
                                    "maximumDeceleration": 0.5, "width": 0.6, "length": 0.9},
             "protocolFeatures": {"optionalParameters": reads, "mobileRobotActions": [
                 act("pick", "NODE"), act("drop", "NODE"), act("clearInstantActions", "INSTANT"),
+                act("startCharging", "NODE"), act("stopCharging", "INSTANT"),
             ]},
         });
         self.hear("factsheet", &sheet);
@@ -359,7 +360,7 @@ fn a_robot_that_connects_is_announced_and_takes_the_handover() {
         panic!("{announced:?}")
     };
     assert!(announce.speaks_contract());
-    assert_eq!(announce.capabilities, ["load_handling"]);
+    assert_eq!(announce.capabilities, ["load_handling", "charge_contactor"]);
     let drive = announce.drive.as_ref().unwrap();
     assert!(drive.follows_curves && !drive.takes_speed_caps && !drive.stops_on_links);
 
@@ -1118,6 +1119,25 @@ fn the_end_of_a_pause_is_told_no_more_once_the_robot_left_it() {
     assert_eq!(pauses(&sent), [""; 0], "{sent:?}");
 }
 
+/// A person may have paused the robot just before the pause of traffic's it brakes for as
+/// the fleet restarts.
+#[test]
+fn a_restarted_fleet_ends_no_pause_the_robot_brakes_for() {
+    let mut bench = Bench::new();
+    bench.lists("startPause", "old.hold.3", "RUNNING");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.stay(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.stay(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    assert!(codes(&bench.report()).contains(PAUSED_AT_ROBOT));
+}
+
 /// The link drops while traffic holds the robot. After a dead spot traffic lets it go; a
 /// robot long unheard may stand in a pause of a person's by then.
 #[test]
@@ -1636,6 +1656,175 @@ fn a_stop_taken_back_outlives_one_of_a_run_before() {
         reason(bench.dispatch(&task(&["A", "B"], 1))),
         EMERGENCY_STOP
     );
+}
+
+/// The robot at a charger is done with `order` and says whether it charges, and how full
+/// it is.
+fn at_charger(bench: &mut Bench, order: &Order, charging: bool, percent: f64) {
+    bench.state["powerSupply"] = json!({"stateOfCharge": percent, "charging": charging});
+    let end = order.nodes.last().unwrap();
+    bench.state["lastNodeId"] = json!(end.node_id);
+    bench.state["lastNodeSequenceId"] = json!(end.sequence_id);
+    bench.state["orderId"] = json!(order.order_id);
+    bench.state["orderUpdateId"] = json!(order.order_update_id);
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.state["actionStates"] =
+        json!([{"actionId": end.actions[0].action_id, "actionStatus": "FINISHED"}]);
+    bench.say();
+}
+
+/// The robot charges for the fleet's task, which it was sent as an order.
+fn charging() -> (Bench, TaskSpec, Order) {
+    let mut bench = Bench::ready();
+    bench.state["lastNodeId"] = json!("A");
+    bench.say();
+    let mut task = TaskSpec::new(Uuid::from_u128(7), "charge");
+    task.layout = Some(layout_ref());
+    let mut receipt = bench.dispatch(&task);
+    let order = bench.orders().remove(0);
+    let ends: Vec<_> = order.nodes.iter().map(|n| n.node_id.as_str()).collect();
+    assert_eq!(ends, ["A"], "where it stands");
+    let actions = &order.nodes[0].actions;
+    assert_eq!(actions[0].action_type, "startCharging");
+    assert!(actions[0].action_parameters.is_empty());
+    at_charger(&mut bench, &order, true, 40.0);
+    assert_eq!(accepted(&mut receipt), Some(true));
+    (bench, task, order)
+}
+
+/// The robot is done with the order once it charges. The fleet's task goes on until the
+/// fleet ends the charge, and only then.
+#[test]
+fn a_charge_lasts_until_the_fleet_ends_it() {
+    let (mut bench, task, order) = charging();
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(task.task_id));
+    assert!(robot.completed_tasks.is_empty());
+    assert!(bench.events().is_empty());
+    let next = bench.dispatch(&self::task(&["A", "B"], 1));
+    assert_ne!(reason(next), "", "it charges");
+
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    let sent = bench.instants();
+    let kinds: Vec<_> = sent.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(kinds, ["stopCharging"]);
+    bench.say();
+    assert!(bench.events().is_empty(), "it charges still");
+    bench.lists("stopCharging", &sent[0].1, "FINISHED");
+    at_charger(&mut bench, &order, false, 80.0);
+    assert_eq!(bench.failure(), CANCELLED);
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, None);
+    assert!(robot.completed_tasks.is_empty());
+    let mut next = bench.dispatch(&self::task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert_eq!(accepted(&mut next), Some(true));
+}
+
+/// A robot that refuses to end its charge is asked by another action.
+#[test]
+fn a_refused_end_of_a_charge_is_asked_for_again() {
+    let (mut bench, task, _) = charging();
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    let stop = bench.instant_of("stopCharging");
+    bench.lists("stopCharging", &stop, "FAILED");
+    bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    assert_ne!(bench.instant_of("stopCharging"), stop);
+}
+
+/// The charger or the robot may end the charge: with the battery full that is its end,
+/// and otherwise the fleet hears that it failed.
+#[test]
+fn a_charge_the_robot_ends_is_told() {
+    let (mut bench, task, order) = charging();
+    at_charger(&mut bench, &order, false, 99.0);
+    assert!(bench.events().is_empty());
+    assert_eq!(bench.report().completed_tasks, [task.task_id]);
+
+    let (mut bench, _, order) = charging();
+    at_charger(&mut bench, &order, false, 50.0);
+    assert!(bench.failure().contains("stopped charging"));
+}
+
+/// The order was called off before the robot charged: that is a cancel like any other.
+#[test]
+fn a_charge_called_off_before_it_began_is_a_cancel() {
+    let mut bench = Bench::ready();
+    bench.state["lastNodeId"] = json!("A");
+    bench.say();
+    let mut task = TaskSpec::new(Uuid::from_u128(7), "charge");
+    task.layout = Some(layout_ref());
+    let _ = bench.dispatch(&task);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let cancel = Interrupt::CancelTask {
+        task_id: task.task_id,
+    };
+    assert!(bench.interrupt(&cancel));
+    bench.instant_of("cancelOrder");
+    // It crossed the beginning of the charge.
+    at_charger(&mut bench, &order, true, 40.0);
+    bench.pass(AGAIN_AFTER);
+    bench.instant_of("stopCharging");
+    at_charger(&mut bench, &order, false, 41.0);
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
+/// A fleet that restarts finds the robot charging with nothing left of its order. The
+/// task is under way, and can be ended.
+#[test]
+fn a_restarted_fleet_goes_on_with_a_charge() {
+    let (before, task, order) = charging();
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(task.task_id));
+    assert!(robot.completed_tasks.is_empty());
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    bench.instant_of("stopCharging");
+    at_charger(&mut bench, &order, false, 60.0);
+    assert_eq!(bench.failure(), CANCELLED);
+
+    // Ended while no fleet ran: not done, and not under way.
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["powerSupply"]["charging"] = json!(false);
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, None);
+    assert!(robot.completed_tasks.is_empty());
+}
+
+/// A factsheet has no field for what the robot signals with equipment over: that is not
+/// said to be missing. That it cannot charge is.
+#[test]
+fn a_robot_is_announced_with_what_its_factsheet_cannot_say() {
+    use probe_fleet_interface::types::capability::{CHARGE_CONTACTOR, LOAD_HANDLING, PIO_IR};
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    let announced = bench.take(|out| match out {
+        Out::Announce(announce) => Some((**announce).clone()),
+        _ => None,
+    });
+    let announced = announced.last().unwrap();
+    assert_eq!(announced.capabilities, [LOAD_HANDLING, CHARGE_CONTACTOR]);
+    assert!(announced.unsaid.iter().any(|c| c == PIO_IR));
 }
 
 /// The robot begins to leave traffic's pause and then refuses: that is still traffic's

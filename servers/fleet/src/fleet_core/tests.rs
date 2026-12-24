@@ -1469,6 +1469,7 @@ pub(super) fn on_boot(mut robot: RobotInput, boot: &str, taken: Option<&str>) ->
 /// `robot` having announced `boot`.
 pub(super) fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
     robot.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
+        unsaid: Vec::new(),
         robot_id: robot.robot_id,
         boot_id: boot.into(),
         software_version: "1".into(),

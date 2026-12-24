@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::handover::PATH_DROPPED;
+use probe_fleet_interface::handover::{CANCELLED, PATH_DROPPED};
 use probe_fleet_interface::{
     AdapterAck, BundleNotice, DispatchReceipt, EMERGENCY_STOP, EquipmentStep, InitRobot, Interrupt,
     LayoutRef, RobotStateUpdated, RobotTaskEvent, TaskSpec, route_hash,
@@ -840,6 +840,9 @@ impl Play {
 
     fn end_failed(&mut self, error: &str) {
         let job = self.job.take().unwrap();
+        // How a charge ends.
+        let charged = job.spec.task_type == "charge" && error == CANCELLED;
+        self.done_in_calm += u32::from(charged && self.calm());
         let done = self.truly_done.contains(&job.spec.task_id);
         // An order with its action ahead cannot be told more after a restart.
         let cannot_be_told = job.restored && job.spec.equipment.is_some();
@@ -939,6 +942,21 @@ impl Play {
             None => {}
         }
         let more = self.dice.once_in(10);
+        let charged = self.dice.once_in(60);
+        let job = self.job.as_mut().unwrap();
+        // The fleet ends a charge; the robot is told so until it has.
+        if job.spec.task_type == "charge" && job.receipt.is_none() && (charged || job.called_off) {
+            let anew = !job.called_off;
+            job.called_off = true;
+            let task_id = job.spec.task_id;
+            if anew || self.now >= self.retry_at {
+                self.retry_at = self.now + 1.0;
+                self.interrupt(&Interrupt::CancelTask { task_id });
+            }
+            if self.job.is_none() {
+                return;
+            }
+        }
         let job = self.job.as_mut().unwrap();
         let last = u32::try_from(job.spec.route.len() - 1).unwrap();
         if more && job.receipt.is_none() && job.released < last {
@@ -1004,6 +1022,7 @@ impl Play {
         self.tasks += 1;
         let laden = !self.robot.events().loads.is_empty();
         let kind = match (self.dice.once_in(2), laden) {
+            _ if self.dice.once_in(6) => "charge",
             (true, _) => "navigate",
             (false, true) => "drop",
             (false, false) => "pick",

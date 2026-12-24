@@ -33,9 +33,9 @@ use crate::messages::{
     Action, ActionState, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState, Factsheet,
     Header, InstantActions, State,
 };
-use crate::order::{OrderBook, Outcome, finished_in};
+use crate::order::{OrderBook, Outcome, charges_for_order, finished_in};
 use crate::report::{Progress, has_map, robot_state};
-use crate::work::{instant, task_actions};
+use crate::work::{CHARGE, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
@@ -434,7 +434,8 @@ impl RobotLink {
         self.note_stop(&state);
         self.said = self.connected;
         if self.said {
-            self.in_doubt = state.paused && (self.in_doubt || self.unheard(now));
+            let stands = state.paused || pauses(&state);
+            self.in_doubt = stands && (self.in_doubt || self.unheard(now));
             self.known = Some(now.at);
             self.unwanted_since.get_or_insert(now.at);
         }
@@ -443,7 +444,7 @@ impl RobotLink {
             self.settle_pause(&state, now, out);
         }
         if self.job.is_none()
-            && under_way(&state)
+            && (under_way(&state) || charges_for_order(&state))
             && let Some(order) = OrderBook::resumed(&state)
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {
@@ -660,7 +661,7 @@ impl RobotLink {
             return;
         }
         let leaving = leaves(state);
-        if self.let_go && !self.by_person && self.held_by_traffic(state) {
+        if self.let_go && !self.by_person && !self.in_doubt && self.held_by_traffic(state) {
             self.go_since.get_or_insert(now.at);
             if !leaving && !self.waits_to_ask(GO, now) {
                 self.ask_pause("stopPause", GO, now, out);
@@ -925,7 +926,14 @@ impl RobotLink {
                 action.action_type
             )));
         }
+        if task.task_type == CHARGE && !facts.charges() {
+            return Err(refused(
+                "the robot's factsheet does not list stopCharging as an instant action, so the fleet could not end the charge",
+            ));
+        }
         let ids = match (&task.route[..], &task.equipment, &task.target) {
+            // At a charger the fleet commands, where the drive before this one ended.
+            ([], None, None) if task.task_type == CHARGE => vec![state.last_node_id.clone()],
             ([], Some(step), _) => vec![step.contact_node.clone()],
             ([], None, Some(target)) => vec![target.place().to_owned()],
             (route, ..) => route.to_vec(),
@@ -946,8 +954,9 @@ impl RobotLink {
             }
         }
         let released = task.released_until.unwrap_or(u32::MAX);
-        let order = OrderBook::new(task.task_id, task.attempt, route, actions, released)
+        let mut order = OrderBook::new(task.task_id, task.attempt, route, actions, released)
             .map_err(|e| refused(&e.to_string()))?;
+        order.limit_nodes(facts.most_nodes);
         let (answer, answers) = mpsc::channel();
         self.job = Some(Job {
             task: task.task_id,
@@ -1332,6 +1341,7 @@ impl RobotLink {
             && let Some(ahead) = job.order.unknown_ahead()
             && let Ok(route) = layout.route(&ahead, None, facts)
         {
+            job.order.limit_nodes(facts.most_nodes);
             job.order.learn(route);
         }
     }
@@ -1484,6 +1494,9 @@ impl RobotLink {
             }
         });
         let mut robot = robot_state(state, self.robot_id, progress);
+        if let Some(job) = job.filter(|job| job.order.charging()) {
+            robot.executing_task = Some(job.task);
+        }
         robot.completed_tasks = self.finished.iter().copied().collect();
         robot.held_route = job
             .and_then(|job| job.held.as_ref())
@@ -1664,6 +1677,12 @@ fn under_way(state: &State) -> bool {
 fn lists_for(state: &State, why: &str) -> bool {
     let mut listed = state.instant_action_states.iter();
     listed.any(|a| is_for(&a.action_id, why))
+}
+
+/// Whether the robot brakes for a pause the fleet asked for.
+fn pauses(state: &State) -> bool {
+    let mut listed = state.instant_action_states.iter();
+    listed.any(|a| asked_as(&a.action_id, &[HOLD, STOP]).is_some() && !ended(a.action_status))
 }
 
 /// Whether the robot is at the end of a pause and not through with it.

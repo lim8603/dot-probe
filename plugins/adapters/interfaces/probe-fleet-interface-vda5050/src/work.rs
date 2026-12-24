@@ -5,6 +5,13 @@ use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
 
 use crate::messages::{Action, ActionParameter, BlockingType};
 
+/// The action that has a robot charge. It is done once charging has begun.
+pub const START_CHARGING: &str = "startCharging";
+/// The action that ends it.
+pub const STOP_CHARGING: &str = "stopCharging";
+/// The fleet's task of charging, which lasts until the fleet calls it off.
+pub const CHARGE: &str = "charge";
+
 /// The actions a robot does on the last node of `task`'s route: none for a task
 /// that only drives. The order gives them their ids.
 ///
@@ -30,6 +37,10 @@ pub fn task_actions(task: &TaskSpec) -> Result<Vec<Action>, AdapterError> {
     if task.task_type == "navigate" {
         return Ok(Vec::new());
     }
+    if task.task_type == CHARGE {
+        // The standard gives it no parameter: the robot charges where it stands.
+        return Ok(vec![hard(instant(START_CHARGING, String::new()))]);
+    }
     let mut parameters = Vec::new();
     if let Some(step) = &task.equipment {
         parameters.push(ActionParameter {
@@ -44,6 +55,12 @@ pub fn task_actions(task: &TaskSpec) -> Result<Vec<Action>, AdapterError> {
         blocking_type: BlockingType::Hard,
         action_parameters: parameters,
     }])
+}
+
+/// `action`, with nothing else done beside it.
+const fn hard(mut action: Action) -> Action {
+    action.blocking_type = BlockingType::Hard;
+    action
 }
 
 /// The upstream's own data on the task, one parameter to an entry: the names
