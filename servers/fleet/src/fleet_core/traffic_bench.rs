@@ -2821,6 +2821,64 @@ fn a_row_ending_inside_a_zone_is_not_entered_while_the_way_out_is_held() {
     assert_eq!(first_let_on(world(), &AISLE, &docked).0, 6);
 }
 
+/// A robot let on past the row's end, `G`, and leaving clear of the zone bars the
+/// way through the row all the same: the robot behind it could wait nowhere on
+/// the row, so it asks for no zone, and `B` crosses that zone off the row.
+#[test]
+fn a_robot_waits_short_of_a_row_for_one_leaving_its_end() {
+    let (mut nodes, mut links) = aisle_of_docks();
+    nodes.extend([
+        at("G0", 6.0, 1.0),
+        at("H", 7.0, 0.0),
+        at("I", 8.0, 0.0),
+        at("B0", 3.0, -2.0),
+        at("B1", 3.0, -1.0),
+        at("B2", 4.0, -1.0),
+        at("B3", 4.0, -2.0),
+    ]);
+    links.extend([
+        link("G0G", "G0", "G"),
+        link("GH", "G", "H"),
+        link("HI", "H", "I"),
+        link("B01", "B0", "B1"),
+        link("B12", "B1", "B2"),
+        link("B23", "B2", "B3"),
+    ]);
+    let docked = [
+        ("C1", "D1"),
+        ("C2", "D2"),
+        ("C3", "D3"),
+        ("C4", "D4"),
+        ("C5", "D5"),
+    ];
+    let mut zone = columns("Z", 0.5, 5.5);
+    zone.polygon.vertices = [(0.5, -1.5), (5.5, -1.5), (5.5, 0.5), (0.5, 0.5)]
+        .map(|(x, y)| [x * STEP, y * STEP])
+        .to_vec();
+    let mut scene = Scene::new(nodes, &links, vec![zone]).robot("H", &["G0", "G", "H", "I"]);
+    for (name, node) in docked {
+        scene = scene.idle(name, node);
+    }
+    let scene = scene
+        .robot("A", &["P", "E1", "E2", "E3", "E4", "E5", "G", "H"])
+        .robot("B", &["B0", "B1", "B2", "B3"]);
+    let mut core = scene.core();
+    let places = scene.places();
+    let mut bots = scene.bots(false);
+    for bot in &mut bots {
+        bot.start(&mut core, &places, 0);
+    }
+    let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+    let id = |name: &str| bots.iter().find(|bot| bot.name == name).expect(name).id;
+    let (a, h) = (id("A"), id("H"));
+    core.gate_traffic(&inputs[..1]);
+    core.gate_traffic(&inputs);
+    assert!(core.releases[&h].until > 1, "let on past `G`");
+    assert_eq!(core.releases[&a].until, 0);
+    assert_eq!(core.node_waits[&a].holders, [h]);
+    assert_eq!(core.releases[&id("B")].until, 3, "through the zone");
+}
+
 /// A robot that would not set off asks for no zone: called back it is let no
 /// further, and `C`, let on across its way short of the zone, holds it where it
 /// is. The zone it would have been granted goes to the robot behind it the same
@@ -2939,66 +2997,6 @@ fn a_row_of_occupied_chargers_is_not_entered_while_its_end_is_held() {
             .get("A")
             .is_some_and(|at| at.starts_with("at P")),
         "{outcome:#?}"
-    );
-}
-
-/// A charge due to end but held, a robot driving through the entry node `E`,
-/// takes `E` from the robots let on after it: the next waits short of `E`, so the
-/// charge ends once the first has gone, however many follow.
-#[test]
-fn a_charge_held_at_its_end_lets_no_further_robot_through_its_entry() {
-    let (charging, passing, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    let (mut core, mut at_charger) = charging_off_a_line(charging);
-    let by = ["P", "E", "G"].map(str::to_owned);
-    let next = Uuid::new_v4();
-    let held_for_next = |core: &FleetCore, at_charger: &RobotInput| {
-        let holds = core.node_holds(std::slice::from_ref(at_charger), &HashMap::new());
-        let world = core.world.as_ref().expect("a world");
-        holds
-            .first_held(&by, 0, 2, next, world)
-            .map(|held| (held.index, held.holders))
-    };
-    assert_eq!(held_for_next(&core, &at_charger), None, "still charging");
-    core.take_route(passing, task, by.to_vec(), (-STEP, 0.0));
-    core.releases.insert(
-        passing,
-        RouteRelease {
-            task,
-            attempt: 1,
-            until: 2,
-            revision: 1,
-            floor: 0,
-            doors: Vec::new(),
-            short_since: None,
-            route_hash: String::new(),
-        },
-    );
-    let mut first = handed_over(
-        input(passing, -STEP / 2.0, 0.0, false),
-        CONTRACT_VERSION,
-        &[],
-    );
-    first.route_next = Some(1);
-    first.reported_executing = Some(task);
-    at_charger.battery = 0.95;
-    core.begin_tick(&[at_charger.clone(), first]);
-    core.finish_tick();
-    assert_eq!(
-        core.charge_assignments[&charging].stage,
-        ChargeStage::Charging,
-        "held"
-    );
-    assert_eq!(
-        held_for_next(&core, &at_charger),
-        Some((1, vec![charging])),
-        "short of E"
-    );
-    core.clear_route(passing);
-    core.releases.remove(&passing);
-    core.begin_tick(&[at_charger, input(passing, STEP, 0.0, true)]);
-    assert_eq!(
-        core.charge_assignments[&charging].stage,
-        ChargeStage::Releasing
     );
 }
 

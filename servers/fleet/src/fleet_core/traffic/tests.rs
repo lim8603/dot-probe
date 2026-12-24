@@ -2243,7 +2243,8 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
             .collect()
     };
     order(vec![turn(first, &["Z1"])]);
-    for zones in [&["Z1", "Z2"][..], &["Z1"]] {
+    // On one link the zones are listed as the world lists them, not as met.
+    for zones in [&["Z1", "Z2"][..], &["Z2", "Z1"], &["Z1"]] {
         assert_eq!(
             order(vec![turn(second, &["Z1"]), turn(first, zones)]),
             [first, second]

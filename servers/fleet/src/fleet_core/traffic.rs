@@ -490,11 +490,11 @@ impl FleetCore {
         let (routes, releases) = (&self.routes, &self.releases);
         self.turn_wait_since.retain(|robot, (waited, _)| {
             match waiting.iter().find(|(other, _)| other == robot) {
-                // The zones behind the first may come and go with what stands
-                // past them; the robot waits at the first all the while.
+                // The other zones of a bundle may come and go with what stands
+                // past them; the robot waits for this one all the while.
                 Some((_, now)) => match (now, &*waited) {
                     (WaitedFor::Zones(now), WaitedFor::Zones(waited)) => {
-                        now.first() == waited.first()
+                        now.iter().any(|zone| waited.contains(zone))
                     }
                     _ => now == waited,
                 },
@@ -588,7 +588,8 @@ impl FleetCore {
     /// can go on from it (see [`Self::goes_on`]) is no bar: let in, the robot
     /// waits inside, short of the node, for robots that need nothing it holds.
     /// Kept out, it would stand where it is, as on the node such a robot waits
-    /// for. A robot that may stay on the node or turn into the zones still
+    /// for. Past a row it may stand nowhere on (see [`ReleaseStep::row`]) it could
+    /// not wait inside, so there it is a bar. A robot that may stay on the node or turn into the zones still
     /// bars it, as it may wait for the zones the robot would hold. So does one
     /// that stands there behind other robots: the robot would stand inside
     /// the zones for as long as that queue stood, across the way of every
@@ -608,7 +609,8 @@ impl FleetCore {
         let held = step.way_out(route, release.until, holds, world)?;
         let (short, zones) = step.first.as_ref()?;
         let node = &route[held.index];
-        let leaving = held.index > short + 1
+        let leaving = !step.row
+            && held.index > short + 1
             && held.holders.iter().all(|holder| {
                 self.drives_on_clear(*holder, node, zones, progress, world)
                     && self.goes_on(*holder, node, step.robot, progress)
@@ -787,15 +789,6 @@ impl FleetCore {
             if let Some(node) = no_way_on {
                 if self.charging_at(robot, node) || docked_idle {
                     holds.take_charging(node, robot, world);
-                    // Its charge due to end but the entry node held, it takes the
-                    // node from the robots let on from now: with one after another
-                    // let through it, the node would never be free.
-                    if self.charging_at(robot, node)
-                        && self.back_out_held_since.contains_key(&robot)
-                        && let Some(entry) = world.dock_entry(node)
-                    {
-                        holds.take(entry, robot);
-                    }
                 } else {
                     holds.take_standing(node, robot, world);
                 }
