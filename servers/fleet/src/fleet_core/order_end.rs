@@ -248,6 +248,7 @@ impl FleetCore {
             let id = mission.id();
             self.mission_robot.remove(&id);
             self.named_missions.remove(&id);
+            self.never_picked_up.remove(&id);
             if let Some(unclaimed) = &mut self.unclaimed {
                 unclaimed.missions.remove(&id);
             }

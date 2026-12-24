@@ -925,6 +925,7 @@ impl FleetCore {
             // is already terminal, so those missions resolving cannot re-resolve
             // it (`note_mission_finished` skips terminal orders).
             for mission_id in missions {
+                self.note_pick_given_up(mission_id);
                 match self.withdraw_mission(mission_id) {
                     Ok(pairs) => {
                         interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {

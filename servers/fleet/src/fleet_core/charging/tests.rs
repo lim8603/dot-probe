@@ -879,6 +879,36 @@ fn a_charge_nobody_can_see_rise_does_not_hold_the_charger_for_good() {
     }
 }
 
+/// A charge long at its slow top is not ended for a while without the robot saying its
+/// charge: only once it has gone unsaid for [`CHARGE_NOT_RISING_MS`].
+#[test]
+fn a_charge_at_its_slow_top_is_ended_only_once_long_unsaid() {
+    let robot = Uuid::new_v4();
+    let mut core = charging_core(robot);
+    core.charge_assignments
+        .get_mut(&robot)
+        .expect("charging")
+        .target_soc = 0.98;
+    let at_96 = |count, said| RobotInput {
+        position: (20.0, 0.0),
+        available: false,
+        battery: 0.96,
+        ..charge_report(robot, count, said)
+    };
+    let failed = |core: &FleetCore| core.failed_charges.contains_key(&robot);
+    run_for(&mut core, 1_000, &at_96(1, true));
+    core.clock.advance(CHARGE_NOT_RISING_MS).unwrap();
+    run_for(&mut core, 1_000, &at_96(2, true));
+    assert!(!failed(&core), "slow at the top");
+    run_for(&mut core, SOC_UNKNOWN_AFTER_MS * 2, &at_96(2, false));
+    assert!(!failed(&core), "unsaid for two minutes");
+    let left = CHARGE_NOT_RISING_MS - SOC_UNKNOWN_AFTER_MS * 2;
+    run_for(&mut core, left - 10_000, &at_96(2, false));
+    assert!(!failed(&core), "not unsaid for long enough yet");
+    run_for(&mut core, 10_000, &at_96(2, false));
+    assert!(failed(&core), "unsaid for the whole time");
+}
+
 /// A charge whose `SoC` does not rise for [`CHARGE_NOT_RISING_MS`] is
 /// ended as failed, to be tried again after a wait; one that keeps rising,
 /// however slowly, goes on.

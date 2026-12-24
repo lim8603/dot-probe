@@ -247,6 +247,13 @@ pub(crate) fn hands_over(mission: &Mission) -> bool {
     first_handover(&in_order(mission)).is_some()
 }
 
+/// Whether `mission` ends with a payload aboard: its last pick or drop is a pick.
+pub(crate) fn ends_laden(mission: &Mission) -> bool {
+    let ordered = in_order(mission);
+    let mut kinds = ordered.iter().rev().map(|t| t.task_type());
+    kinds.find(|kind| HANDOVER_STEPS.contains(kind)) == Some("pick")
+}
+
 fn first_handover<'a>(ordered: &[&'a Task]) -> Option<&'a str> {
     let mut kinds = ordered.iter().map(|t| t.task_type());
     kinds.find(|kind| HANDOVER_STEPS.contains(kind))

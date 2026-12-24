@@ -2537,6 +2537,14 @@ pub struct FleetCore {
     /// What each robot's load sensor reads this tick: whether something is aboard. A
     /// robot without a reading, or out of contact, is not in it.
     loads_read: HashMap<Uuid, bool>,
+    /// Robots whose load sensor read something aboard in their last report, those out
+    /// of contact since included.
+    last_read_loaded: HashSet<Uuid>,
+    /// Drops with nothing to put down: the fleet gave up the pick of their payload
+    /// before any of it went to the robot. One leaves once the robot is sent any work,
+    /// which may lead to where the payload is put on it. Not kept across a restart. See
+    /// [`note_pick_given_up`](Self::note_pick_given_up).
+    never_picked_up: HashSet<MissionId>,
     /// Changes an ending order made to [`laden`](Self::laden) since the last
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.
