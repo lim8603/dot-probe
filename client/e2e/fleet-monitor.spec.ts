@@ -2092,11 +2092,11 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   const live = await seedLiveSolution(request, cleanup);
   const warned = { ...WORKING_ROBOT, x: 5, y: 3 };
   const cautioned = { ...READY_ROBOT, x: 5, y: 3 };
-  const seen = (robots: unknown[]) =>
+  const seen = (robots: unknown[], standing = true) =>
     frame({
       robots,
       events: [],
-      alarms: [
+      alarms: !standing ? [] : [
         { ...ACTIVE_ALARMS[0], source: warned.robot_id, grade: 'Warning' },
         { ...ACTIVE_ALARMS[0], source: cautioned.robot_id, grade: 'Caution' },
       ],
@@ -2104,7 +2104,7 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   let socket: { send(message: string): void } | null = null;
   await page.routeWebSocket(WS_URL, (ws) => {
     socket = ws;
-    ws.send(seen([warned]));
+    ws.send(seen([warned], false));
   });
   await page.goto('/fleet');
   await pickLive(page, live.name);
@@ -2115,6 +2115,9 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   const { resolution } = await mapView(page);
   const tagLift = async () =>
     (await drawnOnMap(page, 'robots', warned.robot_id, resolution))?.find((style) => style.text)?.lift ?? 0;
+  // Its name is under it until the alarm comes, though it stands still meanwhile.
+  await expect.poll(tagLift).toBeLessThan(0);
+  socket!.send(seen([warned]));
   await expect.poll(tagLift).toBeGreaterThan(0);
   await expect.poll(() => namedOnMap(page)).toContain(warned.robot_id);
   cautioned.y += (await tagLift()) * resolution;

@@ -44,7 +44,7 @@ import OverviewMap from 'ol/control/OverviewMap';
 import Overlay, { type Positioning } from 'ol/Overlay';
 import { unByKey } from 'ol/Observable';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
-import { measureTextHeight, measureTextWidth } from 'ol/render/canvas';
+import { checkedFonts, measureTextHeight, measureTextWidth } from 'ol/render/canvas';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
 
@@ -301,6 +301,22 @@ export interface RobotMarker {
 function sameMarker(a: RobotMarker, b: RobotMarker): boolean {
   const keys = Object.keys(b) as Array<keyof RobotMarker>;
   return keys.length === Object.keys(a).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
+/**
+ * The heading a marker is drawn at, in whole degrees. Half a degree does not show on an arrow this
+ * size, and a driving robot's heading differs by less than that between most frames.
+ */
+function drawnHeading(marker: RobotMarker): number {
+  return 90 - Math.round((marker.theta * 180) / Math.PI);
+}
+
+/** Whether two markers of one robot are drawn alike, wherever each stands. */
+function looksSame(a: RobotMarker, b: RobotMarker): boolean {
+  return (
+    drawnHeading(a) === drawnHeading(b) &&
+    sameMarker({ ...a, x: 0, y: 0, theta: 0 }, { ...b, x: 0, y: 0, theta: 0 })
+  );
 }
 
 /**
@@ -1691,9 +1707,22 @@ export default function LayoutCanvas({
   useEffect(() => {
     const layer = robotLayerRef.current;
     if (!layer) return;
+    // What each robot was last drawn with. Every robot is styled anew on every frame at 5 Hz, while most
+    // look as they did the frame before and have only moved.
+    let drawn = new WeakMap<object, { marker: RobotMarker; resolution: number; head: string; styles: Style[] }>();
+    // A name is measured for its plate, so a font that arrives late asks for new ones.
+    const forget = () => {
+      drawn = new WeakMap();
+    };
+    checkedFonts.on('propertychange', forget);
     layer.setStyle((feature, resolution) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
+      const head = robotLabelHeadRef.current;
+      const last = drawn.get(feature);
+      if (last && last.resolution === resolution && last.head === head && looksSame(last.marker, marker)) {
+        return last.styles;
+      }
       // An out-of-service robot is drawn grey (ADR-068). The status is not erased (the roster still says
       // Working); only the map puts "takes no new work now" first, because that is a judgement made on
       // the map.
@@ -1721,8 +1750,8 @@ export default function LayoutCanvas({
       const mark = robotMarkOf(marker.kind);
       const parts = robotMarkParts(mark, discSize);
       // `theta` is math CCW; Icon rotation is clockwise with the shape pointing north.
-      const heading = Math.PI / 2 - marker.theta;
-      const label = marker.label.slice(robotLabelHeadRef.current.length);
+      const heading = (drawnHeading(marker) * Math.PI) / 180;
+      const label = marker.label.slice(head.length);
       const name = offDuty ? (offText(label, offLabel) ?? label) : label;
       // Names are placed from the highest z-index down: first every disc and ring, which no name may
       // cover, then the alarm tags by grade, then the usual labels at 0. A tag with no room is dropped
@@ -1873,9 +1902,11 @@ export default function LayoutCanvas({
           }),
         );
       }
+      drawn.set(feature, { marker, resolution, head, styles });
       return styles;
     });
     layer.changed();
+    return () => checkedFonts.un('propertychange', forget);
     // `offLabel`: when the locale changes, the label word of disabled robots must be redrawn.
   }, [selectedRobotId, theme, extent, offLabel]);
 
