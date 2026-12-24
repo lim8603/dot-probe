@@ -586,12 +586,18 @@ impl OrderBook {
         if let Some(cancel) = &mut self.cancel {
             // A robot told to give up says so by clearing the order and letting its
             // actions end, whatever becomes of the instant action itself.
-            if cleared && !busy && !state.driving {
+            let mut listed = state.instant_action_states.iter();
+            let answer = listed.find(|a| a.action_id == cancel.id);
+            let at_it = answer.is_some_and(|a| {
+                !matches!(
+                    a.action_status,
+                    ActionStatus::Finished | ActionStatus::Failed
+                )
+            });
+            if cleared && !busy && !state.driving && !at_it {
                 return Outcome::Cancelled;
             }
-            let mut listed = state.instant_action_states.iter();
-            cancel.refused =
-                listed.any(|a| a.action_id == cancel.id && a.action_status == ActionStatus::Failed);
+            cancel.refused = answer.is_some_and(|a| a.action_status == ActionStatus::Failed);
             return Outcome::UnderWay;
         }
         if let Some(why) = self.failure(state) {

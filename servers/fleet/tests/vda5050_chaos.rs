@@ -15,7 +15,9 @@ use probe_fleet_interface::{
     AdapterAck, BundleNotice, DispatchReceipt, EMERGENCY_STOP, EquipmentStep, InitRobot, Interrupt,
     LayoutRef, RobotStateUpdated, RobotTaskEvent, TaskSpec, route_hash,
 };
-use probe_fleet_interface_vda5050::link::{Layouts, Now, Out, RobotLink, STOPPED_BY_PAUSE};
+use probe_fleet_interface_vda5050::link::{
+    Layouts, Now, Out, PAUSED_AT_ROBOT, RobotLink, STOPPED_BY_PAUSE,
+};
 use probe_vda_robot::catalogue::factsheet;
 use probe_vda_robot::message::{ActionState, ActionStatus, Events, Header};
 use probe_vda_robot::robot::Robot;
@@ -38,6 +40,10 @@ const CHAOS_S: f64 = 90.0;
 const CALM_S: f64 = 90.0;
 /// How often the fleet asks for its stop again, as long as it stands.
 const STOP_EVERY_S: f64 = 1.0;
+/// The fleet takes a robot unheard for as long for gone, and asks nothing of it.
+const SILENT_AFTER_S: f64 = 10.0;
+/// How long the robot may stand with nothing to say why.
+const SAID_WITHIN_S: f64 = 45.0;
 /// How long the fleet lets a robot say nothing of work it gave it.
 const LOST_AFTER_S: f64 = 25.0;
 
@@ -96,13 +102,6 @@ fn why(action_id: &str) -> Option<&str> {
     action_id.split('.').nth(1)
 }
 
-/// The fleet run and number in the id of an instant action.
-fn numbered(action_id: &str) -> (&str, u64) {
-    let mut parts = action_id.split('.');
-    let run = parts.next().unwrap();
-    (run, parts.nth(1).and_then(|n| n.parse().ok()).unwrap_or(0))
-}
-
 /// The id and type of the action in a message.
 fn action_of(payload: &[u8]) -> (String, String) {
     let message: Value = serde_json::from_slice(payload).unwrap();
@@ -145,8 +144,10 @@ struct Play {
     robot: Robot,
     robot_id: Uuid,
     /// What is on its way to the fleet and to the robot.
-    up: VecDeque<(&'static str, Value)>,
-    down: VecDeque<(&'static str, Vec<u8>)>,
+    up: VecDeque<(&'static str, Value, f64)>,
+    down: VecDeque<(&'static str, Vec<u8>, f64)>,
+    /// The most a message is on its way.
+    lag: f64,
     said: Option<(Events, f64)>,
     headers: u32,
     /// The robot is off the broker until then.
@@ -184,12 +185,19 @@ struct Play {
     stops_over: BTreeSet<String>,
     /// A person paused the robot at its panel, and did not end it yet.
     person_paused: bool,
+    person_at: f64,
     /// The fleet was told so in a way that leaves no doubt whose pause it is.
     person_seen: bool,
     /// The last pause or end of one the fleet asked for that got to the robot.
     last_asked: Option<String>,
     /// The pause of traffic's this fleet run last heard to be over.
     hold_over: Option<String>,
+    /// When the fleet last heard the robot while it was there.
+    heard: f64,
+    /// The robot said it connected since it last left.
+    online: bool,
+    /// Since when it stands with nothing to say why.
+    unsaid_since: Option<f64>,
     truly_done: BTreeSet<Uuid>,
     done: BTreeSet<Uuid>,
     done_in_calm: u32,
@@ -232,6 +240,7 @@ impl Play {
             robot_id,
             up: VecDeque::new(),
             down: VecDeque::new(),
+            lag: 0.0,
             said: None,
             headers: 0,
             away_until: None,
@@ -245,13 +254,18 @@ impl Play {
             stands_stopped: false,
             stops_over: BTreeSet::new(),
             person_paused: false,
+            person_at: 0.0,
             person_seen: false,
             last_asked: None,
             hold_over: None,
+            heard: 0.0,
+            online: false,
+            unsaid_since: None,
             truly_done: BTreeSet::new(),
             done: BTreeSet::new(),
             done_in_calm: 0,
         };
+        play.lag = [0.0, 0.3, 0.8][play.dice.below(3)];
         play.come_online();
         play
     }
@@ -325,7 +339,7 @@ impl Play {
         if self.dice.once_in(300) {
             self.drop_link();
             let will = self.connection("CONNECTION_BROKEN");
-            self.up.push_back(("connection", will));
+            self.up.push_back(("connection", will, self.now));
         }
         if self.dice.once_in(400) && !self.fleet_stop {
             self.fleet_stop = true;
@@ -366,6 +380,7 @@ impl Play {
             let mut listed = events.instant_action_states.iter();
             if !events.paused && !listed.any(|a| a.action_status == ActionStatus::Running) {
                 self.person_paused = true;
+                self.person_at = self.now;
                 self.press("startPause");
             }
         }
@@ -392,7 +407,8 @@ impl Play {
         if self.fleet_stop && self.dice.once_in(soon) {
             self.fleet_stop = false;
         }
-        if self.fleet_stop && self.now - self.stop_sent >= STOP_EVERY_S {
+        let listens = self.now - self.heard < SILENT_AFTER_S;
+        if self.fleet_stop && listens && self.now - self.stop_sent >= STOP_EVERY_S {
             self.stop_sent = self.now;
             self.interrupt(&Interrupt::EmergencyStop);
         }
@@ -404,7 +420,7 @@ impl Play {
         // robot is paused, and calls a person for it all the same.
         let called = self.state.as_ref().is_some_and(|s| {
             let mut codes = s.alarms.iter().map(|a| a.code.as_str());
-            s.paused && codes.any(|code| code == STOPPED_BY_PAUSE)
+            s.paused && codes.any(|code| code == STOPPED_BY_PAUSE || code == PAUSED_AT_ROBOT)
         });
         let looks =
             self.stands_stopped || self.person_paused || called && self.robot.events().paused;
@@ -419,7 +435,8 @@ impl Play {
     fn drop_link(&mut self) {
         self.up.clear();
         self.down.clear();
-        self.away_until = Some(self.now + 0.3 + self.dice.seconds(5));
+        let most = if self.dice.once_in(4) { 20 } else { 5 };
+        self.away_until = Some(self.now + 0.3 + self.dice.seconds(most));
     }
 
     fn restart(&mut self) {
@@ -428,13 +445,10 @@ impl Play {
         self.run += 1;
         self.boot = None;
         self.state = None;
-        // The next run finds a pause of traffic's in the list, and cannot tell but by the
-        // word this one left that it is over.
-        let last = self
-            .last_asked
-            .clone()
-            .filter(|id| !self.stands_in_list(id));
-        self.hold_over = last;
+        // The next run takes a pause it finds for a person's.
+        self.hold_over = self.last_asked.clone();
+        self.heard = f64::NEG_INFINITY;
+        self.online = false;
         self.person_seen &= !self.hold_in_doubt();
         if let Some(job) = &mut self.job {
             job.receipt = None;
@@ -462,10 +476,26 @@ impl Play {
         message
     }
 
+    /// When a message sent now arrives: none overtakes one before it.
+    fn arrives(&mut self, before: Option<f64>) -> f64 {
+        let lag = self.lag * f64::from(u32::try_from(self.dice.below(10)).unwrap()) / 10.0;
+        (self.now + lag).max(before.unwrap_or(0.0))
+    }
+
+    fn send_up(&mut self, topic: &'static str, message: Value) {
+        let at = self.arrives(self.up.back().map(|(.., at)| *at));
+        self.up.push_back((topic, message, at));
+    }
+
+    fn send_down(&mut self, topic: &'static str, payload: Vec<u8>) {
+        let at = self.arrives(self.down.back().map(|(.., at)| *at));
+        self.down.push_back((topic, payload, at));
+    }
+
     fn come_online(&mut self) {
         self.away_until = None;
         let online = self.connection("ONLINE");
-        self.up.push_back(("connection", online));
+        self.send_up("connection", online);
         self.say_facts();
         self.say_state();
     }
@@ -473,7 +503,7 @@ impl Play {
     fn say_facts(&mut self) {
         let header = self.header();
         let sheet = factsheet(&header, self.robot.config());
-        self.up.push_back(("factsheet", sheet));
+        self.send_up("factsheet", sheet);
     }
 
     fn say_state(&mut self) {
@@ -489,7 +519,7 @@ impl Play {
         if let Some((payload, _)) = &self.leaving {
             listed.push(listed_as(payload, "RUNNING"));
         }
-        self.up.push_back(("state", state));
+        self.send_up("state", state);
         self.said = Some((events, self.now));
     }
 
@@ -580,20 +610,6 @@ impl Play {
         last.is_some_and(|id| why(id) == Some("hold")) && self.last_asked != self.hold_over
     }
 
-    /// Whether the robot lists the pause of this id, and no word that it is over.
-    fn stands_in_list(&self, id: &str) -> bool {
-        let events = self.robot.events();
-        let mut ids = events.instant_action_states.iter().map(|a| &a.action_id);
-        let (run, number) = numbered(id);
-        let over = |other: &String| {
-            why(other) == Some("over") && {
-                let (r, n) = numbered(other);
-                r == run && n >= number
-            }
-        };
-        !ids.clone().any(over) && ids.any(|listed| listed == id)
-    }
-
     /// The robot is through with the end of a pause it was at.
     fn leave(&mut self) {
         if let Some((payload, _)) = self.leaving.take() {
@@ -643,7 +659,10 @@ impl Play {
         self.leave();
         if kind == "stopPause" {
             if self.person_paused && !self.hold_in_doubt() {
-                self.fail("the fleet ends a pause it has no part in");
+                // One that crossed the person's on its way could not know.
+                if self.now - self.person_at > 2.0 * self.lag + STEP {
+                    self.fail("the fleet ends a pause it has no part in");
+                }
             }
             if self.leaves_slowly {
                 self.leaving = Some((payload.to_vec(), self.now + 0.2 + self.dice.seconds(4)));
@@ -665,7 +684,7 @@ impl Play {
             self.hold_over = self.last_asked.clone();
         }
         let on_its_way =
-            self.leaving.is_some() || self.down.iter().any(|(topic, _)| *topic != "order");
+            self.leaving.is_some() || self.down.iter().any(|(topic, ..)| *topic != "order");
         // Sent before the pause was, it says nothing of it.
         let stands = self.person_paused && self.robot.events().paused;
         if stands && paused && !on_its_way && !self.hold_in_doubt() {
@@ -678,21 +697,34 @@ impl Play {
     fn carry(&mut self) {
         if self.away_until.is_some() {
             // The will goes out though the robot is gone.
-            let will = self.up.iter().position(|(topic, _)| *topic == "connection");
-            if let Some((topic, message)) = will.and_then(|i| self.up.remove(i)) {
+            let will = self
+                .up
+                .iter()
+                .position(|(topic, ..)| *topic == "connection");
+            if let Some((topic, message, _)) = will.and_then(|i| self.up.remove(i)) {
                 self.hear(topic, &message);
             }
             self.down.clear();
             return;
         }
-        for (topic, message) in std::mem::take(&mut self.up) {
+        let due = self
+            .up
+            .iter()
+            .take_while(|(.., at)| *at <= self.now)
+            .count();
+        for (topic, message, _) in self.up.drain(..due).collect::<Vec<_>>() {
             // Only states travel at most once and unkept.
             let lost = topic == "state" && self.loses > 0 && self.dice.once_in(self.loses);
             if !lost {
                 self.hear(topic, &message);
             }
         }
-        for (topic, payload) in std::mem::take(&mut self.down) {
+        let due = self
+            .down
+            .iter()
+            .take_while(|(.., at)| *at <= self.now)
+            .count();
+        for (topic, payload, _) in self.down.drain(..due).collect::<Vec<_>>() {
             if self.loses > 0 && self.dice.once_in(self.loses) {
                 continue;
             }
@@ -705,7 +737,14 @@ impl Play {
     }
 
     fn hear(&mut self, topic: &str, message: &Value) {
-        if topic == "state" {
+        if topic == "connection" {
+            self.online = message["connectionState"] == json!("ONLINE");
+        }
+        if topic == "state" && self.online {
+            if self.now - self.heard >= SILENT_AFTER_S {
+                self.hold_over = self.last_asked.clone();
+            }
+            self.heard = self.now;
             self.note_heard(message);
         }
         let out = self
@@ -725,8 +764,8 @@ impl Play {
     fn take(&mut self, out: Vec<Out>) {
         for out in out {
             match out {
-                Out::Order(payload) => self.down.push_back(("order", payload)),
-                Out::Instant(payload) => self.down.push_back(("instantActions", payload)),
+                Out::Order(payload) => self.send_down("order", payload),
+                Out::Instant(payload) => self.send_down("instantActions", payload),
                 Out::Announce(announce) => {
                     self.boot = Some(announce.boot_id.clone());
                     self.init();
@@ -810,7 +849,36 @@ impl Play {
         }
     }
 
+    /// A robot nobody wants to stand is not left standing with nothing to say why.
+    fn watch_for_silence(&mut self) {
+        let unsaid = self
+            .state
+            .as_ref()
+            .is_some_and(|s| s.paused && !s.alarms.iter().any(|a| a.blocks_work == Some(true)));
+        let wanted = self.held_by_traffic || self.fleet_stop || self.away_until.is_some();
+        if !unsaid || wanted || !self.robot.events().paused {
+            self.unsaid_since = None;
+        } else if self.now - *self.unsaid_since.get_or_insert(self.now) > SAID_WITHIN_S {
+            self.fail("the robot stands and nothing says why");
+        }
+    }
+
     fn fleet(&mut self) {
+        self.watch_for_silence();
+        let stray = self.state.as_ref().and_then(|s| s.executing_task);
+        let stray = stray.filter(|task| self.job.as_ref().is_none_or(|j| j.spec.task_id != *task));
+        if let Some(task_id) = stray
+            && self.now >= self.retry_at
+        {
+            // Work the fleet let go of, that the robot has after all.
+            self.retry_at = self.now + 1.0;
+            self.interrupt(&Interrupt::CancelTask { task_id });
+        }
+        if self.away_until.is_some()
+            && let Some(job) = &mut self.job
+        {
+            job.seen = self.now;
+        }
         if self.job.is_none() {
             self.give_work();
             return;
