@@ -36,6 +36,8 @@ const STEP: f64 = 0.1;
 const CHAOS_S: f64 = 90.0;
 /// and nothing from here on: the work must come to run again.
 const CALM_S: f64 = 90.0;
+/// How often the fleet asks for its stop again, as long as it stands.
+const STOP_EVERY_S: f64 = 1.0;
 /// How long the fleet lets a robot say nothing of work it gave it.
 const LOST_AFTER_S: f64 = 25.0;
 
@@ -94,6 +96,25 @@ fn why(action_id: &str) -> Option<&str> {
     action_id.split('.').nth(1)
 }
 
+/// The fleet run and number in the id of an instant action.
+fn numbered(action_id: &str) -> (&str, u64) {
+    let mut parts = action_id.split('.');
+    let run = parts.next().unwrap();
+    (run, parts.nth(1).and_then(|n| n.parse().ok()).unwrap_or(0))
+}
+
+/// The id and type of the action in a message.
+fn action_of(payload: &[u8]) -> (String, String) {
+    let message: Value = serde_json::from_slice(payload).unwrap();
+    let of = |key: &str| message["actions"][0][key].as_str().unwrap().to_owned();
+    (of("actionId"), of("actionType"))
+}
+
+fn listed_as(payload: &[u8], status: &str) -> Value {
+    let (id, kind) = action_of(payload);
+    json!({"actionId": id, "actionType": kind, "actionStatus": status})
+}
+
 /// Work the fleet gave the robot.
 struct Job {
     spec: TaskSpec,
@@ -134,6 +155,20 @@ struct Play {
     keeps: bool,
     /// One message in this many is lost; 0 loses none.
     loses: usize,
+    /// The robot's list leaves out what a person asked for at its panel.
+    hides_panel: bool,
+    /// The robot refuses one pause, end of one or cancel in this many; 0 refuses none.
+    refuses: usize,
+    /// It takes its time to end a pause, and says so meanwhile.
+    leaves_slowly: bool,
+    /// What the robot lists besides what [`Robot`] does: what it refused.
+    refused: Vec<Value>,
+    /// The end of a pause it is at, and when it is through with it.
+    leaving: Option<(Vec<u8>, f64)>,
+    /// Its list changed other than by [`Robot`].
+    listed_anew: bool,
+    /// When the fleet last asked for its stop.
+    stop_sent: f64,
 
     boot: Option<String>,
     state: Option<RobotStateUpdated>,
@@ -180,6 +215,13 @@ impl Play {
             seed,
             keeps: dice.once_in(2),
             loses: [0, 10, 3][dice.below(3)],
+            hides_panel: dice.once_in(2),
+            refuses: [0, 5, 2][dice.below(3)],
+            leaves_slowly: dice.once_in(2),
+            refused: Vec::new(),
+            leaving: None,
+            listed_anew: false,
+            stop_sent: 0.0,
             dice,
             now: 0.0,
             began: Instant::now(),
@@ -252,10 +294,14 @@ impl Play {
             self.now += STEP;
             if self.calm() {
                 self.loses = 0;
+                self.refuses = 0;
             } else {
                 self.go_wrong();
             }
             self.people();
+            if self.leaving.as_ref().is_some_and(|(_, at)| self.now >= *at) {
+                self.leave();
+            }
             self.robot.tick(STEP);
             self.watch_the_robot();
             self.speak();
@@ -286,7 +332,18 @@ impl Play {
             if let Some(job) = &mut self.job {
                 job.called_off = true;
             }
+            self.stop_sent = self.now;
             self.interrupt(&Interrupt::EmergencyStop);
+        }
+        // A person ends traffic's pause at the panel.
+        let by_traffic = self.last_asked.as_ref().and_then(|id| why(id)) == Some("hold");
+        if by_traffic
+            && self.robot.events().paused
+            && !self.person_paused
+            && !self.stands_stopped
+            && self.dice.once_in(100)
+        {
+            self.press("stopPause");
         }
         if self.dice.once_in(200) {
             self.held_by_traffic = !self.held_by_traffic;
@@ -316,6 +373,7 @@ impl Play {
 
     /// A person presses a button of the robot's panel.
     fn press(&mut self, action: &str) {
+        self.leave();
         self.headers += 1;
         let id = format!("panel{}", self.headers);
         let message = json!({
@@ -333,6 +391,10 @@ impl Play {
         let soon = if self.calm() { 10 } else { 50 };
         if self.fleet_stop && self.dice.once_in(soon) {
             self.fleet_stop = false;
+        }
+        if self.fleet_stop && self.now - self.stop_sent >= STOP_EVERY_S {
+            self.stop_sent = self.now;
+            self.interrupt(&Interrupt::EmergencyStop);
         }
         if self.calm() && self.held_by_traffic {
             self.held_by_traffic = false;
@@ -366,8 +428,13 @@ impl Play {
         self.run += 1;
         self.boot = None;
         self.state = None;
-        self.hold_over = None;
-        // The next run finds a pause of traffic's in the list, and cannot tell.
+        // The next run finds a pause of traffic's in the list, and cannot tell but by the
+        // word this one left that it is over.
+        let last = self
+            .last_asked
+            .clone()
+            .filter(|id| !self.stands_in_list(id));
+        self.hold_over = last;
         self.person_seen &= !self.hold_in_doubt();
         if let Some(job) = &mut self.job {
             job.receipt = None;
@@ -412,7 +479,16 @@ impl Play {
     fn say_state(&mut self) {
         let events = self.robot.events();
         let header = self.header();
-        let state = serde_json::to_value(self.robot.state(header, events.clone())).unwrap();
+        let mut state = serde_json::to_value(self.robot.state(header, events.clone())).unwrap();
+        let listed = state["instantActionStates"].as_array_mut().unwrap();
+        if self.hides_panel {
+            let panel = |a: &Value| a["actionId"].as_str().unwrap().starts_with("panel");
+            listed.retain(|a| !panel(a));
+        }
+        listed.extend(self.refused.iter().cloned());
+        if let Some((payload, _)) = &self.leaving {
+            listed.push(listed_as(payload, "RUNNING"));
+        }
         self.up.push_back(("state", state));
         self.said = Some((events, self.now));
     }
@@ -434,7 +510,7 @@ impl Play {
         if self.robot.take_factsheet_wanted() {
             self.say_facts();
         }
-        let wanted = self.robot.take_state_wanted();
+        let wanted = self.robot.take_state_wanted() | std::mem::take(&mut self.listed_anew);
         let interval = self.robot.config().state_interval_s;
         let (events, at) = self.said.as_ref().expect("said since it came online");
         if wanted || *events != self.robot.events() || self.now - at >= interval {
@@ -504,6 +580,80 @@ impl Play {
         last.is_some_and(|id| why(id) == Some("hold")) && self.last_asked != self.hold_over
     }
 
+    /// Whether the robot lists the pause of this id, and no word that it is over.
+    fn stands_in_list(&self, id: &str) -> bool {
+        let events = self.robot.events();
+        let mut ids = events.instant_action_states.iter().map(|a| &a.action_id);
+        let (run, number) = numbered(id);
+        let over = |other: &String| {
+            why(other) == Some("over") && {
+                let (r, n) = numbered(other);
+                r == run && n >= number
+            }
+        };
+        !ids.clone().any(over) && ids.any(|listed| listed == id)
+    }
+
+    /// The robot is through with the end of a pause it was at.
+    fn leave(&mut self) {
+        if let Some((payload, _)) = self.leaving.take() {
+            self.take_pause(&payload);
+        }
+    }
+
+    /// The robot does the pause, or the end of one, or refuses it.
+    fn take_pause(&mut self, payload: &[u8]) {
+        if self.refuses > 0 && self.dice.once_in(self.refuses) {
+            self.refused.push(listed_as(payload, "FAILED"));
+        } else {
+            if action_of(payload).1 != "cancelOrder" {
+                self.last_asked = Some(action_of(payload).0);
+            }
+            self.robot.on_instant_actions(payload);
+        }
+        self.listed_anew = true;
+    }
+
+    /// An instant action of the fleet's gets to the robot.
+    fn on_instant(&mut self, payload: &[u8]) {
+        let (id, kind) = action_of(payload);
+        if self.refused.iter().any(|a| a["actionId"] == json!(id)) {
+            return;
+        }
+        match kind.as_str() {
+            "startPause" | "stopPause" | "cancelOrder" => {}
+            other => {
+                if other == "clearInstantActions" {
+                    self.refused.clear();
+                }
+                self.robot.on_instant_actions(payload);
+                return;
+            }
+        }
+        let events = self.robot.events();
+        let mut listed = events.instant_action_states.iter();
+        let at_it = self.leaving.as_ref();
+        if listed.any(|a| a.action_id == id) || at_it.is_some_and(|(p, _)| action_of(p).0 == id) {
+            return;
+        }
+        if kind == "cancelOrder" {
+            self.take_pause(payload);
+            return;
+        }
+        self.leave();
+        if kind == "stopPause" {
+            if self.person_paused && !self.hold_in_doubt() {
+                self.fail("the fleet ends a pause it has no part in");
+            }
+            if self.leaves_slowly {
+                self.leaving = Some((payload.to_vec(), self.now + 0.2 + self.dice.seconds(4)));
+                self.listed_anew = true;
+                return;
+            }
+        }
+        self.take_pause(payload);
+    }
+
     /// Notes what a report about to be heard tells of the pause a person set.
     fn note_heard(&mut self, message: &Value) {
         let paused = message["paused"] == json!(true);
@@ -514,9 +664,11 @@ impl Play {
         if !paused && self.last_asked.as_ref().is_some_and(lists_ended) {
             self.hold_over = self.last_asked.clone();
         }
-        let on_its_way = self.down.iter().any(|(topic, _)| *topic != "order");
+        let on_its_way =
+            self.leaving.is_some() || self.down.iter().any(|(topic, _)| *topic != "order");
         // Sent before the pause was, it says nothing of it.
-        if self.person_paused && paused && !on_its_way && !self.hold_in_doubt() {
+        let stands = self.person_paused && self.robot.events().paused;
+        if stands && paused && !on_its_way && !self.hold_in_doubt() {
             self.person_seen = true;
         }
     }
@@ -547,12 +699,7 @@ impl Play {
             if topic == "order" {
                 self.robot.on_order(&payload);
             } else {
-                let message: Value = serde_json::from_slice(&payload).unwrap();
-                let id = message["actions"][0]["actionId"].as_str().unwrap();
-                if matches!(why(id), Some("hold" | "stop" | "go")) {
-                    self.last_asked = Some(id.to_owned());
-                }
-                self.robot.on_instant_actions(&payload);
+                self.on_instant(&payload);
             }
         }
     }

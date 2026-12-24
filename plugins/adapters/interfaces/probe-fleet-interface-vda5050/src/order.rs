@@ -131,6 +131,16 @@ const LEAD_IN: &str = ".in";
 /// tens of nodes; a number read off a broken report must not size a list.
 const MOST_NODES: u32 = 10_000;
 
+/// The instant action that gives the order up.
+#[derive(Debug, Clone)]
+struct Cancel {
+    id: String,
+    /// How many before it the robot refused.
+    before: u32,
+    /// The robot refused it too, and goes on with the order.
+    refused: bool,
+}
+
 /// A task under way as an order.
 ///
 /// Route indices going in and coming out count the fleet's own route, without a
@@ -157,7 +167,7 @@ pub struct OrderBook {
     /// The route index of the last node the robot traversed.
     reached: Option<u32>,
     /// The id of the instant action that told the robot to give the order up.
-    cancel: Option<String>,
+    cancel: Option<Cancel>,
 }
 
 /// The order id of a task's `attempt`: each try is an order of its own, so a
@@ -514,16 +524,28 @@ impl OrderBook {
         }
     }
 
+    /// Whether the robot refused to give the order up, and still has it.
+    #[must_use]
+    pub fn cancel_refused(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|cancel| cancel.refused)
+    }
+
     /// The instant action that tells the robot to give the order up. Asked for
-    /// again, it is the same action, so one that got through is not done twice.
+    /// again, it is the same action, so one that got through is not done twice, until the
+    /// robot refuses it.
     pub fn cancel(&mut self) -> Action {
-        let id = self
-            .cancel
-            .get_or_insert_with(|| format!("{}.cancel", self.id))
-            .clone();
+        let cancel = self.cancel.get_or_insert_with(|| Cancel {
+            id: format!("{}.cancel", self.id),
+            before: 0,
+            refused: false,
+        });
+        if std::mem::take(&mut cancel.refused) {
+            cancel.before += 1;
+            cancel.id = format!("{}.cancel.{}", self.id, cancel.before);
+        }
         Action {
             action_type: "cancelOrder".to_owned(),
-            action_id: id,
+            action_id: cancel.id.clone(),
             blocking_type: BlockingType::None,
             action_parameters: vec![ActionParameter {
                 key: "orderId".to_owned(),
@@ -561,14 +583,16 @@ impl OrderBook {
                 ActionStatus::Finished | ActionStatus::Failed
             )
         });
-        if self.cancel.is_some() {
+        if let Some(cancel) = &mut self.cancel {
             // A robot told to give up says so by clearing the order and letting its
             // actions end, whatever becomes of the instant action itself.
-            return if cleared && !busy && !state.driving {
-                Outcome::Cancelled
-            } else {
-                Outcome::UnderWay
-            };
+            if cleared && !busy && !state.driving {
+                return Outcome::Cancelled;
+            }
+            let mut listed = state.instant_action_states.iter();
+            cancel.refused =
+                listed.any(|a| a.action_id == cancel.id && a.action_status == ActionStatus::Failed);
+            return Outcome::UnderWay;
         }
         if let Some(why) = self.failure(state) {
             return Outcome::Failed(why);
@@ -622,7 +646,7 @@ impl OrderBook {
     fn cancelled_unheard(&self, state: &State) -> Outcome {
         let dealt_with = self.cancel.as_ref().is_some_and(|cancel| {
             state.instant_action_states.iter().any(|a| {
-                &a.action_id == cancel
+                a.action_id == cancel.id
                     && matches!(
                         a.action_status,
                         ActionStatus::Finished | ActionStatus::Failed
