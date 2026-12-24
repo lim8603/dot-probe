@@ -101,7 +101,7 @@ pub struct Router {
     cache: Option<VecDeque<Packet>>,
     /// Shared subscriptions map <group-name, group>
     shared_subscriptions: HashMap<String, SharedGroup>,
-    /// Will messages per client_id, with the `will_id` of the connection that left each
+    /// Will messages per client_id, with the `serial` of the connection that left each
     last_wills: HashMap<String, (u64, LastWill, Option<LastWillProperties>)>,
 }
 
@@ -245,8 +245,15 @@ impl Router {
             Event::NewMeter(tx) => self.handle_new_meter(tx),
             Event::NewAlert(tx) => self.handle_new_alert(tx),
             Event::DeviceData => self.handle_device_payload(id),
-            Event::Disconnect => self.handle_disconnection(id, None),
-            Event::Ready => self.scheduler.reschedule(id, ScheduleReason::Ready),
+            Event::Disconnect(serial) if self.holds(id, serial) => {
+                self.handle_disconnection(id, None)
+            }
+            Event::Ready(serial) if self.holds(id, serial) => {
+                self.scheduler.reschedule(id, ScheduleReason::Ready)
+            }
+            Event::Disconnect(_) | Event::Ready(_) => {
+                debug!("Late word of a connection that is gone")
+            }
             Event::Shadow(request) => {
                 retrieve_shadow(&mut self.datalog, &mut self.obufs[id], request)
             }
@@ -260,9 +267,14 @@ impl Router {
             Event::PublishWill {
                 client_id,
                 tenant_id,
-                will_id,
-            } => self.handle_last_will(client_id, tenant_id, will_id),
+                serial,
+            } => self.handle_last_will(client_id, tenant_id, serial),
         }
+    }
+
+    /// Whether `id` is still the connection of this `serial`.
+    fn holds(&self, id: ConnectionId, serial: u64) -> bool {
+        self.connections.get(id).is_some_and(|c| c.serial == serial)
     }
 
     fn handle_new_connection(
@@ -294,6 +306,13 @@ impl Router {
             }
         }
 
+        if self.connections.len() >= self.config.max_connections {
+            error!("no space for new connection");
+            // let ack = ConnectionAck::Failure("No space for new connection".to_owned());
+            // let message = Notification::ConnectionAck(ack);
+            return;
+        }
+
         // A will that an earlier connection of this client left is settled before
         // this connection's takes its place, and so before anything this one
         // publishes. Only a delayed will goes unsaid, when its session lives on.
@@ -302,13 +321,6 @@ impl Router {
             if connection.clean || delay.unwrap_or(0) == 0 {
                 self.publish_will(will, props, connection.tenant_prefix.clone());
             }
-        }
-
-        if self.connections.len() >= self.config.max_connections {
-            error!("no space for new connection");
-            // let ack = ConnectionAck::Failure("No space for new connection".to_owned());
-            // let message = Notification::ConnectionAck(ack);
-            return;
         }
 
         // Retrieve previous connection state from graveyard
@@ -362,7 +374,7 @@ impl Router {
             self.last_wills.insert(
                 client_id.clone(),
                 (
-                    connection.will_id,
+                    connection.serial,
                     will,
                     connection.last_will_properties.take(),
                 ),
@@ -1107,9 +1119,9 @@ impl Router {
         Some(())
     }
 
-    pub fn handle_last_will(&mut self, client_id: String, tenant_id: Option<String>, will_id: u64) {
-        let left_by = self.last_wills.get(&client_id).map(|(id, ..)| *id);
-        if left_by != Some(will_id) {
+    pub fn handle_last_will(&mut self, client_id: String, tenant_id: Option<String>, serial: u64) {
+        let left_by = self.last_wills.get(&client_id).map(|(serial, ..)| *serial);
+        if left_by != Some(serial) {
             return;
         }
         if let Some((_, will, will_props)) = self.last_wills.remove(&client_id) {

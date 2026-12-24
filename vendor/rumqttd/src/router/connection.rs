@@ -5,8 +5,11 @@ use crate::protocol::LastWillProperties;
 use crate::Filter;
 use crate::{protocol::LastWill, Topic};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::ConnectionEvents;
+
+static SERIALS: AtomicU64 = AtomicU64::new(0);
 
 /// Used to register a new connection with the router
 /// Connection messages encompasses a handle for router to
@@ -26,8 +29,10 @@ pub struct Connection {
     pub last_will: Option<LastWill>,
     /// Properties of Last will
     pub last_will_properties: Option<LastWillProperties>,
-    /// Tells this connection's will from those of the client's other connections
-    pub(crate) will_id: u64,
+    /// Never given out twice, unlike the `ConnectionId`, which is free for the next
+    /// connection as soon as this one is gone: word from this connection may still
+    /// be on its way then, and must not be taken for the next one's
+    pub(crate) serial: u64,
     /// Connection events
     pub events: ConnectionEvents,
     /// Topic aliases set by clients
@@ -65,7 +70,7 @@ impl Connection {
             subscriptions: HashSet::default(),
             last_will: None,
             last_will_properties: None,
-            will_id: 0,
+            serial: SERIALS.fetch_add(1, Ordering::Relaxed),
             events: ConnectionEvents::default(),
             topic_aliases: HashMap::new(),
             broker_topic_aliases: None,

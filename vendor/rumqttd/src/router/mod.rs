@@ -50,12 +50,12 @@ pub enum Event {
     NewMeter(flume::Sender<Vec<Meter>>),
     /// New alert link
     NewAlert(flume::Sender<Vec<Alert>>),
-    /// Connection ready to receive more data
-    Ready,
+    /// The connection of this `serial` is ready to receive more data
+    Ready(u64),
     /// Data for native commitlog
     DeviceData,
-    /// Disconnection request
-    Disconnect,
+    /// The connection of this `serial` has ended
+    Disconnect(u64),
     /// Shadow
     Shadow(ShadowRequest),
     /// Collect and send alerts to all alerts links
@@ -64,12 +64,12 @@ pub enum Event {
     SendMeters,
     /// Get metrics of a connection or all connections
     PrintStatus(Print),
-    /// Publish the will the connection of this `will_id` left, unless a later
+    /// Publish the will the connection of this `serial` left, unless a later
     /// connection of the client has settled it
     PublishWill {
         client_id: String,
         tenant_id: Option<String>,
-        will_id: u64,
+        serial: u64,
     },
 }
 

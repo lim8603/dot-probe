@@ -43,8 +43,35 @@ fixed by then. A modified file says so in its first line.
    the end of the earlier connection published the new one's will and removed it:
    when the client really was lost later, nothing said so. The router now settles
    the earlier will as it takes the new connection in, and each will carries the
-   number of the connection that left it. A client that takes over without a
+   serial number of the connection that left it. A connection the broker has no
+   room for settles nothing. A client that takes over without a
    clean session also has its earlier will published, as MQTT 3.1.1 asks.
+5. **Late word of a connection that is gone is not taken for another's**
+   (`src/router/`, `src/link/`, `src/server/broker.rs`). The router reuses the
+   number of a connection as soon as it is free. The word that a connection had
+   ended could then end the next one, a healthy robot's; and a slow client that
+   asked for more after it was gone stopped the router with a panic, and with it
+   every robot's traffic. Such word now carries the connection's serial number,
+   which is never reused, and is dropped when it no longer matches.
+6. **A bound on clients that are still connecting** (`src/server/broker.rs`).
+   With handshakes on tasks of their own (3), a crowd of silent clients could take
+   every file descriptor. At most `MAX_CONNECTING` are attended to at once, and the
+   next wait in the listener's queue until one is through or given up. When the
+   system refuses a socket, the listener rests before it tries again: it used to
+   spin, with the thread that serves every robot.
 
 `Cargo.toml` also turns off the lints this source fails: cargo hides the warnings
 of a crate from crates.io, and not those of one built from a path.
+
+### Known and left as published
+
+- A client that ends a persistent session as the last of a shared subscription's
+  group, with messages unacknowledged, stops the router with a panic
+  (`handle_disconnection` in `src/router/routing.rs`). Nothing here uses shared
+  subscriptions.
+- MQTT 5 only: a delayed will whose session ends with its connection is dropped,
+  not published, when the client connects anew within the delay and without a
+  clean start.
+- The server certificate, its key and the CA are read from disk for every TLS
+  handshake. That costs little (100 robots connect at once in under a second), and
+  a certificate reissued in place is presented from the next handshake on.

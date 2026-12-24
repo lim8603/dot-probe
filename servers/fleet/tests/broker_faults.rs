@@ -91,6 +91,31 @@ impl Drop for Site {
     }
 }
 
+/// What a test sets on its broker; the rest is the fleet's.
+struct Setup {
+    tls: Option<rumqttd::TlsConfig>,
+    /// How long the broker waits for a connection to be made.
+    patience: Duration,
+    /// What the fleet's own link hears.
+    filter: &'static str,
+    /// Places on the broker that are taken from the start.
+    seated: usize,
+    /// Speaks MQTT 5 instead of 3.1.1.
+    v5: bool,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            tls: None,
+            patience: Duration::from_secs(10),
+            filter: "none",
+            seated: 0,
+            v5: false,
+        }
+    }
+}
+
 /// A broker with the fleet's settings and a link of its own that hears `filter`.
 struct Fleet {
     port: u16,
@@ -101,17 +126,18 @@ struct Fleet {
 }
 
 impl Fleet {
-    /// `patience` is how long the broker waits for a connection to be made.
-    async fn new(
-        tls: Option<rumqttd::TlsConfig>,
-        patience: Duration,
-        filter: &str,
-        seated: usize,
-    ) -> Self {
+    async fn new(setup: Setup) -> Self {
+        let Setup {
+            tls,
+            patience,
+            filter,
+            seated,
+            v5,
+        } = setup;
         let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         let port = loopback_test_port();
         let server = rumqttd::ServerSettings {
-            name: "v4".to_owned(),
+            name: "robots".to_owned(),
             listen: format!("127.0.0.1:{port}").parse().unwrap(),
             tls,
             next_connection_delay_ms: 0,
@@ -124,10 +150,12 @@ impl Fleet {
                 dynamic_filters: false,
             },
         };
+        let servers = HashMap::from([("robots".to_owned(), server)]);
         let mut broker = rumqttd::Broker::new(rumqttd::Config {
             id: 0,
             router: router_config(),
-            v4: Some(HashMap::from([("v4".to_owned(), server)])),
+            v4: (!v5).then(|| servers.clone()),
+            v5: v5.then_some(servers),
             ..Default::default()
         });
         let (mut sends, hears) = broker.link("fleet").unwrap();
@@ -183,19 +211,30 @@ impl Fleet {
             tokio::time::sleep(ACCEPT).await;
         }
         for (mut stream, client) in streams.into_iter().zip(clients) {
-            for _ in 0..BUSY_PUBLISHES {
-                self.sends.publish("busy/none", "").unwrap();
-            }
-            stream.write_all(&connect(client)).await.unwrap();
-            let sent = Instant::now();
-            while sent.elapsed() < CUT_AFTER {
-                std::hint::spin_loop();
-            }
+            self.connect_behind_work(&mut stream, client).await;
             drop(stream);
-            // Heard once the router is through with the work and the connect.
-            self.sends.publish("echo", "").unwrap();
-            self.hear().await.expect("the router runs");
+            self.caught_up().await;
         }
+    }
+
+    /// Sends the CONNECT of `client` on `stream` while the router is busy, and
+    /// returns once the broker has read it and before the router has got to it. The
+    /// broker's network thread stands still until it has.
+    async fn connect_behind_work(&mut self, stream: &mut TcpStream, client: &str) {
+        for _ in 0..BUSY_PUBLISHES {
+            self.sends.publish("busy/none", "").unwrap();
+        }
+        stream.write_all(&connect(client)).await.unwrap();
+        let sent = Instant::now();
+        while sent.elapsed() < CUT_AFTER {
+            std::hint::spin_loop();
+        }
+    }
+
+    /// Returns once the router is through with all it was given before.
+    async fn caught_up(&mut self) {
+        self.sends.publish("echo", "").unwrap();
+        self.hear().await.expect("the router runs");
     }
 
     /// [`Self::hear`] as text, "nothing" when nothing comes.
@@ -274,6 +313,20 @@ fn connect_with_will(client: &str, clean: bool, will: &str) -> Vec<u8> {
     packet(0x10, &body)
 }
 
+/// An MQTT 5 CONNECT of `client` that takes its session up again, with a will on
+/// [`LIFE`] to be published `delay` seconds after the connection is lost.
+fn connect_with_delayed_will(client: &str, delay: u8, will: &str) -> Vec<u8> {
+    let mut body = text("MQTT");
+    body.extend([5, 0b100, 0, 60]);
+    // The session outlives the connection by 60 s.
+    body.extend([5, 0x11, 0, 0, 0, 60]);
+    body.extend(text(client));
+    body.extend([5, 0x18, 0, 0, 0, delay]);
+    body.extend(text(LIFE));
+    body.extend(text(will));
+    packet(0x10, &body)
+}
+
 /// A retained publish of `what` on [`LIFE`].
 fn tell(what: &str) -> Vec<u8> {
     let mut body = text(LIFE);
@@ -292,13 +345,25 @@ async fn acknowledged(stream: &mut (impl AsyncRead + Unpin)) -> bool {
     matches!(
         timeout(PATIENCE, stream.read_exact(&mut ack)).await,
         Ok(Ok(_))
-    ) && matches!(ack, [0x20, 2, _, 0])
+    ) && matches!(ack, [0x20, _, _, 0])
+}
+
+/// Whether the broker answers a ping on `stream`, as it does while it holds the
+/// connection.
+async fn pinged(stream: &mut TcpStream) -> bool {
+    let mut pong = [0; 2];
+    stream.write_all(&packet(0xC0, &[])).await.is_ok()
+        && matches!(
+            timeout(PATIENCE, stream.read_exact(&mut pong)).await,
+            Ok(Ok(_))
+        )
+        && pong == [0xD0, 0]
 }
 
 /// One robot whose link breaks as it connects, again and again.
 #[tokio::test]
 async fn a_robot_cut_off_as_it_connects_leaves_the_broker_open() {
-    let mut fleet = Fleet::new(None, Duration::from_secs(10), "none", 0).await;
+    let mut fleet = Fleet::new(Setup::default()).await;
     fleet.load();
     assert!(fleet.answers("robot-b").await);
     for cut in 1..=60 {
@@ -316,12 +381,10 @@ async fn a_robot_cut_off_as_it_connects_leaves_the_broker_open() {
 #[tokio::test]
 async fn dials_cut_off_as_they_connect_give_their_places_back() {
     const LEFT: usize = 40;
-    let mut fleet = Fleet::new(
-        None,
-        Duration::from_secs(10),
-        "none",
-        MAX_CONNECTIONS - LEFT,
-    )
+    let mut fleet = Fleet::new(Setup {
+        seated: MAX_CONNECTIONS - LEFT,
+        ..Default::default()
+    })
     .await;
     fleet.load();
     assert!(fleet.answers("robot-b").await);
@@ -337,7 +400,12 @@ async fn silent_handshakes_neither_hold_a_robot_up_nor_stay() {
     // Five of these one after another outlast what the robot below waits.
     let patience = Duration::from_secs(3);
     let site = Site::new();
-    let fleet = Fleet::new(Some(site.broker_tls()), patience, "none", 0).await;
+    let fleet = Fleet::new(Setup {
+        tls: Some(site.broker_tls()),
+        patience,
+        ..Default::default()
+    })
+    .await;
     let mut silent = Vec::new();
     for _ in 0..5 {
         silent.push(fleet.dial().await);
@@ -365,12 +433,11 @@ async fn silent_handshakes_neither_hold_a_robot_up_nor_stay() {
 #[tokio::test]
 async fn a_robot_reaches_only_its_own_topics() {
     let site = Site::new();
-    let mut fleet = Fleet::new(
-        Some(site.broker_tls()),
-        Duration::from_secs(10),
-        "/tenants/+/conduit/state",
-        0,
-    )
+    let mut fleet = Fleet::new(Setup {
+        tls: Some(site.broker_tls()),
+        filter: "/tenants/+/conduit/state",
+        ..Default::default()
+    })
     .await;
     let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
     let connector = site.robot(robot);
@@ -415,7 +482,11 @@ enum Earlier {
 /// comes out first, once, and never in its stead.
 #[tokio::test]
 async fn a_robot_that_connects_anew_keeps_its_will() {
-    let mut fleet = Fleet::new(None, Duration::from_secs(10), LIFE, 0).await;
+    let mut fleet = Fleet::new(Setup {
+        filter: LIFE,
+        ..Default::default()
+    })
+    .await;
     let cases = [Earlier::Open, Earlier::Breaking, Earlier::SaidGoodbye];
     for round in 0..10 {
         for (earlier, clean) in cases.into_iter().flat_map(|e| [(e, true), (e, false)]) {
@@ -451,4 +522,119 @@ async fn a_robot_that_connects_anew_keeps_its_will() {
             assert_eq!(fleet.retained().await, "second lost", "{case}");
         }
     }
+}
+
+/// The broker numbers its connections and gives a number out again as soon as it
+/// is free. The word that an earlier connection has ended may come late, when the
+/// number is the next connection's.
+#[tokio::test]
+async fn the_end_of_one_connection_does_not_end_the_next() {
+    let mut fleet = Fleet::new(Setup::default()).await;
+    fleet.load();
+    // Which of its two ends the earlier connection notices first is chance.
+    for round in 0..60 {
+        let mut first = fleet.dial().await;
+        assert!(accepted(&mut first, "robot").await);
+        first.set_zero_linger().unwrap();
+        let mut second = fleet.dial().await;
+        let mut other = fleet.dial().await;
+        tokio::time::sleep(ACCEPT * 2).await;
+        // The broker comes upon the new connection and the broken one together.
+        fleet.connect_behind_work(&mut other, "other").await;
+        second.write_all(&connect("robot")).await.unwrap();
+        drop(first);
+        assert!(acknowledged(&mut second).await, "round {round}");
+        fleet.caught_up().await;
+        tokio::time::sleep(ACCEPT).await;
+        assert!(
+            pinged(&mut second).await,
+            "the new connection was ended in round {round}"
+        );
+    }
+}
+
+/// A connection that fell behind asks the router for more once it has caught up,
+/// and by then its number may be nobody's.
+#[tokio::test]
+async fn a_robot_that_falls_behind_and_is_gone_does_not_stop_the_broker() {
+    let mut fleet = Fleet::new(Setup {
+        filter: "echo",
+        ..Default::default()
+    })
+    .await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let address = format!("127.0.0.1:{}", fleet.port).parse().unwrap();
+    let mut first = socket.connect(address).await.unwrap();
+    assert!(accepted(&mut first, "robot").await);
+    let mut body = vec![0, 1];
+    body.extend(text("flood"));
+    body.push(0);
+    first.write_all(&packet(0x82, &body)).await.unwrap();
+    first.read_exact(&mut [0; 5]).await.unwrap();
+    // More than the sockets hold, and then more than the router keeps for a robot.
+    for _ in 0..100 {
+        for _ in 0..100 {
+            fleet.sends.publish("flood", vec![0; 2048]).unwrap();
+        }
+        fleet.caught_up().await;
+    }
+
+    let mut second = fleet.dial().await;
+    assert!(accepted(&mut second, "robot").await);
+    second.write_all(&packet(0xE0, &[])).await.unwrap();
+    assert!(matches!(second.read(&mut [0; 1]).await, Ok(0) | Err(_)));
+    let mut read = vec![0; 65536];
+    while matches!(timeout(PATIENCE, first.read(&mut read)).await, Ok(Ok(1..))) {}
+    assert!(fleet.answers("robot-b").await, "the router has stopped");
+}
+
+/// A will is settled by a connection that takes its client's place, and not by one
+/// the broker has no room for.
+#[tokio::test]
+async fn a_robot_turned_away_still_has_its_will_published() {
+    // The fleet's own link takes a place too, which leaves one.
+    let mut fleet = Fleet::new(Setup {
+        filter: LIFE,
+        seated: MAX_CONNECTIONS - 2,
+        v5: true,
+        ..Default::default()
+    })
+    .await;
+    let will = connect_with_delayed_will("robot", 2, "lost");
+    let mut robot = fleet.dial().await;
+    robot.write_all(&will).await.unwrap();
+    assert!(acknowledged(&mut robot).await);
+    drop(robot);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut other = fleet.dial().await;
+    let other_will = connect_with_delayed_will("other", 0, "other lost");
+    other.write_all(&other_will).await.unwrap();
+    assert!(acknowledged(&mut other).await);
+
+    let mut again = fleet.dial().await;
+    again.write_all(&will).await.unwrap();
+    assert!(!acknowledged(&mut again).await, "there was room after all");
+    assert_eq!(fleet.heard().await, "lost");
+}
+
+/// More clients that go silent as they connect than the broker attends to at once.
+/// A robot gets in once they are given up.
+#[tokio::test]
+async fn a_crowd_of_silent_clients_lets_a_robot_in_after_a_while() {
+    let fleet = Fleet::new(Setup {
+        patience: Duration::from_secs(2),
+        ..Default::default()
+    })
+    .await;
+    let mut silent = Vec::new();
+    for _ in 0..300 {
+        silent.push(fleet.dial().await);
+    }
+    let mut dials = 0;
+    while !fleet.answers("robot").await {
+        dials += 1;
+        assert!(dials < 4, "the robot never got in");
+    }
+    drop(silent);
 }

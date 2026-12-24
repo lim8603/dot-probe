@@ -14,7 +14,6 @@ use crate::{meters, ConnectionSettings, Meter};
 use flume::{RecvError, SendError, Sender};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::{error, field, info, warn, Instrument};
 use uuid::Uuid;
@@ -41,6 +40,7 @@ use crate::router::{Event, Router};
 use crate::{Config, ConnectionId, ServerSettings};
 
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::error::Elapsed;
 use tokio::{task, time};
 
@@ -340,14 +340,24 @@ pub enum LinkType {
     Remote,
 }
 
-/// The next `will_id`.
-static WILLS: AtomicU64 = AtomicU64::new(1);
+/// Clients that may be in their handshake, up to their MQTT CONNECT, at once on one
+/// listener. The next ones wait in the listener's queue: each handshake is given up
+/// after a time, so a place comes free however many clients go silent.
+const MAX_CONNECTING: usize = 256;
+
+/// How long the listener rests when the system has no socket to give, as when the
+/// process is out of file descriptors.
+const ACCEPT_REST: Duration = Duration::from_millis(100);
+
+/// Per client id, the `serial` of the connection whose will is yet to be settled,
+/// with the way to tell that connection to wait no longer.
+type WillHandlers = Arc<Mutex<HashMap<String, (u64, Sender<()>)>>>;
 
 pub struct Server<P> {
     config: ServerSettings,
     router_tx: Sender<(ConnectionId, Event)>,
     protocol: P,
-    awaiting_will_handler: Arc<Mutex<HashMap<String, Sender<()>>>>,
+    awaiting_will_handler: WillHandlers,
 }
 
 impl<P: Protocol + Clone + Send + 'static> Server<P> {
@@ -395,12 +405,18 @@ impl<P: Protocol + Clone + Send + 'static> Server<P> {
             listen_addr = self.config.listen.to_string(),
             "Listening for remote connections",
         );
+        let places = Arc::new(Semaphore::new(MAX_CONNECTING));
         loop {
+            // Never closed, so there is always a place to wait for.
+            let Ok(place) = places.clone().acquire_owned().await else {
+                return Ok(());
+            };
             // Await new network connection.
             let (stream, addr) = match listener.accept().await {
                 Ok((s, r)) => (s, r),
                 Err(e) => {
                     error!(error=?e, "Unable to accept socket.");
+                    time::sleep(ACCEPT_REST).await;
                     continue;
                 }
             };
@@ -454,6 +470,7 @@ impl<P: Protocol + Clone + Send + 'static> Server<P> {
                             stream,
                             protocol,
                             will_handlers,
+                            place,
                         )
                         .instrument(tracing::info_span!(
                             "websocket_link",
@@ -476,6 +493,7 @@ impl<P: Protocol + Clone + Send + 'static> Server<P> {
                             network,
                             protocol,
                             will_handlers,
+                            place,
                         )
                         .instrument(span)
                         .await
@@ -517,7 +535,8 @@ async fn remote<P: Protocol>(
     router_tx: Sender<(ConnectionId, Event)>,
     stream: Box<dyn N>,
     protocol: P,
-    will_handlers: Arc<Mutex<HashMap<String, Sender<()>>>>,
+    will_handlers: WillHandlers,
+    place: OwnedSemaphorePermit,
 ) {
     let mut network = Network::new(
         stream,
@@ -535,6 +554,8 @@ async fn remote<P: Protocol>(
             return;
         }
     };
+
+    drop(place);
 
     let mut client_id = match &connect_packet {
         Packet::Connect(ref connect, _, _, _, _) => connect.client_id.clone(),
@@ -555,23 +576,6 @@ async fn remote<P: Protocol>(
         client_id = format!("{tenant_id}.{client_id}");
     }
 
-    // A previous connection need not wait out its will's delay: the router settles
-    // that will as it takes this connection in.
-    // The lock is let go before the send: held in an `if let` around both, it would
-    // last through the body, and a panic there would poison it for every client.
-    let previous = will_handlers.lock().unwrap().remove(&client_id);
-    if let Some(sender) = previous {
-        // The previous connection may have ended already, with nobody left to tell.
-        let _ = sender.try_send(());
-    }
-
-    let (will_tx, will_rx) = flume::bounded::<()>(1);
-    let will_id = WILLS.fetch_add(1, Ordering::Relaxed);
-    will_handlers
-        .lock()
-        .unwrap()
-        .insert(client_id.clone(), will_tx);
-
     // Start the link
     let mut link = match RemoteLink::new(
         router_tx.clone(),
@@ -580,21 +584,34 @@ async fn remote<P: Protocol>(
         connect_packet,
         dynamic_filters,
         assigned_client_id,
-        will_id,
     )
     .await
     {
         Ok(l) => l,
         Err(e) => {
             error!(error=?e, "Remote link error");
-            will_handlers.lock().unwrap().remove(&client_id);
             return;
         }
     };
 
     let connection_id = link.connection_id;
+    let serial = link.serial;
     let will_delay_interval = link.will_delay_interval;
     let mut send_disconnect = true;
+
+    // The router has settled the will of an earlier connection as it took this one
+    // in, so that one need not wait out its will's delay.
+    // The lock is let go before the send: held in an `if let` around both, it would
+    // last through the body, and a panic there would poison it for every client.
+    let (will_tx, will_rx) = flume::bounded::<()>(1);
+    let previous = will_handlers
+        .lock()
+        .unwrap()
+        .insert(client_id.clone(), (serial, will_tx));
+    if let Some((_, sender)) = previous {
+        // The previous connection may have ended already, with nobody left to tell.
+        let _ = sender.try_send(());
+    }
 
     match link.start().await {
         // Connection got closed. This shouldn't usually happen.
@@ -618,7 +635,7 @@ async fn remote<P: Protocol>(
     };
 
     if send_disconnect {
-        let disconnect = Event::Disconnect;
+        let disconnect = Event::Disconnect(serial);
         let message = (connection_id, disconnect);
         router_tx.send(message).ok();
     }
@@ -626,32 +643,24 @@ async fn remote<P: Protocol>(
     // this is important to stop the connection
     drop(link);
 
-    let publish_will = match tokio::time::timeout(
+    // Over at once without a delay, and early when a later connection takes over.
+    let _ = time::timeout(
         Duration::from_secs(will_delay_interval as u64),
         will_rx.recv_async(),
     )
-    .await
+    .await;
     {
-        Ok(_) => false,
-        Err(_) => {
-            // no need to keep the sender after timeout
-            will_handlers.lock().unwrap().remove(&client_id);
-            // as will delay interval has passed, publish the will message
-            true
+        let mut handlers = will_handlers.lock().unwrap();
+        if handlers.get(&client_id).is_some_and(|(s, _)| *s == serial) {
+            handlers.remove(&client_id);
         }
-    };
-
-    if publish_will {
-        let message = Event::PublishWill {
-            client_id,
-            tenant_id,
-            will_id,
-        };
-        // is this connection_id really correct at this point?
-        // as we have disconnected already, some other connection
-        // might be using this connection ID!
-        // It won't matter in this case as we don't use it
-        // but might affect logs?
-        router_tx.send((connection_id, message)).ok();
     }
+
+    // The router knows whether the will is still this connection's to publish.
+    let message = Event::PublishWill {
+        client_id,
+        tenant_id,
+        serial,
+    };
+    router_tx.send((connection_id, message)).ok();
 }

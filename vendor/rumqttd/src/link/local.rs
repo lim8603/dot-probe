@@ -46,7 +46,6 @@ pub struct LinkBuilder<'a> {
     clean_session: bool,
     last_will: Option<LastWill>,
     last_will_properties: Option<LastWillProperties>,
-    will_id: u64,
     // false by default
     dynamic_filters: bool,
     // default to 0, indicating to not use topic alias
@@ -62,7 +61,6 @@ impl<'a> LinkBuilder<'a> {
             clean_session: true,
             last_will: None,
             last_will_properties: None,
-            will_id: 0,
             dynamic_filters: false,
             topic_alias_max: 0,
         }
@@ -83,11 +81,6 @@ impl<'a> LinkBuilder<'a> {
         last_will_properties: Option<LastWillProperties>,
     ) -> Self {
         self.last_will_properties = last_will_properties;
-        self
-    }
-
-    pub(crate) fn will_id(mut self, will_id: u64) -> Self {
-        self.will_id = will_id;
         self
     }
 
@@ -119,7 +112,7 @@ impl<'a> LinkBuilder<'a> {
         connection
             .last_will(self.last_will, self.last_will_properties)
             .topic_alias_max(self.topic_alias_max);
-        connection.will_id = self.will_id;
+        let serial = connection.serial;
         let incoming = Incoming::new(connection.client_id.to_owned());
         let (outgoing, link_rx) = Outgoing::new(connection.client_id.to_owned());
         let outgoing_data_buffer = outgoing.buffer();
@@ -144,7 +137,7 @@ impl<'a> LinkBuilder<'a> {
         };
 
         let tx = LinkTx::new(id, self.router_tx.clone(), incoming_data_buffer);
-        let rx = LinkRx::new(id, self.router_tx, link_rx, outgoing_data_buffer);
+        let rx = LinkRx::new(id, serial, self.router_tx, link_rx, outgoing_data_buffer);
         Ok((tx, rx, notification))
     }
 }
@@ -327,6 +320,7 @@ impl LinkTx {
 #[derive(Debug)]
 pub struct LinkRx {
     connection_id: ConnectionId,
+    serial: u64,
     router_tx: Sender<(ConnectionId, Event)>,
     router_rx: Receiver<()>,
     send_buffer: Arc<Mutex<VecDeque<Notification>>>,
@@ -334,14 +328,16 @@ pub struct LinkRx {
 }
 
 impl LinkRx {
-    pub fn new(
+    pub(crate) fn new(
         connection_id: ConnectionId,
+        serial: u64,
         router_tx: Sender<(ConnectionId, Event)>,
         router_rx: Receiver<()>,
         outgoing_data_buffer: Arc<Mutex<VecDeque<Notification>>>,
     ) -> LinkRx {
         LinkRx {
             connection_id,
+            serial,
             router_tx,
             router_rx,
             send_buffer: outgoing_data_buffer,
@@ -351,6 +347,10 @@ impl LinkRx {
 
     pub fn id(&self) -> ConnectionId {
         self.connection_id
+    }
+
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
     }
 
     pub fn recv(&mut self) -> Result<Option<Notification>, LinkError> {
@@ -412,13 +412,14 @@ impl LinkRx {
     }
 
     pub fn ready(&self) -> Result<(), LinkError> {
-        self.router_tx.send((self.connection_id, Event::Ready))?;
+        self.router_tx
+            .send((self.connection_id, Event::Ready(self.serial)))?;
         Ok(())
     }
 
     pub async fn wake(&self) -> Result<(), LinkError> {
         self.router_tx
-            .send_async((self.connection_id, Event::Ready))
+            .send_async((self.connection_id, Event::Ready(self.serial)))
             .await?;
 
         Ok(())
