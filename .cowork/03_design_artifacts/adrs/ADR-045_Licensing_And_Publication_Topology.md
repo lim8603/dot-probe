@@ -79,6 +79,7 @@ Corresponding Source 를 제공해야 한다. 관제는 이 시장에서 SaaS �
 
 ### history 세탁이 아니라 새 리포인 이유
 
+공개하지 않을 문자열은 `git filter-repo` 로도 지울 수는 있다.
 그러나 그것은 **598 커밋 × (메시지 + diff + 그 시점 파일 내용)** 전부에서 문자열을
 걸러 내는 일이고, **하나만 놓쳐도 영구 공개**다. 새 리포는 그 객체가 애초에 존재하지
 않게 만든다 — 이 프로젝트가 #113(`test-support` cargo feature)·#129(`TLS_DISABLED`

@@ -11,6 +11,7 @@
 | 관련 Intent | INT-001 ~ INT-007 |
 | 버전 | 1.0 |
 | 상태 | Draft |
+| 출처 | 개념설계 V1.5 §13~14 + 요구사항 보강(아래) |
 | 이관일 | 2026-03-31 |
 
 ### ID 체계
@@ -28,6 +29,20 @@
 | SOL-ROB-004 | Capability Registry → 동적 HashSet + Well-Known 상수 모델 기반 | ADR-002 |
 | NFR-DET-002 | "RSOS Core" → "Probe Core" | RSOS 약어 폐기 |
 | RobotAdapter Trait 관련 | dispatch/interrupt 이원 구조 반영 | ADR-001 |
+
+### 요구사항 보강 요약
+
+개념설계가 추상화하면서 약하게 다루거나 누락한 항목을 보강한다.
+
+| 카테고리 | 추가 건수 | 대상 섹션 |
+|----------|----------|----------|
+| 안전 감지 상세 | 3건 (ROB-SAF) | §1.5 주행 서버 |
+| 교착 상태 예측/해소 | 2건 (FLT-TRF) | §1.4 관제 서버 |
+| 운영 복원력 | 3건 (NFR-REL) | §2.2 신뢰성 |
+| 반사판 위치 인식 | 3건 (ROB-LOC) | §1.5 주행 서버 |
+| 이상 감지/리포트 | 2건 (FLT-ANA) | §1.4 관제 서버 |
+
+---
 
 ## 1. 기능적 요구사항 (Functional Requirements)
 
@@ -261,6 +276,8 @@
 | FLT-TRF-002 | 충돌 방지 (TrafficManagement Plugin 경유, 사전 예측 기반) | Must | [변경] VDA5050 직접 참조 제거, Plugin 경유로 수정 |
 | FLT-TRF-003 | 교통 체증 해소 | Should | |
 | FLT-TRF-004 | 엘리베이터/충전기/협소 구간 등 상호배타 자원 예약 및 lease timeout 관리 | Must | |
+| FLT-TRF-005 | 교착 상태(Deadlock) 예측: 로봇 간 경로·자원 점유 그래프 분석으로 교착 가능성 사전 탐지 | Must | 교통 체증(FLT-TRF-003)과 별도 문제 |
+| FLT-TRF-006 | 교착 상태 해소: 탐지된 교착 상태에 대해 우선순위 기반 양보/우회/재할당으로 자동 해소 | Must | |
 
 #### 1.4.5 충전 관리 (INT-004)
 
@@ -280,6 +297,8 @@
 | FLT-ANA-004 | KPI 계산 (Makespan, Utilization, Autonomy) | Must | |
 | FLT-ANA-005 | Benchmark: 동일 조건 다른 Plugin 조합 비교 | Should | |
 | FLT-ANA-006 | State Time-series 저장 (1Hz 기본, 이벤트 주변 10Hz) | Should | |
+| FLT-ANA-007 | 로그 기반 이상 감지: Event Log·State Time-series 분석으로 비정상 패턴(반복 장애, 성능 저하 추세, 경로 이탈 빈도) 자동 탐지 | Should | 규칙 기반 우선, ML 확장 가능 |
+| FLT-ANA-008 | 이상 증상 리포트: 탐지된 이상에 대해 발생 조건·영향 범위·권장 조치를 포함한 리포트 자동 생성 | Should | |
 
 ---
 
@@ -295,6 +314,9 @@
 | ROB-LOC-004 | 3D LiDAR 기반 위치 추적 (3D SLAM) | Should | Capability 연동: terrain_adaptation 등 |
 | ROB-LOC-005 | Visual SLAM (카메라 기반, 조명 불안정·GPS 불가 환경) | Should | Capability 연동: bipedal/quadrupedal_locomotion 등 |
 | ROB-LOC-006 | 센서 퓨전 확장 (3D LiDAR + IMU + 카메라 복합) | Should | Capability 연동 |
+| ROB-LOC-007 | 반사판(Reflector) 기반 위치 인식: 원통형/평판형 반사판 검출 및 삼각측량 방식 위치 추정 | Must | AGV 산업 현장 표준 방식 |
+| ROB-LOC-008 | 반사판 간섭 필터링: 비반사판 물체(금속 구조물 등)에 의한 오검출 필터링 | Must | 현장 필수 |
+| ROB-LOC-009 | 반사판+SLAM 융합 위치 인식: 반사판 기반과 SLAM 기반 알고리즘의 병행·전환·융합 | Should | 정확도 향상, 반사판 불충분 영역 보완 |
 
 **우선순위 기준:**
 - **Must**: AGV, AMR 등 평면 실내 환경 운용 로봇에 필수
@@ -317,6 +339,9 @@
 
 | ID | 요구사항 | 우선순위 | 비고 |
 |----|---------|---------|------|
+| ROB-SAF-001 | 알람 등급 체계: 위험등급(Critical/Warning/Info) 분류, 등급별 대응 정책(정지/감속/알림) 정의 | Must | 개념설계 ROB-CTL-004 보강 |
+| ROB-SAF-002 | 모드별 감지 항목 분류: 수동 모드 상시 감지(시스템/통신/온도/배터리/MCU/비상스위치/리소스) + 자동 모드 추가 감지(장애물/범퍼/Fault/도어/네트워크). 감지 항목 목록은 설정 테이블로 관리 | Must | |
+| ROB-SAF-003 | 안전 스캐너 영역 동적 제어: 명령 타입/경로/속도/방향/ODS 조건에 따라 안전 스캐너 감지 영역을 런타임에 변경 | Must | AGV/AMR Safety Scanner 필수 |
 
 #### 1.5.4 주행 제어
 
@@ -434,6 +459,9 @@
 | NFR-REL-004 | Graceful Degradation | 로봇 일부 장애 시 나머지로 운영 계속 |
 | NFR-REL-005 | Circuit Breaker | 연속 실패 로봇 자동 격리 |
 | NFR-REL-006 | Snapshot & Recovery | Snapshot 기반 빠른 상태 복구 |
+| NFR-REL-007 | 데이터 백업/복원 | 관제 서버 설정·World Pack·Event Log 아카이브의 백업 및 복원 지원. |
+| NFR-REL-008 | 설정 핫리로드 | 관제 서버 운영 중 주요 설정(트래픽 규칙, 충전 정책, Plugin 파라미터) 무중단 반영. |
+| NFR-REL-009 | 무정지 운영 | 관제 서버는 계획된 설정 변경·Plugin 교체 시 서비스 중단 없이 운영 가능해야 함. |
 
 ### 2.3 보안 요구사항
 

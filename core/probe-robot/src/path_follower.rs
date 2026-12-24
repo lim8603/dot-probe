@@ -170,9 +170,9 @@ pub const NODE_PRECISE_M: f64 = 0.05;
 /// The model's settings for legs with an attitude rule, and how far the robot
 /// may stray from any leg.
 ///
-/// The defaults are the values of earlier field practice (slow inside the last
-/// 0.25 m, a 0.5° alignment before entering, a 5° check before leaving without a
-/// turn) and are starting points to measure each model against. See ADR-089.
+/// The defaults (slow inside the last 0.25 m, a 0.5° alignment before entering,
+/// a 5° check before leaving without a turn) are starting points to measure
+/// each model against. See ADR-089.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LegTuning {
     /// A turn on the spot at the start of a precise leg ends inside this heading

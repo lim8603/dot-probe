@@ -38,7 +38,7 @@ Master 근거(#276): *「SW 는 HW 조치가 어떻게 됐는지 모르니 부�
 
 ## 3. 계획 초안 (#284 · 조사 = 두 트리 읽기 · Master 질문 대기)
 
-**지금 재기동 경로**(`servers/robot/src/main.rs` 기준): 프로세스 시작(새 boot id) → 모델 로드 → `RobotProcess::spawn`(새 `SafetyMonitor` = `critical_fault: false` — **재기동이 Critical 래치를 비우는 실제 메커니즘**, `clear_critical_fault` 호출처는 시험뿐) → 장치 부착(장치마다 비동기 연결 · **기다리지 않는다**) → 하위 축 바인드(`Alive.ready` = `run != Initializing`) → `Initialize` 즉시 송신 → 첫 위치를 찾으면 `Idle`. 장치가 한 번도 응답하지 않아도 첫 위치만 잡히면 `Idle` 이 되고 통신 끊김 알람(**카탈로그 기본 Danger** — §1 의 「Critical · Emergency」는 현장 경험 이야기, 모델 `[alarms]` 로만 올림)만 남는다.
+**지금 재기동 경로**(`servers/robot/src/main.rs` 기준): 프로세스 시작(새 boot id) → 모델 로드 → `RobotProcess::spawn`(새 `SafetyMonitor` = `critical_fault: false` — **재기동이 Critical 래치를 비우는 실제 메커니즘**, `clear_critical_fault` 호출처는 시험뿐) → 장치 부착(장치마다 비동기 연결 · **기다리지 않는다**) → 하위 축 바인드(`Alive.ready` = `run != Initializing`) → `Initialize` 즉시 송신 → 첫 위치를 찾으면 `Idle`. 장치가 한 번도 응답하지 않아도 첫 위치만 잡히면 `Idle` 이 되고 통신 끊김 알람(**카탈로그 기본 Danger** · 모델 `[alarms]` 로만 올림)만 남는다.
 
 **있는 재료**: 브레이크 `set_desired_state` · `TransitionResult` · `BRAKE_ENGAGE_TIMEOUT`(Critical — 피드백 있는 모델은 기동 직후 「선 동안 체결」에서 체결 실패를 이미 잡는다) · 컨택터 `WELD_DETECTION` 능력 · `CONTACTOR_WELD_DETECTED` · 주 컨택터는 차단 요청만(투입 = PLC) · 스캐너 필드 세트 반송 확인(`SAFETY_FIELD_SET_UNCONFIRMED` — 유일한 능동 명령 + 반송) · BMS 플래그 읽기뿐 · **구동기 포트 없음**(TASK-195 P7). 가상 장치에 고장 주입 없음(스텁의 `inject_*` 는 시험 전용 · 조작 입구 = B99).
 

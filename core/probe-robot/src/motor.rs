@@ -6,8 +6,8 @@ use crate::types::{KinematicsModel, VelocityCommand, WheelVelocities};
 ///
 /// When the steering angle error exceeds these thresholds, the drive
 /// speed is reduced to prevent the robot from moving before the
-/// steering is aligned. Derived from field experience: operators
-/// commanding forward drive while steering is still misaligned.
+/// steering is aligned, as when forward drive is commanded while the
+/// steering is still misaligned.
 #[derive(Debug, Clone, Copy)]
 pub struct SteeringReadiness {
     /// Error above this → full stop (factor 0.0). Default: 25°.
@@ -129,7 +129,7 @@ impl SteeringServo {
 
     /// Steering readiness factor based on the angle error.
     ///
-    /// 3-stage deceleration from field experience:
+    /// 3-stage deceleration:
     /// - error > `stop_deg`  → factor 0.0 (don't move, wait for steering)
     /// - error > `creep_deg` → factor 0.3 (creep only)
     /// - error > `slow_deg`  → factor 0.6 (low speed)
