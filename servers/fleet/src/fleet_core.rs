@@ -2168,9 +2168,10 @@ pub struct FleetCore {
     /// one waiting routes to the others' chargers every [`TRIP_CHECK_MS`]
     /// rather than every tick.
     handover_checked: HashMap<Uuid, u64>,
-    /// Sim time (ms) since each heard robot has not said its charge. See
-    /// [`SOC_UNKNOWN_CODE`].
-    soc_unknown_since: HashMap<Uuid, u64>,
+    /// Sim time (ms) each robot last said its charge, or was first heard if it
+    /// never has. It stands through a silence, so what was said before one is as
+    /// old as it is. See [`SOC_UNKNOWN_CODE`].
+    soc_said_at: HashMap<Uuid, u64>,
     /// Sim time (ms) each robot that needs charging has gone without a charge
     /// cycle since. See [`CHARGE_WAITING_CODE`].
     charge_waiting_since: HashMap<Uuid, u64>,

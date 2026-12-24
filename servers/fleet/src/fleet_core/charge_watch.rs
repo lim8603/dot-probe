@@ -216,12 +216,15 @@ impl FleetCore {
     /// sends no robot to charge, so there it is not asked for.
     fn soc_unknown_alarm(&mut self, input: &RobotInput, now: u64) -> Option<Alarm> {
         let robot = input.robot_id;
-        if !input.heard || input.battery_said || self.chargers.is_empty() {
-            self.soc_unknown_since.remove(&robot);
+        if !input.heard {
             return None;
         }
-        let since = *self.soc_unknown_since.entry(robot).or_insert(now);
-        if now.saturating_sub(since) < SOC_UNKNOWN_AFTER_MS {
+        if input.battery_said {
+            self.soc_said_at.insert(robot, now);
+            return None;
+        }
+        let said = *self.soc_said_at.entry(robot).or_insert(now);
+        if self.chargers.is_empty() || now.saturating_sub(said) < SOC_UNKNOWN_AFTER_MS {
             return None;
         }
         Some(Alarm::new(

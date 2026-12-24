@@ -402,7 +402,8 @@ impl FleetCore {
                         && input.battery >= lowest
                         // At or below it, the robot would go back to charge first.
                         && input.battery > self.low_soc
-                        && !self.charge_unknown(input)
+                        // What it holds by now is anybody's guess, however lately it said.
+                        && input.battery_said
                         && !input.silent
                         && !input.tripped
                 })
@@ -431,6 +432,8 @@ impl FleetCore {
                 .charge_assignments
                 .get(&input.robot_id)
                 .is_some_and(|cycle| cycle.for_work)
+                // One whose charge is not known takes no work once off its charger.
+                && !self.charge_unknown(input)
             {
                 freeing.push(self.work_capabilities(input, &docks, &payloads));
             } else if ready(input) {
@@ -581,8 +584,16 @@ impl FleetCore {
             if !self.takes_work(robot_id) && !self.goes_on_regardless(view.task_id) {
                 continue;
             }
+            // Low, or with a charge nobody knows, it finishes what it began and is
+            // rid of a payload it was left with, and takes nothing else.
+            let short_of_charge = |input: &RobotInput| {
+                (self.needs_charging(input) || self.charge_unknown(input))
+                    && !self.laden.contains(&robot_id)
+                    && !self.mission_under_way(view.task_id)
+            };
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
+                    && !short_of_charge(input)
                     && input.available
                     && !input.tripped
                     && self.robot_in_service(input)
@@ -659,7 +670,8 @@ impl FleetCore {
 
     /// Whether the fleet does not know how charged `input`'s robot is, on a site
     /// with a charger: the robot has not said it since it started, or has left it
-    /// unsaid for [`SOC_UNKNOWN_AFTER_MS`]. It takes no new work then. The fleet
+    /// unsaid for [`SOC_UNKNOWN_AFTER_MS`], the time it was not heard counted in. It
+    /// takes no new work then. The fleet
     /// cannot tell when to send it to charge, and a robot run flat on the road
     /// blocks the ones behind it, where one left out costs only its own work.
     /// Work it already has it finishes. With no charger on the site, charging it
@@ -667,13 +679,9 @@ impl FleetCore {
     pub(super) fn charge_unknown(&self, input: &RobotInput) -> bool {
         let long_unsaid = || {
             !input.battery_said
-                && self
-                    .soc_unknown_since
-                    .get(&input.robot_id)
-                    .is_some_and(|since| {
-                        self.clock.sim_time_ms().saturating_sub(*since)
-                            >= super::SOC_UNKNOWN_AFTER_MS
-                    })
+                && self.soc_said_at.get(&input.robot_id).is_some_and(|said| {
+                    self.clock.sim_time_ms().saturating_sub(*said) >= super::SOC_UNKNOWN_AFTER_MS
+                })
         };
         !self.chargers.is_empty() && (!input.battery.is_finite() || long_unsaid())
     }

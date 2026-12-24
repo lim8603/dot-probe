@@ -1248,10 +1248,11 @@ fn a_low_robot_waits_for_a_charger_before_it_is_held() {
     assert_eq!(held.signals[0].hold_ticket, update);
 }
 
-/// With no charger on the site there is nothing to wait for, and a charge
-/// that cannot be read is not taken for low.
+/// With no charger on the site there is nothing to wait for. With one, a robot
+/// whose charge the fleet does not know is not held either: an install needs
+/// power, and nobody can say it has it. It is held once it says its charge.
 #[test]
-fn a_robot_with_no_charger_to_wait_for_is_held() {
+fn a_robot_is_held_with_no_charger_to_wait_for_or_once_its_charge_is_known() {
     fn unread(mut robot: RobotInput) -> RobotInput {
         if robot.position.0 < 0.0 {
             robot.battery = f64::NAN;
@@ -1262,9 +1263,16 @@ fn a_robot_with_no_charger_to_wait_for_is_held() {
     let (_, _, arrival) = arrived_for_update(core_with_service_points(), low_on_arrival);
     assert_eq!(arrival.signals.len(), 1, "no charger on the site");
 
-    let (_, _, arrival) = arrived_for_update(update_world(false, false), unread);
-    assert_eq!(arrival.signals.len(), 1, "no reading");
+    let (mut core, robot, arrival) = arrived_for_update(update_world(false, false), unread);
+    assert!(
+        arrival.signals.is_empty(),
+        "no reading: {:?}",
+        arrival.signals
+    );
     assert!(arrival.dispatches.is_empty(), "{:?}", arrival.dispatches);
+    let says = with_serial(input(robot, -10.0, 0.0, true), "AMR-1");
+    let decision = core.begin_tick(&[says]);
+    assert_held_in_place(&mut core, robot, &decision);
 }
 
 /// A world swap reserved does not wait on a robot that waits to charge: it

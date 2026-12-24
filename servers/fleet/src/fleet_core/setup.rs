@@ -63,7 +63,7 @@ impl FleetCore {
             trip_left: HashMap::new(),
             handed: BTreeMap::new(),
             handover_checked: HashMap::new(),
-            soc_unknown_since: HashMap::new(),
+            soc_said_at: HashMap::new(),
             charge_waiting_since: HashMap::new(),
             back_out_held_since: HashMap::new(),
             soc_jumps: HashMap::new(),
