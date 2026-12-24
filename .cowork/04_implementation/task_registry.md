@@ -342,7 +342,7 @@
 | TASK-263 | 커널 크레이트의 초월함수를 순수 Rust `libm` 으로 (콘솔 WASM 과 서버가 같은 비트 · ADR-112 D4) | MS-007 | INT-005 | Forge + Lux + Pulse + Sage | **Done (#574)** — S0 · S1 · S2 · S3 끝 · 콘솔 WASM · Windows · Linux 네이티브가 커널 판정 4,848 사례에서 같은 비트(libm · `powi` 곱셈 · `fma` · clippy 차단) · RT PC 재측정 통과(주기 넘침 0 · 코드 실행 시간 같음 · libm `sin_cos` 가 더 빠름 · `fma` 같음) · 판 비교는 TASK-220 의 다음 판 창에서 범위로 · 근거 = [TASK-263.md](tasks/TASK-263.md) | TASK-262 S1 merge | Master #570 「응 libm으로 통일하고 Task로 등재해」 |
 | TASK-264 | 업데이트 보류를 관제가 쥔다 (실제 로봇의 원격 업데이트) | MS-008 | INT-002 · INT-007 | Forge + Pulse + Sage | **Done (#595)** — S0 – S2 끝 · merge `e2a6d4344` · 리뷰 셋 처리 · 드릴 통과 · 게이트 초록 | — | 이월 B177 · 로봇이 보류 작업을 거절해 업데이트가 끝나지 않고 그 로봇이 다른 일도 못 받음 · 로봇이 받게 고치면 자기 안전 판정이 설치를 막음 → 보류 = 관제 안의 점유. 근거 = [TASK-264.md](tasks/TASK-264.md) |
 | TASK-265 | VDA5050 2차 (중계 · 지도 배포 · 구역 · 자유 주행) | MS-006 | INT-003 | Forge + Pulse + Lux + Sage | **Planned (#611)** — 공개 뒤 · TASK-142 Done 이 앞 조건 | TASK-142 | 상세 = [TASK-265](tasks/TASK-265.md) · 1차 = [TASK-142](tasks/TASK-142.md) |
-| TASK-266 | 관제 화면에서 문제 로봇이 먼저 보이게 (지도 알람 표시 · 알람 묶기 · 첫 화면 로딩) | MS-007 | INT-005 | Lux + Forge + Sage | **In Progress (#609)** — S0 끝 · 다음 = S1 | — | Master 12-25 「권고대로 작업하면 되겠다」 · 알람이 난 로봇이 지도에서 구별되지 않음 · 상세 = [TASK-266.md](tasks/TASK-266.md) |
+| TASK-266 | 관제 화면에서 문제 로봇이 먼저 보이게 (지도 알람 표시 · 알람 묶기 · 첫 화면 로딩) | MS-007 | INT-005 | Lux + Forge + Sage | **In Progress (#609)** — S0 · S1 · S2 · S4 · S5 끝(S3 = 이미 되는 일이라 하지 않음) · 남은 것 = merge · 리뷰 · S6 | — | Master 12-25 「권고대로 작업하면 되겠다」 · 알람이 난 로봇이 지도에서 구별되지 않음 · 상세 = [TASK-266.md](tasks/TASK-266.md) |
 
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.
