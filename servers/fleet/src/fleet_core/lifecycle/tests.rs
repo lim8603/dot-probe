@@ -2405,6 +2405,48 @@ fn restored_work_with_no_binding_fails_when_no_robot_reclaims_it() {
     assert!(core.swap_blockers().is_empty());
 }
 
+/// A robot that finished its pick while no fleet ran says so in its first report, before
+/// this run knows whose the work is. The payload aboard is the work's own.
+#[test]
+fn a_pick_done_while_no_fleet_ran_is_no_payload_the_fleet_does_not_know() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let robot = Uuid::new_v4();
+    let at = |load: bool| {
+        let mut at = sensing(robot, 10.0, Some(load));
+        at.capabilities.add(capability::FULL_FIDELITY_STATE);
+        at
+    };
+    let mut before = core_with_world();
+    let _host = steps_order(&mut before, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+    let mut done = Vec::new();
+    let pick = loop {
+        let mut free = at(false);
+        free.reported_completed.clone_from(&done);
+        let sent = before.begin_tick(&[free]).dispatches.remove(0);
+        before.confirm_dispatch(sent.task_uuid, robot);
+        before.finish_tick();
+        if sent.spec.task_type == "pick" {
+            break sent.task_uuid;
+        }
+        done.push(sent.task_uuid);
+    };
+    let mission = before.missions()[0].id();
+
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, &[at(false)]));
+    assert_eq!(core.mission_robot.get(&mission), None, "the robot says it");
+    done.push(pick);
+    for tick in 0..3 {
+        let mut back = at(true);
+        back.reported_mission = Some(mission.as_uuid());
+        back.reported_completed.clone_from(&done);
+        core.begin_tick(&[back]);
+        core.finish_tick();
+        let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot);
+        assert!(alarm.is_none(), "tick {tick}: {alarm:?}");
+    }
+}
+
 /// An order that named its robot pins the mission at intake, before anything
 /// starts. After a restart it keeps waiting for that robot, however long.
 #[test]

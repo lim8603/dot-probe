@@ -6,7 +6,7 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    MISMATCH_CODE, Mission, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent,
+    MISMATCH_CODE, Mission, MissionId, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent,
     ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
     SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory,
     WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
@@ -532,7 +532,9 @@ impl FleetCore {
     ///
     /// Not known either while an order that names the robot waits to be taken in after
     /// a restart, unless the fleet remembers a payload: it may be the pick a drop
-    /// waits for, or the drop of what is aboard.
+    /// waits for, or the drop of what is aboard. Nor while it reports a mission under
+    /// way no robot is bound to yet: after a restart the robot says whose that is, and
+    /// this is judged before the fleet takes its word.
     ///
     /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
     fn expected_payload(
@@ -542,6 +544,14 @@ impl FleetCore {
     ) -> Option<bool> {
         let robot = input.robot_id;
         if input.reported_task.is_some() || self.held.values().any(|h| h.robot == robot) {
+            return None;
+        }
+        let told = input.reported_mission.map(MissionId::from_uuid);
+        if told
+            .filter(|id| !self.mission_robot.contains_key(id))
+            .and_then(|id| self.missions.of_id(id))
+            .is_some_and(Self::under_way)
+        {
             return None;
         }
         let mut drop_first = false;
