@@ -5,7 +5,7 @@
 # id = "long_strip"
 # name = "..."
 # statement = "..."
-# grounds = ["F-0001", "M-01"]
+# grounds = ["F-0001", "M-07"]
 # test_elements = ["speed_door"]
 
 [[site_type]]

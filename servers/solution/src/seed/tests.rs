@@ -94,8 +94,8 @@ recorded = 2026-10-18
 
 [[assumption]]
 id = "A-005"
-statement = "The roll carrier is 1.4 m wide."
-value = 1.4
+statement = "The roll carrier is 1.2 m wide."
+value = 1.2
 unit = "m"
 applies_to = { size_class = ["large"] }
 where_to_look = "The carrier's datasheet."
@@ -115,7 +115,7 @@ const TESTIMONY: &str = r#"
 [[testimony]]
 id = "M-01"
 statement = "The roll carrier is about 1.8 m by 1.2 m."
-value = 2.0
+value = 1.8
 unit = "m"
 applies_to = { size_class = ["large"] }
 date = 2026-10-24
@@ -131,9 +131,9 @@ label = "Roll lift carrier"
 size_class = "large"
 statement = "A lift carrier that sets a roll on a latch rack and backs out."
 industry = ["secondary_battery"]
-values.length = { value = 2.0, unit = "m", basis = { testimony = "M-01" } }
-values.width = { value = 1.4, unit = "m", basis = { assumption = "A-005" } }
-values.payload = { value = 1500, unit = "kg", basis = { fact = ["F-0001"] } }
+values.length = { value = 1.8, unit = "m", basis = { testimony = "M-01" } }
+values.width = { value = 1.2, unit = "m", basis = { assumption = "A-005" } }
+values.payload = { value = 1200, unit = "kg", basis = { fact = ["F-0001"] } }
 "#;
 
 const EQUIPMENT: &str = r#"
@@ -463,7 +463,7 @@ fn a_value_carries_its_unit_and_a_unit_its_value() {
         "a value without a `unit`",
     );
     assert_one(
-        &pack_issues(testimony, "value = 2.0\n", "\n"),
+        &pack_issues(testimony, "value = 1.8\n", "\n"),
         "a `unit` without a value",
     );
 }
@@ -649,7 +649,7 @@ unit = "m"
 basis = { fact = ["F-0002"] }
 
 [geometry.roll_carrier_length]
-value = 2.0
+value = 1.8
 unit = "m"
 basis = { testimony = "M-01" }
 
@@ -832,7 +832,7 @@ fn the_fixture_catalogue_reads_whole() {
 fn an_archetype_carries_its_outline() {
     let issues = pack_issues(
         robots,
-        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-005\" } }
+        "values.width = { value = 1.2, unit = \"m\", basis = { assumption = \"A-005\" } }
 ",
         "",
     );
@@ -851,7 +851,7 @@ fn an_archetype_carries_its_outline() {
 fn an_archetype_outline_takes_the_geometry_rule() {
     let issues = pack_issues(
         robots,
-        "values.width = { value = 1.4, unit = \"m\", basis = { assumption = \"A-005\" } }",
+        "values.width = { value = 1.2, unit = \"m\", basis = { assumption = \"A-005\" } }",
         "values.width = { value = 2.88, unit = \"m\", basis = { fact = [\"F-0001\"] } }",
     );
     assert_one(

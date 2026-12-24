@@ -1,9 +1,9 @@
 # First-hand testimony (`M-##`), with its date and whether the memory is certain.
 #
 # [[testimony]]
-# id = "M-01"
+# id = "M-07"
 # statement = "..."
-# value = 2.0
+# value = 1.0
 # unit = "m"
 # applies_to = { size_class = ["large"] }
 # date = 2026-10-24

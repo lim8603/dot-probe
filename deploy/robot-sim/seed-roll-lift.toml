@@ -30,7 +30,7 @@ type = "stub"
 [algorithms.perception]
 type = "stub"
 
-# Assumed: drive wheels 1.5 m apart under a 2.0 m body.
+# Assumed: drive wheels 1.5 m apart under a 1.68 m body.
 [drive]
 kinematics = "Differential"
 wheelbase_m = 1.5

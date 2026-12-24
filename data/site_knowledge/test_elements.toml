@@ -8,7 +8,7 @@
 # name = "..."
 # statement = "..."
 # standing = "site_fact"
-# grounds = ["M-01"]
+# grounds = ["M-22"]
 
 [[test_element]]
 id = "single_use_port"
@@ -96,16 +96,15 @@ grounds = ["F-0048", "F-0047"]
 [[test_element]]
 id = "mixed_fleet"
 name = "이기종 로봇 혼재"
-statement = "같은 층에서 크기 · 제조사가 다른 여러 이동 로봇이 함께 다니고, 공정마다 쓰는 모델이 다르다."
+statement = "한 현장에서 크기와 종류가 다른 여러 이동 로봇이 함께 다닌다."
 standing = "site_fact"
-grounds = ["M-03", "M-04", "M-06", "F-0001", "F-0004"]
+grounds = ["F-0001", "F-0004"]
 
 [[test_element]]
 id = "localization_frames"
 name = "로봇마다 다른 측위 좌표계"
-statement = "로봇마다 측위 좌표계가 달라 정합 없이 붙이면 위치가 어긋나는 구성이며, 레이아웃이 아니라 로봇 구성 요소다."
-standing = "site_fact"
-grounds = ["M-06"]
+statement = "로봇마다 측위 좌표계가 달라 정합 없이 붙이면 위치가 어긋나는 구성을 시험하려고 넣으며, 레이아웃이 아니라 로봇 구성 요소다."
+standing = "intent"
 
 [[test_element]]
 id = "restart_rotation_at_equipment"

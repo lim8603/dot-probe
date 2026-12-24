@@ -1214,3 +1214,33 @@ applies_to = { universal = true }
 grade = "b"
 sources = [{ source = "S-0054" }]
 collected = 2026-10-17
+
+[[fact]]
+id = "F-0141"
+statement = "한 벤더가 이차전지 전공정의 극판 롤 운반용으로 내놓은 롤러 컨베이어 탑 AMR(적재 1,000 kg)의 차체 긴 변은 1,680 mm 이다."
+value = 1680
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "CU1-1000L" }, { source = "S-0055", locator = "p. 29" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0142"
+statement = "한 벤더가 이차전지 전공정의 극판 롤 운반용으로 내놓은 롤러 컨베이어 탑 AMR(적재 1,000 kg)의 차체 짧은 변은 1,300 mm 이다."
+value = 1300
+unit = "mm"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "CU1-1000L" }, { source = "S-0055", locator = "p. 29" }]
+collected = 2026-10-18
+
+[[fact]]
+id = "F-0143"
+statement = "한 벤더가 이차전지 전공정의 극판 롤 운반용으로 내놓은 롤러 컨베이어 탑 AMR의 정격 적재는 1,000 kg 이다."
+value = 1000
+unit = "kg"
+applies_to = { industry = ["secondary_battery"], process_area = ["electrode"], size_class = ["large"] }
+grade = "a"
+sources = [{ source = "S-0038", locator = "CU1-1000L" }, { source = "S-0055", locator = "p. 29" }]
+collected = 2026-10-18
