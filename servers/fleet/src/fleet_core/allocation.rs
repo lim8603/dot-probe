@@ -5,8 +5,7 @@ use super::{
     Allocation, AllocationContext, Arc, Bound, Capabilities, CapabilityId, ChargeCommand,
     ChargeStage, Closed, DispatchIntent, Dock, Exit, FleetCore, HashMap, HashSet, HeldBack,
     Interrupt, InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates,
-    PlanError, Reach, RobotInput, RobotView, SOFTWARE_UPDATE, TaskView, Uuid, drive_ms,
-    drives_by_release,
+    PlanError, Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
 use crate::order::{OrderPriority, PrioritySetBy};
 use std::cmp::Reverse;
@@ -630,14 +629,11 @@ impl FleetCore {
     /// payload it has yet to take on keeps it from none ([`Self::drops_later`]). An
     /// update has a rule of its own for a low robot, once it arrives.
     fn waits_for_charge(&self, mission: &Mission, input: &RobotInput) -> bool {
-        let is_update = || {
-            let tasks = mission.dag().tasks();
-            tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE)
-        };
         let puts_down = crate::payload_hold::starts_laden(mission) && !self.drops_later(mission);
         !Self::under_way(mission)
             && !puts_down
-            && (self.charge_unknown(input) || self.needs_charging(input) && !is_update())
+            && (self.charge_unknown(input)
+                || self.needs_charging(input) && !Self::updates_software(mission))
     }
 
     /// The robots with nothing to do but work that waits for their charge

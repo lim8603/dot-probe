@@ -415,7 +415,9 @@ impl FleetCore {
             .collect();
         let mut pairs = Vec::new();
         let mut handled: HashSet<MissionId> = HashSet::new();
-        for (order_id, external_id, missions) in withdrawn {
+        // The last received first: what a drop puts down is told by what came
+        // before it, which must not be gone yet.
+        for (order_id, external_id, missions) in withdrawn.into_iter().rev() {
             handled.extend(missions.iter().copied());
             pairs.extend(
                 self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop)

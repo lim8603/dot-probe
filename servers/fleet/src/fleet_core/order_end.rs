@@ -515,6 +515,9 @@ impl FleetCore {
         let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
             return PayloadPlace::Unknown;
         };
+        if self.drops_later(mission) {
+            return PayloadPlace::Unknown;
+        }
         let robot = self.mission_robot.get(&mission_id).copied();
         let (_, place) = crate::payload_hold::judge_reported(
             mission,

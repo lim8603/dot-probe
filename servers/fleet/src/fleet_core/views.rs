@@ -48,8 +48,7 @@ impl FleetCore {
             }
             // A software update carries no payload, so its robot may leave to
             // charge between the drive and the hold: an install needs power.
-            let tasks = mission.dag().tasks();
-            if tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE) {
+            if Self::updates_software(mission) {
                 continue;
             }
             if let Some(&robot) = self.mission_robot.get(&mission.id())
@@ -70,24 +69,88 @@ impl FleetCore {
         judged
     }
 
+    /// Whether `mission` is a software update, which carries no payload.
+    pub(super) fn updates_software(mission: &Mission) -> bool {
+        let tasks = mission.dag().tasks();
+        tasks.iter().any(|t| t.task_type() == SOFTWARE_UPDATE)
+    }
+
     /// Whether `mission`, not begun, starts by putting down a payload that is not to
-    /// be aboard yet: the fleet received another pick or drop for its robot before
-    /// it, and that one comes first. Such a drop says nothing of what the robot
-    /// carries now, and waits its turn. The order received counts, not the urgency:
-    /// which payload a drop means is told by what came before it. See ADR-035.
+    /// be aboard yet: the robot is not known to carry one, and the fleet received
+    /// another pick or drop for it before this, which comes first. Such a drop says
+    /// nothing of what the robot carries now. The order received counts, not the
+    /// urgency: which payload a drop means is told by what came before it. On a robot
+    /// known to carry one, a drop means that one. See ADR-035.
     pub(super) fn drops_later(&self, mission: &Mission) -> bool {
         if Self::under_way(mission) || !crate::payload_hold::starts_laden(mission) {
             return false;
         }
-        let robot = self.mission_robot.get(&mission.id());
-        self.missions
-            .iter()
-            .take_while(|m| m.id() != mission.id())
-            .any(|m| {
-                !m.state().is_terminal()
-                    && self.mission_robot.get(&m.id()) == robot
-                    && crate::payload_hold::hands_over(m)
-            })
+        let Some(robot) = self.mission_robot.get(&mission.id()) else {
+            return false;
+        };
+        !self.laden.contains(robot)
+            && self
+                .missions
+                .iter()
+                .take_while(|m| m.id() != mission.id())
+                .any(|m| self.is_for(m, *robot) && crate::payload_hold::hands_over(m))
+    }
+
+    /// Whether `mission`, a pick or a drop its robot has not begun, waits for other
+    /// work of the robot's: any it has begun, whose end says what is aboard; for a
+    /// drop, what brings its payload ([`Self::drops_later`]); for a pick, a drop
+    /// received before it, and on a robot known to carry a payload any drop. So a
+    /// robot takes a payload on only once the one before it is off, whichever order
+    /// is the more urgent. See ADR-035.
+    pub(super) fn awaits_turn(&self, mission: &Mission) -> bool {
+        if Self::under_way(mission) || !crate::payload_hold::hands_over(mission) {
+            return false;
+        }
+        let Some(&robot) = self.mission_robot.get(&mission.id()) else {
+            return false;
+        };
+        let puts_down = crate::payload_hold::starts_laden(mission);
+        let mut drops_first = self.laden.contains(&robot);
+        for other in self.missions.iter().rev() {
+            if other.id() == mission.id() {
+                // Those left came before it.
+                drops_first = true;
+            } else if self.is_for(other, robot)
+                && (Self::under_way(other)
+                    || !puts_down && drops_first && crate::payload_hold::starts_laden(other))
+            {
+                return true;
+            }
+        }
+        self.drops_later(mission)
+    }
+
+    /// Whether `mission` is `robot`'s and not ended, other than an update.
+    fn is_for(&self, mission: &Mission, robot: Uuid) -> bool {
+        !mission.state().is_terminal()
+            && self.mission_robot.get(&mission.id()) == Some(&robot)
+            && !Self::updates_software(mission)
+    }
+
+    /// Whether the payload `mission` starts by putting down is not aboard its robot:
+    /// nothing of it went to the robot, and it is yet to be picked up, or the fleet
+    /// remembers none and the robot reads empty.
+    pub(super) fn drop_not_aboard(&self, mission: &Mission) -> bool {
+        if !crate::payload_hold::starts_laden(mission) || !self.awaits_robot(mission) {
+            return false;
+        }
+        let reads_empty = |robot: &Uuid| {
+            !self.laden.contains(robot)
+                && self.readiness.get(robot).is_some_and(|judged| {
+                    let missing = crate::readiness::Unready::Payload { expected: true };
+                    judged.unready.contains(&missing)
+                })
+        };
+        self.drops_later(mission)
+            || self
+                .mission_robot
+                .get(&mission.id())
+                .is_some_and(reads_empty)
     }
 
     /// The robots that may carry a payload or are held: bound to an unfinished
