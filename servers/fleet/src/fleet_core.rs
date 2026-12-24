@@ -1917,7 +1917,7 @@ const TRIP_SWITCH_GAIN_S: f64 = 60.0;
 /// How long (sim ms) a heard robot may leave its charge unsaid before
 /// [`SOC_UNKNOWN_CODE`] stands: well past the seconds a robot takes at start to
 /// first read its battery management.
-const SOC_UNKNOWN_AFTER_MS: u64 = 60_000;
+pub(crate) const SOC_UNKNOWN_AFTER_MS: u64 = 60_000;
 
 /// How long (sim ms) a robot may need charging with no charge cycle before
 /// [`CHARGE_WAITING_CODE`] stands: past the ticks between one cycle ending and
@@ -2537,6 +2537,14 @@ pub struct FleetCore {
     /// What each robot's load sensor reads this tick: whether something is aboard. A
     /// robot without a reading, or out of contact, is not in it.
     loads_read: HashMap<Uuid, bool>,
+    /// Robots whose load sensor read something aboard in their last report, those out
+    /// of contact since included.
+    last_read_loaded: HashSet<Uuid>,
+    /// Drops with nothing to put down: the fleet gave up the pick of their payload
+    /// before any of it went to the robot. One leaves once the robot is sent any work,
+    /// which may lead to where the payload is put on it. Not kept across a restart. See
+    /// [`note_pick_given_up`](Self::note_pick_given_up).
+    never_picked_up: HashSet<MissionId>,
     /// Changes an ending order made to [`laden`](Self::laden) since the last
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.
@@ -2589,6 +2597,9 @@ pub struct FleetCore {
     /// Orders the ledger accepted before a restart that no tick took in; the
     /// next intake takes them first (ADR-077 ⑧).
     restored_intake: Vec<(OrderSource, HostOrder)>,
+    /// The orders a restart brought back, the first received first, until the last of
+    /// [`Self::restored_intake`] is taken in.
+    received_before_restart: Vec<Uuid>,
     /// Withdrawals asked of an order no tick has taken in yet, by upstream id.
     /// Each is carried out once its order is in: dropping one would let an
     /// order the upstream was told is withdrawn run.

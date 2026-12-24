@@ -154,10 +154,48 @@ impl FleetCore {
             && !Self::updates_software(mission)
     }
 
+    /// Notes that the fleet gives up the mission `pick`, its payload overdue: when
+    /// nothing of it went to its robot, the drop of that payload has nothing to put
+    /// down. Called before the mission's tasks are cancelled.
+    ///
+    /// Not for a pick the upstream or a person withdraws while its drop stands: the
+    /// payload may have been put on the robot by hand. See ADR-035.
+    pub(super) fn note_pick_given_up(&mut self, pick: MissionId) {
+        let drop = self.drop_of_unsent_pick(pick);
+        self.never_picked_up.extend(drop);
+    }
+
+    /// The drop of the payload `pick` was to take on, when nothing of `pick` went to
+    /// its robot: the next pick or drop received for the robot, if that is a drop. None
+    /// on a robot that may carry a payload already, which the drop may mean.
+    fn drop_of_unsent_pick(&self, pick: MissionId) -> Option<MissionId> {
+        use crate::payload_hold::{ends_laden, hands_over, starts_laden};
+        let robot = *self.mission_robot.get(&pick)?;
+        let mission = self.missions.of_id(pick)?;
+        let takes_on = !starts_laden(mission) && ends_laden(mission);
+        if !takes_on || !self.nothing_sent(mission) || self.known_or_read_laden(robot) {
+            return None;
+        }
+        self.missions
+            .iter()
+            .skip_while(|m| m.id() != pick)
+            .skip(1)
+            .find(|m| self.is_for(m, robot) && hands_over(m))
+            .filter(|m| starts_laden(m))
+            .map(Mission::id)
+    }
+
+    /// Whether the fleet remembers a payload aboard `robot`, or its load sensor read
+    /// one in its last report.
+    fn known_or_read_laden(&self, robot: Uuid) -> bool {
+        self.laden.contains(&robot) || self.last_read_loaded.contains(&robot)
+    }
+
     /// Whether the payload `mission` starts by putting down is not aboard its robot:
-    /// nothing of it went to the robot, and it is yet to come, or the robot reads
-    /// empty and the fleet remembers none. One that reads loaded with what the fleet
-    /// does not remember may carry it, unless that is for work received before.
+    /// nothing of it went to the robot, and it is yet to come, its pick was given up
+    /// unsent ([`Self::note_pick_given_up`]), or the robot reads empty and the fleet
+    /// remembers none. One that reads loaded with what the fleet does not remember may
+    /// carry it, unless that is for work received before.
     pub(super) fn drop_not_aboard(&self, mission: &Mission) -> bool {
         if !crate::payload_hold::starts_laden(mission) || !self.nothing_sent(mission) {
             return false;
@@ -169,13 +207,17 @@ impl FleetCore {
             Some(aboard) if !self.laden.contains(robot) => {
                 !aboard || self.payload_is_anothers(mission, *robot)
             }
-            _ => self.drops_later(mission),
+            _ => {
+                let never_came = self.never_picked_up.contains(&mission.id());
+                never_came && !self.known_or_read_laden(*robot) || self.drops_later(mission)
+            }
         }
     }
 
     /// The robots that may carry a payload or are held: bound to an unfinished
-    /// mission past its first leg, laden, or held whatever the hold judges. A
-    /// held robot takes no other work and no charge until a person settles it.
+    /// mission past its first leg, laden, reading loaded whatever the fleet knows, or
+    /// held whatever the hold judges. A held robot takes no other work and no charge
+    /// until a person settles it.
     pub(super) fn carrying_robots(&self) -> HashSet<Uuid> {
         let mut robots: HashSet<Uuid> = self
             .payload_judgements()
@@ -184,6 +226,8 @@ impl FleetCore {
             .map(|(robot, _)| robot)
             .collect();
         robots.extend(self.held_robots());
+        let read = self.loads_read.iter().filter(|(_, aboard)| **aboard);
+        robots.extend(read.map(|(robot, _)| *robot));
         robots
     }
 

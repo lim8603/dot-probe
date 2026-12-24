@@ -54,6 +54,9 @@ pub fn recovery_policy_for(caps: &probe_fleet_interface::Capabilities) -> Recove
 /// `InitFleet`/`SyncFleet` (ADR-039).
 #[derive(Debug, Clone, Default)]
 pub struct FleetPersistSnapshot {
+    /// The unfinished orders by id, the first received first: those taken in and
+    /// those not, which the two lists below hold apart.
+    pub received_order: Vec<Uuid>,
     /// Orders the tick had taken in.
     pub orders: Vec<OrderRecord>,
     /// The missions those orders became, with their task DAGs.
@@ -143,7 +146,7 @@ impl From<crate::fleet_core::OrderLedgerRow> for StoredOrder {
 }
 
 impl FleetPersistSnapshot {
-    /// Shape unfinished ledger rows into one snapshot.
+    /// Shape unfinished ledger rows, the first received first, into one snapshot.
     ///
     /// A row is one the tick took in when its `record` reads as an
     /// [`OrderRecord`] (it has the `order` aggregate the tick writes); otherwise
@@ -156,6 +159,7 @@ impl FleetPersistSnapshot {
         let mut snapshot = Self::default();
         let mut unreadable = Vec::new();
         for row in rows {
+            snapshot.received_order.push(row.order_id);
             if let Ok(record) = serde_json::from_value::<OrderRecord>(row.record.clone()) {
                 let Ok(missions) = serde_json::from_value::<Vec<Mission>>(row.missions) else {
                     unreadable.push(row.order_id);

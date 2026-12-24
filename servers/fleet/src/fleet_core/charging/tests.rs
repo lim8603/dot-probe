@@ -29,7 +29,8 @@ use super::super::{
     ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
-    BTreeSet, CONTRACT_VERSION, SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
+    BTreeSet, CHARGE_HELD_LADEN_CODE, CONTRACT_VERSION, PAYLOAD_MISMATCH_CODE,
+    SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
@@ -451,6 +452,36 @@ fn a_robot_back_from_a_silence_is_not_judged_by_its_old_charge() {
     assert_eq!(d.dispatches.len(), 1, "said again: {:?}", d.dispatches);
 }
 
+/// A robot whose sensor reads a payload the fleet does not know of is not sent to
+/// charge with it: a person settles what it carries, and is told as well that it
+/// runs low. The charger goes to a robot that carries nothing.
+#[test]
+fn a_robot_that_reads_loaded_is_not_sent_to_charge() {
+    let (loaded, empty) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut core = charge_core();
+    let reads = |robot, x, load| RobotInput {
+        reported_load: Some(load),
+        ..charge_input(robot, x, 0.0, true, 0.2, vec![])
+    };
+    for _ in 0..3 {
+        core.begin_tick(&[reads(loaded, 10.0, true)]);
+        core.finish_tick();
+        assert!(!core.charge_assignments.contains_key(&loaded));
+    }
+    assert!(standing(&core, PAYLOAD_MISMATCH_CODE, loaded).is_some());
+    assert!(standing(&core, CHARGE_HELD_LADEN_CODE, loaded).is_some());
+
+    core.begin_tick(&[reads(loaded, 10.0, true), reads(empty, 0.0, false)]);
+    core.finish_tick();
+    assert!(core.charge_assignments.contains_key(&empty));
+
+    let mut core = charge_core();
+    core.begin_tick(&[reads(loaded, 10.0, false)]);
+    core.finish_tick();
+    assert!(core.charge_assignments.contains_key(&loaded), "taken off");
+    assert!(standing(&core, CHARGE_HELD_LADEN_CODE, loaded).is_none());
+}
+
 /// An order that names its robot waits like any other while the fleet does not
 /// know the robot's charge, or knows it to be low: naming it does not charge it.
 #[test]
@@ -846,6 +877,36 @@ fn a_charge_nobody_can_see_rise_does_not_hold_the_charger_for_good() {
         }
         assert_eq!(core.failed_charges.contains_key(&robot), !said, "{said}");
     }
+}
+
+/// A charge long at its slow top is not ended for a while without the robot saying its
+/// charge: only once it has gone unsaid for [`CHARGE_NOT_RISING_MS`].
+#[test]
+fn a_charge_at_its_slow_top_is_ended_only_once_long_unsaid() {
+    let robot = Uuid::new_v4();
+    let mut core = charging_core(robot);
+    core.charge_assignments
+        .get_mut(&robot)
+        .expect("charging")
+        .target_soc = 0.98;
+    let at_96 = |count, said| RobotInput {
+        position: (20.0, 0.0),
+        available: false,
+        battery: 0.96,
+        ..charge_report(robot, count, said)
+    };
+    let failed = |core: &FleetCore| core.failed_charges.contains_key(&robot);
+    run_for(&mut core, 1_000, &at_96(1, true));
+    core.clock.advance(CHARGE_NOT_RISING_MS).unwrap();
+    run_for(&mut core, 1_000, &at_96(2, true));
+    assert!(!failed(&core), "slow at the top");
+    run_for(&mut core, SOC_UNKNOWN_AFTER_MS * 2, &at_96(2, false));
+    assert!(!failed(&core), "unsaid for two minutes");
+    let left = CHARGE_NOT_RISING_MS - SOC_UNKNOWN_AFTER_MS * 2;
+    run_for(&mut core, left - 10_000, &at_96(2, false));
+    assert!(!failed(&core), "not unsaid for long enough yet");
+    run_for(&mut core, 10_000, &at_96(2, false));
+    assert!(failed(&core), "unsaid for the whole time");
 }
 
 /// A charge whose `SoC` does not rise for [`CHARGE_NOT_RISING_MS`] is

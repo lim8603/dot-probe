@@ -395,6 +395,12 @@ impl Play {
             self.broken
                 .insert("the fleet forgets a payload it put aboard".into());
         }
+        let tells = self.remembered || self.read == Some(true);
+        let charges = self.core.charge_assignments.contains_key(&self.robot);
+        if charges && tells && !self.aboard.is_empty() {
+            self.broken
+                .insert("a robot goes to charge with a payload".into());
+        }
     }
 
     fn waits(&self, ask: Ask) -> impl Iterator<Item = usize> + '_ {
