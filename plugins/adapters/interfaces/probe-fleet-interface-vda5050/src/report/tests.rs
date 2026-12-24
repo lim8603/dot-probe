@@ -128,7 +128,7 @@ fn errors_of_one_type_make_one_alarm_of_the_worst() {
 fn a_robot_done_with_its_order_carries_out_no_task() {
     let task = Uuid::from_u128(5);
     let mut state = least();
-    state.order_id = order_id(task, 1, 2);
+    state.order_id = order_id(task, 1, 2, "C");
     assert_eq!(read(&state).executing_task, None);
     state.node_states = vec![crate::messages::NodeState {
         node_id: "n1".into(),

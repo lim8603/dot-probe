@@ -163,59 +163,66 @@ pub struct OrderBook {
 /// The order id of a task's `attempt`: each try is an order of its own, so a
 /// late report of an earlier one is told apart.
 ///
-/// It says the index of the order's last node too. A robot keeps the id once
-/// nothing is left of the order, and a fleet that starts then has only this to tell
-/// one driven to its end from one given up: see [`finished_in`].
+/// It says the index of the order's last node too, and a mark of the node itself. A
+/// robot keeps the id once nothing is left of the order, and a fleet that starts then
+/// has only this to tell one driven to its end from one given up: see
+/// [`finished_in`]. The mark is short, for a robot may limit how long an id is.
 #[must_use]
-pub fn order_id(task: Uuid, attempt: u32, last: u32) -> String {
-    format!("{task}.{attempt}.{last}")
+pub fn order_id(task: Uuid, attempt: u32, last: u32, end: &str) -> String {
+    format!("{task}.{attempt}.{last}.{:08x}", mark(end))
 }
 
-/// The task, the try and the last node's index an [`order_id`] names; `None` for
-/// another fleet's order.
-fn named(order_id: &str) -> Option<(Uuid, u32, u32)> {
+/// FNV-1a, 32 bits: the same in every version of the fleet, as the ids outlive it.
+fn mark(node_id: &str) -> u32 {
+    node_id.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// What an [`order_id`] says.
+struct Named {
+    task: Uuid,
+    attempt: u32,
+    last: u32,
+    end: u32,
+}
+
+/// Reads an [`order_id`]; `None` for another fleet's order.
+fn named(order_id: &str) -> Option<Named> {
     let own = order_id.strip_suffix(LEAD_IN).unwrap_or(order_id);
-    let (task, rest) = own.split_once('.')?;
-    let (attempt, last) = rest.split_once('.')?;
-    Some((
-        Uuid::parse_str(task).ok()?,
-        attempt.parse().ok()?,
-        last.parse().ok()?,
-    ))
+    let mut parts = own.split('.');
+    let named = Named {
+        task: Uuid::parse_str(parts.next()?).ok()?,
+        attempt: parts.next()?.parse().ok()?,
+        last: parts.next()?.parse().ok()?,
+        end: u32::from_str_radix(parts.next()?, 16).ok()?,
+    };
+    parts.next().is_none().then_some(named)
 }
 
 /// The task and the try an [`order_id`] names; `None` for another fleet's order.
 #[must_use]
 pub fn task_of(order_id: &str) -> Option<(Uuid, u32)> {
-    named(order_id).map(|(task, attempt, _)| (task, attempt))
+    named(order_id).map(|named| (named.task, named.attempt))
 }
 
 /// The task whose order `state`'s robot has carried out to its end, read from the
 /// report alone; `None` while something is left of it, or when it ended otherwise.
 #[must_use]
 pub fn finished_in(state: &State) -> Option<Uuid> {
-    let (task, _, last) = named(&state.order_id)?;
+    let named = named(&state.order_id)?;
     let ours = format!("{}.", state.order_id);
-    let arrived = last == 0 || last.checked_mul(2) == Some(state.last_node_sequence_id);
+    // Until the robot traverses a node of the order, its last node is still one of the
+    // order before, which may have the same number.
+    let arrived = mark(&state.last_node_id) == named.end
+        && (named.last == 0 || named.last.checked_mul(2) == Some(state.last_node_sequence_id));
     let done = state
         .action_states
         .iter()
         .filter(|a| a.action_id.starts_with(&ours))
         .all(|a| a.action_status == ActionStatus::Finished);
     let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
-    // Until the robot traverses a node of the order, its last node is still one of the
-    // order before. A cancel that failed found nothing left to give up.
-    let cancel = cancel_id(&state.order_id);
-    let given_up = state
-        .instant_action_states
-        .iter()
-        .any(|a| a.action_id == cancel && a.action_status != ActionStatus::Failed);
-    (arrived && done && !left && !given_up).then_some(task)
-}
-
-/// The id of the instant action that tells a robot to give an order up.
-fn cancel_id(order_id: &str) -> String {
-    format!("{order_id}.cancel")
+    (arrived && done && !left).then_some(named.task)
 }
 
 impl OrderBook {
@@ -245,7 +252,7 @@ impl OrderBook {
             .ok()
             .filter(|last| last.checked_mul(2).is_some())
             .ok_or(RouteError::TooLong)?;
-        let mut id = order_id(task, attempt, last);
+        let mut id = order_id(task, attempt, last, &route.nodes[last as usize].id);
         if route.lead_in {
             id.push_str(LEAD_IN);
         }
@@ -512,7 +519,7 @@ impl OrderBook {
     pub fn cancel(&mut self) -> Action {
         let id = self
             .cancel
-            .get_or_insert_with(|| cancel_id(&self.id))
+            .get_or_insert_with(|| format!("{}.cancel", self.id))
             .clone();
         Action {
             action_type: "cancelOrder".to_owned(),
@@ -591,15 +598,14 @@ impl OrderBook {
                 .filter(move |n| n.released == released)
                 .map(|n| n.sequence_id / 2)
         };
-        // With none of the base left, it ended before the first node of the horizon.
+        // With none of the base left, it ended before the first node of the horizon, or
+        // where the robot stands with none of that either.
         let ahead = numbers(false).min().map(|next| next.saturating_sub(1));
-        let base = numbers(true)
-            .max()
-            .or(ahead)
-            .map(|base| base.min(self.last));
-        let as_sent = state.order_update_id == self.sent.update
-            && base.is_none_or(|base| base == self.sent.until);
-        if !as_sent && let Some(base) = base {
+        let base = numbers(true).max().or(ahead);
+        let base = base
+            .unwrap_or(state.last_node_sequence_id / 2)
+            .min(self.last);
+        if state.order_update_id != self.sent.update || base != self.sent.until {
             self.sent = Sent {
                 update: state.order_update_id,
                 from: base,
@@ -608,7 +614,7 @@ impl OrderBook {
             self.released = self.released.max(base);
             self.known |= base == self.last;
         }
-        self.held |= as_sent || base.is_some();
+        self.held = true;
     }
 
     /// The order given up before the robot ever said it held it: done once the
