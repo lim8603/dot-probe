@@ -107,9 +107,15 @@ impl Fleet {
             sends.subscribe(topic(name)).unwrap();
         }
         std::thread::spawn(move || {
-            // A broker that cannot listen shows as a robot that never comes online.
+            // A broker that cannot listen shows as one that never answers.
             let _ = broker.start();
         });
+        // A robot refused here would dial again, and its record would say so.
+        let deadline = Instant::now() + PATIENCE;
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            assert!(Instant::now() < deadline, "the broker never listened");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         Self { port, sends, hears }
     }
 
@@ -148,9 +154,11 @@ impl Fleet {
     }
 }
 
+/// A free port below every OS's ephemeral range. Processes started one after another
+/// begin far apart, so that test runs side by side do not meet on one broker.
 fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
-    let start = 30_000 + u16::try_from(std::process::id() % 10_000).unwrap();
+    let start = 20_000 + u16::try_from(std::process::id().wrapping_mul(7_919) % 10_000).unwrap();
     loop {
         let port = start + NEXT.fetch_add(1, Ordering::Relaxed);
         if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
