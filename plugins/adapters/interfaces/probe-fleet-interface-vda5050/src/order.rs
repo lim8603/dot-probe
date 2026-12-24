@@ -597,7 +597,8 @@ impl OrderBook {
             if cleared && !busy && !state.driving && !at_it {
                 return Outcome::Cancelled;
             }
-            cancel.refused = answer.is_some_and(|a| a.action_status == ActionStatus::Failed);
+            // Kept though the list is cleared of it.
+            cancel.refused |= answer.is_some_and(|a| a.action_status == ActionStatus::Failed);
             return Outcome::UnderWay;
         }
         if let Some(why) = self.failure(state) {

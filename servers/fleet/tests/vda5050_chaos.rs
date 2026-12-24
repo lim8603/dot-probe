@@ -11,12 +11,13 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use probe_fleet_interface::handover::PATH_DROPPED;
 use probe_fleet_interface::{
     AdapterAck, BundleNotice, DispatchReceipt, EMERGENCY_STOP, EquipmentStep, InitRobot, Interrupt,
     LayoutRef, RobotStateUpdated, RobotTaskEvent, TaskSpec, route_hash,
 };
 use probe_fleet_interface_vda5050::link::{
-    Layouts, Now, Out, PAUSED_AT_ROBOT, RobotLink, STOPPED_BY_PAUSE,
+    Layouts, Now, Out, PAUSED_AT_ROBOT, RobotLink, STOP_NOT_TAKEN, STOPPED_BY_PAUSE,
 };
 use probe_vda_robot::catalogue::factsheet;
 use probe_vda_robot::message::{ActionState, ActionStatus, Events, Header};
@@ -42,6 +43,8 @@ const CALM_S: f64 = 90.0;
 const STOP_EVERY_S: f64 = 1.0;
 /// The fleet takes a robot unheard for as long for gone, and asks nothing of it.
 const SILENT_AFTER_S: f64 = 10.0;
+/// How long the fleet may wait to hear what came of its stop.
+const STOP_SAID_WITHIN_S: f64 = 12.0;
 /// How long the robot may stand with nothing to say why.
 const SAID_WITHIN_S: f64 = 45.0;
 /// How long the fleet lets a robot say nothing of work it gave it.
@@ -124,6 +127,8 @@ struct Job {
     called_off: bool,
     /// The fleet restarted with it under way.
     restored: bool,
+    /// The robot was told to give it up.
+    cancel_there: bool,
     /// When the robot last said it was on it, or it was sent.
     seen: f64,
 }
@@ -177,7 +182,10 @@ struct Play {
     tasks: u128,
     retry_at: f64,
     held_by_traffic: bool,
+    held_at: f64,
     fleet_stop: bool,
+    /// Since when the fleet wants the robot stopped, hears it and is told nothing.
+    stop_unsaid: Option<f64>,
 
     /// The robot stood in the pause of a stop, and nobody let it go yet.
     stands_stopped: bool,
@@ -250,7 +258,9 @@ impl Play {
             tasks: 100,
             retry_at: 0.0,
             held_by_traffic: false,
+            held_at: 0.0,
             fleet_stop: false,
+            stop_unsaid: None,
             stands_stopped: false,
             stops_over: BTreeSet::new(),
             person_paused: false,
@@ -361,6 +371,7 @@ impl Play {
         }
         if self.dice.once_in(200) {
             self.held_by_traffic = !self.held_by_traffic;
+            self.held_at = self.now;
             let ask = if self.held_by_traffic {
                 Interrupt::Pause
             } else {
@@ -422,6 +433,13 @@ impl Play {
             let mut codes = s.alarms.iter().map(|a| a.code.as_str());
             s.paused && codes.any(|code| code == STOPPED_BY_PAUSE || code == PAUSED_AT_ROBOT)
         });
+        // Now and then somebody does not wait for the fleet to let its stop go.
+        if self.stands_stopped && !self.calm() && self.dice.once_in(300) {
+            self.stands_stopped = false;
+            self.person_paused = false;
+            self.person_seen = false;
+            self.press("stopPause");
+        }
         let looks =
             self.stands_stopped || self.person_paused || called && self.robot.events().paused;
         if looks && !self.fleet_stop && self.dice.once_in(soon) {
@@ -653,11 +671,17 @@ impl Play {
             return;
         }
         if kind == "cancelOrder" {
+            if let Some(job) = &mut self.job {
+                job.cancel_there |= id.starts_with(&job.spec.task_id.to_string());
+            }
             self.take_pause(payload);
             return;
         }
         self.leave();
         if kind == "stopPause" {
+            if self.held_by_traffic && self.now - self.held_at > 2.0 * self.lag + STEP {
+                self.fail("the fleet ends the pause traffic wants");
+            }
             if self.person_paused && !self.hold_in_doubt() {
                 // One that crossed the person's on its way could not know.
                 if self.now - self.person_at > 2.0 * self.lag + STEP {
@@ -821,7 +845,9 @@ impl Play {
         let cannot_be_told = job.restored && job.spec.equipment.is_some();
         // Nor can a restarted fleet always tell that a stop is over: it ends the work.
         let taken_for_stopped = job.restored && error == EMERGENCY_STOP;
-        if !job.called_off && !cannot_be_told && !taken_for_stopped {
+        // A run before gave it up, and this one finds it cut short.
+        let cut_short = job.restored && job.cancel_there && error == PATH_DROPPED;
+        if !job.called_off && !cannot_be_told && !taken_for_stopped && !cut_short {
             self.job = Some(job);
             self.fail(&format!(
                 "the work failed for no reason ({error}); truly done: {done}"
@@ -851,6 +877,18 @@ impl Play {
 
     /// A robot nobody wants to stand is not left standing with nothing to say why.
     fn watch_for_silence(&mut self) {
+        let hears = self.online && self.now - self.heard < SILENT_AFTER_S;
+        let told = self.state.as_ref().is_some_and(|s| {
+            let mut codes = s.alarms.iter().map(|a| a.code.as_str());
+            codes.any(|code| code == STOPPED_BY_PAUSE || code == STOP_NOT_TAKEN)
+        });
+        if !self.fleet_stop || told || !hears {
+            self.stop_unsaid = None;
+        } else if self.now - *self.stop_unsaid.get_or_insert(self.now) > STOP_SAID_WITHIN_S
+            && self.now <= self.heard
+        {
+            self.fail("the fleet wants the robot stopped and is not told how that stands");
+        }
         let unsaid = self
             .state
             .as_ref()
@@ -1002,6 +1040,7 @@ impl Play {
             receipt: Some(receipt),
             called_off: false,
             restored: false,
+            cancel_there: false,
             seen: self.now,
         });
         self.take(out);
