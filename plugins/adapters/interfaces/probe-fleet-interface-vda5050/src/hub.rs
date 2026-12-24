@@ -27,13 +27,17 @@ const LINK_ID: &str = "vda5050-hub";
 /// How often each channel looks for what is due.
 const TICK: Duration = Duration::from_millis(200);
 
+/// How much before its deadline a wait may end.
+const EARLY: Duration = Duration::from_millis(20);
+
 /// The topics a robot publishes.
 const REPORTS: [&str; 3] = ["connection", "factsheet", "state"];
 
-/// The topic `leaf` of one robot.
+/// The topic `leaf` of one robot. The robot is written without hyphens, as in its
+/// certificate: the broker compares the two as text.
 #[must_use]
 pub fn topic(robot_id: Uuid, leaf: &str) -> String {
-    format!("/tenants/{robot_id}/vda5050/{leaf}")
+    format!("/tenants/{}/vda5050/{leaf}", robot_id.simple())
 }
 
 /// The robot and the topic a name [`topic`] made stands for.
@@ -230,7 +234,8 @@ fn serve(mut rx: LinkRx, inner: &Inner) {
                 }
             }
             Ok(_) => {}
-            Err(LinkError::RecvTimeout(_)) if Instant::now() >= due => {}
+            // The same error says that the broker is gone, at once instead of when due.
+            Err(LinkError::RecvTimeout(_)) if Instant::now() + EARLY >= due => {}
             Err(_) => break,
         }
         if Instant::now() >= due {

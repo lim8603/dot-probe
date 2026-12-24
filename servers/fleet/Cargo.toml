@@ -143,6 +143,9 @@ probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-f
 # recovery policy from the capabilities they declare, so they need the hub and
 # the broker itself.
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"] }
+# The virtual VDA 5050 robots, written without a look at the adapter they test.
+probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050", features = ["embedded-broker"] }
+probe-vda-robot-server = { path = "../vda-robot" }
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
 tracing-subscriber = { workspace = true }
 tokio-tungstenite = { workspace = true }

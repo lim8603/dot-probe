@@ -3217,6 +3217,7 @@ dependencies = [
  "probe-scheduler-greedy",
  "probe-tls",
  "probe-traffic-basic",
+ "probe-vda-robot-server",
  "probe-world",
  "proptest",
  "prost",
