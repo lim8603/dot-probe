@@ -6,7 +6,7 @@
 | Milestone | MS-010 후속(장치 · 부착물 프레임워크) |
 | 담당 | Pulse · 등록 · 흐름 = Forge(메인) |
 | 근거 | Pulse 세션 로그 #447(`session_2026-11-16_002.md`) ③-4 — Master 「스텁만 있는 포트는 인터넷 조사 먼저 · 포트 구현 TASK 가 있는지 확인하고 없으면 수행해야 하지 않을까?」 → 「권고대로 하자 · 그래도 가장 많이 쓰는 대표 디바이스 조사는 한 번 해 놓자」 |
-| 연결 | 세션 #019 장치 30 종 조사(`docs/research/general_device_gap_analysis.md` — 포트 정의의 뼈대) · `docs/hardwares/virtual_devices_and_ports.md`(§6 「빈 자리는 어디서 채우는가」) · 꼴 = `bms_requirements.md` · 이월 B2(첫 실드라이버 착수 전) · B96(EtherCAT 시험 장비 도착) · MS-013 TASK-117 · 118(가상 라이다) |
+| 연결 | 세션 #019 장치 30 종 조사(포트 정의의 뼈대 · 비공개 보관 `imported_context/general_device_gap_analysis.md`) · `docs/hardwares/virtual_devices_and_ports.md`(§6 「빈 자리는 어디서 채우는가」) · 꼴 = `bms_requirements.md` · 이월 B2(첫 실드라이버 착수 전) · B96(EtherCAT 시험 장비 도착) · MS-013 TASK-117 · 118(가상 라이다) |
 
 ## 1. 왜
 

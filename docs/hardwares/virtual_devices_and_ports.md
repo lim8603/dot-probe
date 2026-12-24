@@ -87,7 +87,7 @@
 
 ## 6. 빈 자리는 어디서 채우는가
 
-포트 정의는 세션 #019 의 장치 30 종 조사([general_device_gap_analysis.md](../research/general_device_gap_analysis.md))에서 나왔고, 정의 Task 는 모두 끝났다(TASK-081 · 084 · 104 · 107 · 108 · 109). 남은 것은 실물 드라이버와, 아직 소비처가 없는 포트의 구현이다.
+포트 정의는 세션 #019 의 장치 30 종 조사(비공개 보관 · 대응표 = [representative_devices_survey.md](representative_devices_survey.md) §0.4)에서 나왔고, 정의 Task 는 모두 끝났다(TASK-081 · 084 · 104 · 107 · 108 · 109). 남은 것은 실물 드라이버와, 아직 소비처가 없는 포트의 구현이다.
 
 | 빈 자리 | 채우는 곳 | 언제 |
 |---|---|---|

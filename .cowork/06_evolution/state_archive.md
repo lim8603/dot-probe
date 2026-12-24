@@ -789,7 +789,7 @@
 | `core/probe-device/` (신규 크레이트) | 센서 타입 + Port traits + Stubs + MountingPosition, 25 tests | TASK-034, 크레이트 분리 |
 | `core/probe-robot/src/types.rs` | 센서 타입 → probe-device re-export | TASK-034 |
 | `docs/research/sensor_interface_survey.md` (신규) | 5종 스캐너 + IMU Capability + 센서 상태 관리 리서치 | TASK-034 |
-| `docs/research/general_device_gap_analysis.md` (신규) | 30종 디바이스 GAP 분석, 신규 TASK 11건 | GAP 분석 |
+| `general_device_gap_analysis.md` (신규 · #611 비공개 보관으로 옮김) | 30종 디바이스 GAP 분석, 신규 TASK 11건 | GAP 분석 |
 | `core/probe-math/` (신규 크레이트) | angle, coord, distance, geometry, odometry 유틸 | TASK-024 |
 | `core/probe-robot/src/port.rs` (신규) | LocalizationPort, NavigationPort, PerceptionPort trait + Stub 3종 | TASK-028 |
 | `core/probe-runtime/` (신규 크레이트) | 프로세스 아키텍처: 6스레드 + Supervisor + AsyncBridge | TASK-028 |

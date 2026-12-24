@@ -2,7 +2,7 @@
 
 AMR · 물류 로봇에 가장 많이 쓰이는 장치 · 센서의 대표 제품을 한 번 넓게 조사한 문서다. 장치마다 대표 제품 · 통신 방식 · 드라이버 생태계(ROS 2 · 공개 프로토콜 · Rust crate)를 모았다. 실물 장치를 고를 때, 장치별 요구사항 문서(`bms_requirements.md` 꼴)를 쓸 때, 드라이버를 만들지 가져다 쓸지 정할 때 이 문서에서 시작한다.
 
-- **Task** = TASK-249 S0(실물 장치 대표 제품 조사 · 장치별 요구사항). 뼈대 = 세션 #019 장치 30 종 조사([general_device_gap_analysis.md](../research/general_device_gap_analysis.md)) · 포트 현황 = [virtual_devices_and_ports.md](virtual_devices_and_ports.md).
+- **Task** = TASK-249 S0(실물 장치 대표 제품 조사 · 장치별 요구사항). 뼈대 = 세션 #019 장치 30 종 조사(비공개 보관 · 대응표 = §0.4) · 포트 현황 = [virtual_devices_and_ports.md](virtual_devices_and_ports.md).
 - **조사 시점** = 2026-11-16. 웹 검색 · 제조사 페이지 · 데이터시트 · ROS index · GitHub 를 봤다. Rust crate 칸은 crates.io API 를 직접 조회한 값이다(핵심 8 개 `ethercrab` · `socketcan` · `tokio-modbus` · `canopen-rs` · `xsens-mti` · `livox2` · `realsense-rust` · `gilrs` 는 문서를 쓰며 다시 조회해 일치를 확인).
 - **읽는 법**: 「시장 위치」 칸은 점유율 통계가 아니라 제조사 자료 · 공개 사례로 내린 정성 판단이다. 「확인 못 함」은 추측하지 않고 비운 칸이다. 유통사 · 업계 목록에서만 나온 안전 등급 값은 채택 전에 제조사 인증서로 확인한다. 고객사 이름은 쓰지 않는다(제조사 · 제품명만).
 - **이 문서가 정하지 않는 것**: 실제 채택 제품과 실물 드라이버 착수(이월 B2 · B96 트리거). 장치별 요구사항은 S1(안전 스캐너) · S2(서보 드라이브) 이후 문서가 정한다.
