@@ -130,6 +130,14 @@ class Rosters(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no behaviour dance"):
             tool.dealt("dance")
 
+    def test_somebody_ends_a_pause_where_no_behaviour_has_anybody(self):
+        _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["plain"], None, 120)
+        self.assertEqual(tomllib.loads(vda)["robots"][0]["panel"], {"resumes_after_s": 120.0})
+        _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["stubborn_panel"], None, 120)
+        self.assertEqual(tomllib.loads(vda)["robots"][0]["panel"]["resumes_after_s"], 20.0)
+        _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["plain"], None)
+        self.assertNotIn("panel", tomllib.loads(vda)["robots"][0])
+
     def test_a_roster_with_nothing_to_split_is_refused(self):
         with self.assertRaisesRegex(ValueError, "nothing to mix"):
             tool.split(ROSTER[:ROSTER.index("# V-RL-2")], MAP, "b:1", ["plain"], None)

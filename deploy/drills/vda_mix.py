@@ -5,7 +5,8 @@ Two steps, with the seed brought into Solution between them:
     python deploy/drills/vda_mix.py bundle <seed folder> <new folder> --robots 20 [--seed 1]
     python deploy/seed_reference.py <new folder> --promote ...
     python deploy/drills/vda_mix.py rosters <new folder>/roster.toml --map <map id> \\
-        --sim <robot-sim roster> --vda <vda-robot roster> [--behaviours all] [--certs deploy/certs]
+        --sim <robot-sim roster> --vda <vda-robot roster> [--behaviours all] [--person-after 120] \\
+        [--certs deploy/certs]
 
 `bundle` copies the seed. In the copy each model that loses robots gets a twin,
 `<model>_vda5050`, that declares the channel `vda5050` in place of `conduit` and is the
@@ -20,6 +21,9 @@ robot-sim (`run-local-stack.ps1 -Conduit -Roster`), the others to `vda-robot-ser
 `--map` is the map's id in Solution, which is what the fleet's orders call it.
 `--behaviours` deals the things the standard lets a robot do differently out among
 them, one set to a robot in turn: `none`, `all`, or some of the names in BEHAVIOURS.
+`--person-after` has somebody end each pause at the robot after that many seconds,
+whoever began it, on the robots whose behaviour has nobody at the panel: a pause the
+fleet leaves to a person stands to the end of the run without.
 """
 
 import argparse
@@ -150,7 +154,8 @@ def value(lines: str, key: str) -> str | None:
     return found[1] if found else None
 
 
-def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathlib.Path | None) -> str:
+def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathlib.Path | None,
+              person_after: float | None = None) -> str:
     """The robot of `lines` as an entry of a vda-robot roster."""
     robot_id = value(lines, "id")
     start = value(lines, "start")
@@ -167,11 +172,13 @@ def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathl
         out += [f'cert = "{stem}.crt"', f'key = "{stem}.key"']
     if BEHAVIOURS[behaviour]:
         out.append(BEHAVIOURS[behaviour])
+    if person_after is not None and "panel" not in BEHAVIOURS[behaviour]:
+        out.append(f"panel = {{ resumes_after_s = {float(person_after)} }}")
     return "\n".join(out) + "\n"
 
 
 def split(text: str, map_id: str, broker: str, behaviours: list[str],
-          certs: pathlib.Path | None) -> tuple[str, str, list[str]]:
+          certs: pathlib.Path | None, person_after: float | None = None) -> tuple[str, str, list[str]]:
     """The robot-sim roster and the vda-robot roster of `text`, and the ids of the
     robots of the second."""
     head, robots = entries(text)
@@ -183,7 +190,7 @@ def split(text: str, map_id: str, broker: str, behaviours: list[str],
     if certs:
         fleet += f'ca = "{(certs / "ca.crt").as_posix()}"\n'
     vda = fleet + "".join(
-        vda_entry(s, lines, map_id, behaviours[i % len(behaviours)], certs)
+        vda_entry(s, lines, map_id, behaviours[i % len(behaviours)], certs, person_after)
         for i, (s, lines) in enumerate(theirs))
     ids = [value(lines, "id").strip('"') for _, lines in theirs]
     return head + "".join(lines for _, lines in ours), vda, ids
@@ -213,7 +220,7 @@ def make_bundle(args) -> None:
 def make_rosters(args) -> None:
     certs = args.certs.resolve() if args.certs else None
     sim, vda, ids = split(args.roster.read_text(encoding="utf-8"), args.map, args.broker,
-                          dealt(args.behaviours), certs)
+                          dealt(args.behaviours), certs, args.person_after)
     write(args.sim, sim)
     write(args.vda, vda)
     print(f"{len(ids)} VDA 5050 robots -> {args.vda}, the rest -> {args.sim}")
@@ -240,6 +247,7 @@ def main() -> int:
     two.add_argument("--vda", type=pathlib.Path, required=True)
     two.add_argument("--broker", default="127.0.0.1:1883")
     two.add_argument("--behaviours", default="none")
+    two.add_argument("--person-after", type=float, help="s until somebody ends a pause at the robot; nobody without")
     two.add_argument("--certs", type=pathlib.Path, help="the folder of the certificates; plaintext without")
     two.set_defaults(run=make_rosters)
     args = parser.parse_args()
