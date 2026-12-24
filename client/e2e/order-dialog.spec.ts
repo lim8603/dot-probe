@@ -669,6 +669,66 @@ for (const { list, read, field, option, error, fill } of REREAD_LISTS) {
   });
 }
 
+/** Answers `POST /orders` only when told to, with the receipt or refusal given then. */
+async function heldOrders(page: Page) {
+  let answer: (reply: { status: number; json: unknown }) => void = () => {};
+  let sent = 0;
+  await page.route(ORDERS_URL, async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const reply = new Promise<{ status: number; json: unknown }>((resolve) => (answer = resolve));
+    sent += 1;
+    const { status, json } = await reply;
+    return route.fulfill({ status, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(json) });
+  });
+  return { answer: (status: number, json: unknown) => answer({ status, json }), sent: () => sent };
+}
+
+/** Orders a move to zone ZB and closes the dialog while the order is still out. */
+async function orderMoveAndClose(page: Page, orders: { sent: () => number }) {
+  const before = orders.sent();
+  await haul(page, ko.order.kind.move).click();
+  await pickIn(page, '[data-order-dest]', /ZB 적재 B/);
+  await page.locator('[data-order-submit]').click();
+  await expect.poll(orders.sent).toBe(before + 1);
+  await page.getByRole('dialog').getByRole('button', { name: ko.order.cancel }).last().click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+}
+
+const MOVE_TO_ZB = ko.order.named.move.replace('{{dest}}', `${ko.order.loc.zone} · ZB 적재 B`);
+
+test('order dialog - an order refused or failed after the dialog closed is said outside it, by name', async ({ page }) => {
+  const orders = await heldOrders(page);
+  await openDialogLive(page);
+  await orderMoveAndClose(page, orders);
+  orders.answer(200, { accepted: false, rejection: 'NoServicePoint' });
+  const said = page.getByRole('alert').filter({ hasText: MOVE_TO_ZB });
+  await expect(said).toHaveCount(1);
+  await expect(page.locator('[data-order-notice]')).toHaveCount(0);
+
+  await page.locator('[data-primary-action]').click();
+  // The refusal was the last order's, not something wrong with this one.
+  await expect(page.locator('[data-order-rejects]')).toHaveCount(0);
+  await orderMoveAndClose(page, orders);
+  orders.answer(500, { error: 'the ledger is locked' });
+  await expect(said.filter({ hasText: 'the ledger is locked' })).toHaveCount(1);
+});
+
+test('order dialog - the answer to the last order leaves a reopened dialog as it is', async ({ page }) => {
+  const orders = await heldOrders(page);
+  await openDialogLive(page);
+  await orderMoveAndClose(page, orders);
+  await page.locator('[data-primary-action]').click();
+  const dialog = page.getByRole('dialog');
+  await haul(page, ko.order.kind.move).click();
+  await pickIn(page, '[data-order-dest]', /C2 충전기 C2/);
+
+  orders.answer(200, { accepted: true, order_id: 'o-1', mission_count: 1 });
+  await expect(page.locator('[data-order-notice]')).toContainText('ZB 적재 B');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('[data-order-dest]')).toHaveValue(/C2 충전기 C2/);
+  await expect(page.locator('[data-order-submit]')).toBeEnabled();
+});
+
 test('order dialog - every pick field is filled by typing', async ({ page }) => {
   const posts = await stubOrders(page, { accepted: true });
   await page.route(/\/job-templates/, (route) =>

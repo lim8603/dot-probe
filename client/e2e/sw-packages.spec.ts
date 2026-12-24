@@ -486,6 +486,46 @@ test('software discovery: a host enrolled here before is approved by enrolling i
   }
 });
 
+test('software discovery: while a host is being approved no other is picked, so a refusal stays under its own', async ({ page, request }) => {
+  const seriesId = await createSeries(request, 'e2e-approve-held');
+  try {
+    await createRelease(request, seriesId, '1.0.0');
+    let refuse = () => {};
+    const held = new Promise<void>((resolve) => (refuse = resolve));
+    await page.route('**/api/v1/agent-discovery/**', async (route: Route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/approve')) {
+        await held;
+        return route.fulfill({ status: 500, json: { error: 'the ledger is locked' } });
+      }
+      if (path.endsWith('/host-info')) return route.fulfill({ status: 502, json: { error: 'the agent hung up' } });
+      return route.fulfill({
+        status: 200,
+        json: [discoveryCandidate('e2e-agent-one', 'e2e-disc-one'), discoveryCandidate('e2e-agent-two', 'e2e-disc-two')],
+      });
+    });
+    await page.goto('/master/sw-packages');
+    await page.getByRole('tab', { name: '발견', exact: true }).click();
+    const one = page.getByRole('button', { name: /e2e-disc-one/ });
+    const two = page.getByRole('button', { name: /e2e-disc-two/ });
+    await one.click();
+    await page.getByRole('button', { name: '서버', exact: true }).click();
+    await page.getByRole('combobox', { name: '설치된 에이전트 릴리즈' }).click();
+    await page.getByRole('option', { name: /e2e-approve-held/ }).click();
+    await page.getByRole('button', { name: '설치본으로 등록' }).click();
+    await expect(two).toBeDisabled();
+
+    refuse();
+    await expect(page.getByText('the ledger is locked')).toBeVisible();
+    await expect(one).toHaveAttribute('aria-pressed', 'true');
+    // Picked now, the other host carries none of it.
+    await two.click();
+    await expect(page.getByText('the ledger is locked')).toHaveCount(0);
+  } finally {
+    await dropSeries(request, seriesId);
+  }
+});
+
 test('software discovery: a candidate list that cannot be read is not an empty one', async ({ page }) => {
   await page.route('**/api/v1/agent-discovery/candidates', (route: Route) =>
     route.fulfill({ status: 500, json: { error: 'the ledger is locked' } }),
