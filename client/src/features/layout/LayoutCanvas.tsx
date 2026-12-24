@@ -2315,8 +2315,8 @@ export default function LayoutCanvas({
     };
     const offColor = theme.palette.text.disabled;
     // Seen whole, the monitor's site is the ground its robots stand on: zones and equipment turn
-    // neutral there, the graph fades, and all take their colours back close in. Live states and picks keep theirs. Never
-    // dashed, which says out of use.
+    // neutral there, the graph fades, and all take their colours back close in. Live states and
+    // picks keep theirs. Never dashed, which says out of use.
     const neutral = theme.palette.text.secondary;
     const recedes = (resolution: number) => subdued && resolution > NODE_DOT_RESOLUTION;
 
@@ -2424,7 +2424,7 @@ export default function LayoutCanvas({
           ? new Text({
               text: name,
               font: LABEL_FONT,
-              fill: new Fill({ color: quiet ? neutral : color }),
+              fill: new Fill({ color: quiet || barred ? neutral : color }),
               stroke: labelHalo(theme.palette.probe.mapCanvas),
               overflow: true,
               ...(selected ? { declutterMode: 'none' as const } : {}),
