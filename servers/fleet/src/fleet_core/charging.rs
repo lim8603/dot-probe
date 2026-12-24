@@ -242,8 +242,8 @@ impl FleetCore {
             let assignment = self.charge_assignments[&robot_id].clone();
             // A robot whose circuit breaker tripped mid-cycle cannot finish
             // charging: release its charger and abandon the cycle so the station
-            // is not stranded `Reserved`.
-            if input.tripped {
+            // is not stranded `Reserved`. So does one no longer at its charger.
+            if input.tripped || self.left_before_charging(input) {
                 let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
                 self.end_charge_cycle(robot_id);
                 self.clear_route(robot_id);
@@ -270,13 +270,6 @@ impl FleetCore {
                     });
                 }
                 ChargeStage::Docking => {
-                    if self.left_before_charging(input) {
-                        tracing::info!(robot = %robot_id, charger = %assignment.charger, "the robot is no longer at the charger it was to charge at: the charger is let go, and the robot sent again");
-                        let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
-                        self.end_charge_cycle(robot_id);
-                        self.clear_route(robot_id);
-                        continue;
-                    }
                     // (Re)emit the charge dispatch until the robot accepts.
                     dispatches.push(DispatchIntent {
                         robot_id,
@@ -514,11 +507,17 @@ impl FleetCore {
         let Some(cycle) = self.charge_assignments.get_mut(&input.robot_id) else {
             return false;
         };
-        if !input.localized || input.reported_executing == Some(cycle.charge_task) {
+        let waits = cycle.stage == ChargeStage::Docking
+            && input.reported_executing != Some(cycle.charge_task);
+        if !waits || !input.localized {
             return false;
         }
         let (x, y) = *cycle.docked_at.get_or_insert(input.position);
-        (input.position.0 - x).hypot(input.position.1 - y) > LEFT_CHARGER_M
+        let left = (input.position.0 - x).hypot(input.position.1 - y) > LEFT_CHARGER_M;
+        if left {
+            tracing::info!(robot = %input.robot_id, charger = %cycle.charger, "the robot is no longer at the charger it was to charge at: the charger is let go, and the robot sent again");
+        }
+        left
     }
 
     /// Opens a charge cycle for `input`'s robot at `charger`, reserved for it
