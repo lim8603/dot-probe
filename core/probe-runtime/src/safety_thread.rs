@@ -470,7 +470,7 @@ const _: () = assert!(MAX_WATCHED_DEVICES <= 8, "a DeviceSet holds eight places"
 ///
 /// Until its first answer the device is waited for, not lost: no code is raised for
 /// up to `first_answer_ms` from when its power is up, and past that the robot faults
-/// with [`codes::DEVICE_NO_ANSWER_AT_BOOT`] until restarted. See ADR-090.
+/// with its [`no_answer_code`](Self::no_answer_code) until restarted. See ADR-090.
 #[derive(Debug, Clone)]
 pub struct WatchedDevice {
     /// The device's name, for the log when it never answers.
@@ -484,6 +484,18 @@ pub struct WatchedDevice {
     /// first answer is its first report, not its first beat. `None` when every beat
     /// carries what the device reported.
     pub first_report: Option<FirstReport>,
+}
+
+impl WatchedDevice {
+    /// The code raised when the device never answered in its first-answer time: the
+    /// battery's own for its BMS, one for every other device.
+    fn no_answer_code(&self) -> AlarmCode {
+        if self.code == codes::BMS_COMMUNICATION_LOST {
+            codes::BMS_NO_REPORT_AT_BOOT
+        } else {
+            codes::DEVICE_NO_ANSWER_AT_BOOT
+        }
+    }
 }
 
 /// That a device has published its first frame. The device thread marks it, the
@@ -2532,7 +2544,7 @@ impl DeviceWatch {
     }
 
     /// Raises the code of every watched device whose heartbeat has not moved for its
-    /// stale time since it first answered, [`codes::DEVICE_NO_ANSWER_AT_BOOT`] for
+    /// stale time since it first answered, its [`WatchedDevice::no_answer_code`] for
     /// one that never answered in its first-answer time; returns the start-up verdict
     /// on them, on the protective-stop device's self test ([`SelfTestCheck`]), on the
     /// main contactor ([`MainOpenCheck`]), on the brake's hold ([`BrakeHoldCheck`]) and on the brake
@@ -2560,6 +2572,7 @@ impl DeviceWatch {
         let mut covered = 0;
         let mut unanswered = DeviceSet::NONE;
         let mut missing = DeviceSet::NONE;
+        let mut missing_code = None;
         // Of the devices waited for with their power up, the one nearest its time:
         // how long it has waited and its time.
         let mut nearest: Option<(u64, u64)> = None;
@@ -2614,16 +2627,23 @@ impl DeviceWatch {
                 }
             }
             if self.no_answer[i] {
-                raw.raise(codes::DEVICE_NO_ANSWER_AT_BOOT);
+                raw.raise(device.no_answer_code());
+                // One step, one code: of two kinds missing, the general one.
+                missing_code = Some(match missing_code {
+                    Some(code) if code != device.no_answer_code() => {
+                        codes::DEVICE_NO_ANSWER_AT_BOOT
+                    }
+                    _ => device.no_answer_code(),
+                });
                 verdict = BootVerdict::Failed;
                 missing = missing.with(i);
             }
         }
         let item = CheckItem::DevicesAnswer;
         self.answers = (covered > 0).then(|| {
-            if !missing.is_empty() {
+            if let Some(code) = missing_code {
                 CheckStep::new(item, StepState::Failed)
-                    .raised(codes::DEVICE_NO_ANSWER_AT_BOOT)
+                    .raised(code)
                     .waiting_for(missing)
             } else if unanswered.is_empty() {
                 CheckStep::new(item, StepState::Passed)
@@ -3282,8 +3302,13 @@ mod tests {
         heartbeat.beat();
         let (verdict, raw) = look(&mut watch, &inputs, 5_001, false);
         assert_eq!(verdict, BootVerdict::Failed);
-        assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+        assert!(raw.contains(codes::BMS_NO_REPORT_AT_BOOT));
+        assert!(!raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT), "{raw:?}");
         assert!(!raw.contains(codes::BMS_COMMUNICATION_LOST), "{raw:?}");
+        assert_eq!(
+            watch.answers.and_then(|step| step.code),
+            Some(codes::BMS_NO_REPORT_AT_BOOT)
+        );
 
         first.mark();
         heartbeat.beat();
@@ -3293,7 +3318,45 @@ mod tests {
             BootVerdict::Failed,
             "a late report does not clear it"
         );
-        assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+        assert!(raw.contains(codes::BMS_NO_REPORT_AT_BOOT));
+    }
+
+    /// With the BMS and another device both missing, both alarms stand and the
+    /// step names the general one, whichever was fitted first.
+    #[test]
+    fn two_kinds_of_missing_device_read_the_same_in_either_order() {
+        for bms_first in [true, false] {
+            let (inputs, _feeds) = SafetyInputs::new(1.0);
+            let device = |code| WatchedDevice {
+                name: "device".into(),
+                code,
+                heartbeat: Heartbeat::new(),
+                stale_ms: 1_000,
+                first_answer_ms: 5_000,
+                rail: PowerRail::Control,
+                first_report: None,
+            };
+            let mut codes = [
+                codes::BMS_COMMUNICATION_LOST,
+                codes::SAFETY_SCANNER_COMM_LOSS,
+            ];
+            if !bms_first {
+                codes.reverse();
+            }
+            for code in codes {
+                assert!(inputs.watch_device(device(code)));
+            }
+            let mut watch = DeviceWatch::new();
+            look(&mut watch, &inputs, 0, false);
+            let (_, raw) = look(&mut watch, &inputs, 5_001, false);
+            assert!(raw.contains(codes::BMS_NO_REPORT_AT_BOOT));
+            assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+            assert_eq!(
+                watch.answers.and_then(|step| step.code),
+                Some(codes::DEVICE_NO_ANSWER_AT_BOOT),
+                "BMS first: {bms_first}"
+            );
+        }
     }
 
     #[test]

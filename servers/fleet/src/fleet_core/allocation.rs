@@ -4,8 +4,8 @@
 use super::{
     Allocation, AllocationContext, Arc, Bound, Capabilities, CapabilityId, ChargeCommand,
     ChargeStage, Closed, DispatchIntent, Dock, Exit, FleetCore, HashMap, HashSet, HeldBack,
-    Interrupt, InterruptIntent, Lap, LeftWaiting, NodeHolds, Phase, PlaceEstimates, PlanError,
-    Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
+    Interrupt, InterruptIntent, Lap, LeftWaiting, Mission, NodeHolds, Phase, PlaceEstimates,
+    PlanError, Reach, RobotInput, RobotView, TaskView, Uuid, drive_ms, drives_by_release,
 };
 use crate::order::{OrderPriority, PrioritySetBy};
 use std::cmp::Reverse;
@@ -402,6 +402,8 @@ impl FleetCore {
                         && input.battery >= lowest
                         // At or below it, the robot would go back to charge first.
                         && input.battery > self.low_soc
+                        // What it holds by now is anybody's guess, however lately it said.
+                        && input.battery_said
                         && !input.silent
                         && !input.tripped
                 })
@@ -430,6 +432,8 @@ impl FleetCore {
                 .charge_assignments
                 .get(&input.robot_id)
                 .is_some_and(|cycle| cycle.for_work)
+                // One whose charge is not known takes no work once off its charger.
+                && !self.charge_unknown(input)
             {
                 freeing.push(self.work_capabilities(input, &docks, &payloads));
             } else if ready(input) {
@@ -570,18 +574,38 @@ impl FleetCore {
     /// back from a reboot, or not yet sent the move, reads idle. Work sent then
     /// would go out beside the move, and the two would take over each other's
     /// route.
+    ///
+    /// Its payload is judged again here: the tick judged it before it took in this
+    /// tick's orders, and an order may say a payload is aboard.
+    ///
+    /// A robot a held mission locks starts nothing new, an update included: where
+    /// the payload it may carry is comes first. See ADR-035.
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
+        if tasks.is_empty() {
+            return Vec::new();
+        }
+        let bound = self.bound_missions();
+        let locked = self.held_robots();
         let mut claimed: HashSet<Uuid> = HashSet::new();
         let mut allocations = Vec::new();
         for view in tasks {
             let Some(robot_id) = self.pinned_robot(view.task_id) else {
                 continue;
             };
-            if !self.takes_work(robot_id) && !self.goes_on_regardless(view.task_id) {
+            let regardless = self.goes_on_regardless(view.task_id);
+            if !regardless && !self.takes_work(robot_id) {
+                continue;
+            }
+            let Some(mission) = self.mission_of(view.task_id) else {
+                continue;
+            };
+            if locked.contains(&robot_id) && !Self::under_way(mission) {
                 continue;
             }
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
+                    && (regardless || self.payload_fits(input, mission, &bound))
+                    && !self.waits_for_charge(mission, input)
                     && input.available
                     && !input.tripped
                     && self.robot_in_service(input)
@@ -597,6 +621,48 @@ impl FleetCore {
             }
         }
         allocations
+    }
+
+    /// Whether `mission`, naming `input`'s robot, waits because the robot is low or
+    /// its charge is not known. The robot finishes what it began, and puts down a
+    /// payload it carries, which keeps it from a charger; it takes nothing else. A
+    /// payload it has yet to take on keeps it from none ([`Self::drops_later`]). An
+    /// update has a rule of its own for a low robot, once it arrives.
+    fn waits_for_charge(&self, mission: &Mission, input: &RobotInput) -> bool {
+        let puts_down = crate::payload_hold::starts_laden(mission) && !self.drops_later(mission);
+        !Self::under_way(mission)
+            && !puts_down
+            && (self.charge_unknown(input)
+                || self.needs_charging(input) && !Self::updates_software(mission))
+    }
+
+    /// The robots with nothing to do but work that waits for their charge
+    /// ([`Self::waits_for_charge`]). That work is not one they are on: they can be
+    /// moved out of the way, and wait for a charger as an idle robot does. Work sent
+    /// whose answer has not come may be under way, so it is not waiting.
+    pub(super) fn waiting_on_charge(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
+        let mut waiting = HashSet::new();
+        let mut on_other_work = self.held_robots();
+        on_other_work.extend(self.task_robot.values());
+        for mission in self.missions.iter().filter(|m| !m.state().is_terminal()) {
+            let Some(robot) = self.mission_robot.get(&mission.id()) else {
+                continue;
+            };
+            let sent = mission.dag().tasks().iter().any(|task| {
+                let id = task.id().as_uuid();
+                self.awaited_answers.contains(&id) || self.unanswered.contains_key(&id)
+            });
+            let waits = !sent
+                && inputs
+                    .iter()
+                    .any(|i| i.robot_id == *robot && self.waits_for_charge(mission, i));
+            if waits {
+                waiting.insert(*robot);
+            } else {
+                on_other_work.insert(*robot);
+            }
+        }
+        &waiting - &on_other_work
     }
 
     /// Whether the site has this robot in service. See ADR-068.
@@ -656,6 +722,28 @@ impl FleetCore {
         !self.chargers.is_empty() && input.battery.is_finite() && input.battery <= self.low_soc
     }
 
+    /// Whether the fleet does not know how charged `input`'s robot is, on a site
+    /// with a charger: the robot has not said it since it started, or has left it
+    /// unsaid for [`SOC_UNKNOWN_AFTER_MS`], the time it was not heard counted in. It
+    /// takes no new work then. The fleet
+    /// cannot tell when to send it to charge, and a robot run flat on the road
+    /// blocks the ones behind it, where one left out costs only its own work.
+    /// Work it already has it finishes. With no charger on the site, charging it
+    /// is not the fleet's to do. See ADR-114.
+    pub(super) fn charge_unknown(&self, input: &RobotInput) -> bool {
+        let long_unsaid = || {
+            !input.battery_said
+                && self
+                    .soc_said_at
+                    .get(&input.robot_id)
+                    .is_some_and(|(said, _)| {
+                        self.clock.sim_time_ms().saturating_sub(*said)
+                            >= super::SOC_UNKNOWN_AFTER_MS
+                    })
+        };
+        !self.chargers.is_empty() && (!input.battery.is_finite() || long_unsaid())
+    }
+
     /// The least `SoC` a charging robot is let go at for `task`: lower for an
     /// order as urgent as the site's policy names, unless only its waiting made
     /// it so.
@@ -685,3 +773,5 @@ impl FleetCore {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turn_tests;

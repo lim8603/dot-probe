@@ -9,6 +9,7 @@ use super::{
     TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone,
     recovery_policy_for,
 };
+use std::cmp::Reverse;
 
 /// Why restored work no robot reclaimed failed.
 const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
@@ -415,7 +416,9 @@ impl FleetCore {
             .collect();
         let mut pairs = Vec::new();
         let mut handled: HashSet<MissionId> = HashSet::new();
-        for (order_id, external_id, missions) in withdrawn {
+        // The last received first: what a drop puts down is told by what came
+        // before it, which must not be gone yet.
+        for (order_id, external_id, missions) in withdrawn.into_iter().rev() {
             handled.extend(missions.iter().copied());
             pairs.extend(
                 self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop)
@@ -427,7 +430,7 @@ impl FleetCore {
             );
         }
         let mut rest: Vec<MissionId> = doomed.difference(&handled).copied().collect();
-        rest.sort_unstable_by_key(MissionId::as_uuid);
+        rest.sort_by_cached_key(|id| Reverse(self.missions.iter().position(|m| m.id() == *id)));
         for mission in rest {
             if let Some(held) =
                 self.try_hold(mission, EndReason::SolutionStop, HeldOutcome::MissionFailed)
@@ -900,7 +903,8 @@ impl FleetCore {
                     .map(|place| (m.id().as_uuid(), place.to_owned()))
             })
             .collect();
-        for (mission, place) in lost {
+        // The last received first, as a stop ends them.
+        for (mission, place) in lost.into_iter().rev() {
             if let Some(hold) = self.held.get_mut(&MissionId::from_uuid(mission)) {
                 if hold.outcome == HeldOutcome::MissionFailed {
                     hold.outcome = HeldOutcome::Cancelled {

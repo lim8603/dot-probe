@@ -266,6 +266,9 @@ impl RobotSession {
                     self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
                     self.snapshot.handover.heard_count += 1;
+                    if state.battery.is_some() {
+                        self.snapshot.handover.charge_said_count += 1;
+                    }
                     self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
                     if let Some(task) = self.snapshot.current_task
                         && self.ended.contains(&task)
@@ -1214,6 +1217,32 @@ mod tests {
             );
         }
         assert_eq!(session.consecutive_failures(), 0);
+    }
+
+    /// Two reports taken in at once leave only the later one standing. A charge the
+    /// earlier one said is still counted as said.
+    #[test]
+    fn a_charge_said_in_a_report_a_later_one_overtook_is_counted() {
+        let (mut session, _events, states) = session();
+        let report = |battery| RobotStateUpdated {
+            battery,
+            ..RobotStateUpdated::new(
+                session.robot_id(),
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            )
+        };
+        let sent = [report(Some(0.85)), report(None)];
+        for state in sent {
+            states.send(state).unwrap();
+        }
+        session.reconcile();
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.health.battery, None);
+        assert_eq!(snapshot.handover.heard_count, 2);
+        assert_eq!(snapshot.handover.charge_said_count, 1);
     }
 
     /// A robot that reports completion on the state stream (conduit) never sends

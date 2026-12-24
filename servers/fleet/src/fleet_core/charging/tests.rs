@@ -360,6 +360,247 @@ fn a_robot_that_needs_charging_takes_no_new_work_while_it_waits_for_a_charger() 
     assert_eq!(d.dispatches[0].robot_id, low);
 }
 
+/// A robot that never said its charge takes no new work until it says it: the
+/// fleet could not send it to charge, and it would run flat on the road. On a
+/// site with no charger it works on.
+#[test]
+fn a_robot_that_never_said_its_charge_takes_no_new_work_until_it_does() {
+    let robot = Uuid::new_v4();
+    let says = |battery: f64| [charge_input(robot, 0.0, 0.0, true, battery, vec![])];
+    let mut core = charge_core();
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&says(f64::NAN));
+    core.finish_tick();
+    assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    let d = core.begin_tick(&says(0.85));
+    assert_eq!(d.dispatches.len(), 1, "said: {:?}", d.dispatches);
+
+    let (graph, zones) = line_world();
+    let mut core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, zones);
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&says(f64::NAN));
+    assert_eq!(d.dispatches.len(), 1, "no charger: {:?}", d.dispatches);
+}
+
+/// A robot that stops saying its charge is judged by the last it said for
+/// [`SOC_UNKNOWN_AFTER_MS`], so a report or two without it costs no work; past
+/// that it takes no new work until it says it again.
+#[test]
+fn a_robot_that_stops_saying_its_charge_takes_no_new_work_after_a_while() {
+    let long = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for (unsaid_ticks, works) in [(3, true), (long, false)] {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let said = [charge_input(robot, 0.0, 0.0, true, 0.85, vec![])];
+        let mut unsaid = said.clone();
+        unsaid[0].battery_said = false;
+        core.begin_tick(&said);
+        core.finish_tick();
+        for _ in 0..unsaid_ticks {
+            core.begin_tick(&unsaid);
+            core.finish_tick();
+        }
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let d = core.begin_tick(&unsaid);
+        core.finish_tick();
+        assert_eq!(!d.dispatches.is_empty(), works, "{:?}", d.dispatches);
+        if !works {
+            let d = core.begin_tick(&said);
+            assert_eq!(d.dispatches.len(), 1, "said again: {:?}", d.dispatches);
+        }
+    }
+}
+
+/// The time a robot was not heard counts too: back after longer than
+/// [`SOC_UNKNOWN_AFTER_MS`] and still not saying its charge, it is not judged by
+/// the one it said before.
+#[test]
+fn a_robot_back_from_a_silence_is_not_judged_by_its_old_charge() {
+    let long = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    let robot = Uuid::new_v4();
+    let mut core = charge_core();
+    let said = [charge_input(robot, 0.0, 0.0, true, 0.85, vec![])];
+    core.begin_tick(&said);
+    core.finish_tick();
+    let mut silent = said.clone();
+    silent[0].silent = true;
+    silent[0].available = false;
+    for _ in 0..long {
+        core.begin_tick(&silent);
+        core.finish_tick();
+    }
+    let mut back = said.clone();
+    back[0].battery_said = false;
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    for _ in 0..2 {
+        let d = core.begin_tick(&back);
+        core.finish_tick();
+        assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    }
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_some());
+    let d = core.begin_tick(&said);
+    assert_eq!(d.dispatches.len(), 1, "said again: {:?}", d.dispatches);
+}
+
+/// An order that names its robot waits like any other while the fleet does not
+/// know the robot's charge, or knows it to be low: naming it does not charge it.
+#[test]
+fn an_order_naming_a_robot_waits_for_its_charge_too() {
+    use probe_host_interface::{HostOrder, HostSystem};
+    for soc in [f64::NAN, 0.2] {
+        let (robot, on_the_charger) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = charge_core();
+        let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+        core.set_host(Box::new(host.clone()));
+        host.submit(HostOrder::moving("NAMED", "M").pinned_to(Some("AMR-1".to_owned())));
+        let tick = |core: &mut FleetCore, soc: f64| {
+            let named = RobotInput {
+                serial_number: Some("AMR-1".to_owned()),
+                ..charge_input(robot, 0.0, 0.0, true, soc, vec![])
+            };
+            let taken = charge_input(on_the_charger, 20.0, 0.0, false, 0.8, vec![]);
+            let d = core.begin_tick(&[named, taken]);
+            core.finish_tick();
+            d.dispatches
+                .into_iter()
+                .filter(|i| i.robot_id == robot)
+                .count()
+        };
+        for _ in 0..3 {
+            assert_eq!(tick(&mut core, soc), 0, "{soc}");
+        }
+        assert_eq!(tick(&mut core, 0.85), 1, "{soc}");
+    }
+}
+
+/// `robot`'s latest report, after `count` that said its charge; `said` whether this
+/// one does.
+fn charge_report(robot: Uuid, count: u64, said: bool) -> RobotInput {
+    let mut input = charge_input(robot, 0.0, 0.0, true, 0.85, vec![]);
+    input.battery_said = said;
+    input.handover.heard_wall_ms = Some(1_000);
+    input.handover.charge_said_count = count;
+    input
+}
+
+/// Runs `core` for `ms`, reading `input` each tick.
+fn run_for(core: &mut FleetCore, ms: u64, input: &RobotInput) {
+    for _ in 0..ms / DEFAULT_TICK_DT_MS {
+        core.begin_tick(std::slice::from_ref(input));
+        core.finish_tick();
+    }
+}
+
+/// The fleet reads a robot's last report every tick until it judges it silent.
+/// The charge in it is as old as the report, not as the last look at it.
+#[test]
+fn a_report_read_again_does_not_make_its_charge_newer() {
+    let robot = Uuid::new_v4();
+    let mut core = charge_core();
+    let last = charge_report(robot, 1, true);
+    run_for(&mut core, 10_000, &last);
+    let silent = RobotInput {
+        silent: true,
+        available: false,
+        ..last
+    };
+    run_for(&mut core, SOC_UNKNOWN_AFTER_MS - 5_000, &silent);
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&[charge_report(robot, 1, false)]);
+    core.finish_tick();
+    assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+    let d = core.begin_tick(&[charge_report(robot, 2, true)]);
+    assert_eq!(d.dispatches.len(), 1, "a new report: {:?}", d.dispatches);
+}
+
+/// Two reports can come in between two ticks, and the wall clock can give two
+/// reports one time. A charge said in any of them counts from when it came.
+#[test]
+fn a_charge_said_between_two_ticks_counts_though_the_latest_report_lacks_it() {
+    let robot = Uuid::new_v4();
+    let mut core = charge_core();
+    run_for(&mut core, 1_000, &charge_report(robot, 1, true));
+    let long = SOC_UNKNOWN_AFTER_MS + 1_000;
+    run_for(&mut core, long, &charge_report(robot, 1, false));
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_some());
+    run_for(&mut core, 1_000, &charge_report(robot, 2, false));
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_none());
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&[charge_report(robot, 2, false)]);
+    assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
+}
+
+/// An order naming a robot that waits for its charge is not work the robot is on:
+/// the wait for a charger raises its alarm.
+#[test]
+fn an_order_that_waits_for_its_robot_does_not_hide_its_wait_for_a_charger() {
+    use probe_host_interface::{HostOrder, HostSystem};
+    let (robot, on_the_charger) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut core = charge_core();
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    host.submit(HostOrder::moving("NAMED", "M").pinned_to(Some("AMR-1".to_owned())));
+    let named = |soc: f64| RobotInput {
+        serial_number: Some("AMR-1".to_owned()),
+        ..charge_input(robot, 0.0, 0.0, true, soc, vec![])
+    };
+    let taken = charge_input(on_the_charger, 20.0, 0.0, false, 0.8, vec![]);
+    let ticks = usize::try_from(CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for _ in 0..ticks {
+        core.begin_tick(&[named(0.2), taken.clone()]);
+        core.finish_tick();
+    }
+    assert!(standing(&core, CHARGE_WAITING_CODE, robot).is_some());
+    assert!(core.waiting_on_charge(&[named(0.2)]).contains(&robot));
+
+    let d = core.begin_tick(&[named(0.85), taken.clone()]);
+    core.confirm_dispatch(d.dispatches[0].task_uuid, robot);
+    core.finish_tick();
+    assert!(
+        core.waiting_on_charge(&[named(0.2)]).is_empty(),
+        "low again, it is on its work now"
+    );
+}
+
+/// A robot charging without saying its charge is not let go for work: once off
+/// the charger it would take none.
+#[test]
+fn a_charge_nobody_can_see_is_not_ended_for_work() {
+    let long = usize::try_from(SOC_UNKNOWN_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks") + 2;
+    for (said, ticks) in [(true, 2), (false, 2), (false, long)] {
+        let robot = Uuid::new_v4();
+        let mut core = charging_core(robot);
+        let mut at_85 = charge_input(robot, 20.0, 0.0, false, 0.85, vec![]);
+        at_85.battery_said = said;
+        for _ in 0..ticks {
+            core.begin_tick(std::slice::from_ref(&at_85));
+            core.finish_tick();
+        }
+        let (mission, _) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        for _ in 0..2 {
+            core.begin_tick(std::slice::from_ref(&at_85));
+            core.finish_tick();
+        }
+        let let_go = core
+            .charge_assignments
+            .get(&robot)
+            .is_none_or(|cycle| cycle.for_work);
+        assert_eq!(let_go, said, "{said} {ticks}");
+    }
+}
+
 /// Work no other robot can take lets a charging robot go once it holds
 /// [`WORK_FROM_CHARGE_SOC`]: its charge ends as one that reached its
 /// target does. Below that it charges on, and with a free robot the work

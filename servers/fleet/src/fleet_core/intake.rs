@@ -9,6 +9,7 @@ use super::{
     UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability, order_alarm,
     plan_missions,
 };
+use std::cmp::Reverse;
 
 impl FleetCore {
     /// Accept and start a mission.
@@ -639,6 +640,16 @@ impl FleetCore {
         // one arriving twice in a tick (restored and sent again) must count once.
         let mut once = HashSet::new();
         asked.retain(|external_id| once.insert(external_id.clone()));
+        // The last received first: what a drop puts down is told by what came before
+        // it, which must not be gone yet.
+        asked.sort_by_cached_key(|external_id| {
+            let mut records = self.orders.records().iter();
+            Reverse(
+                records.position(|r| {
+                    r.external_id() == external_id && !r.order().state().is_terminal()
+                }),
+            )
+        });
         let mut interrupts = Vec::new();
         for external_id in asked {
             let Some((order_id, missions)) = self

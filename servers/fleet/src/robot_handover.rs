@@ -53,6 +53,10 @@ pub struct HandoverInput {
     /// millisecond, or the fleet's wall clock steps back.
     #[serde(default)]
     pub heard_count: u64,
+    /// How many of those frames said the robot's charge. A frame that did is told
+    /// by this going up, also when a later one without it came in the same tick.
+    #[serde(default)]
+    pub charge_said_count: u64,
     /// The fleet's monotonic clock when that frame arrived, ms from the
     /// process's first reading: the gap between two frames as they arrived,
     /// not as the ticks that read them came round.
@@ -392,6 +396,7 @@ mod tests {
             heard_wall_ms: None,
             heard_utc_offset_s: None,
             heard_count: 0,
+            charge_said_count: 0,
             heard_mono_ms: None,
         }
     }

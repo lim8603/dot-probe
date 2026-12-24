@@ -115,7 +115,7 @@ impl FleetCore {
             })
             .collect();
         let carrying = self.carrying_robots();
-        let on_work = self.robots_on_work();
+        let on_work = self.robots_on_work(inputs);
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
@@ -216,29 +216,40 @@ impl FleetCore {
     /// sends no robot to charge, so there it is not asked for.
     fn soc_unknown_alarm(&mut self, input: &RobotInput, now: u64) -> Option<Alarm> {
         let robot = input.robot_id;
-        if !input.heard || input.battery_said || self.chargers.is_empty() {
-            self.soc_unknown_since.remove(&robot);
+        if !input.heard {
             return None;
         }
-        let since = *self.soc_unknown_since.entry(robot).or_insert(now);
-        if now.saturating_sub(since) < SOC_UNKNOWN_AFTER_MS {
+        let count = input.handover.charge_said_count;
+        let (said, counted) = self.soc_said_at.entry(robot).or_insert((now, count));
+        // The same report read again says nothing new. A session opened anew counts
+        // from none again.
+        if *counted != count {
+            if count > 0 {
+                *said = now;
+            }
+            *counted = count;
+        }
+        let unsaid_ms = now.saturating_sub(*said);
+        if input.battery_said || self.chargers.is_empty() || unsaid_ms < SOC_UNKNOWN_AFTER_MS {
             return None;
         }
         Some(Alarm::new(
             SOC_UNKNOWN_CODE,
             AlarmGrade::Warning,
-            "the robot does not say its battery charge, so the fleet cannot send it to charge \
-             in time — check its battery management and charge it by hand until it reads",
+            "the robot does not say its battery charge, so the fleet gives it no new work: it \
+             could run flat on the road — check its battery management and charge it by hand \
+             until it reads",
             robot.to_string(),
             now,
         ))
     }
 
     /// The robots bound to a mission, which wait for its work to end rather than
-    /// for a charger. One with only its update hold to take is not among them:
-    /// low, it waits for a charger.
-    fn robots_on_work(&self) -> HashSet<Uuid> {
-        let mut on_work: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+    /// for a charger. One with only its update hold to take, or only work that
+    /// waits for its charge, is not among them: low, it waits for a charger.
+    fn robots_on_work(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
+        let bound: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+        let mut on_work = &bound - &self.waiting_on_charge(inputs);
         for robot in self.robots_awaiting_hold() {
             if !self.has_work_out(robot) {
                 on_work.remove(&robot);

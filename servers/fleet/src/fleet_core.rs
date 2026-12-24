@@ -952,10 +952,9 @@ pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 pub const SOC_FELL_CODE: &str = "robot_soc_fell";
 
 /// A heard robot has not said its charge for [`SOC_UNKNOWN_AFTER_MS`], at a site
-/// with a charger. The fleet judges it by the last one it said, and one that never
-/// did keeps working until its battery runs out. It clears with the next charge
-/// reported.
-/// See ADR-114.
+/// with a charger. It takes no new work while this stands, and one that never said
+/// its charge takes none from the start (see [`FleetCore::charge_unknown`]). It
+/// clears with the next charge reported. See ADR-114.
 pub const SOC_UNKNOWN_CODE: &str = "robot_soc_unknown";
 
 /// A robot needs charging and has had no charge cycle for
@@ -2169,9 +2168,13 @@ pub struct FleetCore {
     /// one waiting routes to the others' chargers every [`TRIP_CHECK_MS`]
     /// rather than every tick.
     handover_checked: HashMap<Uuid, u64>,
-    /// Sim time (ms) since each heard robot has not said its charge. See
-    /// [`SOC_UNKNOWN_CODE`].
-    soc_unknown_since: HashMap<Uuid, u64>,
+    /// Sim time (ms) each robot last said its charge, or was first heard if it
+    /// never has, with how many of its reports had said it by then
+    /// ([`HandoverInput::charge_said_count`]). It stands through a silence, so what
+    /// was said before one is as old as it is. See [`SOC_UNKNOWN_CODE`].
+    ///
+    /// [`HandoverInput::charge_said_count`]: crate::robot_handover::HandoverInput::charge_said_count
+    soc_said_at: HashMap<Uuid, (u64, u64)>,
     /// Sim time (ms) each robot that needs charging has gone without a charge
     /// cycle since. See [`CHARGE_WAITING_CODE`].
     charge_waiting_since: HashMap<Uuid, u64>,
@@ -2531,6 +2534,9 @@ pub struct FleetCore {
     /// a person settles it, and take only work pinned to them meanwhile. See
     /// ADR-035 Amendment 2.
     laden: HashSet<Uuid>,
+    /// What each robot's load sensor reads this tick: whether something is aboard. A
+    /// robot without a reading, or out of contact, is not in it.
+    loads_read: HashMap<Uuid, bool>,
     /// Changes an ending order made to [`laden`](Self::laden) since the last
     /// [`take_payload_marks`](Self::take_payload_marks), for the robot payload
     /// ledger a restart reads back.

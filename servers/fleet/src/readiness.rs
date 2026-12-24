@@ -318,6 +318,7 @@ mod tests {
             heard_wall_ms: None,
             heard_utc_offset_s: None,
             heard_count: 0,
+            charge_said_count: 0,
             heard_mono_ms: None,
         }
     }
