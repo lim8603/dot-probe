@@ -1961,7 +1961,7 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
       type Color = string | number[] | CanvasPattern;
       interface DrawnStyle {
         getZIndex(): number | undefined;
-        getText(): { getText(): string } | null;
+        getText(): { getText(): string; getOffsetY(): number } | null;
         getStroke(): { getColor(): Color; getLineDash(): number[] | null } | null;
         getFill(): { getColor(): Color } | null;
       }
@@ -1981,6 +1981,8 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
       return [layer.getStyleFunction()(feature, res)].flat().map((style) => ({
         z: style.getZIndex() ?? 0,
         text: style.getText()?.getText() ?? null,
+        // How far above the robot the text stands, px.
+        lift: -(style.getText()?.getOffsetY() ?? 0),
         stroke: String(style.getStroke()?.getColor() ?? ''),
         dashed: Boolean(style.getStroke()?.getLineDash()?.length),
         patterned: style.getFill()?.getColor() instanceof CanvasPattern,
@@ -2032,6 +2034,49 @@ test('monitor map - a robot with an alarm is drawn over the others and named abo
   // No name may cover a robot: every disc is placed, and drawn, before any of them.
   const labelTop = Math.max(...(await Promise.all([calm, cautioned, warned, urgent].map(drawn))).flat().filter((s) => s.text).map((s) => s.z));
   for (const robot of [calm, cautioned, warned, urgent]) expect(await top(robot)).toBeGreaterThan(labelTop);
+});
+
+test('monitor map - a press on a robot standing where a higher alarm would put its name picks that robot', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const warned = { ...WORKING_ROBOT, x: 5, y: 3 };
+  const cautioned = { ...READY_ROBOT, x: 5, y: 3 };
+  const seen = (robots: unknown[]) =>
+    frame({
+      robots,
+      events: [],
+      alarms: [
+        { ...ACTIVE_ALARMS[0], source: warned.robot_id, grade: 'Warning' },
+        { ...ACTIVE_ALARMS[0], source: cautioned.robot_id, grade: 'Caution' },
+      ],
+    });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen([warned]));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  // The neighbour stands north of it by exactly as much as the name does, whatever size that is drawn at.
+  await pagePoint(page, warned.x, warned.y);
+  const { resolution } = await mapView(page);
+  const tagLift = async () =>
+    (await drawnOnMap(page, 'robots', warned.robot_id, resolution))?.find((style) => style.text)?.lift ?? 0;
+  await expect.poll(tagLift).toBeGreaterThan(0);
+  cautioned.y += (await tagLift()) * resolution;
+  socket!.send(seen([warned, cautioned]));
+  await expect
+    .poll(async () => (await drawnOnMap(page, 'robots', cautioned.robot_id, resolution))?.length ?? 0)
+    .toBeGreaterThan(0);
+
+  const at = await pagePoint(page, cautioned.x, cautioned.y);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator('[data-popup-head]')).toContainText(cautioned.serial_number);
 });
 
 test('monitor map - seen whole the site is drawn neutral, and close in its zones take their colours back', async ({
@@ -4174,15 +4219,17 @@ test('monitor - a door left open: the alarm row opens the door, which a person c
 });
 
 /** The view the map shows now: centre in site metres and rotation in radians, through the dev hook. */
-async function mapView(page: Page): Promise<{ x: number; y: number; rotation: number }> {
+async function mapView(page: Page): Promise<{ x: number; y: number; rotation: number; resolution: number }> {
   return page.evaluate(() => {
     const view = (
       window as unknown as {
-        __probeLayoutTest: { map: { getView(): { getCenter(): number[]; getRotation(): number } } };
+        __probeLayoutTest: {
+          map: { getView(): { getCenter(): number[]; getRotation(): number; getResolution(): number } };
+        };
       }
     ).__probeLayoutTest.map.getView();
     const [x, y] = view.getCenter();
-    return { x, y, rotation: view.getRotation() };
+    return { x, y, rotation: view.getRotation(), resolution: view.getResolution() };
   });
 }
 
