@@ -109,7 +109,7 @@
       "other": "Other"
     },
     "recovery": {
-      "Manual": "On-site reset",
+      "Manual": "On-site action",
       "Auto": "Auto-recovering"
     },
     "empty": {
@@ -162,6 +162,16 @@
       "PRECISE_LEG_MISSED": "The robot stopped at the end of a precise leg with its heading out of tolerance",
       "PATH_DEVIATION": "The robot strayed from its path further than the model allows",
       "PIO_HALTED_IN_DOOR": "A door pass failed with the robot inside the door",
+      "VDA5050_NO_FACTSHEET": "The robot has not sent its factsheet, so what it can do is not known and it is given no work — check that its VDA 5050 software answers factsheetRequest",
+      "VDA5050_SERIAL_MISMATCH": "The robot calls itself {{says}} but is entered as {{entered}}, so it is given no work — check its settings and its certificate",
+      "VDA5050_MAP_NOT_ENABLED": "The robot does not have the fleet's current map ({{map}}) switched on, so it is given no work — load the map on the robot or switch it on",
+      "VDA5050_CANCEL_UNANSWERED": "The robot was told to give up its order and has not said it did. The fleet goes on telling it — check the robot",
+      "VDA5050_EMERGENCY_STOPPED": "The robot stands in an emergency stop — release it at the robot once it is safe",
+      "VDA5050_STOPPED_BY_PAUSE": "The fleet's emergency stop paused this robot, which cannot be put into an emergency stop from here — once it is safe, end the pause at the robot",
+      "VDA5050_STOP_NOT_TAKEN": "The robot has not taken the fleet's emergency stop and may still be driving — stop it at the robot. The fleet goes on asking",
+      "VDA5050_PAUSE_NOT_ENDED": "Traffic told the robot to go, but it has not left its pause — end the pause at the robot, or check that it takes stopPause",
+      "VDA5050_PAUSED_AT_ROBOT": "The robot stands in a pause that only a person can end. Someone may have paused it at the robot, or it was paused while the fleet could not hear it — once it is safe, end the pause at the robot",
+      "VDA5050_PAUSE_NOT_TAKEN": "Traffic told the robot to stand, but it has not taken the pause. The fleet goes on asking — check that it takes startPause",
       "BATTERY_SOC_DANGER": "Battery charge is in the danger band",
       "BATTERY_TEMP_DANGER": "Battery cell temperature is in the danger band",
       "BMS_COMMUNICATION_LOST": "Communication with the BMS is lost (its data is taken as worst case)",
