@@ -33,7 +33,9 @@ use crate::messages::{
     Action, ActionState, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState, Factsheet,
     Header, InstantActions, State,
 };
-use crate::order::{LEAST_NODES, OrderBook, Outcome, Route, charges_for_order, finished_in};
+use crate::order::{
+    LEAST_NODES, OrderBook, Outcome, Route, charges_for_order, cut_short_in, finished_in,
+};
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
 
@@ -515,12 +517,31 @@ impl RobotLink {
         {
             job.give_up(EMERGENCY_STOP, now);
         }
-        // Carried out while no fleet ran, so no order here told of it.
-        if self.job.is_none()
-            && self.given_up.as_ref() != Some(&state.order_id)
-            && let Some(task) = finished_in(&state)
-        {
-            self.note_finished(task);
+        // Ended while no fleet ran, so no order here told of it.
+        if self.job.is_none() && self.given_up.as_ref() != Some(&state.order_id) {
+            if let Some(task) = finished_in(&state) {
+                self.note_finished(task);
+            } else if let Some((task_id, attempt, told)) = cut_short_in(&state)
+                && !self.finished.contains(&task_id)
+            {
+                self.given_up = Some(state.order_id.clone());
+                let error = if self.stopped() {
+                    EMERGENCY_STOP
+                } else if told {
+                    CANCELLED
+                } else {
+                    PATH_DROPPED
+                };
+                tracing::info!(robot = %self.serial, task = %task_id, error, "the robot gave an order up while no fleet heard it");
+                out.push(Out::Event(RobotTaskEvent::TaskFailed {
+                    robot_id: self.robot_id,
+                    task_id,
+                    error: error.to_owned(),
+                    handshake: None,
+                    door: None,
+                    attempt,
+                }));
+            }
         }
         self.state = Some(state);
         self.switch_layout();

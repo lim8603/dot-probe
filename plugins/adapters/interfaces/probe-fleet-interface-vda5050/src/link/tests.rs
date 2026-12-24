@@ -1862,6 +1862,72 @@ fn a_robot_that_reports_rarely_is_given_no_work() {
     }
 }
 
+/// The fleet called an order off and stopped before it heard that the robot had let it go.
+/// The next run is told: it holds the work until it is, and fails the order when nobody
+/// says anything of it.
+#[test]
+fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+    before.clear_order();
+    let gone = before.state.clone();
+    let cancel = format!("{}.cancel", order.order_id);
+
+    let hear = |change: &dyn Fn(&mut Bench)| {
+        let mut bench = Bench::new();
+        bench.state = gone.clone();
+        change(&mut bench);
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.say();
+        bench.say();
+        bench
+    };
+    let told = |bench: &mut Bench| match &bench.events()[..] {
+        [] => None,
+        [
+            RobotTaskEvent::TaskFailed {
+                task_id,
+                error,
+                attempt,
+                ..
+            },
+        ] => {
+            assert_eq!((*task_id, *attempt), (work.task_id, work.attempt));
+            Some(error.clone())
+        }
+        other => panic!("told more than once: {other:?}"),
+    };
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "FINISHED"));
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &format!("{cancel}.2"), "FINISHED"));
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Nobody told it to: a person took it over.
+    let mut bench = hear(&|_| {});
+    assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
+    // Still on its way to a stop, it has not given anything up yet.
+    let mut bench = hear(&|bench| bench.state["driving"] = json!(true));
+    assert_eq!(told(&mut bench), None);
+    // Driven to its end it is done, and with its work begun nobody can tell from here.
+    let end = |bench: &mut Bench| {
+        bench.state["lastNodeId"] = json!("C");
+        bench.state["lastNodeSequenceId"] = json!(4);
+    };
+    let mut bench = hear(&end);
+    assert_eq!(told(&mut bench), None);
+    assert_eq!(bench.report().completed_tasks, [work.task_id]);
+    let mut bench = hear(&|bench| {
+        end(bench);
+        let id = format!("{}.0", order.order_id);
+        bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+    });
+    assert_eq!(told(&mut bench), None);
+    assert!(bench.report().completed_tasks.is_empty());
+}
+
 /// Work goes out with no way once the robot has driven there. People may have
 /// moved it since, and it must not come back by itself across the site.
 #[test]

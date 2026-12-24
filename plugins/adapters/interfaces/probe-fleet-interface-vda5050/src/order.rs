@@ -304,6 +304,37 @@ fn unasked(state: &State, what: &str) -> u32 {
     listed.max().unwrap_or(0)
 }
 
+/// The task and try of this fleet's order that `state`'s robot no longer holds and did not
+/// carry out, with whether a fleet run told it to give the order up; `None` when that cannot
+/// be told from the report. Told only of an order that ended short of its last node, where
+/// nothing of its work is done, and of a charge the fleet ended.
+#[must_use]
+pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
+    let named = named(&state.order_id)?;
+    let ours = format!("{}.", state.order_id);
+    let mut actions = state.action_states.iter();
+    let begun =
+        actions.any(|a| a.action_id.starts_with(&ours) && a.action_status != ActionStatus::Failed);
+    if state.driving || !state.node_states.is_empty() || !state.edge_states.is_empty() {
+        return None;
+    }
+    let told = |what| {
+        let first = ask_id(&state.order_id, what, 0);
+        state.instant_action_states.iter().any(|a| {
+            a.action_status == ActionStatus::Finished
+                && a.action_id
+                    .strip_prefix(&first)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+    };
+    if charge_of(state) == Some(ActionStatus::Finished) {
+        let over = state.power_supply.is_some_and(|p| !p.charging);
+        return (over && told(UNCHARGE)).then_some((named.task, named.attempt, true));
+    }
+    let at_end = mark(&state.last_node_id) == named.end;
+    (!begun && !at_end).then(|| (named.task, named.attempt, told(CANCEL)))
+}
+
 /// What the robot says of the action by which this fleet's order has it charge.
 fn charge_of(state: &State) -> Option<ActionStatus> {
     let id = format!("{}{CHARGING}", state.order_id);

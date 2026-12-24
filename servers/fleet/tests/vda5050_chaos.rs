@@ -933,7 +933,8 @@ impl Play {
         // Nor can a restarted fleet always tell that a stop is over: it ends the work.
         let taken_for_stopped = job.restored && error == EMERGENCY_STOP;
         // A run before gave it up, and this one finds it cut short.
-        let cut_short = job.restored && job.cancel_there && error == PATH_DROPPED;
+        let cut_short =
+            job.restored && job.cancel_there && (error == PATH_DROPPED || error == CANCELLED);
         let excused = cannot_be_told || told_in_part || taken_for_stopped || cut_short;
         if !job.called_off && !excused {
             self.job = Some(job);
@@ -1051,7 +1052,19 @@ impl Play {
         if self.now - job.seen > LOST_AFTER_S && self.away_until.is_none() {
             // Nothing is said of it: allowed only of work called off or never taken.
             let excused = job.called_off || job.receipt.is_some() || job.restored;
-            if !excused || self.truly_done.contains(&job.spec.task_id) && !job.called_off {
+            // Let go short of its end, whoever wanted that: the fleet has to be told.
+            let events = self.robot.events();
+            let attempt = format!("{}.{}.", job.spec.task_id, job.spec.attempt);
+            let let_go = events.order_id.starts_with(&attempt)
+                && events.node_states.is_empty()
+                && !events.driving
+                && job
+                    .spec
+                    .route
+                    .last()
+                    .is_some_and(|end| *end != events.last_node_id);
+            if let_go || !excused || self.truly_done.contains(&job.spec.task_id) && !job.called_off
+            {
                 self.fail("the robot's work is never told of again");
             }
             self.job = None;
