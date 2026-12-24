@@ -94,6 +94,21 @@ fn a_link_the_robot_reads_no_field_for_is_refused() {
     assert!(gone.route(&ids(), None, &facts(&ALL)).is_err());
 }
 
+/// A heading to the map needs a field of its own; one to the path is what the
+/// standard reads without it.
+#[test]
+fn a_heading_to_the_map_goes_only_to_a_robot_that_reads_its_type() {
+    let to_map = layout(|link| {
+        link.drive = Some(LinkDrive {
+            orientation_type: OrientationType::Global,
+            ..LinkDrive::default()
+        });
+    });
+    assert!(to_map.route(&ids(), None, &facts(&ALL)).is_err());
+    let with_type = [&ALL[..], &["order.edges.orientationType"]].concat();
+    to_map.route(&ids(), None, &facts(&with_type)).unwrap();
+}
+
 /// A limit the robot never reaches is no reason to refuse it the link.
 #[test]
 fn a_limit_above_the_robots_speed_asks_nothing_of_it() {

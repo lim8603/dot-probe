@@ -685,6 +685,90 @@ fn a_pause_the_robot_still_brakes_for_counts_as_one() {
     bench.instant_of("stopPause");
 }
 
+/// The type of an action is optional in a report, and the standard promises no order
+/// of the list: neither lets traffic end the stop, in this fleet run or the next.
+#[test]
+fn an_emergency_stop_is_known_however_the_robot_lists_it() {
+    let entry = |id: &str| json!({"actionId": id, "actionStatus": "FINISHED"});
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let stop = bench.instant_of("startPause");
+    bench.state["instantActionStates"] = json!([entry(&stop), entry(&hold)]);
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    assert!(!bench.interrupt(&Interrupt::Resume));
+
+    let mut next = Bench::new();
+    next.state = bench.state.clone();
+    next.connect();
+    next.factsheet(&[]);
+    next.say();
+    next.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(!next.interrupt(&Interrupt::Resume));
+    let sent = next.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+}
+
+/// The list is not cleared while a stop stands: a fleet that starts then reads from
+/// it who paused the robot. Once a person let the robot go, it is.
+#[test]
+fn the_list_that_names_an_emergency_stop_is_cleared_only_after_it() {
+    let mut bench = Bench::ready();
+    for i in 0..CLEAR_AFTER {
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let id = bench.instant_of("startPause");
+    bench.lists("startPause", &id, "RUNNING");
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    let clears = |bench: &mut Bench| {
+        let sent = bench.instants();
+        sent.iter().any(|(kind, _)| kind == "clearInstantActions")
+    };
+    assert!(!clears(&mut bench));
+
+    bench.state["instantActionStates"] =
+        json!([{"actionId": id, "actionType": "startPause", "actionStatus": "FINISHED"}]);
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    assert!(!clears(&mut bench));
+    bench.state["paused"] = json!(false);
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    assert!(clears(&mut bench), "the stop is over");
+}
+
+/// Told to stop before it said what it carries out, the robot gives that order up
+/// too: a person who ends the pause must not set it off again. Nor is it given
+/// another while the stop stands.
+#[test]
+fn an_emergency_stop_ends_an_order_heard_of_only_after_it() {
+    let mut before = Bench::ready();
+    let _ = before.dispatch(&task(&["A", "B"], 1));
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.init(|init| init.emergency_stop = true);
+    bench.instant_of("startPause");
+    bench.state = before.state.clone();
+    bench.say();
+    bench.instant_of("cancelOrder");
+    bench.clear_order();
+    assert_eq!(bench.failure(), EMERGENCY_STOP);
+    assert_eq!(
+        reason(bench.dispatch(&task(&["A", "B"], 1))),
+        EMERGENCY_STOP
+    );
+}
+
 /// The standard lets a robot stay quiet for 30 s. It is asked for its state before
 /// the fleet takes it for lost, and told to clear the list the asking fills.
 #[test]
@@ -854,6 +938,76 @@ fn an_order_finished_while_no_fleet_ran_is_reported_done() {
         assert_eq!(robot.completed_tasks, told, "{route:?} {at} {status}");
         assert_eq!(robot.executing_task, None);
     }
+}
+
+/// A robot sends the reports it kept while it was cut off first, so a restarted fleet
+/// may take the order up from an old one. It goes on from the update the robot holds
+/// now, not from the one it read first.
+#[test]
+fn an_order_taken_up_from_an_old_report_follows_the_robots_newer_one() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C", "D"], 1);
+    let _ = before.dispatch(&work);
+    let first = before.orders().remove(0);
+    before.hold(&first, 0);
+    let old = before.state.clone();
+    before.interrupt(&release(&work, 2, 2));
+    let second = before.orders().remove(0);
+    let mut whole = first.clone();
+    whole.order_update_id = second.order_update_id;
+    for node in &mut whole.nodes {
+        node.released = node.sequence_id <= 4;
+    }
+    for edge in &mut whole.edges {
+        edge.released = edge.sequence_id < 4;
+    }
+    before.hold(&whole, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&["order.edges.trajectory"]);
+    bench.state = old;
+    bench.say();
+    bench.init(|_| {});
+    bench.state = before.state.clone();
+    bench.say();
+    assert_eq!(bench.report().release.unwrap().until, 2);
+    bench.interrupt(&release(&work, 3, 3));
+    let update = bench.orders().remove(0);
+    assert_eq!(update.order_update_id, 2);
+    let ids: Vec<&str> = update.nodes.iter().map(|n| n.node_id.as_str()).collect();
+    assert_eq!(ids, ["C", "D"]);
+}
+
+/// An order that ended otherwise is not told as done too, though the robot stands
+/// on a node numbered as its last.
+#[test]
+fn an_order_given_up_is_not_reported_done() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    bench.state["lastNodeId"] = json!("Z");
+    bench.state["lastNodeSequenceId"] = json!(2);
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    let id = bench.instant_of("cancelOrder");
+    bench.lists("cancelOrder", &id, "FINISHED");
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+    assert!(bench.report().completed_tasks.is_empty());
+
+    let mut next = Bench::new();
+    next.state = bench.state.clone();
+    next.connect();
+    next.factsheet(&[]);
+    next.say();
+    assert!(
+        next.report().completed_tasks.is_empty(),
+        "nor by the next run"
+    );
 }
 
 /// The parameters of an action still ahead are not in the robot's report, so an

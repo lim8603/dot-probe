@@ -138,7 +138,8 @@ fn as_edge(link: &LayoutLink, facts: &Facts) -> Result<RouteLink, String> {
     let drive = link.drive.unwrap_or_default();
     let forward = drive.orientation_type == OrientationType::Tangential && drive.orientation == 0.0;
     let turns = facts.reads("order.edges.orientation");
-    if !forward && !turns {
+    let to_map = drive.orientation_type == OrientationType::Global;
+    if !forward && !turns || to_map && !facts.reads("order.edges.orientationType") {
         return Err(format!(
             "link `{id}` is not driven forward, and the robot reads no heading in an order"
         ));

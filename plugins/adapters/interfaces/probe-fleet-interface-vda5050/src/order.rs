@@ -203,7 +203,19 @@ pub fn finished_in(state: &State) -> Option<Uuid> {
         .filter(|a| a.action_id.starts_with(&ours))
         .all(|a| a.action_status == ActionStatus::Finished);
     let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
-    (arrived && done && !left).then_some(task)
+    // Until the robot traverses a node of the order, its last node is still one of the
+    // order before. A cancel that failed found nothing left to give up.
+    let cancel = cancel_id(&state.order_id);
+    let given_up = state
+        .instant_action_states
+        .iter()
+        .any(|a| a.action_id == cancel && a.action_status != ActionStatus::Failed);
+    (arrived && done && !left && !given_up).then_some(task)
+}
+
+/// The id of the instant action that tells a robot to give an order up.
+fn cancel_id(order_id: &str) -> String {
+    format!("{order_id}.cancel")
 }
 
 impl OrderBook {
@@ -478,7 +490,8 @@ impl OrderBook {
         let link = &self.route.links[i as usize];
         let (orientation, orientation_type) = match link.heading {
             Some(Heading::Map(rad)) => (Some(wrapped(rad)), Some(OrientationType::Global)),
-            Some(Heading::Path(rad)) => (Some(wrapped(rad)), Some(OrientationType::Tangential)),
+            // How the standard reads a heading that names no type.
+            Some(Heading::Path(rad)) => (Some(wrapped(rad)), None),
             None => (None, None),
         };
         Edge {
@@ -499,7 +512,7 @@ impl OrderBook {
     pub fn cancel(&mut self) -> Action {
         let id = self
             .cancel
-            .get_or_insert_with(|| format!("{}.cancel", self.id))
+            .get_or_insert_with(|| cancel_id(&self.id))
             .clone();
         Action {
             action_type: "cancelOrder".to_owned(),
@@ -528,9 +541,7 @@ impl OrderBook {
             };
         }
         self.taken = true;
-        if state.order_update_id == self.sent.update {
-            self.held = true;
-        }
+        self.take_base(state);
         self.note_progress(state);
 
         let cleared = state.node_states.is_empty() && state.edge_states.is_empty();
@@ -564,6 +575,40 @@ impl OrderBook {
             return Outcome::Refused(why);
         }
         Outcome::UnderWay
+    }
+
+    /// Reads which update the robot holds and how far that releases it. What was sent
+    /// last is held once both match. A robot that holds another base than that, as
+    /// one an earlier fleet run released further, is gone on with from what it holds:
+    /// an update made from anywhere else is one it cannot take.
+    fn take_base(&mut self, state: &State) {
+        if state.order_update_id < self.sent.update {
+            return;
+        }
+        let numbers = |released: bool| {
+            let nodes = state.node_states.iter();
+            nodes
+                .filter(move |n| n.released == released)
+                .map(|n| n.sequence_id / 2)
+        };
+        // With none of the base left, it ended before the first node of the horizon.
+        let ahead = numbers(false).min().map(|next| next.saturating_sub(1));
+        let base = numbers(true)
+            .max()
+            .or(ahead)
+            .map(|base| base.min(self.last));
+        let as_sent = state.order_update_id == self.sent.update
+            && base.is_none_or(|base| base == self.sent.until);
+        if !as_sent && let Some(base) = base {
+            self.sent = Sent {
+                update: state.order_update_id,
+                from: base,
+                until: base,
+            };
+            self.released = self.released.max(base);
+            self.known |= base == self.last;
+        }
+        self.held |= as_sent || base.is_some();
     }
 
     /// The order given up before the robot ever said it held it: done once the
