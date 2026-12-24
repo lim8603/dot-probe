@@ -37,6 +37,7 @@ const CHARGE_FAIL_REASONS = new Set([
   'path_failed',
   'path_dropped',
   'soc_not_rising',
+  'charge_ended',
 ]);
 
 /** What failed in the handshake with a charger: `handshake:<cause>`. */

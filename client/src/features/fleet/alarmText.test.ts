@@ -108,6 +108,7 @@ describe('alarmSentence', () => {
     expect(failed('soc_not_rising')).toContain('충전량이 오르지 않음');
     expect(failed('soc_not_rising')).toContain('충전기 출력');
     expect(failed('soc_not_rising')).not.toContain('신호 교환 중 무엇이');
+    expect(failed('charge_ended')).toContain('충전을 스스로 끝냄');
     expect(failed('handshake:pose_tolerance')).toContain('허용 오차');
     expect(failed('handshake:door_jam')).toContain('door_jam');
     expect(failed('no route reaches the charger: blocked at N-4')).toContain('경로가 없음');
@@ -116,6 +117,7 @@ describe('alarmSentence', () => {
     expect(failed('lift_timeout')).toContain('lift_timeout');
     expect(failed('lift_timeout')).toContain('신호 교환 중 무엇이');
     for (const lng of ['ko', 'en', 'zh']) {
+      expect(failed('charge_ended', lng)).not.toContain('charge_ended');
       const worded = failed('path_failed', lng);
       expect(worded).not.toContain('path_failed');
       expect(worded).not.toContain('{{');

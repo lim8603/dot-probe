@@ -460,6 +460,10 @@
         "what": "the charge did not rise for 10 minutes while charging",
         "check": "check the charger's output, the contacts and the battery"
       },
+      "charge_ended": {
+        "what": "the robot ended the charge itself before the fleet's target",
+        "check": "check the robot's alarms, and whether it is set to end a charge below the fleet's target"
+      },
       "handshake_no_signal": {
         "what": "a handshake step with the charger timed out with no signal from it",
         "check": "check the charger's power and its communication link"
