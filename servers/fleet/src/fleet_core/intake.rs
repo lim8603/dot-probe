@@ -644,7 +644,11 @@ impl FleetCore {
         // it, which must not be gone yet.
         asked.sort_by_cached_key(|external_id| {
             let mut records = self.orders.records().iter();
-            Reverse(records.position(|r| r.external_id() == external_id))
+            Reverse(
+                records.position(|r| {
+                    r.external_id() == external_id && !r.order().state().is_terminal()
+                }),
+            )
         });
         let mut interrupts = Vec::new();
         for external_id in asked {

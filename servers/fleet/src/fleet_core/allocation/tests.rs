@@ -1,7 +1,7 @@
 use super::super::tests::{
-    RefusingCharger, core_with_service_points, core_with_world, input, laden_core, loader,
-    order_state, pinned_steps_order, run_dispatches, run_sensed_order, sensing, standing,
-    through_the_ledger, with_serial,
+    RefusingCharger, core_on_line, core_with_service_points, core_with_world, input, laden_core,
+    line_world, loader, node, order_state, pinned_steps_order, run_dispatches, run_sensed_order,
+    sensing, standing, through_the_ledger, two_way, with_serial,
 };
 use super::super::{
     AlarmGrade, CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, DEFAULT_TICK_DT_MS, HostOrderState,
@@ -498,6 +498,45 @@ fn work_that_names_no_robot_does_not_take_one_between_its_orders() {
     assert_eq!(ids[1], "PICK", "{ids:?}");
 }
 
+/// A drop that names a robot says its payload is aboard, and says so too while its
+/// route waits for an idle robot in the way: no transport takes the robot meanwhile.
+#[test]
+fn a_robot_whose_drop_waits_behind_an_idle_robot_takes_no_transport() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    use probe_host_interface::{HostOrder, HostOrderStep};
+    let (line, zones) = line_world();
+    let mut nodes: Vec<_> = line.nodes().cloned().collect();
+    nodes.push(node("C", -10.0, 0.0));
+    let mut links = line.links().to_vec();
+    links.extend(two_way("CA", "C", "A"));
+    let graph = probe_world::RouteGraph::from_nodes_and_links(nodes, &links);
+    for load in [Some(true), None] {
+        let mut core = core_on_line(&graph, zones.clone());
+        let host = pinned_handovers(&mut core, &[(Drop, "B")]);
+        let mut transport = HostOrder::new("FREE", "C", "A", "pallet");
+        transport.steps = vec![HostOrderStep::new(Pick, "C"), HostOrderStep::new(Drop, "A")];
+        host.submit(transport);
+        let (robot, idle) = (Uuid::new_v4(), Uuid::new_v4());
+        // Idle at `M` and taking no work itself, it found no wait node.
+        let at_m = RobotInput {
+            capabilities: probe_fleet_interface::Capabilities::new(),
+            ..with_serial(input(idle, 10.0, 0.0, true), "R-2")
+        };
+        core.wait_retry.insert(idle, u64::MAX);
+        let tick = |core: &mut super::super::FleetCore| {
+            let decision = core.begin_tick(&[sensing(robot, 0.0, load), at_m.clone()]);
+            core.finish_tick();
+            let sent = decision.dispatches.into_iter();
+            sent.filter_map(|d| d.spec.external_id).collect::<Vec<_>>()
+        };
+        for _ in 0..8 {
+            assert_eq!(tick(&mut core), Vec::<String>::new(), "{load:?}");
+        }
+        core.wait_retry.clear();
+        assert_eq!(tick(&mut core), ["H-0"], "{load:?}");
+    }
+}
+
 /// Of two drops the one received first is of the payload aboard, though the other is
 /// the more urgent.
 #[test]
@@ -569,6 +608,30 @@ fn a_drop_withdrawn_with_its_pick_or_on_the_way_there_holds_no_robot() {
     core.begin_tick(&[sensing(robot, 5.0, Some(false))]);
     core.finish_tick();
     not_aboard(&core, &host);
+}
+
+/// An order taken in again under the id of a refused one came in when it was taken: a
+/// drop withdrawn with the pick received before it holds no robot.
+#[test]
+fn a_drop_taken_in_after_a_refusal_is_withdrawn_before_its_pick() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let mut core = core_with_world();
+    let host = pinned_handovers(&mut core, &[]);
+    let mut busy = sensing(Uuid::new_v4(), 0.0, None);
+    busy.available = false;
+    for (id, kind, at) in [("D", Drop, "NOWHERE"), ("P", Pick, "M"), ("D", Drop, "B")] {
+        host.submit(pinned_step(id, kind, at));
+        core.begin_tick(std::slice::from_ref(&busy));
+        core.finish_tick();
+    }
+    assert_eq!(order_state(&core, "D"), OrderState::Rejected);
+    host.cancel("P");
+    host.cancel("D");
+    core.begin_tick(&[busy]);
+    core.finish_tick();
+    assert!(core.held().is_empty(), "{:?}", core.held());
+    let report = host.status_of("D").expect("a report");
+    assert_eq!(report.state, HostOrderState::Cancelled);
 }
 
 /// A drop that waits behind a move is no reason to keep the robot from the move, nor

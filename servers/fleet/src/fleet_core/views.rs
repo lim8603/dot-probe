@@ -618,12 +618,11 @@ impl FleetCore {
         payloads: &[(String, String)],
         among: impl Fn(&RobotInput) -> bool,
     ) -> Vec<RobotView> {
-        // A held mission's robot may carry its payload: no other work. A robot
-        // a finished order left carrying takes only work pinned to it. So does one
-        // whose mission is ending: what that leaves aboard is known, and the robot
-        // free for all, only once it has ended.
-        let mut locked = self.held_robots();
-        locked.extend(self.laden.iter().copied());
+        // A robot that may carry a payload takes only work pinned to it: one a
+        // finished order left carrying, and one a drop yet to go out says is loaded.
+        // So does one whose mission is ending: what that leaves aboard is known, and
+        // the robot free for all, only once it has ended.
+        let mut locked = self.carrying_robots();
         let begun = self.missions.iter().filter(|m| Self::under_way(m));
         locked.extend(begun.filter_map(|m| self.mission_robot.get(&m.id())));
         inputs

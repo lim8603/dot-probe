@@ -13,8 +13,9 @@ use probe_host_interface::{
 use uuid::Uuid;
 
 use super::super::tests::{core_with_world, sensing};
-use super::super::{FleetCore, RobotInput};
+use super::super::{CHARGE_HELD_LADEN_CODE, FleetCore, PAYLOAD_MISMATCH_CODE, RobotInput};
 use crate::host_queue::QueuedHost;
+use crate::payload_hold::{Hold, PayloadPlace};
 
 /// What an order asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,17 @@ enum Ask {
     Move,
     /// A pick and its drop, of any robot.
     Transport,
+    /// A pick and its drop, of the one robot by name.
+    Carry,
+}
+
+/// What the robot says of the payload aboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sensor {
+    None,
+    Prompt,
+    /// A report later than the end of the pick or drop that changed it.
+    Late,
 }
 
 /// What the robot carries when the orders come.
@@ -50,13 +62,27 @@ struct Case {
     asks: [Ask; 3],
     urgent: [bool; 3],
     start: Start,
-    sensor: bool,
+    sensor: Sensor,
     /// The robot is on other work when the orders come.
     busy: bool,
     low: bool,
     withdrawal: Withdrawal,
     /// How many ticks after the orders came the withdrawal does.
     withdrawn_at: u32,
+    /// Told to stop, the robot ends the pick or drop it is in and says so when it is
+    /// done, as one does that has begun a handover with equipment.
+    ends_handover: bool,
+}
+
+impl Case {
+    /// Whether nothing tells what is aboard at the start.
+    fn blind(&self) -> bool {
+        self.start == Start::Unknown && self.sensor == Sensor::None
+    }
+
+    fn names_robot(&self, order: usize) -> bool {
+        self.asks[order] != Ask::Transport
+    }
 }
 
 /// Ticks a robot takes over one task: it can be told to stop in between.
@@ -83,6 +109,14 @@ struct Play {
     robot: Uuid,
     /// The payloads aboard, each by the order that picked it up, the oldest first.
     aboard: Vec<usize>,
+    /// Whether the last pick or drop done, or else the start, leaves the fleet
+    /// knowing of a payload aboard.
+    remembered: bool,
+    /// Whether a payload was taken on over another. The fleet remembers one, and
+    /// forgets both as that is put down.
+    stacked: bool,
+    /// What the load sensor said last.
+    read: Option<bool>,
     work: Option<Work>,
     /// What the robot says at its next report.
     events: Vec<RobotTaskEvent>,
@@ -92,8 +126,12 @@ struct Play {
     /// The drops that waited for a pick received before them as the withdrawal came:
     /// their payload was not aboard, sensor or not.
     unfilled: BTreeSet<usize>,
+    /// The drops withdrawn before they began whose payload may be aboard.
+    kept: Vec<usize>,
     broken: BTreeSet<String>,
 }
+
+const NOT_KEPT: &str = "a drop withdrawn with its payload aboard holds no robot";
 
 fn id(order: usize) -> String {
     format!("H-{order}")
@@ -109,19 +147,22 @@ fn order(name: &str, ask: Ask, urgent: bool) -> HostOrder {
         Ask::Pick => (vec![step(HostStepKind::Pick, "M")], "M"),
         Ask::Drop => (vec![step(HostStepKind::Drop, "B")], "B"),
         Ask::Move => (vec![step(HostStepKind::Move, "M")], "M"),
-        Ask::Transport => {
+        Ask::Transport | Ask::Carry => {
             let steps = vec![step(HostStepKind::Pick, "M"), step(HostStepKind::Drop, "B")];
             (steps, "B")
         }
     };
-    let mut order = if ask == Ask::Transport {
-        HostOrder::new(name, "M", at, "pallet")
-    } else {
-        let intent = OrderIntent::Move {
-            destination: at.to_owned(),
-            robot: Some("R-1".to_owned()),
-        };
-        HostOrder::from_intent(name, intent)
+    let named = Some("R-1".to_owned());
+    let mut order = match ask {
+        Ask::Transport => HostOrder::new(name, "M", at, "pallet"),
+        Ask::Carry => HostOrder::new(name, "M", at, "pallet").pinned_to(named),
+        Ask::Pick | Ask::Drop | Ask::Move => {
+            let intent = OrderIntent::Move {
+                destination: at.to_owned(),
+                robot: named,
+            };
+            HostOrder::from_intent(name, intent)
+        }
     };
     order.steps = steps;
     order.with_priority(if urgent {
@@ -157,12 +198,16 @@ impl Play {
             host,
             robot,
             aboard,
+            remembered: case.start == Start::Remembered,
+            stacked: false,
+            read: None,
             work: None,
             events: Vec::new(),
             charge: if case.low { 0.2 } else { 0.85 },
             begun: BTreeSet::new(),
             ended: BTreeSet::new(),
             unfilled: BTreeSet::new(),
+            kept: Vec::new(),
             broken: BTreeSet::new(),
         }
     }
@@ -171,7 +216,7 @@ impl Play {
         if self.case.busy {
             self.charge = 0.85;
             self.host.submit(order(BEFORE, Ask::Move, false));
-            self.tick();
+            self.tick(false);
             if self.case.low {
                 self.charge = 0.2;
             }
@@ -181,10 +226,15 @@ impl Play {
         }
         let mut quiet = 0;
         for tick in 0..TICKS {
-            if tick == self.case.withdrawn_at {
+            let withdrawn = tick == self.case.withdrawn_at;
+            let stops = self.case.withdrawal == Withdrawal::Stop;
+            if withdrawn && stops {
                 self.withdraw();
             }
-            self.tick();
+            self.tick(withdrawn && !stops);
+            if withdrawn {
+                self.check_the_kept();
+            }
             let over = self.ended.len() == 3 && self.work.is_none();
             quiet = if self.work.is_some() { 0 } else { quiet + 1 };
             if tick > self.case.withdrawn_at && (over || quiet >= QUIET_TICKS && self.said()) {
@@ -192,13 +242,26 @@ impl Play {
             }
         }
         self.check_the_end();
+        if self.case.blind() {
+            self.broken.retain(|rule| rule == NOT_KEPT);
+        }
         self.broken
     }
 
     fn withdraw(&mut self) {
-        let picks: Vec<usize> = self.waits(Ask::Pick).collect();
+        let picks: Vec<usize> = self
+            .waits(Ask::Pick)
+            .chain(self.waits(Ask::Carry))
+            .collect();
         let unfilled = |drop: &usize| picks.iter().any(|pick| pick < drop);
         self.unfilled = self.waits(Ask::Drop).filter(unfilled).collect();
+        let withdrawn = |drop: &usize| match self.case.withdrawal {
+            Withdrawal::None => false,
+            Withdrawal::One(i) => i == *drop,
+            Withdrawal::All | Withdrawal::Stop => true,
+        };
+        let drops = self.waits(Ask::Drop).filter(withdrawn);
+        self.kept = drops.filter(|drop| self.may_be_aboard(*drop)).collect();
         match self.case.withdrawal {
             Withdrawal::None => {}
             Withdrawal::One(i) => self.host.cancel(id(i)),
@@ -211,8 +274,41 @@ impl Play {
         }
     }
 
+    /// Whether the payload of `drop`, which has not begun, may be aboard: the robot
+    /// has one that no other order put or takes off, or nothing tells and no work
+    /// received before could bring it yet.
+    fn may_be_aboard(&self, drop: usize) -> bool {
+        let handing = (0..drop).any(|i| self.case.asks[i] != Ask::Move && self.under_way(i));
+        let waits = |i: usize| !self.begun.contains(&i) && !self.is_over(i);
+        if handing {
+            false
+        } else if self.remembered || self.read == Some(true) {
+            !self.waits(Ask::Drop).any(|other| other < drop)
+        } else {
+            self.read.is_none() && !(0..drop).any(|i| self.case.names_robot(i) && waits(i))
+        }
+    }
+
+    /// A drop withdrawn with its payload aboard holds the robot, and the person who
+    /// looks is shown the payload on it.
+    fn check_the_kept(&mut self) {
+        for drop in std::mem::take(&mut self.kept) {
+            let on_robot = |hold: &Hold| matches!(hold.place, PayloadPlace::OnRobot { .. });
+            if !self
+                .held_orders()
+                .any(|(order, hold)| order == drop && on_robot(hold))
+            {
+                self.broken.insert(NOT_KEPT.to_owned());
+            }
+        }
+    }
+
     /// The robot gives `task` up, with nothing handed over.
     fn stop(&mut self, task: Uuid) {
+        let handing = |work: &Work| matches!(work.kind.as_str(), "pick" | "drop");
+        if self.case.ends_handover && self.work.as_ref().is_some_and(handing) {
+            return;
+        }
         if self.work.take_if(|work| work.task == task).is_some() {
             self.events.push(RobotTaskEvent::TaskFailed {
                 robot_id: self.robot,
@@ -226,13 +322,21 @@ impl Play {
     }
 
     fn report(&mut self) -> RobotInput {
+        let before = !self.aboard.is_empty();
         if let Some(work) = &mut self.work {
             work.left -= 1;
         }
         if let Some(done) = self.work.take_if(|work| work.left == 0) {
             match done.kind.as_str() {
-                "pick" => self.aboard.push(done.order.expect("an order's")),
-                "drop" if !self.aboard.is_empty() => drop(self.aboard.remove(0)),
+                "pick" => {
+                    self.stacked |= before;
+                    self.aboard.push(done.order.expect("an order's"));
+                    self.remembered = true;
+                }
+                "drop" => {
+                    drop(self.aboard.drain(..1.min(self.aboard.len())));
+                    self.remembered = false;
+                }
                 _ => {}
             }
             self.events.push(RobotTaskEvent::TaskCompleted {
@@ -243,8 +347,12 @@ impl Play {
         if self.core.charge_assignments.contains_key(&self.robot) {
             self.charge = 0.95;
         }
-        let load = self.case.sensor.then_some(!self.aboard.is_empty());
-        let mut reads = sensing(self.robot, 0.0, load);
+        self.read = match self.case.sensor {
+            Sensor::None => None,
+            Sensor::Prompt => Some(!self.aboard.is_empty()),
+            Sensor::Late => Some(before),
+        };
+        let mut reads = sensing(self.robot, 0.0, self.read);
         reads.battery = self.charge;
         reads.task_events = std::mem::take(&mut self.events);
         reads.available = self.work.is_none();
@@ -253,8 +361,11 @@ impl Play {
         reads
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, withdraws: bool) {
         let reads = self.report();
+        if withdraws {
+            self.withdraw();
+        }
         let decision = self.core.begin_tick(&[reads]);
         for intent in &decision.interrupts {
             if let Interrupt::CancelTask { task_id } = intent.interrupt {
@@ -287,20 +398,49 @@ impl Play {
         })
     }
 
+    /// Whether the upstream has been told that `order` ended.
+    fn is_over(&self, order: usize) -> bool {
+        use HostOrderState::{Cancelled, Completed, Failed};
+        let report = self.host.status_of(&id(order));
+        report.is_some_and(|r| matches!(r.state, Cancelled | Completed | Failed))
+    }
+
+    fn under_way(&self, order: usize) -> bool {
+        self.begun.contains(&order) && !self.is_over(order)
+    }
+
+    /// The orders with a mission held for a person, each with its hold.
+    fn held_orders(&self) -> impl Iterator<Item = (usize, &Hold)> {
+        self.core.held().iter().filter_map(|(mission, hold)| {
+            let mut orders = self.core.orders().iter();
+            let of = orders.find(|record| record.missions().contains(mission))?;
+            Some((number(of.external_id())?, hold))
+        })
+    }
+
     fn check_begin(&mut self, order: usize) {
         let ask = self.case.asks[order];
         let mut broken = Vec::new();
+        if ask != Ask::Move && (0..3).any(|other| other != order && self.under_way(other)) {
+            broken.push("a pick or drop goes out in the middle of another order");
+        }
         match ask {
-            Ask::Transport if !self.aboard.is_empty() => {
+            Ask::Transport if !self.aboard.is_empty() && !self.stacked => {
                 broken.push("a transport takes a robot that carries a payload");
             }
-            Ask::Pick if !self.aboard.is_empty() && self.waits(Ask::Drop).next().is_some() => {
+            Ask::Pick | Ask::Carry
+                if !self.aboard.is_empty() && self.waits(Ask::Drop).next().is_some() =>
+            {
                 broken.push("a pick goes ahead of the drop of what is aboard");
             }
-            Ask::Transport | Ask::Pick | Ask::Move => {}
+            Ask::Transport | Ask::Pick | Ask::Carry | Ask::Move => {}
             Ask::Drop => {
-                if self.aboard.is_empty() && self.case.sensor {
+                if self.aboard.is_empty() && self.case.sensor != Sensor::None {
                     broken.push("a drop goes to a robot that reads empty");
+                }
+                let comes_first = |i: usize| self.case.names_robot(i) && !self.is_over(i);
+                if self.aboard.is_empty() && (0..order).any(comes_first) {
+                    broken.push("a drop goes ahead of the work that brings its payload");
                 }
                 if self.waits(Ask::Drop).any(|other| other < order) {
                     broken.push("a drop goes ahead of one received before it");
@@ -315,20 +455,16 @@ impl Play {
     }
 
     fn check_the_ended(&mut self) {
-        let ended = |state| {
-            use HostOrderState::{Cancelled, Completed, Failed};
-            matches!(state, Cancelled | Completed | Failed)
-        };
         for order in 0..3 {
             let Some(report) = self.host.status_of(&id(order)) else {
                 continue;
             };
-            if ended(report.state) && self.ended.insert(order) {
+            if self.is_over(order) && self.ended.insert(order) {
                 let told = matches!(
                     report.payload_location,
                     Some(HostPayloadLocation::OnRobot { .. })
                 );
-                if told && self.aboard.is_empty() && self.case.sensor {
+                if told && self.aboard.is_empty() && self.case.sensor != Sensor::None {
                     self.broken
                         .insert("the upstream is told of a payload aboard an empty robot".into());
                 }
@@ -336,22 +472,42 @@ impl Play {
         }
         // Without a sensor, a drop that waits for nothing says itself that its payload
         // is aboard, and a person looks.
-        let empty = |order: usize| self.case.sensor || self.unfilled.contains(&order);
-        let held_for_nothing = self.core.held().keys().any(|mission| {
-            let order = self.core.orders().iter().find_map(|record| {
-                let of = record.missions().contains(mission);
-                of.then(|| number(record.external_id())).flatten()
-            });
-            order.is_some_and(|order| !self.begun.contains(&order) && empty(order))
-        });
+        let sensed = self.case.sensor != Sensor::None;
+        let empty = |order: &usize| sensed || self.unfilled.contains(order);
+        let held_for_nothing = self
+            .held_orders()
+            .any(|(order, _)| !self.begun.contains(&order) && empty(&order));
         if held_for_nothing && self.aboard.is_empty() {
             self.broken
                 .insert("an empty robot is held for a drop that never began".into());
         }
     }
 
+    /// Whether a person is told why the robot does no more, and it is true: it is held
+    /// for a payload; its turn has come to a drop and it is empty; it carries what
+    /// nobody told of and no drop comes first; or it is low, and nothing takes off
+    /// the payload that keeps it from a charger.
     fn said(&self) -> bool {
-        !self.core.held().is_empty() || self.core.active_alarms().next().is_some()
+        let mut waiting = (0..3).filter(|i| self.case.names_robot(*i) && !self.is_over(*i));
+        let drops_next = waiting
+            .next()
+            .is_some_and(|i| self.case.asks[i] == Ask::Drop);
+        let says = |code: &str, variant: Option<&str>| {
+            self.core.active_alarms().any(|alarm| {
+                let of = alarm.params.get("variant").map(String::as_str);
+                alarm.code.as_str() == code && of == variant
+            })
+        };
+        let loaded = !self.aboard.is_empty();
+        !self.core.held().is_empty()
+            || says(PAYLOAD_MISMATCH_CODE, Some("missing")) && !loaded && drops_next
+            || says(PAYLOAD_MISMATCH_CODE, Some("unexpected"))
+                && loaded
+                && !self.remembered
+                && !drops_next
+            || says(CHARGE_HELD_LADEN_CODE, None)
+                && self.remembered
+                && self.waits(Ask::Drop).next().is_none()
     }
 
     /// Every order ended, or something says why not. A robot left with a payload and
@@ -366,37 +522,60 @@ impl Play {
     }
 }
 
-/// The cases a rule covers. Left out is a robot that carries what neither the fleet
-/// remembers nor a sensor reads: nothing can tell.
-fn cases(withdrawals: &[(Withdrawal, u32)]) -> Vec<Case> {
+/// Which of the ways a robot can differ the cases take in.
+struct Ways {
+    asks: &'static [Ask],
+    sensors: &'static [Sensor],
+    ends_handover: &'static [bool],
+}
+
+const EVERYDAY: Ways = Ways {
+    asks: &[Ask::Pick, Ask::Drop, Ask::Move, Ask::Transport],
+    sensors: &[Sensor::None, Sensor::Prompt],
+    ends_handover: &[false],
+};
+
+/// Every case of `ways`.
+///
+/// Of a robot that carries what neither the fleet remembers nor a sensor reads, only
+/// the withdrawal of its drop is looked at: nothing else can be told. Left out:
+///
+/// - a pick for a loaded robot with no drop to do goes out, and is no fault here:
+///   how many payloads a robot takes is not this rule's, nor what the fleet knows
+///   of a robot that has taken two;
+/// - an order that drops and then picks, and an order for a job at equipment: they
+///   start as a drop and as a move do, and end as a pick and as a move do.
+fn cases(ways: &Ways, withdrawals: &[(Withdrawal, u32)]) -> Vec<Case> {
+    let kinds = ways.asks.len();
     let mut cases = Vec::new();
-    let asks = [Ask::Pick, Ask::Drop, Ask::Move, Ask::Transport];
     let both = [false, true];
-    for n in 0..64_usize {
-        for u in 0..8_usize {
-            for start in [Start::Empty, Start::Remembered, Start::Unknown] {
-                for sensor in both {
-                    if start == Start::Unknown && !sensor {
-                        continue;
-                    }
-                    for (busy, low) in both.into_iter().flat_map(|b| both.map(|l| (b, l))) {
-                        for &(withdrawal, withdrawn_at) in withdrawals {
-                            cases.push(Case {
-                                asks: [asks[n % 4], asks[n / 4 % 4], asks[n / 16]],
-                                urgent: [u & 1 != 0, u & 2 != 0, u & 4 != 0],
-                                start,
-                                sensor,
-                                busy,
-                                low,
-                                withdrawal,
-                                withdrawn_at,
-                            });
-                        }
+    let starts = [Start::Empty, Start::Remembered, Start::Unknown];
+    for n in 0..kinds.pow(3) {
+        let asks = [n % kinds, n / kinds % kinds, n / kinds / kinds].map(|i| ways.asks[i]);
+        for urgent in (0..8).map(|u| [u & 1 != 0, u & 2 != 0, u & 4 != 0]) {
+            for (start, &sensor) in starts
+                .into_iter()
+                .flat_map(|start| ways.sensors.iter().map(move |sensor| (start, sensor)))
+            {
+                for (busy, low) in both.into_iter().flat_map(|b| both.map(|l| (b, l))) {
+                    for &(withdrawal, withdrawn_at) in withdrawals {
+                        cases.extend(ways.ends_handover.iter().map(|&ends_handover| Case {
+                            asks,
+                            urgent,
+                            start,
+                            sensor,
+                            busy,
+                            low,
+                            withdrawal,
+                            withdrawn_at,
+                            ends_handover,
+                        }));
                     }
                 }
             }
         }
     }
+    cases.retain(|case| !case.blind() || case.withdrawal != Withdrawal::None);
     cases
 }
 
@@ -439,13 +618,13 @@ const WITHDRAWALS: [(Withdrawal, u32); 6] = [
 
 #[test]
 fn whatever_comes_together_each_payload_goes_where_it_should() {
-    play(&cases(&[(Withdrawal::None, 0)]));
+    play(&cases(&EVERYDAY, &[(Withdrawal::None, 0)]));
 }
 
 /// With the last order the urgent one or none, and the robot busy or low but not both.
 #[test]
 fn whatever_is_withdrawn_no_robot_is_held_for_a_payload_it_has_not() {
-    let mut cases = cases(&WITHDRAWALS);
+    let mut cases = cases(&EVERYDAY, &WITHDRAWALS);
     cases.retain(|c| !(c.urgent[0] || c.urgent[1] || c.busy && c.low));
     play(&cases);
 }
@@ -453,5 +632,33 @@ fn whatever_is_withdrawn_no_robot_is_held_for_a_payload_it_has_not() {
 #[test]
 #[ignore = "every combination: a minute on every core, for a change of the rule"]
 fn whatever_is_withdrawn_in_every_combination() {
-    play(&cases(&WITHDRAWALS));
+    play(&cases(&EVERYDAY, &WITHDRAWALS));
+}
+
+/// With orders that pick and drop for the robot they name, and a sensor that says late
+/// what is aboard.
+#[test]
+#[ignore = "every combination: a minute on every core, for a change of the rule"]
+fn whatever_the_sensor_says_late_in_every_combination() {
+    let ways = Ways {
+        asks: &[Ask::Pick, Ask::Drop, Ask::Move, Ask::Transport, Ask::Carry],
+        sensors: &[Sensor::None, Sensor::Late],
+        ends_handover: &[false],
+    };
+    play(&cases(&ways, &[(Withdrawal::None, 0)]));
+    play(&cases(&ways, &WITHDRAWALS));
+}
+
+/// With a robot that ends the pick or drop it is in before it stops.
+#[test]
+#[ignore = "every combination: a minute on every core, for a change of the rule"]
+fn whatever_is_withdrawn_in_the_middle_of_a_handover() {
+    let ways = Ways {
+        asks: &[Ask::Pick, Ask::Drop, Ask::Move, Ask::Transport, Ask::Carry],
+        ends_handover: &[true],
+        ..EVERYDAY
+    };
+    let mut withdrawals = WITHDRAWALS.to_vec();
+    withdrawals.extend([(Withdrawal::All, 3), (Withdrawal::Stop, 4)]);
+    play(&cases(&ways, &withdrawals));
 }
