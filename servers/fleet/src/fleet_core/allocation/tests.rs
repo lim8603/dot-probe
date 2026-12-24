@@ -1,6 +1,7 @@
 use super::super::tests::{
-    core_with_service_points, input, laden_core, loader, order_state, pinned_steps_order,
-    run_dispatches, run_sensed_order, sensing, standing, through_the_ledger, with_serial,
+    core_with_service_points, core_with_world, input, laden_core, loader, order_state,
+    pinned_steps_order, run_dispatches, run_sensed_order, sensing, standing, through_the_ledger,
+    with_serial,
 };
 use super::super::{
     AlarmGrade, HostOrderState, OrderState, PAYLOAD_MISMATCH_CODE, RobotInput, Uuid,
@@ -79,6 +80,47 @@ fn a_laden_robot_whose_sensor_reads_empty_takes_no_pinned_drop() {
     let decision = core.begin_tick(&[sensing(robot, 10.0, Some(true))]);
     assert_eq!(decision.dispatches.len(), 1);
     assert!(standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_none());
+}
+
+/// An order that starts by putting a payload down says the payload is aboard. A
+/// robot whose sensor reads empty is not sent on it, from the tick the order comes
+/// in, known charge or not.
+#[test]
+fn a_pinned_drop_never_goes_to_a_robot_that_reads_empty() {
+    use probe_host_interface::HostStepKind::Drop;
+    for (soc, load, goes) in [
+        (0.85, false, false),
+        (f64::NAN, false, false),
+        (0.85, true, true),
+        (f64::NAN, true, true),
+    ] {
+        let robot = Uuid::new_v4();
+        let mut core = core_with_world()
+            .with_charger(Box::new(probe_charger::StubCharger::new(
+                "dock",
+                (0.0, 0.0),
+                7_000.0,
+            )))
+            .with_energy_policy(0.3, 0.9);
+        pinned_steps_order(&mut core, "MES-DROP", "R-1", vec![(Drop, "B")]);
+        let reads = RobotInput {
+            battery: soc,
+            battery_said: soc.is_finite(),
+            ..sensing(robot, 10.0, Some(load))
+        };
+        let mut sent = 0;
+        for _ in 0..3 {
+            sent += core
+                .begin_tick(std::slice::from_ref(&reads))
+                .dispatches
+                .len();
+            core.finish_tick();
+        }
+        let said = format!("charge {soc}, payload {load}");
+        assert_eq!(sent > 0, goes, "{said}");
+        let mismatch = standing(&core, PAYLOAD_MISMATCH_CODE, robot).is_some();
+        assert_eq!(mismatch, !goes, "{said}");
+    }
 }
 
 /// Between the steps of its own order a robot's sensor reads what the order

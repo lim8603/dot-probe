@@ -219,17 +219,18 @@ impl FleetCore {
         if !input.heard {
             return None;
         }
-        let heard = input.handover.heard_wall_ms;
-        if input.battery_said {
-            // The same report read again says nothing new.
-            let read_before = |last: &(u64, Option<i64>)| heard.is_some() && last.1 == heard;
-            if !self.soc_said_at.get(&robot).is_some_and(read_before) {
-                self.soc_said_at.insert(robot, (now, heard));
+        let count = input.handover.charge_said_count;
+        let (said, counted) = self.soc_said_at.entry(robot).or_insert((now, count));
+        // The same report read again says nothing new. A session opened anew counts
+        // from none again.
+        if *counted != count {
+            if count > 0 {
+                *said = now;
             }
-            return None;
+            *counted = count;
         }
-        let (said, _) = *self.soc_said_at.entry(robot).or_insert((now, None));
-        if self.chargers.is_empty() || now.saturating_sub(said) < SOC_UNKNOWN_AFTER_MS {
+        let unsaid_ms = now.saturating_sub(*said);
+        if input.battery_said || self.chargers.is_empty() || unsaid_ms < SOC_UNKNOWN_AFTER_MS {
             return None;
         }
         Some(Alarm::new(

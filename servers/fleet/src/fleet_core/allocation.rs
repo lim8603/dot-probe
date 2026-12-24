@@ -575,19 +575,28 @@ impl FleetCore {
     /// back from a reboot, or not yet sent the move, reads idle. Work sent then
     /// would go out beside the move, and the two would take over each other's
     /// route.
+    ///
+    /// Its payload is judged again here: the tick judged it before it took in this
+    /// tick's orders, and an order may say a payload is aboard.
     fn allocate_pinned(&self, tasks: &[TaskView], inputs: &[RobotInput]) -> Vec<Allocation> {
+        if tasks.is_empty() {
+            return Vec::new();
+        }
+        let bound = self.bound_missions();
         let mut claimed: HashSet<Uuid> = HashSet::new();
         let mut allocations = Vec::new();
         for view in tasks {
             let Some(robot_id) = self.pinned_robot(view.task_id) else {
                 continue;
             };
-            if !self.takes_work(robot_id) && !self.goes_on_regardless(view.task_id) {
+            let regardless = self.goes_on_regardless(view.task_id);
+            if !regardless && !self.takes_work(robot_id) {
                 continue;
             }
             let mission = self.mission_of(view.task_id);
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
+                    && (regardless || self.payload_agrees(input, &bound))
                     && !mission.is_some_and(|m| self.waits_for_charge(m, input))
                     && input.available
                     && !input.tripped
@@ -622,7 +631,8 @@ impl FleetCore {
 
     /// The robots with nothing to do but work that waits for their charge
     /// ([`Self::waits_for_charge`]). That work is not one they are on: they can be
-    /// moved out of the way, and wait for a charger as an idle robot does.
+    /// moved out of the way, and wait for a charger as an idle robot does. Work sent
+    /// whose answer has not come may be under way, so it is not waiting.
     pub(super) fn waiting_on_charge(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
         let mut waiting = HashSet::new();
         let mut on_other_work = self.held_robots();
@@ -631,9 +641,14 @@ impl FleetCore {
             let Some(robot) = self.mission_robot.get(&mission.id()) else {
                 continue;
             };
-            let waits = inputs
-                .iter()
-                .any(|i| i.robot_id == *robot && self.waits_for_charge(mission, i));
+            let sent = mission.dag().tasks().iter().any(|task| {
+                let id = task.id().as_uuid();
+                self.awaited_answers.contains(&id) || self.unanswered.contains_key(&id)
+            });
+            let waits = !sent
+                && inputs
+                    .iter()
+                    .any(|i| i.robot_id == *robot && self.waits_for_charge(mission, i));
             if waits {
                 waiting.insert(*robot);
             } else {

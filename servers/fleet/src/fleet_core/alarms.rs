@@ -544,9 +544,20 @@ impl FleetCore {
         Some(self.laden.contains(&robot) || drop_first)
     }
 
+    /// Whether `input`'s load sensor reads what the fleet expects aboard, or one of
+    /// the two says nothing. `bound` as in [`Self::expected_payload`].
+    pub(super) fn payload_agrees(
+        &self,
+        input: &RobotInput,
+        bound: &HashMap<Uuid, Vec<usize>>,
+    ) -> bool {
+        let expected = self.expected_payload(input, bound);
+        crate::readiness::judge_payload(expected, input.reported_load).is_none()
+    }
+
     /// The missions not ended that are bound to each robot, each by its place
     /// among the missions, in their order.
-    fn bound_missions(&self) -> HashMap<Uuid, Vec<usize>> {
+    pub(super) fn bound_missions(&self) -> HashMap<Uuid, Vec<usize>> {
         let mut bound: HashMap<Uuid, Vec<usize>> = HashMap::new();
         for (place, mission) in self.missions.iter().enumerate() {
             if mission.state().is_terminal() {

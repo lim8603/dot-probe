@@ -482,40 +482,63 @@ fn an_order_naming_a_robot_waits_for_its_charge_too() {
     }
 }
 
+/// `robot`'s latest report, after `count` that said its charge; `said` whether this
+/// one does.
+fn charge_report(robot: Uuid, count: u64, said: bool) -> RobotInput {
+    let mut input = charge_input(robot, 0.0, 0.0, true, 0.85, vec![]);
+    input.battery_said = said;
+    input.handover.heard_wall_ms = Some(1_000);
+    input.handover.charge_said_count = count;
+    input
+}
+
+/// Runs `core` for `ms`, reading `input` each tick.
+fn run_for(core: &mut FleetCore, ms: u64, input: &RobotInput) {
+    for _ in 0..ms / DEFAULT_TICK_DT_MS {
+        core.begin_tick(std::slice::from_ref(input));
+        core.finish_tick();
+    }
+}
+
 /// The fleet reads a robot's last report every tick until it judges it silent.
 /// The charge in it is as old as the report, not as the last look at it.
 #[test]
 fn a_report_read_again_does_not_make_its_charge_newer() {
-    let ticks = |ms: u64| usize::try_from(ms / DEFAULT_TICK_DT_MS).expect("ticks");
     let robot = Uuid::new_v4();
     let mut core = charge_core();
-    let heard = |at: i64, said: bool| {
-        let mut input = charge_input(robot, 0.0, 0.0, true, 0.85, vec![]);
-        input.battery_said = said;
-        input.handover.heard_wall_ms = Some(at);
-        input
-    };
-    let last = heard(1_000, true);
-    for _ in 0..ticks(10_000) {
-        core.begin_tick(std::slice::from_ref(&last));
-        core.finish_tick();
-    }
+    let last = charge_report(robot, 1, true);
+    run_for(&mut core, 10_000, &last);
     let silent = RobotInput {
         silent: true,
         available: false,
         ..last
     };
-    for _ in 0..ticks(SOC_UNKNOWN_AFTER_MS - 10_000) + 2 {
-        core.begin_tick(std::slice::from_ref(&silent));
-        core.finish_tick();
-    }
+    run_for(&mut core, SOC_UNKNOWN_AFTER_MS - 5_000, &silent);
     let (mission, _) = nav_mission_to("M");
     core.submit_mission(mission).unwrap();
-    let d = core.begin_tick(&[heard(62_000, false)]);
+    let d = core.begin_tick(&[charge_report(robot, 1, false)]);
     core.finish_tick();
     assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
-    let d = core.begin_tick(&[heard(63_000, true)]);
+    let d = core.begin_tick(&[charge_report(robot, 2, true)]);
     assert_eq!(d.dispatches.len(), 1, "a new report: {:?}", d.dispatches);
+}
+
+/// Two reports can come in between two ticks, and the wall clock can give two
+/// reports one time. A charge said in any of them counts from when it came.
+#[test]
+fn a_charge_said_between_two_ticks_counts_though_the_latest_report_lacks_it() {
+    let robot = Uuid::new_v4();
+    let mut core = charge_core();
+    run_for(&mut core, 1_000, &charge_report(robot, 1, true));
+    let long = SOC_UNKNOWN_AFTER_MS + 1_000;
+    run_for(&mut core, long, &charge_report(robot, 1, false));
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_some());
+    run_for(&mut core, 1_000, &charge_report(robot, 2, false));
+    assert!(standing(&core, SOC_UNKNOWN_CODE, robot).is_none());
+    let (mission, _) = nav_mission_to("M");
+    core.submit_mission(mission).unwrap();
+    let d = core.begin_tick(&[charge_report(robot, 2, false)]);
+    assert_eq!(d.dispatches.len(), 1, "{:?}", d.dispatches);
 }
 
 /// An order naming a robot that waits for its charge is not work the robot is on:
