@@ -1,10 +1,11 @@
-import { Suspense, lazy, useMemo } from 'react';
+import { useMemo } from 'react';
 import { CssBaseline } from '@mui/material';
 import { ThemeProvider } from '@mui/material/styles';
 import { Provider } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { createAppTheme } from './theme/theme';
+import { later } from './app/laterScreens';
 import { store } from './app/store';
 import { useAppSelector } from './app/hooks';
 import type { SupportedLanguage } from './i18n';
@@ -16,26 +17,26 @@ import NotificationHost from './features/ui/NotificationHost';
 import LoginPage from './features/auth/LoginPage';
 import ProtectedRoute from './features/auth/ProtectedRoute';
 import FleetView from './features/fleet/FleetView';
-import AnalysisView from './features/analysis/AnalysisView';
-import EquipmentsView from './features/master/EquipmentsView';
-import ProtocolsView from './features/master/ProtocolsView';
-import UsersView from './features/master/UsersView';
-import SoftwareView from './features/master/SoftwareView';
-import RobotsView from './features/master/RobotsView';
-import PayloadsView from './features/master/PayloadsView';
-import PayloadTagsView from './features/master/PayloadTagsView';
-import OrganizationsView from './features/master/OrganizationsView';
-import WorkInstructionsView from './features/master/WorkInstructionsView';
-import BackgroundsView from './features/master/BackgroundsView';
-import JobTemplatesView from './features/master/JobTemplatesView';
-import SolutionsView from './features/solution/SolutionsView';
-import OrderSimulationView from './features/simulation/OrderSimulationView';
-import FleetPairsView from './features/settings/FleetPairsView';
-import SettingsView from './features/settings/SettingsView';
-// Only the editors use OpenLayers; loading these routes lazily keeps the map engine out of
-// the monitoring and master data bundles.
-const LayoutEditorView = lazy(() => import('./features/layout/LayoutEditorView'));
-const BackgroundEditorView = lazy(() => import('./features/background/BackgroundEditorView'));
+// The first screen is the monitor, so it and the sign-in page come with the app. The others are fetched
+// later, and with them the table library the monitor does not use.
+const AnalysisView = later(() => import('./features/analysis/AnalysisView'));
+const EquipmentsView = later(() => import('./features/master/EquipmentsView'));
+const ProtocolsView = later(() => import('./features/master/ProtocolsView'));
+const UsersView = later(() => import('./features/master/UsersView'));
+const SoftwareView = later(() => import('./features/master/SoftwareView'));
+const RobotsView = later(() => import('./features/master/RobotsView'));
+const PayloadsView = later(() => import('./features/master/PayloadsView'));
+const PayloadTagsView = later(() => import('./features/master/PayloadTagsView'));
+const OrganizationsView = later(() => import('./features/master/OrganizationsView'));
+const WorkInstructionsView = later(() => import('./features/master/WorkInstructionsView'));
+const BackgroundsView = later(() => import('./features/master/BackgroundsView'));
+const JobTemplatesView = later(() => import('./features/master/JobTemplatesView'));
+const SolutionsView = later(() => import('./features/solution/SolutionsView'));
+const OrderSimulationView = later(() => import('./features/simulation/OrderSimulationView'));
+const FleetPairsView = later(() => import('./features/settings/FleetPairsView'));
+const SettingsView = later(() => import('./features/settings/SettingsView'));
+const LayoutEditorView = later(() => import('./features/layout/LayoutEditorView'));
+const BackgroundEditorView = later(() => import('./features/background/BackgroundEditorView'));
 
 /**
  * Routes and theme. The theme follows the current language (MUI locale) and theme mode
@@ -96,9 +97,7 @@ function AppRoutes() {
                 path="solutions/:id/layout"
                 element={
                   <ProtectedRoute permission="solution:read">
-                    <Suspense fallback={null}>
-                      <LayoutEditorView />
-                    </Suspense>
+                    <LayoutEditorView />
                   </ProtectedRoute>
                 }
               />
@@ -236,9 +235,7 @@ function AppRoutes() {
                 path="master/backgrounds/:id/editor"
                 element={
                   <ProtectedRoute permission="solution:read">
-                    <Suspense fallback={null}>
-                      <BackgroundEditorView />
-                    </Suspense>
+                    <BackgroundEditorView />
                   </ProtectedRoute>
                 }
               />

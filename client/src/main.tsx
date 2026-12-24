@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './i18n' // Must run before App renders.
 import App from './App.tsx'
+import { fetchLaterScreens } from './app/laterScreens'
 import { savedLanguageShown } from './app/store'
 import { loadCurveKernel } from './features/layout/linkCurves'
 import { startDevMeasureSweep } from './features/perf/devMeasureSweep'
@@ -12,6 +13,7 @@ import { startFramePerf } from './features/perf/framePerf'
 
 startFramePerf()
 if (import.meta.env.DEV) startDevMeasureSweep()
+else fetchLaterScreens()
 
 // The curve kernel loads before the first render so no screen draws a curved link straight first. A
 // failed load is logged and the app renders anyway: curves then draw straight (`linkCurves`).
