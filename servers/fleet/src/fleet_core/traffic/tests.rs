@@ -2217,3 +2217,55 @@ fn a_door_left_open_stays_left_open_across_a_restart() {
     assert_eq!(core.confirm_door_closed("DOOR-1"), Ok(()));
     assert_eq!(standing(&core), 0);
 }
+
+/// A robot keeps its turn at a zone while what lies behind the zone changes what
+/// it asks for with it; waiting for another zone first, it waits anew.
+#[test]
+fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
+    use super::super::{ReleaseStep, TrafficTurn};
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    let turn = |robot: Uuid, zones: &[&str]| {
+        TrafficTurn::Release(ReleaseStep {
+            robot,
+            held: Vec::new(),
+            window: 3,
+            row: false,
+            first: Some((0, zones.iter().map(|z| (*z).to_owned()).collect())),
+            exit: 3,
+            beyond: None,
+        })
+    };
+    let mut core = core_with_world();
+    let mut order = |turns: Vec<TrafficTurn>| -> Vec<Uuid> {
+        core.by_wait(turns, &HashMap::new())
+            .iter()
+            .map(TrafficTurn::robot)
+            .collect()
+    };
+    order(vec![turn(first, &["Z1"])]);
+    // On one link the zones are listed as the world lists them, not as met.
+    for zones in [&["Z1", "Z2"][..], &["Z2", "Z1"], &["Z1"]] {
+        assert_eq!(
+            order(vec![turn(second, &["Z1"]), turn(first, zones)]),
+            [first, second]
+        );
+    }
+    assert_eq!(
+        order(vec![turn(second, &["Z1"]), turn(first, &["Z2"])]),
+        [second, first]
+    );
+    // The bundle of the tick before is what counts: a zone let go of and asked
+    // for again is waited for anew, and one that joined the bundle is not.
+    order(vec![turn(first, &["Z1", "Z2"])]);
+    order(vec![turn(first, &["Z2"]), turn(second, &["Z1"])]);
+    assert_eq!(
+        order(vec![turn(first, &["Z1"]), turn(second, &["Z1"])]),
+        [second, first]
+    );
+    order(vec![turn(first, &["Z1"])]);
+    order(vec![turn(first, &["Z1", "Z2"]), turn(second, &["Z2"])]);
+    assert_eq!(
+        order(vec![turn(second, &["Z2"]), turn(first, &["Z2"])]),
+        [first, second]
+    );
+}

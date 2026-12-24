@@ -485,7 +485,7 @@ fn settle_held_doc() {}
     request_body = wire::SettleRobotPayload,
     responses(
         (status = 200, description = "Settled; what the fleet now remembers.", body = wire::RobotPayloadSettled),
-        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
+        (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does, or stays in the fleet's log alone where a later change of the same robot is recorded first"),
         (status = 400, description = "Malformed body", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "No such robot in this fleet", body = ErrorBody),

@@ -305,7 +305,7 @@ def declared_payload() -> str:
     """
     bearer = http("POST", f"{SOLUTION}/api/v1/auth/login",
                   body={"username": "developer", "password": "developer"})["access_token"]
-    live = [s for s in items(http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100", bearer))
+    live = [s for s in items(http("GET", f"{SOLUTION}/api/v1/solutions?page_size=100&filter[lifecycle]=live", bearer))
             if s.get("name") == SEED_SOLUTION and s.get("lifecycle") == "live"]
     if not live:
         sys.exit(f"FAIL: no live {SEED_SOLUTION}: seed it first")

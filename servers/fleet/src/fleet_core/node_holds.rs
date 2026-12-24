@@ -16,6 +16,22 @@ const SAME_ENTRY_M: f64 = 1e-6;
 /// where no zone stops it, at the least. See ADR-103.
 const RELEASE_WINDOW_NODES: usize = 3;
 
+/// The zones of `entries` (see [`WorldContext::route_entries`]) a robot stands on
+/// a route node from `from` up to short of `to` to stay out of, each once.
+fn zones_between(entries: &[(usize, Vec<String>)], from: usize, to: usize) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for zone in entries
+        .iter()
+        .filter(|(stop, _)| (from..to).contains(stop))
+        .flat_map(|(_, zones)| zones)
+    {
+        if !all.contains(zone) {
+            all.push(zone.clone());
+        }
+    }
+    all
+}
+
 impl WorldContext {
     /// The zones a robot at `(x, y)`, standing in `current`, would enter next
     /// driving the rest of `route`; empty if it enters none. Usually one: more
@@ -401,8 +417,18 @@ impl WorldContext {
     /// zones the release already reaches into, which are the robot's (a release
     /// is never taken back, so no other robot may be let in), the window it may
     /// have where nothing stops it, and the zones ahead in that window it asks
-    /// for next. `known`: whether the graph holds every node of the route
-    /// ([`Self::knows`]); a route it does not enters no zone. See ADR-103.
+    /// for next, with every zone its way out of them enters. `known`: whether the
+    /// graph holds every node of the route ([`Self::knows`]); a route it does not
+    /// enters no zone.
+    ///
+    /// Robots only pass some nodes (see [`Self::release_end`]) and robots on
+    /// their chargers keep others clear (see [`NodeHolds::take_charging`]). Where
+    /// the window holds none the robot may stand on, it reaches on to the first
+    /// past it that it may, clear of every zone on the way there, and all of
+    /// those are asked for as one: a row of such nodes longer than the window
+    /// would otherwise pull every release back to where it stands, for as long
+    /// as the row lasts. See ADR-103.
+    #[expect(clippy::too_many_arguments, reason = "one robot's step reads them all")]
     pub(super) fn release_step(
         &self,
         input: &RobotInput,
@@ -411,38 +437,88 @@ impl WorldContext {
         release: &RouteRelease,
         progress: RouteProgress,
         current: &[&str],
+        holds: &NodeHolds,
     ) -> ReleaseStep {
         let (x, y) = input.position;
         let next = match progress {
             RouteProgress::Next(next) => next,
             RouteProgress::Unsaid { .. } => release.floor,
         };
-        let window = self.release_window(route, next).max(release.until);
-        let entries = if known {
-            self.known_route_entries(route, x, y, current, next, window)
-        } else {
-            Vec::new()
+        let last = route.len().saturating_sub(1);
+        let until = release.until;
+        let read = |stop_by: usize| {
+            if known {
+                self.known_route_entries(route, x, y, current, next, stop_by)
+            } else {
+                Vec::new()
+            }
         };
+        let stands = |i: &usize| {
+            self.release_end(route, *i, 0, &release.doors) == *i
+                && holds.keepers_of(&route[*i], input.robot_id).is_empty()
+        };
+        let mut window = self.release_window(route, next).max(until);
+        let mut entries = read(window);
+        let mut row = false;
+        if window > until && !(until + 1..=window).any(|i| stands(&i)) {
+            let mut past = (window + 1..=last).find(stands);
+            while let Some(end) = past {
+                let to_end = read(end);
+                let zones = zones_between(&to_end, until, end);
+                if end == last || zones.is_empty() || self.clear_of(route, end, &zones) {
+                    (window, entries, row) = (end, to_end, true);
+                    break;
+                }
+                past = (end + 1..=last).find(stands);
+            }
+        }
         let held = entries
             .iter()
-            .filter(|(stop, _)| *stop < release.until)
+            .filter(|(stop, _)| *stop < until)
             .flat_map(|(_, zones)| zones.iter().cloned())
             .collect();
-        let mut ahead = entries
-            .into_iter()
-            .filter(|(stop, _)| *stop >= release.until && *stop < window);
-        let first = ahead.next();
-        let beyond = ahead.next().map(|(stop, _)| stop);
-        let exit = first.as_ref().map_or(0, |(stop, zones)| {
-            let last = route.len().saturating_sub(1);
-            (stop + 1..=last)
-                .find(|&i| self.clear_of(route, i, zones))
-                .unwrap_or(last)
-        });
+        let mut first = entries
+            .iter()
+            .find(|(stop, _)| (until..window).contains(stop))
+            .cloned();
+        let (mut exit, mut beyond) = (0, None);
+        if let Some((stop, zones)) = &mut first {
+            if row {
+                *zones = zones_between(&entries, until, window);
+                exit = window;
+            } else {
+                let clear = |from: usize, zones: &[String]| {
+                    (from..=last)
+                        .find(|&i| self.clear_of(route, i, zones))
+                        .unwrap_or(last)
+                };
+                exit = clear(*stop + 1, zones);
+                // Let in, the robot is let drive as far as the way out: a zone
+                // that way enters is asked for with the first, or it would be
+                // driven into unasked.
+                loop {
+                    if exit > window {
+                        entries = read(exit);
+                    }
+                    let mut all = zones_between(&entries, *stop, exit);
+                    all.retain(|zone| !zones.contains(zone));
+                    if all.is_empty() {
+                        break;
+                    }
+                    zones.extend(all);
+                    exit = clear(exit, zones);
+                }
+                beyond = entries
+                    .iter()
+                    .map(|(stop, _)| *stop)
+                    .find(|stop| (exit..window).contains(stop));
+            }
+        }
         ReleaseStep {
             robot: input.robot_id,
             held,
             window,
+            row,
             first,
             exit,
             beyond,
@@ -469,11 +545,20 @@ impl WorldContext {
         let end = entries
             .first()
             .map_or(window, |(stop, _)| (*stop).min(window));
-        let end = holds.short_of_others(route, floor, end, input.robot_id, self);
+        // Pulled back off a node robots only pass, the end may fall on one kept
+        // clear, and the other way round.
+        let mut end = end;
+        loop {
+            let short = holds.short_of_others(route, floor, end, input.robot_id, self);
+            end = self.release_end(route, short, floor, &doors);
+            if end == short {
+                break;
+            }
+        }
         RouteRelease {
             task: spec.task_id,
             attempt: spec.attempt,
-            until: self.release_end(route, end, floor, &doors),
+            until: end,
             revision: 0,
             floor,
             doors,
@@ -892,26 +977,38 @@ impl NodeHolds {
         end
     }
 
-    /// `end` pulled back, never below `floor`, off the nodes beside a lane
-    /// `short_of` is held the other way (see [`Self::clear_of_lane`]) and off
-    /// nodes kept clear (see [`Self::short_of_kept_clear`]). A robot pulled
-    /// back only for a node kept clear waits for the robots keeping it.
+    /// `end` pulled back to where `robot`, driving `route` by `release`, may
+    /// stand: off the nodes beside a lane `short_of` is held the other way (see
+    /// [`Self::clear_of_lane`]), off nodes kept clear (see
+    /// [`Self::short_of_kept_clear`]), off nodes robots only pass and out of
+    /// doors (see [`WorldContext::release_end`]). Pulled back by one of them,
+    /// the end may fall where another does not let it stand, so they are asked
+    /// until none moves it. A robot pulled back only for a node kept clear waits
+    /// for the robots keeping it.
     pub(super) fn where_to_stand(
         &self,
         route: &[String],
         end: usize,
         robot: Uuid,
-        floor: usize,
+        release: &RouteRelease,
+        world: &WorldContext,
         short_of: &mut Option<Held>,
     ) -> usize {
-        let end = short_of
-            .as_ref()
-            .map_or(end, |held| self.clear_of_lane(route, end, held, floor));
-        let (end, kept) = self.short_of_kept_clear(route, end, robot, floor);
-        if short_of.is_none() {
-            *short_of = kept;
+        let floor = release.until;
+        let mut end = end;
+        loop {
+            let off_lane = short_of
+                .as_ref()
+                .map_or(end, |held| self.clear_of_lane(route, end, held, floor));
+            let (stood, kept) = self.short_of_kept_clear(route, off_lane, robot, floor);
+            if short_of.is_none() {
+                *short_of = kept;
+            }
+            end = world.release_end(route, stood, release.floor, &release.doors);
+            if end == stood {
+                return end;
+            }
         }
-        end
     }
 
     /// `end` pulled back off nodes kept clear (see [`Self::off_kept_clear`]),

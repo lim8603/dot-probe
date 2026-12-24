@@ -1202,6 +1202,7 @@
     "searchWithVersion": "搜索序列号或版本",
     "takeAll": "选择找到的 {{count}} 台",
     "noPick": "没有匹配的项目。",
+    "listLoading": "正在加载…",
     "head": {
       "serial": "序列号",
       "version": "{{line}} 版本",
@@ -1231,6 +1232,15 @@
       "noPayloads": "尚未登记搬运物。",
       "payloadsError": "无法加载搬运物列表：{{detail}}"
     },
+    "named": {
+      "sw": "{{line}} {{version}} 更新订单",
+      "move": "移动订单 · {{dest}}",
+      "carry": "搬运订单 · {{origin}} → {{dest}}",
+      "job": "作业模板订单 · {{template}}",
+      "withRobots": "{{order}} · {{robots}}",
+      "moreRobots": "{{robots}}，另 {{count}} 台"
+    },
+    "refusedAway": "{{order}} — {{reason}}",
     "notice": {
       "sw": "已添加 {{line}} {{version}} 更新订单 · {{count}} 个任务",
       "move": "已添加移动订单 · {{dest}}",

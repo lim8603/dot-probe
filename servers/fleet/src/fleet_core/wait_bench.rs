@@ -582,10 +582,11 @@ fn traffic_requests_on_a_frame() {
             progress.insert(input.robot_id, at);
             inputs.push(input);
         }
+        let holds = core.node_holds(&inputs, &progress);
         let t = Instant::now();
         let mut read = None;
         for _ in 0..5 {
-            read = core.traffic_requests(&inputs, &progress);
+            read = core.traffic_requests(&inputs, &progress, &holds);
         }
         let took = ms(t) / 5.0;
         let (occupancy, turns, clear_ahead) = read.expect("a world");

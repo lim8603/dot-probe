@@ -2929,6 +2929,7 @@
       "reasonMac": "{{count}} 个硬件地址",
       "blocked": {
         "busy": "正在登记",
+        "scanning": "请等待搜索完成",
         "candidate": "所选候选被搜索条件隐藏 — 请清除搜索词",
         "hostName": "请输入名称",
         "release": "请选择已安装的 agent 版本",

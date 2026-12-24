@@ -131,6 +131,7 @@ impl FleetCore {
             route_asks: HashMap::new(),
             changed_at: HashMap::new(),
             node_wait_since: HashMap::new(),
+            yields_undelivered: HashMap::new(),
             speed_caps: HashMap::new(),
             cap_unheeded: HashMap::new(),
             doors_left_seen: std::collections::VecDeque::new(),

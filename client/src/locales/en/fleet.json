@@ -1202,6 +1202,7 @@
     "searchWithVersion": "Search serials or versions",
     "takeAll": "Take the found ({{count}})",
     "noPick": "Nothing matches.",
+    "listLoading": "Loading…",
     "head": {
       "serial": "Serial",
       "version": "{{line}} version",
@@ -1231,6 +1232,15 @@
       "noPayloads": "No payloads registered.",
       "payloadsError": "Could not load payloads: {{detail}}"
     },
+    "named": {
+      "sw": "{{line}} {{version}} update order",
+      "move": "Move order · {{dest}}",
+      "carry": "Transport order · {{origin}} → {{dest}}",
+      "job": "Job-template order · {{template}}",
+      "withRobots": "{{order}} · {{robots}}",
+      "moreRobots": "{{robots}} and {{count}} more"
+    },
+    "refusedAway": "{{order}} — {{reason}}",
     "notice": {
       "sw": "{{line}} {{version}} update order added · {{count}} missions",
       "move": "Move order added · {{dest}}",

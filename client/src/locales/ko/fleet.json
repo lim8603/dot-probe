@@ -1202,6 +1202,7 @@
     "searchWithVersion": "시리얼 · 버전 검색",
     "takeAll": "찾은 {{count}}대 모두 선택",
     "noPick": "일치하는 항목이 없습니다.",
+    "listLoading": "불러오는 중…",
     "head": {
       "serial": "시리얼",
       "version": "{{line}} 버전",
@@ -1231,6 +1232,15 @@
       "noPayloads": "등록된 운반물이 없습니다.",
       "payloadsError": "운반물 목록을 불러오지 못했습니다: {{detail}}"
     },
+    "named": {
+      "sw": "{{line}} {{version}} 업데이트 주문",
+      "move": "이동 주문 · {{dest}}",
+      "carry": "운반 주문 · {{origin}} → {{dest}}",
+      "job": "작업양식 주문 · {{template}}",
+      "withRobots": "{{order}} · {{robots}}",
+      "moreRobots": "{{robots}} 외 {{count}}대"
+    },
+    "refusedAway": "{{order}} — {{reason}}",
     "notice": {
       "sw": "{{line}} {{version}} 업데이트 주문을 추가했습니다 · 임무 {{count}}건",
       "move": "이동 주문을 추가했습니다 · {{dest}}",

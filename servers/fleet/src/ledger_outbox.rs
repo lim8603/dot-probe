@@ -587,10 +587,14 @@ struct Batch {
     events: Vec<OrderStatusReport>,
     /// Acts on orders, in the order they were carried out.
     acts: Vec<Act>,
-    /// Robot payload memory changes, in the order they were made. A per-order
-    /// retry commits those an ending order made with that order, so none is
-    /// ended with its payload forgotten, and the rest on their own.
-    payloads: Vec<PayloadRow>,
+    /// Robot payload memory changes by the number they were made under, in that
+    /// order. A per-order retry commits those an ending order made with that
+    /// order, so none is ended with its payload forgotten, and the rest on their
+    /// own. The last row of a robot is what a restart reads, so none is written
+    /// after a newer one of its robot (see [`Self::drop_superseded`]).
+    payloads: Vec<(u64, PayloadRow)>,
+    /// How many payload changes were numbered.
+    payloads_made: u64,
     /// Fleet state rows as they last stood, by robot and kind: a body to
     /// write, or `None` to delete. They belong to no order, as payloads.
     states: BTreeMap<(Uuid, String), Option<serde_json::Value>>,
@@ -641,7 +645,10 @@ impl Batch {
             }
             Message::TickEnd(_) => {}
             Message::Act(act) => self.acts.push(*act),
-            Message::Payload(row) => self.payloads.push(*row),
+            Message::Payload(row) => {
+                self.payloads_made += 1;
+                self.payloads.push((self.payloads_made, *row));
+            }
             Message::State(change) => {
                 let StateChange {
                     robot_id,
@@ -700,7 +707,7 @@ impl Batch {
         self.acts = rest;
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.payloads)
             .into_iter()
-            .partition(|p| p.order_id == Some(order_id));
+            .partition(|(_, p)| p.order_id == Some(order_id));
         part.payloads = mine;
         self.payloads = rest;
         part
@@ -711,6 +718,8 @@ impl Batch {
         self.events.extend(other.events);
         self.acts.extend(other.acts);
         self.payloads.extend(other.payloads);
+        self.payloads.sort_by_key(|(made, _)| *made);
+        self.payloads_made = self.payloads_made.max(other.payloads_made);
         self.states.extend(other.states);
     }
 
@@ -740,21 +749,61 @@ impl Batch {
                 let _ = done.send(());
             }
         }
-        for row in self.payloads.drain(..) {
+        for (_, row) in self.payloads.drain(..) {
             if let Some(done) = row.done {
                 let _ = done.send(());
             }
         }
     }
 
-    /// Split off the fleet state rows and the robot payload rows not taken with
-    /// their order: these belong to none here.
-    fn take_payloads(&mut self) -> Self {
-        Self {
-            payloads: std::mem::take(&mut self.payloads),
-            states: std::mem::take(&mut self.states),
-            ..Self::default()
+    /// Takes the batch apart to be committed piece by piece: each order it
+    /// touches, each payload change made by no order here, and the fleet state
+    /// rows. The pieces with payload changes stand in the order those were made.
+    fn take_apart(&mut self) -> Vec<(Option<Uuid>, Self)> {
+        let mut parts: Vec<(Option<Uuid>, Self)> = self
+            .order_ids()
+            .into_iter()
+            .map(|id| (Some(id), self.take_order(id)))
+            .collect();
+        for payload in std::mem::take(&mut self.payloads) {
+            let part = Self {
+                payloads: vec![payload],
+                ..Self::default()
+            };
+            parts.push((None, part));
         }
+        parts.sort_by_key(|(_, part)| part.payloads.first().map(|(made, _)| *made));
+        if !self.states.is_empty() {
+            let part = Self {
+                states: std::mem::take(&mut self.states),
+                ..Self::default()
+            };
+            parts.push((None, part));
+        }
+        parts
+    }
+
+    /// Lets go of each payload change older than one of its robot already
+    /// written, by `written`: the number of the last one written of each robot.
+    /// Written after it, the older would be the robot's last word. Whoever waits
+    /// to hear of its commit hears of none, so a person's is said in the log, the
+    /// one place left that holds it. See ADR-035.
+    fn drop_superseded(&mut self, written: &HashMap<Uuid, u64>) {
+        self.payloads.retain(|(made, row)| {
+            let kept = written
+                .get(&row.robot_id)
+                .is_none_or(|newest| newest < made);
+            if !kept && let Some(actor) = &row.actor {
+                tracing::error!(
+                    "order ledger: robot {}: a person's payload change is not recorded, a later one was written before it: aboard = {}, by {} ({})",
+                    row.robot_id,
+                    row.aboard,
+                    actor.sub,
+                    actor.role
+                );
+            }
+            kept
+        });
     }
 
     /// Tell the tick which finished orders this batch wrote in their final
@@ -866,7 +915,7 @@ async fn commit(pool: &PgPool, batch: &Batch, system: HostSystem) -> Result<Vec<
         )
         .await?;
     }
-    for row in &batch.payloads {
+    for (_, row) in &batch.payloads {
         sqlx::query(
             "INSERT INTO ledger.robot_payload (robot_id, aboard, order_id, actor_sub, actor_role)              VALUES ($1, $2, $3, $4, $5)",
         )
@@ -954,20 +1003,21 @@ async fn flush(
             Ok(())
         }
         Err(sqlx::Error::Database(first)) => {
-            let mut failed = Batch::default();
+            let mut failed = Batch {
+                payloads_made: batch.payloads_made,
+                ..Batch::default()
+            };
             let mut last = None;
-            let mut parts: Vec<(Option<Uuid>, Batch)> = batch
-                .order_ids()
-                .into_iter()
-                .map(|id| (Some(id), batch.take_order(id)))
-                .collect();
-            let payloads = batch.take_payloads();
-            if !payloads.is_empty() {
-                parts.push((None, payloads));
-            }
-            for (id, mut part) in parts {
+            let mut written: HashMap<Uuid, u64> = HashMap::new();
+            for (id, mut part) in batch.take_apart() {
+                part.drop_superseded(&written);
                 match commit(pool, &part, system).await {
                     Ok(seqs) => {
+                        written.extend(
+                            part.payloads
+                                .iter()
+                                .map(|(made, row)| (row.robot_id, *made)),
+                        );
                         publish(pool, host, &part, &seqs).await;
                         part.announce_finished(finished);
                         part.confirm_acts();
@@ -987,6 +1037,7 @@ async fn flush(
                     }
                 }
             }
+            failed.drop_superseded(&written);
             *batch = failed;
             match last {
                 Some(e) => Err(e),
@@ -1381,7 +1432,66 @@ mod tests {
         }
         let part = batch.take_order(order);
         assert_eq!(part.payloads.len(), 1);
-        assert_eq!(part.payloads[0].order_id, Some(order));
+        assert_eq!(part.payloads[0].1.order_id, Some(order));
         assert_eq!(batch.payloads.len(), 2);
+    }
+
+    /// Taken apart, payload changes keep the order they were made in, an order's
+    /// between two a person made too. Held back while a newer one of its robot is
+    /// written, the older is let go, not written after it as the robot's last word;
+    /// one of another robot, and a newer one of the same, stay.
+    #[test]
+    fn a_payload_change_held_back_is_let_go_once_a_newer_one_is_written() {
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        // The greater id first: orders are committed by id, not as they ended.
+        let orders = [Uuid::from_u128(2), Uuid::from_u128(1)];
+        let mark = |robot_id, aboard, order_id| {
+            Message::Payload(Box::new(PayloadRow {
+                robot_id,
+                aboard,
+                order_id,
+                actor: None,
+                done: None,
+            }))
+        };
+        let mut batch = Batch::default();
+        for order in orders {
+            batch.push(Message::Row(Box::new(row(order, "a"))));
+        }
+        batch.push(mark(robot, true, Some(orders[0])));
+        batch.push(mark(other, true, Some(orders[0])));
+        batch.push(mark(robot, false, None));
+        batch.push(mark(robot, true, Some(orders[1])));
+        let mut parts = batch.take_apart();
+        let made: Vec<(Option<Uuid>, Vec<u64>)> = parts
+            .iter()
+            .map(|(id, part)| (*id, part.payloads.iter().map(|(made, _)| *made).collect()))
+            .collect();
+        assert_eq!(
+            made,
+            [
+                (Some(orders[0]), vec![1, 2]),
+                (None, vec![3]),
+                (Some(orders[1]), vec![4]),
+            ]
+        );
+        let (_, mut held) = parts.remove(0);
+        held.drop_superseded(&HashMap::from([(robot, 3)]));
+        assert_eq!(
+            held.payloads
+                .iter()
+                .map(|(_, row)| row.robot_id)
+                .collect::<Vec<_>>(),
+            [other]
+        );
+        assert_eq!(held.rows.len(), 1, "its order is written all the same");
+        let (_, mut newer) = parts.remove(1);
+        newer.drop_superseded(&HashMap::from([(robot, 3)]));
+        assert_eq!(newer.payloads.len(), 1);
+        held.payloads_made = 4;
+        held.absorb(newer);
+        held.push(mark(robot, false, None));
+        let made: Vec<u64> = held.payloads.iter().map(|(made, _)| *made).collect();
+        assert_eq!(made, [2, 4, 5], "numbered on after those held back");
     }
 }

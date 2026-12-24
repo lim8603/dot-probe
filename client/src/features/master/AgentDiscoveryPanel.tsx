@@ -58,6 +58,7 @@ const ROW_BUTTON_SX = {
   borderBottom: 1,
   borderColor: 'divider',
   '&:hover': { bgcolor: 'action.hover' },
+  '&:disabled': { cursor: 'default', opacity: 0.55 },
 } as const;
 
 /** What the approve form holds. Kind, entity and organization are decided once per host. */
@@ -88,6 +89,7 @@ interface ApproveDraft {
 /** Why an approve, register or rebind button is closed: a key under `software.discovery.blocked`. */
 type BlockedReason =
   | 'busy'
+  | 'scanning'
   | 'candidate'
   | 'hostName'
   | 'release'
@@ -392,6 +394,8 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   const submitBlocked = ((): BlockedReason | null => {
     if (!draft) return null;
     if (approving) return 'busy';
+    // Its answer replaces the candidates, and could take this one off the screen with the refusal.
+    if (!draft.manual && scanning) return 'scanning';
     if (!draft.hostName.trim()) return 'hostName';
     if (!draft.manual && !selected) return 'candidate';
     if (!draft.releaseId) return 'release';
@@ -402,7 +406,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
     if (!draft.manual && enrolledBefore && !draft.takeOver) return 'enrollAgain';
     return null;
   })();
-  const rebindBlocked: BlockedReason | null = approving ? 'busy' : !rebindTo ? 'rebindTarget' : null;
+  const rebindBlocked: BlockedReason | null = approving ? 'busy' : scanning ? 'scanning' : !rebindTo ? 'rebindTarget' : null;
 
   // Same frame as the installed list: list card on the left, detail card on the right (empty until a pick).
   return (
@@ -414,9 +418,14 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
         <Stack spacing={1} sx={{ flex: 1, minHeight: 0, px: 1, py: 1 }}>
           {head}
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <SearchField placeholder={t('software.discovery.searchPlaceholder')} onChange={setQuery} />
+              {/* An approval's answer is about the host on screen, so nothing takes that one away until it comes. */}
+              <SearchField
+                placeholder={t('software.discovery.searchPlaceholder')}
+                onChange={setQuery}
+                disabled={approving}
+              />
               {canScan && (
-                <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning}>
+                <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning || approving}>
                   {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
                 </Button>
               )}
@@ -443,6 +452,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
                     key={candidate.agent_id}
                     component="button"
                     type="button"
+                    disabled={approving}
                     onClick={() => pick(candidate)}
                     aria-pressed={candidate.agent_id === selectedId}
                     sx={[ROW_BUTTON_SX, { bgcolor: candidate.agent_id === selectedId ? 'action.selected' : 'transparent' }]}
@@ -507,6 +517,7 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
               <Box
                 component="button"
                 type="button"
+                disabled={approving}
                 onClick={openManual}
                 aria-pressed={Boolean(draft?.manual)}
                 sx={[ROW_BUTTON_SX, { flex: 'none', bgcolor: draft?.manual ? 'action.selected' : 'transparent' }]}

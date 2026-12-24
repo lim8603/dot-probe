@@ -442,6 +442,9 @@ struct ReleaseStep {
     robot: Uuid,
     held: Vec<String>,
     window: usize,
+    /// Whether the window reaches past a row of nodes the robot may not stand
+    /// on: it is let on to the window's end or not at all.
+    row: bool,
     first: Option<(usize, Vec<String>)>,
     exit: usize,
     beyond: Option<usize>,
@@ -2271,7 +2274,8 @@ pub struct FleetCore {
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
-    /// Dispatches sent whose answer the runtime still awaits. See
+    /// Dispatches sent whose answer the runtime still awaits: no work to offer
+    /// meanwhile, as a robot may have it already. See
     /// [`set_awaited_answers`](Self::set_awaited_answers).
     awaited_answers: HashSet<Uuid>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
@@ -2416,9 +2420,12 @@ pub struct FleetCore {
     /// more until it has reached another node, but for a robot that would
     /// stand for good, after [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106.
     changed_at: HashMap<Uuid, CourseChange>,
-    /// Since when (sim ms) each robot held short of another's node or lane has
-    /// waited at that node.
-    node_wait_since: HashMap<Uuid, (String, u64)>,
+    /// Since when (sim ms) each robot traffic holds has waited for what it waits
+    /// for: another's node or lane, or, waiting for zones alone, the zones.
+    node_wait_since: HashMap<Uuid, (WaitedFor, u64)>,
+    /// How many cancels asking each robot of a ring to give way did not reach it
+    /// since the ring stands. See [`FleetCore::give_way`].
+    yields_undelivered: HashMap<Uuid, u32>,
     /// The flow cap the fleet holds each robot that takes one to, for the try
     /// of the task its release is for: dropped with that release. See
     /// [`speed_cap`].

@@ -273,12 +273,13 @@ impl FleetCore {
     /// one the fleet reads from no route may yet drive (see
     /// [`Self::may_reach`]); the turn
     /// each robot on a route takes, its release step or the zones of its next
-    /// hop; and the robots on a route that ask for no zone ahead. `None` with
-    /// no world.
+    /// hop; and the robots on a route that ask for no zone ahead. `holds`: what
+    /// robots hold as the tick begins. `None` with no world.
     pub(super) fn traffic_requests(
         &self,
         inputs: &[RobotInput],
         progress: &HashMap<Uuid, RouteProgress>,
+        holds: &NodeHolds,
     ) -> Option<(Vec<ZoneOccupancy>, Vec<TrafficTurn>, Vec<Uuid>)> {
         let world = self.world.as_ref()?;
         let mut occupancy = Vec::new();
@@ -323,7 +324,8 @@ impl FleetCore {
                     .get(&input.robot_id)
                     .copied()
                     .unwrap_or_else(|| world.knows(route));
-                let step = world.release_step(input, route, known, release, progress, &current);
+                let step =
+                    world.release_step(input, route, known, release, progress, &current, holds);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -358,7 +360,9 @@ impl FleetCore {
         self.place_robots(inputs, &progress);
         let lap = Lap::start(self.tick_times.as_ref());
         // Phase 1 — build occupancy + per-hop requests.
-        let Some((occupancy, turns, clear_ahead)) = self.traffic_requests(inputs, &progress) else {
+        let Some((occupancy, turns, clear_ahead)) =
+            self.traffic_requests(inputs, &progress, &holds)
+        else {
             lap.end(Phase::TrafficRequests);
             // The parts a tick with no world skips are timed as runs that did
             // nothing: a tick report times every part of every pass.
@@ -486,7 +490,18 @@ impl FleetCore {
         let (routes, releases) = (&self.routes, &self.releases);
         self.turn_wait_since.retain(|robot, (waited, _)| {
             match waiting.iter().find(|(other, _)| other == robot) {
-                Some((_, now)) => now == waited,
+                // The other zones of a bundle may come and go with what stands
+                // past them; the robot waits for this one all the while.
+                Some((_, now)) => {
+                    let still = match (now, &*waited) {
+                        (WaitedFor::Zones(now), WaitedFor::Zones(waited)) => {
+                            now.iter().any(|zone| waited.contains(zone))
+                        }
+                        _ => now == waited,
+                    };
+                    waited.clone_from(now);
+                    still
+                }
                 None => match waited {
                     WaitedFor::Node(node) => routes
                         .get(robot)
@@ -539,8 +554,16 @@ impl FleetCore {
         for turn in turns {
             let (robot, zones, way_out) = match turn {
                 TrafficTurn::Release(step) => {
-                    let way_out = self.way_out(step, &holds, progress);
-                    (step.robot, step.asks(way_out.as_ref()), way_out)
+                    let way_out = self
+                        .way_out(step, &holds, progress)
+                        .or_else(|| self.shadowed_out(step));
+                    // Called back, it is let no further (see `grow_release`).
+                    let asks = if self.calling_back.contains_key(&step.robot) {
+                        Vec::new()
+                    } else {
+                        step.asks(way_out.as_ref())
+                    };
+                    (step.robot, asks, way_out)
                 }
                 TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
             };
@@ -569,7 +592,8 @@ impl FleetCore {
     /// can go on from it (see [`Self::goes_on`]) is no bar: let in, the robot
     /// waits inside, short of the node, for robots that need nothing it holds.
     /// Kept out, it would stand where it is, as on the node such a robot waits
-    /// for. A robot that may stay on the node or turn into the zones still
+    /// for. Past a row it may stand nowhere on (see [`ReleaseStep::row`]) it could
+    /// not wait inside, so there it is a bar. A robot that may stay on the node or turn into the zones still
     /// bars it, as it may wait for the zones the robot would hold. So does one
     /// that stands there behind other robots: the robot would stand inside
     /// the zones for as long as that queue stood, across the way of every
@@ -589,12 +613,41 @@ impl FleetCore {
         let held = step.way_out(route, release.until, holds, world)?;
         let (short, zones) = step.first.as_ref()?;
         let node = &route[held.index];
-        let leaving = held.index > short + 1
+        let leaving = !step.row
+            && held.index > short + 1
             && held.holders.iter().all(|holder| {
                 self.drives_on_clear(*holder, node, zones, progress, world)
                     && self.goes_on(*holder, node, step.robot, progress)
             });
         (!leaving).then_some(held)
+    }
+
+    /// What the drive shadow holds `step`'s robot short of the zones ahead for, as
+    /// robots are let on so far this tick: on its way up to them and into the
+    /// first, and all the way out where it may stand nowhere on it (see
+    /// [`ReleaseStep::row`]). Granted zones it would not drive into, it would only
+    /// keep others out of them.
+    fn shadowed_out(&self, step: &ReleaseStep) -> Option<Held> {
+        let (before, _) = step.first.as_ref()?;
+        let route = self.routes.get(&step.robot)?;
+        let release = self.releases.get(&step.robot)?;
+        let world = self.world.as_ref().filter(|w| w.shadow.ready())?;
+        let mine = self.robot_places.get(&step.robot)?;
+        let end = if step.row { step.exit } else { before + 1 };
+        let (index, holders) = first_shadowed(
+            &world.shadow.spans(),
+            &world.graph,
+            route,
+            (release.until, end),
+            (step.robot, mine.outline),
+            &self.shadow_held,
+        )?;
+        let link = (route[index - 1].clone(), route[index].clone());
+        Some(Held {
+            index,
+            holders,
+            kind: WaitKind::Shadow(link),
+        })
     }
 
     /// Whether `holder` can go on from `node` once `robot` has moved: it was
@@ -1075,7 +1128,7 @@ impl FleetCore {
             }
             None => end,
         };
-        let end = holds.where_to_stand(route, end, step.robot, release.until, &mut short_of);
+        let end = holds.where_to_stand(route, end, step.robot, release, world, &mut short_of);
         if let Some(held) = short_of {
             self.node_waits.insert(
                 step.robot,
@@ -1086,7 +1139,6 @@ impl FleetCore {
                 },
             );
         }
-        let end = world.release_end(route, end, release.floor, &release.doors);
         if end <= release.until {
             return None;
         }

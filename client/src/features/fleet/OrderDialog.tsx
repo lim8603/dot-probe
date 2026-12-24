@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -31,7 +31,9 @@ import { useStableValue } from '../../hooks/useStableValue';
 import type { AlarmLive, Robot } from './fleetTypes';
 import { RobotCheckList, RobotPinList, type NamedRobot } from './orderRobotLists';
 import { submitOrder, submitSwUpdateOrder } from './orderApi';
-import { pickOf, resolveTarget, toggleTarget, type OrderTarget, type PickedRobot } from './orderTargets';
+import { pickOf, resolveTarget, stillListed, toggleTarget, type OrderTarget, type PickedRobot } from './orderTargets';
+import { useAppDispatch } from '../../app/hooks';
+import { notificationEnqueued } from '../ui/uiSlice';
 import { rejectionSentence } from './alarmText';
 import { rememberTemplate, storedRecentTemplates } from './recentJobTemplates';
 import { fs } from '../../theme/tokens';
@@ -158,6 +160,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Robots a refused order is named by before the rest are counted, so its name stays short. */
+const NAMED_ROBOTS_SHOWN = 3;
+
 /** Location field: picks one place from the mixed zone and equipment list, by typing part of it. */
 function LocationSelect({
   value,
@@ -166,6 +171,7 @@ function LocationSelect({
   placeholder,
   emptyHint,
   readError,
+  loading,
   dataAttr,
   name = placeholder,
 }: {
@@ -176,6 +182,8 @@ function LocationSelect({
   emptyHint: string;
   /** Said instead of `emptyHint` when the list could not be read. */
   readError?: string;
+  /** The list is still being read, so an empty one says nothing yet. */
+  loading: boolean;
   dataAttr: string;
   /** What a reader hears the field called; the label drawn above it is not tied to it. */
   name?: string;
@@ -188,9 +196,9 @@ function LocationSelect({
       options={options}
       name={name}
       placeholder={placeholder}
-      noOptionsText={t('order.noPick')}
+      noOptionsText={t(loading ? 'order.listLoading' : 'order.noPick')}
       error={readError !== undefined}
-      helperText={readError ?? (options.length === 0 ? emptyHint : undefined)}
+      helperText={readError ?? (options.length === 0 && !loading ? emptyHint : undefined)}
       dataAttr={dataAttr}
     />
   );
@@ -228,7 +236,7 @@ export interface OrderDialogProps {
  * Rejections are decided by the server on submit and shown in place, while omissions the screen
  * already knows (an empty placeholder, for example) are caught without a round trip.
  */
-function OrderDialog({
+function OrderForm({
   open,
   onClose,
   robots,
@@ -238,6 +246,7 @@ function OrderDialog({
 }: OrderDialogProps) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
+  const dispatch = useAppDispatch();
 
   // A software update installs on robot hosts: Administrator and above, the same rung as the
   // server's gate on `POST /orders` and Solution's host install. Without it the tab is hidden (a
@@ -248,28 +257,29 @@ function OrderDialog({
   const [haul, setHaul] = useState<Haul>('carry');
   // Software update tab
   const [lineId, setLineId] = useState('');
-  const [releaseId, setReleaseId] = useState('');
+  const [releasePick, setReleaseId] = useState('');
   const [targets, setTargets] = useState<OrderTarget[]>([]);
   // Order tab: transport and move name one robot between them.
   const [haulRobot, setHaulRobot] = useState<PickedRobot | null>(null); // null = no robot named (Fleet assigns one)
   // Move
-  const [moveDest, setMoveDest] = useState('');
+  const [movePick, setMoveDest] = useState('');
   // Transport
-  const [carryOrigin, setCarryOrigin] = useState('');
-  const [carryDest, setCarryDest] = useState('');
-  const [carryPayload, setCarryPayload] = useState('');
+  const [originPick, setCarryOrigin] = useState('');
+  const [destPick, setCarryDest] = useState('');
+  const [payloadPick, setCarryPayload] = useState('');
   // Job template tab
-  const [jobTemplateId, setJobTemplateId] = useState('');
+  const [templatePick, setJobTemplateId] = useState('');
   const [jobBindings, setJobBindings] = useState<Record<string, string>>({});
   const [jobRobot, setJobRobot] = useState<PickedRobot | null>(null); // null = no robot named (Fleet assigns one)
   // Shared
   const [rejects, setRejects] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const [lines, setLines] = useState<ReleaseLine[]>([]);
+  // What can be picked, as read for this opening; null until its read answers.
+  const [lines, setLines] = useState<ReleaseLine[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [payloads, setPayloads] = useState<Payload[]>([]);
-  const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
+  const [payloads, setPayloads] = useState<Payload[] | null>(null);
+  const [jobTemplates, setJobTemplates] = useState<JobTemplate[] | null>(null);
   /** Why each list could not be read: an empty one then does not mean none are registered. */
   const [payloadsError, setPayloadsError] = useState<string | null>(null);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -281,7 +291,11 @@ function OrderDialog({
   // dedicated location catalogue, once it exists, only changes the list source. Nothing is read while the dialog is closed, to avoid duplicating
   // the map's own read.
   const overlay = useOverlayDocument(open && solutionId ? solutionId : undefined);
+  // The hook keeps the last document through a read that fails; no order goes out on that one.
+  const locationsLoading = solutionId !== null && overlay.loading;
+  const locationsUnread = locationsLoading || overlay.loadError !== null;
   const locations = useMemo<LocationOption[]>(() => {
+    if (locationsUnread) return [];
     const zones = overlay.doc.zones.map((z) => ({
       id: z.id,
       label: `${t('order.loc.zone')} · ${z.id} ${z.name}`,
@@ -291,7 +305,7 @@ function OrderDialog({
       label: `${t('order.loc.equipment')} · ${e.id} ${e.label ?? e.equipment_type}`,
     }));
     return [...zones, ...equips];
-  }, [overlay.doc, t]);
+  }, [overlay.doc, locationsUnread, t]);
   const locationsError = overlay.loadError
     ? t('order.locationsError', { detail: overlay.loadError })
     : undefined;
@@ -317,32 +331,11 @@ function OrderDialog({
     setRejects([]);
   }, []);
 
-  const reset = useCallback(() => {
-    setKind('order');
-    setHaul('carry');
-    setLineId('');
-    setReleaseId('');
-    setTargets([]);
-    setMoveDest('');
-    setHaulRobot(null);
-    setCarryOrigin('');
-    setCarryDest('');
-    setCarryPayload('');
-    setJobTemplateId('');
-    setJobBindings({});
-    setJobRobot(null);
-    setRejects([]);
-  }, []);
-
-  // On open, read the release catalogue and the payload list once. Each `/sw-releases` row carries
+  // Read the release catalogue and the payload list once per opening. Each `/sw-releases` row carries
   // line (package), version and release_id, so the line list comes from here too. Payloads come from
   // master data `/payloads`.
   useEffect(() => {
     if (!open) return;
-    reset();
-    setLoadError(null);
-    setPayloadsError(null);
-    setTemplatesError(null);
     let alive = true;
     fetchAllPages<SwRelease>('/sw-releases', { sort: 'created_at:desc' })
       .then((releases) => {
@@ -358,13 +351,18 @@ function OrderDialog({
           byPackage.set(rel.package_id, line);
         }
         setLines([...byPackage.values()]);
+        setLoadError(null);
       })
       .catch((err: unknown) => {
-        if (alive) setLoadError(err instanceof Error ? err.message : String(err));
+        if (!alive) return;
+        setLines([]);
+        setLoadError(err instanceof Error ? err.message : String(err));
       });
     fetchAllPages<Payload>('/payloads', { sort: 'name:asc' })
       .then((rows) => {
-        if (alive) setPayloads(rows);
+        if (!alive) return;
+        setPayloads(rows);
+        setPayloadsError(null);
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -375,7 +373,9 @@ function OrderDialog({
     // the console never parses). One input appears per placeholder of the chosen template.
     fetchAllPages<JobTemplate>('/job-templates', { sort: 'name:asc' })
       .then((rows) => {
-        if (alive) setJobTemplates(rows);
+        if (!alive) return;
+        setJobTemplates(rows);
+        setTemplatesError(null);
       })
       .catch((err: unknown) => {
         if (!alive) return;
@@ -396,18 +396,26 @@ function OrderDialog({
     return () => {
       alive = false;
     };
-  }, [open, reset, canSw]);
+  }, [open, canSw]);
 
-  const currentLine = useMemo(() => lines.find((l) => l.id === lineId) ?? null, [lines, lineId]);
+  const currentLine = useMemo(() => lines?.find((l) => l.id === lineId) ?? null, [lines, lineId]);
 
   // Choices of the typed pick fields.
-  const lineOptions = useMemo(() => lines.map((l) => ({ id: l.id, label: l.name })), [lines]);
+  const lineOptions = useMemo(() => (lines ?? []).map((l) => ({ id: l.id, label: l.name })), [lines]);
   const versionOptions = useMemo(
     () => (currentLine?.versions ?? []).map((v) => ({ id: v.releaseId, label: v.version })),
     [currentLine],
   );
-  const payloadOptions = useMemo(() => payloads.map((p) => ({ id: p.name, label: p.name })), [payloads]);
-  const templateOptions = useMemo(() => jobTemplates.map((jt) => ({ id: jt.id, label: jt.name })), [jobTemplates]);
+  const payloadOptions = useMemo(() => (payloads ?? []).map((p) => ({ id: p.name, label: p.name })), [payloads]);
+  const templateOptions = useMemo(() => (jobTemplates ?? []).map((jt) => ({ id: jt.id, label: jt.name })), [jobTemplates]);
+
+  // What is picked, as far as the lists read now hold it: an order names nothing else.
+  const moveDest = stillListed(locations, movePick);
+  const carryOrigin = stillListed(locations, originPick);
+  const carryDest = stillListed(locations, destPick);
+  const carryPayload = stillListed(payloadOptions, payloadPick);
+  const jobTemplateId = stillListed(templateOptions, templatePick);
+  const releaseId = stillListed(versionOptions, releasePick);
 
   // The versions the search finds robots by: the chosen line's once a line is chosen (another line's
   // version would find the wrong robots), every line's before. The chosen line's is drawn per row.
@@ -434,7 +442,7 @@ function OrderDialog({
 
   // Recent templates the master data still holds, newest first.
   const recentJobTemplates = useMemo(
-    () => recentTemplates.flatMap((id) => jobTemplates.filter((jt) => jt.id === id)),
+    () => recentTemplates.flatMap((id) => (jobTemplates ?? []).filter((jt) => jt.id === id)),
     [recentTemplates, jobTemplates],
   );
   const pickJobTemplate = useCallback((id: string) => {
@@ -445,7 +453,7 @@ function OrderDialog({
   }, []);
 
   const currentJobTemplate = useMemo(
-    () => jobTemplates.find((jt) => jt.id === jobTemplateId) ?? null,
+    () => jobTemplates?.find((jt) => jt.id === jobTemplateId) ?? null,
     [jobTemplates, jobTemplateId],
   );
   // Placeholders of the chosen template (server-derived); a template without any is submitted as is.
@@ -469,6 +477,18 @@ function OrderDialog({
 
   // Transport with origin = destination is caught inline before submitting; it never reaches the server.
   const carrySameLocation = carryOrigin !== '' && carryOrigin === carryDest;
+
+  // Whether this opening is on screen when its order's answer comes. The dialog may be closed while
+  // the order is out, as a fleet slow to answer must not hold the person off the monitoring screen.
+  // A layout effect, as a passive one may be cleaned up only after the screen has gone: an answer in
+  // between would be written into the removed form and lost.
+  const onScreen = useRef(false);
+  useLayoutEffect(() => {
+    onScreen.current = open;
+    return () => {
+      onScreen.current = false;
+    };
+  }, [open]);
 
   const submit = useCallback(async () => {
     const what = kind === 'order' ? haul : kind;
@@ -555,6 +575,30 @@ function OrderDialog({
       return;
     }
 
+    const ordered = sw
+      ? t('order.named.sw', { line: sw.line.name, version: sw.version })
+      : what === 'move'
+        ? t('order.named.move', { dest: locLabel(moveDest) })
+        : what === 'job'
+          ? t('order.named.job', { template: currentJobTemplate?.name ?? '' })
+          : t('order.named.carry', { origin: locLabel(carryOrigin), dest: locLabel(carryDest) });
+    // Orders to one place differ by the robots they name; one that names none is said without.
+    const named = sw ? sw.robots : body?.robot ? [body.robot] : [];
+    const shown = named.slice(0, NAMED_ROBOTS_SHOWN).join(', ');
+    const rest = named.length - NAMED_ROBOTS_SHOWN;
+    const order =
+      named.length === 0
+        ? ordered
+        : t('order.named.withRobots', {
+            order: ordered,
+            robots: rest > 0 ? t('order.named.moreRobots', { robots: shown, count: rest }) : shown,
+          });
+    // With the dialog gone there is no form to say it in, so a toast says which order and why.
+    const refused = (reason: string) => {
+      if (onScreen.current) setRejects([reason]);
+      else dispatch(notificationEnqueued(t('order.refusedAway', { order, reason }), 'error'));
+    };
+
     setSubmitting(true);
     try {
       const receipt = sw
@@ -579,12 +623,12 @@ function OrderDialog({
             t('order.notice.carry', { origin: locLabel(carryOrigin), dest: locLabel(carryDest) }),
           );
         }
-        onClose();
+        if (onScreen.current) onClose();
       } else {
-        setRejects([rejectionSentence(t, receipt.rejection)]);
+        refused(rejectionSentence(t, receipt.rejection));
       }
     } catch (e) {
-      setRejects([t('order.reject.network', { detail: e instanceof Error ? e.message : '' })]);
+      refused(t('order.reject.network', { detail: e instanceof Error ? e.message : '' }));
     } finally {
       setSubmitting(false);
     }
@@ -608,6 +652,7 @@ function OrderDialog({
     jobRobot,
     currentJobTemplate,
     locLabel,
+    dispatch,
     onClose,
     onSubmitted,
     t,
@@ -675,6 +720,7 @@ function OrderDialog({
                 placeholder={t('order.carry.selectOrigin')}
                 emptyHint={t('order.noLocations')}
                 readError={locationsError}
+                loading={locationsLoading}
                 dataAttr="data-order-origin"
               />
             </Field>
@@ -689,6 +735,7 @@ function OrderDialog({
                 placeholder={t('order.carry.selectDest')}
                 emptyHint={t('order.noLocations')}
                 readError={locationsError}
+                loading={locationsLoading}
                 dataAttr="data-order-dest"
               />
               {carrySameLocation && (
@@ -711,12 +758,12 @@ function OrderDialog({
                 options={payloadOptions}
                 name={t('order.carry.payload')}
                 placeholder={t('order.carry.selectPayload')}
-                noOptionsText={t('order.noPick')}
+                noOptionsText={t(payloads === null ? 'order.listLoading' : 'order.noPick')}
                 error={payloadsError !== null}
                 helperText={
                   payloadsError !== null
                     ? t('order.carry.payloadsError', { detail: payloadsError })
-                    : payloads.length === 0
+                    : payloads?.length === 0
                       ? t('order.carry.noPayloads')
                       : undefined
                 }
@@ -737,6 +784,7 @@ function OrderDialog({
               name={t('order.move.destination')}
               emptyHint={t('order.noLocations')}
               readError={locationsError}
+              loading={locationsLoading}
               dataAttr="data-order-dest"
             />
           </Field>
@@ -768,12 +816,12 @@ function OrderDialog({
             options={templateOptions}
             name={t('order.job.template')}
             placeholder={t('order.job.selectTemplate')}
-            noOptionsText={t('order.noPick')}
+            noOptionsText={t(jobTemplates === null ? 'order.listLoading' : 'order.noPick')}
             error={templatesError !== null}
             helperText={
               templatesError !== null
                 ? t('order.job.templatesError', { detail: templatesError })
-                : jobTemplates.length === 0
+                : jobTemplates?.length === 0
                   ? t('order.job.noTemplates')
                   : undefined
             }
@@ -880,7 +928,7 @@ function OrderDialog({
               options={lineOptions}
               name={t('order.selectLine')}
               placeholder={t('order.selectLine')}
-              noOptionsText={t('order.noPick')}
+              noOptionsText={t(lines === null ? 'order.listLoading' : 'order.noPick')}
               error={loadError !== null}
               helperText={loadError !== null ? t('order.loadError', { detail: loadError }) : undefined}
               dataAttr="data-order-line"
@@ -1042,6 +1090,20 @@ function OrderDialog({
       </Stack>
     </Dialog>
   );
+}
+
+/**
+ * Each opening is a form of its own: nothing picked, and no list until this opening has read it. The
+ * form of the last opening stays mounted while it closes, so the dialog fades out as it was.
+ */
+function OrderDialog(props: OrderDialogProps) {
+  const [wasOpen, setWasOpen] = useState(props.open);
+  const [opening, setOpening] = useState(0);
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    if (props.open) setOpening(opening + 1);
+  }
+  return <OrderForm key={opening} {...props} />;
 }
 
 /**

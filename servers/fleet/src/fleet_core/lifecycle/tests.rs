@@ -1172,7 +1172,10 @@ fn take_back_case(case: Case) -> Option<(Vec<(Uuid, bool)>, Uuid)> {
             kind: WaitKind::Node,
         },
     );
-    core.node_wait_since.insert(driver, ("M".to_owned(), since));
+    core.node_wait_since.insert(
+        driver,
+        (crate::fleet_core::WaitedFor::Node("M".to_owned()), since),
+    );
     core.no_way_round.insert(driver);
     match case {
         Case::Laden => {
@@ -2906,7 +2909,11 @@ fn whether_the_graph_knows_a_route_is_judged_at_each_way_in() {
     let asked = |core: &FleetCore| {
         let progress = HashMap::from([(robot, RouteProgress::Next(1))]);
         let (_, turns, _) = core
-            .traffic_requests(std::slice::from_ref(&at), &progress)
+            .traffic_requests(
+                std::slice::from_ref(&at),
+                &progress,
+                &crate::fleet_core::NodeHolds::default(),
+            )
             .expect("a world");
         match turns.as_slice() {
             [TrafficTurn::Release(step)] => step.first.clone(),

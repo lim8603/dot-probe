@@ -44,7 +44,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-PAGE = "page=0&page_size=500"
+# The most rows Solution lists in one page, whatever more is asked for.
+PAGE_SIZE = 100
 
 
 class Api:
@@ -75,9 +76,15 @@ class Api:
             sys.exit(f"{method} {path} failed: {error.code} {detail}")
 
     def items(self, path: str, **filters) -> list:
-        query = PAGE + "".join(
-            f"&filter[{k}]={urllib.parse.quote(str(v))}" for k, v in filters.items())
-        return self.call("GET", f"{path}?{query}").get("items", [])
+        """Every row of the listing, all its pages."""
+        only = "".join(f"&filter[{k}]={urllib.parse.quote(str(v))}" for k, v in filters.items())
+        rows: list = []
+        while True:
+            got = self.call("GET", f"{path}?page={len(rows) // PAGE_SIZE}&page_size={PAGE_SIZE}{only}")
+            page = got.get("items", [])
+            rows += page
+            if len(page) < PAGE_SIZE or len(rows) >= got.get("total", 0):
+                return rows
 
     def find(self, path: str, field: str, value: str):
         return next((r for r in self.items(path, **{field: value}) if r.get(field) == value), None)

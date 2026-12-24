@@ -180,6 +180,9 @@ impl FleetCore {
         let now_ms = self.clock.sim_time_ms();
         let (pinned_tasks, mut free_tasks): (Vec<TaskView>, Vec<TaskView>) = views
             .into_iter()
+            // Sent, its answer awaited: a robot may have it already, and offered
+            // on it would take a robot from other work.
+            .filter(|view| !self.awaited_answers.contains(&view.task_id))
             .filter(|view| !self.held_for_giving_way(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
@@ -246,8 +249,6 @@ impl FleetCore {
         let free = free_tasks
             .into_iter()
             .filter(|t| !planned.contains(&t.task_id))
-            // Sent, its answer awaited: a robot may have it already.
-            .filter(|t| !self.awaited_answers.contains(&t.task_id))
             .collect();
         (allocations.len(), LeftWaiting { free, named })
     }
