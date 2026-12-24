@@ -227,6 +227,8 @@ impl RobotSession {
             .last_heard
             .map(|heard| now.saturating_duration_since(heard));
         let quiet = since_heard.is_some_and(|d| d >= offline_after);
+        let charge_lasts = Duration::from_millis(crate::fleet_core::SOC_UNKNOWN_AFTER_MS);
+        self.snapshot.charge_old = since_heard.is_some_and(|d| d >= charge_lasts);
         self.snapshot.silent = self.snapshot.reported && (self.link_closed || quiet);
         let steady_after = offline_after / 2;
         if self.snapshot.silent {
@@ -266,6 +268,9 @@ impl RobotSession {
                     self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
                     self.snapshot.handover.heard_count += 1;
+                    if state.battery.is_some() {
+                        self.snapshot.handover.charge_said_count += 1;
+                    }
                     self.snapshot.handover.heard_mono_ms = Some(monotonic_ms());
                     if let Some(task) = self.snapshot.current_task
                         && self.ended.contains(&task)
@@ -1214,6 +1219,61 @@ mod tests {
             );
         }
         assert_eq!(session.consecutive_failures(), 0);
+    }
+
+    /// Two reports taken in at once leave only the later one standing. A charge the
+    /// earlier one said is still counted as said.
+    #[test]
+    fn a_charge_said_in_a_report_a_later_one_overtook_is_counted() {
+        let (mut session, _events, states) = session();
+        let report = |battery| RobotStateUpdated {
+            battery,
+            ..RobotStateUpdated::new(
+                session.robot_id(),
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            )
+        };
+        let sent = [report(Some(0.85)), report(None)];
+        for state in sent {
+            states.send(state).unwrap();
+        }
+        session.reconcile();
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.health.battery, None);
+        assert_eq!(snapshot.handover.heard_count, 2);
+        assert_eq!(snapshot.handover.charge_said_count, 1);
+    }
+
+    /// A site may wait longer for a silent robot than a charge lasts. The last report
+    /// read again and again does not say the charge anew.
+    #[test]
+    fn a_charge_said_long_ago_is_old_before_the_robot_is_silent() {
+        let (mut session, _events, states) = session();
+        let lasts = Duration::from_millis(crate::fleet_core::SOC_UNKNOWN_AFTER_MS);
+        let offline_after = lasts * 2;
+        let report = RobotStateUpdated {
+            battery: Some(0.85),
+            ..RobotStateUpdated::new(
+                session.robot_id(),
+                0.0,
+                0.0,
+                0.0,
+                probe_fleet_interface::RobotRunState::Idle,
+            )
+        };
+        for _ in 0..2 {
+            states.send(report.clone()).unwrap();
+            session.reconcile();
+            let heard = session.last_heard().unwrap();
+            session.judge_silence(heard + lasts / 2, offline_after);
+            assert!(!session.snapshot().charge_old, "just said");
+            session.judge_silence(heard + lasts, offline_after);
+            assert!(session.snapshot().charge_old);
+            assert!(!session.snapshot().silent);
+        }
     }
 
     /// A robot that reports completion on the state stream (conduit) never sends

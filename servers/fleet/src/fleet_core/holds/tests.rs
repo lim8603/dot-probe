@@ -3,12 +3,13 @@ use super::super::tests::{
     routes_judged, square_zone, with_upstream, x_of,
 };
 use super::super::tests::{
-    cleared, clocked, comms_lost_alarm, core_at_port, core_with_world, declare_pallet,
-    dispatched_to, ending_of, ends, equipment_port, fail_handover, full_fidelity, handed_over,
-    handshake_report, held_transport, input, loader, move_to, named_robot, nav_mission_to,
-    order_alarm_on, order_naming_a_robot, order_state, pinned, report, rf_loader, sent_to, silent,
-    standing, step_state, steps_order, takes_new_work, task_mismatch, through_the_ledger, tick,
-    transport_order, transport_past_the_pickup, withdrawn_mid, withdrawn_mid_step,
+    cleared, clocked, comms_lost_alarm, core_at_port, core_with_service_points, core_with_world,
+    declare_pallet, dispatched_to, ending_of, ends, equipment_port, fail_handover, full_fidelity,
+    handed_over, handshake_report, held_transport, held_transport_in, input, loader, move_to,
+    named_robot, nav_mission_to, order_alarm_on, order_naming_a_robot, order_state, pinned, report,
+    rf_loader, sent_to, silent, standing, step_state, steps_order, takes_new_work, task_mismatch,
+    through_the_ledger, tick, transport_order, transport_past_the_pickup, with_serial,
+    withdrawn_mid, withdrawn_mid_step,
 };
 use super::super::{
     AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeSet, CONTRACT_VERSION, CancelKind,
@@ -1938,4 +1939,39 @@ fn a_zone_a_link_runs_through_is_asked_for_before_entering() {
         input(holder, 1.5, 0.0, false),
     ]);
     assert!(!paused(&verdicts), "a zone it has driven past");
+}
+
+/// A robot held with a payload whose place is not settled takes no new work, work
+/// naming it included, whatever that is. Once a person settles the hold, it goes out.
+#[test]
+fn a_held_robot_is_sent_work_that_names_it_once_the_hold_is_settled() {
+    use probe_host_interface::{HostOrder, OrderIntent};
+    let moving = HostOrder::moving("NEXT", "A").pinned_to(Some("R-1".to_owned()));
+    let update = HostOrder::from_intent(
+        "UPDATE",
+        OrderIntent::SoftwareUpdate {
+            release_id: "rel-9".to_owned(),
+            robots: vec!["R-1".to_owned()],
+        },
+    );
+    for order in [moving, update] {
+        let (mut core, host, carrier, held) = held_transport_in(core_with_service_points());
+        host.submit(order);
+        let robot = with_serial(input(carrier, 20.0, 0.0, true), "R-1");
+        for _ in 0..3 {
+            let decision = core.begin_tick(std::slice::from_ref(&robot));
+            core.finish_tick();
+            assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        }
+        core.settle_held(held, &Settlement::Unknown).unwrap();
+        let mut sent = 0;
+        for _ in 0..2 {
+            sent += core
+                .begin_tick(std::slice::from_ref(&robot))
+                .dispatches
+                .len();
+            core.finish_tick();
+        }
+        assert!(sent > 0, "nothing holds it back any more");
+    }
 }

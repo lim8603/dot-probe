@@ -72,7 +72,7 @@ impl FleetCore {
         }
         let order = (record.order().id(), record.external_id().to_owned());
         let idx = self.missions.iter().position(|m| m.id() == mission_id)?;
-        if self.missions[idx].state().is_terminal() {
+        if self.missions[idx].state().is_terminal() || self.drop_not_aboard(&self.missions[idx]) {
             return None;
         }
         let (judgement, place) = crate::payload_hold::judge_reported(
@@ -193,12 +193,14 @@ impl FleetCore {
                 continue;
             }
             let robot = self.mission_robot.get(&mission_id).copied();
-            let (judgement, place) = robot.map_or(
-                (PayloadJudgement::Unknown, PayloadPlace::Unknown),
-                |robot| {
-                    crate::payload_hold::judge(&self.missions[idx], robot, &self.failed_unstarted)
-                },
-            );
+            let mission = &self.missions[idx];
+            let (judgement, place) = match robot {
+                Some(_) if self.drop_not_aboard(mission) => {
+                    (PayloadJudgement::Absent, PayloadPlace::Unknown)
+                }
+                Some(robot) => crate::payload_hold::judge(mission, robot, &self.failed_unstarted),
+                None => (PayloadJudgement::Unknown, PayloadPlace::Unknown),
+            };
             let in_flight: Vec<TaskId> = self.missions[idx]
                 .dag()
                 .tasks()

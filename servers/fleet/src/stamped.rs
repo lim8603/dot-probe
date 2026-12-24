@@ -73,6 +73,14 @@ impl<T> Stamped<T> {
         self.revisions = revisions;
         taken
     }
+
+    /// Puts the items in the order of `key`, those of one key as they stood. Each
+    /// keeps its revision.
+    pub fn sort_by_key<K: Ord>(&mut self, mut key: impl FnMut(&T) -> K) {
+        let mut all: Vec<(T, u64)> = self.items.drain(..).zip(self.revisions.drain(..)).collect();
+        all.sort_by_key(|(item, _)| key(item));
+        (self.items, self.revisions) = all.into_iter().unzip();
+    }
 }
 
 /// Read as a slice. There is no `DerefMut`: an item changed through the slice

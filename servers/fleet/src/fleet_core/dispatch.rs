@@ -1098,6 +1098,9 @@ impl FleetCore {
                 task.record_sent_route(route, sent);
             }
             self.task_robot.insert(task_uuid, robot_id);
+            let robots = &self.mission_robot;
+            self.never_picked_up
+                .retain(|drop| robots.get(drop) != Some(&robot_id));
             // First accepted dispatch binds the mission to this robot; later
             // legs follow it (`or_insert` — the binding never moves mid-mission).
             // The entry may already be set if the order pinned a robot at intake;

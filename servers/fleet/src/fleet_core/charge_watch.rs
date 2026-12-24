@@ -43,9 +43,10 @@ const DRAIN_DRIVE_SHARE: f64 = 0.25;
 const TRIP_STALL_GAIN_S: f64 = 30.0;
 
 impl FleetCore {
-    /// Raises [`CHARGE_HELD_LADEN_CODE`] for each robot left carrying a payload
-    /// whose charge is down to where it would be sent to charge, and clears it
-    /// for any other. A silent robot's stands as it is.
+    /// Raises [`CHARGE_HELD_LADEN_CODE`] for each robot left carrying a payload, or
+    /// reading one the fleet does not know of with no work under way, whose charge is
+    /// down to where it would be sent to charge, and clears it for any other. A
+    /// silent robot's stands as it is.
     ///
     /// The grade only rises while the alarm stands: a robot carrying a payload
     /// is not charging, so a reading that climbs back is the sensor's noise, and
@@ -55,7 +56,10 @@ impl FleetCore {
         for input in inputs.iter().filter(|i| !i.silent) {
             let source = input.robot_id.to_string();
             let low = input.battery.is_finite() && input.battery <= self.low_soc;
-            let alarm = (low && self.laden.contains(&input.robot_id)).then(|| {
+            let carries = low
+                && (self.laden.contains(&input.robot_id)
+                    || input.reported_load == Some(true) && !self.is_at_work(input.robot_id));
+            let alarm = carries.then(|| {
                 Alarm::new(
                     CHARGE_HELD_LADEN_CODE,
                     self.held_charge_grade(CHARGE_HELD_LADEN_CODE, &source, input.battery),
@@ -71,6 +75,13 @@ impl FleetCore {
             });
             self.stand_alarm(CHARGE_HELD_LADEN_CODE, &source, alarm);
         }
+    }
+
+    /// Whether a mission of `robot`'s is under way.
+    fn is_at_work(&self, robot: Uuid) -> bool {
+        self.missions.iter().any(|mission| {
+            Self::under_way(mission) && self.mission_robot.get(&mission.id()) == Some(&robot)
+        })
     }
 
     /// The grade of `code` on a robot that needs charging and is not charging:
@@ -115,7 +126,7 @@ impl FleetCore {
             })
             .collect();
         let carrying = self.carrying_robots();
-        let on_work = self.robots_on_work();
+        let on_work = self.robots_on_work(inputs);
         for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let source = robot.to_string();
@@ -216,12 +227,21 @@ impl FleetCore {
     /// sends no robot to charge, so there it is not asked for.
     fn soc_unknown_alarm(&mut self, input: &RobotInput, now: u64) -> Option<Alarm> {
         let robot = input.robot_id;
-        if !input.heard || input.battery_said || self.chargers.is_empty() {
-            self.soc_unknown_since.remove(&robot);
+        if !input.heard {
             return None;
         }
-        let since = *self.soc_unknown_since.entry(robot).or_insert(now);
-        if now.saturating_sub(since) < SOC_UNKNOWN_AFTER_MS {
+        let count = input.handover.charge_said_count;
+        let (said, counted) = self.soc_said_at.entry(robot).or_insert((now, count));
+        // The same report read again says nothing new. A session opened anew counts
+        // from none again.
+        if *counted != count {
+            if count > 0 {
+                *said = now;
+            }
+            *counted = count;
+        }
+        let unsaid_ms = now.saturating_sub(*said);
+        if input.battery_said || self.chargers.is_empty() || unsaid_ms < SOC_UNKNOWN_AFTER_MS {
             return None;
         }
         Some(Alarm::new(
@@ -235,11 +255,22 @@ impl FleetCore {
         ))
     }
 
+    /// How long (sim ms) before `now` `input`'s robot last said its charge, zero when
+    /// a report has said it since [`Self::soc_unknown_alarm`] last looked.
+    fn charge_unsaid_ms(&self, input: &RobotInput, now: u64) -> u64 {
+        let count = input.handover.charge_said_count;
+        match self.soc_said_at.get(&input.robot_id) {
+            Some((said, counted)) if count == *counted || count == 0 => now.saturating_sub(*said),
+            _ => 0,
+        }
+    }
+
     /// The robots bound to a mission, which wait for its work to end rather than
-    /// for a charger. One with only its update hold to take is not among them:
-    /// low, it waits for a charger.
-    fn robots_on_work(&self) -> HashSet<Uuid> {
-        let mut on_work: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+    /// for a charger. One with only its update hold to take, or only work that
+    /// waits for its charge, is not among them: low, it waits for a charger.
+    fn robots_on_work(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
+        let bound: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+        let mut on_work = &bound - &self.waiting_on_charge(inputs);
         for robot in self.robots_awaiting_hold() {
             if !self.has_work_out(robot) {
                 on_work.remove(&robot);
@@ -424,14 +455,16 @@ impl FleetCore {
     /// `SoC` is not judged.
     ///
     /// While the robot does not say its charge, `input` carries the last one it
-    /// said: a charge nobody can see rise is ended after the same time at any
-    /// level, or one last heard just short of its target would hold the charger
-    /// for good.
+    /// said: a charge nobody can see rise is ended at any level once it has gone
+    /// unsaid for the same time, or one last heard just short of its target would
+    /// hold the charger for good. See ADR-114.
     pub(super) fn watch_charge_progress(&mut self, input: &RobotInput, now_ms: u64) -> bool {
         let (robot_id, soc) = (input.robot_id, input.battery);
         if !soc.is_finite() {
             return false;
         }
+        let unseen =
+            !input.battery_said && self.charge_unsaid_ms(input, now_ms) >= CHARGE_NOT_RISING_MS;
         let Some(cycle) = self.charge_assignments.get_mut(&robot_id) else {
             return false;
         };
@@ -461,7 +494,7 @@ impl FleetCore {
                 false
             }
             Some((at, _)) => {
-                (soc < CHARGE_WATCH_BELOW_SOC || !input.battery_said)
+                (soc < CHARGE_WATCH_BELOW_SOC || unseen)
                     && now_ms.saturating_sub(at) >= CHARGE_NOT_RISING_MS
             }
             None => {

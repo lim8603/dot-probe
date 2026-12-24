@@ -1,6 +1,6 @@
 use super::super::tests::{
-    back_without, core_with_world, crossing, full_fidelity, input, link, nav_mission_to, node,
-    push_core, refusal, square_zone, tick, two_way,
+    RefusingCharger, back_without, core_with_world, crossing, full_fidelity, input, link,
+    nav_mission_to, node, push_core, refusal, square_zone, tick, two_way,
 };
 use super::super::{
     BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, HashSet, Interrupt, NodeWait,
@@ -62,6 +62,160 @@ fn one_robot_must_field_the_whole_sequence() {
     assert_eq!(
         refusal(&host, "MES-SPLIT"),
         HostRejectionReason::NoCapableRobot
+    );
+}
+
+/// `named` stands at M in the way of `waiting`, with an order naming it that goes
+/// out only with a charge that lets it. The site's one charger takes no robot.
+fn a_named_robot_in_the_way(soc: f64) -> (FleetCore, [RobotInput; 2]) {
+    a_named_robot_in_the_way_with(soc, Box::new(RefusingCharger(far_charger())))
+}
+
+fn far_charger() -> probe_charger::StubCharger {
+    probe_charger::StubCharger::new("far", (900.0, 900.0), 7_000.0)
+}
+
+fn a_named_robot_in_the_way_with(
+    soc: f64,
+    charger: Box<dyn probe_charger::ChargerPort>,
+) -> (FleetCore, [RobotInput; 2]) {
+    use probe_host_interface::HostOrder;
+    let mut core = push_core()
+        .with_charger(charger)
+        .with_energy_policy(0.3, 0.9);
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host.clone()));
+    let (waiting, named) = (Uuid::new_v4(), Uuid::new_v4());
+    host.submit(HostOrder::moving("NAMED", "B").pinned_to(Some("AMR-1".to_owned())));
+    let robots = [
+        input(waiting, 0.0, 0.0, false),
+        RobotInput {
+            serial_number: Some("AMR-1".to_owned()),
+            battery: soc,
+            battery_said: soc.is_finite(),
+            ..input(named, 10.0, 0.0, true)
+        },
+    ];
+    core.begin_tick(&robots);
+    core.finish_tick();
+    hold_behind(&mut core, waiting, named);
+    (core, robots)
+}
+
+/// `waiting`, on its way to B, is held short of M, where `holder` stands.
+fn hold_behind(core: &mut FleetCore, waiting: Uuid, holder: Uuid) {
+    core.routes
+        .insert(waiting, ["A", "M", "B"].map(str::to_owned).to_vec());
+    core.node_waits.insert(
+        waiting,
+        NodeWait {
+            node: "M".to_owned(),
+            holders: vec![holder],
+            kind: WaitKind::Node,
+        },
+    );
+}
+
+/// A robot whose only work waits for its charge is moved out of the way as an idle
+/// one is; one whose work can go out is left to it.
+#[test]
+fn a_robot_whose_work_waits_for_its_charge_is_moved_out_of_the_way() {
+    for (soc, moved) in [(f64::NAN, true), (0.2, true), (0.85, false)] {
+        let (mut core, robots) = a_named_robot_in_the_way(soc);
+        core.push_idle_blockers(&robots, &HashSet::new());
+        let named = robots[1].robot_id;
+        assert_eq!(core.wait_moves.contains_key(&named), moved, "{soc}");
+    }
+}
+
+/// A move aside already sent is kept while the robot has yet to answer it: another
+/// in its place would leave the first one's answer, and its drive, to nobody.
+#[test]
+fn a_robot_already_being_moved_aside_is_not_sent_another_way() {
+    let (mut core, robots) = a_named_robot_in_the_way(f64::NAN);
+    let named = robots[1].robot_id;
+    core.push_idle_blockers(&robots, &HashSet::new());
+    let first = core.wait_moves[&named].task;
+    core.push_idle_blockers(&robots, &HashSet::new());
+    assert_eq!(core.wait_moves[&named].task, first);
+    core.confirm_dispatch(first, named);
+    assert!(core.wait_moves[&named].accepted, "the late answer counts");
+}
+
+/// A low robot on its way to a charger leaves the way by that: it is not sent
+/// aside from it.
+#[test]
+fn a_low_robot_on_its_way_to_a_charger_is_not_moved_aside() {
+    let (mut core, robots) = a_named_robot_in_the_way_with(0.2, Box::new(far_charger()));
+    let named = robots[1].robot_id;
+    assert!(core.charge_assignments.contains_key(&named));
+    core.push_idle_blockers(&robots, &HashSet::new());
+    assert!(!core.wait_moves.contains_key(&named));
+}
+
+/// Work sent and not answered yet may be the robot's already, whatever its charge
+/// reads by now: it is not moved aside.
+#[test]
+fn a_robot_that_has_yet_to_answer_its_work_is_not_moved_aside() {
+    let (mut core, mut robots) = a_named_robot_in_the_way(0.85);
+    let named = robots[1].robot_id;
+    robots[1].battery = f64::NAN;
+    robots[1].battery_said = false;
+    let sent: Vec<Uuid> = core
+        .missions
+        .iter()
+        .flat_map(|m| m.dag().tasks())
+        .map(|t| t.id().as_uuid())
+        .collect();
+    core.set_awaited_answers(sent.iter().copied().collect());
+    core.push_idle_blockers(&robots, &HashSet::new());
+    assert!(!core.wait_moves.contains_key(&named), "its answer is due");
+
+    core.set_awaited_answers(HashSet::new());
+    core.dispatch_unanswered(sent[0], named);
+    core.push_idle_blockers(&robots, &HashSet::new());
+    assert!(!core.wait_moves.contains_key(&named), "no answer came");
+}
+
+/// Once its charge reads again, a robot being moved aside is called back for the
+/// order naming it, and that order takes it out of the way: it goes out as soon as
+/// the move is let go.
+#[test]
+fn a_robot_whose_charge_reads_again_leaves_the_way_on_its_own_work() {
+    let (mut core, mut robots) = a_named_robot_in_the_way(f64::NAN);
+    let named = robots[1].robot_id;
+    core.push_idle_blockers(&robots, &HashSet::new());
+    let aside = core.wait_moves[&named].task;
+    core.confirm_dispatch(aside, named);
+    robots[1].battery = 0.85;
+    robots[1].battery_said = true;
+    let called = core.begin_tick(&robots);
+    core.finish_tick();
+    let let_go = called
+        .interrupts
+        .iter()
+        .any(|i| i.robot_id == named && i.interrupt == Interrupt::CancelTask { task_id: aside });
+    assert!(let_go, "{:?}", called.interrupts);
+
+    robots[1].task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: named,
+        task_id: aside,
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        handshake: None,
+        door: None,
+        attempt: 0,
+    }];
+    hold_behind(&mut core, robots[0].robot_id, named);
+    let next = core.begin_tick(&robots);
+    let own = next
+        .dispatches
+        .iter()
+        .find(|d| d.robot_id == named)
+        .expect("its own work goes out");
+    assert_eq!(own.spec.route.last().map(String::as_str), Some("B"));
+    assert!(
+        !core.wait_moves.contains_key(&named),
+        "not moved aside again"
     );
 }
 

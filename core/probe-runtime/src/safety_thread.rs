@@ -2628,7 +2628,13 @@ impl DeviceWatch {
             }
             if self.no_answer[i] {
                 raw.raise(device.no_answer_code());
-                missing_code.get_or_insert(device.no_answer_code());
+                // One step, one code: of two kinds missing, the general one.
+                missing_code = Some(match missing_code {
+                    Some(code) if code != device.no_answer_code() => {
+                        codes::DEVICE_NO_ANSWER_AT_BOOT
+                    }
+                    _ => device.no_answer_code(),
+                });
                 verdict = BootVerdict::Failed;
                 missing = missing.with(i);
             }
@@ -3313,6 +3319,44 @@ mod tests {
             "a late report does not clear it"
         );
         assert!(raw.contains(codes::BMS_NO_REPORT_AT_BOOT));
+    }
+
+    /// With the BMS and another device both missing, both alarms stand and the
+    /// step names the general one, whichever was fitted first.
+    #[test]
+    fn two_kinds_of_missing_device_read_the_same_in_either_order() {
+        for bms_first in [true, false] {
+            let (inputs, _feeds) = SafetyInputs::new(1.0);
+            let device = |code| WatchedDevice {
+                name: "device".into(),
+                code,
+                heartbeat: Heartbeat::new(),
+                stale_ms: 1_000,
+                first_answer_ms: 5_000,
+                rail: PowerRail::Control,
+                first_report: None,
+            };
+            let mut codes = [
+                codes::BMS_COMMUNICATION_LOST,
+                codes::SAFETY_SCANNER_COMM_LOSS,
+            ];
+            if !bms_first {
+                codes.reverse();
+            }
+            for code in codes {
+                assert!(inputs.watch_device(device(code)));
+            }
+            let mut watch = DeviceWatch::new();
+            look(&mut watch, &inputs, 0, false);
+            let (_, raw) = look(&mut watch, &inputs, 5_001, false);
+            assert!(raw.contains(codes::BMS_NO_REPORT_AT_BOOT));
+            assert!(raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+            assert_eq!(
+                watch.answers.and_then(|step| step.code),
+                Some(codes::DEVICE_NO_ANSWER_AT_BOOT),
+                "BMS first: {bms_first}"
+            );
+        }
     }
 
     #[test]

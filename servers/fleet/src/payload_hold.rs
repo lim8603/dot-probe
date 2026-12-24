@@ -236,6 +236,29 @@ pub struct Redirect {
 /// The pick and drop step kinds, during which the payload is changing hands.
 pub(crate) const HANDOVER_STEPS: [&str; 2] = ["pick", "drop"];
 
+/// Whether `mission` starts with its payload aboard: its first pick or drop is a
+/// drop.
+pub(crate) fn starts_laden(mission: &Mission) -> bool {
+    first_handover(&in_order(mission)) == Some("drop")
+}
+
+/// Whether `mission` picks or drops anything.
+pub(crate) fn hands_over(mission: &Mission) -> bool {
+    first_handover(&in_order(mission)).is_some()
+}
+
+/// Whether `mission` ends with a payload aboard: its last pick or drop is a pick.
+pub(crate) fn ends_laden(mission: &Mission) -> bool {
+    let ordered = in_order(mission);
+    let mut kinds = ordered.iter().rev().map(|t| t.task_type());
+    kinds.find(|kind| HANDOVER_STEPS.contains(kind)) == Some("pick")
+}
+
+fn first_handover<'a>(ordered: &[&'a Task]) -> Option<&'a str> {
+    let mut kinds = ordered.iter().map(|t| t.task_type());
+    kinds.find(|kind| HANDOVER_STEPS.contains(kind))
+}
+
 /// Judge from `mission`'s progress whether `robot` carries its payload, and
 /// where the payload is. `never_started` names the failed tasks the robot
 /// failed before reporting it had started them.
@@ -258,10 +281,7 @@ pub fn judge<S: BuildHasher>(
     let Some(first) = ordered.first() else {
         return (PayloadJudgement::Absent, PayloadPlace::Unknown);
     };
-    let starts_laden = ordered
-        .iter()
-        .find(|t| HANDOVER_STEPS.contains(&t.task_type()))
-        .is_some_and(|t| t.task_type() == "drop");
+    let starts_laden = first_handover(&ordered) == Some("drop");
     if starts_laden && first.state() != TaskState::Completed {
         return (PayloadJudgement::Present, PayloadPlace::OnRobot { robot });
     }

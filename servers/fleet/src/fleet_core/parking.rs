@@ -81,9 +81,24 @@ impl FleetCore {
     /// Robots with work, a charge cycle, a park move, a move to a wait node or
     /// a rejoin: not free to be moved.
     pub(super) fn busy_robots(&self) -> HashSet<Uuid> {
+        let mut busy = self.robots_sent_out();
+        busy.extend(self.mission_robot.values());
+        busy
+    }
+
+    /// The [busy robots](Self::busy_robots) but for those bound only to work that
+    /// waits for their charge: free to be moved out of the way.
+    pub(super) fn busy_in_the_way(&self, inputs: &[RobotInput]) -> HashSet<Uuid> {
+        let bound: HashSet<Uuid> = self.mission_robot.values().copied().collect();
+        let mut busy = self.robots_sent_out();
+        busy.extend(&bound - &self.waiting_on_charge(inputs));
+        busy
+    }
+
+    /// Robots on a task they took, or on a charge cycle or a move of the fleet's.
+    fn robots_sent_out(&self) -> HashSet<Uuid> {
         self.task_robot
             .values()
-            .chain(self.mission_robot.values())
             .chain(self.charge_assignments.keys())
             .chain(self.park_moves.keys())
             .chain(self.wait_moves.keys())

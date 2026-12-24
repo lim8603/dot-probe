@@ -100,6 +100,11 @@ pub struct RobotSnapshot {
     /// drop again. The session judges it ([`crate::session::RobotSession::judge_silence`]).
     #[serde(default)]
     pub settling: bool,
+    /// Whether the last report is so old that the charge in it is no longer known: the
+    /// robot does not count as silent yet on a site that waits longer for that. The
+    /// session judges it.
+    #[serde(skip)]
+    pub charge_old: bool,
     /// The previous value of each axis, kept so consumers can read a **transition**
     /// rather than only a level.
     ///
@@ -262,6 +267,7 @@ impl RobotSnapshot {
             reported: false,
             silent: false,
             settling: false,
+            charge_old: false,
             // Nothing has changed yet, so previous equals current — a consumer
             // reading an edge sees none, which is the truth before the first report.
             prev_mode: RobotModeState::Unknown,

@@ -248,6 +248,7 @@ impl FleetCore {
             let id = mission.id();
             self.mission_robot.remove(&id);
             self.named_missions.remove(&id);
+            self.never_picked_up.remove(&id);
             if let Some(unclaimed) = &mut self.unclaimed {
                 unclaimed.missions.remove(&id);
             }
@@ -515,6 +516,9 @@ impl FleetCore {
         let Some(mission) = self.missions.iter().find(|m| m.id() == mission_id) else {
             return PayloadPlace::Unknown;
         };
+        if self.drop_not_aboard(mission) {
+            return PayloadPlace::Unknown;
+        }
         let robot = self.mission_robot.get(&mission_id).copied();
         let (_, place) = crate::payload_hold::judge_reported(
             mission,

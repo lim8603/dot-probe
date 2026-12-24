@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use super::{FleetCore, HashSet, Mission, MissionId, OrderId, TaskView, Uuid};
+use super::{FleetCore, HashSet, Mission, MissionId, OrderId, TaskState, TaskView, Uuid};
 use crate::order::{OrderPriority, OrderSource, PrioritySetBy};
 
 /// Which order a priority change names.
@@ -90,6 +90,18 @@ impl FleetCore {
                     && !self.awaited_answers.contains(&task)
                     && (!named || t.attempt() == 1)
             })
+    }
+
+    /// Whether no task of `mission`, bound to its robot, ever went out to it. Asked of
+    /// one that is ending too, before its tasks are cancelled.
+    pub(super) fn nothing_sent(&self, mission: &Mission) -> bool {
+        mission.dag().tasks().iter().all(|t| {
+            let task = t.id().as_uuid();
+            t.state() == TaskState::Pending
+                && t.attempt() == 1
+                && !self.unanswered.contains_key(&task)
+                && !self.awaited_answers.contains(&task)
+        })
     }
 
     /// The dispatches sent and not yet answered, whose tasks still read pending.

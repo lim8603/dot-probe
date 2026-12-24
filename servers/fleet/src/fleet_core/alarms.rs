@@ -6,10 +6,10 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    MISMATCH_CODE, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE,
-    Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE,
-    UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery,
-    alarm_params, order_alarm,
+    MISMATCH_CODE, Mission, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent,
+    ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
+    SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory,
+    WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -465,6 +465,17 @@ impl FleetCore {
                 .iter()
                 .any(|i| i.robot_id == *robot && i.handover.awaits_announce())
         });
+        let reads = |i: &RobotInput| Some((i.robot_id, i.reported_load?));
+        self.loads_read = inputs
+            .iter()
+            .filter(|i| !i.silent)
+            .filter_map(reads)
+            .collect();
+        self.last_read_loaded = inputs
+            .iter()
+            .filter(|i| i.reported_load == Some(true))
+            .map(|i| i.robot_id)
+            .collect();
         let bound = self.bound_missions();
         self.readiness = inputs
             .iter()
@@ -516,7 +527,12 @@ impl FleetCore {
     /// part for a moment by design and the work's own evidence speaks (ADR-085).
     ///
     /// A finished order left it carrying, or an order pinned to it waits to
-    /// start with a drop: its upstream says the payload is aboard.
+    /// start with a drop: its upstream says the payload is aboard, unless
+    /// another comes first (see [`Self::drops_later`]).
+    ///
+    /// Not known either while an order that names the robot waits to be taken in after
+    /// a restart, unless the fleet remembers a payload: it may be the pick a drop
+    /// waits for, or the drop of what is aboard.
     ///
     /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
     fn expected_payload(
@@ -538,15 +554,55 @@ impl FleetCore {
             if Self::under_way(mission) {
                 return None;
             }
-            drop_first |= crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
-                == PayloadJudgement::Present;
+            drop_first |= !self.drops_later(mission)
+                && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                    == PayloadJudgement::Present;
         }
-        Some(self.laden.contains(&robot) || drop_first)
+        if self.laden.contains(&robot) {
+            return Some(true);
+        }
+        (!self.waits_for_restored_order(input)).then_some(drop_first)
+    }
+
+    /// Whether an order that names `input`'s robot was accepted before a restart and is
+    /// not taken in yet.
+    fn waits_for_restored_order(&self, input: &RobotInput) -> bool {
+        input.serial_number.as_deref().is_some_and(|serial| {
+            self.restored_intake
+                .iter()
+                .any(|(_, order)| order.pinned_robot() == Some(serial))
+        })
+    }
+
+    /// Whether `input`'s robot carries what it should to start `mission`, whose turn
+    /// has come ([`Self::awaits_turn`]), as far as its load sensor tells: something
+    /// for a drop, what the fleet remembers for a pick, and what it expects for other
+    /// work. `bound` as in [`Self::expected_payload`].
+    pub(super) fn payload_fits(
+        &self,
+        input: &RobotInput,
+        mission: &Mission,
+        bound: &HashMap<Uuid, Vec<usize>>,
+    ) -> bool {
+        if self.awaits_turn(mission) {
+            return false;
+        }
+        let Some(aboard) = input.reported_load else {
+            return true;
+        };
+        if crate::payload_hold::starts_laden(mission) {
+            return aboard;
+        }
+        if crate::payload_hold::hands_over(mission) {
+            return aboard == self.laden.contains(&input.robot_id);
+        }
+        self.expected_payload(input, bound)
+            .is_none_or(|expected| expected == aboard)
     }
 
     /// The missions not ended that are bound to each robot, each by its place
     /// among the missions, in their order.
-    fn bound_missions(&self) -> HashMap<Uuid, Vec<usize>> {
+    pub(super) fn bound_missions(&self) -> HashMap<Uuid, Vec<usize>> {
         let mut bound: HashMap<Uuid, Vec<usize>> = HashMap::new();
         for (place, mission) in self.missions.iter().enumerate() {
             if mission.state().is_terminal() {

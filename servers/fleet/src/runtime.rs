@@ -3784,7 +3784,8 @@ impl FleetRuntime {
                     link: report.link,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
-                    battery_said: report.snapshot.health.battery.is_some(),
+                    battery_said: report.snapshot.health.battery.is_some()
+                        && !report.snapshot.charge_old,
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     paused: report.snapshot.paused,
@@ -6954,6 +6955,32 @@ mod tests {
         assert!(!stalled(&runtime));
     }
 
+    /// The handle of an Actor that runs on and published `snapshot`, its robot last
+    /// heard at `heard_at`.
+    fn handle_with(
+        snapshot: RobotSnapshot,
+        heard_at: Instant,
+        comms: &Arc<CommsConfig>,
+    ) -> RobotActorHandle {
+        RobotActorHandle {
+            robot_id: snapshot.robot_id,
+            serial_number: None,
+            capabilities: nav_caps(),
+            reported_capabilities: nav_caps(),
+            report_rx: watch::channel(RobotReport {
+                snapshot,
+                consecutive_failures: 0,
+                heard_at: Some(heard_at),
+                link: crate::session::LinkMarks::default(),
+            })
+            .1,
+            command_tx: mpsc::channel(1).0,
+            traffic_queued: TrafficQueued::default(),
+            join: tokio::spawn(std::future::pending()),
+            comms: Arc::clone(comms),
+        }
+    }
+
     /// An Actor stuck in a port call publishes nothing more, so its last report
     /// would read as fresh forever. Past the threshold since the robot was last
     /// heard it reads as silent although the Actor still runs; within it, not.
@@ -6964,23 +6991,7 @@ mod tests {
         snapshot.reported = true;
         let comms = Arc::new(CommsConfig::default());
         comms.set_unchecked(Duration::from_secs(1));
-        let handle = |heard_at: Instant| RobotActorHandle {
-            robot_id,
-            serial_number: None,
-            capabilities: nav_caps(),
-            reported_capabilities: nav_caps(),
-            report_rx: watch::channel(RobotReport {
-                snapshot: snapshot.clone(),
-                consecutive_failures: 0,
-                heard_at: Some(heard_at),
-                link: crate::session::LinkMarks::default(),
-            })
-            .1,
-            command_tx: mpsc::channel(1).0,
-            traffic_queued: TrafficQueued::default(),
-            join: tokio::spawn(std::future::pending()),
-            comms: Arc::clone(&comms),
-        };
+        let handle = |heard_at| handle_with(snapshot.clone(), heard_at, &comms);
 
         let wedged = handle(Instant::now().checked_sub(Duration::from_secs(2)).unwrap());
         assert!(!wedged.join.is_finished(), "the Actor still runs");
@@ -6988,6 +6999,39 @@ mod tests {
 
         let fresh = handle(Instant::now());
         assert!(!fresh.latest_report().snapshot.silent);
+    }
+
+    /// The tick is told a charge is not said once the report it came in is too old for
+    /// it, though the robot does not read as silent yet.
+    #[tokio::test]
+    async fn an_old_charge_reaches_the_tick_as_not_said() {
+        let robot_id = Uuid::new_v4();
+        let port = DeafPort::unheard(robot_id, Arc::new(Mutex::new(Vec::new())));
+        let report = probe_fleet_interface::RobotStateUpdated {
+            battery: Some(0.85),
+            ..probe_fleet_interface::RobotStateUpdated::new(
+                robot_id,
+                0.0,
+                0.0,
+                0.0,
+                RobotRunState::Idle,
+            )
+        };
+        port.state_tx.send(report).unwrap();
+        let mut session = RobotSession::new(Box::new(port));
+        session.reconcile();
+        let heard = session.last_heard().expect("a report");
+
+        let lasts = Duration::from_millis(crate::fleet_core::SOC_UNKNOWN_AFTER_MS);
+        let mut runtime = runtime();
+        for (age, said) in [(lasts / 2, true), (lasts, false)] {
+            session.judge_silence(heard + age, lasts * 2);
+            let handle = handle_with(session.snapshot().clone(), heard, &runtime.comms);
+            runtime.handles = vec![handle];
+            let input = runtime.robot_states().remove(0);
+            assert!(!input.silent, "{age:?}");
+            assert_eq!(input.battery_said, said, "{age:?}");
+        }
     }
 
     /// Without a limit of its own the order guard follows the fleet: twice the

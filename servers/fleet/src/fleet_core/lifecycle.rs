@@ -9,6 +9,7 @@ use super::{
     TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone,
     recovery_policy_for,
 };
+use std::cmp::Reverse;
 
 /// Why restored work no robot reclaimed failed.
 const UNCLAIMED: &str = "no robot reclaimed this work after the fleet restarted";
@@ -30,6 +31,7 @@ impl FleetCore {
     /// their robot to reclaim them within the claim window.
     pub fn restore(&mut self, snapshot: FleetPersistSnapshot) {
         let FleetPersistSnapshot {
+            received_order,
             mut orders,
             missions,
             task_robot,
@@ -133,6 +135,28 @@ impl FleetCore {
         );
         self.watch_restored_missions(&restored);
         self.restore_fleet_state(fleet_state);
+        self.received_before_restart = received_order;
+        self.put_in_order_received();
+    }
+
+    /// Puts the orders a restart brought back, and their missions, in the order the
+    /// ledger received them, ahead of any since. An order no tick had taken in is
+    /// taken in only now, behind those that were, and which payload a drop means is
+    /// told by what was received before it. See ADR-035.
+    pub(super) fn put_in_order_received(&mut self) {
+        let ids = self.received_before_restart.iter();
+        let place: HashMap<Uuid, usize> = ids.enumerate().map(|(i, id)| (*id, i)).collect();
+        let of = |record: &crate::order_manager::OrderRecord| {
+            let id = record.order().id().as_uuid();
+            place.get(&id).copied().unwrap_or(usize::MAX)
+        };
+        self.orders.sort_by_key(of);
+        let orders = &self.orders;
+        self.missions
+            .sort_by_key(|m| orders.record_of_mission(m.id()).map_or(usize::MAX, of));
+        if self.restored_intake.is_empty() {
+            self.received_before_restart.clear();
+        }
     }
 
     /// Note the restored missions under way. The robot holds their execution
@@ -415,7 +439,9 @@ impl FleetCore {
             .collect();
         let mut pairs = Vec::new();
         let mut handled: HashSet<MissionId> = HashSet::new();
-        for (order_id, external_id, missions) in withdrawn {
+        // The last received first: what a drop puts down is told by what came
+        // before it, which must not be gone yet.
+        for (order_id, external_id, missions) in withdrawn.into_iter().rev() {
             handled.extend(missions.iter().copied());
             pairs.extend(
                 self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop)
@@ -427,7 +453,7 @@ impl FleetCore {
             );
         }
         let mut rest: Vec<MissionId> = doomed.difference(&handled).copied().collect();
-        rest.sort_unstable_by_key(MissionId::as_uuid);
+        rest.sort_by_cached_key(|id| Reverse(self.missions.iter().position(|m| m.id() == *id)));
         for mission in rest {
             if let Some(held) =
                 self.try_hold(mission, EndReason::SolutionStop, HeldOutcome::MissionFailed)
@@ -900,7 +926,8 @@ impl FleetCore {
                     .map(|place| (m.id().as_uuid(), place.to_owned()))
             })
             .collect();
-        for (mission, place) in lost {
+        // The last received first, as a stop ends them.
+        for (mission, place) in lost.into_iter().rev() {
             if let Some(hold) = self.held.get_mut(&MissionId::from_uuid(mission)) {
                 if hold.outcome == HeldOutcome::MissionFailed {
                     hold.outcome = HeldOutcome::Cancelled {

@@ -73,6 +73,16 @@ https://github.com/parcel-bundler/lightningcss
 Build tooling. MPL-2.0 is a file-level copyleft: its obligations attach to
 modified MPL-licensed files. No file of this component has been modified.
 
+--------------------------------------------------------------------------------
+rumqttd — Apache License 2.0
+--------------------------------------------------------------------------------
+Copyright the rumqtt authors
+https://github.com/bytebeamio/rumqtt
+
+The fleet server embeds this MQTT broker. Its source is included at
+vendor/rumqttd, with the license text in vendor/rumqttd/LICENSE. Files we have
+modified carry a notice; vendor/README.md lists the changes.
+
 
 ================================================================================
 NOTES

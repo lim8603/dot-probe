@@ -213,21 +213,25 @@ impl FleetCore {
     /// a route takes it to. The fleet sends no robot with a payload to charge, so
     /// one that carries, or says it does, is held as it is: it refuses the
     /// install, which calls a person.
+    ///
+    /// So does one whose charge the fleet does not know, until it says it: its
+    /// alarm calls a person to it meanwhile.
     fn waits_for_power(&self, input: &RobotInput) -> bool {
-        self.needs_charging(input)
-            && input.reported_load != Some(true)
-            && !self.carrying_robots().contains(&input.robot_id)
-            && self.chargers.iter().any(|charger| {
-                let step = self
-                    .world
-                    .as_ref()
-                    .map_or(Ok(None), |w| w.charger_step(charger.id().as_str()));
-                step.is_ok_and(|step| {
-                    self.charger_fits(input, step.as_ref())
-                        && self.charger_open(charger.id(), step.as_ref())
-                        && self.reaches_charger(input, charger.id(), step.as_ref())
+        self.charge_unknown(input)
+            || self.needs_charging(input)
+                && input.reported_load != Some(true)
+                && !self.carrying_robots().contains(&input.robot_id)
+                && self.chargers.iter().any(|charger| {
+                    let step = self
+                        .world
+                        .as_ref()
+                        .map_or(Ok(None), |w| w.charger_step(charger.id().as_str()));
+                    step.is_ok_and(|step| {
+                        self.charger_fits(input, step.as_ref())
+                            && self.charger_open(charger.id(), step.as_ref())
+                            && self.reaches_charger(input, charger.id(), step.as_ref())
+                    })
                 })
-            })
     }
 
     /// Whether `input`'s report leaves its robot free to be held under

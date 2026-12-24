@@ -749,6 +749,47 @@ fn a_laden_robot_moves_with_its_payload_when_pinned() {
     assert!(core.carrying_robots().contains(&robot), "still aboard");
 }
 
+/// Short of charge, a robot carrying a payload is sent to put it down and
+/// nowhere else, whether the fleet remembers the payload or only the order says
+/// it: it cannot charge with it aboard. A move that leaves it aboard waits.
+#[test]
+fn a_laden_robot_short_of_charge_is_sent_only_to_put_its_payload_down() {
+    use probe_host_interface::HostStepKind::{Drop, Move};
+    for soc in [f64::NAN, 0.2] {
+        for (kind, remembered, goes) in
+            [(Drop, true, true), (Drop, false, true), (Move, true, false)]
+        {
+            let robot = Uuid::new_v4();
+            let (core, _) = laden_core(robot);
+            let mut core = core
+                .with_charger(Box::new(probe_charger::StubCharger::new(
+                    "dock",
+                    (0.0, 0.0),
+                    7_000.0,
+                )))
+                .with_energy_policy(0.3, 0.9);
+            if !remembered {
+                core.laden.remove(&robot);
+            }
+            pinned_steps_order(&mut core, "MES-NEXT", "R-1", vec![(kind, "B")]);
+            let short = RobotInput {
+                battery: soc,
+                battery_said: soc.is_finite(),
+                ..with_serial(loader(robot, 10.0), "R-1")
+            };
+            let mut sent = 0;
+            for _ in 0..3 {
+                sent += core
+                    .begin_tick(std::slice::from_ref(&short))
+                    .dispatches
+                    .len();
+                core.finish_tick();
+            }
+            assert_eq!(sent > 0, goes, "{soc} {kind:?} remembered: {remembered}");
+        }
+    }
+}
+
 /// A drop that fails on its way holds the payload on the robot for a
 /// person, rather than ending as if nothing was aboard; once a person
 /// settles it the robot is empty.
