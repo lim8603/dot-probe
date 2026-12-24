@@ -86,7 +86,7 @@
 
 
 
-〔#614 · 12-24〕 **▶ 다음 시작점 = ① `forge/soc-unknown` 을 끝낸다**: REQ-235 회신 → 리눅스 관제 게이트(새 끝 커밋) → develop merge **② Pulse 의 브로커 고침**(`pulse/broker-fix` `1d1623461` · 앞 리뷰의 지적은 처리됨 · 이 커밋은 리뷰 전) 독립 리뷰 → 검수 → merge → ADR-053 개정 절 **③ TASK-142**: develop 을 `forge/vda5050` 에 합침 → S5 · S6 → README(TASK-256 S3 앞) → TASK-256 S2. **Master 에게 물을 것** = 관제 비상정지로 세운 VDA5050 로봇을 다시 움직이게 하는 현장 절차. 순서와 경위 = session_2026-12-24_015.md 「인계」.
+〔#614 · 12-24〕 **▶ 다음 시작점 = ① `forge/soc-unknown` 을 끝낸다**: 보고 015(중간 2 · 낮음 1) 처리 → 관제 게이트 둘 → develop merge **② Pulse 의 브로커 고침**(`pulse/broker-fix` `1d1623461` · 앞 리뷰의 지적은 처리됨 · 이 커밋은 리뷰 전) 독립 리뷰 → 검수 → merge → ADR-053 개정 절 **③ TASK-142**: develop 을 `forge/vda5050` 에 합침 → S5 · S6 → README(TASK-256 S3 앞) → TASK-256 S2. **Master 에게 물을 것** = 관제 비상정지로 세운 VDA5050 로봇을 다시 움직이게 하는 현장 절차. 순서와 경위 = session_2026-12-24_015.md 「인계」.
 
 
 
