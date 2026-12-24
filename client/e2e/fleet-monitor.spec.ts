@@ -1964,6 +1964,7 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
         getText(): { getText(): string; getOffsetY(): number } | null;
         getStroke(): { getColor(): Color; getLineDash(): number[] | null } | null;
         getFill(): { getColor(): Color } | null;
+        getImage(): { getSrc?(): string | undefined; getRotation(): number } | null;
       }
       interface Source {
         getFeatures(): Array<{ get(key: string): unknown }>;
@@ -1986,6 +1987,8 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
         stroke: String(style.getStroke()?.getColor() ?? ''),
         dashed: Boolean(style.getStroke()?.getLineDash()?.length),
         patterned: style.getFill()?.getColor() instanceof CanvasPattern,
+        icon: style.getImage()?.getSrc?.() ?? null,
+        turned: style.getImage()?.getRotation() ?? 0,
       }));
     },
     [source, id, resolution] as const,
@@ -2130,6 +2133,58 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   const at = await pagePoint(page, cautioned.x, cautioned.y);
   await page.mouse.click(at.x, at.y);
   await expect(page.locator('[data-popup-head]')).toContainText(cautioned.serial_number);
+});
+
+test('monitor map - a robot standing still is drawn anew when its state, alarm, load, heading, pick or theme changes', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const robot = { ...WORKING_ROBOT, x: 5, y: 3 };
+  const alarm = (grade: string) => ({ alarms: [{ ...ACTIVE_ALARMS[0], source: robot.robot_id, grade }] });
+  const seen = (change: object = {}, rest: object = {}) => frame({ robots: [{ ...robot, ...change }], events: [], ...rest });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen());
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  // At the map's own resolution, where a kept drawing would be found.
+  await pagePoint(page, robot.x, robot.y);
+  const { resolution } = await mapView(page);
+  const look = async () => JSON.stringify(await drawnOnMap(page, 'robots', robot.robot_id, resolution));
+  await expect.poll(look).toContain('003');
+  const plain = await look();
+
+  // Each change is one frame, and the frame after it takes the change back.
+  const looks = new Set([plain]);
+  for (const changed of [
+    seen({ status: 'Fault' }),
+    seen({}, alarm('Caution')),
+    seen({}, alarm('Warning')),
+    seen({}, alarm('Critical')),
+    seen({ payload_aboard: true }),
+    seen({ enabled: false }),
+    seen({ theta: Math.PI / 2 }),
+  ]) {
+    socket!.send(changed);
+    await expect.poll(look).not.toBe(plain);
+    looks.add(await look());
+    socket!.send(seen());
+    await expect.poll(look).toBe(plain);
+  }
+  // And no two of them look alike.
+  expect(looks.size).toBe(8);
+
+  await page.getByRole('button', { name: new RegExp(`${common.theme.toggleLight}|${common.theme.toggleDark}`) }).click();
+  await expect.poll(look).not.toBe(plain);
+  const themed = await look();
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, robot.serial_number).click();
+  await expect.poll(look).not.toBe(themed);
 });
 
 test('monitor map - seen whole the site is drawn neutral, and close in its zones take their colours back', async ({
