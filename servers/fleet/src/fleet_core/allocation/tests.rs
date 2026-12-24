@@ -1,7 +1,7 @@
 use super::super::tests::{
-    RefusingCharger, core_on_line, core_with_service_points, core_with_world, input, laden_core,
-    line_world, loader, node, order_state, pinned_steps_order, run_dispatches, run_sensed_order,
-    sensing, standing, through_the_ledger, two_way, with_serial,
+    RefusingCharger, core_on_line, core_with_service_points, core_with_world, declare_pallet,
+    input, laden_core, line_world, loader, node, order_state, pinned_steps_order, run_dispatches,
+    run_sensed_order, sensing, standing, through_the_ledger, two_way, with_serial,
 };
 use super::super::{
     AlarmGrade, CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, DEFAULT_TICK_DT_MS, HostOrderState,
@@ -632,6 +632,84 @@ fn a_drop_taken_in_after_a_refusal_is_withdrawn_before_its_pick() {
     assert!(core.held().is_empty(), "{:?}", core.held());
     let report = host.status_of("D").expect("a report");
     assert_eq!(report.state, HostOrderState::Cancelled);
+}
+
+/// The ledger may hold the first order as it was handed in and the second as the fleet
+/// planned it. A restart runs them as they were received all the same, and gives them
+/// up from the last.
+#[test]
+fn a_restart_keeps_the_order_picks_and_drops_were_received_in() {
+    use crate::persist::{FleetPersistSnapshot, StoredOrder};
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let robot = Uuid::new_v4();
+    let restarted = || {
+        let mut before = core_with_world();
+        pinned_handovers(&mut before, &[(Pick, "M"), (Drop, "B")]);
+        let mut busy = sensing(robot, 0.0, None);
+        busy.available = false;
+        before.begin_tick(std::slice::from_ref(&busy));
+        before.finish_tick();
+        let mut rows: Vec<StoredOrder> = before
+            .order_ledger_rows(&[busy])
+            .into_iter()
+            .map(StoredOrder::from)
+            .collect();
+        assert_eq!(rows.len(), 2);
+        rows[0].record = serde_json::to_value(pinned_step("H-0", Pick, "M")).unwrap();
+        rows[0].missions = serde_json::json!([]);
+        let (snapshot, unreadable) = FleetPersistSnapshot::from_stored(rows);
+        assert!(unreadable.is_empty() && snapshot.received.len() == 1);
+        let mut core = core_with_world();
+        let host = pinned_handovers(&mut core, &[]);
+        core.restore(snapshot);
+        (core, host)
+    };
+    let (mut core, _host) = restarted();
+    assert_eq!(orders_run(&mut core, robot, false, |_| {}), ["H-0", "H-1"]);
+
+    let (mut core, host) = restarted();
+    let mut busy = sensing(robot, 0.0, None);
+    busy.available = false;
+    core.begin_tick(std::slice::from_ref(&busy));
+    core.finish_tick();
+    host.cancel("H-0");
+    host.cancel("H-1");
+    core.begin_tick(&[busy]);
+    core.finish_tick();
+    assert!(core.held().is_empty(), "{:?}", core.held());
+}
+
+/// The payloads of a pick and its drop outstay their limit together, with nothing of
+/// either gone out: the drop holds no empty robot.
+#[test]
+fn a_drop_overdue_with_its_pick_holds_no_robot() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    use probe_host_interface::{HostOrder, HostOrderStep, HostPayloadLocation};
+    let mut core = core_with_world();
+    declare_pallet(&mut core, Some(30));
+    let host = pinned_handovers(&mut core, &[]);
+    for (id, kind, at) in [("PICK", Pick, "M"), ("DROP", Drop, "B")] {
+        let mut order = HostOrder::new(id, "M", "B", "pallet").pinned_to(Some("R-1".to_owned()));
+        order.steps = vec![HostOrderStep::new(kind, at)];
+        host.submit(order);
+    }
+    let mut busy = sensing(Uuid::new_v4(), 0.0, None);
+    busy.available = false;
+    core.begin_tick(std::slice::from_ref(&busy));
+    core.finish_tick();
+    assert_eq!(core.missions().len(), 2);
+    core.clock.advance(31_000).unwrap();
+    core.begin_tick(&[busy]);
+    core.finish_tick();
+    assert!(core.held().is_empty(), "{:?}", core.held());
+    for id in ["PICK", "DROP"] {
+        assert_eq!(order_state(&core, id), OrderState::DeadlineExceeded);
+    }
+    let place = host.status_of("DROP").expect("a report").payload_location;
+    assert!(
+        !matches!(place, Some(HostPayloadLocation::OnRobot { .. })),
+        "{place:?}"
+    );
 }
 
 /// A drop that waits behind a move is no reason to keep the robot from the move, nor

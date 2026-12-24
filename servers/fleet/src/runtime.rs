@@ -3784,7 +3784,8 @@ impl FleetRuntime {
                     link: report.link,
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
-                    battery_said: report.snapshot.health.battery.is_some(),
+                    battery_said: report.snapshot.health.battery.is_some()
+                        && !report.snapshot.charge_old,
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     paused: report.snapshot.paused,

@@ -189,6 +189,7 @@ impl FleetCore {
             max_live_orders: DEFAULT_MAX_LIVE_ORDERS,
             host: None,
             restored_intake: Vec::new(),
+            received_before_restart: Vec::new(),
             waiting_withdrawals: Vec::new(),
             retirement: Retirement::ByCount,
             recent: std::collections::VecDeque::new(),

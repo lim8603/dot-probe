@@ -31,6 +31,7 @@ impl FleetCore {
     /// their robot to reclaim them within the claim window.
     pub fn restore(&mut self, snapshot: FleetPersistSnapshot) {
         let FleetPersistSnapshot {
+            received_order,
             mut orders,
             missions,
             task_robot,
@@ -134,6 +135,28 @@ impl FleetCore {
         );
         self.watch_restored_missions(&restored);
         self.restore_fleet_state(fleet_state);
+        self.received_before_restart = received_order;
+        self.put_in_order_received();
+    }
+
+    /// Puts the orders a restart brought back, and their missions, in the order the
+    /// ledger received them, ahead of any since. An order no tick had taken in is
+    /// taken in only now, behind those that were, and which payload a drop means is
+    /// told by what was received before it. See ADR-035.
+    pub(super) fn put_in_order_received(&mut self) {
+        let ids = self.received_before_restart.iter();
+        let place: HashMap<Uuid, usize> = ids.enumerate().map(|(i, id)| (*id, i)).collect();
+        let of = |record: &crate::order_manager::OrderRecord| {
+            let id = record.order().id().as_uuid();
+            place.get(&id).copied().unwrap_or(usize::MAX)
+        };
+        self.orders.sort_by_key(of);
+        let orders = &self.orders;
+        self.missions
+            .sort_by_key(|m| orders.record_of_mission(m.id()).map_or(usize::MAX, of));
+        if self.restored_intake.is_empty() {
+            self.received_before_restart.clear();
+        }
     }
 
     /// Note the restored missions under way. The robot holds their execution

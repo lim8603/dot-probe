@@ -1917,7 +1917,7 @@ const TRIP_SWITCH_GAIN_S: f64 = 60.0;
 /// How long (sim ms) a heard robot may leave its charge unsaid before
 /// [`SOC_UNKNOWN_CODE`] stands: well past the seconds a robot takes at start to
 /// first read its battery management.
-const SOC_UNKNOWN_AFTER_MS: u64 = 60_000;
+pub(crate) const SOC_UNKNOWN_AFTER_MS: u64 = 60_000;
 
 /// How long (sim ms) a robot may need charging with no charge cycle before
 /// [`CHARGE_WAITING_CODE`] stands: past the ticks between one cycle ending and
@@ -2589,6 +2589,9 @@ pub struct FleetCore {
     /// Orders the ledger accepted before a restart that no tick took in; the
     /// next intake takes them first (ADR-077 ⑧).
     restored_intake: Vec<(OrderSource, HostOrder)>,
+    /// The orders a restart brought back, the first received first, until the last of
+    /// [`Self::restored_intake`] is taken in.
+    received_before_restart: Vec<Uuid>,
     /// Withdrawals asked of an order no tick has taken in yet, by upstream id.
     /// Each is carried out once its order is in: dropping one would let an
     /// order the upstream was told is withdrawn run.
