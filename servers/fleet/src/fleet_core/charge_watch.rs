@@ -255,6 +255,16 @@ impl FleetCore {
         ))
     }
 
+    /// How long (sim ms) before `now` `input`'s robot last said its charge, zero when
+    /// a report has said it since [`Self::soc_unknown_alarm`] last looked.
+    fn charge_unsaid_ms(&self, input: &RobotInput, now: u64) -> u64 {
+        let count = input.handover.charge_said_count;
+        match self.soc_said_at.get(&input.robot_id) {
+            Some((said, counted)) if count == *counted || count == 0 => now.saturating_sub(*said),
+            _ => 0,
+        }
+    }
+
     /// The robots bound to a mission, which wait for its work to end rather than
     /// for a charger. One with only its update hold to take, or only work that
     /// waits for its charge, is not among them: low, it waits for a charger.
@@ -445,14 +455,16 @@ impl FleetCore {
     /// `SoC` is not judged.
     ///
     /// While the robot does not say its charge, `input` carries the last one it
-    /// said: a charge nobody can see rise is ended after the same time at any
-    /// level, or one last heard just short of its target would hold the charger
-    /// for good.
+    /// said: a charge nobody can see rise is ended at any level once it has gone
+    /// unsaid for the same time, or one last heard just short of its target would
+    /// hold the charger for good. See ADR-114.
     pub(super) fn watch_charge_progress(&mut self, input: &RobotInput, now_ms: u64) -> bool {
         let (robot_id, soc) = (input.robot_id, input.battery);
         if !soc.is_finite() {
             return false;
         }
+        let unseen =
+            !input.battery_said && self.charge_unsaid_ms(input, now_ms) >= CHARGE_NOT_RISING_MS;
         let Some(cycle) = self.charge_assignments.get_mut(&robot_id) else {
             return false;
         };
@@ -482,7 +494,7 @@ impl FleetCore {
                 false
             }
             Some((at, _)) => {
-                (soc < CHARGE_WATCH_BELOW_SOC || !input.battery_said)
+                (soc < CHARGE_WATCH_BELOW_SOC || unseen)
                     && now_ms.saturating_sub(at) >= CHARGE_NOT_RISING_MS
             }
             None => {

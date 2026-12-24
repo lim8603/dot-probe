@@ -471,6 +471,11 @@ impl FleetCore {
             .filter(|i| !i.silent)
             .filter_map(reads)
             .collect();
+        self.last_read_loaded = inputs
+            .iter()
+            .filter(|i| i.reported_load == Some(true))
+            .map(|i| i.robot_id)
+            .collect();
         let bound = self.bound_missions();
         self.readiness = inputs
             .iter()
@@ -525,6 +530,10 @@ impl FleetCore {
     /// start with a drop: its upstream says the payload is aboard, unless
     /// another comes first (see [`Self::drops_later`]).
     ///
+    /// Not known either while an order that names the robot waits to be taken in after
+    /// a restart, unless the fleet remembers a payload: it may be the pick a drop
+    /// waits for, or the drop of what is aboard.
+    ///
     /// `bound` = [`Self::bound_missions`], read once for every robot of the tick.
     fn expected_payload(
         &self,
@@ -549,7 +558,20 @@ impl FleetCore {
                 && crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
                     == PayloadJudgement::Present;
         }
-        Some(self.laden.contains(&robot) || drop_first)
+        if self.laden.contains(&robot) {
+            return Some(true);
+        }
+        (!self.waits_for_restored_order(input)).then_some(drop_first)
+    }
+
+    /// Whether an order that names `input`'s robot was accepted before a restart and is
+    /// not taken in yet.
+    fn waits_for_restored_order(&self, input: &RobotInput) -> bool {
+        input.serial_number.as_deref().is_some_and(|serial| {
+            self.restored_intake
+                .iter()
+                .any(|(_, order)| order.pinned_robot() == Some(serial))
+        })
     }
 
     /// Whether `input`'s robot carries what it should to start `mission`, whose turn

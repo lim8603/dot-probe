@@ -172,6 +172,8 @@ impl FleetCore {
             robot_boot: HashMap::new(),
             laden: HashSet::new(),
             loads_read: HashMap::new(),
+            last_read_loaded: HashSet::new(),
+            never_picked_up: HashSet::new(),
             payload_marks: Vec::new(),
             priority_raises: Vec::new(),
             awaited_answers: HashSet::new(),
