@@ -713,6 +713,35 @@ test('order dialog - an order refused or failed after the dialog closed is said 
   await expect(said.filter({ hasText: 'the ledger is locked' })).toHaveCount(1);
 });
 
+test('order dialog - a refusal said outside names the robots its order named', async ({ page }) => {
+  const orders = await heldOrders(page);
+  await openDialogLive(page, 3);
+  const dialog = page.getByRole('dialog');
+  await haul(page, ko.order.kind.move).click();
+  await dialog.locator('[data-order-robot="E2E-AMR-001"]').click();
+  await orderMoveAndClose(page, orders);
+  orders.answer(200, { accepted: false, rejection: 'NoServicePoint' });
+  await expect(page.getByRole('alert').filter({ hasText: `${MOVE_TO_ZB} · E2E-AMR-001 — ` })).toHaveCount(1);
+
+  await page.locator('[data-primary-action]').click();
+  await dialog.locator('[data-order-kind="sw"]').click();
+  await dialog.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: 'robot-drive' }).click();
+  await dialog.getByRole('combobox').nth(1).click();
+  await page.getByRole('option', { name: '4.2.0' }).click();
+  for (const n of ['001', '002', '003', '004', '005']) {
+    await dialog.getByRole('option', { name: new RegExp(`E2E-AMR-${n}`) }).click();
+  }
+  await page.locator('[data-order-submit]').click();
+  await expect.poll(orders.sent).toBe(2);
+  await dialog.getByRole('button', { name: ko.order.cancel }).last().click();
+  await expect(dialog).toHaveCount(0);
+  orders.answer(200, { accepted: false, rejection: 'NoServicePoint' });
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'E2E-AMR-001, E2E-AMR-002, E2E-AMR-003 외 2대 — ' }),
+  ).toHaveCount(1);
+});
+
 test('order dialog - the answer to the last order leaves a reopened dialog as it is', async ({ page }) => {
   const orders = await heldOrders(page);
   await openDialogLive(page);

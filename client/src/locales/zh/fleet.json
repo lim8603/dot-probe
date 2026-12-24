@@ -1236,7 +1236,9 @@
       "sw": "{{line}} {{version}} 更新订单",
       "move": "移动订单 · {{dest}}",
       "carry": "搬运订单 · {{origin}} → {{dest}}",
-      "job": "作业模板订单 · {{template}}"
+      "job": "作业模板订单 · {{template}}",
+      "withRobots": "{{order}} · {{robots}}",
+      "moreRobots": "{{robots}}，另 {{count}} 台"
     },
     "refusedAway": "{{order}} — {{reason}}",
     "notice": {

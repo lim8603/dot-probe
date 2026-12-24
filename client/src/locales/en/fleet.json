@@ -1236,7 +1236,9 @@
       "sw": "{{line}} {{version}} update order",
       "move": "Move order · {{dest}}",
       "carry": "Transport order · {{origin}} → {{dest}}",
-      "job": "Job-template order · {{template}}"
+      "job": "Job-template order · {{template}}",
+      "withRobots": "{{order}} · {{robots}}",
+      "moreRobots": "{{robots}} and {{count}} more"
     },
     "refusedAway": "{{order}} — {{reason}}",
     "notice": {

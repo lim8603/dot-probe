@@ -2929,6 +2929,7 @@
       "reasonMac": "{{count}} hardware address(es)",
       "blocked": {
         "busy": "Registration is in progress",
+        "scanning": "Wait for the scan to finish",
         "candidate": "The chosen candidate is hidden by the search — clear the search",
         "hostName": "Enter a name",
         "release": "Choose the installed agent release",
