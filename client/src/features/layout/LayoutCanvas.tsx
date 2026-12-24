@@ -44,6 +44,7 @@ import OverviewMap from 'ol/control/OverviewMap';
 import Overlay, { type Positioning } from 'ol/Overlay';
 import { unByKey } from 'ol/Observable';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
+import { measureTextHeight, measureTextWidth } from 'ol/render/canvas';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
 
@@ -59,6 +60,7 @@ import {
   pyramidResolutions,
 } from './mapProjection';
 import { nodeMarkerScale, robotMarkerScale } from './markerScale';
+import { ALARM_TILE_PX, alarmMarkOf, alarmTileSrc, type AlarmMark } from './alarmMark';
 import {
   ROBOT_ARROW_BAR_SRC,
   ROBOT_ARROW_SRC,
@@ -288,6 +290,11 @@ export interface RobotMarker {
    * says it in words.
    */
   speedCap?: 'slowed' | 'stood' | null;
+  /**
+   * Grade of the robot's highest standing alarm. It rings the marker and, from `Warning` up, puts the
+   * name in a tag above it (`alarmMarkOf`): the status colour does not change for most alarms.
+   */
+  alarmGrade?: string | null;
 }
 
 /** Whether two markers draw the same, field by field. */
@@ -666,6 +673,48 @@ function pointLabel(
         ...(keep ? { declutterMode: 'none' as const } : {}),
       })
     : undefined;
+}
+
+/** Gap between a robot's disc and its alarm ring, px. */
+const ALARM_RING_GAP = 3;
+/** Least share of full size for a robot with a named alarm, which stays findable on a whole-site view. */
+const ALARM_MIN_SCALE = 0.8;
+/** Side padding of the alarm tag's name plate, px. */
+const ALARM_TAG_PAD = 4;
+
+/**
+ * Name tag of a robot with an alarm: a glyph tile and the name, above the disc where the usual names
+ * do not go. Tile and name share one style, so they are kept or dropped together.
+ */
+function alarmTag(theme: Theme, mark: AlarmMark, name: string, lift: number, zIndex: number, keep: boolean): Style {
+  const tone = theme.palette[mark.tone];
+  const canvas = theme.palette.probe.mapCanvas;
+  const ground = mark.filled ? tone.main : canvas;
+  const ink = mark.filled ? tone.contrastText : tone.main;
+  const plate = measureTextWidth(SMALL_LABEL_FONT, name) + 2 * ALARM_TAG_PAD;
+  // As tall as the plate: the line, its padding and its outline.
+  const tile = Math.round(measureTextHeight(SMALL_LABEL_FONT)) + 3;
+  const declutterMode = keep ? ('none' as const) : ('declutter' as const);
+  return new Style({
+    zIndex,
+    image: new Icon({
+      src: alarmTileSrc(mark.tone, ink, ground, tone.main),
+      scale: tile / ALARM_TILE_PX / 2,
+      displacement: [-plate / 2, lift],
+      declutterMode,
+    }),
+    text: new Text({
+      text: name,
+      font: SMALL_LABEL_FONT,
+      fill: new Fill({ color: ink }),
+      backgroundFill: new Fill({ color: ground }),
+      backgroundStroke: new Stroke({ color: tone.main, width: 1 }),
+      padding: [1, ALARM_TAG_PAD, 1, ALARM_TAG_PAD],
+      offsetX: tile / 2,
+      offsetY: -lift,
+      declutterMode,
+    }),
+  });
 }
 
 /**
@@ -1633,7 +1682,8 @@ export default function LayoutCanvas({
       const dark = theme.palette.mode === 'dark';
       // Sizes and colours follow the mockup at full size; the drawing is scaled, never redrawn, so the
       // icon cache does not grow with every zoom step.
-      const k = robotMarkerScale(resolution);
+      const alarm = alarmMarkOf(marker.alarmGrade);
+      const k = Math.max(robotMarkerScale(resolution), alarm?.named ? ALARM_MIN_SCALE : 0);
       const fullDisc = selected ? 26 : 21;
       const discSize = fullDisc * k;
       const arrowSize = (selected ? 15 : 12) * k;
@@ -1649,15 +1699,19 @@ export default function LayoutCanvas({
       const parts = robotMarkParts(mark, discSize);
       // `theta` is math CCW; Icon rotation is clockwise with the shape pointing north.
       const heading = Math.PI / 2 - marker.theta;
+      const label = marker.label.slice(robotLabelHeadRef.current.length);
+      const name = offDuty ? (offText(label, offLabel) ?? label) : label;
+      // A robot with an alarm is drawn over the others, by grade. Names are placed from the highest
+      // z-index down, so where tags would overlap the higher grade keeps its name; the rings all stay.
+      const discZ = alarm ? alarm.rank * 3 : 0;
+      const markZ = discZ + 1;
       const styles = [
         new Style({
+          zIndex: discZ,
           // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
           image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'obstacle' }),
           text: pointLabel(
-            (() => {
-              const label = marker.label.slice(robotLabelHeadRef.current.length);
-              return offDuty ? offText(label, offLabel) : label;
-            })(),
+            alarm?.named ? undefined : name,
             color,
             theme.palette.probe.mapCanvas,
             // Just under the disc, whatever its size.
@@ -1666,12 +1720,30 @@ export default function LayoutCanvas({
           ),
         }),
       ];
+      if (alarm) {
+        const tone = theme.palette[alarm.tone].main;
+        // Outside the selection's own ring, so a picked robot shows both.
+        const radius = discSize / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
+        styles.push(
+          new Style({
+            // Under the disc, whose colour stays the status's, and over the marks of a lower grade.
+            zIndex: discZ - 1,
+            image: new CircleStyle({
+              radius,
+              declutterMode: 'none',
+              stroke: new Stroke({ color: tone, width: 2 }),
+              ...(alarm.filled ? { fill: new Fill({ color: alpha(tone, 0.3) }) } : {}),
+            }),
+          }),
+        );
+        if (alarm.named) styles.push(alarmTag(theme, alarm, name, radius + 12, markZ, selected));
+      }
       // What sits on the disc goes above it: with labels decluttered OL holds an image that shares a
       // style with text until the text is drawn, so at the same z-index the disc would paint over it.
       if (parts.arrow) {
         styles.push(
           new Style({
-            zIndex: 1,
+            zIndex: markZ,
             image: new Icon({
               src: parts.arrow === 'bar' ? ROBOT_ARROW_BAR_SRC : ROBOT_ARROW_SRC,
               scale: arrowSize / ROBOT_ICON_INTRINSIC,
@@ -1685,7 +1757,7 @@ export default function LayoutCanvas({
       if (parts.notch) {
         styles.push(
           new Style({
-            zIndex: 1,
+            zIndex: markZ,
             image: new Icon({
               src: robotNotchSrc(color, edge, fullDisc / 2, ROBOT_DISC_GRID),
               // Drawn on the disc's grid, so the disc's scale keeps it on the rim.
@@ -1701,7 +1773,7 @@ export default function LayoutCanvas({
       if (glyphSrc) {
         styles.push(
           new Style({
-            zIndex: 1,
+            zIndex: markZ,
             // Upright whatever the heading or the map's turn: a turned glyph reads on its side.
             image: new Icon({
               src: glyphSrc,
@@ -1738,7 +1810,7 @@ export default function LayoutCanvas({
               displacement: [discSize / 2, discSize / 2],
               declutterMode: 'none',
             }),
-            zIndex: 1,
+            zIndex: markZ,
           }),
         );
       }
@@ -1757,7 +1829,7 @@ export default function LayoutCanvas({
               displacement: [-discSize / 2, discSize / 2],
               declutterMode: 'none',
             }),
-            zIndex: 1,
+            zIndex: markZ,
           }),
         );
       }
@@ -2242,6 +2314,11 @@ export default function LayoutCanvas({
       return enabledOfRef.current?.(kind, id, designed) ?? designed;
     };
     const offColor = theme.palette.text.disabled;
+    // Seen whole, the monitor's site is the ground its robots stand on: zones and equipment turn
+    // neutral there, the graph fades, and all take their colours back close in. Live states and picks keep theirs. Never
+    // dashed, which says out of use.
+    const neutral = theme.palette.text.secondary;
+    const recedes = (resolution: number) => subdued && resolution > NODE_DOT_RESOLUTION;
 
     layers.zones.setStyle((feature, resolution) => {
       const zone = layoutIndex(docRef.current).zones.get(feature.get('featureId'));
@@ -2283,6 +2360,9 @@ export default function LayoutCanvas({
       if (live && !selected) {
         const occupied = live.kind === 'occupied';
         const liveColor = occupied ? theme.palette.primary.main : ZONE_RESERVED_COLOR;
+        // Seen whole, a busy site has dozens of these at once. They keep their colour, hatching and
+        // words, but only outlined, so that what is filled on the map is an alarm.
+        const light = recedes(resolution);
         const styles = [
           new Style({
             fill: new Fill({
@@ -2291,8 +2371,8 @@ export default function LayoutCanvas({
                 : alpha(liveColor, 0.07),
             }),
             stroke: new Stroke({
-              color: liveColor,
-              width: 2.5,
+              color: light ? alpha(liveColor, 0.6) : liveColor,
+              width: light ? 1.5 : 2.5,
               ...(occupied ? {} : { lineDash: [6, 4] }),
             }),
             text: name
@@ -2313,8 +2393,8 @@ export default function LayoutCanvas({
               text: new Text({
                 text: live.label,
                 font: SMALL_LABEL_FONT,
-                fill: new Fill({ color: theme.palette.common.white }),
-                backgroundFill: new Fill({ color: liveColor }),
+                fill: new Fill({ color: light ? liveColor : theme.palette.common.white }),
+                backgroundFill: new Fill({ color: light ? alpha(theme.palette.probe.mapCanvas, 0.85) : liveColor }),
                 padding: [2, 5, 1, 5],
                 offsetY: 10,
                 overflow: true,
@@ -2325,14 +2405,26 @@ export default function LayoutCanvas({
         return styles;
       }
 
+      // On the monitor red is an alarm's, so a restricted zone says no entry by hatching instead.
+      const dark = theme.palette.mode === 'dark';
+      const barred = subdued && zone.taxonomy === 'restricted';
+      const quiet = !selected && (barred || recedes(resolution));
       return new Style({
-        fill: new Fill({ color: alpha(color, theme.palette.mode === 'dark' ? 0.16 : 0.12) }),
-        stroke: new Stroke({ color: selected ? selectedColor : color, width: selected ? 3.5 : 2.5 }),
+        fill: new Fill({
+          color: barred
+            ? hatchFill(alpha(neutral, dark ? 0.3 : 0.22))
+            : quiet
+              ? alpha(neutral, 0.05)
+              : alpha(color, dark ? 0.16 : 0.12),
+        }),
+        stroke: quiet
+          ? new Stroke({ color: alpha(neutral, barred ? 0.8 : 0.4), width: 1.5 })
+          : new Stroke({ color: selected ? selectedColor : color, width: selected ? 3.5 : 2.5 }),
         text: name
           ? new Text({
               text: name,
               font: LABEL_FONT,
-              fill: new Fill({ color }),
+              fill: new Fill({ color: quiet ? neutral : color }),
               stroke: labelHalo(theme.palette.probe.mapCanvas),
               overflow: true,
               ...(selected ? { declutterMode: 'none' as const } : {}),
@@ -2370,7 +2462,7 @@ export default function LayoutCanvas({
 
       // In the fleet view (subdued) the graph is the floor under routes and must be fainter than robots
       // and routes.
-      const base = subdued ? alpha(theme.palette.info.main, 0.3) : theme.palette.info.main;
+      const base = subdued ? alpha(theme.palette.info.main, recedes(resolution) ? 0.2 : 0.3) : theme.palette.info.main;
       const color = selected ? selectedColor : base;
       const lineStyle = new Style({ geometry: line, stroke: new Stroke({ color, width: selected ? 4 : 2.5 }) });
       // The head follows the link's length on screen; a selected link always shows its direction.
@@ -2409,7 +2501,7 @@ export default function LayoutCanvas({
           image: new CircleStyle({
             declutterMode: 'none',
             radius: 2,
-            fill: new Fill({ color: on ? alpha(theme.palette.info.main, 0.6) : offColor }),
+            fill: new Fill({ color: on ? alpha(theme.palette.info.main, 0.35) : offColor }),
           }),
         });
       }
@@ -2514,7 +2606,7 @@ export default function LayoutCanvas({
       });
     });
 
-    layers.equipments.setStyle((feature) => {
+    layers.equipments.setStyle((feature, resolution) => {
       const equipment = layoutIndex(docRef.current).equipments.get(feature.get('featureId'));
       if (!equipment) return undefined;
       const selected = isSelected('equipment', equipment.id);
@@ -2613,7 +2705,8 @@ export default function LayoutCanvas({
         });
       }
 
-      const color = selected ? selectedColor : theme.palette.secondary.main;
+      const quiet = !selected && recedes(resolution);
+      const color = selected ? selectedColor : quiet ? neutral : theme.palette.secondary.main;
       return new Style({
         image: new RegularShape({
           declutterMode: 'none',
@@ -2622,8 +2715,8 @@ export default function LayoutCanvas({
           angle: Math.PI / 4,
           rotation: -equipment.pose.theta,
           rotateWithView: true,
-          fill: new Fill({ color: alpha(color, 0.3) }),
-          stroke: new Stroke({ color, width: 2 }),
+          fill: new Fill({ color: alpha(color, quiet ? 0.15 : 0.3) }),
+          stroke: new Stroke({ color: quiet ? alpha(color, 0.7) : color, width: quiet ? 1.5 : 2 }),
         }),
         text: pointLabel(equipment.label ?? equipment.equipment_type, color, theme.palette.probe.mapCanvas, undefined, selected),
       });

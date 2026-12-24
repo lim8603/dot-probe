@@ -108,6 +108,14 @@
       "system": "系统",
       "other": "其他"
     },
+    "queue": {
+      "behind": "{{count}} 台排队等待",
+      "ring": "{{count}} 台相互等待",
+      "front": "最前 {{robot}}",
+      "frontAlarm": "{{grade}}报警",
+      "frontNoAlarm": "无报警",
+      "longest": "最长 {{time}}"
+    },
     "recovery": {
       "Manual": "需现场复位",
       "Auto": "等待自动恢复"

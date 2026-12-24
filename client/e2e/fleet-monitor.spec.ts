@@ -361,6 +361,60 @@ test('monitor view - the alarm tab "active" shows the standing active set', asyn
   await expect(selected).toContainText('E2E-AMR-002');
 });
 
+test('monitor view - robots stopped behind one another are one alarm row, which names whom they wait behind', async ({ page }) => {
+  const robot = (n: number, status = 'Working') => ({
+    ...WORKING_ROBOT,
+    robot_id: `${n}0000000-0000-4000-8000-000000000000`,
+    serial_number: `E2E-Q-${n}`,
+    status,
+  });
+  const [front, second, third, fourth, alone] = [1, 2, 3, 4, 5].map((n) => robot(n));
+  const stalled = (who: { robot_id: string }, holder: { serial_number: string }, raised: number) => ({
+    ...ACTIVE_ALARMS[0],
+    code: 'robot_drive_stalled',
+    source: who.robot_id,
+    raised_at_ms: raised,
+    params: { variant: 'traffic_node', limit_s: '30', nodes: 'n1', holders: holder.serial_number },
+  });
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [front, second, third, fourth, alone],
+      events: [],
+      alarms: [
+        { ...ACTIVE_ALARMS[0], source: alone.robot_id, raised_at_ms: 100 },
+        stalled(second, front, 1000),
+        stalled(third, second, 2000),
+        stalled(fourth, third, 3000),
+      ],
+    }),
+  );
+  await page.goto('/fleet');
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  const activeStat = opsPanel.locator('[data-stat="active"]');
+  await activeStat.click();
+
+  // Four alarms on two rows; the count stays the alarms'.
+  await expect(activeStat).toContainText('4');
+  const rows = opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  const queue = rows.nth(1);
+  await expect(queue).toContainText(ko.alarm.queue.behind.replace('{{count}}', '3'));
+  await expect(queue).toContainText(ko.alarm.queue.front.replace('{{robot}}', front.serial_number));
+  await expect(queue).toContainText(ko.alarm.queue.frontNoAlarm);
+  for (const waiting of [second, third, fourth]) {
+    await expect(queue.getByRole('button', { name: waiting.serial_number, exact: true })).toBeVisible();
+  }
+
+  // A name goes to that robot, the row itself to the one at the front.
+  await queue.getByRole('button', { name: third.serial_number, exact: true }).click();
+  await expect(queue.getByRole('button', { name: third.serial_number, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await queue.getByText(ko.alarm.queue.frontNoAlarm).click();
+  await page.locator('[data-chip="robot"]').click();
+  await expect(page.getByRole('option', { selected: true })).toContainText(front.serial_number);
+});
+
 test('monitor view - the timeline is seeded from recorded history on connect', async ({ page }) => {
   // The live frame has no alarm events; any pre-connect alarm can only come from the seed.
   await mockFleetSocket(page, frame({ events: [] }));
@@ -1893,6 +1947,119 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
  * must still reach the canvas. Holding the overlay until the background version has answered
  * forces that order.
  */
+/** What the monitor draws for a robot, or for one kind of site object, at a given metres per pixel. */
+async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, resolution: number) {
+  return page.evaluate(
+    ([from, key, res]) => {
+      type Color = string | number[] | CanvasPattern;
+      interface DrawnStyle {
+        getZIndex(): number | undefined;
+        getText(): { getText(): string } | null;
+        getStroke(): { getColor(): Color; getLineDash(): number[] | null } | null;
+        getFill(): { getColor(): Color } | null;
+      }
+      interface Source {
+        getFeatures(): Array<{ get(key: string): unknown }>;
+      }
+      const hook = (
+        window as unknown as {
+          __probeLayoutTest?: Record<string, Source> & {
+            map: { getLayers(): { getArray(): Array<{ getSource?(): unknown; getStyleFunction?(): (f: unknown, r: number) => DrawnStyle | DrawnStyle[] }> } };
+          };
+        }
+      ).__probeLayoutTest;
+      const feature = hook?.[from].getFeatures().find((f) => f.get('featureId') === key);
+      const layer = hook?.map.getLayers().getArray().find((l) => l.getSource?.() === hook[from]);
+      if (!feature || !layer?.getStyleFunction) return null;
+      return [layer.getStyleFunction()(feature, res)].flat().map((style) => ({
+        z: style.getZIndex() ?? 0,
+        text: style.getText()?.getText() ?? null,
+        stroke: String(style.getStroke()?.getColor() ?? ''),
+        dashed: Boolean(style.getStroke()?.getLineDash()?.length),
+        patterned: style.getFill()?.getColor() instanceof CanvasPattern,
+      }));
+    },
+    [source, id, resolution] as const,
+  );
+}
+
+test('monitor map - a robot with an alarm is drawn over the others and named above a caution', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const calm = { ...WORKING_ROBOT, x: 3, y: 2 };
+  // Working, as most robots with an alarm are: the disc's colour says nothing of it.
+  const warned = { ...WORKING_ROBOT, robot_id: '44444444-4444-4444-4444-444444444444', serial_number: 'E2E-AMR-004', x: 7, y: 4 };
+  const urgent = { ...FAULT_ROBOT, x: 5, y: 1 };
+  const cautioned = { ...WORKING_ROBOT, robot_id: '55555555-5555-5555-5555-555555555555', serial_number: 'E2E-AMR-005', x: 6, y: 2 };
+  const alarm = (source: string, grade: string) => ({ ...ACTIVE_ALARMS[0], source, grade });
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [calm, warned, urgent, cautioned],
+      events: [],
+      alarms: [alarm(warned.robot_id, 'Warning'), alarm(urgent.robot_id, 'Emergency'), alarm(cautioned.robot_id, 'Caution')],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  const drawn = async (robot: { robot_id: string }) => (await drawnOnMap(page, 'robots', robot.robot_id, 0.5)) ?? [];
+  const top = async (robot: { robot_id: string }) => Math.max(0, ...(await drawn(robot)).map((style) => style.z));
+  const names = async (robot: { robot_id: string }) =>
+    (await drawn(robot)).flatMap((style) => (style.text === null ? [] : [{ text: style.text, raised: style.z > 1 }]));
+  await expect.poll(async () => (await drawn(warned)).length).toBeGreaterThan(0);
+
+  // Higher grades over lower ones, and any alarm over none.
+  const order = [await top(calm), await top(cautioned), await top(warned), await top(urgent)];
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(new Set(order).size).toBe(4);
+  // One name each. The alarmed ones carry theirs in the raised tag; a caution leaves the usual label.
+  for (const robot of [calm, cautioned, warned, urgent]) expect(await names(robot)).toHaveLength(1);
+  expect((await names(calm))[0].raised).toBe(false);
+  expect((await names(warned))[0]).toEqual({ text: '004', raised: true });
+  expect((await names(urgent))[0]).toEqual({ text: '002', raised: true });
+});
+
+test('monitor map - seen whole the site is drawn neutral, and close in its zones take their colours back', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const zone = (id: string, taxonomy: string) => ({
+    id,
+    name: id,
+    taxonomy,
+    polygon: [[1, 1], [3, 1], [3, 3], [1, 3]],
+  });
+  await page.route('**/api/v1/solutions/*/overlay', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { zones: unknown[] } };
+    body.data.zones = [zone('z-route', 'route'), zone('z-barred', 'restricted')];
+    await route.fulfill({ response, json: body });
+  });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  const outline = async (id: string, resolution: number) => (await drawnOnMap(page, 'zones', id, resolution))?.[0] ?? null;
+  await expect.poll(() => outline('z-route', 1)).not.toBeNull();
+
+  const [whole, close] = [await outline('z-route', 1), await outline('z-route', 0.05)];
+  expect(whole!.stroke).not.toBe(close!.stroke);
+  // Never red, which is an alarm's here, nor dashed, which says out of use.
+  for (const resolution of [1, 0.05]) {
+    const barred = await outline('z-barred', resolution);
+    expect(barred!.patterned).toBe(true);
+    expect(barred!.dashed).toBe(false);
+    expect(barred!.stroke).not.toBe(close!.stroke);
+  }
+});
+
 test('monitor view - an overlay that arrives after the map still draws its zones', async ({
   page,
   request,

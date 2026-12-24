@@ -100,6 +100,7 @@ function frame(robots: MockRobot[]): string {
   const working = robots.filter((r) => r.status === 'Working');
   return JSON.stringify({
     sim_time_ms: 4200,
+    wall_time_ms: Date.now(),
     robots: robots.map((r) => ({
       robot_id: r.id,
       serial_number: r.serial,
@@ -214,10 +215,10 @@ export async function mockStandbyFleet(
  */
 export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promise<void> {
   const first = frame(robots);
-  const next = JSON.stringify({ ...(JSON.parse(first) as object), events: [] });
+  const next = { ...(JSON.parse(first) as object), events: [] };
   await page.routeWebSocket(FLEET_WS_URL, (ws) => {
     ws.send(first);
-    const timer = setInterval(() => ws.send(next), 1_000);
+    const timer = setInterval(() => ws.send(JSON.stringify({ ...next, wall_time_ms: Date.now() })), 1_000);
     ws.onClose(() => clearInterval(timer));
   });
   await page.route(fleetRoute('status$'), (route) => {
