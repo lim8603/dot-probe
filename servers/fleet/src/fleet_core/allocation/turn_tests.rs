@@ -123,8 +123,8 @@ struct Play {
     charge: f64,
     begun: BTreeSet<usize>,
     ended: BTreeSet<usize>,
-    /// The drops that waited for a pick received before them as the withdrawal came:
-    /// their payload was not aboard, sensor or not.
+    /// The drops that waited for work received before them as the withdrawal came: their
+    /// payload was not aboard, sensor or not.
     unfilled: BTreeSet<usize>,
     /// The drops withdrawn before they began whose payload may be aboard.
     kept: Vec<usize>,
@@ -249,11 +249,10 @@ impl Play {
     }
 
     fn withdraw(&mut self) {
-        let picks: Vec<usize> = self
-            .waits(Ask::Pick)
-            .chain(self.waits(Ask::Carry))
+        let waiting: Vec<usize> = (0..3)
+            .filter(|i| self.case.names_robot(*i) && !self.begun.contains(i) && !self.is_over(*i))
             .collect();
-        let unfilled = |drop: &usize| picks.iter().any(|pick| pick < drop);
+        let unfilled = |drop: &usize| waiting.iter().any(|other| other < drop);
         self.unfilled = self.waits(Ask::Drop).filter(unfilled).collect();
         let withdrawn = |drop: &usize| match self.case.withdrawal {
             Withdrawal::None => false,
@@ -390,6 +389,12 @@ impl Play {
         }
         self.core.finish_tick();
         self.check_the_ended();
+        // Whatever ended or was withdrawn, and in which tick.
+        let known = self.core.carrying_robots().contains(&self.robot);
+        if self.remembered && !self.stacked && !known {
+            self.broken
+                .insert("the fleet forgets a payload it put aboard".into());
+        }
     }
 
     fn waits(&self, ask: Ask) -> impl Iterator<Item = usize> + '_ {
