@@ -1075,6 +1075,7 @@ impl FleetCore {
         if let Some(cycle) = self.charge_assignments.remove(&robot) {
             self.note_ended_tasks([cycle.nav_task, cycle.charge_task]);
         }
+        self.back_out_held_since.remove(&robot);
     }
 
     /// A charge that ended as a charge should, at its target or as its charger

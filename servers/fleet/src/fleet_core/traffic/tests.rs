@@ -2254,4 +2254,18 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
         order(vec![turn(second, &["Z1"]), turn(first, &["Z2"])]),
         [second, first]
     );
+    // The bundle of the tick before is what counts: a zone let go of and asked
+    // for again is waited for anew, and one that joined the bundle is not.
+    order(vec![turn(first, &["Z1", "Z2"])]);
+    order(vec![turn(first, &["Z2"]), turn(second, &["Z1"])]);
+    assert_eq!(
+        order(vec![turn(first, &["Z1"]), turn(second, &["Z1"])]),
+        [second, first]
+    );
+    order(vec![turn(first, &["Z1"])]);
+    order(vec![turn(first, &["Z1", "Z2"]), turn(second, &["Z2"])]);
+    assert_eq!(
+        order(vec![turn(second, &["Z2"]), turn(first, &["Z2"])]),
+        [first, second]
+    );
 }

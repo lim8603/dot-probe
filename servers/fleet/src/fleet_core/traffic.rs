@@ -492,12 +492,16 @@ impl FleetCore {
             match waiting.iter().find(|(other, _)| other == robot) {
                 // The other zones of a bundle may come and go with what stands
                 // past them; the robot waits for this one all the while.
-                Some((_, now)) => match (now, &*waited) {
-                    (WaitedFor::Zones(now), WaitedFor::Zones(waited)) => {
-                        now.iter().any(|zone| waited.contains(zone))
-                    }
-                    _ => now == waited,
-                },
+                Some((_, now)) => {
+                    let still = match (now, &*waited) {
+                        (WaitedFor::Zones(now), WaitedFor::Zones(waited)) => {
+                            now.iter().any(|zone| waited.contains(zone))
+                        }
+                        _ => now == waited,
+                    };
+                    waited.clone_from(now);
+                    still
+                }
                 None => match waited {
                     WaitedFor::Node(node) => routes
                         .get(robot)

@@ -3000,6 +3000,17 @@ fn a_row_of_occupied_chargers_is_not_entered_while_its_end_is_held() {
     );
 }
 
+/// Since when a charge's end is held goes with the charge, however it ends: the
+/// next one held is logged by its own time.
+#[test]
+fn how_long_a_charge_is_held_goes_with_the_charge() {
+    let charging = Uuid::new_v4();
+    let (mut core, _) = charging_off_a_line(charging);
+    core.back_out_held_since.insert(charging, 0);
+    core.end_charge_cycle(charging);
+    assert!(core.back_out_held_since.is_empty());
+}
+
 /// A charge at its target is ended only once no other robot holds the dock's
 /// entry node `E`: ended, the robot backs out onto it on its own. While a
 /// robot let drive through `E` holds it, the charge goes on.
