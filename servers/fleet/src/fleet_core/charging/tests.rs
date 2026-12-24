@@ -4290,7 +4290,7 @@ fn a_robot_sent_to_charge_just_before_a_restart_is_let_drive_after_it() {
         handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
             CONTRACT_VERSION,
-            &[],
+            &[capability::CHARGE_CONTACTOR],
         )
     };
     let d = before.begin_tick(&[at(0.0, true)]);
@@ -4333,7 +4333,7 @@ fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_resta
         handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
             CONTRACT_VERSION,
-            &[],
+            &[capability::CHARGE_CONTACTOR],
         )
     };
     let d = before.begin_tick(&[at(0.0, true)]);
@@ -4383,7 +4383,7 @@ fn a_full_report_driving_to_charge_keeps_its_drive_across_a_restart() {
         let mut input = handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
             CONTRACT_VERSION,
-            &[],
+            &[capability::CHARGE_CONTACTOR],
         );
         input.capabilities.add(capability::FULL_FIDELITY_STATE);
         input
