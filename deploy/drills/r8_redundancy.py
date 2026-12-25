@@ -239,6 +239,8 @@ def fleet_env(side: str, key: str) -> dict[str, str]:
         "FLEET_LEASE_TTL_SECS": str(TTL_SECS),
         "FLEET_STUB_ROBOTS": "2",
         "CONDUIT_MQTT_ROBOTS": ROBOT_ID,
+        # The ledger is new: no robot of it is where the fleet last knew it.
+        "FLEET_NEW_PLACE_WAIT_S": "3",
         "RUST_LOG": "info",
     }
     if side == "A":

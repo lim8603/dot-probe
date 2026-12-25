@@ -261,6 +261,7 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     if let Some(v) = &msg.velocity {
         state.velocity = v.vx.hypot(v.vy);
     }
+    state.velocity_unsaid = msg.velocity.is_none();
     state.alarms = msg.alarms.iter().map(alarm_from_pb).collect();
     // Derive the one-bit fault summary from the robot's own alarm report: an alarm
     // that stops the robot sets it, so a robot that reports an E-stop cannot read as

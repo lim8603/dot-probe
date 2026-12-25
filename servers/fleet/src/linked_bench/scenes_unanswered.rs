@@ -110,6 +110,8 @@ async fn waits_for_a_robot() -> (Bench, VdaRobot, VdaRobot) {
     let (near, by) = (robot("VDA-01", (-5.0, 0.0)), robot("VDA-02", (10.0, 5.0)));
     let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(near.clone()), Arc::new(by.clone())];
     let mut bench = Bench::new(line_with_a_spur(), robots, log);
+    bench.knows(&near);
+    bench.knows(&by);
     bench.start_fleet().await;
     bench.pass(Duration::from_secs(2)).await;
     near.lose_reach();
@@ -181,6 +183,7 @@ async fn a_move_of_the_fleets_own_goes_out_while_the_ledger_writes_nothing() {
     let mut bench = Bench::new(crossing(), vec![Arc::new(robot.clone())], log);
     bench.chargers = vec![("dock".to_owned(), (30.0, 0.0))];
     bench.ledger.lag = Duration::from_hours(1);
+    bench.knows(&robot);
     bench.start_fleet().await;
     let out = |_: &Bench| !robot.events().order_id.is_empty();
     bench

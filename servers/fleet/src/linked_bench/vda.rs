@@ -18,7 +18,7 @@ use probe_vda_robot::roster::Roster;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::wire::{BenchRobot, STEP, Wire};
+use super::wire::{BenchRobot, STEP, Strays, Wire};
 use super::{Log, MAP};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
@@ -89,6 +89,16 @@ struct Body {
     out_of_reach: Option<(Instant, bool)>,
     /// It leaves its position out of what it says.
     position_lost: bool,
+    /// Where it says it is, being elsewhere (m).
+    misplaced: Option<(f64, f64)>,
+    /// It goes off on its own, saying nothing of it but its place.
+    strays: Option<Strays>,
+    /// How far that took it (m).
+    strayed: (f64, f64),
+    /// It leaves its speed out of what it says.
+    speed_unsaid: bool,
+    /// A person drives it by hand, and it says so.
+    by_hand: bool,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -127,6 +137,11 @@ impl VdaRobot {
                 said: None,
                 out_of_reach: None,
                 position_lost: false,
+                misplaced: None,
+                strays: None,
+                strayed: (0.0, 0.0),
+                speed_unsaid: false,
+                by_hand: false,
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -148,6 +163,32 @@ impl VdaRobot {
         let mut body = self.body();
         body.note("no longer knows where it is");
         body.position_lost = true;
+    }
+
+    /// Says from now on that it is at `place`, or where it is.
+    pub(super) fn says_it_is_at(&self, place: Option<(f64, f64)>) {
+        let mut body = self.body();
+        body.note(&format!("says from now on that it is at {place:?}"));
+        body.misplaced = place;
+    }
+
+    /// Goes off on its own from now on, or no longer.
+    pub(super) fn strays(&self, strays: Option<Strays>) {
+        let mut body = self.body();
+        body.note(&format!("goes off on its own: {strays:?}"));
+        body.strays = strays;
+    }
+
+    pub(super) fn leaves_out_its_speed(&self) {
+        self.body().speed_unsaid = true;
+    }
+
+    /// Says from now on whether a person drives it by hand.
+    pub(super) fn is_driven_by_hand(&self, by_hand: bool) {
+        let mut body = self.body();
+        body.note(&format!("says a person drives it: {by_hand}"));
+        body.by_hand = by_hand;
+        body.said = None;
     }
 
     /// A person at the robot pauses it, or ends the pause.
@@ -198,6 +239,11 @@ impl BenchRobot for VdaRobot {
     fn step(&self) {
         let mut body = self.body();
         body.robot.tick(STEP.as_secs_f64());
+        if let Some(strays) = body.strays {
+            let step = strays.step(body.robot.events().paused);
+            body.strayed.0 += step.0;
+            body.strayed.1 += step.1;
+        }
         if body.seat.is_none() {
             return;
         }
@@ -275,8 +321,9 @@ impl BenchRobot for VdaRobot {
     }
 
     fn standing(&self) -> (f64, f64) {
-        let at = self.body().state().mobile_robot_position;
-        (at.x, at.y)
+        let mut body = self.body();
+        let at = body.state().mobile_robot_position;
+        (at.x + body.strayed.0, at.y + body.strayed.1)
     }
 
     fn charge(&self) -> f64 {
@@ -366,6 +413,21 @@ impl Body {
         let header = self.header();
         let events = self.robot.events();
         let mut state = json!(self.robot.state(header, events.clone()));
+        for (axis, off) in [("x", self.strayed.0), ("y", self.strayed.1)] {
+            let at = state["mobileRobotPosition"][axis].as_f64();
+            state["mobileRobotPosition"][axis] = json!(at.expect("metres") + off);
+        }
+        if let Some((x, y)) = self.misplaced {
+            state["mobileRobotPosition"]["x"] = json!(x);
+            state["mobileRobotPosition"]["y"] = json!(y);
+        }
+        if self.by_hand {
+            state["operatingMode"] = json!("MANUAL");
+        }
+        if self.speed_unsaid {
+            let fields = state.as_object_mut().expect("a state is an object");
+            fields.remove("velocity");
+        }
         if self.position_lost {
             let fields = state.as_object_mut().expect("a state is an object");
             fields.remove("mobileRobotPosition");

@@ -90,7 +90,8 @@ fn a_robot_paused_for_a_body_is_resumed_once_its_route_ends() {
     assert!(core.shadow_paused.contains_key(&b));
     // The move ends with its route; a move still under way with no route
     // has its route taken back.
-    core.wait_moves.remove(&b);
+    let ended = core.wait_moves.remove(&b).expect("its move");
+    core.note_ended_tasks([ended.task]);
     core.clear_route(b);
     assert!(!core.shadow_paused.contains_key(&b));
     inputs[1].paused = true;

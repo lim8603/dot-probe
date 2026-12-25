@@ -14,8 +14,9 @@ use uuid::Uuid;
 use super::{
     CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HeldOutcome, Interrupt,
     InterruptIntent, Mission, MissionId, PayloadPlace, RobotInput, RobotTaskEvent, TaskId,
-    TaskState, capability,
+    TaskState, capability, stands_still,
 };
+use crate::place_check::PlaceMotion;
 
 /// A mission the fleet took away while a robot may have had some of it. Its order stays
 /// open and nothing more of it goes out.
@@ -331,7 +332,9 @@ impl FleetCore {
     ///
     /// A robot heard without it and with no word of how it ended is taken not to have it
     /// after the window that takes lost work for lost ([`Self::watch_lost_work`]), or at
-    /// once where it says it runs in another boot than it took the task in.
+    /// once where it says it runs in another boot than it took the task in. Not while it
+    /// moves: it may well do the work and not say so. The window counts from where it
+    /// stands, a robot told to stand for that ([`Self::watch_uncommanded`]) too.
     fn hear_of(&self, task: Uuid, out: &mut Out, inputs: &[RobotInput]) -> Heard {
         let now = self.clock.sim_time_ms();
         let for_ms = |since: u64| now.saturating_sub(since);
@@ -350,7 +353,8 @@ impl FleetCore {
             out.without_since_ms = None;
             return Heard::OnIt;
         }
-        if input.settling {
+        let moves = !stands_still(input) || input.placing.motion != PlaceMotion::Stands;
+        if input.settling || moves {
             out.without_since_ms = None;
             return Heard::Nothing;
         }

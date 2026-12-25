@@ -215,6 +215,8 @@ impl FleetCore {
     /// Restored work no robot reclaims fails once the claim window closes.
     pub(super) fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
+        self.uncommanded
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
         for input in inputs {
             self.take_own_task_endings(input);
             let remembered = match self.memory_not_held(input) {
@@ -231,6 +233,7 @@ impl FleetCore {
                 .reported_executing
                 .filter(|task| self.reported_task_variant(input.robot_id, *task) == Some("ended"))
                 .or(remembered);
+            stops.extend(self.watch_uncommanded(input, executing));
             stops.extend(self.judge_reported_task(
                 input.robot_id,
                 executing,
@@ -536,19 +539,33 @@ impl FleetCore {
             },
             (variant, _) => (variant, None),
         };
+        // One found moving on its own keeps its alarm until a person has it, whatever it
+        // says of its work by then.
+        let watch = self.uncommanded.get(&robot_id);
+        let stray = watch.and_then(|watch| watch.stray.clone());
+        let variant = variant.or(stray.as_ref().map(|stray| stray.variant));
         let transition = match variant {
             None => self
                 .alarms
                 .clear(&AlarmCode::new(TASK_MISMATCH_CODE), &source, now_ms),
             Some(variant) => {
                 let detail = match variant {
+                    _ if stray.is_some() => {
+                        "The robot is heard on automatic and moves with no order of the fleet's — see whether a person drives it by hand, and check its mode switch and what it reports"
+                    }
                     "taken" => "The robot reports a task another robot holds — check both",
                     "ended_kept" => {
                         "The robot keeps a task that ended after being told to stop — check it"
                     }
                     _ => "The robot reports a task the fleet does not hold — check it",
                 };
-                let task = executing.map(|t| t.to_string()).unwrap_or_default();
+                let named = stray.as_ref().and_then(|stray| stray.task);
+                let task = executing.or(named).map(|t| t.to_string());
+                let mut params = alarm_params([
+                    ("variant", variant.to_owned()),
+                    ("task", task.unwrap_or_default()),
+                ]);
+                params.extend(stray.into_iter().flat_map(|stray| stray.params));
                 self.alarms.raise(
                     Alarm::new(
                         TASK_MISMATCH_CODE,
@@ -559,10 +576,7 @@ impl FleetCore {
                     )
                     .with_recovery(AlarmRecovery::Auto)
                     .with_origin(AlarmOrigin::Control)
-                    .with_params(alarm_params([
-                        ("variant", variant.to_owned()),
-                        ("task", task),
-                    ])),
+                    .with_params(params),
                 )
             }
         };
@@ -664,7 +678,8 @@ impl FleetCore {
                 // does not name, so a pause of the drive shadow is named too,
                 // and so is one it holds while letting it go would drive a
                 // route the fleet does not hold.
-                paused: self.paused.contains(&input.robot_id)
+                paused: self.is_stray(input.robot_id)
+                    || self.paused.contains(&input.robot_id)
                     || self.shadow_paused.contains_key(&input.robot_id)
                     || self.held_for_restore(input)
                     || (input.paused && self.pause_stands(input)),

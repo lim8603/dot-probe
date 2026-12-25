@@ -371,7 +371,8 @@ impl FleetCore {
 
     /// Whether `input`'s robot does not drive on by itself, whatever route it
     /// holds: it is not heard from, or it stands with a fault, its work stopped, its
-    /// key off automatic, off the network or where it can set off for no node. One
+    /// key off automatic, told to stand for a move of its own, off the network or where it
+    /// can set off for no node. One
     /// standing under an alarm that refuses work counts unless traffic holds it:
     /// such an alarm may only keep it from new work. A robot the fleet brings
     /// back onto the network does not count.
@@ -387,6 +388,7 @@ impl FleetCore {
             && (!input.reported_fault.is_clear()
                 || input.tripped
                 || !input.automatic
+                || self.is_stray(robot)
                 || off_network
                 || !waits
                     && input

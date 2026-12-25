@@ -3124,7 +3124,8 @@ impl FleetGrpc {
                     connected.push(request.clone());
                     sessions.push(
                         crate::session::RobotSession::new(adapter)
-                            .with_serial_number(request.serial_number),
+                            .with_serial_number(request.serial_number)
+                            .with_first_place_checked(),
                     );
                 }
                 Err(e) => tracing::warn!(
@@ -5291,9 +5292,11 @@ async fn settle_payload_handler(
 /// `POST /robots/{id}/breaker/release` — a person who has seen to why a robot
 /// kept failing its work releases its tripped circuit breaker: it is offered
 /// work again, pinned work to it included, and its
-/// `robot_circuit_breaker_tripped` alarm clears. Any access token, as resuming
+/// `robot_circuit_breaker_tripped` alarm clears. A robot whose place is not believed
+/// until a person has seen to it, or that was stopped for moving with no order, is let
+/// go by the same word. Any access token, as resuming
 /// a held mission, which releases it too. Who released it goes into the fleet
-/// database. 409 when the breaker has not tripped; 202 when it is released but
+/// database. 409 when nothing of these holds the robot; 202 when it is released but
 /// the record is not written (no database, or it did not take it).
 async fn release_breaker_handler(
     State(state): State<WsState>,

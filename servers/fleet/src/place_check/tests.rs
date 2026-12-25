@@ -1,0 +1,316 @@
+use super::{
+    COUNTED_FOR, Known, NEW_PLACE_AFTER, PlaceCheck, PlaceMotion, Placing, SETTLES, Said, Stretch,
+};
+use std::time::{Duration, Instant};
+
+/// A robot whose reports come once a second, made as they come unless a test says so.
+struct Heard {
+    check: PlaceCheck,
+    began: Instant,
+    /// Seconds since the first report.
+    at_s: f64,
+    said: Said<'static>,
+}
+
+impl Heard {
+    /// Checked from its first word, last known on `known`.
+    fn first(known: Known) -> Self {
+        let mut check = PlaceCheck::default();
+        check.check_first();
+        check.was_on(known, NEW_PLACE_AFTER);
+        Self {
+            check,
+            began: Instant::now(),
+            at_s: 0.0,
+            said: Said {
+                speed: Some(0.0),
+                automatic: true,
+                top_mps: Some(1.5),
+                ..Said::default()
+            },
+        }
+    }
+
+    /// Believed at `x`, for longer than anything here counts.
+    fn standing_at(x: f64) -> Self {
+        let mut heard = Self::first(at(x));
+        assert_eq!(heard.says(x).unsure, None);
+        heard.at_s += COUNTED_FOR.as_secs_f64();
+        assert_eq!(heard.says(x).unsure, None);
+        heard
+    }
+
+    /// Its report a second later, from `x`.
+    fn says(&mut self, x: f64) -> Placing {
+        self.at_s += 1.0;
+        self.said.at = Some((x, 0.0));
+        self.hear()
+    }
+
+    fn hear(&mut self) -> Placing {
+        let now = self.began + Duration::from_secs_f64(self.at_s);
+        self.check.take(&self.said, now)
+    }
+
+    /// The seconds until it is believed while it says `x`, and the doubts that stood.
+    fn until_believed(&mut self, x: f64) -> (f64, Vec<&'static str>) {
+        let from = self.at_s;
+        let mut doubts = Vec::new();
+        for _ in 0..200 {
+            let placing = self.says(x);
+            doubts.extend(placing.doubt.map(|doubt| doubt.variant));
+            if placing.unsure.is_none() {
+                doubts.dedup();
+                return (self.at_s - from, doubts);
+            }
+            assert_eq!(placing.unsure, Some((x, 0.0)), "both places are kept");
+        }
+        panic!("never believed at {x}: {doubts:?}");
+    }
+}
+
+fn at(x: f64) -> Known {
+    Known {
+        place: Some((x, 0.0)),
+        way: Vec::new(),
+    }
+}
+
+fn along(way: &[Stretch]) -> Known {
+    Known {
+        place: None,
+        way: way.to_vec(),
+    }
+}
+
+const NEW: f64 = NEW_PLACE_AFTER.as_secs_f64();
+
+#[test]
+fn a_place_too_far_to_drive_to_is_not_believed_and_the_way_back_is() {
+    let mut robot = Heard::standing_at(0.0);
+    let away = robot.says(30.0);
+    assert_eq!(away.unsure, Some((30.0, 0.0)));
+    let doubt = away.doubt.expect("it stands");
+    assert_eq!(
+        (doubt.variant, doubt.from, doubt.to, doubt.lasting),
+        ("jumped", (0.0, 0.0), (30.0, 0.0), false)
+    );
+    assert_eq!(away.motion, PlaceMotion::Stands, "a jump is no move");
+    let back = robot.says(0.1);
+    assert_eq!(back.unsure, None);
+    assert!(back.doubt.is_some(), "it is told of for a while");
+    robot.says(0.0);
+    assert_eq!(robot.says(0.0).doubt, None);
+}
+
+/// People set the robot's place anew, or it was wrong before.
+#[test]
+fn a_place_it_jumped_to_is_believed_once_it_holds() {
+    let mut robot = Heard::standing_at(0.0);
+    let (took, doubts) = robot.until_believed(30.0);
+    assert!(
+        (SETTLES.as_secs_f64()..=SETTLES.as_secs_f64() + 1.0).contains(&took),
+        "{took}"
+    );
+    assert_eq!(doubts, ["jumped"]);
+    assert_eq!(robot.says(30.0).doubt, None);
+}
+
+/// A robot that stands holds its place: one that slides on has not found itself.
+#[test]
+fn a_place_that_wanders_is_not_believed_before_it_holds() {
+    let mut robot = Heard::standing_at(0.0);
+    for second in 0..20_u32 {
+        let slid = robot.says(30.0 + 0.5 * f64::from(second));
+        assert!(slid.unsure.is_some(), "{second}");
+    }
+    let (took, _) = robot.until_believed(40.0);
+    assert!(took <= SETTLES.as_secs_f64() + 1.0, "{took}");
+}
+
+#[test]
+fn a_place_that_keeps_jumping_is_believed_again_only_once_a_person_has_seen_to_it() {
+    let mut robot = Heard::standing_at(0.0);
+    for _ in 0..3 {
+        robot.says(30.0);
+        robot.says(0.0);
+    }
+    for _ in 0..100 {
+        let placing = robot.says(0.0);
+        assert!(placing.unsure.is_some());
+        assert!(placing.doubt.expect("it stands").lasting);
+    }
+    robot
+        .check
+        .trust_again(robot.began + Duration::from_secs_f64(robot.at_s));
+    let (took, doubts) = robot.until_believed(0.0);
+    assert!(took <= SETTLES.as_secs_f64() + 1.0, "{took}");
+    assert!(doubts.is_empty(), "{doubts:?}");
+}
+
+/// The wireless held the reports back, and they arrive within a moment.
+#[test]
+fn reports_that_arrive_in_a_bunch_are_judged_by_when_they_were_made() {
+    let mut robot = Heard::standing_at(0.0);
+    robot.said.speed = Some(1.5);
+    robot.said.made_ms = Some(1_000_000);
+    robot.says(0.0);
+    for second in 1..=8_u32 {
+        robot.said.made_ms = Some(1_000_000 + i64::from(second) * 1_000);
+        robot.said.at = Some((1.5 * f64::from(second), 0.0));
+        robot.at_s += 0.01;
+        assert_eq!(robot.hear().unsure, None, "{second}");
+    }
+}
+
+/// A clock set back, or one that stands still, leaves the time between arrivals.
+#[test]
+fn a_robots_clock_that_goes_back_makes_no_jump_of_its_drive() {
+    let mut robot = Heard::standing_at(0.0);
+    robot.said.speed = Some(1.5);
+    for second in 1..=8_u32 {
+        robot.said.made_ms = Some(1_000_000 - i64::from(second) * 60_000);
+        assert_eq!(robot.says(1.5 * f64::from(second)).doubt, None, "{second}");
+    }
+}
+
+/// Nothing the fleet knew speaks for the place: the robot is new, or was moved while it was
+/// off. What it says first may be wrong, and holds as well as a right one.
+#[test]
+fn a_robot_not_where_it_was_known_is_believed_after_a_minute() {
+    for (known, doubt) in [(Known::default(), vec![]), (at(50.0), vec!["moved"])] {
+        let mut robot = Heard::first(known);
+        let (took, doubts) = robot.until_believed(0.0);
+        assert!((NEW..=NEW + 5.0).contains(&took), "{took}");
+        assert_eq!(doubts, doubt);
+
+        // The place of its first half minute was wrong.
+        let mut robot = Heard::first(robot.check.known.clone());
+        for _ in 0..30 {
+            assert_eq!(robot.says(20.0).unsure, Some((20.0, 0.0)));
+        }
+        let (took, doubts) = robot.until_believed(0.0);
+        assert!((NEW - 31.0..=NEW).contains(&took), "{took}");
+        assert!(doubts.is_empty(), "a robot that starts finds itself");
+    }
+}
+
+/// The fleet alone was started again, or the robot booted where it stood, or it came to the
+/// end of the way it was on.
+#[test]
+fn a_robot_where_it_was_known_is_believed_at_once() {
+    let way = [((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 10.0))];
+    for (known, place) in [
+        (at(5.0), (5.4, 0.0)),
+        (along(&way), (4.0, 0.3)),
+        (along(&way), (10.0, 10.0)),
+    ] {
+        let mut robot = Heard::first(known);
+        robot.said.at = Some(place);
+        let heard = robot.hear();
+        assert_eq!((heard.unsure, heard.doubt), (None, None), "{place:?}");
+    }
+    // One under way is not stopped to be looked at.
+    let mut robot = Heard::first(at(50.0));
+    robot.said.at_work = true;
+    robot.said.speed = Some(1.0);
+    assert_eq!(robot.says(3.0).unsure, None);
+}
+
+#[test]
+fn a_robot_that_booted_is_checked_against_where_it_was() {
+    for (says, takes_a_minute) in [(0.2, false), (9.0, true)] {
+        let mut robot = Heard::first(at(0.0));
+        robot.said.boot = Some("one");
+        for _ in 0..70 {
+            assert_eq!(robot.says(0.0).unsure, None);
+        }
+        // Off for long enough to have driven there, which a robot that is off does not.
+        robot.at_s += 300.0;
+        robot.said.boot = Some("two");
+        robot.said.at = None;
+        assert_eq!(robot.hear().unsure, None);
+        let (took, doubts) = robot.until_believed(says);
+        assert_eq!(took >= NEW, takes_a_minute, "{says}: {took}");
+        assert_eq!(doubts.contains(&"moved"), takes_a_minute);
+    }
+}
+
+/// More is known of where it was once it is believed: its own word is newer.
+#[test]
+fn a_robot_believed_already_is_not_doubted_for_what_was_known_before() {
+    let mut robot = Heard::standing_at(0.0);
+    assert!(!robot.check.was_on(at(50.0), NEW_PLACE_AFTER));
+    assert_eq!(robot.says(0.0).doubt, None);
+    assert_eq!(robot.says(0.0).unsure, None);
+}
+
+/// It drove on, or was driven by hand, while nobody heard it.
+#[test]
+fn a_robot_heard_again_where_it_can_have_driven_to_is_believed() {
+    let mut robot = Heard::standing_at(0.0);
+    robot.said.at_work = true;
+    robot.at_s += 20.0;
+    let there = robot.says(25.0);
+    assert_eq!((there.unsure, there.doubt), (None, None));
+    // With no task nothing took it anywhere: it is to hold there.
+    robot.said.at_work = false;
+    robot.at_s += 20.0;
+    assert_eq!(robot.says(25.0).unsure, None, "it came to its end unheard");
+    robot.at_s += 20.0;
+    let (took, doubts) = robot.until_believed(0.0);
+    assert!(took <= SETTLES.as_secs_f64() + 1.0, "{took}");
+    assert!(doubts.is_empty(), "{doubts:?}");
+}
+
+/// What the robot says of its speed and what its places show, together.
+#[test]
+fn a_robot_moves_by_its_places_whatever_speed_it_says() {
+    let cases = [
+        (0.5, Some(0.5), PlaceMotion::Moves, None),
+        (0.5, None, PlaceMotion::MovesUnsaid, None),
+        (
+            0.5,
+            Some(0.0),
+            PlaceMotion::MovesUnsaid,
+            Some("speed_disagrees"),
+        ),
+        (0.0, Some(0.5), PlaceMotion::Stands, None),
+        (0.0, Some(0.0), PlaceMotion::Stands, None),
+    ];
+    for (goes, speed, motion, doubt) in cases {
+        let mut robot = Heard::standing_at(0.0);
+        robot.said.speed = speed;
+        let mut last = Placing::default();
+        for second in 1..=5_u32 {
+            last = robot.says(goes * f64::from(second));
+        }
+        assert_eq!(last.motion, motion, "{goes} {speed:?}");
+        assert_eq!(last.doubt.map(|d| d.variant), doubt, "{goes} {speed:?}");
+    }
+    // Pushed by hand, or of a make that says no speed of its own on any drive.
+    for (automatic, at_work) in [(false, false), (true, true)] {
+        let mut robot = Heard::standing_at(0.0);
+        (robot.said.automatic, robot.said.at_work) = (automatic, at_work);
+        for second in 1..=30_u32 {
+            assert_eq!(robot.says(0.8 * f64::from(second)).doubt, None);
+        }
+    }
+}
+
+/// One that just stopped says it stands in the report that shows its last metre.
+#[test]
+fn a_robot_that_starts_and_stops_does_not_disagree_with_itself() {
+    let mut robot = Heard::standing_at(0.0);
+    let mut x = 0.0;
+    for _ in 0..50 {
+        for speed in [1.0, 1.0, 0.0, 0.0] {
+            robot.said.speed = Some(speed);
+            x += if speed > 0.0 { 1.0 } else { 0.0 };
+            assert_eq!(robot.says(x).doubt, None);
+        }
+        robot.said.speed = Some(0.0);
+        x += 0.4;
+        assert_eq!(robot.says(x).doubt, None);
+    }
+}

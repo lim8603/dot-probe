@@ -11,7 +11,7 @@
 //! another started from the ledger, the robots driving on meanwhile. A scene picks
 //! the moment by what happened ([`Bench::until`]), not by the time.
 //!
-//! After every tick the bench holds the run to six rules, and a broken one fails
+//! After every tick the bench holds the run to seven rules, and a broken one fails
 //! the test with all that was said and done until then. The [`Witness`] says what
 //! really became of the work.
 //!
@@ -24,6 +24,9 @@
 //! - An order whose payload may be aboard ends in no failure and no cancel: it is held,
 //!   for a person to see to the payload.
 //! - No two robots are at the same task.
+//!
+//! - No robot that does as it is told, and says what is so, stands under an alarm that
+//!   its places do not add up or that it moves on its own.
 //!
 //! And no two robots drive into each other: no robot of the bench has a scanner, which
 //! would stop it.
@@ -45,7 +48,8 @@ use uuid::Uuid;
 
 use crate::clock;
 use crate::fleet_core::{
-    CHARGE_SOC_JUMP_CODE, DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, WorldParts,
+    CHARGE_SOC_JUMP_CODE, DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, POSITION_IMPLAUSIBLE_CODE,
+    WorldParts,
 };
 use crate::host_queue::QueuedHost;
 use crate::payload_hold::Settlement;
@@ -66,8 +70,10 @@ mod random;
 mod robot;
 mod scenes;
 mod scenes_giving_way;
+mod scenes_misplaced;
 mod scenes_ours;
 mod scenes_places;
+mod scenes_strays;
 mod scenes_unanswered;
 mod scenes_withdrawn;
 mod vda;
@@ -186,6 +192,9 @@ struct Bench {
     unmoved: HashMap<String, (String, Instant)>,
     /// The fleet may give work up: fail it, or hold it for a person.
     may_give_up: bool,
+    /// A robot says what is not so, or moves on its own: the fleet may stand an alarm that
+    /// it does.
+    may_accuse: bool,
     /// Moves the robots, whether a fleet runs or not.
     legs: tokio::task::JoinHandle<()>,
 }
@@ -228,8 +237,15 @@ impl Bench {
             settled: BTreeSet::new(),
             unmoved: HashMap::new(),
             may_give_up: false,
+            may_accuse: false,
             legs,
         }
+    }
+
+    /// The fleet ran here before, with `robot` standing where it does: on the very first day
+    /// a robot is heard for a minute before its place is believed.
+    fn knows(&mut self, robot: &dyn BenchRobot) {
+        self.ledger.knows_place(robot.id(), robot.standing());
     }
 
     /// Starts a fleet run from what the ledger holds and hands the solution over
@@ -272,7 +288,9 @@ impl Bench {
             let robot = self.robots.iter().find(|r| r.id() == asked.robot_id);
             let port = robot.expect("a robot of the roster").open(layouts);
             let port = Box::new(WatchedPort::new(port, &self.witness));
-            let session = RobotSession::new(port).with_serial_number(asked.serial_number);
+            let session = RobotSession::new(port)
+                .with_serial_number(asked.serial_number)
+                .with_first_place_checked();
             self.fleet().register_robot(session);
         }
         self.tick().await;
@@ -535,6 +553,15 @@ impl Bench {
             if !withdrawn && !self.may_give_up {
                 self.fail(&format!("{ended}, though nothing was wrong with its robot"));
             }
+        }
+        let mut alarms = run.fleet.active_alarms();
+        let accuses = alarms.find(|a| {
+            a.code.as_str() == POSITION_IMPLAUSIBLE_CODE || a.params.contains_key("moved_m")
+        });
+        if let Some(alarm) = accuses.filter(|_| !self.may_accuse) {
+            self.fail(&format!(
+                "a robot is accused that did as it was told and said so: {alarm:?}"
+            ));
         }
         let held = run.fleet.held_missions();
         let mut unasked = held.iter();

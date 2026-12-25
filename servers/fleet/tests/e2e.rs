@@ -306,7 +306,7 @@ fn sync_mission_completes_through_ticks() {
 fn sync_a_state_only_robot_is_reassigned_after_reporting_completion() {
     let (graph, zones) = line_world();
     let mut fleet = SyncFleet::new(graph, zones);
-    let (robot_id, handles) = scripted_robot(&mut fleet, 0.0, 0.0, 1.0);
+    let (robot_id, handles) = scripted_robot(&mut fleet, 20.0, 0.0, 1.0);
 
     fleet
         .submit_mission(nav_mission("B", 20.0, 0.0))

@@ -1,14 +1,15 @@
 use super::super::tests::{
     announcing, back_without, comms_lost_alarm, core_with_service_points, core_with_world,
     declare_pallet, finished, full_fidelity, input, line_world, node, on_boot, order_state,
-    parts_of, silent, stop_sent, task_mismatch, through_the_ledger, tick,
+    parts_of, sent_to, silent, stop_sent, task_mismatch, through_the_ledger, tick,
     transport_past_the_pickup, two_way, with_serial, with_upstream,
 };
 use super::super::{
-    DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, OrderState, RobotInput,
-    RobotTaskEvent, TickDecision, Uuid, order_alarm,
+    DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, Interrupt, OrderState,
+    RobotInput, RobotTaskEvent, TickDecision, Uuid, order_alarm,
 };
 use crate::host_queue::QueuedHost;
+use crate::place_check::PlaceMotion;
 use probe_host_interface::{
     HostCancelKind, HostEndReason, HostOrder, HostOrderState, HostPayloadLocation, HostSystem,
     OrderIntent,
@@ -734,5 +735,67 @@ fn an_order_that_waits_for_its_robot_waits_through_a_swap_a_stop_and_a_quarantin
         sent.stays_open(By::Upstream);
         sent.hears(&let_go(robot, task));
         sent.ended(By::Upstream, &at_the_pickup());
+    }
+}
+
+/// A robot that says it has no work and drives on may well be on what was taken away from
+/// it: that it says nothing of it settles nothing before it stands. Its order would be said
+/// to be over, with the payload where it was.
+#[test]
+fn an_order_taken_away_stays_open_while_its_robot_drives_on_without_a_word_of_it() {
+    for speed_unsaid in [false, true] {
+        for by in ALL {
+            let mut sent = sent(by);
+            let (robot, task) = (sent.robot, sent.task);
+            sent.take_away(by, &on(robot, task));
+            let mut drives = full_fidelity(robot, 5.0);
+            drives.placing.motion = PlaceMotion::MovesUnsaid;
+            if !speed_unsaid {
+                drives.placing.motion = PlaceMotion::Moves;
+                drives.drive.speed = 0.4;
+            }
+            // Found moving with no order, and told to stand, in the meantime.
+            for _ in 0..5 * WINDOW_MS / DEFAULT_TICK_DT_MS {
+                drives.position.0 += 0.08;
+                sent.hears(&drives);
+            }
+            assert!(sent.core.is_stray(robot), "{by:?}");
+            sent.stays_open(by);
+
+            drives.placing.motion = PlaceMotion::Stands;
+            drives.drive.speed = 0.0;
+            drives.paused = true;
+            sent.hears_for(WINDOW_MS - 2 * DEFAULT_TICK_DT_MS, &drives);
+            sent.stays_open(by);
+            sent.hears_for(4 * DEFAULT_TICK_DT_MS, &drives);
+            sent.ended(by, &at_the_pickup());
+        }
+    }
+}
+
+/// Work taken away is no order to its robot: one that names it and drives on past the time
+/// it may take to stop is told to stand, whatever cancels it was sent.
+#[test]
+fn a_robot_that_drives_on_with_work_taken_away_is_told_to_stand() {
+    for by in ALL {
+        let mut sent = sent(by);
+        let (robot, task) = (sent.robot, sent.task);
+        sent.take_away(by, &on(robot, task));
+        let mut drives = on(robot, task);
+        drives.placing.motion = PlaceMotion::Moves;
+        drives.drive.speed = 0.4;
+        let mut paused = 0;
+        for _ in 0..40_000 / DEFAULT_TICK_DT_MS {
+            drives.position.0 += 0.08;
+            let decision = sent.hears(&drives);
+            paused += usize::from(sent_to(&decision, robot, &Interrupt::Pause));
+        }
+        assert!(paused >= 5, "{by:?}: {paused}");
+        assert!(sent.core.is_stray(robot), "{by:?}");
+        assert_eq!(
+            task_mismatch(&sent.core, robot).as_deref(),
+            Some("ended_kept")
+        );
+        sent.stays_open(by);
     }
 }

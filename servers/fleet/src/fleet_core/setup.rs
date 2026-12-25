@@ -97,6 +97,8 @@ impl FleetCore {
             unheard_since_restart: HashMap::new(),
             taken_off: HashMap::new(),
             places_kept: HashMap::new(),
+            places_unsure: HashSet::new(),
+            new_place_after: crate::place_check::NEW_PLACE_AFTER,
             driving_on: HashSet::new(),
             own_moves_restored: HashMap::new(),
             read_back: HashMap::new(),
@@ -212,6 +214,7 @@ impl FleetCore {
             wall_clock: system_wall_ms,
             ended_tasks: (std::collections::VecDeque::new(), HashSet::new()),
             ended_stops: HashMap::new(),
+            uncommanded: HashMap::new(),
             alarms: AlarmManager::new(),
             tick_times: None,
         }

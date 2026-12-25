@@ -78,6 +78,7 @@ pub mod pair;
 pub mod payload_fit;
 pub mod payload_hold;
 pub mod persist;
+pub mod place_check;
 pub mod readiness;
 #[cfg(feature = "serve")]
 pub mod recorder;

@@ -205,7 +205,10 @@ impl FleetCore {
     /// out, as a restored drive called off. The route taken back, or the
     /// answer to the cancel, lets it go. So does the pause of a robot held for
     /// a software update stand, until the hold ends: nothing is to set it
-    /// moving while it is installed.
+    /// moving while it is installed. And so does that of one that moved with no
+    /// order of the fleet's, until a person has it (see [`Self::is_stray`]), and
+    /// of one on work the fleet does not hold or another robot has, which it would
+    /// drive on: a person sees to that, or the robot is off it.
     ///
     /// A cancel out on a route the fleet holds does not make a pause stand:
     /// what traffic grants on that route is still good, and a robot stopped
@@ -221,6 +224,11 @@ impl FleetCore {
             || self.awaits_route_word(input)
             || self.route_word_waits_for_handover(input)
             || self.update_hold_of(input.robot_id).is_some()
+            || self.is_stray(input.robot_id)
+            || input.reported_executing.is_some_and(|task| {
+                let what = self.reported_task_variant(input.robot_id, task);
+                matches!(what, Some("unknown" | "taken"))
+            })
     }
 
     /// Drops from `interrupts` each Resume to a robot whose pause stands (see
@@ -509,7 +517,10 @@ impl FleetCore {
         for input in inputs {
             let place = input.place();
             let current = place.map_or_else(Vec::new, |(x, y)| world.zones_of(x, y));
-            occupancy.extend(current.iter().map(|zone_id| ZoneOccupancy {
+            let unsure = input.placing.unsure;
+            let unsure = unsure.map_or_else(Vec::new, |(x, y)| world.zones_of(x, y));
+            let stands_in = current.iter().chain(&unsure);
+            occupancy.extend(stands_in.map(|zone_id| ZoneOccupancy {
                 zone_id: (*zone_id).to_string(),
                 robot_id: input.robot_id,
             }));
@@ -1063,6 +1074,16 @@ impl FleetCore {
             {
                 holds.take_links_under(spot, robot, world);
             }
+            // It may be where it says it is as well as where it was last believed to be.
+            if let Some((x, y)) = input.placing.unsure {
+                let spot = world.spot(x, y, true);
+                if let Some(node) = spot.node.as_deref() {
+                    holds.take(node, robot);
+                    holds.take_standing(node, robot, world);
+                } else {
+                    holds.take_links_under(&spot, robot, world);
+                }
+            }
             holds.take_reach(&self.unheld_reach(input, world), robot, world);
             if let Some(entry) = self.unheld_entry(input, world) {
                 holds.take(&entry, robot);
@@ -1262,7 +1283,7 @@ impl FleetCore {
                 way.route.get(from..=way.until).unwrap_or_default(),
             ));
         }
-        if !stands_still(input)
+        if self.moves(input)
             && let Some(spot) = self.spot_of(input, world)
             && spot.node.is_none()
         {

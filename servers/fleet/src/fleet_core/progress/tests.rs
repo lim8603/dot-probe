@@ -1,6 +1,6 @@
 use super::super::tests::{
     alarm_on, announcing, cancelled_by_robot, core_on_line, core_with_world, facing_back,
-    full_fidelity, input, line_graph, line_route, nav_mission_to, on_boot, rejoin_core,
+    full_fidelity, input, line_graph, line_route, nav_mission_to, on_boot, rejoin_core, sent_to,
     task_mismatch, tick, with_upstream,
 };
 use super::super::{
@@ -650,4 +650,29 @@ fn a_new_own_move_gets_a_claim_window_of_its_own() {
         core.wait_moves[&robot].task, second,
         "unreported for a window of its own, it is sent again"
     );
+}
+
+/// A robot handed over on work the fleet does not hold, or another robot has, is told to
+/// stand for a person, and the fleet does not let it go: it would drive that work on. Off
+/// the work, it stands for nothing.
+#[test]
+fn a_robot_held_for_work_that_is_not_its_own_stands_until_it_is_off_it() {
+    for taken in [false, true] {
+        let mut core = core_with_world();
+        let (mission, theirs) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        assert!(core.reconcile_binding(theirs, Uuid::new_v4()));
+        let robot = Uuid::new_v4();
+        let mut held = input(robot, 5.0, 0.0, false);
+        held.reported_executing = Some(if taken { theirs } else { Uuid::new_v4() });
+        held.reported_task = held.reported_executing;
+        held.paused = true;
+        let resumed = |core: &mut FleetCore, robots: &[_]| {
+            (0..50).any(|_| sent_to(&tick(core, robots), robot, &Interrupt::Resume))
+        };
+        assert!(!resumed(&mut core, &[held.clone()]), "taken: {taken}");
+        held.reported_executing = None;
+        held.reported_task = None;
+        assert!(resumed(&mut core, &[held]), "taken: {taken}");
+    }
 }

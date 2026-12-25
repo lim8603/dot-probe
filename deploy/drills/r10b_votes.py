@@ -57,6 +57,8 @@ def fleet_env(side: str, key: str, pair_id: str) -> dict[str, str]:
         "FLEET_PAIR_ID": pair_id,
         "FLEET_LEASE_TTL_SECS": str(TTL_SECS),
         "FLEET_SOLUTION_SIGNAL_ADDR": "127.0.0.1:27421",
+        # The ledger is new: no robot of it is where the fleet last knew it.
+        "FLEET_NEW_PLACE_WAIT_S": "3",
         "FLEET_LEDGER_DATABASE_URL": f"postgresql://probe:probe@localhost:5433/{LEDGER_DB}",
         "FLEET_GRPC_ADDR": f"127.0.0.1:{mine['grpc']}",
         "FLEET_HTTP_ADDR": f"127.0.0.1:{mine['http']}",

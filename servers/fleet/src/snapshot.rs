@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::clock;
 use crate::health::{HealthGrade, RobotHealthSnapshot};
+use crate::place_check::Placing;
 use crate::robot_handover::HandoverInput;
 
 /// How long an alarm a robot reported and then dropped stays in
@@ -63,6 +64,9 @@ pub struct RobotSnapshot {
     /// until a report was localized. See ADR-103.
     #[serde(skip)]
     pub last_place: Option<(f64, f64)>,
+    /// What the fleet makes of the place the latest report gave.
+    #[serde(skip)]
+    pub placing: Placing,
     /// Linear velocity (m/s).
     pub velocity: f64,
     /// Reported operating mode: what the physical key says.
@@ -264,6 +268,7 @@ impl RobotSnapshot {
             // Never reported — not "standing at the origin".
             localized: false,
             last_place: None,
+            placing: Placing::default(),
             velocity: 0.0,
             // Never reported: we have not been told which way the key is turned,
             // and "not told" must not read as "automatic".
@@ -412,6 +417,19 @@ impl RobotSnapshot {
         }
         self.fold_alarms(&state.alarms, now);
         self.handover.report.clone_from(&state.handover);
+    }
+
+    /// Folds `state` as [`apply_state`](Self::apply_state) does, the place it gives
+    /// having been checked as `placing`. A place the fleet does not believe is no place
+    /// of the robot's: the robot reads as one that is not localized, known where it was
+    /// last believed to be.
+    pub fn apply_checked(&mut self, state: &RobotStateUpdated, placing: Placing) {
+        self.apply_state(state);
+        if placing.unsure.is_some() {
+            self.localized = false;
+            self.last_place = placing.stands;
+        }
+        self.placing = placing;
     }
 
     /// Takes `alarms` as the latest report's, holding the ones the report before

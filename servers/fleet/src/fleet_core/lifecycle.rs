@@ -51,19 +51,7 @@ impl FleetCore {
             restart_claim_secs: _,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
-        // A ledger reached after boot holds older news than what was settled since.
-        let (laden, confirmed_empty): (Vec<_>, Vec<_>) = (
-            laden
-                .into_iter()
-                .filter(|robot| !self.confirmed_empty.contains(robot))
-                .collect(),
-            confirmed_empty
-                .into_iter()
-                .filter(|robot| !self.laden.contains(robot))
-                .collect(),
-        );
-        self.laden.extend(laden);
-        self.confirmed_empty.extend(confirmed_empty);
+        self.restore_payload_memory(laden, confirmed_empty);
         for external_id in withdrawals {
             if !self.waiting_withdrawals.contains(&external_id) {
                 self.waiting_withdrawals.push(external_id);
@@ -140,6 +128,21 @@ impl FleetCore {
         self.restore_fleet_state(fleet_state);
         self.received_before_restart = received_order;
         self.put_in_order_received();
+    }
+
+    /// Takes back which robots carry a payload and which are known to be empty. A ledger
+    /// reached after boot holds older news than what was settled since.
+    fn restore_payload_memory(
+        &mut self,
+        laden: impl IntoIterator<Item = Uuid>,
+        empty: impl IntoIterator<Item = Uuid>,
+    ) {
+        let mut laden: Vec<Uuid> = laden.into_iter().collect();
+        laden.retain(|robot| !self.confirmed_empty.contains(robot));
+        let mut empty: Vec<Uuid> = empty.into_iter().collect();
+        empty.retain(|robot| !self.laden.contains(robot));
+        self.laden.extend(laden);
+        self.confirmed_empty.extend(empty);
     }
 
     /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.

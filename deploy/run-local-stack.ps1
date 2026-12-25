@@ -502,6 +502,9 @@ function Get-FleetEnv {
         FLEET_STUB_ROBOTS = "2"
         # Fleet -> Solution update-ready signals (Solution's fleet-signal surface).
         FLEET_SOLUTION_SIGNAL_ADDR = "127.0.0.1:27421"
+        # Simulated robots know where they are from their first word, and a fresh ledger
+        # knows none of them: the default minute would hold up every start and drill.
+        FLEET_NEW_PLACE_WAIT_S = "3"
     } + $tlsFleet
     # The signal surface requires a client cert (PROBE_TLS_AGENT_CLIENT_CA below).
     if (-not $Plaintext) { $e += $tlsFleetClient }
