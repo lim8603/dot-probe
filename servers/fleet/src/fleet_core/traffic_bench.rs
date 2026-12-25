@@ -396,6 +396,8 @@ struct Scene {
     /// The robots already sent along a route when a whole-tick run starts,
     /// each with its route.
     sent: Vec<(&'static str, Vec<&'static str>)>,
+    /// Those of [`Self::sent`] on a move to a wait node, not work.
+    to_wait: Vec<&'static str>,
     /// The robots the fleet remembers carrying a payload.
     laden: Vec<&'static str>,
     /// Whether a laden robot gives way.
@@ -424,6 +426,7 @@ impl Scene {
             work_done: WorkDone::WaitNode,
             reroute_after_ms: 0,
             sent: Vec::new(),
+            to_wait: Vec::new(),
             laden: Vec::new(),
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
@@ -462,6 +465,13 @@ impl Scene {
         self.robots.push((name, vec![(LIMIT, vec![route[0]])]));
         self.sent.push((name, route.to_vec()));
         self
+    }
+
+    /// [`Self::sent`] with the robot on a move to the wait node `route` ends at.
+    fn sent_to_wait(self, name: &'static str, route: &[&'static str]) -> Self {
+        let mut scene = self.sent(name, route);
+        scene.to_wait.push(name);
+        scene
     }
 
     /// A robot the fleet remembers carrying a payload; whole-tick runs only.
@@ -752,8 +762,24 @@ impl Scene {
                 .iter_mut()
                 .find(|bot| bot.name == *name)
                 .expect("a robot");
-            let (mission, task) = nav_mission_to(route.last().expect("a route"));
-            core.submit_mission(mission).expect("an order");
+            let target = route.last().expect("a route");
+            let to_wait = self.to_wait.contains(name);
+            let task = if to_wait {
+                let task = Uuid::new_v4();
+                let node = (*target).to_owned();
+                let wait = ParkMove {
+                    task,
+                    node,
+                    accepted: false,
+                    keeps_off_ends: false,
+                };
+                core.wait_moves.insert(bot.id, wait);
+                task
+            } else {
+                let (mission, task) = nav_mission_to(target);
+                core.submit_mission(mission).expect("an order");
+                task
+            };
             let route: Vec<String> = route.iter().map(|n| (*n).to_owned()).collect();
             core.take_route(bot.id, task, route.clone(), places[&bot.at]);
             core.confirm_dispatch(task, bot.id);
@@ -780,7 +806,9 @@ impl Scene {
                 released: 0,
                 cancelled: false,
             });
-            waiting.insert(task, name);
+            if !to_wait {
+                waiting.insert(task, name);
+            }
         }
     }
 }
@@ -1562,6 +1590,37 @@ fn facing_no_way_round() {
                 "{outcome:#?}"
             );
             assert_eq!(outcome.aside, BTreeSet::from([aside]), "{outcome:#?}");
+        }
+    }
+}
+
+/// TC-12 with both robots on their way to wait nodes, `G` and `O`: no order
+/// would end the ring, so one gives way, once, to the wait node off its end of
+/// the lane and stays there, and the other drives to its own.
+#[test]
+fn moves_to_wait_nodes_facing_no_way_round() {
+    for (by_e1, by_e2, aside, at) in [(false, true, "B", "W2"), (true, false, "A", "W1")] {
+        let (mut nodes, links) = entry_pair_with_spurs(by_e1, by_e2);
+        for node in nodes.iter_mut().filter(|n| n.id == "G" || n.id == "O") {
+            node.service_point = true;
+        }
+        let scene = Scene::new(nodes, &links, Vec::new())
+            .sent_to_wait("A", &["E1", "E2", "G"])
+            .sent_to_wait("B", &["E2", "E1", "O"]);
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "{outcome:#?}"
+            );
+            assert_eq!(
+                outcome.cancels,
+                BTreeMap::from([(aside, 1)]),
+                "{outcome:#?}"
+            );
+            assert!(outcome.stood[aside].contains(at), "{outcome:#?}");
+            let (other, own) = if aside == "A" { ("B", "O") } else { ("A", "G") };
+            assert!(outcome.stood[other].contains(own), "{outcome:#?}");
         }
     }
 }

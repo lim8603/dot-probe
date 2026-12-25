@@ -34,7 +34,8 @@ struct Asked<'a> {
 impl FleetCore {
     /// Whether `robot`'s drive as `task`, a drive of the fleet's own, may give
     /// way (see [`Self::give_way`]): a charge trip or a move to a wait node. A
-    /// park move before a swap must reach the new route network.
+    /// park move before a swap must reach the new route network, and a rejoin
+    /// waits for no robot: it goes out only once its whole way is free.
     fn may_give_way_off_own_drive(&self, robot: Uuid, task: Uuid) -> bool {
         self.charge_trip_to(robot, task).is_some()
             || self.wait_moves.get(&robot).is_some_and(|m| m.task == task)

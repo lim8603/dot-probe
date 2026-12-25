@@ -411,3 +411,55 @@ fn a_rejoin_called_off_unheard_keeps_the_zone_it_was_sent_into() {
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(kept[0].standing, [robot]);
 }
+
+/// A rejoin under way waits for no robot in traffic, and so is in no ring of
+/// waits to be sent round or asked to give way: its first release reaches the
+/// one node of its route, and it goes out only once its way there is free.
+/// Another robot waits for it, and is let on once it has gone.
+#[test]
+fn a_rejoin_under_way_waits_for_no_robot_and_closes_no_ring() {
+    let mut core = rejoin_core(None);
+    let other = Uuid::new_v4();
+    let mut robots = [
+        facing_back(Uuid::new_v4(), (9.4, 0.0), CONTRACT_VERSION),
+        handed_over(input(other, 0.0, 0.0, true), CONTRACT_VERSION, &[]),
+    ];
+    let robot = robots[0].robot_id;
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    let rejoin = sent
+        .dispatches
+        .iter()
+        .find(|d| d.spec.rejoin)
+        .expect("the rejoin is sent");
+    let release = &core.releases[&robot];
+    assert_eq!(release.until + 1, core.routes[&robot].len(), "let go whole");
+    core.confirm_dispatch(rejoin.task_uuid, robot);
+    robots[0].available = false;
+    robots[0].run_state = RobotRunState::Navigating;
+    robots[0].reported_task = Some(rejoin.task_uuid);
+    robots[0].reported_executing = Some(rejoin.task_uuid);
+    robots[0].route_next = Some(0);
+    robots[0].release = Some(ReleaseHeld::dispatched(0));
+
+    let (mission, work) = nav_mission_to("B");
+    core.submit_mission(mission).expect("a mission");
+    let d = tick(&mut core, &robots);
+    let taken = d.dispatches.iter().find(|d| d.task_uuid == work);
+    assert_eq!(taken.map(|d| d.spec.released_until), Some(Some(0)), "{d:?}");
+    core.confirm_dispatch(work, other);
+    robots[1].available = false;
+    robots[1].run_state = RobotRunState::Navigating;
+    robots[1].reported_executing = Some(work);
+    robots[1].route_next = Some(1);
+    robots[1].release = Some(ReleaseHeld::dispatched(0));
+    for round in 0..5 {
+        let d = tick(&mut core, &robots);
+        assert_eq!(core.node_waits[&other].holders, [robot], "round {round}");
+        assert!(!core.node_waits.contains_key(&robot), "round {round}");
+        assert!(!core.traffic_waits.contains_key(&robot), "round {round}");
+        assert!(core.traffic_rings.is_empty(), "round {round}");
+        assert!(d.interrupts.is_empty(), "round {round}: {d:?}");
+    }
+}
