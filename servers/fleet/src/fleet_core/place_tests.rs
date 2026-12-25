@@ -11,8 +11,8 @@ use probe_world::RouteGraph;
 use super::dispatch::Unsent;
 use super::restart_state::LAST_PLACE;
 use super::tests::{
-    charge_input, core_with_world, handed_over, input, line_world, node, off_graph_alarm, sent_to,
-    standing_across, through_the_ledger, two_way, wait_core,
+    charge_input, core_with_world, handed_over, hold_release, input, line_world, node,
+    off_graph_alarm, sent_to, standing_across, through_the_ledger, two_way, wait_core,
 };
 use super::{
     CONTRACT_VERSION, FIELD_STOP_PUSH_AFTER_MS, FleetCore, Interrupt, NodeWait, RobotFaultState,
@@ -190,6 +190,42 @@ fn a_charger_and_a_wait_node_under_a_lost_robot_are_not_free() {
         let inputs = [lost(robot, was), idle.clone()];
         let found = core.free_wait_node(&idle, &inputs);
         assert_eq!(found.as_deref(), Some(node), "{was:?}");
+    }
+}
+
+/// Nor are they while a robot says that it is there and is not believed, or was let drive
+/// to them and has not been heard since: it may stand there.
+#[test]
+fn a_charger_and_a_wait_node_a_robot_may_stand_at_are_not_free() {
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for not_believed in [true, false] {
+        for charges in [true, false] {
+            let mut core = wait_core();
+            let mut may = lost(robot, Some((0.0, 0.0)));
+            let to = if charges { 20.0 } else { 10.0 };
+            if not_believed {
+                may.placing.unsure = Some((to, 0.0));
+            } else {
+                let mut way = ["A", "M", "B"].map(str::to_owned).to_vec();
+                way.truncate(if charges { 3 } else { 2 });
+                let end = way.len() - 1;
+                hold_release(&mut core, robot, Uuid::new_v4(), way, end);
+                may.silent = true;
+                core.keep_unheard_ways(std::slice::from_ref(&may));
+                core.clear_route(robot);
+                assert!(core.unheard_ways.contains_key(&robot));
+            }
+            if charges {
+                let low = charge_input(other, 10.0, 0.0, true, 0.1, vec![]);
+                let picked = core.pick_free_charger(&low, &[may, low.clone()]);
+                assert!(picked.is_none(), "{not_believed}");
+            } else {
+                // The site's other wait node is `A`, where the robot stood.
+                let idle = charge_input(other, 20.0, 0.0, true, 0.95, vec![]);
+                let found = core.free_wait_node(&idle, &[may, idle.clone()]);
+                assert_eq!(found, None, "{not_believed}");
+            }
+        }
     }
 }
 

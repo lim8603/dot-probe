@@ -125,27 +125,33 @@ impl FleetCore {
         }
     }
 
-    /// The verdict on `input`'s robot where it has not been localized for the
-    /// drive-stall limit; until then it may be starting up or finding a lost pose again.
-    /// Left out while it is faulted or raises an alarm that refuses work, which names
-    /// what stops it, as in [`Self::watch_drive_stalls`]; one not heard is named by the
-    /// comms alarm.
-    fn long_not_localized(&self, input: &RobotInput) -> Option<OffGraphText> {
+    /// The time (ms) after which a robot that is not localized is taken not to find its
+    /// pose by itself, where `input`'s has been so for as long: the drive-stall limit, and
+    /// for one that has just started the time it is heard for before it is believed.
+    pub(super) fn lost_for_long(&self, input: &RobotInput) -> Option<u64> {
         let since = self.not_localized_since.get(&input.robot_id)?;
-        let named = !input.reported_fault.is_clear()
-            || input
-                .reported_alarms
-                .iter()
-                .any(ReportedAlarm::refuses_work);
-        let lasted = self.clock.sim_time_ms().saturating_sub(*since);
-        // One that has just started is heard for a while before it is believed.
         let starting = if input.placing.settling {
             u64::try_from(self.new_place_after.as_millis()).unwrap_or(u64::MAX)
         } else {
             0
         };
         let limit_ms = self.drive_stall_timeout_ms.saturating_add(starting);
-        if named || lasted < limit_ms {
+        let lasted = self.clock.sim_time_ms().saturating_sub(*since);
+        (lasted >= limit_ms).then_some(limit_ms)
+    }
+
+    /// The verdict on `input`'s robot where it has not been localized for long (see
+    /// [`Self::lost_for_long`]). Left out while it is faulted or raises an alarm that
+    /// refuses work, which names what stops it, as in [`Self::watch_drive_stalls`]; one
+    /// not heard is named by the comms alarm.
+    fn long_not_localized(&self, input: &RobotInput) -> Option<OffGraphText> {
+        let limit_ms = self.lost_for_long(input)?;
+        let named = !input.reported_fault.is_clear()
+            || input
+                .reported_alarms
+                .iter()
+                .any(ReportedAlarm::refuses_work);
+        if named {
             return None;
         }
         let limit = (limit_ms / 1000).to_string();
