@@ -92,22 +92,42 @@ function tripDrain(t: FleetT, params: Params): Params {
   return { ...params, drain };
 }
 
+/**
+ * The robots with nothing to do that stand on chargers this one could use, in words
+ * (`on_chargers`): none when the fleet names no `holders`, so the sentence reads without them.
+ */
+function chargerHolders(t: FleetT, params: Params): Params {
+  const holders = params?.holders;
+  return { ...params, on_chargers: holders ? t('alarm.onChargers', { holders }) : '' };
+}
+
+/** Codes with values the console puts into words before the sentence takes them. */
+const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
+  robot_charge_failed: chargeFailReason,
+  robot_charge_trip_late: tripDrain,
+  robot_charge_waiting: chargerHolders,
+};
+
 /** A robot's id as the fleet writes it into a sentence value. */
 const ROBOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Robot ids among the values, as the robots' names: an id is not something a person reads. A key
  * does not tell an id apart (`robot` is an id on one code, a serial or a time zone on others), so
- * only a value shaped as an id is replaced. One the roster does not know reads as its start, as an
- * alarm's subject does.
+ * only a value shaped as an id is replaced, alone or in a list of robots (`AMR-1, <id>`), where the
+ * fleet writes the id of one without a serial. One the roster does not know reads as its start, as
+ * an alarm's subject does.
  */
 function robotNames(params: Params, robotName: ((robotId: string) => string | null) | undefined): Params {
   if (!params) return params;
   let out: Record<string, string> | null = null;
   for (const [key, value] of Object.entries(params)) {
-    if (!ROBOT_ID.test(value)) continue;
+    const parts = value.split(', ');
+    if (!parts.some((part) => ROBOT_ID.test(part))) continue;
     out ??= { ...params };
-    out[key] = robotName?.(value) ?? value.slice(0, 8);
+    out[key] = parts
+      .map((part) => (ROBOT_ID.test(part) ? (robotName?.(part) ?? part.slice(0, 8)) : part))
+      .join(', ');
   }
   return out ?? params;
 }
@@ -193,12 +213,7 @@ export function alarmSentence(
 ): string | null {
   if (code) {
     const timed = robotNames(localTimes(withoutEmpty(params)), robotName);
-    const values =
-      code === 'robot_charge_failed'
-        ? chargeFailReason(t, timed)
-        : code === 'robot_charge_trip_late'
-          ? tripDrain(t, timed)
-          : timed;
+    const values = WORDED_VALUES[code]?.(t, timed) ?? timed;
     const key = `alarm.message.${code}`;
     const context = variantOf(code, params);
     // Asked without values, i18next hands back the words with their slots as written.
