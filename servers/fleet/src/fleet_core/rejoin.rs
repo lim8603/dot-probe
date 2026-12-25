@@ -348,7 +348,7 @@ impl FleetCore {
             .rejoin_moves
             .iter()
             .filter(|(robot, rejoin)| {
-                !rejoin.accepted && Self::free_for_own_move(**robot, rejoin.task, inputs)
+                !rejoin.accepted && self.may_send_own_move(**robot, rejoin.task, inputs)
             })
             .map(|(robot, rejoin)| (*robot, rejoin.clone()))
             .collect();

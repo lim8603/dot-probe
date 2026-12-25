@@ -160,43 +160,57 @@ fn work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily() {
     assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
 }
 
-/// No answer to a move of the fleet's own says nothing of whether its robot drives it:
-/// the way stays held, and another robot is not let onto it. The move is sent again
-/// until it is answered.
-#[test]
-fn a_move_of_the_fleets_own_keeps_its_way_though_no_answer_comes() {
-    let nodes = vec![
-        node("A", 0.0, 0.0),
-        node("M", 10.0, 0.0),
-        node("B", 20.0, 0.0),
-        node("C", 10.0, 10.0),
-    ];
-    let links = [
-        two_way("AM", "A", "M"),
-        two_way("MB", "M", "B"),
-        two_way("MC", "M", "C"),
-    ];
-    let graph = RouteGraph::from_nodes_and_links(nodes, &links.concat());
-    for kind in ["park", "wait", "rejoin", "charge"] {
-        let mut core = FleetCore::new(
+/// A robot on a move of the fleet's own from A over M to N, let go to its end, and
+/// another at B given work at C, whose way crosses it at N and which is held at B.
+struct OwnMoveCrossed {
+    core: FleetCore,
+    mover: RobotInput,
+    sent: Uuid,
+    way: Vec<String>,
+    across: RobotInput,
+}
+
+impl OwnMoveCrossed {
+    /// The moves of the fleet's own that drive a way of more than one node.
+    const KINDS: [&str; 3] = ["park", "wait", "charge"];
+
+    fn core() -> FleetCore {
+        let nodes = vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("N", 20.0, 0.0),
+            node("B", 30.0, 0.0),
+            node("C", 20.0, 10.0),
+        ];
+        let links = [
+            two_way("AM", "A", "M"),
+            two_way("MN", "M", "N"),
+            two_way("NB", "N", "B"),
+            two_way("NC", "N", "C"),
+        ];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &links.concat());
+        FleetCore::new(
             Box::new(GreedyScheduler::new()),
             Box::new(AstarRouter::new(graph.clone())),
             Box::new(BasicTrafficManager::new()),
         )
-        .with_world(graph.clone(), Vec::new())
-        .with_charger(Box::new(StubCharger::new("dock", (10.0, 0.0), 7_000.0)))
-        .with_energy_policy(0.3, 0.9);
+        .with_world(graph, Vec::new())
+        .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9)
+    }
+
+    fn new(kind: &str) -> Self {
+        let mut core = Self::core();
         let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
-        let sent_to_m = ParkMove {
+        let to_n = ParkMove {
             task: Uuid::new_v4(),
-            node: "M".to_owned(),
+            node: "N".to_owned(),
             accepted: false,
             keeps_off_ends: false,
         };
         match kind {
-            "park" => drop(core.park_moves.insert(robot, sent_to_m)),
-            "wait" => drop(core.wait_moves.insert(robot, sent_to_m)),
-            "rejoin" => drop(core.rejoin_moves.insert(robot, sent_to_m)),
+            "park" => drop(core.park_moves.insert(robot, to_n)),
+            "wait" => drop(core.wait_moves.insert(robot, to_n)),
             _ => {}
         }
         let charge = kind == "charge";
@@ -208,33 +222,153 @@ fn a_move_of_the_fleets_own_keeps_its_way_though_no_answer_comes() {
                 &[capability::CHARGE_CONTACTOR],
             )
         };
-        let across = handed_over(input(other, 20.0, 0.0, true), CONTRACT_VERSION, &[]);
+        let across = handed_over(input(other, 30.0, 0.0, true), CONTRACT_VERSION, &[]);
         let robots = [mover.clone(), across.clone()];
-        let sent = tick(&mut core, &robots).dispatches;
-        let ours = sent.iter().find(|d| d.robot_id == robot).expect("a move");
+        let out = tick(&mut core, &robots).dispatches;
+        let sent = out.iter().find(|d| d.robot_id == robot).expect("a move");
+        let sent = sent.task_uuid;
         let way = core.route_of(robot).expect("a way").to_vec();
-        assert_eq!(core.releases[&robot].until, way.len() - 1, "{kind}: let go");
-        let (work, onto_m) = nav_mission_to("C");
+        assert_eq!(way, ["A", "M", "N"], "{kind}");
+        assert_eq!(core.releases[&robot].until, 2, "{kind}: let go");
+        core.set_awaited_answers([(sent, robot)].into());
+        let (work, crossing) = nav_mission_to("C");
         core.submit_mission(work).unwrap();
-        let sent = tick(&mut core, &robots).dispatches;
-        assert!(sent.iter().any(|d| d.robot_id == other), "{kind}: {sent:?}");
-        core.confirm_dispatch(onto_m, other);
-        assert_eq!(core.releases[&other].until, 0, "{kind}: M is the move's");
-
-        core.dispatch_unanswered(ours.task_uuid, robot);
-        assert_eq!(core.route_of(robot), Some(way.as_slice()), "{kind}");
+        let out = tick(&mut core, &robots).dispatches;
+        assert!(out.iter().any(|d| d.robot_id == other), "{kind}: {out:?}");
+        core.confirm_dispatch(crossing, other);
+        assert_eq!(core.releases[&other].until, 0, "{kind}: N is the move's");
         let across = RobotInput {
             available: false,
-            reported_task: Some(onto_m),
-            reported_executing: Some(onto_m),
+            reported_task: Some(crossing),
+            reported_executing: Some(crossing),
             ..across
         };
-        let again = tick(&mut core, &[mover, across]).dispatches;
-        assert_eq!(core.releases[&other].until, 0, "{kind}: let onto M");
-        assert!(
-            again.iter().any(|d| d.task_uuid == ours.task_uuid),
-            "{kind}: sent again: {again:?}"
-        );
+        Self {
+            core,
+            mover,
+            sent,
+            way,
+            across,
+        }
+    }
+
+    /// Ticks with the mover come as far as M, and says whether its move went out again.
+    fn tick_at_m(&mut self) -> bool {
+        self.mover.position = (10.0, 0.0);
+        let robots = [self.mover.clone(), self.across.clone()];
+        let out = tick(&mut self.core, &robots).dispatches;
+        out.iter().any(|d| d.task_uuid == self.sent)
+    }
+
+    fn assert_way_kept(&self, kind: &str) {
+        let robot = self.mover.robot_id;
+        let way = self.core.route_of(robot);
+        assert_eq!(way, Some(self.way.as_slice()), "{kind}");
+        assert_eq!(self.core.releases[&robot].until, 2, "{kind}: let go less");
+        let until = self.core.releases[&self.across.robot_id].until;
+        assert_eq!(until, 0, "{kind}: another robot is let onto N");
+    }
+}
+
+/// A robot may set off on a move of the fleet's own before its answer is in. The way it
+/// was sent on is held as sent until then: planned again from where the robot has come
+/// to, it would be let go anew behind the robots waiting for it, and they onto it.
+#[test]
+fn a_move_of_the_fleets_own_keeps_the_way_it_was_sent_on_until_its_answer() {
+    for kind in OwnMoveCrossed::KINDS {
+        let mut rig = OwnMoveCrossed::new(kind);
+        for _ in 0..3 {
+            assert!(!rig.tick_at_m(), "{kind}: sent again");
+            rig.assert_way_kept(kind);
+        }
+        rig.core.set_awaited_answers([].into());
+        rig.core.confirm_dispatch(rig.sent, rig.mover.robot_id);
+        assert!(!rig.tick_at_m(), "{kind}: sent again once taken");
+        rig.assert_way_kept(kind);
+    }
+}
+
+/// A rejoin whose answer is out is neither sent again nor withdrawn as another robot
+/// comes to stand on its node: its robot may be driving onto it.
+#[test]
+fn a_rejoin_keeps_its_node_until_its_answer() {
+    let mut core = OwnMoveCrossed::core();
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let task = Uuid::new_v4();
+    let to_m = ParkMove {
+        task,
+        node: "M".to_owned(),
+        accepted: false,
+        keeps_off_ends: false,
+    };
+    core.rejoin_moves.insert(robot, to_m);
+    let mover = handed_over(input(robot, 10.0, 3.0, false), CONTRACT_VERSION, &[]);
+    let out = tick(&mut core, std::slice::from_ref(&mover)).dispatches;
+    assert!(out.iter().any(|d| d.task_uuid == task), "{out:?}");
+    core.set_awaited_answers([(task, robot)].into());
+    let on_m = handed_over(input(other, 10.0, 0.0, false), CONTRACT_VERSION, &[]);
+    let robots = [mover, on_m];
+    for held in ["awaited", "unanswered"] {
+        let out = tick(&mut core, &robots).dispatches;
+        assert!(out.is_empty(), "{held}: {out:?}");
+        assert!(core.rejoin_moves.contains_key(&robot), "{held}: withdrawn");
+        let way = core.route_of(robot).map(<[String]>::to_vec);
+        assert_eq!(way, Some(vec!["M".to_owned()]), "{held}");
+        core.set_awaited_answers([].into());
+        core.dispatch_unanswered(task, robot);
+    }
+}
+
+/// A restart reads back that the answer to a move of the fleet's own was still to come:
+/// the move is not sent again before its robot is heard, and only to one without it.
+#[test]
+fn a_move_of_the_fleets_own_read_back_unanswered_waits_for_its_robot() {
+    for kind in OwnMoveCrossed::KINDS {
+        for took_it in [true, false] {
+            let mut rig = OwnMoveCrossed::new(kind);
+            let mut rows = rig.core.fleet_state_rows();
+            rows.reverse();
+            rig.core = OwnMoveCrossed::core();
+            rig.core.restore_fleet_state(rows);
+            rig.mover.heard = false;
+            assert!(!rig.tick_at_m(), "{kind}: sent before its robot is heard");
+            rig.mover.heard = true;
+            if took_it {
+                rig.mover.reported_task = Some(rig.sent);
+                rig.mover.reported_executing = Some(rig.sent);
+            }
+            assert_eq!(rig.tick_at_m(), !took_it, "{kind}: took it {took_it}");
+        }
+    }
+}
+
+/// No answer to a move of the fleet's own says nothing of whether its robot drives it:
+/// the way stays held until the robot is heard. One that runs the move took it; one
+/// heard steadily without it did not, and is sent it again.
+#[test]
+fn a_move_of_the_fleets_own_keeps_its_way_though_no_answer_comes() {
+    for kind in OwnMoveCrossed::KINDS {
+        for took_it in [true, false] {
+            let mut rig = OwnMoveCrossed::new(kind);
+            let robot = rig.mover.robot_id;
+            rig.core.set_awaited_answers([].into());
+            rig.core.dispatch_unanswered(rig.sent, robot);
+            for silent in [false, true] {
+                rig.mover.silent = silent;
+                assert!(!rig.tick_at_m(), "{kind}: sent again");
+                rig.assert_way_kept(kind);
+            }
+            rig.mover.silent = false;
+            if took_it {
+                rig.mover.reported_task = Some(rig.sent);
+                rig.mover.reported_executing = Some(rig.sent);
+            }
+            assert_eq!(rig.tick_at_m(), !took_it, "{kind}: took it {took_it}");
+            if took_it {
+                rig.assert_way_kept(kind);
+            }
+            assert!(!rig.core.unanswered.contains_key(&rig.sent), "{kind}");
+        }
     }
 }
 
