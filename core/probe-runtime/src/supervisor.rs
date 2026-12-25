@@ -13,7 +13,10 @@
 //! The time it slept through still counts against a thread that did not beat, as far as
 //! another thread's beats show that the threads could run in it: a check for each whole
 //! period of beats the other made. The clock alone cannot say so, as a host that stood
-//! still passes for a thread that did.
+//! still passes for a thread that did. How many beats fill a period is learned from the
+//! checks made on time, and counts once they cover as long as a stall takes to be
+//! declared: learned from less, a thread's first few beats would pass for a period, and
+//! a robot whose threads run would be stopped.
 
 use std::time::Duration;
 
@@ -151,6 +154,7 @@ async fn supervisor_task(
     let mut due = Instant::now();
     let mut checked = due;
     let mut counts = vec![0; monitored.len()];
+    let mut learned_from = 0;
 
     tracing::info!(
         "Supervisor started (monitoring {} threads, interval={}ms)",
@@ -183,11 +187,15 @@ async fn supervisor_task(
         let on_time = slept < period * 3 / 2;
         // A thread with no beat adds nothing to the most that another made.
         let mut others = 0;
+        let learned = learned_from >= config.max_stall_count;
         for (thread, count) in monitored.iter().zip(&mut counts) {
             *count = thread.heartbeat.count();
-            others = others.max(thread.checks_beaten(*count));
+            if learned {
+                others = others.max(thread.checks_beaten(*count));
+            }
         }
         let missed = checks_missed(slept, period, others);
+        learned_from = learned_from.saturating_add(u32::from(on_time));
 
         for (thread, &current) in monitored.iter_mut().zip(&counts) {
             if on_time {
@@ -362,7 +370,7 @@ mod tests {
             ],
             shutdown.clone(),
         );
-        for _ in 0..50 {
+        for _ in 0..150 {
             stalls.beat();
             beating(&runs, 10).await;
         }
@@ -412,6 +420,34 @@ mod tests {
             tokio::task::yield_now().await;
             assert!(!shutdown.is_triggered());
         }
+        shutdown.trigger();
+    }
+
+    /// What a thread beats in a check is not known from its first ones: beside one that has
+    /// barely started, a few beats after the process stood still would look like many
+    /// checks, and stop a robot whose threads run.
+    #[tokio::test(start_paused = true)]
+    async fn a_first_check_with_hardly_a_beat_condemns_no_thread_after_a_stall() {
+        let shutdown = ShutdownSignal::new();
+        let (second, first) = (Heartbeat::new(), Heartbeat::new());
+        let _supervising = spawn(
+            SupervisorConfig::default(),
+            vec![
+                ("second".into(), second.clone()),
+                ("first".into(), first.clone()),
+            ],
+            shutdown.clone(),
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        first.beat();
+        second.beat();
+        tokio::time::sleep(Duration::from_millis(110)).await;
+        for _ in 0..5 {
+            first.beat();
+        }
+        tokio::time::advance(Duration::from_millis(1_200)).await;
+        tokio::task::yield_now().await;
+        assert!(!shutdown.is_triggered());
         shutdown.trigger();
     }
 
