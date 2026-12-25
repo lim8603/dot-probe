@@ -1,0 +1,113 @@
+//! What the bench knows of a robot whatever protocol it speaks, and the wire
+//! between it and the fleet.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::FleetInterfacePort;
+use uuid::Uuid;
+
+use crate::bundle_shelf::BundleShelf;
+use crate::clock;
+use crate::runtime::RobotDeclaration;
+
+/// How often the bench moves its robots.
+pub(super) const STEP: Duration = Duration::from_millis(40);
+
+/// A robot on the bench. It outlives the fleet runs: it drives on while no fleet
+/// is there to hear it.
+pub(super) trait BenchRobot: Send + Sync {
+    fn id(&self) -> Uuid;
+
+    /// The robot as the roster declares it.
+    fn declaration(&self) -> RobotDeclaration;
+
+    /// Lets [`STEP`] pass for the robot, its messages and its side of the
+    /// fleet's adapter.
+    fn step(&self);
+
+    /// Connects the robot to a fleet run and gives the fleet its port. `layouts`
+    /// holds the layouts of that run.
+    fn open(&self, layouts: Arc<BundleShelf>) -> Box<dyn FleetInterfacePort>;
+
+    /// The fleet run is gone, and its broker with it: what was on its way in
+    /// either direction is lost, and the port of that run reaches nothing more.
+    fn close(&self);
+
+    /// Where the robot really is (m), whatever was heard of it.
+    fn standing(&self) -> (f64, f64);
+}
+
+/// The two lines between one robot and a fleet run. A message arrives `lag` after
+/// it was sent, in the order sent; with nobody connected it is lost.
+pub(super) struct Wire<M> {
+    lag: Duration,
+    up: VecDeque<(Instant, M)>,
+    down: VecDeque<(Instant, M)>,
+    /// The number of the fleet run's seat, while one is connected.
+    seat: Option<u64>,
+    seats: u64,
+}
+
+impl<M> Wire<M> {
+    pub(super) fn new(lag: Duration) -> Self {
+        Self {
+            lag,
+            up: VecDeque::new(),
+            down: VecDeque::new(),
+            seat: None,
+            seats: 0,
+        }
+    }
+
+    /// Connects a fleet run and returns the number of its seat.
+    pub(super) fn open(&mut self) -> u64 {
+        self.close();
+        self.seats += 1;
+        self.seat = Some(self.seats);
+        self.seats
+    }
+
+    pub(super) fn close(&mut self) {
+        self.seat = None;
+        self.up.clear();
+        self.down.clear();
+    }
+
+    /// Whether `seat` is the one connected: the actors of a run let go may ask
+    /// their port once more.
+    pub(super) fn serves(&self, seat: u64) -> bool {
+        self.seat == Some(seat)
+    }
+
+    /// From the robot to the fleet.
+    pub(super) fn send_up(&mut self, message: M) {
+        if self.seat.is_some() {
+            self.up.push_back((clock::now() + self.lag, message));
+        }
+    }
+
+    /// From the fleet to the robot.
+    pub(super) fn send_down(&mut self, message: M) {
+        if self.seat.is_some() {
+            self.down.push_back((clock::now() + self.lag, message));
+        }
+    }
+
+    /// What has got to the fleet by now, each once.
+    pub(super) fn take_up(&mut self) -> Vec<M> {
+        take_due(&mut self.up)
+    }
+
+    /// What has got to the robot by now, each once.
+    pub(super) fn take_down(&mut self) -> Vec<M> {
+        take_due(&mut self.down)
+    }
+}
+
+fn take_due<M>(line: &mut VecDeque<(Instant, M)>) -> Vec<M> {
+    let now = clock::now();
+    let due = line.iter().take_while(|(at, _)| *at <= now).count();
+    line.drain(..due).map(|(_, message)| message).collect()
+}

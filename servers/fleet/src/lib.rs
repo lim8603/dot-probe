@@ -60,6 +60,8 @@ pub mod ledger_retention;
 pub mod ledger_stream;
 pub mod link_drops;
 pub mod link_grid;
+#[cfg(test)]
+mod linked_bench;
 #[cfg(feature = "serve")]
 pub mod managed;
 pub mod message_codes;
