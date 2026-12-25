@@ -1345,6 +1345,12 @@
       "range": "Default {{default}} min · {{min}}–{{max}} min",
       "invalid": "Must be a whole number from {{min}} to {{max}}."
     },
+    "restartClaim": {
+      "label": "Wait for robots after a restart",
+      "note": "After the fleet restarts, it waits this long for a robot that has not reported yet. Past it, the work that robot held fails or is held for a person to check. It has no effect otherwise. Once saved, it also applies to robots being waited for now",
+      "invalid": "Must be a whole number from {{min}} to {{max}}.",
+      "range": "Default {{default}} s · {{min}} s to {{max}} s"
+    },
     "swUpdate": {
       "label": "Software update time limit",
       "note": "A robot held at its service point for a software update raises an alarm when no outcome comes within this time. It keeps waiting there for a person",
