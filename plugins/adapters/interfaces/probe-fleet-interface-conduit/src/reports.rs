@@ -108,6 +108,7 @@ impl RobotReports {
                     let mut state = from_pb_state(&msg);
                     state.robot_id = self.robot_id;
                     let _ = self.state.send(state);
+                    self.failures.note_running(&msg.executing_task);
                     if let Some(event) = msg
                         .last_failure
                         .as_ref()
@@ -204,6 +205,52 @@ mod tests {
             3,
             "every frame is still state"
         );
+    }
+
+    /// A robot that does not number its tries and is seen on a task again after it failed it
+    /// may fail it once more: that is a new failure, and a frame repeating the first none.
+    #[test]
+    fn an_unnumbered_failure_counts_again_once_the_robot_is_back_on_the_task() {
+        let robot_id = Uuid::new_v4();
+        let task_id = Uuid::new_v4().to_string();
+        let (reports, streams) = RobotReports::open(robot_id);
+        let failed = pb::TaskFailed {
+            task_id: task_id.clone(),
+            error: "handshake".into(),
+            ..Default::default()
+        };
+        let off = pb::RobotState {
+            last_failure: Some(failed.clone()),
+            ..Default::default()
+        };
+        let on = |executing_task: String| pb::RobotState {
+            executing_task,
+            ..Default::default()
+        };
+        for (frame, passed) in [
+            (on(task_id.clone()), 0),
+            (off.clone(), 1),
+            (off.clone(), 0),
+            (on(Uuid::new_v4().to_string()), 0),
+            (off.clone(), 0),
+            (on(task_id), 0),
+            (off, 1),
+        ] {
+            reports.deliver("state", &frame.encode_to_vec());
+            assert_eq!(streams.event.try_iter().count(), passed, "{frame:?}");
+        }
+        reports.deliver("event", &failed_event(failed.clone()).encode_to_vec());
+        assert_eq!(streams.event.try_iter().count(), 0, "the same failure");
+
+        // A number tells the tries apart by itself, whatever frame comes late.
+        let numbered = pb::TaskFailed {
+            attempt: 1,
+            ..failed
+        };
+        reports.deliver("event", &failed_event(numbered.clone()).encode_to_vec());
+        reports.deliver("state", &on(numbered.task_id.clone()).encode_to_vec());
+        reports.deliver("event", &failed_event(numbered).encode_to_vec());
+        assert_eq!(streams.event.try_iter().count(), 1);
     }
 
     /// Every report is of the robot whose channel it came on, whatever id it carries.

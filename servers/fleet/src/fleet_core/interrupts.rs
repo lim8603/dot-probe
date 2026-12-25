@@ -600,7 +600,9 @@ impl FleetCore {
     /// link quiet for less than the offline threshold it says nothing of a
     /// dispatch still on its way, and the work given to another would run
     /// twice. Nor does it count while the robot may be on the work and not say so
-    /// ([`Self::may_work_unsaid`]). Being on the work counts whenever the robot is heard.
+    /// ([`Self::may_work_unsaid`]). Being on the work counts whenever the robot is heard,
+    /// and so does its word of how the work ended: it took it, and the tick goes on to
+    /// read that end like any other.
     ///
     /// Work a restart read back waits for its robot to connect and report again, however
     /// long that takes: as with no restart, only the robot can say it does not have it.
@@ -610,6 +612,17 @@ impl FleetCore {
             let input = inputs.iter().find(|i| i.robot_id == *robot);
             if self.is_gone(*robot, input) {
                 heard.push((*task, *robot, false));
+                continue;
+            }
+            let ended = |event: &RobotTaskEvent| {
+                matches!(
+                    event,
+                    RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+                ) && event.task_id() == *task
+                    && !self.is_stale_failure(event)
+            };
+            if input.is_some_and(|i| i.task_events.iter().any(ended)) {
+                heard.push((*task, *robot, true));
                 continue;
             }
             // What stands for a robot until its first report says nothing.

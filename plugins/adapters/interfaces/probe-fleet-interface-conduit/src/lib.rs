@@ -435,6 +435,16 @@ impl FailureGate {
         }
     }
 
+    /// Notes that the robot runs `task_id`. One that does not number its tries and failed
+    /// that task before is on another try of it, whose failure is a new one.
+    pub(crate) fn note_running(&self, task_id: &str) {
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        last.take_if(|(task, attempt)| *attempt == 0 && task == task_id);
+    }
+
     /// The port's event for `msg`, unless this failure was passed on already.
     pub(crate) fn pass(&self, robot_id: Uuid, msg: &pb::TaskFailed) -> Option<RobotTaskEvent> {
         let key = (msg.task_id.clone(), msg.attempt);
