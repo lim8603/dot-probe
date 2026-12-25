@@ -3,17 +3,23 @@
 //! all while it never said.
 
 use probe_fleet_interface::ReleaseHeld;
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::RouteGraph;
 
 use super::dispatch::Unsent;
 use super::restart_state::LAST_PLACE;
 use super::tests::{
-    charge_input, core_with_world, handed_over, input, off_graph_alarm, sent_to, standing_across,
-    through_the_ledger, wait_core,
+    charge_input, core_with_world, handed_over, hold_release, input, line_world, node,
+    off_graph_alarm, sent_to, standing_across, through_the_ledger, two_way, wait_core,
 };
 use super::{
     CONTRACT_VERSION, FIELD_STOP_PUSH_AFTER_MS, FleetCore, Interrupt, NodeWait, RobotFaultState,
     RobotInput, RouteRelease, TaskBinding, TaskSpec, Uuid, WaitKind,
 };
+use crate::clock;
+use crate::place_check::{NEW_PLACE_AFTER, PlaceCheck, Said};
 
 /// A robot that is heard, says the origin and that it is not localized, and stood at
 /// `was` by its last localized report.
@@ -39,6 +45,62 @@ fn a_robot_is_where_it_last_said_it_was_localized() {
     assert_eq!(placed(&here), (Some((5.0, 0.0)), Some((5.0, 0.0))));
     assert_eq!(placed(&lost(robot, was)), (was, None));
     assert_eq!(placed(&lost(robot, None)), (None, None));
+}
+
+/// The way a robot was let drive cannot be told on the floor before the world is in, nor
+/// where the world lacks part of it. The robot may be on it, at its work or done with it: it
+/// is not taken at its word, nor is it in doubt. Drawn, the way speaks for it.
+#[test]
+fn a_robot_whose_way_cannot_be_drawn_is_heard_on_and_not_in_doubt() {
+    let (graph, zones) = line_world();
+    let no_link = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("B", 20.0, 0.0),
+        ],
+        &two_way("AM", "A", "M"),
+    );
+    let no_node = RouteGraph::from_nodes_and_links(vec![node("A", 0.0, 0.0)], &[]);
+    for (world, at_work, stood) in [None, Some(no_link), Some(no_node)]
+        .into_iter()
+        .flat_map(|world| [(world.clone(), true), (world, false)])
+        .flat_map(|(world, at_work)| {
+            [Some((0.0, 0.0)), None].map(|at| (world.clone(), at_work, at))
+        })
+    {
+        let case = format!("{world:?}, at work: {at_work}, stood at {stood:?}");
+        let robot = Uuid::new_v4();
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        );
+        if let Some(world) = world {
+            core.set_world(world, Vec::new());
+        }
+        let way = ["A", "M", "B"].map(str::to_owned).to_vec();
+        core.take_route(robot, Uuid::new_v4(), way, (0.0, 0.0));
+        core.places_kept.extend(stood.map(|at| (robot, at)));
+
+        let mut check = PlaceCheck::default();
+        check.check_first();
+        let said = Said {
+            at: Some((15.0, 0.0)),
+            at_work,
+            automatic: true,
+            ..Said::default()
+        };
+        check.was_on(core.known_of(robot), NEW_PLACE_AFTER);
+        let heard = check.take(&said, clock::now());
+        assert_eq!(heard.unsure, said.at, "{case}");
+        assert_eq!(heard.stands, stood, "{case}");
+        assert_eq!(heard.doubt, None, "{case}");
+
+        core.set_world(graph.clone(), zones.clone());
+        check.was_on(core.known_of(robot), NEW_PLACE_AFTER);
+        assert_eq!(check.take(&said, clock::now()).unsure, None, "{case}");
+    }
 }
 
 /// The node and the zone the robot stands in stay its own; one that never said where it
@@ -128,6 +190,42 @@ fn a_charger_and_a_wait_node_under_a_lost_robot_are_not_free() {
         let inputs = [lost(robot, was), idle.clone()];
         let found = core.free_wait_node(&idle, &inputs);
         assert_eq!(found.as_deref(), Some(node), "{was:?}");
+    }
+}
+
+/// Nor are they while a robot says that it is there and is not believed, or was let drive
+/// to them and has not been heard since: it may stand there.
+#[test]
+fn a_charger_and_a_wait_node_a_robot_may_stand_at_are_not_free() {
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for not_believed in [true, false] {
+        for charges in [true, false] {
+            let mut core = wait_core();
+            let mut may = lost(robot, Some((0.0, 0.0)));
+            let to = if charges { 20.0 } else { 10.0 };
+            if not_believed {
+                may.placing.unsure = Some((to, 0.0));
+            } else {
+                let mut way = ["A", "M", "B"].map(str::to_owned).to_vec();
+                way.truncate(if charges { 3 } else { 2 });
+                let end = way.len() - 1;
+                hold_release(&mut core, robot, Uuid::new_v4(), way, end);
+                may.silent = true;
+                core.keep_unheard_ways(std::slice::from_ref(&may));
+                core.clear_route(robot);
+                assert!(core.unheard_ways.contains_key(&robot));
+            }
+            if charges {
+                let low = charge_input(other, 10.0, 0.0, true, 0.1, vec![]);
+                let picked = core.pick_free_charger(&low, &[may, low.clone()]);
+                assert!(picked.is_none(), "{not_believed}");
+            } else {
+                // The site's other wait node is `A`, where the robot stood.
+                let idle = charge_input(other, 20.0, 0.0, true, 0.95, vec![]);
+                let found = core.free_wait_node(&idle, &[may, idle.clone()]);
+                assert_eq!(found, None, "{not_believed}");
+            }
+        }
     }
 }
 

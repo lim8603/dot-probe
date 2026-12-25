@@ -2,21 +2,23 @@ use super::super::tests::{
     charge_core, core_with_world, input, nav_mission_to, sent_to, task_mismatch, tick,
 };
 use super::super::{
-    BTreeSet, DEFAULT_TICK_DT_MS, FleetCore, Interrupt, ParkMove, RobotInput, TickDecision,
-    UnclaimedWork, Uuid,
+    BTreeSet, DEFAULT_TICK_DT_MS, FleetCore, Interrupt, ParkMove, RobotInput, RouteRelease,
+    TickDecision, UnclaimedWork, Uuid,
 };
-use super::{HOLD_RESEND_EVERY_MS, STOPPING_GRACE_MS};
+use super::{GRACE_MS, HOLD_RESEND_EVERY_MS, STOPPING_GRACE_MS};
 use crate::ids::MissionId;
 use crate::place_check::PlaceMotion;
 use std::collections::HashMap;
 
-/// A robot on the line `A` to `B`, which goes back and forth on it at `mps`.
+/// A robot on the line `A` to `B`, which goes along it at `mps`.
 struct Walk {
     core: FleetCore,
     robot: RobotInput,
     mps: f64,
     /// How far it has gone, m.
     gone: f64,
+    /// Where it begins at `A` again, m.
+    turns_at: f64,
 }
 
 impl Walk {
@@ -28,6 +30,7 @@ impl Walk {
             robot: input(Uuid::new_v4(), 5.0, 0.0, true),
             mps: 0.0,
             gone: 0.0,
+            turns_at: 10.0,
         };
         walk.ticks(STOPPING_GRACE_MS);
         walk.goes(1.0, PlaceMotion::Moves);
@@ -52,7 +55,7 @@ impl Walk {
         #[allow(clippy::cast_precision_loss, reason = "a fifth of a second")]
         let step = self.mps * DEFAULT_TICK_DT_MS as f64 / 1_000.0;
         self.gone += step;
-        self.robot.position.0 = 5.0 + (self.gone + 5.0) % 10.0 - 5.0;
+        self.robot.position.0 = (self.gone + 5.0) % self.turns_at;
         tick(&mut self.core, std::slice::from_ref(&self.robot))
     }
 
@@ -380,60 +383,148 @@ fn a_robot_that_moves_on_and_off_is_found_out() {
     }
 }
 
-/// A robot told to stop goes on to the next node first, however long the link there is, and
-/// is not stopped short of it. One that then goes on is.
+/// A robot halfway from `A` to `M` on a drive to `B`, told to stop just now: 5 m of its
+/// link are left, and the line goes on.
+fn told_to_stop(ended: bool, route_next: usize) -> Walk {
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    let id = mission.id().as_uuid();
+    core.submit_mission(mission).expect("a mission");
+    let mut walk = Walk::idle(core);
+    walk.turns_at = 1_000.0;
+    let robot = walk.robot.robot_id;
+    assert!(walk.core.reconcile_binding(task, robot));
+    walk.robot.reported_executing = Some(task);
+    walk.robot.reported_task = Some(task);
+    walk.robot.route_next = Some(route_next);
+    walk.robot.available = false;
+    let way = ["A", "M", "B"][1 - route_next..].iter();
+    let way = way.map(|node| (*node).to_owned()).collect();
+    walk.core.take_route(robot, task, way, (0.0, 0.0));
+    walk.stands();
+    walk.ticks(1_000);
+    if ended {
+        walk.core.cancel_mission(id).expect("it is under way");
+    } else {
+        walk.core.reroute_cancels.insert(task, BTreeSet::new());
+    }
+    walk
+}
+
+/// A robot told to stop goes on to the next node first, however long that takes it and
+/// whatever it says of its speed, and is not stopped short of it.
 #[test]
 fn a_robot_told_to_stop_may_drive_out_the_link_it_is_on() {
-    for (says_its_speed, goes_past, ended) in [
-        (true, false, false),
-        (true, false, true),
-        (true, true, false),
-        (false, true, false),
+    type Drive = &'static [(f64, u64)];
+    let drives: [(&str, Drive); 4] = [
+        ("at one pace", &[(0.1, 48_000)]),
+        ("it stood as it was told", &[(0.0, 45_000), (0.1, 48_000)]),
+        (
+            "something holds it up",
+            &[(0.5, 4_000), (0.0, 60_000), (0.5, 5_800)],
+        ),
+        ("slower and slower", &[(0.5, 4_000), (0.05, 58_000)]),
+    ];
+    for (why, drive) in drives {
+        for motion in [PlaceMotion::Moves, PlaceMotion::MovesUnsaid] {
+            for (ended, route_next) in [(false, 1), (true, 1), (false, 0)] {
+                let case = format!("{why}, {motion:?}, ended: {ended}, to node {route_next}");
+                let mut walk = told_to_stop(ended, route_next);
+                for (mps, ms) in drive {
+                    if *mps > 0.0 {
+                        walk.goes(*mps, motion);
+                    } else {
+                        walk.stands();
+                    }
+                    assert_eq!(walk.ticks(*ms), [0_u64; 0], "{case}");
+                }
+                walk.stands();
+                assert_eq!(walk.ticks(60_000), [0_u64; 0], "{case}");
+                assert!(!walk.is_caught(), "{case}");
+            }
+        }
+    }
+}
+
+/// Past the end of that link, back along it, or once it no longer names the work, a robot
+/// told to stop has only the time that any has to stand in.
+#[test]
+fn a_robot_told_to_stop_that_goes_on_elsewhere_is_stopped() {
+    for (why, mps, on_its_way_ms) in [
+        ("past its end", 1.0, 5_500),
+        ("back along it", -1.0, 1_000),
+        ("off its work", 1.0, 0),
     ] {
-        let mut core = core_with_world();
-        let (mission, task) = nav_mission_to("M");
-        let id = mission.id().as_uuid();
-        core.submit_mission(mission).expect("a mission");
-        let mut walk = Walk::idle(core);
-        let robot = walk.robot.robot_id;
-        assert!(walk.core.reconcile_binding(task, robot));
-        walk.robot.reported_executing = Some(task);
-        walk.robot.reported_task = Some(task);
-        walk.robot.route_next = Some(1);
-        walk.robot.available = false;
-        let way = vec!["A".to_owned(), "M".to_owned()];
-        walk.core.take_route(robot, task, way, (0.0, 0.0));
-        walk.stands();
-        walk.ticks(1_000);
-        let motion = if says_its_speed {
-            PlaceMotion::Moves
-        } else {
-            PlaceMotion::MovesUnsaid
-        };
-        walk.goes(0.1, motion);
-        // The most it can drive, where it does not say.
-        walk.robot.drive.speed = 0.1;
-        if ended {
-            walk.core.cancel_mission(id).expect("it is under way");
-        } else {
-            walk.core.reroute_cancels.insert(task, BTreeSet::new());
-        }
-        // 5 m are left of the link.
-        let told = walk.ticks(48_000);
-        if !says_its_speed {
-            let first = told.first().copied().expect("as long as any gets");
-            assert!((30_000..45_000).contains(&first), "{told:?}");
-            continue;
-        }
-        assert!(told.is_empty(), "{told:?}");
-        assert!(!walk.is_caught());
-        if goes_past {
-            walk.goes(1.0, PlaceMotion::Moves);
-            assert!(!walk.ticks(20_000).is_empty(), "it does not stop there");
-        } else {
-            walk.stands();
+        for (motion, moves_ms) in [
+            (PlaceMotion::Moves, 3_000),
+            (PlaceMotion::MovesUnsaid, 10_000),
+        ] {
+            let mut walk = told_to_stop(false, 1);
             assert!(walk.ticks(60_000).is_empty());
+            if on_its_way_ms == 0 {
+                walk.robot.reported_executing = None;
+                walk.robot.reported_task = None;
+            }
+            walk.goes(mps, motion);
+            let told = walk.ticks(60_000);
+            let first = told.first().copied().expect("it does not stop");
+            let soonest = on_its_way_ms + GRACE_MS + moves_ms;
+            assert!(
+                (soonest - 500..=soonest + 1_500).contains(&first),
+                "{why}, {motion:?}: {first}"
+            );
         }
+    }
+}
+
+/// A link the robot was not let onto is another robot's to drive: one told to stop that goes
+/// onto it all the same has no more time than any.
+#[test]
+fn a_robot_told_to_stop_may_not_drive_out_a_link_it_was_not_let_onto() {
+    for ended in [false, true] {
+        let mut walk = told_to_stop(ended, 1);
+        let robot = walk.robot.robot_id;
+        let release = |task| RouteRelease {
+            task,
+            attempt: 0,
+            until: 0,
+            revision: 0,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+            route_hash: String::new(),
+        };
+        if let Some(way) = walk.core.unheard_ways.get_mut(&robot) {
+            way.until = 0;
+        } else {
+            let task = walk.robot.reported_executing.expect("it names one");
+            walk.core.releases.insert(robot, release(task));
+        }
+        walk.goes(0.1, PlaceMotion::Moves);
+        let told = walk.ticks(48_000);
+        let first = told.first().copied().expect("it does not stop");
+        let soonest = STOPPING_GRACE_MS + 10_000;
+        assert!((soonest..=soonest + 1_000).contains(&first), "{first}");
+    }
+}
+
+/// A robot told to stop whose place no longer tells has the time its link takes at the
+/// speed it said, and one whose place never did has the time any has.
+#[test]
+fn a_robot_told_to_stop_is_timed_while_its_place_does_not_tell() {
+    // It has come a metre by its speed 10 s later.
+    for (told_at_first, from) in [(true, 70_000), (false, 40_000)] {
+        let mut walk = told_to_stop(false, 1);
+        walk.goes(0.1, PlaceMotion::Moves);
+        if told_at_first {
+            assert!(walk.ticks(200).is_empty());
+        }
+        walk.robot.last_place = Some(walk.robot.position);
+        walk.robot.localized = false;
+        walk.robot.placing.motion = PlaceMotion::Stands;
+        let told = walk.ticks(90_000);
+        let first = told.first().copied().expect("it does not stop");
+        assert!((from - 1_000..=from + 1_000).contains(&first), "{first}");
     }
 }
 

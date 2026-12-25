@@ -1126,6 +1126,79 @@ fn work_is_not_taken_for_lost_while_its_robot_drives() {
     assert_eq!(told.state, HostOrderState::Failed);
 }
 
+/// A robot that says a speed while its place stays does not drive: it is waited for as long
+/// as one may leave its work out by a slip, and from there as any that stands. None of what
+/// waits for it to stand waits for good: its work, work taken away, an answer that never
+/// came, or work a restart read back.
+#[test]
+fn a_robot_that_says_a_speed_and_goes_nowhere_is_not_waited_for_for_good() {
+    for case in ["at work", "taken away", "unanswered", "restored"] {
+        let mut waits = match case {
+            "unanswered" => unanswered(),
+            _ => sent(By::Upstream),
+        };
+        let (robot, task) = (waits.robot, waits.task);
+        let mut says = full_fidelity(robot, 5.0);
+        says.drive.speed = 0.08;
+        says.available = false;
+        match case {
+            "taken away" => waits.take_away(By::Upstream, &on(robot, task)),
+            "unanswered" => {
+                let mut doubted = says.clone();
+                doubted.settling = true;
+                waits.hears(&doubted);
+            }
+            "restored" => {
+                let snapshot = through_the_ledger(&waits.core, &[on(robot, task)]);
+                waits.core = core_of(By::Upstream);
+                waits.core.set_host(Box::new(waits.host.clone()));
+                waits.core.restore(snapshot);
+            }
+            _ => {}
+        }
+        let waited_for = |waits: &Sent| {
+            if case == "unanswered" {
+                waits.core.sent_unanswered(task) == Some(robot)
+            } else {
+                order_state(&waits.core, ORDER) == OrderState::Processing
+            }
+        };
+        waits.hears_for(WINDOW_MS - 2 * DEFAULT_TICK_DT_MS, &says);
+        assert!(waited_for(&waits), "{case}: not for a slip");
+        waits.hears_for(WINDOW_MS + 6 * DEFAULT_TICK_DT_MS, &says);
+        assert!(!waited_for(&waits), "{case}: waited for for good");
+        assert!(waits.core.unheard_ways.is_empty(), "{case}");
+        let moves_off = drives(robot);
+        waits.hears(&moves_off);
+        assert!(waits.core.may_work_unsaid(&moves_off), "{case}");
+    }
+}
+
+/// The speed a robot says as it sets off is not taken for a wrong one because it drove
+/// and stood a while before: only the time its speed alone has said so counts.
+#[test]
+fn a_robot_that_sets_off_again_may_be_on_work_it_leaves_out() {
+    let mut core = core_of(By::Upstream);
+    let robot = Uuid::new_v4();
+    let hears = |core: &mut FleetCore, says: &RobotInput| {
+        core.note_unsaid_drives(std::slice::from_ref(says));
+        core.clock.advance(WINDOW_MS / 4).unwrap();
+    };
+    let stands = full_fidelity(robot, 5.0);
+    let mut sets_off = stands.clone();
+    sets_off.drive.speed = 0.4;
+    let mut unheard = sets_off.clone();
+    unheard.silent = true;
+    for between in [stands, unheard] {
+        hears(&mut core, &drives(robot));
+        for _ in 0..3 {
+            hears(&mut core, &between);
+        }
+        hears(&mut core, &sets_off);
+        assert!(core.may_work_unsaid(&sets_off), "{}", between.silent);
+    }
+}
+
 /// The same for work a restart read back, its way with it: a robot heard on the move with
 /// no word of the work has not left it, whenever the window restored work is claimed in ends.
 #[test]

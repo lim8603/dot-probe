@@ -1,6 +1,7 @@
 //! Giving way: moving an idle robot out of another's path, and robots halted by
 //! their safety field.
 
+use super::traffic::said_speed;
 use super::{
     BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet,
     HeldBy, HeldInTheWay, Interrupt, InterruptIntent, LadenYield, NODE_AT_SLACK_M, ParkMove, Reach,
@@ -376,6 +377,11 @@ impl FleetCore {
     /// standing under an alarm that refuses work counts unless traffic holds it:
     /// such an alarm may only keep it from new work. A robot the fleet brings
     /// back onto the network does not count.
+    ///
+    /// One long lost that says it drives and not how fast counts as standing: some
+    /// makes say so for as long as they have an order. It is let no further while it
+    /// is lost, and those behind it go round all it was let drive, so it is none the
+    /// closer to them where it does drive.
     fn cannot_drive_on(&self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
         if input.silent {
@@ -384,7 +390,9 @@ impl FleetCore {
         let waits = self.node_waits.contains_key(&robot) || self.traffic_waits.contains_key(&robot);
         let off_network = (self.stranded.contains(&robot) || self.off_graph.contains(&robot))
             && !self.rejoining.contains(&robot);
-        stands_still(input)
+        let stands = stands_still(input)
+            || said_speed(input).is_none() && self.lost_for_long(input).is_some();
+        stands
             && (!input.reported_fault.is_clear()
                 || input.tripped
                 || !input.automatic
@@ -420,9 +428,6 @@ impl FleetCore {
             return self.stuck_behind_stopped.get(&robot).cloned();
         }
         let mut kept = self.nodes_held_ahead(input, inputs);
-        if let Some(way) = self.unheard_ways.get(&robot) {
-            kept.extend(way.route.iter().take(way.until + 1).cloned());
-        }
         self.add_nodes_beside(&mut kept);
         Some(kept)
     }
@@ -582,12 +587,16 @@ impl FleetCore {
             // a node too: on a link with no route, as one left there by a cancel.
             let at = input.place().and_then(|(x, y)| world.node_at(x, y));
             let beside = matches!(wait.kind, WaitKind::Shadow(_));
-            // One waiting to set off along a link holds the nodes at its ends.
+            // One waiting to set off along a link holds the nodes at its ends, and
+            // one not believed where it says it is the node there as well.
             let setting_off = at.is_none() && self.waits_to_set_off(*holder);
-            if setting_off {
-                off.extend(self.nodes_held_ahead(input, inputs));
+            let elsewhere = setting_off || input.placing.unsure.is_some();
+            if elsewhere {
+                let mut held = self.nodes_held_ahead(input, inputs);
+                self.add_nodes_beside(&mut held);
+                off.extend(held);
             }
-            if at.is_none() && !beside && !setting_off {
+            if at.is_none() && !beside && !elsewhere {
                 return None;
             }
             let no_way_on = self.routes.get(holder).is_none_or(|route| {
@@ -674,6 +683,9 @@ impl FleetCore {
                     .iter()
                     .all(|robot| self.no_way_round.contains(robot) || self.has_stopped(*robot))
                 {
+                    if self.shut_on_a_link(&ring, inputs) {
+                        stood.insert(ring);
+                    }
                     continue;
                 }
                 // The others would give way to a robot that does not drive on past
@@ -762,6 +774,11 @@ impl FleetCore {
     /// for. The stopped one is sent nowhere from there, and it drives on only once
     /// they have gone. None where no robot of the ring is stopped so.
     ///
+    /// One in the field is asked once it stands at the end of what it was let drive
+    /// (see [`Self::where_course_changes`]), and there though it may just have turned
+    /// for another change (see [`Self::may_change_course`]): nothing else frees the
+    /// ring. See ADR-106.
+    ///
     /// One the shadow stopped a robot for is asked as a robot sent round is: once it
     /// has waited as long as the site says, where its course may change (see
     /// [`Self::where_course_changes`]). Two stopped for each other are both on links,
@@ -782,7 +799,10 @@ impl FleetCore {
                         && self.where_course_changes(input, head.task) == Some(true)
                 })
         };
-        let in_field = ring.iter().filter_map(|robot| self.field_waits.get(robot));
+        let in_field = ring
+            .iter()
+            .filter_map(|robot| self.field_waits.get(robot))
+            .filter(|near| !self.short_of_its_release(**near, inputs));
         let on_the_way = ring
             .iter()
             .filter_map(|robot| self.shadow_paused.get(robot))
@@ -793,6 +813,27 @@ impl FleetCore {
             .filter(|near| ring.contains(near))
             .copied()
             .collect()
+    }
+
+    /// Whether `robot` has a way it was let drive and does not stand at the end of it,
+    /// where its course may change (see [`Self::where_course_changes`]).
+    fn short_of_its_release(&self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        let input = inputs.iter().find(|input| input.robot_id == robot);
+        let head = self.route_heads.get(&robot);
+        head.zip(input)
+            .is_some_and(|(head, input)| self.where_course_changes(input, head.task) != Some(true))
+    }
+
+    /// Whether `ring` stands for good on protective fields: a robot in the field of
+    /// another has stood on its own for [`FIELD_STOP_PUSH_AFTER_MS`], short of where
+    /// it could be asked to give way (see [`Self::only_these_free`]).
+    fn shut_on_a_link(&self, ring: &[Uuid], inputs: &[RobotInput]) -> bool {
+        let now = self.clock.sim_time_ms();
+        ring.iter()
+            .filter_map(|robot| self.field_waits.get(robot))
+            .filter(|near| ring.contains(near) && self.short_of_its_release(**near, inputs))
+            .filter_map(|near| self.field_stopped_since.get(near))
+            .any(|since| now.saturating_sub(*since) >= FIELD_STOP_PUSH_AFTER_MS)
     }
 
     /// Why `robot` gives way at `node`: to the others of `ring`, as
@@ -982,18 +1023,21 @@ impl FleetCore {
             .iter()
             .filter(|i| i.robot_id != input.robot_id && ring.contains(&i.robot_id))
             .collect();
-        let off: BTreeSet<String> = others
-            .iter()
-            .flat_map(|other| self.nodes_held_ahead(other, inputs))
-            .chain(shut.iter().cloned())
-            .collect();
-        let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();
         let at = self
             .world
             .as_ref()
             .zip(input.place())
             .and_then(|(w, (x, y))| w.node_at(x, y))
             .map(str::to_owned);
+        // One that drives by no release holds the node it drives to next, though this
+        // one stands there and sets off from it.
+        let off: BTreeSet<String> = others
+            .iter()
+            .flat_map(|other| self.nodes_held_ahead(other, inputs))
+            .filter(|node| at.as_ref() != Some(node))
+            .chain(shut.iter().cloned())
+            .collect();
+        let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();
         let clear = |world: &WorldContext, n: &RouteNode| {
             at.as_deref() != Some(n.id.as_str())
                 && !shut.contains(&n.id)
