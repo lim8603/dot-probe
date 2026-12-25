@@ -7,8 +7,8 @@ use probe_host_interface::HostOrder;
 use probe_vda_robot::message::ActionStatus;
 use uuid::Uuid;
 
-use super::robot::{Dials, OurRobot, OurSpec};
-use super::scenes_places::{FAR, before_the_crossing, crossing, kept_off_the_crossing};
+use super::robot::OurRobot;
+use super::scenes_places::{FAR, before_the_crossing, crossing, kept_off_the_crossing, ours_at};
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::{BenchRobot, Strays};
 use super::{Bench, Log};
@@ -50,14 +50,7 @@ fn vda(log: &Arc<Log>) -> VdaRobot {
 }
 
 fn ours(log: &Arc<Log>) -> OurRobot {
-    let spec = OurSpec {
-        id: Uuid::new_v4(),
-        serial: "OUR-01",
-        at: ASIDE,
-        lag: Duration::from_millis(100),
-        dials: Dials::BeforeThePort,
-    };
-    OurRobot::new(&spec, log)
+    ours_at(ASIDE, log)
 }
 
 /// What the alarm says of `robot`'s work that it moves on its own.

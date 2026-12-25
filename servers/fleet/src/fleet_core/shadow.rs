@@ -98,7 +98,8 @@ impl FleetCore {
     /// A robot gone silent, or no longer localized, is placed where it last said
     /// it stood: losing word of it is no word that it moved, and dropping its
     /// body would read the way it stands on as clear. One that never said has no
-    /// body. See ADR-103.
+    /// body. One that says a place the fleet does not believe has a body there as
+    /// well: it may stand at either. See ADR-103.
     pub(super) fn place_robots(
         &mut self,
         inputs: &[RobotInput],
@@ -166,6 +167,8 @@ impl FleetCore {
                             .collect();
                     }
                 }
+                here.body
+                    .extend(input.placing.unsure.and_then(|at| world.standing_at(at)));
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
                 here.may_reach = self
                     .may_reach(input, world)
@@ -179,8 +182,6 @@ impl FleetCore {
                         })
                     })
                     .chain(onto_first)
-                    // It may stand where it says it does and is not believed.
-                    .chain(input.placing.unsure.and_then(|at| world.standing_at(at)))
                     .collect();
                 // A robot let on that does not say how far along it is keeps
                 // its release from the route's start, as node holds read it:
@@ -247,12 +248,15 @@ impl FleetCore {
     /// or come off the network, is in its way all the same; read from these
     /// holds, it is found on the way as the holds would have found it then.
     /// One gone silent, or no longer localized, stands where it last said it did,
-    /// as node holds read it.
+    /// as node holds read it, and one that is not believed where it says it does too.
     fn standing_at_nodes(&self, world: &WorldContext, inputs: &[RobotInput]) -> NodeHolds {
         let mut standing = NodeHolds::of(world, inputs);
         for input in inputs {
             let spot = self.spot_of(input, world);
-            if let Some(node) = spot.as_ref().and_then(|spot| spot.node.as_deref()) {
+            let node = spot.as_ref().and_then(|spot| spot.node.as_deref());
+            let unsure = input.placing.unsure;
+            let said = unsure.and_then(|(x, y)| world.node_at(x, y));
+            for node in node.into_iter().chain(said) {
                 standing.take(node, input.robot_id);
             }
         }

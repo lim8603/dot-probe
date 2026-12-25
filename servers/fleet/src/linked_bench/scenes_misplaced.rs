@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::robot::OurRobot;
 use super::scenes_places::{
-    FAR, before_the_crossing, crossing, kept_off_the_crossing, ours_on_the_crossing,
+    FAR, before_the_crossing, crossing, kept_off_the_crossing, ours_at, ours_on_the_crossing,
 };
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
@@ -128,6 +128,35 @@ async fn the_place_a_robot_jumps_to_is_kept_as_well() {
     assert!(live.expect("it is heard").placing.settling);
     sent(&mut bench, "O-2", &other, "C");
     kept_off_the_crossing(&mut bench, &other, Duration::from_secs(20)).await;
+}
+
+/// Another is on its way past already when a robot says that it is on that way, at a node of
+/// it or between two. The one on its way stops short of there, and goes on by itself once
+/// the robot is known to be elsewhere.
+#[tokio::test(start_paused = true)]
+async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
+    for said in [FAR, (FAR.0, FAR.1 + 4.0)] {
+        let log = Log::new();
+        let first = ours_at(ELSEWHERE, &log);
+        let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
+        sent(&mut bench, "O-2", &other, "C");
+        let under_way = |_: &Bench| {
+            let mut ahead = other.events().node_states.into_iter();
+            other.standing().1 > FAR.1 - 9.5 && ahead.any(|n| n.node_id == "C" && n.released)
+        };
+        bench.until(PATIENCE, "it is let through", under_way).await;
+        first.says_it_is_at(Some(said));
+        let from = clock::now();
+        while clock::since(from) < Duration::from_secs(20) {
+            bench.tick().await;
+            let short = said.1 - other.standing().1;
+            assert!(short > 1.0, "{short} m short of it, which said {said:?}");
+        }
+        first.says_it_is_at(None);
+        bench
+            .until(PATIENCE, "it goes on", |b| b.is_completed("O-2"))
+            .await;
+    }
 }
 
 /// A robot whose place jumps again and again is sent nowhere until a person has seen to it

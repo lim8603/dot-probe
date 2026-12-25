@@ -436,7 +436,8 @@ pub struct RobotPlaces {
     /// does not know.
     pub outline: Option<usize>,
     /// Where its centre is on a link. None at a node, which the node pairs
-    /// judge, or off the network.
+    /// judge, or off the network. The place it says it is at while the fleet
+    /// does not believe it comes after the one the fleet knows it by.
     pub body: Vec<Place>,
     /// The way ahead it was let on and has not driven: to the end of its
     /// release, or for a robot that drives no release, as far as its shadow.
