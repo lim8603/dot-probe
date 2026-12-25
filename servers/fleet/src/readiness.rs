@@ -159,6 +159,8 @@ pub struct Readiness {
     /// Fitted capabilities the roster gives the robot and its announcement does
     /// not list. Work that needs one is not given to it; other work is.
     pub missing: Vec<String>,
+    /// Fitted capabilities the robot's announcement does not list, on the roster or not.
+    pub unfitted: Vec<String>,
     /// The items there was no input to judge it on.
     pub unjudged: Vec<Input>,
     /// A robot that announces itself has booted and not yet announced this
@@ -214,11 +216,16 @@ pub fn judge(
                 .unready
                 .push(Unready::Contract(announce.contract_version));
         }
-        readiness.missing = FITTED
+        readiness.unfitted = FITTED
             .iter()
-            .filter(|id| roster.has(id) && !announce.capabilities.iter().any(|c| c == *id))
+            .filter(|id| {
+                let mut said = announce.capabilities.iter().chain(&announce.unsaid);
+                !said.any(|c| c == *id)
+            })
             .map(|id| (*id).to_owned())
             .collect();
+        let missing = readiness.unfitted.iter().filter(|id| roster.has(id));
+        readiness.missing = missing.cloned().collect();
     } else {
         readiness
             .unjudged
@@ -283,7 +290,7 @@ pub fn judge_payload(expected: Option<bool>, sensed: Option<bool>) -> Option<Unr
 mod tests {
     use probe_fleet_interface::{
         CONTRACT_VERSION, HandoverReport, LayoutRef, LayoutSlot, RobotAnnounce,
-        capability::{LOAD_HANDLING, NAVIGATION, PIO_RF},
+        capability::{LOAD_HANDLING, NAVIGATION, PIO_IR, PIO_RF},
     };
     use uuid::Uuid;
 
@@ -300,6 +307,7 @@ mod tests {
     fn announced(contract_version: u32, capabilities: &[&str]) -> HandoverInput {
         HandoverInput {
             announce: Some(RobotAnnounce {
+                unsaid: Vec::new(),
                 robot_id: Uuid::nil(),
                 boot_id: "b".into(),
                 software_version: "1".into(),
@@ -373,6 +381,17 @@ mod tests {
             assert_eq!(readiness.unready, [Unready::Contract(version)]);
             assert_eq!(readiness.unready[0].code(), CONTRACT_UNSUPPORTED);
         }
+    }
+
+    /// A channel that has no field for a capability says nothing against the roster.
+    #[test]
+    fn a_fitted_capability_the_channel_cannot_say_is_taken_from_the_roster() {
+        let mut handover = announced(CONTRACT_VERSION, &[LOAD_HANDLING]);
+        handover.announce.as_mut().unwrap().unsaid = vec![PIO_IR.to_owned()];
+        let roster = roster(&[LOAD_HANDLING, PIO_IR, PIO_RF]);
+        let readiness = judge(&handover, &roster, None, ClockTolerance::default());
+        assert_eq!(readiness.missing, [PIO_RF]);
+        assert!(readiness.capabilities(&roster).has(PIO_IR));
     }
 
     /// Only fitted capabilities are compared: a robot does not announce what

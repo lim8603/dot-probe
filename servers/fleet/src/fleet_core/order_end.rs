@@ -134,7 +134,7 @@ impl FleetCore {
             .filter_map(|id| {
                 self.mission_robot
                     .get(id)
-                    .filter(|robot| !self_recovering.contains(robot))
+                    .filter(|_| self.missions.of_id(*id).is_some_and(Self::under_way))
                     .map(|robot| (id.to_string(), robot.to_string()))
             })
             .collect();

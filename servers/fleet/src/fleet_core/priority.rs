@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use super::{FleetCore, HashSet, Mission, MissionId, OrderId, TaskState, TaskView, Uuid};
+use super::{FleetCore, HashMap, HashSet, Mission, MissionId, OrderId, TaskState, TaskView, Uuid};
 use crate::order::{OrderPriority, OrderSource, PrioritySetBy};
 
 /// Which order a priority change names.
@@ -87,7 +87,7 @@ impl FleetCore {
             && mission.dag().tasks().iter().all(|t| {
                 let task = t.id().as_uuid();
                 !self.unanswered.contains_key(&task)
-                    && !self.awaited_answers.contains(&task)
+                    && !self.awaited_answers.contains_key(&task)
                     && (!named || t.attempt() == 1)
             })
     }
@@ -100,13 +100,14 @@ impl FleetCore {
             t.state() == TaskState::Pending
                 && t.attempt() == 1
                 && !self.unanswered.contains_key(&task)
-                && !self.awaited_answers.contains(&task)
+                && !self.awaited_answers.contains_key(&task)
         })
     }
 
-    /// The dispatches sent and not yet answered, whose tasks still read pending.
-    pub fn set_awaited_answers(&mut self, tasks: HashSet<Uuid>) {
-        self.awaited_answers = tasks;
+    /// The dispatches sent and not yet answered, whose tasks still read pending, each
+    /// with the robot it went to.
+    pub fn set_awaited_answers(&mut self, sent: HashMap<Uuid, Uuid>) {
+        self.awaited_answers = sent;
     }
 
     /// Changes how urgent a waiting order is, for `by`. Asking for the priority

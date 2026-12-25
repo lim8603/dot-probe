@@ -337,7 +337,11 @@ impl RobotSession {
                     let under_estop = self.snapshot.fault == RobotFaultState::EmergencyStop
                         || error == probe_fleet_interface::EMERGENCY_STOP;
                     let fleet_ended = by_fleet && FLEET_ENDINGS.contains(&error.as_str());
-                    if !(fleet_ended || under_estop) {
+                    // Whether it charged enough is the charge cycle's to judge, which waits
+                    // before it tries one that ended short again.
+                    let own_charge = error == probe_fleet_interface::CHARGE_ENDED;
+                    let route_unknown = error == probe_fleet_interface::ROUTE_UNKNOWN;
+                    if !(fleet_ended || under_estop || own_charge || route_unknown) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                     }
                 }
@@ -1348,6 +1352,17 @@ mod tests {
         let (mut session, events, _states) = session();
         for _ in 0..5 {
             run_and_end(&mut session, &events, None, "emergency_stop");
+        }
+        assert_eq!(session.consecutive_failures(), 0);
+    }
+
+    /// A robot that charges no fuller than its own limit ends every charge itself, which
+    /// is not failing: it must not be shut out of work for it.
+    #[test]
+    fn a_charge_the_robot_ends_itself_does_not_count() {
+        let (mut session, events, _states) = session();
+        for _ in 0..5 {
+            run_and_end(&mut session, &events, None, "charge_ended");
         }
         assert_eq!(session.consecutive_failures(), 0);
     }

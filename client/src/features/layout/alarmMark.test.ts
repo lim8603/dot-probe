@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { alarmGradeMark } from '../fleet/robotStatus';
 import { alarmGradeRank } from '../fleet/fleetSlice';
-import { alarmMarkOf, alarmTileSrc } from './alarmMark';
+import { alarmMarkOf, alarmRingsSvg, alarmTileSrc } from './alarmMark';
 
 const GRADES = ['Caution', 'Warning', 'Danger', 'Emergency', 'Critical'];
 
@@ -18,12 +18,9 @@ describe('alarmMarkOf', () => {
     expect(GRADES.filter((grade) => !alarmMarkOf(grade)?.named)).toEqual(['Caution']);
   });
 
-  it('draws no two grades alike, colour left out', () => {
-    const shapes = GRADES.map((grade) => {
-      const { filled, doubled, named, tone } = alarmMarkOf(grade)!;
-      // The tone shows in the glyph's shape too.
-      return JSON.stringify([filled, doubled, named, tone]);
-    });
+  it('rings no two grades alike, colour left out', () => {
+    // One colour for all: what is left is the shape. The tag does not count, as it may find no room.
+    const shapes = GRADES.map((grade) => alarmRingsSvg({ ...alarmMarkOf(grade)!, tone: '#000000', radius: 14 }, 26));
     expect(new Set(shapes).size).toBe(GRADES.length);
   });
 

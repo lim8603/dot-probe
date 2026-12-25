@@ -20,6 +20,10 @@ use super::{
 /// where the fleet runs without a world.
 const CHARGER_STAND_M: f64 = 0.5;
 
+/// How far (m) from where it stood as it was asked to charge a robot that did not take the
+/// charge yet has left the charger. Pushed about at its contacts it moves less.
+const LEFT_CHARGER_M: f64 = 1.0;
+
 /// How many free chargers, the nearest by straight line, are routed to find
 /// the one a robot reaches soonest: a farther one is rarely sooner, and each
 /// route is a search. More are only where none of these can be gone to.
@@ -238,8 +242,8 @@ impl FleetCore {
             let assignment = self.charge_assignments[&robot_id].clone();
             // A robot whose circuit breaker tripped mid-cycle cannot finish
             // charging: release its charger and abandon the cycle so the station
-            // is not stranded `Reserved`.
-            if input.tripped {
+            // is not stranded `Reserved`. So does one no longer at its charger.
+            if input.tripped || self.left_before_charging(input) {
                 let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
                 self.end_charge_cycle(robot_id);
                 self.clear_route(robot_id);
@@ -496,6 +500,26 @@ impl FleetCore {
         })
     }
 
+    /// Whether `input`'s robot was moved off the charger it reached before it took the
+    /// charge there. It refuses the charge from anywhere else, so its cycle would keep the
+    /// charger from the others until people brought it back.
+    fn left_before_charging(&mut self, input: &RobotInput) -> bool {
+        let Some(cycle) = self.charge_assignments.get_mut(&input.robot_id) else {
+            return false;
+        };
+        let waits = cycle.stage == ChargeStage::Docking
+            && input.reported_executing != Some(cycle.charge_task);
+        if !waits || !input.localized {
+            return false;
+        }
+        let (x, y) = *cycle.docked_at.get_or_insert(input.position);
+        let left = (input.position.0 - x).hypot(input.position.1 - y) > LEFT_CHARGER_M;
+        if left {
+            tracing::info!(robot = %input.robot_id, charger = %cycle.charger, "the robot is no longer at the charger it was to charge at: the charger is let go, and the robot sent again");
+        }
+        left
+    }
+
     /// Opens a charge cycle for `input`'s robot at `charger`, reserved for it
     /// already: the drive there, or the charge where it stands.
     fn begin_charge_cycle(
@@ -525,6 +549,7 @@ impl FleetCore {
             dock_xy,
             step,
             releasing_since_ms: None,
+            docked_at: in_place.then_some(input.position),
             charging_from: None,
             for_work: false,
             rise_from: None,
@@ -883,15 +908,18 @@ impl FleetCore {
 
     /// Whether `input`'s robot carries what a charger whose port has it run `step`
     /// asks for: one it works over its own PIO module asks for a charge contactor
-    /// and the module the protocol's medium speaks. Any robot fits a charger the
-    /// fleet commands.
+    /// and the module the protocol's medium speaks. A charger the fleet commands
+    /// fits any robot that has not announced to be without its contactor.
     pub(super) fn charger_equipped(
         &self,
         input: &RobotInput,
         step: Option<&EquipmentStep>,
     ) -> bool {
         let Some(step) = step else {
-            return true;
+            let announced = self.readiness.get(&input.robot_id);
+            let without = announced
+                .is_some_and(|r| r.unfitted.iter().any(|c| c == capability::CHARGE_CONTACTOR));
+            return !without;
         };
         let pio = self
             .world
@@ -1392,7 +1420,12 @@ impl FleetCore {
                 spec.stay_docked = true;
                 spec
             }
-            None => spec,
+            // The robot is taken to be there by where it stands: the node it last passed
+            // may be another.
+            None => match &assignment.dock_node {
+                Some(node) => spec.with_target(TaskBinding::node(node.clone())),
+                None => spec,
+            },
         }
     }
 
@@ -1479,6 +1512,16 @@ impl FleetCore {
             {
                 self.charge_trip_gives_way(robot_id, &assignment);
             }
+            // Called off by the fleet's side with no note of why, as after a restart: the
+            // trip is still wanted (see [`Self::called_off_and_forgot`]).
+            RobotTaskEvent::TaskFailed { error, .. }
+                if task_id == nav_task
+                    && driving
+                    && !self.switched_off_cancels.contains(&task_id)
+                    && self.is_wanted_back(task_id, error) =>
+            {
+                self.charge_trip_sent_round(robot_id, task_id);
+            }
             // The robot freed itself (the stop ack, or a nav/charge failure):
             // release the charger and end the cycle. A completion the fleet
             // decided on was recorded when it told the robot to stop; one the
@@ -1519,10 +1562,10 @@ impl FleetCore {
     /// round robots standing in its way (see [`Self::reroute_blocked`]): it
     /// keeps its charger, and the trip goes out again under a new task id, its
     /// route kept off their nodes. A late copy of the answer finds the old id
-    /// ended. See ADR-103.
+    /// ended. So does a trip called off with no note of why, by any way. See ADR-103.
     fn charge_trip_sent_round(&mut self, robot: Uuid, task: Uuid) {
         let off = self.reroute_cancels.remove(&task).unwrap_or_default();
-        tracing::info!(%robot, %task, "the robot let its charge trip go to be sent round robots standing in its way");
+        tracing::info!(%robot, %task, "the robot let its charge trip go for the fleet: it goes out again");
         let again = Uuid::new_v4();
         if let Some(cycle) = self.charge_assignments.get_mut(&robot) {
             cycle.nav_task = again;

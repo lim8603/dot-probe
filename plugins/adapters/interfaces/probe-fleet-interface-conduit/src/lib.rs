@@ -3665,6 +3665,7 @@ mod mqtt_tracer {
 
         let (client, _seen) = test_broker::raw_client("robot", port, None);
         let announce = announce_to_pb(&probe_fleet_interface::RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id,
             boot_id: "boot-1".into(),
             software_version: String::new(),

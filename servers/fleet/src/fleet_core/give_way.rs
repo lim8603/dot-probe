@@ -761,10 +761,7 @@ impl FleetCore {
         };
         self.forget_cancels(*task_id);
         tracing::info!(robot = %input.robot_id, task = %task_id, %node, "the robot let its task go to give way");
-        if let Some(task) = self.find_task_mut(*task_id) {
-            task.go_again();
-        }
-        self.task_robot.remove(task_id);
+        self.goes_again(input.robot_id, *task_id);
         self.end_route(input.robot_id, *task_id);
         let aside = Uuid::new_v4();
         self.reroutes.insert(aside, off);

@@ -60,7 +60,11 @@
   "error": {
     "title": "出现问题",
     "description": "渲染此视图时发生错误。",
-    "retry": "重试"
+    "retry": "重试",
+    "notFetched": "无法加载此页面",
+    "notFetchedWhy": "与服务器的连接已中断，或服务器已更新。",
+    "serverSilent": "服务器没有响应。连接恢复后请重试。",
+    "toMonitor": "前往管控"
   },
   "placeholder": {
     "comingSoon": "即将推出"

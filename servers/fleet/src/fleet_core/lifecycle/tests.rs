@@ -10,8 +10,8 @@ use super::super::tests::{
     on_boot, on_its_way, order_state, parts_of, pinned, pinned_steps_order, push_core, refusal,
     released_over, releasing, report, restarted_while_driving, rf_loader, routes_judged, sensing,
     sent_to, set_wall, square_zone, standing, steps_order, stop_sent, task_mismatch,
-    through_the_ledger, tick_n, transport_past_the_pickup, two_way, with_serial, with_upstream,
-    world_without_a, x_of,
+    through_the_ledger, tick_n, transport_order, transport_past_the_pickup, two_way, with_serial,
+    with_upstream, world_without_a, x_of,
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
@@ -2375,6 +2375,516 @@ fn restored_work_its_robot_reclaims_survives_the_claim_window() {
     assert_eq!(core.robot_of_task(task), Some(robot));
 }
 
+/// A robot's word that it let restored work go for the fleet's cancel is its claim to it.
+/// The work goes out again once the robot can take it, however long a person leaves it
+/// standing: the claim window is for work no robot speaks of.
+#[test]
+fn restored_work_its_robot_let_go_for_a_cancel_waits_for_it_past_the_claim_window() {
+    for cancel in ["sent round", "taken back", "giving way"] {
+        let robot = Uuid::new_v4();
+        let mut before = core_with_world();
+        let _host = with_upstream(&mut before, "MES-LET-GO");
+        let work = before
+            .begin_tick(&[input(robot, 0.0, 0.0, true)])
+            .dispatches[0]
+            .task_uuid;
+        before.confirm_dispatch(work, robot);
+        before.finish_tick();
+        match cancel {
+            "sent round" => drop(before.reroute_cancels.insert(work, BTreeSet::new())),
+            "taken back" => drop(before.take_backs.insert(work, robot)),
+            _ => {
+                let (node, off) = ("A".to_owned(), BTreeSet::new());
+                before.yield_cancels.insert(work, GiveWay { node, off });
+            }
+        }
+
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &[]));
+        let attempt = core.find_task_mut(work).unwrap().attempt();
+        let stands = input(robot, 0.0, 0.0, false);
+        core.begin_tick(&[RobotInput {
+            task_events: vec![RobotTaskEvent::TaskFailed {
+                robot_id: robot,
+                task_id: work,
+                attempt,
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                door: None,
+                handshake: None,
+            }],
+            ..stands.clone()
+        }]);
+        core.finish_tick();
+        tick_n(&mut core, 20, std::slice::from_ref(&stands));
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "{cancel}"
+        );
+
+        // A move aside ends first, and the work follows it.
+        let mut sent = Vec::new();
+        for _ in 0..4 {
+            let free = [input(robot, 0.0, 0.0, true)];
+            for d in core.begin_tick(&free).dispatches {
+                core.confirm_dispatch(d.task_uuid, robot);
+                sent.push(d.task_uuid);
+            }
+            core.wait_moves.remove(&robot);
+            core.finish_tick();
+        }
+        assert!(sent.contains(&work), "{cancel}: {sent:?}");
+    }
+}
+
+/// The binding of a robot that says its own work is not kept, and one that let the work go
+/// while no fleet ran says nothing of being on it. Its answer says whose the work is: the
+/// payload is aboard it, so no other robot drives to where that goes.
+#[test]
+fn a_payloads_drive_let_go_unheard_goes_out_again_to_the_robot_that_carries_it() {
+    let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+    before.reroute_cancels.insert(delivery, BTreeSet::new());
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, &[full_fidelity(carrier, 10.0)]));
+    assert_eq!(core.robot_of_task(delivery), None, "not kept");
+    let attempt = core.find_task_mut(delivery).unwrap().attempt();
+    let mut stands = full_fidelity(carrier, 10.0);
+    stands.available = false;
+    let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+    let mut answers = stands.clone();
+    answers.task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: carrier,
+        task_id: delivery,
+        attempt,
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        door: None,
+        handshake: None,
+    }];
+    let mut sent = core.begin_tick(&[answers, other.clone()]).dispatches;
+    core.finish_tick();
+    for _ in 0..20 {
+        sent.extend(core.begin_tick(&[stands.clone(), other.clone()]).dispatches);
+        core.finish_tick();
+    }
+    assert!(sent.iter().all(|d| d.task_uuid != delivery), "{sent:?}");
+    assert_eq!(core.missions()[0].state(), MissionState::Running);
+    assert!(core.held().is_empty(), "nobody has to see to it");
+    let back = core.begin_tick(&[full_fidelity(carrier, 10.0), other]);
+    let to: Vec<Uuid> = back
+        .dispatches
+        .iter()
+        .filter(|d| d.task_uuid == delivery)
+        .map(|d| d.robot_id)
+        .collect();
+    assert_eq!(to, [carrier]);
+}
+
+/// The fleet that took a robot's answer is gone before the work went out again. The
+/// robot has nothing more to say of it: the ledger says whose the work is, and that its
+/// robot is heard is its claim, so no other robot drives to where the payload goes.
+#[test]
+fn a_payloads_drive_let_go_before_a_restart_goes_out_again_to_the_robot_that_carries_it() {
+    for full in [true, false] {
+        for giving_way in [false, true] {
+            let case = format!("full fidelity {full}, giving way {giving_way}");
+            let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+            if giving_way {
+                let (node, off) = ("M".to_owned(), BTreeSet::new());
+                before.yield_cancels.insert(delivery, GiveWay { node, off });
+            } else {
+                before.reroute_cancels.insert(delivery, BTreeSet::new());
+            }
+            let free = if full {
+                full_fidelity(carrier, 10.0)
+            } else {
+                input(carrier, 10.0, 0.0, true)
+            };
+            let mut answers = free.clone();
+            answers.available = false;
+            answers.task_events = vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: delivery,
+                attempt: before.find_task_mut(delivery).unwrap().attempt(),
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                door: None,
+                handshake: None,
+            }];
+            before.begin_tick(std::slice::from_ref(&answers));
+            before.finish_tick();
+
+            let mut core = core_with_world();
+            core.set_claim_window_ms(1_000);
+            core.restore(through_the_ledger(&before, std::slice::from_ref(&answers)));
+            let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+            let mut sent = Vec::new();
+            for _ in 0..20 {
+                // Its last answer comes again with every report.
+                sent.extend(
+                    core.begin_tick(&[answers.clone(), other.clone()])
+                        .dispatches,
+                );
+                core.finish_tick();
+            }
+            let again = |d: &&crate::DispatchIntent| d.task_uuid == delivery;
+            assert_eq!(sent.iter().filter(again).count(), 0, "{case}: {sent:?}");
+            assert_eq!(core.missions()[0].state(), MissionState::Running, "{case}");
+            assert!(core.held().is_empty(), "{case}: nobody has to see to it");
+            // A move aside ends first, and the work follows it.
+            let mut to = Vec::new();
+            for _ in 0..4 {
+                for d in core.begin_tick(&[free.clone(), other.clone()]).dispatches {
+                    core.confirm_dispatch(d.task_uuid, d.robot_id);
+                    to.extend((d.task_uuid == delivery).then_some(d.robot_id));
+                }
+                core.wait_moves.remove(&carrier);
+                core.finish_tick();
+            }
+            assert_eq!(to, [carrier], "{case}");
+        }
+    }
+}
+
+/// Robot and fleet went down together. The robot still knows the mission and the leg it
+/// finished, not the one it was on: that says nothing of the drive that was out, which
+/// would stand as sent for good. A person sees to the payload.
+#[test]
+fn a_drive_a_robot_forgot_in_the_restart_is_not_claimed_by_its_mission() {
+    let (before, _host, carrier, delivery) = transport_past_the_pickup();
+    let mut back = full_fidelity(carrier, 15.0);
+    back.reported_mission = Some(before.missions()[0].id().as_uuid());
+    back.reported_completed = before.missions()[0]
+        .dag()
+        .tasks()
+        .iter()
+        .map(|t| t.id().as_uuid())
+        .filter(|t| *t != delivery)
+        .collect();
+    // A late copy of the news that the leg before ended says no more.
+    back.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: carrier,
+        task_id: back.reported_completed[0],
+    }];
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&back)));
+    tick_n(&mut core, 20, &[back]);
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
+/// The carrier of a payload is not back when the claim window closes, as after a power
+/// cut: the ledger says whose the work is, so it is held for a person, not failed.
+#[test]
+fn a_payloads_drive_whose_robot_is_not_back_in_time_is_held() {
+    let (before, _host, carrier, _) = transport_past_the_pickup();
+    let mut unheard = full_fidelity(carrier, 15.0);
+    unheard.heard = false;
+    unheard.available = false;
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&unheard)));
+    tick_n(&mut core, 20, &[unheard]);
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
+/// A robot that lists what it finished, and names no mission, says whose the work is as
+/// well: the payload a person puts on it where it stands goes with that robot.
+#[test]
+fn the_leg_after_one_listed_as_finished_goes_to_the_robot_that_finished_it() {
+    let (carrier, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut core = core_with_world();
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    core.set_host(Box::new(host));
+    core.submit_order(transport_order(), "MES-UNHEARD").unwrap();
+    let first = core
+        .begin_tick(&[input(carrier, 0.0, 0.0, true)])
+        .dispatches[0]
+        .task_uuid;
+    core.dispatch_unanswered(first, carrier);
+    core.finish_tick();
+    let mut done = input(carrier, 10.0, 0.0, false);
+    done.reported_completed = vec![first];
+    let sent = core
+        .begin_tick(&[done, input(other, 10.0, 0.0, true)])
+        .dispatches;
+    assert!(sent.iter().all(|d| d.robot_id != other), "{sent:?}");
+    let mission = core.missions()[0].id();
+    assert_eq!(core.mission_robot.get(&mission), Some(&carrier));
+}
+
+/// The fleet called the task off itself and has no note of it: the run that did is gone,
+/// or this one could not tell the robot the rest of its way. The work is still wanted, so
+/// it goes out again, and to the robot that carries the payload.
+#[test]
+fn work_the_fleet_called_off_and_forgot_goes_out_again() {
+    use probe_fleet_interface::{CANCELLED, ROUTE_UNKNOWN};
+    for error in [ROUTE_UNKNOWN, CANCELLED] {
+        let (before, _host, carrier, delivery) = transport_past_the_pickup();
+        let free = input(carrier, 10.0, 0.0, true);
+        let mut core = core_with_world();
+        core.restore(through_the_ledger(&before, std::slice::from_ref(&free)));
+        let mut told = free.clone();
+        told.available = false;
+        told.task_events = vec![RobotTaskEvent::TaskFailed {
+            robot_id: carrier,
+            task_id: delivery,
+            attempt: core.find_task_mut(delivery).unwrap().attempt(),
+            error: error.to_owned(),
+            door: None,
+            handshake: None,
+        }];
+        let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+        core.begin_tick(&[told, other.clone()]);
+        core.finish_tick();
+        assert_eq!(core.missions()[0].state(), MissionState::Running, "{error}");
+        let to: Vec<Uuid> = core
+            .begin_tick(&[free, other])
+            .dispatches
+            .iter()
+            .filter(|d| d.task_uuid == delivery)
+            .map(|d| d.robot_id)
+            .collect();
+        assert_eq!(to, [carrier], "{error}");
+    }
+}
+
+/// Nothing of the work was done when its robot let the first drive go, so after a restart
+/// any robot may do it: it does not wait, unsaid, for one that may never come back.
+#[test]
+fn a_first_drive_let_go_before_a_restart_waits_for_no_robot() {
+    let robot = Uuid::new_v4();
+    let mut before = core_with_world();
+    let _host = with_upstream(&mut before, "MES-FIRST");
+    let work = before
+        .begin_tick(&[input(robot, 0.0, 0.0, true)])
+        .dispatches[0]
+        .task_uuid;
+    before.confirm_dispatch(work, robot);
+    before.finish_tick();
+    before.reroute_cancels.insert(work, BTreeSet::new());
+    let mut answers = input(robot, 0.0, 0.0, false);
+    answers.task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: robot,
+        task_id: work,
+        attempt: before.find_task_mut(work).unwrap().attempt(),
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        door: None,
+        handshake: None,
+    }];
+    before.begin_tick(std::slice::from_ref(&answers));
+    before.finish_tick();
+
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&answers)));
+    let mut unheard = input(robot, 0.0, 0.0, false);
+    unheard.heard = false;
+    let other = Uuid::new_v4();
+    let sent = core
+        .begin_tick(&[unheard, input(other, 0.0, 0.0, true)])
+        .dispatches;
+    let to: Vec<Uuid> = sent.iter().map(|d| d.robot_id).collect();
+    assert_eq!(to, [other]);
+}
+
+/// A dispatch whose robot had yet to answer when the fleet went down may be on that robot:
+/// no other robot is sent the same work before it is heard.
+#[test]
+fn a_dispatch_awaiting_its_answer_is_kept_for_its_robot_over_a_restart() {
+    let robot = Uuid::new_v4();
+    let mut before = core_with_world();
+    let _host = with_upstream(&mut before, "MES-AWAITED");
+    let work = before
+        .begin_tick(&[input(robot, 0.0, 0.0, true)])
+        .dispatches[0]
+        .task_uuid;
+    before.finish_tick();
+    before.set_awaited_answers([(work, robot)].into());
+
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, &[]));
+    let mut unheard = input(robot, 0.0, 0.0, false);
+    unheard.heard = false;
+    let other = input(Uuid::new_v4(), 0.0, 0.0, true);
+    for _ in 0..5 {
+        let sent = core
+            .begin_tick(&[unheard.clone(), other.clone()])
+            .dispatches;
+        core.finish_tick();
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+    let mut on_it = input(robot, 0.0, 0.0, false);
+    on_it.reported_task = Some(work);
+    on_it.reported_executing = Some(work);
+    let sent = core.begin_tick(&[on_it, other]).dispatches;
+    assert!(sent.is_empty(), "{sent:?}");
+    assert_eq!(core.robot_of_task(work), Some(robot));
+}
+
+/// The fleet goes down again before the robot of a cancel is heard: why it was sent is
+/// still known, whatever the robot tells of its work.
+#[test]
+fn why_a_task_was_cancelled_is_known_after_two_restarts() {
+    for full in [true, false] {
+        let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+        before
+            .reroute_cancels
+            .insert(delivery, ["A".to_owned()].into());
+        let mut robot = if full {
+            full_fidelity(carrier, 10.0)
+        } else {
+            input(carrier, 10.0, 0.0, true)
+        };
+        robot.heard = false;
+        robot.available = false;
+        let robot = std::slice::from_ref(&robot);
+        let mut between = core_with_world();
+        between.restore(through_the_ledger(&before, robot));
+        between.begin_tick(robot);
+        between.finish_tick();
+        let mut core = core_with_world();
+        core.restore(through_the_ledger(&between, robot));
+        assert!(core.reroute_cancels.contains_key(&delivery), "{full}");
+    }
+}
+
+/// Another robot's word on a task is no claim to the mission of the robot it is bound to.
+#[test]
+fn only_the_bound_robots_word_claims_its_work() {
+    let (before, _host, carrier, delivery) = transport_past_the_pickup();
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, &[full_fidelity(carrier, 15.0)]));
+    let mission = core.missions()[0].id();
+    let attempt = core.find_task_mut(delivery).unwrap().attempt();
+    core.goes_again(Uuid::new_v4(), delivery);
+    assert_eq!(core.find_task_mut(delivery).unwrap().attempt(), attempt);
+    assert_eq!(core.mission_robot.get(&mission), Some(&carrier));
+    let watched = core.unclaimed.as_ref().unwrap();
+    assert!(watched.missions.contains_key(&mission));
+}
+
+/// How a robot's task ended while no fleet ran says whose the work is, as its being on it
+/// would: a payload's failed drive is held with the robot that carries it.
+#[test]
+fn a_payloads_drive_that_failed_while_no_fleet_ran_is_held() {
+    let (before, _host, carrier, delivery) = transport_past_the_pickup();
+    let back = full_fidelity(carrier, 15.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&back)));
+    let mut failed = back.clone();
+    failed.task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: carrier,
+        task_id: delivery,
+        attempt: core.find_task_mut(delivery).unwrap().attempt(),
+        error: "MOTOR".to_owned(),
+        door: None,
+        handshake: None,
+    }];
+    core.begin_tick(&[failed]);
+    core.finish_tick();
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
+/// The next leg of a mission follows the robot that finished the last one, though the
+/// fleet that sent it is gone and the robot names no mission.
+#[test]
+fn the_leg_after_one_finished_unheard_goes_to_the_robot_that_finished_it() {
+    let robot = Uuid::new_v4();
+    let mut before = core_with_world();
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    before.set_host(Box::new(host));
+    before.submit_order(transport_order(), "MES-LEG").unwrap();
+    let first = before.begin_tick(&[full_fidelity(robot, 0.0)]).dispatches[0].task_uuid;
+    before.confirm_dispatch(first, robot);
+    before.finish_tick();
+
+    let stands = full_fidelity(robot, 10.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&stands)));
+    let mut done = stands.clone();
+    done.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: robot,
+        task_id: first,
+    }];
+    let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+    let to: Vec<Uuid> = core
+        .begin_tick(&[other, done])
+        .dispatches
+        .iter()
+        .map(|d| d.robot_id)
+        .collect();
+    assert_eq!(to, [robot]);
+}
+
+/// An answer that comes on the very tick the claim window closes is still in time.
+#[test]
+fn an_answer_on_the_last_tick_of_the_claim_window_is_in_time() {
+    let mut in_time = 0;
+    for silent in 0..20 {
+        let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+        before.reroute_cancels.insert(delivery, BTreeSet::new());
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &[]));
+        let mut stands = input(carrier, 10.0, 0.0, false);
+        tick_n(&mut core, silent, std::slice::from_ref(&stands));
+        if core.missions()[0].state() != MissionState::Running || !core.held().is_empty() {
+            break;
+        }
+        stands.task_events = vec![RobotTaskEvent::TaskFailed {
+            robot_id: carrier,
+            task_id: delivery,
+            attempt: core.find_task_mut(delivery).unwrap().attempt(),
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            door: None,
+            handshake: None,
+        }];
+        tick_n(&mut core, 1, std::slice::from_ref(&stands));
+        assert!(core.held().is_empty(), "after {silent} silent ticks");
+        in_time += 1;
+    }
+    assert!((1..20).contains(&in_time), "the window closed: {in_time}");
+}
+
+/// The robot that let a payload's drive go never comes back: a person has to see to the
+/// payload, and no other robot is sent for it.
+#[test]
+fn a_payloads_drive_let_go_before_a_restart_is_held_when_its_robot_never_comes_back() {
+    let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+    before.reroute_cancels.insert(delivery, BTreeSet::new());
+    let mut answers = full_fidelity(carrier, 10.0);
+    answers.available = false;
+    answers.task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: carrier,
+        task_id: delivery,
+        attempt: before.find_task_mut(delivery).unwrap().attempt(),
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        door: None,
+        handshake: None,
+    }];
+    before.begin_tick(std::slice::from_ref(&answers));
+    before.finish_tick();
+
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&answers)));
+    let mut unheard = full_fidelity(carrier, 10.0);
+    unheard.heard = false;
+    unheard.available = false;
+    let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+    let mut sent = Vec::new();
+    for _ in 0..20 {
+        sent.extend(
+            core.begin_tick(&[unheard.clone(), other.clone()])
+                .dispatches,
+        );
+        core.finish_tick();
+    }
+    assert!(sent.iter().all(|d| d.task_uuid != delivery), "{sent:?}");
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
 /// A full-fidelity robot's binding is not kept, because it re-reports its
 /// work. When it never comes back, the restored mission is under way with no
 /// binding at all, and it fails the same way.
@@ -2392,7 +2902,10 @@ fn restored_work_with_no_binding_fails_when_no_robot_reclaims_it() {
 
     let mut core = core_with_world();
     core.set_claim_window_ms(1_000);
-    core.restore(through_the_ledger(&before, &[ff_input]));
+    // A row written before the ledger kept whose the work is.
+    let mut row = through_the_ledger(&before, &[ff_input]);
+    row.mission_robot.clear();
+    core.restore(row);
     assert_eq!(
         core.robot_of_task(task),
         None,
@@ -2403,6 +2916,49 @@ fn restored_work_with_no_binding_fails_when_no_robot_reclaims_it() {
     tick_n(&mut core, 7, &[input(Uuid::new_v4(), 0.0, 0.0, false)]);
     assert_eq!(core.missions()[0].state(), MissionState::Failed);
     assert!(core.swap_blockers().is_empty());
+}
+
+/// A robot that finished its pick while no fleet ran says so in its first report, before
+/// this run knows whose the work is. The payload aboard is the work's own.
+#[test]
+fn a_pick_done_while_no_fleet_ran_is_no_payload_the_fleet_does_not_know() {
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    let robot = Uuid::new_v4();
+    let at = |load: bool| {
+        let mut at = sensing(robot, 10.0, Some(load));
+        at.capabilities.add(capability::FULL_FIDELITY_STATE);
+        at
+    };
+    let mut before = core_with_world();
+    let _host = steps_order(&mut before, "MES-PD", vec![(Pick, "M"), (Drop, "B")]);
+    let mut done = Vec::new();
+    let pick = loop {
+        let mut free = at(false);
+        free.reported_completed.clone_from(&done);
+        let sent = before.begin_tick(&[free]).dispatches.remove(0);
+        before.confirm_dispatch(sent.task_uuid, robot);
+        before.finish_tick();
+        if sent.spec.task_type == "pick" {
+            break sent.task_uuid;
+        }
+        done.push(sent.task_uuid);
+    };
+    let mission = before.missions()[0].id();
+
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, &[at(false)]));
+    // A row written before the ledger kept whose the work is.
+    core.mission_robot.remove(&mission);
+    done.push(pick);
+    for tick in 0..3 {
+        let mut back = at(true);
+        back.reported_mission = Some(mission.as_uuid());
+        back.reported_completed.clone_from(&done);
+        core.begin_tick(&[back]);
+        core.finish_tick();
+        let alarm = standing(&core, PAYLOAD_MISMATCH_CODE, robot);
+        assert!(alarm.is_none(), "tick {tick}: {alarm:?}");
+    }
 }
 
 /// An order that named its robot pins the mission at intake, before anything

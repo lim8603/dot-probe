@@ -153,6 +153,7 @@ mod tests {
             follows_curves: false,
             joins_links: false,
             stops_on_links: false,
+            takes_speed_caps: true,
             kinematics,
             transfer_sides_mrad: sides.to_vec(),
             depart_mrad: 87,

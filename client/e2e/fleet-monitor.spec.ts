@@ -2087,6 +2087,37 @@ test('monitor map - a robot with an alarm is drawn over the others and named abo
   await expect.poll(() => namedOnMap(page)).toEqual([calm, cautioned, warned, urgent].map((r) => r.robot_id).sort());
 });
 
+test('monitor map - the rings alone tell the five alarm grades apart, colour left out', async ({ page, request, cleanup }) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // One robot, so nothing but its grade changes. Where robots crowd, the ring is all that is left of the mark.
+  const robot = { ...WORKING_ROBOT, x: 5, y: 3 };
+  const seen = (grade: string) =>
+    frame({ robots: [robot], events: [], alarms: [{ ...ACTIVE_ALARMS[0], source: robot.robot_id, grade }] });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen('Caution'));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  const disc = async () => {
+    const styles = (await drawnOnMap(page, 'robots', robot.robot_id, 0.5)) ?? [];
+    return decodeURIComponent(styles.find((style) => style.icon)?.icon ?? '');
+  };
+  const shapes = new Set<string>();
+  let last = '';
+  for (const grade of ['Caution', 'Warning', 'Danger', 'Emergency', 'Critical']) {
+    socket!.send(seen(grade));
+    await expect.poll(disc).not.toBe(last);
+    last = await disc();
+    expect(last).toContain('<svg');
+    shapes.add(last.replace(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi, 'ink'));
+  }
+  expect(shapes.size).toBe(5);
+});
+
 test('monitor map - a press on a robot standing where a higher alarm would put its name picks that robot', async ({
   page,
   request,

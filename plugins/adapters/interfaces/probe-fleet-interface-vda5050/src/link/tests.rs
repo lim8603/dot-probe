@@ -1,0 +1,2821 @@
+use std::collections::BTreeSet;
+
+use probe_fleet_interface::handover::ReclaimVerdict;
+use probe_fleet_interface::{CHARGE_ENDED, EquipmentStep, HandoverReport, ROUTE_UNKNOWN};
+use probe_world::LayoutBundle;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::messages::Order;
+
+const HASH: &str = "h1";
+
+/// A - B - C along y = 0, 10 m apart; C to D is a curve.
+fn bundle() -> Vec<u8> {
+    let node = |id: &str, x: f64, y: f64| {
+        json!({"id": id, "x": x, "y": y, "theta": 0.0, "constraints": [],
+               "service_point": false, "enabled": true})
+    };
+    let link = |id: &str, from: &str, to: &str| {
+        json!({"id": id, "from": from, "to": to, "speed_limit": null, "cost": null,
+               "enabled": true})
+    };
+    let mut bend = link("CD", "C", "D");
+    bend["trajectory"] = json!({
+        "degree": 2, "knot_vector": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        "control_points": [{"x": 20.0, "y": 0.0}, {"x": 30.0, "y": 0.0}, {"x": 30.0, "y": 10.0}]
+    });
+    let bundle = json!({
+        "format": probe_world::LAYOUT_FORMAT, "map": "floor-1", "frame": "cad",
+        "node_arrival_radius": 0.2,
+        "nodes": [node("A", 0.0, 0.0), node("B", 10.0, 0.0), node("C", 20.0, 0.0),
+                  node("D", 30.0, 10.0)],
+        "links": [link("AB", "A", "B"), link("BC", "B", "C"), bend,
+                  link("AD", "A", "D"), link("DC", "D", "C")],
+    });
+    let bundle: LayoutBundle = serde_json::from_value(bundle).unwrap();
+    bundle.to_bytes()
+}
+
+fn layout_ref() -> LayoutRef {
+    LayoutRef {
+        map: "floor-1".into(),
+        hash: HASH.into(),
+    }
+}
+
+fn notice(hash: &str) -> BundleNotice {
+    BundleNotice {
+        kind: "layout".into(),
+        map: "floor-1".into(),
+        hash: hash.into(),
+        size: 1,
+        url: String::new(),
+    }
+}
+
+/// The fleet's side of one channel, with a robot the test speaks for.
+struct Bench {
+    link: RobotLink,
+    now: Now,
+    state: Value,
+    /// Everything that came out and was not taken yet.
+    out: Vec<Out>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let layouts: Layouts = Arc::new(|_: &str| Some(Arc::from(bundle())));
+        let mut state: Value =
+            serde_json::from_str(include_str!("../../tests/least_state.json")).unwrap();
+        state["mobileRobotPosition"] =
+            json!({"x": 0.0, "y": 0.0, "theta": 0.0, "mapId": "floor-1", "localized": true});
+        Self {
+            link: RobotLink::new(Uuid::from_u128(1), "VR-001", layouts),
+            now: Now {
+                at: Instant::now(),
+                wall_ms: 1_766_577_600_000,
+            },
+            state,
+            out: Vec::new(),
+        }
+    }
+
+    /// A robot that connected, said what it can do and took the fleet's handover.
+    fn ready() -> Self {
+        let mut bench = Self::new();
+        bench.connect();
+        bench.factsheet(&["order.edges.trajectory"]);
+        bench.say();
+        bench.init(|_| {});
+        bench.out.clear();
+        bench
+    }
+
+    fn hear(&mut self, topic: &str, message: &Value) {
+        let out = self
+            .link
+            .hear(topic, message.to_string().as_bytes(), self.now);
+        self.out.extend(out);
+    }
+
+    fn connection(&mut self, state: &str) {
+        let message = json!({
+            "headerId": 1, "timestamp": "2026-12-24T12:00:00.000Z", "version": "3.0.1",
+            "manufacturer": "Maker", "serialNumber": "VR-001", "connectionState": state,
+        });
+        self.hear("connection", &message);
+    }
+
+    fn connect(&mut self) {
+        self.connection("ONLINE");
+    }
+
+    fn factsheet(&mut self, reads: &[&str]) {
+        self.factsheet_with(reads, |_| {});
+    }
+
+    fn factsheet_with(&mut self, reads: &[&str], change: impl FnOnce(&mut Value)) {
+        let reads: Vec<Value> = reads
+            .iter()
+            .map(|p| json!({"parameter": p, "support": "SUPPORTED"}))
+            .collect();
+        let act = |name: &str, scope: &str| json!({"actionType": name, "actionScopes": [scope]});
+        let mut sheet = json!({
+            "headerId": 1, "timestamp": "2026-12-24T12:00:00.000Z", "version": "3.0.1",
+            "manufacturer": "Maker", "serialNumber": "VR-001",
+            "typeSpecification": {"seriesName": "Mover", "mobileRobotKinematics": "DIFFERENTIAL",
+                                  "maximumLoadMass": 100.0},
+            "physicalParameters": {"maximumSpeed": 1.5, "maximumAcceleration": 0.5,
+                                   "maximumDeceleration": 0.5, "width": 0.6, "length": 0.9},
+            "protocolFeatures": {"optionalParameters": reads, "mobileRobotActions": [
+                act("pick", "NODE"), act("drop", "NODE"), act("clearInstantActions", "INSTANT"),
+                act("startCharging", "NODE"), act("stopCharging", "INSTANT"),
+            ]},
+        });
+        change(&mut sheet);
+        self.hear("factsheet", &sheet);
+    }
+
+    /// The robot publishes its state as it stands.
+    fn say(&mut self) {
+        let state = self.state.clone();
+        self.hear("state", &state);
+    }
+
+    fn init(&mut self, change: impl FnOnce(&mut InitRobot)) {
+        let mut init = InitRobot {
+            robot_id: Uuid::from_u128(1),
+            boot_id: self.link.boot_id.clone(),
+            fleet_epoch: "run-1".into(),
+            reclaim: Vec::new(),
+            layout_current: Some(notice(HASH)),
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 1,
+            robot_settings: None,
+            robot_settings_generation: 0,
+        };
+        change(&mut init);
+        let out = self.link.init(&init, self.now);
+        self.out.extend(out);
+    }
+
+    fn pass(&mut self, time: Duration) {
+        self.now.at += time;
+        self.now.wall_ms += i64::try_from(time.as_millis()).unwrap();
+        let out = self.link.tick(self.now);
+        self.out.extend(out);
+    }
+
+    /// Time passes with the robot saying each second how it stands.
+    fn stay(&mut self, time: Duration) {
+        for _ in 0..time.as_secs() {
+            self.pass(Duration::from_secs(1));
+            self.say();
+        }
+    }
+
+    fn dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
+        let (receipt, out) = self.link.dispatch(task, self.now);
+        self.out.extend(out);
+        receipt
+    }
+
+    fn interrupt(&mut self, interrupt: &Interrupt) -> bool {
+        let (ack, out) = self.link.interrupt(interrupt, self.now);
+        self.out.extend(out);
+        ack.is_accepted()
+    }
+
+    fn orders(&mut self) -> Vec<Order> {
+        self.take(|out| match out {
+            Out::Order(payload) => Some(serde_json::from_slice(payload).unwrap()),
+            _ => None,
+        })
+    }
+
+    /// The instant actions sent, as their type and id.
+    fn instants(&mut self) -> Vec<(String, String)> {
+        let sent: Vec<InstantActions> = self.take(|out| match out {
+            Out::Instant(payload) => Some(serde_json::from_slice(payload).unwrap()),
+            _ => None,
+        });
+        sent.into_iter()
+            .flat_map(|m| m.actions)
+            .map(|a| (a.action_type, a.action_id))
+            .collect()
+    }
+
+    fn instant_of(&mut self, action: &str) -> String {
+        let sent = self.instants();
+        let found = sent.iter().find(|(kind, _)| kind == action);
+        found
+            .unwrap_or_else(|| panic!("no {action} in {sent:?}"))
+            .1
+            .clone()
+    }
+
+    fn events(&mut self) -> Vec<RobotTaskEvent> {
+        self.take(|out| match out {
+            Out::Event(event) => Some(event.clone()),
+            _ => None,
+        })
+    }
+
+    /// The error of the one task that ended other than well.
+    fn failure(&mut self) -> String {
+        match &self.events()[..] {
+            [RobotTaskEvent::TaskFailed { error, .. }] => error.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The latest report, and forgets those before it.
+    fn report(&mut self) -> RobotStateUpdated {
+        let mut all = self.take(|out| match out {
+            Out::State(state) => Some((**state).clone()),
+            _ => None,
+        });
+        all.pop().expect("a report")
+    }
+
+    fn take<T>(&mut self, pick: impl Fn(&Out) -> Option<T>) -> Vec<T> {
+        let taken = self.out.iter().filter_map(&pick).collect();
+        self.out.retain(|out| pick(out).is_none());
+        taken
+    }
+
+    /// The robot takes `order` and has traversed its node numbered `at`.
+    fn hold(&mut self, order: &Order, at: u32) {
+        let node = order.nodes.iter().find(|n| n.sequence_id == at);
+        self.state["orderId"] = json!(order.order_id);
+        self.state["orderUpdateId"] = json!(order.order_update_id);
+        if let Some(node) = node {
+            self.state["lastNodeId"] = json!(node.node_id);
+            self.state["lastNodeSequenceId"] = json!(at);
+        }
+        let left = |sequence: u32| sequence > at;
+        self.state["nodeStates"] = order
+            .nodes
+            .iter()
+            .filter(|n| left(n.sequence_id))
+            .map(|n| json!({"nodeId": n.node_id, "sequenceId": n.sequence_id, "released": n.released}))
+            .collect();
+        self.state["edgeStates"] = order
+            .edges
+            .iter()
+            .filter(|e| left(e.sequence_id))
+            .map(|e| json!({"edgeId": e.edge_id, "sequenceId": e.sequence_id, "released": e.released}))
+            .collect();
+        self.state["actionStates"] = order
+            .nodes
+            .iter()
+            .flat_map(|n| &n.actions)
+            .map(|a| json!({"actionId": a.action_id, "actionType": a.action_type, "actionStatus": "WAITING"}))
+            .collect();
+        self.say();
+    }
+
+    /// The robot gives its order up and says so.
+    fn clear_order(&mut self) {
+        self.state["nodeStates"] = json!([]);
+        self.state["edgeStates"] = json!([]);
+        self.state["actionStates"] = json!([]);
+        self.say();
+    }
+
+    fn lists(&mut self, action: &str, id: &str, status: &str) {
+        let entry = json!({"actionId": id, "actionType": action, "actionStatus": status});
+        self.state["instantActionStates"]
+            .as_array_mut()
+            .unwrap()
+            .push(entry);
+    }
+}
+
+fn task(route: &[&str], released: u32) -> TaskSpec {
+    let mut task = TaskSpec::new(Uuid::from_u128(7), "navigate");
+    task.route = route.iter().map(|id| (*id).to_owned()).collect();
+    task.layout = Some(layout_ref());
+    task.released_until = Some(released);
+    task.attempt = 1;
+    task
+}
+
+/// Work at a port reached from `node`.
+fn contact(node: &str) -> EquipmentStep {
+    EquipmentStep {
+        equipment_id: "EQ-1".into(),
+        port: "P-1".into(),
+        contact_node: node.into(),
+        level: None,
+        contact_offset: None,
+        dock_tolerance: None,
+        direction: None,
+        protocol: None,
+        comm_id: None,
+        retries: 0,
+        slot: None,
+    }
+}
+
+fn release(task: &TaskSpec, revision: u32, until: u32) -> Interrupt {
+    Interrupt::Release {
+        task_id: task.task_id,
+        attempt: task.attempt,
+        revision,
+        released_until: until,
+        released_beyond_mm: 0,
+        route_hash: route_hash(task.layout.as_ref(), false, false, &task.route),
+    }
+}
+
+fn accepted(receipt: &mut DispatchReceipt) -> Option<bool> {
+    receipt
+        .try_take()
+        .map(|answer| answer.expect("an answer").is_accepted())
+}
+
+fn reason(receipt: DispatchReceipt) -> String {
+    match receipt.wait().unwrap() {
+        AdapterAck::Rejected { reason } => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn codes(robot: &RobotStateUpdated) -> BTreeSet<&str> {
+    robot.alarms.iter().map(|a| a.code.as_str()).collect()
+}
+
+/// The adapter announces the robot once it knows what it can do, and reports the
+/// handover taken as the robot's.
+#[test]
+fn a_robot_that_connects_is_announced_and_takes_the_handover() {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&["order.edges.trajectory"]);
+    let announced = bench.take(|out| match out {
+        Out::Announce(announce) => Some((**announce).clone()),
+        _ => None,
+    });
+    let [announce] = &announced[..] else {
+        panic!("{announced:?}")
+    };
+    assert!(announce.speaks_contract());
+    assert_eq!(announce.capabilities, ["load_handling", "charge_contactor"]);
+    let drive = announce.drive.as_ref().unwrap();
+    assert!(drive.follows_curves && !drive.takes_speed_caps && !drive.stops_on_links);
+
+    bench.say();
+    assert_eq!(bench.report().handover.handover_boot_id, None);
+    bench.init(|_| {});
+    let HandoverReport {
+        boot_id,
+        handover_boot_id,
+        layout_active,
+        wall_clock_ms,
+        ..
+    } = bench.report().handover;
+    assert_eq!(boot_id.as_deref(), Some(announce.boot_id.as_str()));
+    assert_eq!(handover_boot_id, boot_id);
+    assert_eq!(layout_active.unwrap().layout, Some(layout_ref()));
+    assert!(wall_clock_ms.is_some());
+}
+
+/// Lost on the way, an order goes out again with the same content until the robot
+/// says it holds it, and only then is the dispatch answered.
+#[test]
+fn an_order_goes_out_again_until_the_robot_says_it_holds_it() {
+    let mut bench = Bench::ready();
+    let mut receipt = bench.dispatch(&task(&["A", "B", "C"], 1));
+    let first = bench.orders().remove(0);
+    let released: Vec<bool> = first.nodes.iter().map(|n| n.released).collect();
+    assert_eq!(released, [true, true, false]);
+    bench.pass(AGAIN_AFTER);
+    let again = bench.orders().remove(0);
+    assert_eq!((&again.nodes, &again.edges), (&first.nodes, &first.edges));
+    assert_eq!(again.order_update_id, 0);
+    assert_eq!(accepted(&mut receipt), None, "the robot has said nothing");
+
+    bench.hold(&again, 0);
+    assert_eq!(accepted(&mut receipt), Some(true));
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(Uuid::from_u128(7)));
+    assert_eq!(robot.route_next, Some(1));
+    assert_eq!(robot.release.unwrap().until, 1);
+    bench.pass(AGAIN_AFTER);
+    assert!(bench.orders().is_empty(), "nothing is owed");
+}
+
+/// An answer the fleet waited for in vain is not chased for ever, and the next
+/// dispatch takes the order's place.
+#[test]
+fn an_order_nobody_answers_is_let_go() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    bench.pass(ANSWER_WITHIN);
+    bench.orders();
+    bench.pass(AGAIN_AFTER);
+    assert!(bench.orders().is_empty());
+    let mut other = task(&["A", "B"], 1);
+    other.task_id = Uuid::from_u128(8);
+    let _ = bench.dispatch(&other);
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// A release reaches the robot as an update from the end of what it holds. The fleet
+/// is told of it once the robot says it holds it.
+#[test]
+fn a_release_grows_the_order_and_counts_once_held() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&release(&work, 3, 2)));
+    let update = bench.orders().remove(0);
+    assert_eq!(update.order_update_id, 1);
+    assert_eq!(update.nodes[0].node_id, "B");
+    assert!(update.nodes.iter().all(|n| n.released));
+    bench.say();
+    let held = bench.report().release.unwrap();
+    assert_eq!((held.until, held.revision), (1, 0), "not held yet");
+    bench.hold(&update, 2);
+    let robot = bench.report();
+    let held = robot.release.unwrap();
+    assert_eq!((held.until, held.revision), (2, 3));
+    assert_eq!(robot.route_next, Some(2));
+}
+
+/// A release that names another route or try is left, as the contract has it.
+#[test]
+fn a_release_of_another_route_is_left() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let mut other = work.clone();
+    other.route = vec!["A".into(), "B".into()];
+    bench.interrupt(&release(&other, 1, 2));
+    other = work;
+    other.attempt = 2;
+    bench.interrupt(&release(&other, 1, 2));
+    assert!(bench.orders().is_empty());
+}
+
+#[test]
+fn a_finished_order_is_reported_as_the_task_done() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 2);
+    let robot = bench.report();
+    assert_eq!(robot.completed_tasks, [Uuid::from_u128(7)]);
+    assert_eq!(robot.executing_task, None);
+    assert!(bench.events().is_empty());
+}
+
+/// Standing off the route's first node, a robot refuses an order that starts there.
+/// It is led in from where it stands, and the fleet's indices do not shift.
+#[test]
+fn a_robot_off_its_first_node_is_led_in() {
+    let mut bench = Bench::ready();
+    bench.state["mobileRobotPosition"]["x"] = json!(-2.0);
+    bench.say();
+    let work = task(&["A", "B", "C"], 0);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    let start = order.nodes[0].node_position.as_ref().unwrap();
+    assert_eq!((start.x, start.y), (-2.0, 0.0));
+    let ways: Vec<(&str, bool)> = order
+        .nodes
+        .iter()
+        .map(|n| (n.node_id.as_str(), n.released))
+        .collect();
+    assert_eq!(
+        ways,
+        [("before.A", true), ("A", true), ("B", false), ("C", false)]
+    );
+    bench.hold(&order, 0);
+    let robot = bench.report();
+    assert_eq!(robot.route_next, Some(0), "on its way to the first node");
+    assert_eq!(robot.release.unwrap().until, 0);
+    bench.interrupt(&release(&work, 1, 1));
+    let update = bench.orders().remove(0);
+    assert_eq!(update.nodes[0].node_id, "A");
+    bench.hold(&update, 2);
+    assert_eq!(bench.report().route_next, Some(1));
+}
+
+#[test]
+fn work_the_robot_cannot_take_is_refused_with_the_reason() {
+    let mut bench = Bench::ready();
+    let mut other = task(&["A", "B"], 1);
+    other.layout = None;
+    let answer = bench.dispatch(&other);
+    assert_eq!(reason(answer), LAYOUT_MISMATCH);
+    let mut lift = task(&["A"], 0);
+    lift.task_type = "scan".into();
+    let answer = bench.dispatch(&lift);
+    assert!(reason(answer).contains("scan"));
+    bench.factsheet(&[]);
+    let answer = bench.dispatch(&task(&["C", "D"], 1));
+    assert!(reason(answer).contains("curve"));
+    assert!(bench.orders().is_empty());
+
+    let mut bench = Bench::new();
+    let (answer, _) = bench.link.dispatch(&task(&["A"], 0), bench.now);
+    assert!(matches!(answer.wait(), Err(AdapterError::NotConnected(_))));
+}
+
+/// An order of its maker's or another fleet's is not taken from the robot.
+#[test]
+fn a_robot_on_an_order_of_others_is_busy() {
+    let mut bench = Bench::ready();
+    bench.state["orderId"] = json!("theirs");
+    bench.state["nodeStates"] = json!([{"nodeId": "x", "sequenceId": 2, "released": true}]);
+    bench.say();
+    let answer = bench.dispatch(&task(&["A", "B"], 1));
+    assert_eq!(reason(answer), BUSY);
+}
+
+/// The robot's refusal of a new order answers the dispatch; one of an update leaves
+/// the robot driving what it holds, so the order is called off before the fleet
+/// hears that the task ended.
+#[test]
+fn a_refused_order_answers_and_a_refused_update_is_called_off() {
+    let refusal = |bench: &mut Bench, order: &Order| {
+        bench.state["errors"] = json!([{
+            "errorType": "VALIDATION_FAILURE", "errorLevel": "WARNING",
+            "errorReferences": [
+                {"referenceKey": "orderId", "referenceValue": order.order_id},
+                {"referenceKey": "orderUpdateId",
+                 "referenceValue": order.order_update_id.to_string()}],
+        }]);
+        bench.say();
+    };
+    let mut bench = Bench::ready();
+    let receipt = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    refusal(&mut bench, &order);
+    assert!(reason(receipt).starts_with("VALIDATION_FAILURE"));
+
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    bench.interrupt(&release(&work, 1, 2));
+    let update = bench.orders().remove(0);
+    refusal(&mut bench, &update);
+    bench.instant_of("cancelOrder");
+    assert!(bench.events().is_empty(), "it still drives");
+    bench.clear_order();
+    assert_eq!(bench.failure(), PATH_REFUSED);
+}
+
+/// A cancel is told until the robot has given the order up, as one action, and one
+/// left unanswered stands as an alarm.
+#[test]
+fn a_cancel_is_told_again_until_the_robot_stands_without_the_order() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let cancel = Interrupt::CancelTask {
+        task_id: work.task_id,
+    };
+    assert!(bench.interrupt(&cancel));
+    let id = bench.instant_of("cancelOrder");
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(bench.instant_of("cancelOrder"), id);
+    bench.pass(CANCEL_WITHIN);
+    bench.say();
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+    assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    let other = Interrupt::CancelTask {
+        task_id: Uuid::from_u128(99),
+    };
+    assert!(!bench.interrupt(&other), "it holds no such task");
+}
+
+/// A pause goes out until the robot lists it, and its end does not lift a pause a
+/// person set.
+#[test]
+fn a_pause_is_asked_for_until_the_robot_lists_it() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let id = bench.instant_of("startPause");
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(bench.instant_of("startPause"), id);
+    bench.lists("startPause", &id, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.instants();
+    bench.pass(AGAIN_AFTER);
+    assert!(
+        bench
+            .instants()
+            .iter()
+            .all(|(kind, _)| kind != "startPause")
+    );
+
+    // The fleet came back and holds the robot for nothing: its own pause goes.
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.say();
+    bench.instant_of("stopPause");
+
+    let mut bench = Bench::ready();
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(bench.instants().iter().all(|(kind, _)| kind != "stopPause"));
+}
+
+/// The standard has no emergency stop to ask for. The robot is paused and its order
+/// called off, that is said, and traffic does not let it go.
+#[test]
+fn an_emergency_stop_pauses_and_only_a_person_ends_it() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let sent = bench.instants();
+    let id = &sent
+        .iter()
+        .find(|(kind, _)| kind == "startPause")
+        .unwrap()
+        .1;
+    assert!(sent.iter().any(|(kind, _)| kind == "cancelOrder"));
+    assert!(!bench.interrupt(&Interrupt::Resume), "just told to stop");
+    bench.lists("startPause", id, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.clear_order();
+    assert_eq!(bench.failure(), EMERGENCY_STOP);
+    let robot = bench.report();
+    assert!(codes(&robot).contains(STOPPED_BY_PAUSE));
+    assert_eq!(robot.fault, probe_fleet_interface::RobotFaultState::None);
+    assert!(!bench.interrupt(&Interrupt::Resume));
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(bench.instants().iter().all(|(kind, _)| kind != "stopPause"));
+
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+}
+
+/// A robot lists the pause while it still brakes and stands in it only later.
+/// Traffic does not take the stop's place by then, and a fleet that comes back ends
+/// a pause of traffic's that far along.
+#[test]
+fn a_pause_the_robot_still_brakes_for_counts_as_one() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let id = bench.instant_of("startPause");
+    bench.lists("startPause", &id, "RUNNING");
+    bench.say();
+    assert!(!bench.interrupt(&Interrupt::Resume));
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| !kind.ends_with("Pause")));
+
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let id = bench.instant_of("startPause");
+    bench.lists("startPause", &id, "RUNNING");
+    bench.say();
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.say();
+    bench.instant_of("stopPause");
+}
+
+/// The type of an action is optional in a report, and the standard promises no order
+/// of the list: neither lets traffic end the stop, in this fleet run or the next.
+#[test]
+fn an_emergency_stop_is_known_however_the_robot_lists_it() {
+    let entry = |id: &str| json!({"actionId": id, "actionStatus": "FINISHED"});
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let stop = bench.instant_of("startPause");
+    bench.state["instantActionStates"] = json!([entry(&stop), entry(&hold)]);
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    assert!(!bench.interrupt(&Interrupt::Resume));
+
+    let mut next = Bench::new();
+    next.state = bench.state.clone();
+    next.connect();
+    next.factsheet(&[]);
+    next.say();
+    next.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(!next.interrupt(&Interrupt::Resume));
+    let sent = next.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+}
+
+/// The list is not cleared while the robot brakes for a stop. While it stands in one, it
+/// is once it has grown long: the stop stands without it. Once that is over it is cleared
+/// at once, so that the next fleet run does not take the stop for one that stands.
+#[test]
+fn the_list_that_names_an_emergency_stop_is_cleared_once_not_needed() {
+    let mut bench = Bench::ready();
+    for i in 0..CLEAR_AFTER {
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let id = bench.instant_of("startPause");
+    bench.lists("startPause", &id, "RUNNING");
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    let clears = |bench: &mut Bench| {
+        let sent = bench.instants();
+        sent.iter().any(|(kind, _)| kind == "clearInstantActions")
+    };
+    assert!(!clears(&mut bench));
+
+    let last = bench.state["instantActionStates"].as_array().unwrap().len() - 1;
+    bench.state["instantActionStates"][last]["actionStatus"] = json!("FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    assert!(clears(&mut bench), "it may stand for hours");
+    bench.state["instantActionStates"] = json!([]);
+    bench.say();
+    assert!(codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    bench.state["instantActionStates"] =
+        json!([{"actionId": id, "actionType": "startPause", "actionStatus": "FINISHED"}]);
+    bench.state["paused"] = json!(false);
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    assert!(clears(&mut bench), "the stop is over");
+}
+
+/// Told to stop before it said what it carries out, the robot gives that order up
+/// too: a person who ends the pause must not set it off again. Nor is it given
+/// another while the stop stands.
+#[test]
+fn an_emergency_stop_ends_an_order_heard_of_only_after_it() {
+    let mut before = Bench::ready();
+    let _ = before.dispatch(&task(&["A", "B"], 1));
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.init(|init| init.emergency_stop = true);
+    bench.instant_of("startPause");
+    bench.state = before.state.clone();
+    bench.say();
+    bench.instant_of("cancelOrder");
+    bench.clear_order();
+    assert_eq!(bench.failure(), EMERGENCY_STOP);
+    assert_eq!(
+        reason(bench.dispatch(&task(&["A", "B"], 1))),
+        EMERGENCY_STOP
+    );
+}
+
+/// The end of traffic's pause and the stop pass each other on the way: what the robot
+/// says before it lists the stop tells nothing of it, and it is asked again.
+#[test]
+fn a_stop_the_robot_has_not_listed_is_not_over() {
+    let mut bench = Bench::ready();
+    bench.interrupt(&Interrupt::Pause);
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    bench.say();
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert!(bench.link.stopped());
+    bench.instants();
+    bench.pass(AGAIN_AFTER);
+    let stop = bench.instant_of("startPause");
+    bench.lists("startPause", &stop, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    // The fleet's stop still stands as the robot connects again: it stands in it
+    // already, and is not asked twice, or a person would have to end it twice.
+    bench.connect();
+    bench.say();
+    bench.init(|init| init.emergency_stop = true);
+    let sent = bench.instants();
+    assert!(
+        sent.iter().all(|(kind, _)| kind != "startPause"),
+        "{sent:?}"
+    );
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    bench.pass(AGAIN_AFTER);
+    let sent = bench.instants();
+    assert!(
+        sent.iter().all(|(kind, _)| kind != "startPause"),
+        "{sent:?}"
+    );
+}
+
+/// A restarted fleet hears first what the robot kept from before the stop, and only
+/// then that it stands in one. A stop that was over by then stays over.
+#[test]
+fn a_restarted_fleet_learns_of_a_stop_from_a_later_report() {
+    let listed = json!([
+        {"actionId": "old.stop.7", "actionType": "startPause", "actionStatus": "FINISHED"}
+    ]);
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.state["instantActionStates"] = listed.clone();
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    assert!(!bench.interrupt(&Interrupt::Resume));
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.state["instantActionStates"] = listed;
+    bench.say();
+    bench.init(|_| {});
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+}
+
+/// Who paused the robot last is told by the number in the id, not by the place in the
+/// list: traffic's pause was ended, and a person set the one that stands.
+#[test]
+fn a_restarted_fleet_leaves_a_pause_a_person_set_after_traffics() {
+    let entry = |id: &str| json!({"actionId": id, "actionStatus": "FINISHED"});
+    let mut bench = Bench::new();
+    bench.state["instantActionStates"] = json!([entry("old.go.2"), entry("old.hold.1")]);
+    bench.state["paused"] = json!(true);
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+}
+
+/// A person may have ended a pause of the fleet's and set another while no fleet ran. A
+/// restarted fleet leaves the robot standing, whatever its list says, and calls for one.
+#[test]
+fn a_restarted_fleet_ends_no_pause_it_finds() {
+    for (id, code) in [
+        ("old.hold.3", PAUSED_AT_ROBOT),
+        ("old.stop.3", STOPPED_BY_PAUSE),
+    ] {
+        for by_init in [true, false] {
+            let mut bench = Bench::new();
+            bench.connect();
+            bench.factsheet(&[]);
+            bench.init(|init| init.paused = !by_init);
+            if !by_init {
+                assert!(bench.interrupt(&Interrupt::Resume));
+            }
+            bench.state["instantActionStates"] =
+                json!([{"actionId": id, "actionStatus": "FINISHED"}]);
+            bench.state["paused"] = json!(true);
+            bench.say();
+            bench.stay(CANCEL_WITHIN);
+            bench.interrupt(&Interrupt::Resume);
+            assert_eq!(pauses(&bench.instants()), [""; 0], "{id} {by_init}");
+            assert!(codes(&bench.report()).contains(code), "{id} {by_init}");
+        }
+    }
+}
+
+/// The id of the `number`th action a fleet run asked for as `why`.
+fn asked_by(run: Uuid, why: &str, number: u32) -> String {
+    format!("{run}.{why}.{number}")
+}
+
+/// A person pauses the robot after a pause of traffic's is over, whichever fleet run
+/// asked for that one and for its end. Only a person ends it.
+#[test]
+fn a_pause_a_person_set_is_left_standing() {
+    let runs = [Uuid::now_v7(), Uuid::now_v7()];
+    let of_two_runs = [asked_by(runs[0], "hold", 5), asked_by(runs[1], "go", 1)];
+    let of_one_run = [asked_by(runs[0], "hold", 1), asked_by(runs[0], "go", 2)];
+    let of_none_to_end_it = [asked_by(runs[0], "hold", 1), String::new()];
+    for (ids, hears_it_drive) in [
+        (&of_two_runs, false),
+        (&of_two_runs, true),
+        (&of_one_run, false),
+        (&of_none_to_end_it, true),
+    ] {
+        let mut bench = Bench::ready();
+        for id in ids.iter().filter(|id| !id.is_empty()) {
+            bench.lists("startPause", id, "FINISHED");
+        }
+        if hears_it_drive {
+            bench.say();
+        }
+        bench.state["paused"] = json!(true);
+        bench.say();
+        for ask in [Interrupt::Pause, Interrupt::Resume] {
+            assert!(bench.interrupt(&ask));
+            bench.pass(AGAIN_AFTER);
+            bench.say();
+        }
+        let sent = bench.instants();
+        let pauses = sent.iter().filter(|(kind, _)| kind.ends_with("Pause"));
+        assert_eq!(pauses.count(), 0, "{ids:?} {hears_it_drive}: {sent:?}");
+    }
+}
+
+/// A robot a person or the emergency stop has standing is held for traffic once that is
+/// over, if traffic still wants it to stand.
+#[test]
+fn traffic_holds_the_robot_once_another_pause_is_over() {
+    for (stopped, resumed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut bench = Bench::ready();
+        if stopped {
+            assert!(bench.interrupt(&Interrupt::EmergencyStop));
+            let id = bench.instant_of("startPause");
+            bench.lists("startPause", &id, "FINISHED");
+        }
+        bench.state["paused"] = json!(true);
+        bench.say();
+        bench.interrupt(&Interrupt::Resume);
+        assert!(bench.interrupt(&Interrupt::Pause));
+        if resumed {
+            bench.interrupt(&Interrupt::Resume);
+        }
+        let early = bench.instants();
+        assert!(
+            early.iter().all(|(kind, _)| !kind.ends_with("Pause")),
+            "{early:?}"
+        );
+        bench.state["paused"] = json!(false);
+        bench.say();
+        let sent = bench.instants();
+        let held = sent.iter().any(|(kind, _)| kind == "startPause");
+        assert_eq!(held, !resumed, "stopped {stopped}: {sent:?}");
+        assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+    }
+}
+
+/// The link breaks with a pause or its end on the way, and a person pauses the robot
+/// meanwhile. Neither goes out again before the robot has said how it stands; a stop
+/// does.
+#[test]
+fn what_traffic_asked_before_the_link_broke_waits_for_the_robot() {
+    for (ask, kind) in [
+        (Interrupt::Pause, "startPause"),
+        (Interrupt::Resume, "stopPause"),
+        (Interrupt::EmergencyStop, "startPause"),
+    ] {
+        let mut bench = Bench::ready();
+        if kind == "stopPause" {
+            assert!(bench.interrupt(&Interrupt::Pause));
+            let hold = bench.instant_of("startPause");
+            bench.lists("startPause", &hold, "RUNNING");
+            bench.say();
+        }
+        assert!(bench.interrupt(&ask));
+        let id = bench.instant_of(kind);
+        bench.connection("CONNECTION_BROKEN");
+        bench.connect();
+        bench.pass(AGAIN_AFTER);
+        let again = bench.instants().iter().any(|(_, sent)| *sent == id);
+        let stops = matches!(ask, Interrupt::EmergencyStop);
+        assert_eq!(again, stops, "{ask:?}");
+        if stops {
+            continue;
+        }
+        if kind == "stopPause" {
+            bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+            bench.say();
+        }
+        bench.state["paused"] = json!(true);
+        bench.say();
+        bench.pass(AGAIN_AFTER);
+        let sent = bench.instants();
+        let pauses = sent.iter().filter(|(kind, _)| kind.ends_with("Pause"));
+        assert_eq!(pauses.count(), 0, "{ask:?}: {sent:?}");
+    }
+}
+
+/// What the robot refused changed nothing: a stop asked for twice stands though the
+/// second was refused, a pause whose end was refused is ended again in a while, and a
+/// refused pause is not why the robot stands.
+#[test]
+fn a_refused_pause_or_end_of_one_counts_for_nothing() {
+    let before = Uuid::now_v7();
+    let mut bench = Bench::ready();
+    bench.lists("startPause", &asked_by(before, "stop", 1), "FINISHED");
+    bench.lists("startPause", &asked_by(before, "stop", 2), "FAILED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.link.stopped());
+
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    bench.lists("stopPause", &go, "FAILED");
+    bench.say();
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+    bench.pass(AGAIN_AFTER);
+    assert_ne!(bench.instant_of("stopPause"), go);
+
+    let mut bench = Bench::ready();
+    bench.lists("startPause", &asked_by(before, "hold", 1), "FAILED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let sent = bench.instants();
+    assert!(sent.iter().all(|(kind, _)| kind != "stopPause"), "{sent:?}");
+}
+
+/// The pauses and ends of one among what was sent.
+fn pauses(sent: &[(String, String)]) -> Vec<&str> {
+    let kinds = sent.iter().map(|(kind, _)| kind.as_str());
+    kinds.filter(|kind| kind.ends_with("Pause")).collect()
+}
+
+/// The robot stands in a pause of traffic's, which it lists.
+fn held() -> (Bench, String) {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    (bench, hold)
+}
+
+/// A pause of traffic's that the robot never listed is no reason to end the one it stands
+/// in, which a person may have set since it last spoke. It is told no more, and ended
+/// should it turn up after all.
+#[test]
+fn a_pause_the_robot_has_not_listed_is_not_ended_before_it_turns_up() {
+    for (person, late) in [(false, false), (true, false), (false, true)] {
+        let mut bench = Bench::ready();
+        assert!(bench.interrupt(&Interrupt::Pause));
+        let hold = bench.instant_of("startPause");
+        assert!(bench.interrupt(&Interrupt::Resume));
+        bench.pass(AGAIN_AFTER);
+        assert_eq!(pauses(&bench.instants()), [""; 0], "before it spoke");
+        if late {
+            bench.lists("startPause", &hold, "FINISHED");
+        }
+        bench.state["paused"] = json!(person || late);
+        bench.say();
+        bench.pass(AGAIN_AFTER);
+        let sent = bench.instants();
+        assert_eq!(pauses(&sent).contains(&"stopPause"), late, "{sent:?}");
+    }
+}
+
+/// The end of a pause got to the robot, which did not say so yet, and a pause after it
+/// did not. Told the end again as another action, the robot would end a pause a person set
+/// meanwhile.
+#[test]
+fn an_end_of_a_pause_that_may_have_got_there_is_told_as_the_same_action() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    assert!(bench.interrupt(&Interrupt::Pause));
+    bench.instant_of("startPause");
+    assert!(bench.interrupt(&Interrupt::Resume));
+    assert_eq!(bench.instant_of("stopPause"), go);
+}
+
+/// The robot drives, and the end of traffic's pause is not listed: there is nothing left
+/// for it to end but a pause a person sets next.
+#[test]
+fn the_end_of_a_pause_is_told_no_more_once_the_robot_left_it() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.instant_of("stopPause");
+    bench.state["paused"] = json!(false);
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    let sent = bench.instants();
+    assert_eq!(pauses(&sent), [""; 0], "{sent:?}");
+}
+
+/// A person may have paused the robot just before the pause of traffic's it brakes for as
+/// the fleet restarts.
+#[test]
+fn a_restarted_fleet_ends_no_pause_the_robot_brakes_for() {
+    let mut bench = Bench::new();
+    bench.lists("startPause", "old.hold.3", "RUNNING");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.stay(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.stay(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    assert!(codes(&bench.report()).contains(PAUSED_AT_ROBOT));
+}
+
+/// The link drops while traffic holds the robot. After a dead spot traffic lets it go; a
+/// robot long unheard may stand in a pause of a person's by then.
+#[test]
+fn a_robot_found_standing_after_long_is_left_to_a_person() {
+    for (away, ends) in [(UNHEARD / 2, true), (UNHEARD, false)] {
+        for link_drops in [true, false] {
+            let (mut bench, _) = held();
+            if link_drops {
+                bench.connection("CONNECTION_BROKEN");
+            }
+            assert!(bench.interrupt(&Interrupt::Pause));
+            bench.pass(away);
+            if link_drops {
+                bench.connect();
+            }
+            assert!(bench.interrupt(&Interrupt::Resume));
+            bench.say();
+            bench.stay(AGAIN_AFTER);
+            let sent = bench.instants();
+            assert_eq!(pauses(&sent).contains(&"stopPause"), ends, "{sent:?}");
+            assert_eq!(codes(&bench.report()).contains(PAUSED_AT_ROBOT), !ends);
+        }
+    }
+}
+
+/// The last will of an earlier connection comes after the robot said it is back. What the
+/// robot lists of what it was asked since shows that it is there.
+#[test]
+fn a_will_that_comes_late_does_not_leave_the_robot_standing() {
+    let (mut bench, _) = held();
+    bench.connect();
+    bench.connection("CONNECTION_BROKEN");
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    let sent = bench.instants();
+    assert_eq!(pauses(&sent), [""; 0], "{sent:?}");
+    let asked = sent.iter().find(|(kind, _)| kind == "stateRequest");
+    bench.lists("stateRequest", &asked.expect("a question").1, "FINISHED");
+    bench.say();
+    bench.instant_of("stopPause");
+}
+
+/// Some of traffic asks for its pause again each tick until the robot stands. That is one
+/// pause. A robot that refuses it is asked again in a while, and is said to.
+#[test]
+fn a_pause_of_traffics_is_asked_for_once_and_again_when_refused() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    assert!(bench.interrupt(&Interrupt::Pause));
+    bench.lists("startPause", &hold, "RUNNING");
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FAILED");
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    assert_eq!(pauses(&bench.instants()), [""; 0], "not at once");
+    bench.stay(AGAIN_AFTER);
+    assert_ne!(bench.instant_of("startPause"), hold);
+    assert!(!codes(&bench.report()).contains(PAUSE_NOT_TAKEN));
+    bench.stay(CANCEL_WITHIN);
+    assert!(codes(&bench.report()).contains(PAUSE_NOT_TAKEN));
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.say();
+    assert!(!codes(&bench.report()).contains(PAUSE_NOT_TAKEN));
+}
+
+/// The stop goes out once more just before the fleet gives it up. The robot said of a
+/// later request before that one got there, which tells nothing of it.
+#[test]
+fn a_stop_sent_again_is_not_taken_for_lost() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    bench.pass(AGAIN_AFTER);
+    let sent = bench.instants();
+    let asked = sent.iter().find(|(kind, _)| kind == "stateRequest");
+    bench.lists("stateRequest", &asked.expect("a question").1, "FINISHED");
+    bench.say();
+    bench.connection("CONNECTION_BROKEN");
+    bench.pass(STOP_LAPSES);
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.say();
+    assert!(!bench.interrupt(&Interrupt::Resume));
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    // A robot that lists no requests: no message is on its way for so long.
+    bench.stay(IN_FLIGHT);
+    assert!(pauses(&bench.instants()).contains(&"stopPause"));
+}
+
+/// The fleet asks nothing of a robot it does not hear, which is no word that the stop is
+/// over.
+#[test]
+fn a_stop_does_not_lapse_while_the_robot_is_away() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let stop = bench.instant_of("startPause");
+    bench.connection("CONNECTION_BROKEN");
+    bench.say();
+    for _ in 0..10 {
+        bench.pass(Duration::from_secs(1));
+    }
+    bench.instants();
+    bench.connect();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(bench.instant_of("startPause"), stop);
+}
+
+/// A robot a person paused may stand for hours, and lists each request for its state.
+#[test]
+fn the_list_of_a_robot_a_person_paused_is_cleared() {
+    let mut bench = Bench::ready();
+    for i in 0..CLEAR_AFTER {
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    bench.instant_of("clearInstantActions");
+}
+
+/// A stop of an earlier run the robot was still braking for, and then refused, does not
+/// stand.
+#[test]
+fn a_stop_refused_after_it_began_does_not_stand() {
+    let mut bench = Bench::ready();
+    bench.lists("startPause", "old.stop.3", "RUNNING");
+    bench.say();
+    assert!(bench.link.stopped());
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FAILED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(!bench.link.stopped());
+    assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+}
+
+/// A stop was over if a later fleet run held the robot for traffic since, which none does
+/// while a stop stands. A pause of traffic's from before the stop tells nothing of it.
+#[test]
+fn a_stop_of_a_run_before_the_one_that_holds_the_robot_is_over() {
+    let runs = [Uuid::now_v7(), Uuid::now_v7()];
+    let entry = |id: &String| json!({"actionId": id, "actionStatus": "FINISHED"});
+    let stop_then_hold = [asked_by(runs[0], "stop", 1), asked_by(runs[1], "hold", 1)];
+    let hold_then_stop = [asked_by(runs[0], "hold", 1), asked_by(runs[1], "stop", 1)];
+    for (ids, code) in [
+        (stop_then_hold, PAUSED_AT_ROBOT),
+        (hold_then_stop, STOPPED_BY_PAUSE),
+    ] {
+        for backwards in [false, true] {
+            let mut listed: Vec<Value> = ids.iter().map(entry).collect();
+            if backwards {
+                listed.reverse();
+            }
+            let mut bench = Bench::new();
+            bench.state["instantActionStates"] = json!(listed);
+            bench.state["paused"] = json!(true);
+            bench.connect();
+            bench.factsheet(&[]);
+            bench.say();
+            bench.init(|_| {});
+            let robot = bench.report();
+            let raised = codes(&robot).into_iter();
+            let raised: Vec<_> = raised.filter(|c| c.contains("PAUSE")).collect();
+            assert_eq!(raised, [code], "{ids:?}");
+            assert_eq!(pauses(&bench.instants()), [""; 0], "{ids:?}");
+        }
+    }
+}
+
+/// The robot stands in a pause of traffic's and refuses the one of the fleet's emergency
+/// stop. It is not said to be stopped, traffic does not let it go, and it is asked again
+/// for as long as the fleet wants it stopped.
+#[test]
+fn a_refused_emergency_stop_is_said_and_asked_for_again() {
+    for wanted in [true, false] {
+        let (mut bench, _) = held();
+        assert!(bench.interrupt(&Interrupt::EmergencyStop));
+        let stop = bench.instant_of("startPause");
+        bench.lists("startPause", &stop, "FAILED");
+        bench.say();
+        let robot = bench.report();
+        let raised = codes(&robot);
+        assert!(raised.contains(STOP_NOT_TAKEN), "{raised:?}");
+        assert!(!raised.contains(STOPPED_BY_PAUSE), "{raised:?}");
+        assert!(!bench.interrupt(&Interrupt::Resume));
+        assert_eq!(pauses(&bench.instants()), [""; 0]);
+        if wanted {
+            bench.pass(AGAIN_AFTER);
+            assert!(bench.interrupt(&Interrupt::EmergencyStop));
+            let again = bench.instant_of("startPause");
+            assert_ne!(again, stop);
+            bench.lists("startPause", &again, "FINISHED");
+            bench.say();
+            let robot = bench.report();
+            let raised = codes(&robot);
+            assert!(raised.contains(STOPPED_BY_PAUSE), "{raised:?}");
+            assert!(!raised.contains(STOP_NOT_TAKEN), "{raised:?}");
+        } else {
+            bench.stay(STOP_LAPSES);
+            assert!(!codes(&bench.report()).contains(STOP_NOT_TAKEN));
+            assert!(bench.interrupt(&Interrupt::Resume));
+            bench.instant_of("stopPause");
+        }
+    }
+}
+
+/// A robot that says nothing of the stop is not said to stand in it. The fleet asks each
+/// second, and that is one stop, for a person to end once.
+#[test]
+fn an_unanswered_emergency_stop_is_one_stop_and_is_said() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let mut ids = BTreeSet::from([bench.instant_of("startPause")]);
+    let mut raised = false;
+    for _ in 0..STOP_WITHIN.as_secs() {
+        assert!(!raised, "too soon");
+        bench.pass(Duration::from_secs(1));
+        assert!(bench.interrupt(&Interrupt::EmergencyStop));
+        let sent = bench.instants().into_iter();
+        ids.extend(
+            sent.filter(|(kind, _)| kind == "startPause")
+                .map(|(_, id)| id),
+        );
+        bench.say();
+        let robot = bench.report();
+        assert!(!codes(&robot).contains(STOPPED_BY_PAUSE));
+        raised = codes(&robot).contains(STOP_NOT_TAKEN);
+    }
+    assert!(raised);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+}
+
+/// The fleet's stop ended before the robot said a word of it: it is told no more, and a
+/// robot it got to all the same stands in it until a person ends it.
+#[test]
+fn a_stop_the_fleet_wants_no_more_is_told_no_more() {
+    for by_handover in [true, false] {
+        let mut bench = Bench::ready();
+        assert!(bench.interrupt(&Interrupt::EmergencyStop));
+        let stop = bench.instant_of("startPause");
+        if by_handover {
+            bench.connection("CONNECTION_BROKEN");
+            bench.connect();
+            bench.init(|_| {});
+        } else {
+            // From its first word on.
+            bench.stay(STOP_LAPSES + Duration::from_secs(1));
+        }
+        bench.instants();
+        bench.pass(AGAIN_AFTER);
+        let sent = bench.instants();
+        assert_eq!(pauses(&sent), [""; 0], "{sent:?}");
+        // It may stand in the stop: it is given no work and not let go.
+        bench.say();
+        assert!(!bench.interrupt(&Interrupt::Resume));
+        assert_eq!(
+            reason(bench.dispatch(&task(&["A", "B"], 1))),
+            EMERGENCY_STOP
+        );
+        let asked = sent.iter().find(|(kind, _)| kind == "stateRequest");
+        let (_, asked) = asked.expect("asked for a word sent after the stop").clone();
+        let mut got_there = bench.state["instantActionStates"].clone();
+        bench.lists("stateRequest", &asked, "FINISHED");
+        bench.say();
+        assert!(bench.interrupt(&Interrupt::Resume), "it never got there");
+        got_there.as_array_mut().unwrap().push(
+            json!({"actionId": stop, "actionType": "startPause", "actionStatus": "FINISHED"}),
+        );
+        bench.state["instantActionStates"] = got_there;
+        bench.state["paused"] = json!(true);
+        bench.say();
+        assert!(codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    }
+}
+
+/// A robot back on the broker first sends what it kept while it was away, and only then
+/// that it is there. What it kept is no word of how it stands now.
+#[test]
+fn what_a_robot_kept_while_away_ends_no_pause() {
+    let (mut bench, _) = held();
+    bench.connection("CONNECTION_BROKEN");
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.say();
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    bench.state["paused"] = json!(false);
+    bench.say();
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.connect();
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0], "a person set it");
+}
+
+/// The fleet comes back while it is not known whether a stop it wants no more got to the
+/// robot. What its handover says of traffic holds once that is known.
+#[test]
+fn a_handover_during_a_stop_says_what_traffic_wants_after_it() {
+    let (mut bench, _) = held();
+    bench.connection("CONNECTION_BROKEN");
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    bench.connect();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    bench.instants();
+    bench.pass(AGAIN_AFTER);
+    let sent = bench.instants();
+    assert_eq!(pauses(&sent), [""; 0], "{sent:?}");
+    let asked = sent.iter().find(|(kind, _)| kind == "stateRequest");
+    let (_, asked) = asked.expect("asked for a word sent after the stop");
+    bench.lists("stateRequest", asked, "FINISHED");
+    bench.say();
+    bench.instant_of("stopPause");
+}
+
+/// Traffic lets the robot go while the link is down. What it said before tells nothing of
+/// the pause it stands in by the time it is back.
+#[test]
+fn the_end_of_a_pause_waits_for_a_robot_off_the_broker() {
+    let (mut bench, _) = held();
+    bench.connection("CONNECTION_BROKEN");
+    assert!(bench.interrupt(&Interrupt::Resume));
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    bench.connect();
+    bench.say();
+    bench.instant_of("stopPause");
+}
+
+/// A pause taken back may have got to the robot. Its list is not cleared before that is
+/// known: it would stand with nothing to say why.
+#[test]
+fn the_list_is_not_cleared_while_a_pause_taken_back_may_be_on_it() {
+    let mut bench = Bench::ready();
+    for i in 0..CLEAR_AFTER {
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let clears = |bench: &mut Bench| {
+        let sent = bench.instants();
+        sent.iter().any(|(kind, _)| kind == "clearInstantActions")
+    };
+    bench.say();
+    bench.pass(ASK_STATE_AFTER);
+    assert!(!clears(&mut bench), "{hold} may be there");
+    let later = format!("{}.ask.99", bench.link.boot_id);
+    bench.lists("stateRequest", &later, "FINISHED");
+    bench.say();
+    bench.pass(ASK_STATE_AFTER);
+    assert!(clears(&mut bench), "it never got there");
+}
+
+/// A stop refused over and over was let go, and the fleet stops the robot again: that goes
+/// out at once.
+#[test]
+fn a_new_stop_does_not_wait_for_the_refusals_of_one_before() {
+    let mut bench = Bench::ready();
+    for _ in 0..40 {
+        assert!(bench.interrupt(&Interrupt::EmergencyStop));
+        for (kind, id) in bench.instants() {
+            if kind == "startPause" {
+                bench.lists("startPause", &id, "FAILED");
+            }
+        }
+        bench.stay(Duration::from_secs(1));
+    }
+    bench.stay(STOP_LAPSES);
+    assert!(!bench.link.stopped());
+    bench.instants();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    bench.instant_of("startPause");
+    assert!(bench.link.stopped());
+}
+
+/// The robot braking for the fleet's stop does not stand yet: a person is not told that it
+/// does, and is called to it when it goes on for long.
+#[test]
+fn a_robot_that_only_begins_to_stop_is_not_said_to_stand() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let stop = bench.instant_of("startPause");
+    bench.lists("startPause", &stop, "RUNNING");
+    bench.state["driving"] = json!(true);
+    bench.say();
+    let robot = bench.report();
+    assert!(!codes(&robot).contains(STOPPED_BY_PAUSE));
+    assert!(!codes(&robot).contains(STOP_NOT_TAKEN));
+    assert!(bench.link.stopped(), "it is given no work meanwhile");
+    bench.stay(STOP_WITHIN);
+    assert!(codes(&bench.report()).contains(STOP_NOT_TAKEN));
+    bench.state["paused"] = json!(true);
+    bench.state["driving"] = json!(false);
+    bench.say();
+    let robot = bench.report();
+    assert!(codes(&robot).contains(STOPPED_BY_PAUSE));
+    assert!(!codes(&robot).contains(STOP_NOT_TAKEN));
+}
+
+/// So with a pause of traffic's that the robot never comes to stand in.
+#[test]
+fn a_robot_that_only_begins_to_stand_for_traffic_is_said_not_to() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "RUNNING");
+    bench.state["driving"] = json!(true);
+    bench.stay(CANCEL_WITHIN + Duration::from_secs(1));
+    assert!(codes(&bench.report()).contains(PAUSE_NOT_TAKEN));
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(PAUSE_NOT_TAKEN));
+}
+
+/// However often the robot refused the stop, it is asked for at the same pace: what kept it
+/// from it may be over at any time.
+#[test]
+fn a_refused_stop_is_asked_for_at_the_same_pace() {
+    let mut bench = Bench::ready();
+    let mut asked = 0;
+    for _ in 0..40 {
+        assert!(bench.interrupt(&Interrupt::EmergencyStop));
+        for (kind, id) in bench.instants() {
+            if kind == "startPause" {
+                asked += 1;
+                bench.lists("startPause", &id, "FAILED");
+            }
+        }
+        bench.stay(Duration::from_secs(1));
+    }
+    assert!(asked >= 12, "{asked} in 40 s");
+}
+
+/// A robot a person took over is not told to leave traffic's pause: they may stand by it.
+/// It is once its key is back on automatic, without the wait its refusals had earned.
+#[test]
+fn the_end_of_a_pause_waits_for_automatic() {
+    let (mut bench, _) = held();
+    bench.state["operatingMode"] = json!("MANUAL");
+    bench.say();
+    bench.interrupt(&Interrupt::Resume);
+    bench.stay(CANCEL_WITHIN + Duration::from_secs(1));
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    assert!(!codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+    bench.state["operatingMode"] = json!("AUTOMATIC");
+    bench.say();
+    bench.instant_of("stopPause");
+}
+
+/// Traffic may hold a robot for long, and each request for its state is one more line of
+/// its list. The list is cleared, and the pause is still known for traffic's.
+#[test]
+fn the_list_of_a_robot_traffic_holds_is_cleared() {
+    let (mut bench, _) = held();
+    for i in 0..CLEAR_AFTER {
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    bench.instant_of("clearInstantActions");
+    bench.state["instantActionStates"] = json!([]);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(PAUSED_AT_ROBOT));
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.say();
+    bench.instant_of("stopPause");
+}
+
+/// A robot says how long its list may grow: it is cleared before it is full, or the robot
+/// may take no more, the stop included.
+#[test]
+fn a_list_the_robot_keeps_short_is_cleared_sooner() {
+    let mut bench = Bench::ready();
+    bench.factsheet_with(&[], |sheet| {
+        sheet["protocolLimits"]["maximumArrayLengths"] = json!({"state.instantActionStates": 8});
+    });
+    for i in 0..4 {
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    bench.say();
+    bench.pass(ASK_FACTS_AFTER);
+    bench.instant_of("clearInstantActions");
+}
+
+/// A move of the fleet's own is sent again under its id when no answer came, by whatever
+/// way is clear by then. A robot already driving the first is not taken to drive the
+/// second: the fleet would keep the wrong nodes free.
+#[test]
+fn an_order_sent_again_by_another_way_is_not_taken_for_the_first() {
+    let mut bench = Bench::ready();
+    let first = task(&["A", "B", "C"], 2);
+    let _ = bench.dispatch(&first);
+    let taken = bench.orders().remove(0);
+    bench.pass(ANSWER_WITHIN);
+    bench.pass(ANSWER_WITHIN);
+    let again = task(&["A", "D", "C"], 2);
+    let receipt = bench.dispatch(&again);
+    assert_eq!(bench.orders()[0].order_id, taken.order_id);
+    bench.hold(&taken, 0);
+    assert_eq!(reason(receipt), ROUTE_DIFFERS);
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(first.task_id));
+    let said = robot.held_route.and_then(|held| held.route);
+    assert!(said.is_none(), "{said:?}");
+}
+
+/// Past where the two ways part, only the end they share is left of the nodes. The edge the
+/// robot is on still tells them apart.
+#[test]
+fn another_way_is_told_by_its_edge_past_where_the_two_part() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B", "C"], 2));
+    let taken = bench.orders().remove(0);
+    bench.pass(ANSWER_WITHIN);
+    bench.pass(ANSWER_WITHIN);
+    let receipt = bench.dispatch(&task(&["A", "D", "C"], 2));
+    assert_eq!(bench.orders()[0].order_id, taken.order_id);
+    bench.hold(&taken, 2);
+    assert_eq!(reason(receipt), ROUTE_DIFFERS);
+    let said = bench.report().held_route.and_then(|held| held.route);
+    assert!(said.is_none(), "{said:?}");
+}
+
+/// The robot would drive into the dock before the equipment let it: such work is refused,
+/// and it is not said to have the signals, whatever the roster gives it.
+#[test]
+fn work_at_a_port_with_a_signal_protocol_is_refused() {
+    let mut bench = Bench::ready();
+    let mut drive = task(&["A", "B", "C"], 2);
+    let mut step = contact("C");
+    let body = serde_json::from_value(json!({})).unwrap();
+    let medium = "IR".to_owned();
+    let pinned = probe_world::protocol::PinnedProtocol::new("p-1".into(), 1, medium, false, body);
+    step.protocol = Some(pinned);
+    drive.equipment = Some(step);
+    let mut receipt = bench.dispatch(&drive);
+    assert_ne!(accepted(&mut receipt), Some(true));
+    assert!(bench.orders().is_empty());
+}
+
+/// A fleet that comes back to a robot still at a cancel takes the order up, though the robot
+/// drove none of it: its last node is one of a longer order before.
+#[test]
+fn an_order_called_off_before_its_first_node_is_taken_up() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+    before.clear_order();
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["lastNodeId"] = json!("D");
+    bench.state["lastNodeSequenceId"] = json!(8);
+    let cancel = format!("{}.cancel", order.order_id);
+    bench.lists("cancelOrder", &cancel, "RUNNING");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    assert_eq!(bench.report().executing_task, Some(work.task_id));
+    let task_id = work.task_id;
+    assert!(bench.interrupt(&Interrupt::CancelTask { task_id }));
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert!(bench.report().completed_tasks.is_empty());
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
+/// A robot that never named a node has not reached the end of an order of one node.
+#[test]
+fn an_order_of_one_node_called_off_is_not_done() {
+    let mut before = Bench::ready();
+    let work = task(&["A"], 0);
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+    before.clear_order();
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["lastNodeId"] = json!("");
+    bench.state["lastNodeSequenceId"] = json!(0);
+    let cancel = format!("{}.cancel", order.order_id);
+    bench.lists("cancelOrder", &cancel, "RUNNING");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.say();
+    assert!(bench.report().completed_tasks.is_empty());
+}
+
+/// The robot refused the cancel of the run before and went on, and its work failed. That is
+/// told as it is, not as the fleet's cancel: where the payload is, a person says.
+#[test]
+fn work_that_failed_after_a_refused_cancel_is_told_as_failed() {
+    let mut before = Bench::ready();
+    let mut work = task(&["A", "B", "C"], 2);
+    work.task_type = "pick".into();
+    work.equipment = Some(contact("C"));
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    let cancel = format!("{}.cancel", order.order_id);
+    bench.lists("cancelOrder", &cancel, "FAILED");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.state["actionStates"][0]["actionStatus"] = json!("FAILED");
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.say();
+    assert_ne!(bench.failure(), CANCELLED);
+}
+
+/// The end of one pause of traffic's is lost, and another pause stands by the time it is
+/// told again: the robot lists that one as the last. It is ended by an end of its own.
+#[test]
+fn an_end_told_after_a_later_pause_ends_none_a_person_sets() {
+    // The later pause was heard of.
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let lost = bench.instant_of("stopPause");
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.say();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    assert_ne!(go, lost);
+    bench.lists("stopPause", &go, "FINISHED");
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0], "a person set it since");
+
+    // It was not.
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.instants();
+    assert!(bench.interrupt(&Interrupt::Pause));
+    let hold = bench.instant_of("startPause");
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    bench.lists("startPause", &hold, "FINISHED");
+    bench.lists("stopPause", &go, "FINISHED");
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0], "a person set it since");
+    assert!(codes(&bench.report()).contains(PAUSED_AT_ROBOT));
+}
+
+/// The link drops while the robot stands in a stop, and a person ends it meanwhile. The
+/// stop is over with the robot's first word, and is not asked for behind its back.
+#[test]
+fn a_stop_ended_while_the_robot_was_away_is_over() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let stop = bench.instant_of("startPause");
+    bench.lists("startPause", &stop, "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    bench.connection("CONNECTION_BROKEN");
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    bench.connect();
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0]);
+    // The fleet still wants it stopped.
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    assert_ne!(bench.instant_of("startPause"), stop);
+}
+
+/// Traffic wants the robot to stand again while the link is down. The end of its pause
+/// that was on its way is not told once more.
+#[test]
+fn an_end_of_a_pause_is_not_told_once_traffic_holds_again() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    bench.connection("CONNECTION_BROKEN");
+    assert!(bench.interrupt(&Interrupt::Pause));
+    bench.instants();
+    bench.pass(AGAIN_AFTER);
+    bench.connect();
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    let sent = bench.instants();
+    assert!(!pauses(&sent).contains(&"stopPause"), "{sent:?}");
+}
+
+/// A robot that speaks seldom is asked for the stop no more while it is silent. That is no
+/// word that the stop is over; the first seconds after it speaks are.
+#[test]
+fn a_stop_of_a_robot_that_speaks_seldom_does_not_lapse_in_its_silence() {
+    let mut bench = Bench::ready();
+    for _ in 0..10 {
+        assert!(bench.interrupt(&Interrupt::EmergencyStop));
+        bench.pass(Duration::from_secs(1));
+    }
+    let stop = bench.instant_of("startPause");
+    for _ in 0..20 {
+        bench.pass(Duration::from_secs(1));
+    }
+    assert!(bench.instants().iter().any(|(_, id)| *id == stop));
+    assert!(bench.link.stopped());
+    bench.stay(STOP_LAPSES);
+    bench.stay(Duration::from_secs(1));
+    bench.instants();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0], "wanted no more");
+}
+
+/// A robot that refuses the stop for hours lists each refusal and each request for its
+/// state.
+#[test]
+fn the_list_of_a_robot_that_refuses_the_stop_is_cleared_in_the_end() {
+    let mut bench = Bench::ready();
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    let stop = bench.instant_of("startPause");
+    bench.lists("startPause", &stop, "FAILED");
+    for i in 0..CLEAR_ANYWAY {
+        let sent = bench.instants();
+        assert!(sent.iter().all(|(kind, _)| kind != "clearInstantActions"));
+        bench.lists("stateRequest", &format!("x.ask.{i}"), "FINISHED");
+    }
+    bench.say();
+    bench.pass(Duration::from_millis(200));
+    bench.instant_of("clearInstantActions");
+    bench.state["instantActionStates"] = json!([]);
+    bench.say();
+    assert!(codes(&bench.report()).contains(STOP_NOT_TAKEN));
+}
+
+/// A stop the fleet took back may be on its way while the robot leaves one of a run
+/// before. It gets no work until that is known.
+#[test]
+fn a_stop_taken_back_outlives_one_of_a_run_before() {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    assert!(bench.interrupt(&Interrupt::EmergencyStop));
+    bench.init(|_| {});
+    bench.lists("startPause", "old.stop.3", "FINISHED");
+    bench.state["paused"] = json!(true);
+    bench.say();
+    assert!(codes(&bench.report()).contains(STOPPED_BY_PAUSE));
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert_eq!(
+        reason(bench.dispatch(&task(&["A", "B"], 1))),
+        EMERGENCY_STOP
+    );
+}
+
+/// The robot at a charger is done with `order` and says whether it charges, and how full
+/// it is.
+fn at_charger(bench: &mut Bench, order: &Order, charging: bool, percent: f64) {
+    bench.state["powerSupply"] = json!({"stateOfCharge": percent, "charging": charging});
+    let end = order.nodes.last().unwrap();
+    bench.state["lastNodeId"] = json!(end.node_id);
+    bench.state["lastNodeSequenceId"] = json!(end.sequence_id);
+    bench.state["orderId"] = json!(order.order_id);
+    bench.state["orderUpdateId"] = json!(order.order_update_id);
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.state["actionStates"] =
+        json!([{"actionId": end.actions[0].action_id, "actionStatus": "FINISHED"}]);
+    bench.say();
+}
+
+/// A charge at a charger the fleet commands, on `node`.
+fn charge_at(node: &str) -> TaskSpec {
+    let mut task = TaskSpec::new(Uuid::from_u128(7), "charge")
+        .with_target(probe_world::TaskBinding::node(node));
+    task.layout = Some(layout_ref());
+    task
+}
+
+/// The robot charges for the fleet's task, which it was sent as an order.
+fn charging() -> (Bench, TaskSpec, Order) {
+    let mut bench = Bench::ready();
+    bench.state["lastNodeId"] = json!("A");
+    bench.say();
+    let task = charge_at("A");
+    let mut receipt = bench.dispatch(&task);
+    let order = bench.orders().remove(0);
+    let ends: Vec<_> = order.nodes.iter().map(|n| n.node_id.as_str()).collect();
+    assert_eq!(ends, ["A"], "where it stands");
+    let actions = &order.nodes[0].actions;
+    assert_eq!(actions[0].action_type, "startCharging");
+    assert!(actions[0].action_parameters.is_empty());
+    at_charger(&mut bench, &order, true, 40.0);
+    assert_eq!(accepted(&mut receipt), Some(true));
+    (bench, task, order)
+}
+
+/// The robot is done with the order once it charges. The fleet's task goes on until the
+/// fleet ends the charge, and only then.
+#[test]
+fn a_charge_lasts_until_the_fleet_ends_it() {
+    let (mut bench, task, order) = charging();
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(task.task_id));
+    assert!(robot.completed_tasks.is_empty());
+    assert!(bench.events().is_empty());
+    let next = bench.dispatch(&self::task(&["A", "B"], 1));
+    assert_ne!(reason(next), "", "it charges");
+
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    let sent = bench.instants();
+    let kinds: Vec<_> = sent.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(kinds, ["stopCharging"]);
+    bench.say();
+    assert!(bench.events().is_empty(), "it charges still");
+    bench.lists("stopCharging", &sent[0].1, "FINISHED");
+    at_charger(&mut bench, &order, false, 80.0);
+    assert_eq!(bench.failure(), CANCELLED);
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, None);
+    assert!(robot.completed_tasks.is_empty());
+    let mut next = bench.dispatch(&self::task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert_eq!(accepted(&mut next), Some(true));
+}
+
+/// A robot that refuses to end its charge is asked by another action.
+#[test]
+fn a_refused_end_of_a_charge_is_asked_for_again() {
+    let (mut bench, task, _) = charging();
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    let stop = bench.instant_of("stopCharging");
+    bench.lists("stopCharging", &stop, "FAILED");
+    bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    assert_ne!(bench.instant_of("stopCharging"), stop);
+}
+
+/// Called off by the run before on its way to the charger, a robot with a full battery has
+/// not charged: its charge failed because it never got there.
+#[test]
+fn a_charge_called_off_on_the_way_is_not_done_for_a_full_battery() {
+    let mut before = Bench::ready();
+    let mut work = charge_at("C");
+    work.route = task(&["A", "B", "C"], 2).route;
+    work.released_until = Some(2);
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    let action = &order.nodes.last().unwrap().actions[0].action_id;
+    before.hold(&order, 2);
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.state["actionStates"] = json!([{"actionId": action, "actionStatus": "FAILED"}]);
+    bench.state["powerSupply"] = json!({"stateOfCharge": 100.0, "charging": false});
+    bench.lists(
+        "cancelOrder",
+        &format!("{}.cancel", order.order_id),
+        "RUNNING",
+    );
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    assert!(bench.report().completed_tasks.is_empty());
+    assert!(bench.events().is_empty(), "it is still at the cancel");
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
+/// The charger or the robot may end the charge: with the battery full that is its end,
+/// and otherwise the fleet hears that it failed.
+#[test]
+fn a_charge_the_robot_ends_is_told() {
+    let (mut bench, task, order) = charging();
+    at_charger(&mut bench, &order, false, 99.0);
+    assert!(bench.events().is_empty());
+    assert_eq!(bench.report().completed_tasks, [task.task_id]);
+
+    let (mut bench, _, order) = charging();
+    at_charger(&mut bench, &order, false, 50.0);
+    assert_eq!(bench.failure(), CHARGE_ENDED);
+
+    // Full as it was asked, it had nothing to begin. Full a moment later, it may be
+    // through with it before the fleet hears that it charges.
+    for began in ["FAILED", "FINISHED"] {
+        let mut bench = Bench::ready();
+        let task = charge_at("A");
+        let _ = bench.dispatch(&task);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        at_charger(&mut bench, &order, false, 90.0);
+        assert!(bench.report().completed_tasks.is_empty(), "not full");
+        bench.state["powerSupply"]["stateOfCharge"] = json!(100.0);
+        bench.state["actionStates"][0]["actionStatus"] = json!(began);
+        bench.say();
+        assert!(bench.events().is_empty());
+        assert_eq!(bench.report().completed_tasks, [task.task_id], "{began}");
+    }
+}
+
+/// The robot charges at the charger it stands at, whichever node it passed last: one
+/// stopped as it arrived names the node before, and one moved by hand names none. Sent to
+/// that node it would drive off with no way kept clear for it.
+#[test]
+fn a_robot_is_not_driven_off_its_charger_to_charge() {
+    for last in ["A", ""] {
+        let mut bench = Bench::ready();
+        bench.state["lastNodeId"] = json!(last);
+        bench.state["mobileRobotPosition"]["x"] = json!(9.9);
+        bench.say();
+        let _ = bench.dispatch(&charge_at("B"));
+        let order = bench.orders().remove(0);
+        assert_eq!(order.nodes.last().unwrap().node_id, "B", "after {last:?}");
+    }
+    let mut bench = Bench::ready();
+    bench.state["mobileRobotPosition"]["x"] = json!(9.0);
+    bench.say();
+    let nowhere = {
+        let mut task = charge_at("B");
+        task.target = None;
+        task
+    };
+    for task in [charge_at("B"), charge_at("A"), nowhere] {
+        assert_ne!(reason(bench.dispatch(&task)), "");
+        assert!(bench.orders().is_empty(), "{:?}", task.target);
+    }
+}
+
+/// A robot ignores an action it has refused already. A fleet that restarts asks for the end
+/// of an order by a number that is new to the robot, not from the first again.
+#[test]
+fn a_restarted_fleet_asks_for_the_end_by_a_new_number() {
+    let (before, task, order) = charging();
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    let first = format!("{}.uncharge", order.order_id);
+    bench.lists("stopCharging", &first, "FAILED");
+    bench.lists("stopCharging", &format!("{first}.1"), "FAILED");
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    assert_eq!(bench.instant_of("stopCharging"), format!("{first}.2"));
+}
+
+/// A robot that will not report more often than every half minute is within the standard,
+/// and out of contact for the fleet most of the time. It is given no work, from its first
+/// report on: sent out by a fleet that had just restarted, two such robots stood in the way
+/// of others for ten minutes. Its alarm says why, where one for lost contact would send
+/// people to its network.
+#[test]
+fn a_robot_that_reports_rarely_is_given_no_work() {
+    for (seconds, works) in [(1.0, true), (30.0, false)] {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["protocolLimits"] = json!({
+                "timing": {"minimumOrderInterval": 0.0, "minimumStateInterval": seconds},
+            });
+        });
+        bench.say();
+        let robot = bench.report();
+        let alarm = robot.alarms.iter().find(|a| a.code == REPORTS_RARELY);
+        assert_eq!(alarm.is_none(), works, "every {seconds} s");
+        if let Some(alarm) = alarm {
+            assert_eq!(alarm.params["seconds"], "30");
+            assert_eq!(alarm.blocks_work, Some(true));
+        }
+        bench.init(|_| {});
+        let answer = bench.dispatch(&task(&["A", "B"], 1));
+        assert_eq!(bench.orders().len(), usize::from(works));
+        if !works {
+            assert_eq!(reason(answer), REPORTS_RARELY);
+        }
+    }
+}
+
+/// The fleet called an order off and stopped before it heard that the robot had let it go.
+/// The next run is told: it holds the work until it is, and fails the order when nobody
+/// says anything of it.
+#[test]
+fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+    before.clear_order();
+    let gone = before.state.clone();
+    let cancel = format!("{}.cancel", order.order_id);
+
+    let hear = |change: &dyn Fn(&mut Bench)| {
+        let mut bench = Bench::new();
+        bench.state = gone.clone();
+        change(&mut bench);
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.say();
+        bench.say();
+        bench
+    };
+    let told = |bench: &mut Bench| match &bench.events()[..] {
+        [] => None,
+        [
+            RobotTaskEvent::TaskFailed {
+                task_id,
+                error,
+                attempt,
+                ..
+            },
+        ] => {
+            assert_eq!((*task_id, *attempt), (work.task_id, work.attempt));
+            Some(error.clone())
+        }
+        other => panic!("told more than once: {other:?}"),
+    };
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "FINISHED"));
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &format!("{cancel}.2"), "FINISHED"));
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Refused, and the order is gone all the same: the fleet wanted it back either way.
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "FAILED"));
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Unless it went on after that, and its work failed: where the payload is, a person says.
+    let mut bench = hear(&|bench| {
+        bench.lists("cancelOrder", &cancel, "FAILED");
+        let id = format!("{}.0", order.order_id);
+        bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+    });
+    assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
+    // Not through with it yet, it is not judged before it is. The next run asks for the
+    // cancel once more, and forgets why it was sent when it is refused.
+    let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "RUNNING"));
+    assert_eq!(told(&mut bench), None);
+    assert_eq!(bench.report().executing_task, Some(work.task_id));
+    let task_id = work.task_id;
+    assert!(bench.interrupt(&Interrupt::CancelTask { task_id }));
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert_eq!(told(&mut bench).as_deref(), Some(CANCELLED));
+    // Its last node is one of the order before, of the number this one's end has.
+    let mut bench = hear(&|bench| {
+        bench.lists("cancelOrder", &cancel, "RUNNING");
+        bench.state["lastNodeId"] = json!("D");
+        bench.state["lastNodeSequenceId"] = json!(4);
+    });
+    assert_eq!(told(&mut bench), None);
+    assert!(bench.report().completed_tasks.is_empty(), "it never went");
+    // Nobody told it to: a person took it over.
+    let mut bench = hear(&|_| {});
+    assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
+    // Still on its way to a stop, it has not given anything up yet.
+    let mut bench = hear(&|bench| bench.state["driving"] = json!(true));
+    assert_eq!(told(&mut bench), None);
+    // Driven to its end it is done, and with its work begun nobody can tell from here.
+    let end = |bench: &mut Bench| {
+        bench.state["lastNodeId"] = json!("C");
+        bench.state["lastNodeSequenceId"] = json!(4);
+    };
+    let mut bench = hear(&end);
+    assert_eq!(told(&mut bench), None);
+    assert_eq!(bench.report().completed_tasks, [work.task_id]);
+    let mut bench = hear(&|bench| {
+        end(bench);
+        let id = format!("{}.0", order.order_id);
+        bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+    });
+    assert_eq!(told(&mut bench), None);
+    assert!(bench.report().completed_tasks.is_empty());
+}
+
+/// Work goes out with no way once the robot has driven there. People may have
+/// moved it since, and it must not come back by itself across the site.
+#[test]
+fn work_where_the_robot_does_not_stand_is_refused() {
+    for kind in ["pick", "drop", "charge"] {
+        for (x, goes) in [(9.8, true), (9.0, false)] {
+            let mut bench = Bench::ready();
+            bench.state["mobileRobotPosition"]["x"] = json!(x);
+            bench.say();
+            let mut work = TaskSpec::new(Uuid::from_u128(7), kind);
+            work.layout = Some(layout_ref());
+            work.equipment = Some(contact("B"));
+            let receipt = bench.dispatch(&work);
+            assert_eq!(bench.orders().len(), usize::from(goes), "{kind} at {x}");
+            if !goes {
+                assert!(reason(receipt).contains("`B`"), "it says where");
+            }
+        }
+    }
+}
+
+/// A robot that says it is through with ending its charge and goes on with it is asked
+/// again, by an action that is new to it.
+#[test]
+fn a_charge_that_goes_on_after_its_end_is_ended_again() {
+    let (mut bench, task, _) = charging();
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    let stop = bench.instant_of("stopCharging");
+    bench.lists("stopCharging", &stop, "FINISHED");
+    bench.stay(CANCEL_WITHIN + AGAIN_AFTER);
+    assert!(codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    assert_ne!(bench.instant_of("stopCharging"), stop);
+}
+
+/// The battery filled up while no fleet ran: the charge is over, and the charger free.
+#[test]
+fn a_charge_that_filled_the_battery_meanwhile_is_done() {
+    let (before, task, _) = charging();
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["powerSupply"] = json!({"stateOfCharge": 100.0, "charging": false});
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    assert_eq!(bench.report().completed_tasks, [task.task_id]);
+}
+
+/// A robot that leaves out how full its battery is breaks the standard there, and is
+/// heard in all the rest.
+#[test]
+fn a_robot_that_leaves_its_charge_out_is_heard() {
+    let mut bench = Bench::ready();
+    bench.state["powerSupply"] = json!({"charging": false});
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.battery, None);
+    assert!(robot.localized);
+}
+
+/// The order was called off before the robot charged: that is a cancel like any other.
+#[test]
+fn a_charge_called_off_before_it_began_is_a_cancel() {
+    let mut bench = Bench::ready();
+    bench.state["lastNodeId"] = json!("A");
+    bench.say();
+    let task = charge_at("A");
+    let _ = bench.dispatch(&task);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let cancel = Interrupt::CancelTask {
+        task_id: task.task_id,
+    };
+    assert!(bench.interrupt(&cancel));
+    bench.instant_of("cancelOrder");
+    // It crossed the beginning of the charge.
+    at_charger(&mut bench, &order, true, 40.0);
+    bench.pass(AGAIN_AFTER);
+    bench.instant_of("stopCharging");
+    at_charger(&mut bench, &order, false, 41.0);
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
+/// A fleet that restarts finds the robot charging with nothing left of its order. The
+/// task is under way, and can be ended.
+#[test]
+fn a_restarted_fleet_goes_on_with_a_charge() {
+    let (before, task, order) = charging();
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|init| init.fleet_epoch = "run-2".into());
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, Some(task.task_id));
+    assert!(robot.completed_tasks.is_empty());
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: task.task_id,
+    }));
+    bench.instant_of("stopCharging");
+    at_charger(&mut bench, &order, false, 60.0);
+    assert_eq!(bench.failure(), CANCELLED);
+
+    // Ended while no fleet ran: not done, and not under way.
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.state["powerSupply"]["charging"] = json!(false);
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.executing_task, None);
+    assert!(robot.completed_tasks.is_empty());
+}
+
+/// A factsheet has no field for a load sensor: that is not said to be missing. That it
+/// cannot charge is, and so is what it signals with equipment over: the fleet has no way
+/// yet to keep it out of a dock until the equipment lets it in.
+#[test]
+fn a_robot_is_announced_with_what_its_factsheet_cannot_say() {
+    use probe_fleet_interface::types::capability::{
+        CHARGE_CONTACTOR, LOAD_HANDLING, PAYLOAD_PRESENCE_DETECTION,
+    };
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    let announced = bench.take(|out| match out {
+        Out::Announce(announce) => Some((**announce).clone()),
+        _ => None,
+    });
+    let announced = announced.last().unwrap();
+    assert_eq!(announced.capabilities, [LOAD_HANDLING, CHARGE_CONTACTOR]);
+    assert_eq!(announced.unsaid, [PAYLOAD_PRESENCE_DETECTION]);
+}
+
+/// The robot begins to leave traffic's pause and then refuses: that is still traffic's
+/// pause. It is asked again in a while, and a robot that goes on standing is said to.
+#[test]
+fn an_end_of_a_pause_refused_after_it_began_is_asked_for_again() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let go = bench.instant_of("stopPause");
+    bench.lists("stopPause", &go, "RUNNING");
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    assert_eq!(pauses(&bench.instants()), [""; 0], "it is at it");
+    let last = bench.state["instantActionStates"].as_array().unwrap().len() - 1;
+    bench.state["instantActionStates"][last]["actionStatus"] = json!("FAILED");
+    bench.say();
+    bench.pass(AGAIN_AFTER);
+    let again = bench.instant_of("stopPause");
+    assert_ne!(again, go);
+    bench.lists("stopPause", &again, "FAILED");
+    bench.say();
+    assert!(!codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+    bench.stay(CANCEL_WITHIN);
+    assert!(codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+    bench.state["paused"] = json!(false);
+    bench.say();
+    assert!(!codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+}
+
+/// A robot that refuses to give its order up is asked by another action: it takes the same
+/// one for a message sent twice.
+#[test]
+fn a_refused_cancel_is_asked_for_as_another_action() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B", "C"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    }));
+    let cancel = bench.instant_of("cancelOrder");
+    bench.lists("cancelOrder", &cancel, "FAILED");
+    bench.say();
+    assert!(bench.events().is_empty(), "it goes on with the order");
+    bench.pass(AGAIN_AFTER);
+    assert!(
+        bench
+            .instants()
+            .iter()
+            .all(|(kind, _)| kind != "cancelOrder")
+    );
+    bench.pass(CANCEL_WITHIN);
+    assert_ne!(bench.instant_of("cancelOrder"), cancel);
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+}
+
+/// The standard lets a robot stay quiet for 30 s. It is asked for its state before
+/// the fleet takes it for lost, and told to clear the list the asking fills.
+#[test]
+fn a_quiet_robot_is_asked_for_its_state() {
+    let mut bench = Bench::ready();
+    bench.pass(Duration::from_secs(1));
+    assert!(bench.instants().is_empty());
+    let mut ids = BTreeSet::new();
+    for _ in 0..CLEAR_AFTER {
+        bench.pass(ASK_STATE_AFTER);
+        let id = bench.instant_of("stateRequest");
+        bench.lists("stateRequest", &id, "FINISHED");
+        ids.insert(id);
+        bench.say();
+    }
+    assert_eq!(ids.len(), CLEAR_AFTER, "each is a request of its own");
+    bench.pass(Duration::from_millis(200));
+    bench.instant_of("clearInstantActions");
+}
+
+#[test]
+fn a_robot_gone_from_the_broker_is_asked_nothing() {
+    let mut bench = Bench::ready();
+    bench.connection("CONNECTION_BROKEN");
+    bench.pass(ASK_STATE_AFTER);
+    assert!(bench.out.is_empty(), "{:?}", bench.out);
+    let answer = bench.dispatch(&task(&["A", "B"], 1));
+    assert!(matches!(answer.wait(), Err(AdapterError::NotConnected(_))));
+}
+
+/// What keeps work from the robot is said, by the layout it reports and an alarm.
+#[test]
+fn a_robot_without_the_fleets_map_says_so_and_takes_no_work() {
+    let mut bench = Bench::ready();
+    bench.state["maps"] = json!([
+        {"mapId": "floor-1", "mapVersion": "1", "mapStatus": "DISABLED"}
+    ]);
+    bench.say();
+    let robot = bench.report();
+    assert_eq!(robot.handover.layout_active.as_ref().unwrap().layout, None);
+    assert!(codes(&robot).contains(MAP_NOT_ENABLED));
+    let answer = bench.dispatch(&task(&["A", "B"], 1));
+    assert_eq!(reason(answer), MAP_NOT_ENABLED);
+}
+
+#[test]
+fn a_robot_that_sends_no_factsheet_is_asked_and_named() {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.say();
+    assert!(bench.out.is_empty(), "the factsheet may be on its way");
+    bench.pass(ASK_FACTS_AFTER);
+    bench.instant_of("factsheetRequest");
+    bench.say();
+    let robot = bench.report();
+    assert!(codes(&robot).contains(NO_FACTSHEET));
+    assert!(robot.alarms[0].refuses_work());
+}
+
+#[test]
+fn a_robot_with_another_serial_is_shown_and_given_no_work() {
+    let mut bench = Bench::ready();
+    bench.state["serialNumber"] = json!("VR-999");
+    bench.say();
+    let robot = bench.report();
+    let alarm = robot
+        .alarms
+        .iter()
+        .find(|a| a.code == SERIAL_MISMATCH)
+        .unwrap();
+    assert!(alarm.refuses_work());
+    assert_eq!(alarm.params["says"], "VR-999");
+}
+
+/// A new layout is switched on once the robot holds no order planned on the old one.
+#[test]
+fn a_new_layout_waits_for_the_order_under_way() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    let sync = SyncRobot {
+        robot_id: Uuid::from_u128(1),
+        hash: "x".into(),
+        scope: SyncScope::Layout {
+            current: Some(notice("h2")),
+            next: None,
+        },
+        fleet_epoch: "run-1".into(),
+        generation: 2,
+    };
+    bench.out.extend(bench.link.sync(&sync, bench.now));
+    let active = |robot: RobotStateUpdated| robot.handover.layout_active.unwrap().layout;
+    assert_eq!(active(bench.report()).unwrap().hash, HASH);
+    bench.hold(&order, 2);
+    assert_eq!(active(bench.report()).unwrap().hash, "h2");
+}
+
+/// A restarted fleet finds the robot on its order. It follows it from the robot's
+/// report, releases more of it, and counts the route as the fleet does.
+#[test]
+fn a_restarted_fleet_goes_on_with_the_order_the_robot_carries() {
+    for from in [0.0, -2.0] {
+        let mut before = Bench::ready();
+        before.state["mobileRobotPosition"]["x"] = json!(from);
+        before.say();
+        let work = task(&["A", "B", "C", "D"], 1);
+        let _ = before.dispatch(&work);
+        let order = before.orders().remove(0);
+        let at_a = if from == 0.0 { 0 } else { 2 };
+        before.hold(&order, at_a);
+
+        let mut bench = Bench::new();
+        bench.state = before.state.clone();
+        bench.connect();
+        bench.factsheet(&["order.edges.trajectory"]);
+        bench.say();
+        let robot = bench.report();
+        assert_eq!(robot.executing_task, Some(work.task_id));
+        assert_eq!(robot.route_next, Some(1));
+        assert_eq!(robot.release.unwrap().until, 1);
+        assert_eq!(robot.held_route, None, "what lies behind is not known");
+        bench.init(|_| {});
+        bench.interrupt(&release(&work, 4, 3));
+        let update = bench.orders().remove(0);
+        assert_eq!(update.order_id, order.order_id);
+        assert_eq!(update.order_update_id, 1);
+        let ids: Vec<&str> = update.nodes.iter().map(|n| n.node_id.as_str()).collect();
+        assert_eq!(ids, ["B", "C", "D"]);
+        assert_eq!(update.nodes[0].sequence_id, at_a + 2);
+        assert!(update.edges[1].trajectory.is_some());
+        bench.hold(&update, at_a + 6);
+        assert_eq!(bench.report().completed_tasks, [work.task_id]);
+    }
+}
+
+/// The robot drove what it held while no fleet ran, and keeps the order's id with
+/// nothing left of it. A fleet that starts then hears that the task is done, and
+/// hears it only of an order that was: one called off leaves nothing either.
+#[test]
+fn an_order_finished_while_no_fleet_ran_is_reported_done() {
+    for (route, at, status, done) in [
+        (&["A", "B"][..], 2, "FINISHED", true),
+        (&["A", "B"][..], 0, "FINISHED", false),
+        (&["A", "B"][..], 2, "FAILED", false),
+        (&["A"][..], 0, "FINISHED", true),
+    ] {
+        let mut before = Bench::ready();
+        let mut work = task(route, 1);
+        work.equipment = Some(contact(route[route.len() - 1]));
+        work.task_type = "pick".into();
+        let _ = before.dispatch(&work);
+        let order = before.orders().remove(0);
+        before.hold(&order, at);
+
+        let mut bench = Bench::new();
+        bench.state = before.state.clone();
+        bench.state["nodeStates"] = json!([]);
+        bench.state["edgeStates"] = json!([]);
+        bench.state["actionStates"][0]["actionStatus"] = json!(status);
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.say();
+        bench.say();
+        let robot = bench.report();
+        let told: &[Uuid] = if done { &[work.task_id] } else { &[] };
+        assert_eq!(robot.completed_tasks, told, "{route:?} {at} {status}");
+        assert_eq!(robot.executing_task, None);
+    }
+}
+
+/// A robot sends the reports it kept while it was cut off first, so a restarted fleet
+/// may take the order up from an old one. It goes on from the update the robot holds
+/// now, not from the one it read first.
+#[test]
+fn an_order_taken_up_from_an_old_report_follows_the_robots_newer_one() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C", "D"], 1);
+    let _ = before.dispatch(&work);
+    let first = before.orders().remove(0);
+    before.hold(&first, 0);
+    let old = before.state.clone();
+    before.interrupt(&release(&work, 2, 2));
+    let second = before.orders().remove(0);
+    let mut whole = first.clone();
+    whole.order_update_id = second.order_update_id;
+    for node in &mut whole.nodes {
+        node.released = node.sequence_id <= 4;
+    }
+    for edge in &mut whole.edges {
+        edge.released = edge.sequence_id < 4;
+    }
+    before.hold(&whole, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&["order.edges.trajectory"]);
+    bench.state = old;
+    bench.say();
+    bench.init(|_| {});
+    bench.state = before.state.clone();
+    bench.say();
+    assert_eq!(bench.report().release.unwrap().until, 2);
+    bench.interrupt(&release(&work, 3, 3));
+    let update = bench.orders().remove(0);
+    assert_eq!(update.order_update_id, 2);
+    let ids: Vec<&str> = update.nodes.iter().map(|n| n.node_id.as_str()).collect();
+    assert_eq!(ids, ["C", "D"]);
+}
+
+/// Taken up from an old report, the order is at its end by the next: the robot does
+/// its last action there, and nothing is left to release.
+#[test]
+fn an_order_taken_up_at_its_end_is_not_called_off() {
+    let mut before = Bench::ready();
+    let mut work = task(&["A", "B", "C"], 1);
+    work.task_type = "pick".into();
+    work.equipment = Some(contact("C"));
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.state = before.state.clone();
+    bench.say();
+    bench.init(|_| {});
+    bench.state["orderUpdateId"] = json!(1);
+    bench.state["lastNodeId"] = json!("C");
+    bench.state["lastNodeSequenceId"] = json!(4);
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    bench.state["actionStates"][0]["actionStatus"] = json!("RUNNING");
+    bench.say();
+    bench.interrupt(&release(&work, 2, 2));
+    let sent = bench.instants();
+    assert!(
+        sent.iter().all(|(kind, _)| kind != "cancelOrder"),
+        "{sent:?}"
+    );
+    assert_eq!(bench.report().release.unwrap().until, 2);
+    bench.state["actionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert_eq!(bench.report().completed_tasks, [work.task_id]);
+}
+
+/// Told to give its order up, a robot may drive to the next node first and report
+/// only the way there. A fleet that takes the order up then does not take that node
+/// for its end.
+#[test]
+fn an_order_cut_short_is_not_done_where_it_stops() {
+    let mut before = Bench::ready();
+    let work = task(&["A", "B", "C"], 2);
+    let _ = before.dispatch(&work);
+    let mut order = before.orders().remove(0);
+    order.nodes.truncate(2);
+    order.edges.truncate(1);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.state = before.state.clone();
+    bench.say();
+    bench.init(|_| {});
+    bench.hold(&order, 2);
+    assert!(bench.report().completed_tasks.is_empty());
+    assert_eq!(bench.failure(), PATH_DROPPED);
+}
+
+/// A robot slowing down for a cancel of the run before is taken up with its order. It
+/// lets go of it for that cancel, though this run asked for none yet: also when it
+/// reports only the way to where it stops, and this run cannot tell it the rest.
+#[test]
+fn an_order_cancelled_by_the_run_before_is_told_as_cancelled() {
+    for cut in [false, true] {
+        let mut before = Bench::ready();
+        let work = task(&["A", "B", "C"], 2);
+        let _ = before.dispatch(&work);
+        let mut order = before.orders().remove(0);
+        let cancel = format!("{}.cancel", order.order_id);
+        before.lists("cancelOrder", &cancel, "RUNNING");
+        if cut {
+            order.nodes.truncate(2);
+            order.edges.truncate(1);
+        }
+        before.hold(&order, 0);
+
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.state = before.state.clone();
+        bench.say();
+        bench.init(|_| {});
+        bench.clear_order();
+        assert!(bench.events().is_empty(), "it is still at the cancel");
+        bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+        bench.say();
+        assert_eq!(bench.failure(), CANCELLED, "cut short: {cut}");
+    }
+}
+
+/// An order that ended otherwise is not told as done too, though the robot stands
+/// on a node numbered as its last; nor by the next fleet run, once the list that
+/// tells of the cancel is cleared.
+#[test]
+fn an_order_given_up_is_not_reported_done() {
+    let mut bench = Bench::ready();
+    let work = task(&["A", "B"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, 0);
+    bench.state["lastNodeId"] = json!("Z");
+    bench.state["lastNodeSequenceId"] = json!(2);
+    bench.interrupt(&Interrupt::CancelTask {
+        task_id: work.task_id,
+    });
+    let id = bench.instant_of("cancelOrder");
+    bench.lists("cancelOrder", &id, "FINISHED");
+    bench.clear_order();
+    assert_eq!(bench.failure(), CANCELLED);
+    assert!(bench.report().completed_tasks.is_empty());
+
+    let mut next = Bench::new();
+    next.state = bench.state.clone();
+    next.state["instantActionStates"] = json!([]);
+    next.connect();
+    next.factsheet(&[]);
+    next.say();
+    assert!(
+        next.report().completed_tasks.is_empty(),
+        "nor by the next run"
+    );
+}
+
+/// The parameters of an action still ahead are not in the robot's report, so an
+/// order with one cannot be released further: it is called off, to go out again.
+#[test]
+fn an_order_that_cannot_be_told_more_is_called_off() {
+    let mut before = Bench::ready();
+    let mut work = task(&["A", "B", "C"], 1);
+    work.task_type = "pick".into();
+    work.equipment = Some(contact("C"));
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 0);
+
+    let mut bench = Bench::new();
+    bench.state = before.state.clone();
+    bench.connect();
+    bench.factsheet(&[]);
+    bench.say();
+    bench.init(|_| {});
+    bench.instants();
+    bench.interrupt(&release(&work, 1, 2));
+    assert!(bench.orders().is_empty());
+    bench.instant_of("cancelOrder");
+    bench.clear_order();
+    assert_eq!(bench.failure(), ROUTE_UNKNOWN);
+}
+
+/// The fleet's word on the order a robot came back with is carried out.
+#[test]
+fn a_reclaim_verdict_is_carried_out() {
+    for (action, asks) in [
+        (ReclaimAction::Continue, None),
+        (ReclaimAction::Cancel, Some("cancelOrder")),
+        (ReclaimAction::Hold, Some("startPause")),
+    ] {
+        let mut bench = Bench::ready();
+        let work = task(&["A", "B"], 1);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        bench.connect();
+        bench.init(|init| {
+            init.reclaim = vec![ReclaimVerdict {
+                task_id: work.task_id,
+                action,
+            }];
+        });
+        bench.say();
+        let sent = bench.instants();
+        let first = sent.first().map(|(kind, _)| kind.as_str());
+        assert_eq!(first, asks, "{action:?}");
+    }
+}
