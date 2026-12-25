@@ -87,14 +87,14 @@ Layer 2 — 하드웨어 상세 (실로봇 어댑터가 확장)
 
 | 분류 | 통신 | 갱신 주체 | 예시 |
 |------|------|----------|------|
-| **Relay** | SoftPLC / EtherCAT IoMap | SensorUpdateTask (공유, 1개) | 범퍼, 문열림, 운반물 감지, 램프, 사운드 |
-| **Connectable** | 자체 프로토콜 | 각 디바이스 자체 (tokio task) | R2000, RealSense, BMS, Hilscher |
+| **Relay** | SoftPLC / EtherCAT IoMap | 필드버스 마스터 태스크 (버스마다 하나 · 실시간 등급 `Bus`) | 범퍼, 문열림, 운반물 감지, 램프, 사운드 |
+| **Connectable** | 자체 프로토콜 | 장치마다 전용 스레드 (실시간 등급 `DeviceIo`) | R2000, RealSense, BMS, Hilscher |
 
 ### 1.3 probe-runtime에 추가할 인프라
 
-- `SensorUpdateTask` — IoMapPort 폴링 + relay 디바이스 일괄 갱신 (tokio task) → TASK-082
+- 필드버스 마스터 태스크 — relay 디바이스 일괄 교환 · 전용 스레드 (ADR-006 §2 Amendment 1) → TASK-195 P7
 - `DeviceManager` — Connectable 디바이스 라이프사이클 (connect, health check, reconnect) → TASK-082
-- `JoystickThread` — 전용 RT 스레드 (10ms), 지연 허용 불가 → TASK-083
+- `JoystickThread` — 전용 스레드 (10ms · 준실시간 · 수동 주행을 연결할 때 실시간 등급으로 올림) → TASK-083
 
 ### 1.5 Teleop Input Binding (ADR-018) — JoystickPort 후속 3계층
 

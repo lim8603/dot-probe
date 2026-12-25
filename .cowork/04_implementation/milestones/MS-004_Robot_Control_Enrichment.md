@@ -62,14 +62,14 @@ MS-002에서 RobotRuntime의 골격(상태머신, 기본 플래너, Differential
 | TASK-027 §A | S-curve jerk-limited 프로필 | Done | 8 km/h 고속 AGV 적재물 안전 |
 | TASK-027 §B | 조향 케이블 보호 | Done | max_angle ±98°, 3단계 readiness |
 
-### Phase 2.5: 프로세스 아키텍처 (TASK-028, 099) — Done (099 Planned)
+### Phase 2.5: 프로세스 아키텍처 (TASK-028, 099) — Done
 
 멀티스레드 제어 아키텍처 + Algorithm Port Traits.
 
 | Task | 제목 | 상태 | 핵심 산출물 |
 |------|------|------|------------|
 | TASK-028 | 프로세스 아키텍처 | Done | probe-runtime 크레이트, RT 3스레드 + tokio, 25 tests |
-| TASK-099 | AlgorithmThread → tokio task 전환 확인/리팩터링 | Planned | ADR-006 §2 정합성 검증 (구 TASK-028A) |
+| TASK-099 | AlgorithmThread → tokio task 전환 확인/리팩터링 | Done (#626) | 옮기지 않음: 알고리즘은 준실시간 전용 스레드 (ADR-010 · ADR-078 ②) · ADR-006 §2 를 그에 맞춤 |
 
 ### Phase 3: 네비게이션 (TASK-029~033) — Done
 

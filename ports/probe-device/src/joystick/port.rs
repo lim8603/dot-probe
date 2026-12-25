@@ -6,7 +6,7 @@
 //! Sources: USB HID gamepads, industrial wired pendants, serial joysticks.
 //!
 //! Consumer: the runtime `JoystickThread` polls the driver on a dedicated
-//! RT thread and republishes the latest [`JoystickState`] (subject to the
+//! thread and republishes the latest [`JoystickState`] (subject to the
 //! staleness / deadman fail-safe) for the control loop to arbitrate.
 //!
 //! A joystick is a [`Connectable`](crate::driver::Connectable) device:

@@ -1297,7 +1297,7 @@ impl RobotProcess {
             .ok_or_else(|| RuntimeError::DeviceFeed("the safety thread is gone".into()))
     }
 
-    /// Attach a manual-control joystick, spawning its dedicated RT thread.
+    /// Attach a manual-control joystick, spawning its dedicated thread.
     ///
     /// Optional and post-spawn — mirrors how connectable devices are added
     /// via [`device_manager`](RobotProcess::device_manager). The joystick

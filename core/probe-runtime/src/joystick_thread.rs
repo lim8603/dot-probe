@@ -1,4 +1,4 @@
-//! `JoystickThread` — manual-control input polling at 10 ms (RT-high).
+//! `JoystickThread` — manual-control input polling at 10 ms.
 //!
 //! Runs on a dedicated OS thread (not a tokio task) because manual driving
 //! is latency-sensitive — sharing an async runtime risks scheduling jitter.
