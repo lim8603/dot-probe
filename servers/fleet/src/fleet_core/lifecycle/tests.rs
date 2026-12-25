@@ -2481,6 +2481,139 @@ fn a_payloads_drive_let_go_unheard_goes_out_again_to_the_robot_that_carries_it()
     assert_eq!(to, [carrier]);
 }
 
+/// The fleet that took a robot's answer is gone before the work went out again. The
+/// robot has nothing more to say of it: the ledger says whose the work is, and that its
+/// robot is heard is its claim, so no other robot drives to where the payload goes.
+#[test]
+fn a_payloads_drive_let_go_before_a_restart_goes_out_again_to_the_robot_that_carries_it() {
+    for full in [true, false] {
+        for giving_way in [false, true] {
+            let case = format!("full fidelity {full}, giving way {giving_way}");
+            let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+            if giving_way {
+                let (node, off) = ("M".to_owned(), BTreeSet::new());
+                before.yield_cancels.insert(delivery, GiveWay { node, off });
+            } else {
+                before.reroute_cancels.insert(delivery, BTreeSet::new());
+            }
+            let free = if full {
+                full_fidelity(carrier, 10.0)
+            } else {
+                input(carrier, 10.0, 0.0, true)
+            };
+            let mut answers = free.clone();
+            answers.available = false;
+            answers.task_events = vec![RobotTaskEvent::TaskFailed {
+                robot_id: carrier,
+                task_id: delivery,
+                attempt: before.find_task_mut(delivery).unwrap().attempt(),
+                error: probe_fleet_interface::CANCELLED.to_owned(),
+                door: None,
+                handshake: None,
+            }];
+            before.begin_tick(std::slice::from_ref(&answers));
+            before.finish_tick();
+
+            let mut core = core_with_world();
+            core.set_claim_window_ms(1_000);
+            core.restore(through_the_ledger(&before, std::slice::from_ref(&answers)));
+            let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+            let mut sent = Vec::new();
+            for _ in 0..20 {
+                // Its last answer comes again with every report.
+                sent.extend(
+                    core.begin_tick(&[answers.clone(), other.clone()])
+                        .dispatches,
+                );
+                core.finish_tick();
+            }
+            let again = |d: &&crate::DispatchIntent| d.task_uuid == delivery;
+            assert_eq!(sent.iter().filter(again).count(), 0, "{case}: {sent:?}");
+            assert_eq!(core.missions()[0].state(), MissionState::Running, "{case}");
+            assert!(core.held().is_empty(), "{case}: nobody has to see to it");
+            // A move aside ends first, and the work follows it.
+            let mut to = Vec::new();
+            for _ in 0..4 {
+                for d in core.begin_tick(&[free.clone(), other.clone()]).dispatches {
+                    core.confirm_dispatch(d.task_uuid, d.robot_id);
+                    to.extend((d.task_uuid == delivery).then_some(d.robot_id));
+                }
+                core.wait_moves.remove(&carrier);
+                core.finish_tick();
+            }
+            assert_eq!(to, [carrier], "{case}");
+        }
+    }
+}
+
+/// An answer that comes on the very tick the claim window closes is still in time.
+#[test]
+fn an_answer_on_the_last_tick_of_the_claim_window_is_in_time() {
+    let mut in_time = 0;
+    for silent in 0..20 {
+        let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+        before.reroute_cancels.insert(delivery, BTreeSet::new());
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &[]));
+        let mut stands = input(carrier, 10.0, 0.0, false);
+        tick_n(&mut core, silent, std::slice::from_ref(&stands));
+        if core.missions()[0].state() != MissionState::Running || !core.held().is_empty() {
+            break;
+        }
+        stands.task_events = vec![RobotTaskEvent::TaskFailed {
+            robot_id: carrier,
+            task_id: delivery,
+            attempt: core.find_task_mut(delivery).unwrap().attempt(),
+            error: probe_fleet_interface::CANCELLED.to_owned(),
+            door: None,
+            handshake: None,
+        }];
+        tick_n(&mut core, 1, std::slice::from_ref(&stands));
+        assert!(core.held().is_empty(), "after {silent} silent ticks");
+        in_time += 1;
+    }
+    assert!((1..20).contains(&in_time), "the window closed: {in_time}");
+}
+
+/// The robot that let a payload's drive go never comes back: a person has to see to the
+/// payload, and no other robot is sent for it.
+#[test]
+fn a_payloads_drive_let_go_before_a_restart_is_held_when_its_robot_never_comes_back() {
+    let (mut before, _host, carrier, delivery) = transport_past_the_pickup();
+    before.reroute_cancels.insert(delivery, BTreeSet::new());
+    let mut answers = full_fidelity(carrier, 10.0);
+    answers.available = false;
+    answers.task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: carrier,
+        task_id: delivery,
+        attempt: before.find_task_mut(delivery).unwrap().attempt(),
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        door: None,
+        handshake: None,
+    }];
+    before.begin_tick(std::slice::from_ref(&answers));
+    before.finish_tick();
+
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&answers)));
+    let mut unheard = full_fidelity(carrier, 10.0);
+    unheard.heard = false;
+    unheard.available = false;
+    let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+    let mut sent = Vec::new();
+    for _ in 0..20 {
+        sent.extend(
+            core.begin_tick(&[unheard.clone(), other.clone()])
+                .dispatches,
+        );
+        core.finish_tick();
+    }
+    assert!(sent.iter().all(|d| d.task_uuid != delivery), "{sent:?}");
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
 /// A full-fidelity robot's binding is not kept, because it re-reports its
 /// work. When it never comes back, the restored mission is under way with no
 /// binding at all, and it fails the same way.

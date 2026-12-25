@@ -5,9 +5,9 @@ use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
     HeldOnStop, HeldOutcome, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
     MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
-    RecoveryPolicy, ReservedWorld, RobotInput, RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task,
-    TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone,
-    recovery_policy_for,
+    RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
+    SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
+    WorldParts, Zone, recovery_policy_for,
 };
 use std::cmp::Reverse;
 
@@ -226,26 +226,38 @@ impl FleetCore {
     }
 
     /// Whether a restored mission ended, or a robot reports being on it (the
-    /// mission, or a task of it executing or done). A bound mission counts only
-    /// its own robot's report; an unbound one any robot's.
+    /// mission, a task of it executing or done, or how a task of it ended). A bound
+    /// mission counts only its own robot's report; an unbound one any robot's. With
+    /// nothing of a bound mission out, its robot has nothing to report of it: that
+    /// the robot is heard is enough.
     fn settled_or_reclaimed(
         &self,
         mission: MissionId,
         robot: Option<Uuid>,
         inputs: &[RobotInput],
     ) -> bool {
-        if !self
+        let Some(live) = self
             .missions
-            .iter()
-            .any(|m| m.id() == mission && !m.state().is_terminal())
-        {
+            .of_id(mission)
+            .filter(|m| !m.state().is_terminal())
+        else {
             return true;
-        }
+        };
+        let nothing_out = robot.is_some() && Self::between_tries(live);
+        let ended = |event: &RobotTaskEvent| {
+            matches!(
+                event,
+                RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+            ) && self.mission_of_task(event.task_id()) == Some(mission)
+                && !self.is_stale_failure(event)
+        };
         inputs
             .iter()
             .filter(|i| robot.is_none_or(|r| r == i.robot_id))
             .any(|input| {
-                input.reported_mission == Some(mission.as_uuid())
+                (nothing_out && input.heard)
+                    || input.reported_mission == Some(mission.as_uuid())
+                    || input.task_events.iter().any(ended)
                     || input
                         .reported_task
                         .iter()
@@ -536,9 +548,10 @@ impl FleetCore {
     }
 
     /// The robots that rebuild their own bindings from their reports after a
-    /// restart (ADR-052), so the ledger leaves their bindings out. Orders and
-    /// mission DAGs are kept in full: a report says which robot is on a task, not
-    /// the graph it runs.
+    /// restart (ADR-052), so the ledger leaves their bindings out, but for a mission
+    /// they would say nothing of (see [`Self::between_tries`]). Orders and mission
+    /// DAGs are kept in full: a report says which robot is on a task, not the graph
+    /// it runs.
     pub(super) fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
         inputs
             .iter()
@@ -888,6 +901,19 @@ impl FleetCore {
                 .tasks()
                 .iter()
                 .any(|t| t.state() != TaskState::Pending)
+    }
+
+    /// Whether `mission` is under way with nothing of it out: its robot finished a
+    /// leg or let a try go, and the next has not gone out. Asked then, the robot
+    /// need say nothing of the mission.
+    pub(super) fn between_tries(mission: &Mission) -> bool {
+        Self::under_way(mission)
+            && !mission.dag().tasks().iter().any(|t| {
+                matches!(
+                    t.state(),
+                    TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+                )
+            })
     }
 
     /// Cancel the waiting missions whose targets the new world does not have.

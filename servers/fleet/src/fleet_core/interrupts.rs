@@ -564,8 +564,10 @@ impl FleetCore {
         let Some(mission) = self.mission_of_task(task) else {
             return;
         };
-        self.mission_robot.entry(mission).or_insert(robot);
-        if let Some(unclaimed) = &mut self.unclaimed {
+        let bound = *self.mission_robot.entry(mission).or_insert(robot);
+        if bound == robot
+            && let Some(unclaimed) = &mut self.unclaimed
+        {
             unclaimed.missions.remove(&mission);
         }
     }
