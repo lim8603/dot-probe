@@ -170,8 +170,8 @@ impl FleetCore {
         if release.until + 1 >= route.len() {
             return None;
         }
-        let (x, y) = input.position;
-        Some(world.node_at(x, y) == route.get(release.until).map(String::as_str))
+        let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
+        Some(at.is_some_and(|at| at == route[release.until]))
     }
 
     /// Whether the fleet may change `input`'s robot's course of its own accord
@@ -188,8 +188,8 @@ impl FleetCore {
         let Some(change) = self.changed_at.get(&input.robot_id) else {
             return true;
         };
-        let (x, y) = input.position;
-        let here = self.world.as_ref().and_then(|world| world.node_at(x, y));
+        let world = self.world.as_ref().zip(input.place());
+        let here = world.and_then(|(world, (x, y))| world.node_at(x, y));
         if here.is_some_and(|here| here != change.node) {
             return true;
         }
@@ -294,8 +294,8 @@ impl FleetCore {
     /// is a robot that would have stood for good, and their count is what
     /// holding changes back at a node costs.
     pub(super) fn note_course_change(&mut self, input: &RobotInput, by: Option<Uuid>) {
-        let (x, y) = input.position;
-        let Some(node) = self.world.as_ref().and_then(|world| {
+        let world = self.world.as_ref().zip(input.place());
+        let Some(node) = world.and_then(|(world, (x, y))| {
             world
                 .node_at(x, y)
                 .or_else(|| world.nearest_node_id(x, y))
@@ -338,8 +338,8 @@ impl FleetCore {
                 .iter()
                 .find(|i| i.robot_id == *robot)
                 .is_some_and(|input| {
-                    let (x, y) = input.position;
-                    world.node_at(x, y).is_none_or(|here| here == change.node)
+                    let here = input.place().and_then(|(x, y)| world.node_at(x, y));
+                    here.is_none_or(|here| here == change.node)
                 })
         });
     }
@@ -942,7 +942,8 @@ impl FleetCore {
         let world = self.world.as_ref();
         inputs
             .iter()
-            .filter_map(|i| world?.node_at(i.position.0, i.position.1))
+            .filter_map(RobotInput::place)
+            .filter_map(|(x, y)| world?.node_at(x, y))
             .map(str::to_owned)
             .collect()
     }
@@ -1214,12 +1215,13 @@ impl FleetCore {
         let route = self.routes.get(&input.robot_id)?;
         let head = self.route_heads.get(&input.robot_id)?;
         let first = usize::from(head.sent.starts_on_link);
+        let at = input.place()?;
         let (end, zone) = (next.max(1)..route.len()).find_map(|i| {
             if !world.drives(&route[i - 1], &route[i]) {
                 return Some((i, None));
             }
             let zone = world
-                .keeps_off_hop(route, first, input.position, i)
+                .keeps_off_hop(route, first, at, i)
                 .filter(|_| i > first)?;
             Some((i, Some(zone.to_owned())))
         })?;
@@ -1230,7 +1232,7 @@ impl FleetCore {
             on_it,
             zone,
         };
-        let (x, y) = input.position;
+        let (x, y) = at;
         if world.node_at(x, y) == Some(route[start].as_str()) {
             return Some(hop(0.0, false));
         }

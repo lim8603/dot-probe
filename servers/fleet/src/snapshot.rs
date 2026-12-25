@@ -58,6 +58,11 @@ pub struct RobotSnapshot {
     /// zeroed placeholders while that holds, and the origin is a real place on
     /// the map, so consumers must read this before drawing the pose.
     pub localized: bool,
+    /// Where the robot stood by its last localized report (m): the one place the
+    /// fleet knows it by. What it says while not localized does not move it. `None`
+    /// until a report was localized. See ADR-103.
+    #[serde(skip)]
+    pub last_place: Option<(f64, f64)>,
     /// Linear velocity (m/s).
     pub velocity: f64,
     /// Reported operating mode: what the physical key says.
@@ -253,6 +258,7 @@ impl RobotSnapshot {
             theta: 0.0,
             // Never reported — not "standing at the origin".
             localized: false,
+            last_place: None,
             velocity: 0.0,
             // Never reported: we have not been told which way the key is turned,
             // and "not told" must not read as "automatic".
@@ -308,6 +314,9 @@ impl RobotSnapshot {
         self.y = state.y;
         self.theta = state.theta;
         self.localized = state.localized;
+        if state.localized {
+            self.last_place = Some((state.x, state.y));
+        }
         self.velocity = state.velocity;
 
         // Current becomes previous before the new report lands, so every fold
@@ -909,6 +918,24 @@ mod tests {
         report.localized = true;
         snap.apply_state(&report);
         assert!(snap.localized);
+    }
+
+    /// Where a robot last said it stood while localized stays through what it says
+    /// while it is not, and is none before the first.
+    #[test]
+    fn what_a_robot_says_not_localized_does_not_move_it() {
+        let mut snap = RobotSnapshot::initial(Uuid::new_v4());
+        let mut report = state(RobotRunState::Idle, 0.9);
+        let mut says = |x: f64, localized: bool| {
+            report.x = x;
+            report.localized = localized;
+            snap.apply_state(&report);
+            (snap.x, snap.last_place.map(|(x, _)| x))
+        };
+        assert_eq!(says(0.0, false), (0.0, None));
+        assert_eq!(says(7.0, true), (7.0, Some(7.0)));
+        assert_eq!(says(0.0, false), (0.0, Some(7.0)));
+        assert_eq!(says(8.0, true), (8.0, Some(8.0)));
     }
 
     /// The placeholder charge of a robot never heard from is not a reading.

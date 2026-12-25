@@ -1080,7 +1080,7 @@ pub(crate) fn build_update(
     let snapshots = runtime.robot_snapshots_with_serial();
     let positions: Vec<(Uuid, f64, f64)> = snapshots
         .iter()
-        .map(|(s, _)| (s.robot_id, s.x, s.y))
+        .filter_map(|(s, _)| runtime.place_of(s).map(|(x, y)| (s.robot_id, x, y)))
         .collect();
     let robots = snapshots
         .into_iter()

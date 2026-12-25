@@ -1,0 +1,340 @@
+//! Where the fleet takes a robot to stand that is not localized: where it last said it
+//! did for all that is kept from others, nowhere for a move of its own, and nowhere at
+//! all while it never said.
+
+use probe_fleet_interface::ReleaseHeld;
+
+use super::dispatch::Unsent;
+use super::restart_state::LAST_PLACE;
+use super::tests::{
+    charge_input, core_with_world, handed_over, input, off_graph_alarm, sent_to, standing_across,
+    through_the_ledger, wait_core,
+};
+use super::{
+    CONTRACT_VERSION, FIELD_STOP_PUSH_AFTER_MS, FleetCore, Interrupt, NodeWait, RobotFaultState,
+    RobotInput, RouteRelease, TaskBinding, TaskSpec, Uuid, WaitKind,
+};
+
+/// A robot that is heard, says the origin and that it is not localized, and stood at
+/// `was` by its last localized report.
+fn lost(robot: Uuid, was: Option<(f64, f64)>) -> RobotInput {
+    RobotInput {
+        localized: false,
+        last_place: was,
+        ..input(robot, 0.0, 0.0, false)
+    }
+}
+
+/// Localized, the robot is where it says; else where it was, and for a move of its own
+/// nowhere.
+#[test]
+fn a_robot_is_where_it_last_said_it_was_localized() {
+    let robot = Uuid::new_v4();
+    let was = Some((7.0, 0.0));
+    let here = RobotInput {
+        last_place: was,
+        ..input(robot, 5.0, 0.0, true)
+    };
+    let placed = |i: &RobotInput| (i.place(), i.place_now());
+    assert_eq!(placed(&here), (Some((5.0, 0.0)), Some((5.0, 0.0))));
+    assert_eq!(placed(&lost(robot, was)), (was, None));
+    assert_eq!(placed(&lost(robot, None)), (None, None));
+}
+
+/// The node and the zone the robot stands in stay its own; one that never said where it
+/// stands holds none, not those of the origin it reports.
+#[test]
+fn a_lost_robot_keeps_its_node_and_its_zone() {
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for (was, node, zone) in [
+        (Some((10.0, 0.0)), Some("M"), Some("ZM")),
+        (None, None, None),
+    ] {
+        let mut core = core_with_world();
+        let inputs = [lost(robot, was), input(other, 20.0, 0.0, true)];
+        core.read_spots(&inputs);
+        let holds = core.holds_of_others(other, &inputs);
+        for id in ["A", "M"] {
+            let held = holds.holders_of(id, other) == [robot];
+            assert_eq!(held, node == Some(id), "{id}, {was:?}");
+        }
+        let standing: Vec<String> = core.standing_nodes(other, &inputs).into_iter().collect();
+        assert_eq!(standing, Vec::from_iter(node), "{was:?}");
+        let ahead: Vec<String> = core
+            .nodes_held_ahead(&inputs[0], &inputs)
+            .into_iter()
+            .collect();
+        assert_eq!(ahead, Vec::from_iter(node), "{was:?}");
+
+        let (progress, holds) = core.progress_and_holds(&inputs);
+        let (occupancy, ..) = core
+            .traffic_requests(&inputs, &progress, &holds)
+            .expect("a world");
+        let zones: Vec<&str> = occupancy
+            .iter()
+            .filter(|o| o.robot_id == robot)
+            .map(|o| o.zone_id.as_str())
+            .collect();
+        assert_eq!(zones, Vec::from_iter(zone), "{was:?}");
+    }
+}
+
+/// Left on a link with no route, the robot holds both its ends; one that never said where
+/// it stands holds no link that passes the origin.
+#[test]
+fn a_lost_robot_on_a_link_keeps_its_ends() {
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for (was, ends) in [(Some((14.0, 0.0)), ["M", "B"].as_slice()), (None, &[])] {
+        let mut core = core_with_world();
+        let inputs = [lost(robot, was)];
+        core.read_spots(&inputs);
+        let holds = core.holds_of_others(other, &inputs);
+        for id in ["A", "M", "B"] {
+            let held = holds.holders_of(id, other) == [robot];
+            assert_eq!(held, ends.contains(&id), "{id}, {was:?}");
+        }
+    }
+}
+
+/// A robot let on past another that stands across its way is paused for it though that
+/// one no longer knows where it is.
+#[test]
+fn a_robot_is_paused_for_a_lost_one_across_its_way() {
+    let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+    let was = inputs[0].place();
+    inputs[0].localized = false;
+    inputs[0].position = (0.0, 0.0);
+    inputs[0].last_place = was;
+    let d = core.begin_tick(&inputs);
+    assert!(sent_to(&d, b, &Interrupt::Pause), "{:?}", d.interrupts);
+    assert_eq!(core.shadow_paused[&b], [a]);
+}
+
+/// A charger and a wait node are not free with a lost robot on them, and are with one
+/// that never said it stands there.
+#[test]
+fn a_charger_and_a_wait_node_under_a_lost_robot_are_not_free() {
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for (was, free) in [(Some((20.0, 0.0)), false), (None, true)] {
+        let core = wait_core();
+        let low = charge_input(other, 10.0, 0.0, true, 0.1, vec![]);
+        let inputs = [lost(robot, was), low.clone()];
+        let picked = core.pick_free_charger(&low, &inputs);
+        assert_eq!(picked.is_some(), free, "{was:?}");
+    }
+    for (was, node) in [(Some((10.0, 0.0)), "A"), (None, "M")] {
+        let core = wait_core();
+        let idle = charge_input(other, 20.0, 0.0, true, 0.95, vec![]);
+        let inputs = [lost(robot, was), idle.clone()];
+        let found = core.free_wait_node(&idle, &inputs);
+        assert_eq!(found.as_deref(), Some(node), "{was:?}");
+    }
+}
+
+/// A robot stopped on its protective field waits for the lost robot that stands in it.
+#[test]
+fn a_field_waits_for_a_lost_robot_in_it() {
+    let (stopped, robot) = (Uuid::new_v4(), Uuid::new_v4());
+    for (was, waits) in [(Some((10.5, 0.0)), true), (None, false)] {
+        let mut core = core_with_world();
+        core.field_stopped_since.insert(stopped, 0);
+        core.clock.advance(FIELD_STOP_PUSH_AFTER_MS).unwrap();
+        core.node_waits.insert(
+            robot,
+            NodeWait {
+                node: "A".to_owned(),
+                holders: vec![stopped],
+                kind: WaitKind::Node,
+            },
+        );
+        core.find_wait_rings(&[input(stopped, 10.0, 0.0, false), lost(robot, was)]);
+        assert_eq!(
+            core.field_waits.get(&stopped) == Some(&robot),
+            waits,
+            "{was:?}"
+        );
+    }
+}
+
+/// No drive goes out to a robot that is not localized, nor is it given up: it goes out
+/// once the robot is.
+#[test]
+fn a_drive_of_a_lost_robot_waits_until_it_is_localized() {
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    let spec = TaskSpec::new(Uuid::new_v4(), "navigate").with_target(TaskBinding::node("B"));
+    let was = Some((10.0, 0.0));
+    let (_, unsent) = core.try_plan_route(robot, spec.clone(), &[lost(robot, was)]);
+    assert!(matches!(unsent, Some(Unsent::NotYet)), "{unsent:?}");
+    let (sent, unsent) = core.try_plan_route(robot, spec, &[input(robot, 10.0, 0.0, true)]);
+    assert!(unsent.is_none(), "{unsent:?}");
+    assert_eq!(sent.route, ["M", "B"]);
+}
+
+/// A robot that stays not localized is named for it once the drive-stall limit has
+/// passed, and the others go round it from then. One that names what stops it itself, or
+/// is not heard, has that alarm; one that finds its pose has none.
+#[test]
+fn a_robot_long_not_localized_is_named_for_it() {
+    let robot = Uuid::new_v4();
+    let was = Some((10.0, 0.0));
+    let after = |robot: &RobotInput, ms: u64| {
+        let mut core = core_with_world();
+        core.set_drive_stall_timeout_ms(5_000);
+        core.begin_tick(std::slice::from_ref(robot));
+        core.clock.advance(ms).unwrap();
+        core.begin_tick(std::slice::from_ref(robot));
+        core
+    };
+    let variant = |core: &FleetCore| {
+        off_graph_alarm(core, robot).map(|alarm| alarm.params["variant"].clone())
+    };
+    let robot_lost = lost(robot, was);
+    assert_eq!(
+        variant(&after(&robot_lost, 4_000)),
+        None,
+        "it may find it yet"
+    );
+    let mut core = after(&robot_lost, 5_000);
+    assert_eq!(variant(&core).as_deref(), Some("not_localized"));
+    assert!(core.off_graph.contains(&robot));
+    core.begin_tick(&[input(robot, 10.0, 0.0, true)]);
+    assert_eq!(variant(&core), None, "it found it");
+
+    let mut says_why = robot_lost.clone();
+    says_why.reported_fault = RobotFaultState::Fault;
+    assert_eq!(variant(&after(&says_why, 5_000)), None);
+    let mut silent = robot_lost.clone();
+    silent.silent = true;
+    assert_eq!(variant(&after(&silent, 5_000)), None);
+    let mut unheard = robot_lost;
+    unheard.heard = false;
+    assert_eq!(variant(&after(&unheard, 5_000)), None);
+}
+
+/// A robot on a route it was let drive to `M` of, `A` to `B`.
+fn on_a_route(core: &mut FleetCore, robot: Uuid) -> RobotInput {
+    let task = Uuid::new_v4();
+    let route = ["A", "M", "B"].map(str::to_owned).to_vec();
+    core.take_route(robot, task, route, None);
+    let release = RouteRelease {
+        task,
+        attempt: 0,
+        until: 1,
+        revision: 0,
+        floor: 0,
+        doors: Vec::new(),
+        short_since: None,
+        route_hash: String::new(),
+    };
+    core.releases.insert(robot, release);
+    RobotInput {
+        reported_executing: Some(task),
+        release: Some(ReleaseHeld::dispatched(1)),
+        ..handed_over(lost(robot, None), CONTRACT_VERSION, &[])
+    }
+}
+
+/// A restarted fleet takes the route of a robot back that has not said where it stands:
+/// all it was let drive is kept for it, nodes and zones, and it is let no further until
+/// it says.
+#[test]
+fn a_robot_on_a_route_that_never_said_where_it_stands_holds_what_it_was_let_drive() {
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut core = core_with_world();
+    let mut driving = on_a_route(&mut core, robot);
+    let ask = |core: &mut FleetCore, driving: &RobotInput| {
+        let inputs = std::slice::from_ref(driving);
+        core.read_spots(inputs);
+        let (progress, holds) = core.progress_and_holds(inputs);
+        let held = ["A", "M", "B"].map(|id| holds.holders_of(id, other) == [robot]);
+        let asked = core.traffic_requests(inputs, &progress, &holds);
+        let (occupancy, turns, _) = asked.expect("a world");
+        let mut zones: Vec<String> = occupancy.into_iter().map(|o| o.zone_id).collect();
+        zones.sort_unstable();
+        zones.dedup();
+        (held, zones, turns.len())
+    };
+    let (held, zones, turns) = ask(&mut core, &driving);
+    assert_eq!(held, [true, true, false]);
+    assert_eq!(zones, ["ZA", "ZM"]);
+    assert_eq!(turns, 0);
+
+    driving.localized = true;
+    driving.position = (4.0, 0.0);
+    let (held, _, turns) = ask(&mut core, &driving);
+    assert_eq!(held, [true, true, false]);
+    assert_eq!(turns, 1);
+}
+
+/// The place kept of `robot` for the next run, as its row holds it.
+fn row_of(core: &FleetCore, robot: Uuid) -> Option<(f64, f64)> {
+    let mut rows = core.fleet_state_rows().into_iter();
+    let row = rows.find(|row| row.robot_id == robot && row.kind == LAST_PLACE)?;
+    let at = |axis: &str| row.body[axis].as_f64().expect("a number");
+    Some((at("x"), at("y")))
+}
+
+/// Where a robot stands is kept for the next run, as it was first read while its reports
+/// only waver, and anew once it has moved. While it drives a route its way is kept
+/// instead, and no place it has left; stood still or gone silent on it, its place too.
+#[test]
+fn a_robots_place_is_kept_for_the_next_run_and_does_not_waver() {
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    assert_eq!(row_of(&core, robot), None);
+    core.keep_places(&[lost(robot, None)]);
+    assert_eq!(row_of(&core, robot), None, "it never said");
+    for x in [10.0, 10.02, 9.97, 10.03] {
+        core.keep_places(&[input(robot, x, 0.0, true)]);
+        assert_eq!(row_of(&core, robot), Some((10.0, 0.0)), "at {x}");
+    }
+    core.keep_places(&[input(robot, 10.2, 0.0, true)]);
+    assert_eq!(row_of(&core, robot), Some((10.2, 0.0)));
+    core.keep_places(&[lost(robot, Some((10.2, 0.0)))]);
+    assert_eq!(
+        row_of(&core, robot),
+        Some((10.2, 0.0)),
+        "no longer localized"
+    );
+
+    let route = ["M", "B"].map(str::to_owned).to_vec();
+    core.take_route(robot, Uuid::new_v4(), route, (10.2, 0.0));
+    let mut on_its_way = input(robot, 14.0, 0.0, false);
+    on_its_way.drive.speed = 1.0;
+    core.keep_places(std::slice::from_ref(&on_its_way));
+    assert_eq!(row_of(&core, robot), None, "it drives");
+    for x in [15.0, 15.02, 14.97] {
+        core.keep_places(&[input(robot, x, 0.0, false)]);
+        assert_eq!(row_of(&core, robot), Some((15.0, 0.0)), "it stands at {x}");
+    }
+    on_its_way.position = (16.0, 0.0);
+    core.keep_places(std::slice::from_ref(&on_its_way));
+    assert_eq!(row_of(&core, robot), None, "it drives on");
+    on_its_way.silent = true;
+    core.keep_places(std::slice::from_ref(&on_its_way));
+    assert_eq!(row_of(&core, robot), Some((16.0, 0.0)), "it went silent");
+}
+
+/// The next run knows the place, past the window it waits for its robots in, and hands it
+/// on to the one after. What the robot says itself stands over it.
+#[test]
+fn a_place_read_back_is_kept_until_the_robot_says_where_it_is() {
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    core.keep_places(&[input(robot, 10.0, 0.0, true)]);
+    for _ in 0..2 {
+        let before = core;
+        core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &[]));
+        core.clock.advance(5_000).unwrap();
+        core.begin_tick(&[]);
+        assert_eq!(core.place_kept(robot), Some((10.0, 0.0)));
+        assert_eq!(row_of(&core, robot), Some((10.0, 0.0)));
+    }
+    let row = core.fleet_state_rows();
+    core.begin_tick(&[input(robot, 20.0, 0.0, true)]);
+    core.restore_fleet_state(row);
+    assert_eq!(core.place_kept(robot), Some((20.0, 0.0)));
+}

@@ -275,8 +275,9 @@ fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
 }
 
 /// A restart keeps the way of a robot that was heard to the end as well: the route it
-/// was sent on, all of it, until it is heard without the task, or has the route taken
-/// back for it. So it does with the answer to the dispatch still out.
+/// was sent on, all of it, until it is heard without the task and says where it
+/// stands, or has the route taken back for it. So it does with the answer to the
+/// dispatch still out.
 #[test]
 fn a_restart_keeps_the_way_each_robot_was_sent_on() {
     let (mut before, robot, at) = unheard_way_scene();
@@ -305,6 +306,16 @@ fn a_restart_keeps_the_way_each_robot_was_sent_on() {
         heard: true,
         ..registered
     };
+    let not_localized = RobotInput {
+        localized: false,
+        last_place: off.place(),
+        ..off.clone()
+    };
+    core.keep_unheard_ways(std::slice::from_ref(&not_localized));
+    assert!(
+        holds_n4(&mut core, &not_localized),
+        "heard without it, somewhere on that way"
+    );
     core.keep_unheard_ways(std::slice::from_ref(&off));
     assert!(!holds_n4(&mut core, &off), "heard without it");
 }

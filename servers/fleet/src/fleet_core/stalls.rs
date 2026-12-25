@@ -133,25 +133,21 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         self.field_waits.clear();
         for (stopped, since) in &self.field_stopped_since {
-            let Some(input) = inputs
+            let Some((input, at)) = inputs
                 .iter()
-                .find(|i| i.robot_id == *stopped && i.localized)
+                .find(|i| i.robot_id == *stopped)
                 .filter(|_| now.saturating_sub(*since) >= FIELD_STOP_PUSH_AFTER_MS)
+                .and_then(|i| Some((i, i.place_now()?)))
             else {
                 continue;
             };
             let nearest = inputs
                 .iter()
-                .filter(|other| other.robot_id != *stopped && other.localized)
-                .map(|other| {
-                    let (dx, dy) = (
-                        other.position.0 - input.position.0,
-                        other.position.1 - input.position.1,
-                    );
-                    (
-                        dx.hypot(dy) - body_reach(input) - body_reach(other),
-                        other.robot_id,
-                    )
+                .filter(|other| other.robot_id != *stopped)
+                .filter_map(|other| {
+                    let (x, y) = other.place()?;
+                    let away = (x - at.0).hypot(y - at.1);
+                    Some((away - body_reach(input) - body_reach(other), other.robot_id))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((gap, near)) = nearest else {
@@ -249,24 +245,26 @@ impl FleetCore {
                 lower.push(robot);
                 continue;
             }
-            let (x, y) = input.position;
             let here = DriveWatch {
                 task: self
                     .route_heads
                     .get(&robot)
                     .map(|head| head.task)
                     .or(input.reported_executing),
-                x,
-                y,
+                at: input.place(),
                 theta: input.theta,
                 since_ms: now_ms,
             };
             let watch = self.drive_watch.entry(robot).or_insert(here);
             let turn = input.theta - watch.theta;
             let turned = turn.sin().atan2(turn.cos()).abs();
+            let moved = match (here.at, watch.at) {
+                (Some(at), Some(was)) => (at.0 - was.0).hypot(at.1 - was.1) > STALL_MOVE_M,
+                (at, was) => at != was,
+            };
             if watch.task != here.task
                 || let_go.contains(&robot)
-                || (x - watch.x).hypot(y - watch.y) > STALL_MOVE_M
+                || moved
                 || turned > STALL_TURN_RAD
             {
                 *watch = here;

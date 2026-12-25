@@ -15,9 +15,10 @@ use probe_fleet_interface::EquipmentStep;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::traffic::stands_still;
 use super::{
     ChargeAssignment, ChargeStage, ChargeWait, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore,
-    GiveWay, ParkMove, SocJump, TaskState, TripWatch, UnheardWay,
+    GiveWay, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState, TripWatch, UnheardWay,
 };
 use crate::persist::FleetStateRow;
 use crate::task::RouteSent;
@@ -39,6 +40,19 @@ struct Unanswered {
 /// The kind of row holding the way a robot may be driving ([`UnheardWay`]): what a
 /// restart keeps for it until it is heard.
 pub(super) const UNHEARD_WAY: &str = "unheard_way";
+
+/// The kind of row holding where a robot stands ([`LastPlace`]).
+pub(super) const LAST_PLACE: &str = "last_place";
+
+/// Where a robot last said it stood while localized (m): a restarted fleet keeps the
+/// place for it until it is heard to say where it is. One that drives a way is kept
+/// that way instead ([`UNHEARD_WAY`]); one that stands on it, or went silent on it, is
+/// kept both, and its place alone once the way is let go.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct LastPlace {
+    x: f64,
+    y: f64,
+}
 
 /// The kind of row holding what the fleet remembers of a robot's last
 /// charges ([`ChargeMemory`]).
@@ -262,6 +276,11 @@ impl FleetCore {
             .ways_driven()
             .into_iter()
             .filter_map(|(robot, way)| row(robot, UNHEARD_WAY, &way));
+        let places = self
+            .places_kept
+            .iter()
+            .filter(|(robot, _)| !self.driving_on.contains(robot))
+            .filter_map(|(robot, &(x, y))| row(*robot, LAST_PLACE, &LastPlace { x, y }));
         let charges = self
             .charge_memories()
             .into_iter()
@@ -271,10 +290,44 @@ impl FleetCore {
             .chain(cancels)
             .chain(doors)
             .chain(ways)
+            .chain(places)
             .chain(charges)
             .collect();
         rows.sort_unstable_by(|a, b| (a.robot_id, &a.kind).cmp(&(b.robot_id, &b.kind)));
         rows
+    }
+
+    /// Notes where each robot in `inputs` is known to stand ([`RobotInput::place`]), and
+    /// which of them drive a way.
+    ///
+    /// The place is kept as it was first read until the robot has moved off it by more
+    /// than [`NODE_AT_SLACK_M`]: a robot that stands still says a little else in each
+    /// report, and its row would be written anew every tick. That much off, a robot
+    /// that stopped where it arrived still reads as at its node.
+    pub(super) fn keep_places(&mut self, inputs: &[RobotInput]) {
+        self.driving_on = inputs
+            .iter()
+            .filter(|i| !i.silent && !stands_still(i))
+            .map(|i| i.robot_id)
+            .filter(|r| self.routes.contains_key(r) || self.unheard_ways.contains_key(r))
+            .collect();
+        for input in inputs {
+            let Some((x, y)) = input.place() else {
+                continue;
+            };
+            let kept = self.places_kept.entry(input.robot_id).or_insert((x, y));
+            if (x - kept.0).hypot(y - kept.1) > NODE_AT_SLACK_M {
+                *kept = (x, y);
+            }
+        }
+    }
+
+    /// Where `robot` was known to stand as the latest tick began, or before a restart
+    /// if this run has not heard it say: what [`RobotInput::last_place`] is for a robot
+    /// whose reports have not said.
+    #[must_use]
+    pub fn place_kept(&self, robot: Uuid) -> Option<(f64, f64)> {
+        self.places_kept.get(&robot).copied()
     }
 
     /// The way each robot may be driving should the fleet end now: the whole of the
@@ -483,6 +536,14 @@ impl FleetCore {
                         }
                     }
                     Err(e) => tracing::warn!(%robot, "fleet state: unheard way unreadable: {e}"),
+                },
+                // Kept until the robot says where it is, however long that takes: with
+                // no restart, its place would be kept as long.
+                LAST_PLACE => match serde_json::from_value::<LastPlace>(row.body) {
+                    Ok(LastPlace { x, y }) => {
+                        self.places_kept.entry(robot).or_insert((x, y));
+                    }
+                    Err(e) => tracing::warn!(%robot, "fleet state: last place unreadable: {e}"),
                 },
                 DOOR_OPEN => match serde_json::from_value::<DoorsLeftOpen>(row.body) {
                     Ok(doors) => self.restore_doors_left_open(robot, doors),

@@ -696,7 +696,7 @@ fn frame_inputs(
                 id,
                 RouteHead {
                     task,
-                    from: [at.0, at.1],
+                    from: Some([at.0, at.1]),
                     past_first: true,
                     heard: true,
                     attempt: 0,

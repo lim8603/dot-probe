@@ -998,8 +998,9 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return false;
         };
-        let at_route_end = world
-            .node_at(input.position.0, input.position.1)
+        let at_route_end = input
+            .place()
+            .and_then(|(x, y)| world.node_at(x, y))
             .is_some_and(|at| {
                 self.routes
                     .get(&input.robot_id)

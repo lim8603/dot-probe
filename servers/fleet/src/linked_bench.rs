@@ -58,6 +58,7 @@ mod ledger;
 mod robot;
 mod scenes;
 mod scenes_ours;
+mod scenes_places;
 mod vda;
 mod wire;
 mod witness;

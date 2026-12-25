@@ -8,17 +8,19 @@ use super::{
     drives_by_release, index_places, on_the_way, places, robot_outline, standing_off_route,
     touching, whole_link,
 };
+use crate::drive_shadow::RobotPlaces;
 
 impl FleetCore {
-    /// Reads where each localized robot is on the network this tick, for the
-    /// drive shadow: its body, the way it was let on, the way it covers
+    /// Reads where each robot is on the network this tick, for the drive
+    /// shadow: its body, the way it was let on, the way it covers
     /// before it stands, and the links it may yet drive that no route says
     /// how far along it is on (see [`Self::may_reach`]). None until the
     /// world's link stretch table is in.
     ///
-    /// A robot gone silent is placed where it was last heard: losing word of
-    /// it is no word that it moved, and dropping its body would read the way
-    /// it stands on as clear. See ADR-103.
+    /// A robot gone silent, or no longer localized, is placed where it last said
+    /// it stood: losing word of it is no word that it moved, and dropping its
+    /// body would read the way it stands on as clear. One that never said has no
+    /// body. See ADR-103.
     pub(super) fn place_robots(
         &mut self,
         inputs: &[RobotInput],
@@ -32,7 +34,7 @@ impl FleetCore {
                 reason = "a latency of a few hundred ms is exact in f64"
             )]
             let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
-            for input in inputs.iter().filter(|i| i.localized) {
+            for input in inputs {
                 let robot = input.robot_id;
                 let released = drives_by_release(input);
                 let along = match (self.routes.get(&robot), progress.get(&robot)) {
@@ -53,20 +55,22 @@ impl FleetCore {
                     _ => None,
                 };
                 let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
-                let spot = self.spot_of(input, world);
-                let mut here = places(
-                    &world.graph,
-                    input.position,
-                    spot.node.is_some(),
-                    || standing_off_route(&world.links_of(&spot)),
-                    along,
-                    reach,
-                );
-                if let Some(node) = spot.node.as_deref() {
-                    here.body = world
-                        .standing_short_of(node, input.position)
-                        .into_iter()
-                        .collect();
+                let mut here = RobotPlaces::default();
+                if let Some(spot) = self.spot_of(input, world) {
+                    here = places(
+                        &world.graph,
+                        spot.position,
+                        spot.node.is_some(),
+                        || standing_off_route(&world.links_of(&spot)),
+                        along,
+                        reach,
+                    );
+                    if let Some(node) = spot.node.as_deref() {
+                        here.body = world
+                            .standing_short_of(node, spot.position)
+                            .into_iter()
+                            .collect();
+                    }
                 }
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
                 here.may_reach = self
@@ -125,11 +129,13 @@ impl FleetCore {
     /// on past it. One come to stand there after the way was let on, put there
     /// or come off the network, is in its way all the same; read from these
     /// holds, it is found on the way as the holds would have found it then.
-    /// One gone silent stands where it was last heard, as node holds read it.
+    /// One gone silent, or no longer localized, stands where it last said it did,
+    /// as node holds read it.
     fn standing_at_nodes(&self, world: &WorldContext, inputs: &[RobotInput]) -> NodeHolds {
         let mut standing = NodeHolds::of(world, inputs);
-        for input in inputs.iter().filter(|i| i.localized) {
-            if let Some(node) = self.spot_of(input, world).node.as_deref() {
+        for input in inputs {
+            let spot = self.spot_of(input, world);
+            if let Some(node) = spot.as_ref().and_then(|spot| spot.node.as_deref()) {
                 standing.take(node, input.robot_id);
             }
         }

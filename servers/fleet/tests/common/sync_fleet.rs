@@ -167,6 +167,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         battery_said: snapshot.health.battery.is_some() && !snapshot.charge_old,
         position: (snapshot.x, snapshot.y),
         localized: snapshot.localized,
+        last_place: snapshot.last_place,
         paused: snapshot.paused,
         task_events,
         reported_task: snapshot.current_task,
