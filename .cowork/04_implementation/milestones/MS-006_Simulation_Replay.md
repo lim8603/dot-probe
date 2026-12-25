@@ -98,7 +98,7 @@ ADR-006에서 추가된 범위:
 | Task | 제목 | 담당 | 상태 | 핵심 산출물 |
 |------|------|------|------|------------|
 | TASK-052 | Three-Tier 시뮬레이션 엔진 | Forge | Planned | SimulationFidelity enum, 로봇별 Fidelity 혼합, Tier 1 포즈+노이즈, Tier 2 Costmap 주입, Tier 3 slot 정의 |
-| TASK-053 | Event Log 3계층 파이프라인 | Forge | Planned | File → Redis → TimescaleDB, ADR-003 |
+| TASK-053 | Event Log 이벤트 인덱스 | Forge | Planned | 이벤트 인덱스를 관제 DB `history` 로 옮김 · ADR-077 ⑥ |
 | TASK-054 | Replay 엔진 | Forge | Planned | RunBundle 로드, SimClock 재생 |
 | TASK-055 | Benchmark 비교 | Forge | Planned | Plugin 조합별 KPI 측정 |
 | TASK-056 | Determinism 검증 테스트 | Sage | Planned | 동일 seed → 동일 결과 |

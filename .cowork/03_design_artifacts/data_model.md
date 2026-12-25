@@ -308,8 +308,7 @@ BC: Solution (INT-001)
 
 **비즈니스 규칙:**
 - `instance_tracking = true`인 운반물 타입에만 인스턴스 생성 가능
-- `usage_count >= max_usage` 도달 시 state → Retired 전환 권고 (자동 또는 알림)
-- Task 완료 이벤트 시 `last_known_zone_id`, `last_robot_id`, `last_tracked_at`, `usage_count` 자동 갱신
+- `usage_count` 와 `last_*` 는 지금 API 로만 바뀐다. 신원이 확정된 짐의 자리가 정해질 때 저절로 고치는 일과 `usage_count >= max_usage` 를 알리는 일은 TASK-218 S4 다
 
 ---
 
