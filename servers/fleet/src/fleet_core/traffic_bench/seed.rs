@@ -631,6 +631,8 @@ enum Ending {
     Done,
     /// Two robots on one node, head-on on a link, or touching.
     Met,
+    /// The fleet accuses a robot that did as it was told and said so.
+    Accused,
     /// Nobody moves, with work left.
     Stuck,
     /// Still moving after [`LONGEST`].
@@ -994,6 +996,13 @@ struct Course {
     long_waits: Vec<Value>,
     /// The longest any robot stood under way, in ticks, and which one.
     stood: (u32, &'static str),
+    /// The robots told to let their work go that still have it, each with the tick it
+    /// was first told.
+    told_off: BTreeMap<&'static str, u32>,
+    /// The times one let it go: how many, and the longest it took, in ticks, with who.
+    let_go: (u32, u32, &'static str),
+    /// The alarm that accuses a robot of a place or a move it did not make.
+    accused: Option<Value>,
     log: Vec<String>,
 }
 
@@ -1006,10 +1015,12 @@ impl Course {
         let accuses = core.active_alarms().find(|a| {
             a.code.as_str() == POSITION_IMPLAUSIBLE_CODE || a.params.contains_key("moved_m")
         });
-        assert!(
-            accuses.is_none(),
-            "a robot is accused that did as it was told and said so: {accuses:?}"
-        );
+        if let Some(alarm) = accuses {
+            let said = said_of(alarm, walkers);
+            self.log.push(format!("{tick} accused {said}"));
+            self.accused = Some(said);
+            return false;
+        }
         let mut moved = false;
         for dispatch in &decision.dispatches {
             core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);
@@ -1030,6 +1041,15 @@ impl Course {
         for told in &decision.interrupts {
             if let Some(walker) = walkers.iter_mut().find(|w| w.bot.id == told.robot_id) {
                 hear(walker, &told.interrupt, &mut self.log, tick);
+                if let Interrupt::CancelTask { task_id } = &told.interrupt
+                    && walker
+                        .bot
+                        .drive
+                        .as_ref()
+                        .is_some_and(|d| d.task == *task_id)
+                {
+                    self.told_off.entry(walker.bot.name).or_insert(tick);
+                }
                 self.cancels += u32::from(matches!(told.interrupt, Interrupt::CancelTask { .. }));
                 self.pauses += u32::from(matches!(told.interrupt, Interrupt::Pause));
             }
@@ -1246,6 +1266,15 @@ impl Course {
                 walker.work.0,
                 walker.bot.at
             ));
+            if let Some(since) = self.told_off.remove(walker.bot.name)
+                && !done
+            {
+                let took = self.tick - since;
+                self.let_go.0 += 1;
+                if took >= self.let_go.1 {
+                    (self.let_go.1, self.let_go.2) = (took, walker.bot.name);
+                }
+            }
             let dropped = Some(walker.work.0.as_str()) == StepKind::Drop.action_task_type();
             if done && dropped && walker.work.1.as_ref().is_some_and(|o| self.open.remove(o)) {
                 self.done += 1;
@@ -1253,6 +1282,13 @@ impl Course {
             }
         }
     }
+}
+
+/// What `alarm` says and of which robot, for the file.
+fn said_of(alarm: &Alarm, walkers: &[Walker]) -> Value {
+    let robot = |w: &&Walker| w.bot.id.to_string() == alarm.source;
+    let of = walkers.iter().find(robot).map(|w| w.bot.name);
+    json!({"code": alarm.code.as_str(), "of": of, "params": alarm.params})
 }
 
 /// Drives the drive `number` on `site` to its end.
@@ -1280,6 +1316,9 @@ fn drive(site: &Site, number: u64) -> Drove {
             course.open.insert(name);
         }
         let moved = course.step(&mut core, site, &mut picked.walkers);
+        if course.accused.is_some() {
+            break Ending::Accused;
+        }
         meeting = met(&core, site, &picked.walkers).or(meeting);
         if meeting.is_some() {
             break Ending::Met;
@@ -1304,21 +1343,14 @@ fn drive(site: &Site, number: u64) -> Drove {
     }
     let alarms: Vec<Value> = core
         .active_alarms()
-        .map(|alarm| {
-            let robot = |w: &&Walker| w.bot.id.to_string() == alarm.source;
-            let of = picked.walkers.iter().find(robot).map(|w| w.bot.name);
-            json!({"code": alarm.code.as_str(), "of": of, "params": alarm.params})
-        })
+        .map(|alarm| said_of(alarm, &picked.walkers))
         .collect();
     let still_there = if ending == Ending::Done {
         Vec::new()
     } else {
         let under_way = picked.walkers.iter().filter(|w| w.bot.drive.is_some());
-        waits_of(
-            &core,
-            &picked.walkers,
-            under_way.map(|w| w.bot.id).collect(),
-        )
+        let under_way = under_way.map(|w| w.bot.id).collect();
+        waits_of(&core, &picked.walkers, under_way)
     };
     let record = json!({
         "number": number,
@@ -1332,6 +1364,9 @@ fn drive(site: &Site, number: u64) -> Drove {
         "pauses": course.pauses,
         "stood_ticks": course.stood.0,
         "stood": course.stood.1,
+        "let_go": course.let_go,
+        "told_off": course.told_off,
+        "accused": course.accused,
         "shared_zones": course.shared,
         "faced_in_zones": course.faced_in_zones(),
         "came_out": course.came_out,
