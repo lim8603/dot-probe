@@ -57,7 +57,8 @@ fn a_robot_stays_paused_while_no_link_stretch_table_is_in() {
     assert!(sent_to(&tick(&mut core, &inputs), b, &Interrupt::Pause));
     inputs[1].paused = true;
     inputs[1].drive.speed = 0.0;
-    core.world.as_mut().expect("a world").shadow = crate::drive_shadow::ShadowTable::default();
+    let (table, _worked_out) = crate::drive_shadow::ShadowTable::in_the_works();
+    core.world.as_mut().expect("a world").shadow = table;
     let d = tick(&mut core, &inputs);
     assert!(!core.world.as_ref().expect("a world").shadow.ready());
     assert!(!sent_to(&d, b, &Interrupt::Resume), "{d:?}");
