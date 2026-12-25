@@ -508,304 +508,129 @@ enum OrderState {
 
 ---
 
-## 4. MQTT 계약 (VDA5050 3.0)
+## 4. MQTT 계약 (VDA5050 3.0.1)
 
-관제 서버 ↔ 로봇/시뮬레이션 간 통신. VDA5050 3.0 표준을 따르며, 토픽 중간 레벨만 Probe 식별 체계로 확장한다.
+관제 서버와 다른 회사 로봇 사이의 통신이다. 구현 = `plugins/adapters/interfaces/probe-fleet-interface-vda5050` · 설계와 까닭 = [TASK-142](../04_implementation/tasks/TASK-142.md) §3 · 메시지의 정본 = 표준의 스키마(`data/vda5050/3.0.1/`). 이 절은 **표준이 현장에 맡긴 것과, 표준 가운데 관제가 쓰는 부분**만 적는다. 우리 로봇의 채널(conduit)은 §4.7 이다.
 
 ### 4.1 토픽 구조
 
-**포맷:**
-
 ```
-probe/v3/{fleetId}/{serialNumber}/{topic}
+/tenants/{로봇 id}/vda5050/{topic}
 ```
 
-**예시:**
-
-```
-probe/v3/fleet-a/SR-2024-001/order
-probe/v3/fleet-a/SR-2024-001/state
-probe/v3/fleet-a/SR-2024-002/instantActions
-probe/v3/fleet-b/HD-AMR-0051/connection
-```
-
-**토픽 레벨:**
-
-| 레벨 | 값 | 설명 |
-|------|-----|------|
-| interfaceName | `probe` | Probe 네임스페이스 |
-| majorVersion | `v3` | VDA5050 3.0 기반 |
-| fleetId | `fleet-a` | Fleet(관제 인스턴스) 식별자 |
-| serialNumber | `SR-2024-001` | 로봇 시리얼 번호 (제조사 부여, 사람이 읽을 수 있는 식별자) |
-| topic | `state` | VDA5050 토픽 이름 (아래 8종) |
-
-**설계 근거:**
-- VDA5050은 토픽 구조가 "not strictly defined"이며 토픽 이름만 mandatory
-- fleetId를 토픽 레벨에 포함하여 Fleet 서버가 `probe/v3/{fleetId}/+/{topic}`으로 구독 시 브로커 레벨 필터링 가능
-- serialNumber → robotId(UUID) 매핑은 시스템 내부 DB에서 관리
-- manufacturer, serialNumber는 VDA5050 메시지 헤더에도 포함되어 메시지 수준 식별 가능
-
-> **#233 (ADR-053 Amendment 1) 과의 접점 — 전송 구현(TASK-142) 때 이 절을 개정한다.** 관제의 내장 브로커는
-> 로봇이 쓰는 모든 토픽의 **맨 앞**이 `/tenants/{로봇 id}/` 이기를 요구한다(로봇 id = 인증서의 Organization ·
-> rumqttd 는 고치지 않는다). **방향(Master #233): 접두 뒤의 `probe/v3/` 와 일련번호 자리는 두지 않는다 —
-> 기본형 = `/tenants/{로봇 id}/{topic}`.** 로봇은 접두의 id 가 가리키고, 일련번호 · 제조사 · 버전은 모든
-> 메시지의 머리말에 이미 있다(`serialNumber` · `manufacturer` · `version`). 브로커가 관제마다 하나가 되어
-> (ADR-053) `fleetId` 자리의 목적(한 브로커 안의 관제 구분)도 브로커 경계가 맡는다. 제 펌웨어가 접두 뒤에
-> 표준의 가운데 단(`{interfaceName}/v3/{제조사}/{일련번호}`)을 붙여 내보내는 로봇을 어떻게 받을지(가운데 단을
-> 로봇이 정한 대로 두고 관제가 따라가는 기본값 + 오버라이드)는 TASK-142 에서 정한다.
-> 모든 로봇이 함께 구독하는 `broadcast/worldSync` 는 로봇마다 제 테넌트 아래로 관제가 나눠 발행하는 형태가 된다.
+- `{로봇 id}` = 관제에 등록된 로봇의 UUID 를 **하이픈 없이** 쓴 것. 로봇 인증서의 Organization 과 글자 그대로 같아야 한다. 브로커는 이 앞부분으로 로봇을 제 토픽 안에 가둔다(ADR-053).
+- `vda5050` 은 고정이다. 표준은 토픽의 앞부분을 현장에 맡기므로 로봇 쪽 설정으로 맞춘다. 앞부분을 바꿀 수 없는 로봇의 중계는 2차(TASK-265)의 몫이다.
+- 브로커는 관제마다 하나이므로 관제를 가르는 자리는 없다. 일련번호 · 제조사 · 버전은 메시지의 머리말에 있다.
 
 ### 4.2 토픽 목록
 
-#### VDA5050 표준 토픽 (8종)
+| 토픽 | 방향 | QoS | Retained | 관제가 쓰는가 |
+|------|------|-----|----------|------|
+| `connection` | 로봇 → 관제 | 1 | 예 | 쓴다. 유언 = `CONNECTION_BROKEN` |
+| `factsheet` | 로봇 → 관제 | 0 | 예 | 쓴다. 없으면 청하고, 올 때까지 일을 주지 않는다 |
+| `state` | 로봇 → 관제 | 0 | 아니오 | 쓴다 |
+| `order` | 관제 → 로봇 | 0 | 아니오 | 쓴다. 로봇이 받았다고 말할 때까지 같은 내용으로 다시 보낸다 |
+| `instantActions` | 관제 → 로봇 | 0 | 아니오 | 쓴다 |
+| `visualization` | 로봇 → 관제 | 0 | 아니오 | 읽지 않는다 |
+| `zoneSet` · `responses` | 관제 → 로봇 | 0 | 아니오 | 보내지 않는다(TASK-265) |
 
-| 토픽 | Publisher | Subscriber | QoS | 필수 여부 | Retained |
-|------|-----------|------------|-----|-----------|----------|
-| `order` | Fleet Control | Robot | 0 | mandatory | No |
-| `instantActions` | Fleet Control | Robot | 0 | mandatory | No |
-| `state` | Robot | Fleet Control | 0 | mandatory | No |
-| `visualization` | Robot | Visualization Systems | 0 | optional | No |
-| `connection` | Broker / Robot | Fleet Control | **1** | mandatory | **Yes** |
-| `factsheet` | Robot | Fleet Control | 0 | mandatory | **Yes** |
-| `zoneSet` | Fleet Control | Robot | 0 | optional | No |
-| `responses` | Fleet Control | Robot | 0 | optional | No |
+표준에 없는 토픽은 쓰지 않는다. 초안에 있던 `worldSync` 는 만들지 않았다.
 
-#### Probe 확장 토픽 (선택적)
+### 4.3 프로토콜 헤더
 
-> 아래 토픽은 VDA5050 표준 동작에 영향을 주지 않는 **선택적 보조 정보**이다. 로봇이 구독하지 않아도 Fleet의 order 재계획으로 동일한 결과를 달성할 수 있다. 구독 시 로봇의 자율적 경로 판단이 향상된다.
+모든 메시지의 최상위에 `headerId`(토픽마다 1 씩 늘어남) · `timestamp`(ISO 8601 UTC) · `version`(관제는 `3.0.1`) · `manufacturer` · `serialNumber` 가 있다. 로봇이 말하는 `serialNumber` 가 등록된 것과 다르면 알람을 세우고 일을 주지 않는다.
 
-| 토픽 | 토픽 패턴 | Publisher | Subscriber | QoS | 설명 |
-|------|----------|-----------|------------|-----|------|
-| `worldSync` | `probe/v3/{fleetId}/broadcast/worldSync` | Fleet Control | All Robots | 0 | World Operational Layer 상태 변경 브로드캐스트 |
-
-**worldSync 토픽 특징:**
-- 토픽 경로에 `serialNumber`가 없음 — Fleet 전체 로봇에 브로드캐스트
-- 로봇은 `probe/v3/{fleetId}/broadcast/worldSync`를 구독하여 수신
-- 델타 이벤트 방식 (변경된 상태만 전송)
-
-**worldSync 메시지 구조:**
-
-```json
-{
-  "headerId": 42,
-  "timestamp": "2026-04-02T10:30:00.000Z",
-  "version": "3.0.0",
-  "fleetId": "fleet-a",
-  "worldPackHash": "sha256:abc123...",
-  "changes": [
-    {
-      "changeType": "ZONE_OCCUPANCY",
-      "resourceId": "zone-narrow-01",
-      "state": "OCCUPIED",
-      "occupiedBy": "SR-2024-002",
-      "simTimeMs": 1234567890
-    },
-    {
-      "changeType": "EQUIPMENT_STATUS",
-      "resourceId": "charger-03",
-      "state": "IN_USE",
-      "occupiedBy": "SR-2024-005",
-      "simTimeMs": 1234567890
-    },
-    {
-      "changeType": "RESOURCE_LEASE",
-      "resourceId": "elevator-01",
-      "state": "RESERVED",
-      "occupiedBy": "SR-2024-001",
-      "leaseExpiry": "2026-04-02T10:35:00.000Z",
-      "simTimeMs": 1234567890
-    },
-    {
-      "changeType": "DYNAMIC_OBSTACLE",
-      "resourceId": "obstacle-temp-01",
-      "polygon": [[1.0, 2.0], [3.0, 2.0], [3.0, 4.0], [1.0, 4.0]],
-      "state": "ACTIVE",
-      "simTimeMs": 1234567890
-    }
-  ]
-}
-```
-
-**changeType 열거:**
-
-| 타입 | 설명 | 로봇 활용 |
-|------|------|----------|
-| `ZONE_OCCUPANCY` | Zone 점유/해제 | 경로 계획 시 혼잡 Zone 회피 |
-| `EQUIPMENT_STATUS` | 설비 상태 변경 (사용 중/가용/장애) | 충전소/도어/엘리베이터 가용성 판단 |
-| `RESOURCE_LEASE` | 상호배타 자원 예약/해제 | 자원 대기/우회 판단 |
-| `DYNAMIC_OBSTACLE` | 동적 장애물 생성/제거 | 경로 재계획 |
-
-### 4.3 VDA5050 프로토콜 헤더
-
-모든 VDA5050 JSON 메시지에 포함되는 공통 헤더 (JSON 객체가 아닌 최상위 필드).
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| `headerId` | uint32 | 토픽별 순번, 1씩 증가 |
-| `timestamp` | string | ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.fffZ`) |
-| `version` | string | VDA5050 프로토콜 버전 (`3.0.0`) |
-| `manufacturer` | string | 로봇 제조사 |
-| `serialNumber` | string | 로봇 시리얼 번호 |
+관제는 너그럽게 읽는다. 모르는 칸은 무시하고, 모르는 값은 「모름」으로 읽어 보고 전체를 버리지 않는다.
 
 ### 4.4 주요 메시지 구조
 
-#### 4.4.1 order (Fleet → Robot)
+#### 4.4.1 order
 
-로봇에 이동/작업 명령을 전달한다. nodes[]와 edges[]로 구성된 경로.
+- 노드의 `sequenceId` 는 짝수, 엣지는 홀수다. 관제가 허가한 구간은 `released: true`(base), 나머지는 `false`(horizon)다.
+- 허가가 늘면 `orderUpdateId` 를 하나 올리고 마지막 허가 노드부터 다시 보낸다. 다음 갱신은 로봇이 앞의 것을 받았다고 말한 뒤에만 보낸다.
+- 로봇이 factsheet 에 적은 배열 상한을 지킨다. 긴 길은 나눠 보낸다.
+- 노드 = `nodePosition`(`x` · `y` · `theta` · `mapId`) · `actions`. 엣지 = `maximumSpeed` · `orientation` · `orientationType` · `trajectory`(곡선 링크만).
+- 링크에 속도 제한 · 방향 · 곡선이 있는데 로봇의 factsheet(`optionalParameters`)가 그 칸을 읽는다고 하지 않으면, 그 길의 배차를 거절한다.
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| (프로토콜 헤더) | | §4.3 참조 |
-| `orderId` | string | 주문 식별자 |
-| `orderUpdateId` | uint32 | 주문 업데이트 순번 (0부터 시작) |
-| `nodes` | node[] | 경유 노드 배열 |
-| `edges` | edge[] | 경유 에지 배열 |
+| 관제의 일 | 마지막 노드의 동작 | 매개변수 |
+|---|---|---|
+| 주행 | 없음 | — |
+| 싣기 · 내리기 | `pick` · `drop`(`HARD`) | `stationName` = 포트 이름 · 상위가 붙인 값 |
+| 충전 | `startCharging`(`HARD`) | 없음. 관제가 `stopCharging` 을 보낼 때까지 충전한다 |
+| 그 밖의 작업 | 작업 종류의 이름 그대로 | 싣기 · 내리기와 같음 |
 
-**node 핵심 필드:** `nodeId`, `sequenceId`, `released` (base/horizon 구분), `nodePosition` (x, y, theta, mapId), `actions[]`
+#### 4.4.2 instantActions
 
-**edge 핵심 필드:** `edgeId`, `sequenceId`, `released`, `maximumSpeed`(3.0 이름 · 2.x 는 `maxSpeed`), `orientation`, `trajectory` (NURBS), `corridor`, `actions[]`
+| 동작 | 언제 보내는가 |
+|------|------|
+| `cancelOrder` | 작업을 거둘 때. `orderId` 를 적는다 |
+| `startPause` | 교통 정지 · 관제의 비상정지 |
+| `stopPause` | 교통 정지를 풀 때만. 사람이 세운 로봇에는 보내지 않는다 |
+| `stopCharging` | 관제가 충전을 끝낼 때 |
+| `stateRequest` | 2 초 동안 `state` 가 없을 때. 로봇의 `minimumStateInterval` 보다 자주 청하지 않는다 |
+| `factsheetRequest` | factsheet 가 없을 때 |
+| `clearInstantActions` | 로봇의 즉시 동작 목록에서 끝난 것을 지울 때 |
 
-**base/horizon 구분:**
-- `released: true` = base — 로봇이 즉시 실행할 수 있는 확정 구간
-- `released: false` = horizon — 로봇이 사전 계획용으로 참조하되 실행하지 않는 구간
+표준의 다른 즉시 동작(초기 위치 · 로그 · 종료 · 인증서 교체 · 지도 받기와 켜기)은 보내지 않는다.
 
-#### 4.4.2 instantActions (Fleet → Robot)
+#### 4.4.3 state
 
-즉시 실행할 액션을 전달한다.
+| 칸 | 관제가 읽는 뜻 |
+|------|------|
+| `orderId` · `orderUpdateId` · `lastNodeSequenceId` · `nodeStates` · `edgeStates` | 어느 주문을 어디까지 갔는가. 남은 노드와 엣지가 없고 동작이 모두 `FINISHED` 면 완료 |
+| `actionStates` · `instantActionStates` | 동작마다의 진행 · 실패 |
+| `mobileRobotPosition` · `velocity` · `driving` | 자리와 움직임 |
+| `maps` | 관제의 지도가 `ENABLED` 인가. 아니면 일을 주지 않는다 |
+| `powerSupply` | 잔량(%)과 충전 중. 잔량이 없으면 「모름」이라 일을 주지 않는다(ADR-114 D1) |
+| `loads` | 짐이 있는가. 칸이 없으면 모름 |
+| `paused` | 섰는가. 누가 세웠는지는 관제가 보낸 동작의 번호로 가른다 |
+| `operatingMode` | `AUTOMATIC` = 자동 · `SEMIAUTOMATIC` = 반자동 · `MANUAL` · `INTERVENED` = 수동 · `SERVICE` · `TEACH_IN` = 정비 · `STARTUP` = 모름 |
+| `safetyState` | 비상정지. 관제는 읽기만 한다 |
+| `errors` | `WARNING` → 주의 · `URGENT` → 경고 · `CRITICAL` → 위험 · `FATAL` → 그 로봇의 고장. 다른 로봇을 세우지 않는다 |
 
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| (프로토콜 헤더) | | §4.3 참조 |
-| `actions` | action[] | 즉시 실행할 액션 배열 |
+로봇은 바뀔 때마다, 바뀌지 않으면 30 초마다 보낸다. **`minimumStateInterval` 이 10 초 이상인 로봇에는 일을 주지 않는다.**
 
-**VDA5050 사전 정의 액션 (Probe에서 사용):**
+#### 4.4.4 connection
 
-| 액션 | 설명 | Probe 매핑 |
-|------|------|-----------|
-| `cancelOrder` | 현재 주문 취소 | `Interrupt::CancelTask` |
-| `startPause` | 일시 정지 | `Interrupt::Pause` |
-| `stopPause` | 정지 해제 | `Interrupt::Resume` |
-| `stateRequest` | 상태 즉시 보고 요청 | — |
-| `factsheetRequest` | Factsheet 보고 요청 | — |
-| `startCharging` | 충전 시작 | EnergySchedule 연동 |
-| `stopCharging` | 충전 중지 | EnergySchedule 연동 |
-| `initPosition` | 초기 위치 설정 | LocalizationEngine |
-| `logReport` | 로그 보고 | — |
-| `shutdown` | 안전 종료 | — |
-| `updateCertificate` | 인증서 갱신 | MQTT 인증서 포함 |
+로봇은 붙을 때 유언을 `CONNECTION_BROKEN` 으로 걸고 `ONLINE` 을, 스스로 끊을 때 `OFFLINE` 을 발행한다. 끊긴 로봇은 이미 허가된 끝까지 간다.
 
-#### 4.4.3 state (Robot → Fleet)
+#### 4.4.5 factsheet
 
-로봇의 전체 상태를 단일 메시지로 보고한다. 이벤트 발생 시 또는 **최소 30초 주기**로 발행.
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| (프로토콜 헤더) | | §4.3 참조 |
-| `orderId` | string | 현재/마지막 주문 ID |
-| `orderUpdateId` | uint32 | 수신한 주문 업데이트 ID |
-| `lastNodeId` | string | 마지막 도달 노드 |
-| `lastNodeSequenceId` | uint32 | 마지막 도달 노드 sequenceId |
-| `nodeStates` | nodeState[] | 남은 노드 상태 |
-| `edgeStates` | edgeState[] | 남은 에지 상태 |
-| `mobileRobotPosition` | object | 현재 위치 (x, y, theta, mapId, localized) |
-| `velocity` | object | 현재 속도 (vx, vy, omega) |
-| `loads` | load[] | 적재물 정보 |
-| `driving` | boolean | 주행 중 여부 |
-| `paused` | boolean | 일시 정지 여부 |
-| `newBaseRequest` | boolean | base 연장 요청 |
-| `actionStates` | actionState[] | 주문 내 액션 상태 |
-| `instantActionStates` | actionState[] | 즉시 액션 상태 |
-| `powerSupply` | object | 배터리 (stateOfCharge, charging 등) |
-| `operatingMode` | string | **AUTOMATIC / SEMIAUTOMATIC / MANUAL / SERVICE / TEACHIN — 이 다섯이 전부다.** `ERROR` 는 **없다**(개념설계서 §8.4.3 이 그렇게 적었으나 규격에 없는 값이다). 오류는 아래 `errors` 로 간다 |
-| `errors` | error[] | 활성 에러 목록 — **이상 축의 자리**(`errorLevel: WARNING \| FATAL`). Probe `RobotFault` 로 접힌다 (TASK-166) |
-| `information` | info[] | 정보 메시지 (디버깅/시각화 전용) |
-| `safetyState` | object | 안전 상태 |
-| `maps` | map[] | 로봇에 로드된 맵 목록 |
-| `zoneRequests` | zoneRequest[] | Zone 진입 요청 (interactive zone) |
-| `edgeRequests` | edgeRequest[] | Corridor 사용 요청 |
-
-**state 발행 트리거:**
-- 주문 수신/업데이트
-- 적재물 변경
-- 에러 변경
-- operatingMode 변경
-- driving 필드 변경
-- paused 필드 변경
-- safetyState 변경
-- newBaseRequest 변경
-- 최소 30초 주기 (heartbeat)
-
-#### 4.4.4 connection (Broker/Robot → Fleet)
-
-로봇 연결 상태 감지.
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| (프로토콜 헤더) | | §4.3 참조 |
-| `connectionState` | string | `ONLINE` / `OFFLINE` / `CONNECTION_BROKEN` |
-
-**운영 절차:**
-1. 로봇 연결 시: Last Will을 `CONNECTION_BROKEN`으로 설정 → `ONLINE` 발행
-2. 로봇 정상 종료 시: `OFFLINE` 발행 → MQTT 연결 해제
-3. 비정상 단절 시: 브로커가 Last Will(`CONNECTION_BROKEN`)을 자동 발행
-4. 모든 connection 메시지는 `retained` 플래그 사용
-
-#### 4.4.5 visualization (Robot → Visualization)
-
-고빈도 위치 + 궤적 업데이트. update rate는 integrator 정의.
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| (프로토콜 헤더) | | §4.3 참조 |
-| `mobileRobotPosition` | object | 현재 위치 |
-| `velocity` | object | 현재 속도 |
-| `plannedPath` | object | 계획 경로 (NURBS) |
-| `intermediatePath` | object | 근접 경로 (polyline + ETA) |
-
-#### 4.4.6 factsheet (Robot → Fleet)
-
-로봇 스펙시트. `retained` 플래그 사용. `factsheetRequest` instant action으로 요청.
-
-#### 4.4.7 zoneSet (Fleet → Robot)
-
-Zone 정의 전송. mapId + zoneSetId + zones[] 구조.
-
-#### 4.4.8 responses (Fleet → Robot)
-
-Zone/Corridor 진입 요청에 대한 응답.
-
-| 필드 | 타입 | 설명 |
-|------|------|------|
-| (프로토콜 헤더) | | §4.3 참조 |
-| `responses` | response[] | 응답 배열 |
-
-**response 구조:** `requestId`, `grantType` (GRANTED / QUEUED / REJECTED / REVOKED), `leaseExpiry` (ISO 8601 UTC, 선택)
+관제가 읽는 칸 = `seriesName` · `mobileRobotKinematics` · 최대 속도와 가감속 · 배열 상한 · `minimumStateInterval` · `optionalParameters` · `mobileRobotActions`. 로봇이 할 수 있다고 적지 않은 동작이 든 일은 주지 않는다.
 
 ### 4.5 Probe ↔ VDA5050 매핑
 
-| Probe 내부 (Level 1) | VDA5050 (Level 2) | 변환 위치 |
+바꾸는 곳은 어댑터 하나다. 관제 핵심에는 「VDA5050 이면」이라는 갈래가 없다.
+
+| Probe | VDA5050 | 비고 |
 |----------------------|-------------------|----------|
-| `Interrupt::CancelTask` | `cancelOrder` instant action | probe-adapter-vda5050 |
-| `Interrupt::Pause` | `startPause` instant action | probe-adapter-vda5050 |
-| `Interrupt::Resume` | `stopPause` instant action | probe-adapter-vda5050 |
-| `Interrupt::EmergencyStop` | E-Stop (safety mechanism) | probe-adapter-vda5050 |
-| `Interrupt::SpeedCap` | **없음** — `interrupt_to_instant_actions` 가 `None` 을 돌려 보내지 않는다(일시정지로 바꾸면 무언정지). VDA5050 의 상한 = 새로 내주는 엣지의 `maximumSpeed`(order update · ADR-103 D12) | probe-adapter-vda5050 |
-| `TaskSpec` | VDA5050 `order` (nodes + edges + actions) | probe-adapter-vda5050 |
-| `RobotStateUpdated` | VDA5050 `state` (파싱·변환) | probe-adapter-vda5050 |
-| `RobotTaskEvent` | VDA5050 `state.actionStates` (파싱) | probe-adapter-vda5050 |
-| `EnergySchedule` trigger | `startCharging` / `stopCharging` | probe-adapter-vda5050 |
-| `ResourceLease` (Zone) | `zoneSet` + `responses` | probe-adapter-vda5050 |
-| `WorldStateChanged` (Operational Layer) | Probe 확장 `worldSync` 토픽 | Fleet (WorldSyncService) |
+| 배차(`TaskSpec`)와 허가 연장 | `order` 와 그 갱신 | §4.4.1 |
+| `Interrupt::CancelTask` | `cancelOrder` · 충전이면 `stopCharging` | 10 초 안에 끝나지 않으면 알람 |
+| `Interrupt::Pause` · `Resume` | `startPause` · `stopPause` | 사람이 건 정지는 풀지 않는다 |
+| `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 화면과 알람은 「일시 정지로 세움」이라고 말하고, 해제는 로봇에서 사람이 한다 |
+| `Interrupt::SpeedCap` | 없음 | 받지 않는 로봇이라고 알린다. 링크의 속도 제한은 엣지의 `maximumSpeed` 로 나간다 |
+| 로봇의 인계(`RobotAnnounce`) | `connection` + `factsheet` | 관제의 인계는 어댑터가 대신 받는다 |
+| `RobotStateUpdated` · `RobotTaskEvent` | `state` | §4.4.3 |
+
+**이 로봇에 주지 않는 일**
+
+- 설비가 허가한 뒤에 들어가야 하는 포트의 일(신호 규약의 매체가 `NONE` 이 아닌 포트 · ADR-094 D5).
+- 로봇이 문과 신호를 주고받아야 하는 길.
+- 짐칸(슬롯)을 이름으로 지정한 일.
+
+> ⚠ **일시 정지만 누르고 로봇 곁에서 일하면 안 된다.** 표준에는 정지가 하나뿐이라, 교통 정지로 이미 서 있는 로봇에 사람이 다시 누른 일시 정지는 관제에 보이지 않는다. 교통이 풀리면 로봇이 함께 움직일 수 있다. 곁에서 일할 때는 로봇을 수동 모드로 바꾸거나 비상정지를 누른다.
+
+**알람** — 어댑터가 세우는 알람의 코드는 `VDA5050_` 으로 시작한다: `NO_FACTSHEET` · `SERIAL_MISMATCH` · `MAP_NOT_ENABLED` · `REPORTS_RARELY` · `CANCEL_UNANSWERED` · `EMERGENCY_STOPPED` · `STOPPED_BY_PAUSE` · `STOP_NOT_TAKEN` · `PAUSED_AT_ROBOT` · `PAUSE_NOT_TAKEN` · `PAUSE_NOT_ENDED`.
 
 ### 4.6 MQTT 브로커 구성
 
 | 항목 | 값 |
 |------|-----|
-| 기본 브로커 | rumqttd (관제 서버에 임베드) |
-| 외부 브로커 옵션 | EMQX, Mosquitto 등 (설정으로 전환 가능) |
-| MQTT 버전 | 3.1.1 이상 |
-| TLS | 운영 환경 필수 (CON-TLS) |
-| 인증 | 사용자명/비밀번호 또는 클라이언트 인증서 |
+| 브로커 | 관제 서버에 내장한 rumqttd. 이 저장소에서 고친 판(`vendor/rumqttd` · ADR-053 Amendment 2)이다 |
+| 누가 거는가 | 로봇이 관제의 `CONDUIT_MQTT_LISTEN` 으로 건다. conduit 로봇과 같은 문이다 |
+| MQTT 버전 | 3.1.1 |
+| 메시지 하나의 상한 | 1 MB(두 채널이 같음) |
+| TLS · 인증 | mTLS. 로봇은 클라이언트 인증서로만 인증한다. 평문은 개발용이고 토픽을 가두지 않는다 |
 
 ### 4.7 conduit — 레이아웃 꾸러미 알림 · 보고 · 디스패치 참조 (ADR-052 · ADR-087 · ADR-088)
 
@@ -906,7 +731,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 |------|------|
 | 계약 6 이하 로봇 + 새 관제 | **상한을 받지 않는다** — 관제는 보내지 않고(지금처럼 base 끝에 섬), 보내더라도 로봇은 모르는 종류로 거절한다(`"unknown interrupt kind"`) |
 | 계약 7 로봇 + 옛 관제(받는 범위 `2..=6`) | 계약 밖이라 일을 받지 않는다(`contract_unsupported`) |
-| VDA5050 로봇 | 보내지 않는다 — 매퍼가 거절한다(§4.5). 엣지 `maximumSpeed` 매핑은 order update 가 선 뒤 |
+| VDA5050 로봇 | 보내지 않는다(§4.5). 링크의 속도 제한만 엣지 `maximumSpeed` 로 나간다 |
 
 ---
 
@@ -1325,7 +1150,7 @@ pub fn find_route(world: &JsValue, from_node: &str, to_node: &str) -> JsValue;
 | gRPC 최대 메시지 크기 | 4 MB (기본값), WorldPack 전송 시 streaming 사용 | tonic 설정 |
 | REST 최대 요청 크기 | 50 MB (CAD 파일 업로드) | Axum 설정 |
 | WebSocket 최대 프레임 크기 | 64 KB | JSON 메시지 기준 |
-| MQTT 최대 페이로드 | 256 KB (VDA5050 권장) | 브로커 설정 |
+| MQTT 최대 페이로드 | 1 MB | 내장 브로커(§4.6) |
 | REST 타임아웃 | 30초 (기본) | 파일 업로드 제외 |
 | gRPC 타임아웃 | 10초 (기본), 30초 (InitFleet) | 서비스별 차등 |
 | WebSocket 하트비트 | 30초 ping/pong | |
@@ -1369,8 +1194,8 @@ pub fn find_route(world: &JsValue, from_node: &str, to_node: &str) -> JsValue;
 | SRC-IC-004 | gRPC (tonic) 서버 간 통신 확정 | `tech_stack.md` | §3 전체 |
 | SRC-IC-005 | 기능 시나리오 (7 FUNC-*) | `functional_spec.md` | §5 REST API 도출 |
 | SRC-IC-006 | 도메인 모델 컨텍스트 간 관계 | `domain_model.md` §4.1 | §1.1 프로토콜 맵 |
-| SRC-IC-007 | MQTT 토픽 구조 결정 | 세션 #006 논의 | §4.1 |
+| SRC-IC-007 | MQTT 토픽 구조 결정 | 세션 #006 논의 → ADR-053 Amendment 1 · TASK-142 D9 | §4.1 |
 | SRC-IC-008 | REST + WebSocket + .proto SSOT 전략 | 세션 #006 논의 (OQ-DM-003 해소) | §1.2, §5, §6 |
 | SRC-IC-009 | Work Instruction Pack Fleet 중계 + 캐시 전략 (초안 · 구현 없음 — SRC-IC-011 이 받기 층으로 일반화) | 세션 #006 논의 | §3.3.1 「작업지시서 팩」 |
-| SRC-IC-010 | Probe 확장 worldSync 토픽 | 세션 #006 논의, `domain_model.md` §4.1 World→Robot OHS | §4.2 |
+| SRC-IC-010 | Probe 확장 worldSync 토픽 (초안 · 만들지 않음) | 세션 #006 논의, `domain_model.md` §4.1 World→Robot OHS | §4.2 |
 | SRC-IC-011 | 해시 주소 꾸러미 받기 · 레이아웃 알림 · 보고 · 디스패치 참조 · 섞인 버전 | ADR-087 · ADR-088 · ADR-094 · TASK-202 | §3.3.1 · §4.7 |
