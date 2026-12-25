@@ -106,7 +106,7 @@ pub const DEFAULT_PARK_LIMIT_M: f64 = 10.0;
 /// How long (sim time) a restored mission waits for its robot to reclaim it, and how long
 /// a robot not heard since a restart keeps a way or work held for it before an alarm names
 /// it. See [`FleetCore::set_claim_window_ms`].
-pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 60_000;
+pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 120_000;
 
 /// The Fleet's topological view of the site: the route graph (snap a robot pose
 /// to a node, route between nodes) plus the zones (per-hop traffic arbitration).
