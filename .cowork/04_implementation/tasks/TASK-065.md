@@ -9,7 +9,7 @@
 | 관련 Milestone | MS-008 |
 | 관련 Intent | INT-006 |
 | 담당 | Forge |
-| 상태 | **Done (#291)** — 잔여 주인 = 안전해질 때까지 기다리는 설치 TASK-197 A2-w · 무인 재설치 · 오프라인 반입 근거 TASK-150(Parked) 〔닫기 전: **In Progress — 결속 Done (#144)** · 실사 완료 (#143) · 착수는 TASK-064 ③ 과 한 몸이었다(#208 대조로 registry 와 맞춤)〕 |
+| 상태 | **Done (#291)** — 잔여 주인 = 안전해질 때까지 기다리는 설치 TASK-197 S2 · 무인 재설치 · 오프라인 반입 근거 TASK-150(Parked) 〔닫기 전: **In Progress — 결속 Done (#144)** · 실사 완료 (#143) · 착수는 TASK-064 ③ 과 한 몸이었다(#208 대조로 registry 와 맞춤)〕 |
 | 의존 | TASK-017(보내는 쪽 Done) · **TASK-064 ③**(받는 쪽) · TASK-149(서명) · TASK-150(매니페스트) |
 | 근거 문서 | ADR-046 §Decision 3 · ADR-047 · ADR-048 |
 

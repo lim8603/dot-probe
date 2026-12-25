@@ -46,7 +46,8 @@ ADR-003 원안의 Live Rewind 는 「최근 N 분을 Redis 메모리에서 즉�
 | S2 | 설정 활성 · 예약 · 옛 PUT · 파일 보관 하한 · 원장 저장 · 기본 `file` | E6 |
 | S3 | `redis-rewind` · 계보 · 봉인 조각 복사기(임시 키 → 검증 → `RENAME`) · 조각 목록 · 프레임 zstd · 정리 분리 · 고아 수거 · 알람 `rewind_memory_short` | E3 · E4 · E5 |
 | S4 | 메모리 창 읽기(공개된 조각만 · 읽은 뒤 키 확인 · 같은 예산 · 대체 · 상한 · 적중 계측) | E1 · E2 |
-| S5 | `memory` 판 · 운영 문서 표(`deploy/README.md`) · 콘솔 설정 칸 · 알람 번역 = Lux | E7 ② |
+| S5 | 운영 문서 표(`deploy/README.md`) · 콘솔 설정 칸 · 알람 번역 = Lux | 단위 · e2e |
+| S6 | `memory` 판 — 지연 · 적중 · 메모리를 기준선과 견준다 | E7 ② |
 
 ## 4. 범위 밖
 
