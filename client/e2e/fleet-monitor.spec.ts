@@ -2173,6 +2173,40 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   await expect(page.locator('[data-popup-head]')).toContainText(cautioned.serial_number);
 });
 
+test('monitor map - a robot is there from the first frame of a new zoom', async ({ page, request, cleanup }) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const robot = { ...WORKING_ROBOT, x: 5, y: 3 };
+  await mockFleetSocket(page, frame({ robots: [robot], events: [], alarms: [] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  await pagePoint(page, robot.x, robot.y);
+
+  // How opaque the middle of its disc is, read in the same breath as the disc is asked for.
+  const opacityAt = (resolution: number) =>
+    page.evaluate(
+      ([id, res]) => {
+        type Drawn = { getImage(): { getImage(ratio: number): HTMLCanvasElement } | null };
+        interface Hook {
+          robots: { getFeatures(): Array<{ get(key: string): unknown }> };
+          map: { getLayers(): { getArray(): Array<{ getSource?(): unknown; getStyleFunction?(): (f: unknown, r: number) => Drawn[] }> } };
+        }
+        const { robots, map } = (window as unknown as { __probeLayoutTest: Hook }).__probeLayoutTest;
+        const feature = robots.getFeatures().find((f) => f.get('featureId') === id);
+        const layer = map.getLayers().getArray().find((l) => l.getSource?.() === robots);
+        const disc = layer!.getStyleFunction!()(feature, res)[0].getImage()!.getImage(1);
+        return disc.getContext('2d')!.getImageData(disc.width / 2, disc.height / 2, 1, 1).data[3];
+      },
+      [robot.robot_id, resolution] as const,
+    );
+  // Its look has been read by now; the sizes below, which shrink with the zoom, have not been asked for.
+  const { resolution } = await mapView(page);
+  await expect.poll(() => opacityAt(resolution)).toBe(255);
+  const seen = [];
+  for (const res of [0.0505, 0.0565, 0.0625, 0.0705]) seen.push(await opacityAt(res));
+  expect(seen).toEqual([255, 255, 255, 255]);
+});
+
 test('monitor map - a robot that drives on while the map is dragged keeps its name', async ({ page, request, cleanup }) => {
   const live = await seedLiveSolution(request, cleanup);
   const robot = { ...WORKING_ROBOT, x: 5, y: 3 };
