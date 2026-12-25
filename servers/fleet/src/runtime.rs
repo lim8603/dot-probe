@@ -101,8 +101,18 @@ pub const DISPATCH_HOLD_GRACE: Duration = Duration::from_secs(5);
 enum CommitWait {
     /// It may wait up to [`DISPATCH_COMMIT_WAIT`].
     Open,
-    /// A wait already ended with rows unwritten and the ledger has not caught up.
+    /// A wait already ended with the ledger behind, and it has not caught up.
     Spent,
+}
+
+/// What the ledger does not hold of all it was handed: not written in time, or refused.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Unwritten {
+    /// The orders whose latest row it lacks.
+    pub orders: HashSet<Uuid>,
+    /// The robots it lacks the latest record of the work they may have for, or of the way
+    /// they may be driving.
+    pub robots: HashSet<Uuid>,
 }
 
 /// What a tick waits on before it sends robot commands and update-ready
@@ -124,13 +134,13 @@ pub trait DispatchGate: Send {
     }
 
     /// Hand over `offer` and wait up to `within` for it to be durable.
-    /// Returns the orders whose row the ledger does not hold: not written in
-    /// time, or refused for good.
+    /// Returns what the ledger does not hold then. A row that stands as it was
+    /// written before is held, however far behind the ledger is with the rest.
     fn settle(
         &mut self,
         offer: crate::fleet_core::LedgerOffer,
         within: Duration,
-    ) -> impl std::future::Future<Output = HashSet<Uuid>> + Send;
+    ) -> impl std::future::Future<Output = Unwritten> + Send;
 }
 
 /// The gate of a fleet without a ledger: there is none to wait on.
@@ -141,7 +151,7 @@ impl DispatchGate for NoGate {
         match *self {}
     }
 
-    async fn settle(&mut self, _: crate::fleet_core::LedgerOffer, _: Duration) -> HashSet<Uuid> {
+    async fn settle(&mut self, _: crate::fleet_core::LedgerOffer, _: Duration) -> Unwritten {
         match *self {}
     }
 }
@@ -3062,6 +3072,7 @@ impl FleetRuntime {
     /// new is assigned from here on.
     pub fn begin_closing(&mut self) {
         self.closing = true;
+        self.core.forget_held_for_ledger();
     }
 
     /// Whether a stop from `owner` is a stop of the fleet. Before any solution
@@ -3920,7 +3931,8 @@ impl FleetRuntime {
     }
 
     /// [`tick`](Self::tick) with the ledger in front of the robots: a task of
-    /// an order is sent only once `ledger` holds the tick's decision. A fleet
+    /// an order is sent only once `ledger` holds the order and that this robot
+    /// may have the task, on the way it is sent. A fleet
     /// that dies after sending then leaves no robot on work its successor does
     /// not know (see ADR-077). What is held back is not confirmed, so
     /// the core offers it again on a later tick. Traffic interrupts and the
@@ -4067,9 +4079,13 @@ impl FleetRuntime {
                 }
                 continue;
             }
+            if held {
+                self.core.hold_for_ledger(task, robot);
+                continue;
+            }
             // Clone the sender out so we don't hold a borrow of `self.handles`
             // across the `self.core` mutation below.
-            let command_tx = (!held && !latched && !wedged.contains(&robot))
+            let command_tx = (!latched && !wedged.contains(&robot))
                 .then(|| {
                     self.handles
                         .iter()
@@ -4351,8 +4367,10 @@ impl FleetRuntime {
 
     /// Which of the work a tick dispatches, `dispatches`, and then of the update
     /// holds it signals, `signals`, wait for a later tick because `ledger` does
-    /// not hold their order yet. Tasks of no order never wait, and a tick with
-    /// none but those does not wait on the ledger at all.
+    /// not hold their order yet, or that the robot may have the work and the way
+    /// it is sent on. An order that waited for a robot was written long before:
+    /// its own row says nothing of the dispatch. Tasks of no order never wait, and
+    /// a tick with none but those does not wait on the ledger at all.
     ///
     /// The ledger is handed each dispatch as work its robot may have, before it
     /// goes out: from the moment it is sent until the tick's end is written, a
@@ -4365,13 +4383,15 @@ impl FleetRuntime {
     /// A ledger that did not commit in time is given no second wait until it
     /// has caught up: waiting on every tick would stretch the tick period for
     /// as long as the ledger is away. Its held tasks go out on the tick that
-    /// finds their order written.
+    /// finds their record written: what is held back stands in the ledger's
+    /// rows meanwhile, so one always a few ticks behind has it a few ticks later.
     async fn held_back<G: DispatchGate>(
         &mut self,
         ledger: Option<&mut G>,
         dispatches: &[crate::fleet_core::DispatchIntent],
         signals: Vec<Uuid>,
     ) -> Vec<bool> {
+        self.core.forget_held_for_ledger();
         let tasks = dispatches.iter().map(|intent| intent.task_uuid);
         let orders: Vec<Option<Uuid>> = tasks
             .chain(signals)
@@ -4393,16 +4413,24 @@ impl FleetRuntime {
                 let offer = self.ledger_offer(|stamps| ledger.wants(stamps));
                 self.tell_awaited_answers();
                 let unwritten = ledger.settle(offer, within).await;
-                if waits && !unwritten.is_empty() {
+                if waits && !ledger.keeps_up() {
                     self.commit_wait = CommitWait::Spent;
                 }
                 unwritten
             }
-            _ => HashSet::new(),
+            _ => Unwritten::default(),
         };
+        // A signal has no robot to say of: the order's row holds its update hold.
+        let robots = dispatches.iter().map(|intent| Some(intent.robot_id));
         let held: Vec<bool> = orders
             .iter()
-            .map(|order| order.is_some_and(|order| unwritten.contains(&order)))
+            .zip(robots.chain(std::iter::repeat(None)))
+            .map(|(order, robot)| {
+                order.is_some_and(|order| {
+                    unwritten.orders.contains(&order)
+                        || robot.is_some_and(|robot| unwritten.robots.contains(&robot))
+                })
+            })
             .collect();
         let holding = held.contains(&true);
         if !holding {
@@ -4413,10 +4441,10 @@ impl FleetRuntime {
         if holding != self.dispatch_held {
             if holding {
                 tracing::warn!(
-                    "robot commands and update signals held back: the ledger does not hold their orders yet"
+                    "robot commands and update signals held back: the ledger does not hold what they carry out yet"
                 );
             } else {
-                tracing::info!("robot commands flow again: the ledger holds their orders");
+                tracing::info!("robot commands flow again: the ledger holds what they carry out");
             }
             self.dispatch_held = holding;
         }
@@ -6814,26 +6842,103 @@ mod tests {
         runtime.shutdown().await;
     }
 
-    /// A ledger that never catches up: it holds back every order handed to it and
-    /// records how long each tick was let wait.
-    #[derive(Default)]
+    /// Longer than any test runs: a ledger so late writes nothing.
+    const NEVER: Duration = Duration::from_hours(1);
+
+    /// A ledger that writes nothing it is handed until its lag is set otherwise. It records
+    /// how long each tick was let wait.
     struct BehindGate {
+        ledger: crate::linked_bench::MemoryLedger,
         budgets: Vec<Duration>,
+    }
+
+    impl Default for BehindGate {
+        fn default() -> Self {
+            let mut ledger = crate::linked_bench::MemoryLedger::default();
+            ledger.lag = NEVER;
+            Self {
+                ledger,
+                budgets: Vec::new(),
+            }
+        }
     }
 
     impl DispatchGate for BehindGate {
         fn keeps_up(&self) -> bool {
-            false
+            self.ledger.keeps_up()
         }
 
         async fn settle(
             &mut self,
             offer: crate::fleet_core::LedgerOffer,
             within: Duration,
-        ) -> HashSet<Uuid> {
+        ) -> Unwritten {
             self.budgets.push(within);
-            offer.rows.iter().map(|row| row.order_id).collect()
+            self.ledger.settle(offer, within).await
         }
+    }
+
+    /// The kinds of the rows that say what a robot sent work may have, as `rt` would hand
+    /// them to the ledger now.
+    fn sent_records(rt: &FleetRuntime) -> Vec<String> {
+        let rows = rt.core.fleet_state_rows().into_iter().map(|row| row.kind);
+        rows.filter(|kind| crate::fleet_core::SENT_RECORDS.contains(&kind.as_str()))
+            .collect()
+    }
+
+    /// The ledger has held an order for as long as it waited for a robot, and stops writing
+    /// before one takes it. The order's row says nothing of that: its work goes out only
+    /// once the ledger holds which robot has it. One tick waits for that, not each.
+    #[tokio::test]
+    async fn work_the_ledger_held_long_before_waits_for_the_record_of_its_robot() {
+        let mut rt = runtime_with_an_order();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let mut gate = BehindGate::default();
+        rt.tick_gated(Some(&mut gate)).await;
+        // As it is handed over by a tick with no robot for it.
+        rt.core.forget_held_for_ledger();
+        gate.ledger.lag = Duration::ZERO;
+        let offer = rt.ledger_offer(|stamps| stamps.iter().map(|(order, _)| *order).collect());
+        gate.ledger.hand_over(offer);
+        assert!(gate.keeps_up());
+
+        gate.ledger.lag = NEVER;
+        gate.budgets.clear();
+        for _ in 0..3 {
+            assert_eq!(rt.tick_gated(Some(&mut gate)).await.dispatched, 0);
+        }
+        assert_eq!(
+            gate.budgets,
+            [DISPATCH_COMMIT_WAIT, Duration::ZERO, Duration::ZERO]
+        );
+
+        gate.ledger.lag = Duration::ZERO;
+        assert_eq!(rt.tick_gated(Some(&mut gate)).await.dispatched, 1);
+        rt.shutdown().await;
+    }
+
+    /// What the ledger is handed of work held back stands for as long as each tick decides
+    /// the same, and goes with the first that does not: left in the ledger, it would keep the
+    /// work for a robot that was never sent it.
+    #[tokio::test]
+    async fn the_record_of_work_held_back_goes_once_a_tick_decides_otherwise() {
+        let mut rt = runtime_with_an_order();
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        let mut gate = BehindGate::default();
+        for _ in 0..2 {
+            rt.tick_gated(Some(&mut gate)).await;
+            assert_eq!(sent_records(&rt), crate::fleet_core::SENT_RECORDS);
+        }
+        rt.begin_closing();
+        assert!(sent_records(&rt).is_empty(), "no more work goes out");
+
+        rt.tick_gated(Some(&mut gate)).await;
+        assert!(!sent_records(&rt).is_empty());
+        let robots = std::mem::take(&mut rt.handles);
+        rt.tick_gated(Some(&mut gate)).await;
+        assert!(sent_records(&rt).is_empty(), "no robot takes it");
+        rt.handles = robots;
+        rt.shutdown().await;
     }
 
     /// A line A—B with one robot at A and an upstream that has sent one order A → B.
@@ -6926,8 +7031,8 @@ mod tests {
         assert!(rt.run_state().ledger_stalled);
         assert!(stalled(&rt), "held past the grace");
 
-        let mut written = LedgerGate(false);
-        rt.tick_gated(Some(&mut written)).await;
+        behind.ledger.lag = Duration::ZERO;
+        rt.tick_gated(Some(&mut behind)).await;
         assert!(!rt.dispatch_held);
         assert!(!rt.run_state().ledger_stalled);
         assert!(!stalled(&rt));
@@ -6947,9 +7052,9 @@ mod tests {
             &mut self,
             offer: crate::fleet_core::LedgerOffer,
             _: Duration,
-        ) -> HashSet<Uuid> {
+        ) -> Unwritten {
             self.0.push(offer);
-            HashSet::new()
+            Unwritten::default()
         }
     }
 
@@ -6982,12 +7087,8 @@ mod tests {
             self.0
         }
 
-        async fn settle(
-            &mut self,
-            _: crate::fleet_core::LedgerOffer,
-            _: Duration,
-        ) -> HashSet<Uuid> {
-            HashSet::new()
+        async fn settle(&mut self, _: crate::fleet_core::LedgerOffer, _: Duration) -> Unwritten {
+            Unwritten::default()
         }
     }
 
@@ -9422,29 +9523,6 @@ mod tests {
         assert_eq!(frame.robots[0].current_task, Some(hold));
     }
 
-    /// A gate whose ledger writes what it is handed only once `writes` is set.
-    struct SlowLedger {
-        writes: bool,
-    }
-
-    impl DispatchGate for SlowLedger {
-        fn keeps_up(&self) -> bool {
-            true
-        }
-
-        async fn settle(
-            &mut self,
-            offer: crate::fleet_core::LedgerOffer,
-            _: Duration,
-        ) -> HashSet<Uuid> {
-            if self.writes {
-                HashSet::new()
-            } else {
-                offer.rows.iter().map(|row| row.order_id).collect()
-            }
-        }
-    }
-
     /// A runtime whose `AMR-1` has ended its drive to the service point for
     /// release `rel-9` and is not held yet: the runtime, the robot and where its
     /// signals arrive.
@@ -9524,14 +9602,14 @@ mod tests {
     #[tokio::test]
     async fn readiness_waits_for_the_ledger_to_hold_the_hold() {
         let (mut rt, robot, mut signals) = runtime_at_its_service_point().await;
-        let mut ledger = SlowLedger { writes: false };
+        let mut ledger = BehindGate::default();
         for _ in 0..3 {
             rt.tick_gated(Some(&mut ledger)).await;
         }
         let hold = rt.core.update_hold_of(robot).expect("the robot is held");
         assert!(signals.try_recv().is_err(), "the ledger holds no hold yet");
 
-        ledger.writes = true;
+        ledger.ledger.lag = Duration::ZERO;
         rt.tick_gated(Some(&mut ledger)).await;
         rt.tick_gated(Some(&mut ledger)).await;
 

@@ -53,7 +53,8 @@ use crate::runtime::{FleetRuntime, WorldInstall};
 use crate::session::RobotSession;
 use crate::site_policy::AppliedPolicy;
 use crate::wire::HeldMission;
-use ledger::{MemoryLedger, UnderWay};
+pub(crate) use ledger::MemoryLedger;
+use ledger::UnderWay;
 use wire::{BenchRobot, STEP};
 use witness::{WatchedPort, Witness};
 
@@ -384,7 +385,7 @@ impl Bench {
         self.next_tick += TICK;
         tokio::time::sleep_until(self.next_tick).await;
         assert!(!self.legs.is_finished(), "a robot's step panicked");
-        let began = clock::now();
+        self.ledger.tick = Some(clock::now());
         let Some(run) = &mut self.run else {
             return false;
         };
@@ -407,7 +408,7 @@ impl Bench {
         let offer = run
             .fleet
             .ledger_offer(|stamps| stamps.iter().map(|(order, _)| *order).collect());
-        self.ledger.commit(offer);
+        self.ledger.hand_over(offer);
         for event in run.fleet.take_events() {
             let mut event = serde_json::to_value(event).expect("an event");
             let kind = event["type"].as_str().unwrap_or_default();
@@ -421,14 +422,15 @@ impl Bench {
         }
         let mut ended = Vec::new();
         for (order, told) in &mut self.orders {
-            let now = self.ledger.status_of(order);
+            let last = self.ledger.status_of(order);
+            let now = last.map(|(_, now)| now);
             if now.is_some() && now != told.as_ref() {
                 self.log.note(&format!("the upstream hears {now:?}"));
                 *told = now.cloned();
-                ended.extend(now.filter(|now| now.state.is_final()).cloned());
+                ended.extend(last.filter(|(_, now)| now.state.is_final()).cloned());
             }
         }
-        self.judge(began, &ended);
+        self.judge(&ended);
         false
     }
 
@@ -500,14 +502,14 @@ impl Bench {
             && !self.witness.heard_any_before(began)
     }
 
-    /// Holds the fleet to the rules of the module after a tick that began at `began` and
-    /// told the upstream that the orders `ended` have.
-    fn judge(&mut self, began: Instant, ended: &[OrderStatusReport]) {
+    /// Holds the fleet to the rules of the module after a tick, with the orders whose ending
+    /// the upstream has heard of since the last, each with when the tick that ended it began.
+    fn judge(&mut self, ended: &[(Instant, OrderStatusReport)]) {
         let Some(run) = &self.run else { return };
         if let Some(why) = self.witness.take_broken() {
             self.fail(&why);
         }
-        for told in ended {
+        for &(began, ref told) in ended {
             let order = &told.external_id;
             if told.state == HostOrderState::Completed && !self.witness.was_delivered(order) {
                 self.fail(&format!("{order} is said to be done, and no robot did it"));

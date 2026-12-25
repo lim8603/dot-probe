@@ -34,10 +34,13 @@ use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-use crate::fleet_core::{LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange};
+use crate::fleet_core::{
+    LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange, SENT_RECORDS,
+};
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
 use crate::order::{OrderSource, PrioritySetBy};
+use crate::runtime::Unwritten;
 
 /// Uncommitted messages past which the writer warns (once per crossing).
 /// Nothing is dropped past it; the warning is the operator's cue that the
@@ -70,11 +73,25 @@ enum Message {
 /// How far the writer has got.
 #[derive(Clone, Debug, Default)]
 pub struct Committed {
-    /// Every tick up to this one is in the ledger, `held` aside.
+    /// Every tick up to this one is in the ledger, `refused` aside.
     pub tick: u64,
-    /// Orders whose rows the ledger refuses (a statement error with the
-    /// database up); their rows are not in it.
-    pub held: Arc<HashSet<Uuid>>,
+    /// What is not in it all the same.
+    pub refused: Arc<Refused>,
+}
+
+/// The rows the ledger refuses: a statement error with the database up.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// The orders whose rows it refuses.
+    pub orders: HashSet<Uuid>,
+    /// The fleet state rows it refuses, by robot and kind.
+    pub states: HashSet<(Uuid, String)>,
+}
+
+impl Refused {
+    fn is_empty(&self) -> bool {
+        self.orders.is_empty() && self.states.is_empty()
+    }
 }
 
 /// An act on an order — a person resuming, sending on or settling a held one,
@@ -202,6 +219,15 @@ struct Sent {
     stamp: Option<LedgerStamp>,
 }
 
+/// A fleet state row as it was last sent to the writer.
+#[derive(Clone, Copy)]
+struct StateSent {
+    /// Hash of its body.
+    digest: u64,
+    /// The tick it was sent in: the ledger holds it once that tick is marked.
+    tick: u64,
+}
+
 /// The tick of an order whose row was owed and did not come: past every tick
 /// the writer will mark, so the order stays unwritten until its row comes.
 const NEVER_SENT: u64 = u64::MAX;
@@ -213,8 +239,8 @@ pub struct OutboxHandle {
     backlog: Arc<AtomicUsize>,
     /// The snapshot last sent, per order.
     sent: HashMap<Uuid, Sent>,
-    /// What each fleet state row last sent hashes to, by robot and kind.
-    state_sent: HashMap<(Uuid, String), u64>,
+    /// Each fleet state row last sent, by robot and kind.
+    state_sent: HashMap<(Uuid, String), StateSent>,
     /// Finished orders whose final snapshot the writer committed.
     committed: mpsc::UnboundedReceiver<Uuid>,
     /// Ticks ended so far.
@@ -332,6 +358,8 @@ impl OutboxHandle {
     /// change that does not reach the writer is caught as the tick's end is
     /// sent after it.
     fn hand_over_state(&mut self, rows: Vec<crate::persist::FleetStateRow>) {
+        // The tick these rows are ended with.
+        let tick = self.ticks + 1;
         let mut now = HashMap::with_capacity(rows.len());
         let mut changes = Vec::new();
         for row in rows {
@@ -339,14 +367,18 @@ impl OutboxHandle {
             let mut hasher = DefaultHasher::new();
             row.body.to_string().hash(&mut hasher);
             let digest = hasher.finish();
-            if self.state_sent.get(&key) != Some(&digest) {
-                changes.push(StateChange {
-                    robot_id: key.0,
-                    kind: key.1.clone(),
-                    body: Some(row.body),
+            let before = self.state_sent.get(&key).copied();
+            let sent = before
+                .filter(|sent| sent.digest == digest)
+                .unwrap_or_else(|| {
+                    changes.push(StateChange {
+                        robot_id: key.0,
+                        kind: key.1.clone(),
+                        body: Some(row.body),
+                    });
+                    StateSent { digest, tick }
                 });
-            }
-            now.insert(key, digest);
+            now.insert(key, sent);
         }
         for (robot_id, kind) in self.state_sent.keys() {
             if !now.contains_key(&(*robot_id, kind.clone())) {
@@ -428,39 +460,45 @@ impl OutboxHandle {
     }
 
     /// Whether the ledger holds everything offered so far: every tick, and no
-    /// order it refuses.
+    /// row it refuses.
     #[must_use]
     pub fn keeps_up(&self) -> bool {
         let committed = self.marks.borrow();
-        committed.tick >= self.ticks && committed.held.is_empty()
+        committed.tick >= self.ticks && committed.refused.is_empty()
     }
 
     /// [`offer`](Self::offer) `rows`, then wait up to `within` for the ledger
-    /// to hold them. Returns the orders among them it does not hold: those
-    /// whose snapshot changed after the last tick it wrote, and those it
-    /// refuses to write. An order whose snapshot has not changed since a
-    /// written tick is held, however far behind the writer is with the rest.
-    pub async fn settle(&mut self, rows: Vec<OrderLedgerRow>, within: Duration) -> HashSet<Uuid> {
+    /// to hold them. Returns what it does not hold: the orders and the robots'
+    /// records whose content changed after the last tick it wrote, and those it
+    /// refuses to write. One that has not changed since a written tick is
+    /// held, however far behind the writer is with the rest.
+    pub async fn settle(&mut self, rows: Vec<OrderLedgerRow>, within: Duration) -> Unwritten {
         let tick = self.offer(rows);
         self.unwritten_after(tick, within).await
     }
 
     /// [`settle`](Self::settle) with [`offer_stamped`](Self::offer_stamped).
-    pub async fn settle_stamped(&mut self, offer: LedgerOffer, within: Duration) -> HashSet<Uuid> {
+    pub async fn settle_stamped(&mut self, offer: LedgerOffer, within: Duration) -> Unwritten {
         let tick = self.offer_stamped(offer);
         self.unwritten_after(tick, within).await
     }
 
-    /// Waits up to `within` for the ledger to hold `tick`, then returns the
-    /// orders it does not hold.
-    async fn unwritten_after(&mut self, tick: u64, within: Duration) -> HashSet<Uuid> {
+    /// Waits up to `within` for the ledger to hold `tick`, then returns what
+    /// it does not hold.
+    async fn unwritten_after(&mut self, tick: u64, within: Duration) -> Unwritten {
         let _ = tokio::time::timeout(within, self.marks.wait_for(|c| c.tick >= tick)).await;
-        let committed = self.marks.borrow();
-        self.sent
-            .iter()
-            .filter(|(order, sent)| sent.tick > committed.tick || committed.held.contains(order))
-            .map(|(order, _)| *order)
-            .collect()
+        let Committed { tick, refused } = &*self.marks.borrow();
+        let orders = self.sent.iter();
+        let orders =
+            orders.filter(|(order, sent)| sent.tick > *tick || refused.orders.contains(order));
+        let records = self.state_sent.iter();
+        let records = records
+            .filter(|((_, kind), _)| SENT_RECORDS.contains(&kind.as_str()))
+            .filter(|(row, sent)| sent.tick > *tick || refused.states.contains(row));
+        Unwritten {
+            orders: orders.map(|(order, _)| *order).collect(),
+            robots: records.map(|((robot, _), _)| *robot).collect(),
+        }
     }
 }
 
@@ -481,7 +519,7 @@ impl crate::runtime::DispatchGate for OutboxHandle {
         &mut self,
         offer: LedgerOffer,
         within: Duration,
-    ) -> impl std::future::Future<Output = HashSet<Uuid>> + Send {
+    ) -> impl std::future::Future<Output = Unwritten> + Send {
         OutboxHandle::settle_stamped(self, offer, within)
     }
 }
@@ -757,8 +795,11 @@ impl Batch {
     }
 
     /// Takes the batch apart to be committed piece by piece: each order it
-    /// touches, each payload change made by no order here, and the fleet state
-    /// rows. The pieces with payload changes stand in the order those were made.
+    /// touches, each payload change made by no order here, the fleet state rows
+    /// to delete, and those to write robot by robot, so one refused holds back no
+    /// other robot's. The deletions come first: work that went from one robot to
+    /// another is then never read back as both's. The pieces with payload changes
+    /// stand in the order those were made.
     fn take_apart(&mut self) -> Vec<(Option<Uuid>, Self)> {
         let mut parts: Vec<(Option<Uuid>, Self)> = self
             .order_ids()
@@ -773,9 +814,17 @@ impl Batch {
             parts.push((None, part));
         }
         parts.sort_by_key(|(_, part)| part.payloads.first().map(|(made, _)| *made));
-        if !self.states.is_empty() {
+        let (written, deleted): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.states)
+            .into_iter()
+            .partition(|(_, body)| body.is_some());
+        let mut by_robot: BTreeMap<Uuid, BTreeMap<_, _>> = BTreeMap::new();
+        for (row, body) in written {
+            by_robot.entry(row.0).or_default().insert(row, body);
+        }
+        let states = std::iter::once(deleted).chain(by_robot.into_values());
+        for states in states.filter(|states| !states.is_empty()) {
             let part = Self {
-                states: std::mem::take(&mut self.states),
+                states,
                 ..Self::default()
             };
             parts.push((None, part));
@@ -1049,15 +1098,15 @@ async fn flush(
     }
 }
 
-/// Say that every tick up to `tick` is in the ledger, `held` aside.
-fn mark(marks: &watch::Sender<Committed>, tick: u64, held: HashSet<Uuid>) {
+/// Say that every tick up to `tick` is in the ledger, `refused` aside.
+fn mark(marks: &watch::Sender<Committed>, tick: u64, refused: Refused) {
     marks.send_if_modified(|committed| {
-        if tick < committed.tick || (tick == committed.tick && *committed.held == held) {
+        if tick < committed.tick || (tick == committed.tick && *committed.refused == refused) {
             return false;
         }
         *committed = Committed {
             tick,
-            held: Arc::new(held),
+            refused: Arc::new(refused),
         };
         true
     });
@@ -1096,7 +1145,7 @@ async fn run_writer(
     loop {
         while batch.is_empty() {
             // Nothing waits to be written: every ended tick is in.
-            mark(&marks, ended, HashSet::new());
+            mark(&marks, ended, Refused::default());
             match rx.recv().await {
                 Some(message) => take(message, &mut batch, &mut ended),
                 None => return,
@@ -1114,7 +1163,7 @@ async fn run_writer(
 
         match flush(&pool, &host, &mut batch, system, &finished).await {
             Ok(()) => {
-                mark(&marks, ended, HashSet::new());
+                mark(&marks, ended, Refused::default());
                 if stalled {
                     tracing::info!("order ledger: writing again; held reports published");
                 }
@@ -1123,10 +1172,14 @@ async fn run_writer(
                 backoff = MIN_BACKOFF;
             }
             Err(e) => {
-                // With the database up, what is left are the orders it refuses;
-                // the rest of the ended ticks is in and must not wait on them.
+                // With the database up, what is left is what it refuses; the
+                // rest of the ended ticks is in and must not wait on it.
                 if matches!(e, sqlx::Error::Database(_)) {
-                    mark(&marks, ended, batch.order_ids().into_iter().collect());
+                    let refused = Refused {
+                        orders: batch.order_ids().into_iter().collect(),
+                        states: batch.states.keys().cloned().collect(),
+                    };
+                    mark(&marks, ended, refused);
                 }
                 if !stalled {
                     tracing::warn!(
@@ -1204,6 +1257,13 @@ mod tests {
         (outbox, sent, marks_tx)
     }
 
+    fn refuses(order: Uuid) -> Refused {
+        Refused {
+            orders: HashSet::from([order]),
+            ..Refused::default()
+        }
+    }
+
     fn row(order_id: Uuid, record: &str) -> OrderLedgerRow {
         OrderLedgerRow {
             order_id,
@@ -1227,17 +1287,17 @@ mod tests {
         let rows = |changing_record| vec![row(steady, "a"), row(changing, changing_record)];
 
         let unwritten = outbox.settle(rows("a"), Duration::ZERO).await;
-        assert_eq!(unwritten, HashSet::from([steady, changing]));
+        assert_eq!(unwritten.orders, HashSet::from([steady, changing]));
         assert!(!outbox.keeps_up());
 
-        mark(&marks, 1, HashSet::new());
+        mark(&marks, 1, Refused::default());
         assert!(outbox.keeps_up());
         let unwritten = outbox.settle(rows("b"), Duration::ZERO).await;
-        assert_eq!(unwritten, HashSet::from([changing]));
+        assert_eq!(unwritten.orders, HashSet::from([changing]));
 
-        mark(&marks, 2, HashSet::from([steady]));
+        mark(&marks, 2, refuses(steady));
         let unwritten = outbox.settle(rows("b"), Duration::ZERO).await;
-        assert_eq!(unwritten, HashSet::from([steady]));
+        assert_eq!(unwritten.orders, HashSet::from([steady]));
     }
 
     /// A writer that has stopped writes nothing more: a new order, and a new
@@ -1249,7 +1309,7 @@ mod tests {
         outbox
             .settle(vec![row(steady, "a"), row(changing, "a")], Duration::ZERO)
             .await;
-        mark(&marks, 1, HashSet::new());
+        mark(&marks, 1, Refused::default());
         drop(receiver);
 
         let new = Uuid::new_v4();
@@ -1259,7 +1319,7 @@ mod tests {
                 Duration::ZERO,
             )
             .await;
-        assert_eq!(unwritten, HashSet::from([changing, new]));
+        assert_eq!(unwritten.orders, HashSet::from([changing, new]));
         assert!(!outbox.keeps_up());
     }
 
@@ -1270,10 +1330,98 @@ mod tests {
         let (mut outbox, _sent, marks) = handle();
         let id = Uuid::new_v4();
         outbox.settle(vec![row(id, "a")], Duration::ZERO).await;
-        mark(&marks, 1, HashSet::from([id]));
+        mark(&marks, 1, refuses(id));
         assert!(!outbox.keeps_up());
-        mark(&marks, 1, HashSet::new());
+        mark(&marks, 1, Refused::default());
         assert!(outbox.keeps_up());
+    }
+
+    /// Work goes out on the ledger's word of its robot: a robot is held back while its
+    /// record lacks its latest change and no longer, however far behind the writer is with
+    /// another's, and stays held back while the ledger refuses the record. What else the
+    /// fleet decided about a robot holds nothing back.
+    #[tokio::test]
+    async fn a_robot_is_unwritten_until_the_record_of_its_work_is_in() {
+        let (mut outbox, _sent, marks) = handle();
+        let (steady, changing) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let [work, way] = SENT_RECORDS;
+        let offer = |rows: &[(Uuid, &str, u32)]| LedgerOffer {
+            fleet_state: Some(
+                rows.iter()
+                    .map(|(robot_id, kind, body)| crate::persist::FleetStateRow {
+                        robot_id: *robot_id,
+                        kind: (*kind).to_owned(),
+                        body: serde_json::json!(body),
+                    })
+                    .collect(),
+            ),
+            ..LedgerOffer::default()
+        };
+        let first = [(steady, work, 1), (changing, way, 1)];
+        let unwritten = outbox.settle_stamped(offer(&first), Duration::ZERO).await;
+        assert_eq!(unwritten.robots, HashSet::from([steady, changing]));
+
+        mark(&marks, 1, Refused::default());
+        let second = [(steady, work, 1), (changing, way, 2)];
+        for _ in 0..2 {
+            let unwritten = outbox.settle_stamped(offer(&second), Duration::ZERO).await;
+            assert_eq!(unwritten.robots, HashSet::from([changing]));
+        }
+        // Its change went with the first of the two ticks since.
+        mark(&marks, 2, Refused::default());
+        let other = [
+            (steady, work, 1),
+            (steady, "own_move", 1),
+            (changing, way, 2),
+        ];
+        let unwritten = outbox.settle_stamped(offer(&other), Duration::ZERO).await;
+        assert_eq!(unwritten, Unwritten::default());
+
+        let refused = Refused {
+            states: HashSet::from([(steady, work.to_owned())]),
+            ..Refused::default()
+        };
+        mark(&marks, 4, refused);
+        let unwritten = outbox.settle_stamped(offer(&other), Duration::ZERO).await;
+        assert_eq!(unwritten.robots, HashSet::from([steady]));
+        mark(&marks, 5, Refused::default());
+        assert!(outbox.keeps_up());
+    }
+
+    /// Taken apart, what the fleet decided about each robot stands alone, after all that is
+    /// to be deleted.
+    #[test]
+    fn a_refused_row_of_one_robot_holds_back_no_other_robots() {
+        let robots = [1, 2, 3].map(Uuid::from_u128);
+        let mut batch = Batch::default();
+        for (robot_id, kind, body) in [
+            (robots[0], "a", Some(1)),
+            (robots[0], "b", Some(1)),
+            (robots[1], "a", Some(1)),
+            (robots[2], "a", None),
+        ] {
+            batch.push(Message::State(Box::new(StateChange {
+                robot_id,
+                kind: kind.to_owned(),
+                body: body.map(|body| serde_json::json!(body)),
+            })));
+        }
+        let parts = batch.take_apart();
+        let rows: Vec<Vec<(Uuid, &str)>> = parts
+            .iter()
+            .map(|(_, part)| {
+                let rows = part.states.keys();
+                rows.map(|(robot, kind)| (*robot, kind.as_str())).collect()
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                vec![(robots[2], "a")],
+                vec![(robots[0], "a"), (robots[0], "b")],
+                vec![(robots[1], "a")],
+            ]
+        );
     }
 
     /// The orders whose rows the writer was sent since last asked, in order.
@@ -1316,27 +1464,27 @@ mod tests {
         );
         let first = stamped(&under(1), vec![row(steady, "a"), row(changing, "a")]);
         let unwritten = outbox.settle_stamped(first, Duration::ZERO).await;
-        assert_eq!(unwritten, HashSet::from([steady, changing]));
+        assert_eq!(unwritten.orders, HashSet::from([steady, changing]));
         assert_eq!(rows_sent(&mut sent), [steady, changing]);
-        mark(&marks, 1, HashSet::new());
+        mark(&marks, 1, Refused::default());
 
         // No stamp moved: no row is asked for, none is sent, both stay written.
         assert!(wanted(&outbox, 1).is_empty());
         let unwritten = outbox
             .settle_stamped(stamped(&under(1), vec![]), Duration::ZERO)
             .await;
-        assert!(unwritten.is_empty(), "{unwritten:?}");
+        assert!(unwritten.orders.is_empty(), "{unwritten:?}");
         assert!(rows_sent(&mut sent).is_empty());
-        mark(&marks, 2, HashSet::new());
+        mark(&marks, 2, Refused::default());
 
         // One stamp moved over a row that changed: asked for alone, and sent.
         assert_eq!(wanted(&outbox, 2), HashSet::from([changing]));
         let unwritten = outbox
             .settle_stamped(stamped(&under(2), vec![row(changing, "b")]), Duration::ZERO)
             .await;
-        assert_eq!(unwritten, HashSet::from([changing]));
+        assert_eq!(unwritten.orders, HashSet::from([changing]));
         assert_eq!(rows_sent(&mut sent), [changing]);
-        mark(&marks, 3, HashSet::new());
+        mark(&marks, 3, Refused::default());
 
         // A stamp that moved over a row that did not: read, not sent again, and
         // the order stays written under its new stamp.
@@ -1344,7 +1492,7 @@ mod tests {
         let unwritten = outbox
             .settle_stamped(stamped(&under(3), vec![row(changing, "b")]), Duration::ZERO)
             .await;
-        assert!(unwritten.is_empty(), "{unwritten:?}");
+        assert!(unwritten.orders.is_empty(), "{unwritten:?}");
         assert!(rows_sent(&mut sent).is_empty());
         assert!(wanted(&outbox, 3).is_empty());
     }
@@ -1363,15 +1511,15 @@ mod tests {
                 Duration::ZERO,
             )
             .await;
-        mark(&marks, 1, HashSet::new());
+        mark(&marks, 1, Refused::default());
         assert_eq!(rows_sent(&mut sent), [order]);
 
         for tick in 2..=3 {
             let unwritten = outbox
                 .settle_stamped(stamped(&[(order, 2)], vec![]), Duration::ZERO)
                 .await;
-            assert_eq!(unwritten, HashSet::from([order]), "tick {tick}");
-            mark(&marks, tick, HashSet::new());
+            assert_eq!(unwritten.orders, HashSet::from([order]), "tick {tick}");
+            mark(&marks, tick, Refused::default());
         }
         assert!(rows_sent(&mut sent).is_empty());
         let moved = stamped(&[(order, 2)], vec![]).stamps;
@@ -1383,14 +1531,18 @@ mod tests {
                 Duration::ZERO,
             )
             .await;
-        assert_eq!(unwritten, HashSet::from([order]), "sent, not yet marked");
+        assert_eq!(
+            unwritten.orders,
+            HashSet::from([order]),
+            "sent, not yet marked"
+        );
         assert_eq!(rows_sent(&mut sent), [order]);
-        mark(&marks, 4, HashSet::new());
+        mark(&marks, 4, Refused::default());
         assert!(outbox.wants(&moved).is_empty());
         let unwritten = outbox
             .settle_stamped(stamped(&[(order, 2)], vec![]), Duration::ZERO)
             .await;
-        assert!(unwritten.is_empty(), "{unwritten:?}");
+        assert!(unwritten.orders.is_empty(), "{unwritten:?}");
     }
 
     /// An order handed over with no stamp, and one that was let go and is held

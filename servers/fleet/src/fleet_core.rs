@@ -463,6 +463,14 @@ struct UnheardWay {
     sent: RouteSent,
 }
 
+/// Work decided for a robot and not sent, for want of the ledger's record of it.
+#[derive(Debug)]
+struct HeldForLedger {
+    task: Uuid,
+    /// The way decided for it, as a sent one is kept.
+    way: Option<UnheardWay>,
+}
+
 /// One robot's way ahead this tick, for growing its release once traffic has
 /// judged: the zones it holds by its release, the window it may have where
 /// nothing stops it, the first zones ahead it asked for and the node short of
@@ -2396,6 +2404,11 @@ pub struct FleetCore {
     /// went to: no work to offer meanwhile, as the robot may have it already. See
     /// [`set_awaited_answers`](Self::set_awaited_answers).
     awaited_answers: HashMap<Uuid, Uuid>,
+    /// By robot: the work decided for it that did not go out because the ledger does not
+    /// hold yet that the robot may have it. Its rows stand until the next decision, so a
+    /// ledger that writes late has them by a later tick that decides the same. It counts as
+    /// sent nowhere else. See [`hold_for_ledger`](Self::hold_for_ledger).
+    held_for_ledger: HashMap<Uuid, HeldForLedger>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
     /// silent or settling since: only a steady report after that settles it.
     unanswered_doubted: HashSet<Uuid>,
@@ -2860,6 +2873,7 @@ pub use priority::{OrderKey, PriorityChange, PriorityRefusal};
 mod progress;
 mod rejoin;
 mod restart_state;
+pub use restart_state::SENT_RECORDS;
 mod route_word;
 mod speed_cap;
 mod sw_update;

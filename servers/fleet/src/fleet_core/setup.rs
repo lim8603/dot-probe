@@ -187,6 +187,7 @@ impl FleetCore {
             payload_marks: Vec::new(),
             priority_raises: Vec::new(),
             awaited_answers: HashMap::new(),
+            held_for_ledger: HashMap::new(),
             confirmed_empty: HashSet::new(),
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
