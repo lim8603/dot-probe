@@ -87,6 +87,10 @@ struct Flow {
 
 /// A seed as a drive needs it.
 struct Site {
+    /// The fewest and the most ticks a robot takes in a dock, from setting off at the
+    /// entry node until it is back there; `None` where it stands in the dock for a time
+    /// of its own, however long the way in and out takes.
+    dock_ticks: Option<(u32, u32)>,
     seed: Seed,
     ports: Vec<Port>,
     flows: Vec<Flow>,
@@ -148,6 +152,7 @@ impl Site {
             })
             .collect();
         Self {
+            dock_ticks: None,
             ports: serde_json::from_value(overlay["ports"].clone()).expect("ports"),
             policy: AppliedPolicy::read(&bundle["policy"].to_string()).expect("a policy"),
             seed,
@@ -159,18 +164,28 @@ impl Site {
         }
     }
 
-    /// The seed in the directory `PROBE_SEED_DIR` names, as `solution-seed` writes it.
+    /// The seed in the directory `PROBE_SEED_DIR` names, as `solution-seed` writes it,
+    /// with the time in a dock (s) `PROBE_DOCK_SECS` gives (`from..to`), if it does.
     fn read() -> Option<Self> {
         let dir = std::path::PathBuf::from(std::env::var_os("PROBE_SEED_DIR")?);
         let read = |name: &str| -> Value {
             serde_json::from_slice(&std::fs::read(dir.join(name)).expect("seed file"))
                 .expect("json")
         };
-        Some(Self::of(
+        let mut site = Self::of(
             &read("overlay.json"),
             &read("bundle.json"),
             &read("orders-transfer.json"),
-        ))
+        );
+        site.dock_ticks = std::env::var("PROBE_DOCK_SECS").ok().map(|range| {
+            let ticks = |secs: &str| {
+                let secs: u64 = secs.parse().expect("whole seconds");
+                u32::try_from(secs * 1_000 / DEFAULT_TICK_DT_MS).expect("ticks")
+            };
+            let (from, to) = range.split_once("..").expect("from..to");
+            (ticks(from), ticks(to))
+        });
+        Some(site)
     }
 
     /// [`SITE`] with every eighth of its robots, some of each model.
@@ -257,6 +272,42 @@ enum AtPort {
     BackingOut(f64),
 }
 
+/// The ticks a robot takes in a dock each time, drawn apart from all else a drive's
+/// number picks, so that a drive starts the same with it or without.
+struct DockTime {
+    ticks: (u32, u32),
+    dice: Dice,
+}
+
+impl DockTime {
+    /// The ticks to stand in a dock `took` ticks after setting off into it, with `back`
+    /// ticks to back out: what is left of the time drawn, or none.
+    fn standing(&mut self, took: u32, back: u32) -> u32 {
+        let (from, to) = self.ticks;
+        let more = self.dice.below((to - from + 1) as usize);
+        let all = from + u32::try_from(more).expect("a few ticks");
+        // One tick more goes by as it turns from standing to backing out.
+        all.saturating_sub(took + back + 1)
+    }
+}
+
+/// The ticks a robot takes to back `way` (m) out of a dock.
+fn backing_ticks(way: f64) -> u32 {
+    let (mut gone, mut ticks) = (backed(0.0), 1);
+    while gone < way {
+        gone = backed(gone);
+        ticks += 1;
+    }
+    ticks
+}
+
+/// How far (m) a robot `gone` out of a dock is a tick later.
+fn backed(gone: f64) -> f64 {
+    #[allow(clippy::cast_precision_loss, reason = "a tick of a few hundred ms")]
+    let tick_s = DEFAULT_TICK_DT_MS as f64 / 1_000.0;
+    BACKING_MPS.mul_add(tick_s, gone)
+}
+
 /// A robot of a drive: the bench's, with what the seed says of it and its work at
 /// ports.
 struct Walker {
@@ -264,8 +315,14 @@ struct Walker {
     model: String,
     body: Footprint,
     theta: f64,
-    /// Ticks it stands in a dock for a pick or a drop.
+    /// Ticks it stands in a dock for a pick or a drop, where the site sets no time for
+    /// the whole of it.
     handling: u32,
+    dock_time: Option<DockTime>,
+    /// Ticks since it set off into the dock it is in or on its way into.
+    docking: u32,
+    /// The ticks its last time in a dock took, until it is counted.
+    docked_for: Option<u32>,
     loaded: bool,
     /// The kind of the work under way and the order it is for.
     work: (String, Option<String>),
@@ -379,6 +436,7 @@ impl Walker {
 
     /// Drives or works one tick, and says whether anything of it moved.
     fn drive_on(&mut self, site: &Site) -> bool {
+        self.docking += u32::from(self.at_port.is_some());
         match self.at_port {
             None => self.drive_to_work(site),
             Some(AtPort::Working(left)) => {
@@ -395,8 +453,7 @@ impl Walker {
                 true
             }
             Some(AtPort::BackingOut(gone)) => {
-                #[allow(clippy::cast_precision_loss, reason = "a tick of a few hundred ms")]
-                let gone = BACKING_MPS.mul_add(DEFAULT_TICK_DT_MS as f64 / 1_000.0, gone);
+                let gone = backed(gone);
                 let drive = self.bot.drive.as_ref().expect("the work it backs out of");
                 let [.., entry, contact] = drive.route.as_slice() else {
                     unreachable!("a dock has a way out");
@@ -436,26 +493,42 @@ impl Walker {
             cancelled: false,
         };
         let moved = self.bot.drive_on(&site.places);
-        self.stay_docked(docked);
+        let into_the_dock = match &self.bot.drive {
+            Some(drive) => drive.moving && drive.at + 1 == last,
+            None => true,
+        };
+        self.docking = if into_the_dock { self.docking + 1 } else { 0 };
+        self.stay_docked(docked, site);
         moved
     }
 
     /// Takes back the end of the work `docked` that arriving in the dock gave, and
     /// starts the work there.
-    fn stay_docked(&mut self, docked: Drive) {
+    fn stay_docked(&mut self, docked: Drive, site: &Site) {
         let arrived = self.bot.events.iter().position(|event| {
             matches!(event, RobotTaskEvent::TaskCompleted { task_id, .. } if *task_id == docked.task)
         });
         if let Some(arrived) = arrived {
             self.bot.events.remove(arrived);
+            let back = match docked.route.as_slice() {
+                [.., entry, contact] => {
+                    backing_ticks(speed::distance(&site.places, contact, entry))
+                }
+                _ => 0,
+            };
+            let stands = self
+                .dock_time
+                .as_mut()
+                .map_or(self.handling, |time| time.standing(self.docking, back));
             self.bot.drive = Some(docked);
-            self.at_port = Some(AtPort::Working(self.handling));
+            self.at_port = Some(AtPort::Working(stands));
         }
     }
 
     /// Ends the work at the port, the robot standing at `entry`, or where it worked.
     fn leave_port(&mut self, entry: Option<String>) {
         self.at_port = None;
+        self.docked_for = Some(std::mem::take(&mut self.docking));
         if let Some(entry) = entry {
             self.bot.at = entry;
         }
@@ -643,6 +716,12 @@ fn pick(site: &Site, number: u64) -> Picked {
                 body: *body,
                 theta: *theta,
                 handling: u32::try_from(50 + dice.below(100)).expect("a few ticks"),
+                dock_time: site.dock_ticks.map(|ticks| DockTime {
+                    ticks,
+                    dice: Dice(number ^ (i as u64 + 1) << 32),
+                }),
+                docking: 0,
+                docked_for: None,
                 loaded: false,
                 work: (String::new(), None),
                 at_port: None,
@@ -873,6 +952,10 @@ struct Course {
     coming_out: BTreeMap<&'static str, ComingOut>,
     /// The times a robot came out of a dock.
     came_out: u32,
+    /// The times in a dock: how many, the shortest, the longest and the sum, in ticks.
+    in_docks: Option<(u32, u32, u32, u64)>,
+    /// The tick the last order was done at.
+    last_done: u32,
     /// The nearest (m) two bodies were as one of them came out of a dock.
     nearest_m: Option<f64>,
     /// The times another robot was within the safety margin of one coming out of a
@@ -918,6 +1001,11 @@ impl Course {
         core.finish_tick();
         for walker in &mut *walkers {
             moved |= walker.drive_on(site);
+            if let Some(took) = walker.docked_for.take() {
+                let (count, least, most, sum) = self.in_docks.unwrap_or((0, took, took, 0));
+                let sum = sum + u64::from(took);
+                self.in_docks = Some((count + 1, least.min(took), most.max(took), sum));
+            }
             walker.face(site, core);
             walker.note_still(walker.position(site, core));
             if walker.still > self.stood.0 {
@@ -1125,6 +1213,7 @@ impl Course {
             let dropped = Some(walker.work.0.as_str()) == StepKind::Drop.action_task_type();
             if done && dropped && walker.work.1.as_ref().is_some_and(|o| self.open.remove(o)) {
                 self.done += 1;
+                self.last_done = self.tick;
             }
         }
     }
@@ -1210,6 +1299,8 @@ fn drive(site: &Site, number: u64) -> Drove {
         "shared_zones": course.shared,
         "faced_in_zones": course.faced_in_zones(),
         "came_out": course.came_out,
+        "in_docks": course.in_docks,
+        "last_done": course.last_done,
         "nearest_m": course.nearest_m,
         "within_margin": course.within_margin,
         "unrouted": course.unrouted,
@@ -1333,6 +1424,69 @@ fn a_ring_of_waits_round_one_out_of_a_dock_is_counted() {
         };
         assert_eq!(counted, expected, "out of a dock: {out_of_a_dock}");
     }
+}
+
+/// Where the site sets the time in a dock, each time there takes within it from setting
+/// off at the entry node until the robot is back, by every dock and at every speed, and
+/// all else a number picks is as without.
+#[test]
+fn a_time_in_a_dock_set_by_the_site_holds_from_entry_to_entry() {
+    let mut site = Site::small();
+    let without = pick(&site, 3);
+    let limits = (200, 300);
+    site.dock_ticks = Some(limits);
+    let mut picked = pick(&site, 3);
+    assert_eq!(picked.orders, without.orders);
+    for (with, without) in picked.walkers.iter().zip(&without.walkers) {
+        assert_eq!(with.bot.name, without.bot.name);
+        assert_eq!(with.bot.at, without.bot.at);
+        assert_eq!(with.handling, without.handling);
+    }
+    let mut took = BTreeSet::new();
+    let contacts: BTreeSet<&str> = site.ports.iter().map(|p| p.node_id.as_str()).collect();
+    for (i, link) in site.seed.links.iter().enumerate() {
+        if !contacts.contains(link.to.as_str()) {
+            continue;
+        }
+        let of = i % picked.walkers.len();
+        let walker = &mut picked.walkers[of];
+        walker.work.0 = StepKind::Pick
+            .action_task_type()
+            .expect("a pick")
+            .to_owned();
+        walker.bot.at.clone_from(&link.from);
+        walker.bot.drive = Some(Drive {
+            task: Uuid::new_v4(),
+            attempt: 1,
+            route: vec![link.from.clone(), link.to.clone()],
+            at: 0,
+            moving: false,
+            released: 1,
+            cancelled: false,
+        });
+        let mut ticks = 0;
+        while walker.bot.drive.is_some() {
+            walker.drive_on(&site);
+            ticks += 1;
+            assert!(
+                ticks < 1_000,
+                "{} out of {} in time",
+                walker.bot.name,
+                link.to
+            );
+        }
+        let said = walker.docked_for.take().expect("a time in the dock");
+        assert!(
+            (limits.0..=limits.1).contains(&said),
+            "{said} at {}",
+            link.to
+        );
+        // It may stand a tick at the entry node before it sets off.
+        assert!(ticks - said <= 1, "{ticks} ticks, {said} counted");
+        assert_eq!(walker.bot.at, link.from);
+        took.insert(said);
+    }
+    assert!(took.len() > 10, "the times differ: {took:?}");
 }
 
 /// Drives the numbers `PROBE_DRIVES` names (`from..to`) on the seed at
