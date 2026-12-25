@@ -169,6 +169,10 @@ pub struct WorldContext {
     /// Derived: the zones in force no route crosses, with the nodes and links
     /// of the graph above they cover.
     keep_outs: Vec<KeepOut>,
+    /// Derived: by the node they start from, the indices in `keep_outs` of the zones
+    /// a link lies in. A route's every hop is judged each tick, so it is not to be
+    /// looked up zone by zone.
+    kept_from: HashMap<String, Vec<usize>>,
     /// Derived: the two-way lanes of the graph above, which traffic lets be
     /// driven one way at a time.
     lanes: Lanes,
@@ -305,6 +309,25 @@ struct KeepOut {
     links: Vec<String>,
     /// Of `links`, those that start outside the zone: the ways into it.
     entering: Vec<String>,
+    /// `links` by the nodes they run from and to, each with whether it is one of
+    /// `entering`.
+    ways: HashMap<String, HashMap<String, bool>>,
+    /// The zone's id.
+    zone: String,
+}
+
+/// A hop of a robot's route ahead that it may no longer drive (see
+/// [`FleetCore::switched_off_ahead`]).
+#[derive(Debug)]
+struct ClosedHop {
+    /// The route index of the node it starts at.
+    start: usize,
+    /// How far (m) the robot is from that node along its route.
+    way: f64,
+    /// Whether the robot is on the hop already.
+    on_it: bool,
+    /// The zone that closes it; `None` for a link switched off.
+    zone: Option<String>,
 }
 
 /// Where a robot standing mid-link is to go, for the zones the rest of the link
@@ -419,11 +442,12 @@ impl RouteRelease {
     }
 }
 
-/// The way a robot not heard from was let drive of a route that ended while it
-/// was not heard: the route, the task it was for and the furthest index let
-/// go. Its task ended, but the robot may not have heard it end and drives on to
-/// the end of what it was let drive; node holds keep that way until the robot
-/// is heard and no longer runs the task. See ADR-103.
+/// The way a robot not heard from may be driving: the route, the task it is for and
+/// the furthest index let go. Its task ended while it was not heard, and it may not
+/// have heard it end and drives on to the end of what it was let drive; or the fleet
+/// was restarted, and what the robot was let drive is read back before the robot is
+/// heard. Node holds keep that way until the robot is heard and no longer runs the
+/// task. See ADR-103.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct UnheardWay {
     task: Uuid,
@@ -747,6 +771,12 @@ const SAME_NODE_CHANGE_AFTER_MS: u64 = 60_000;
 /// walking past clears it in about as long; an idle robot never does.
 const FIELD_STOP_PUSH_AFTER_MS: u64 = 10_000;
 
+/// How long (sim ms) a robot that cannot drive on by itself stands before those
+/// behind it go round it: a stop released at once, or a link that drops for a
+/// moment, is over by then, and turning robots off their way for it would cost
+/// them more than the wait.
+const STOPPED_AFTER_MS: u64 = 10_000;
+
 /// How long (sim ms) a robot's key must have been on automatic before the
 /// fleet moves it back onto the network: the person who drove it by hand has
 /// time to step away. A robot first heard on automatic waits as long, as one
@@ -939,9 +969,10 @@ pub const CHARGE_TRIP_LATE_CODE: &str = "robot_charge_trip_late";
 pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 
 /// A robot drove on over a link switched off under it, or one whose end node
-/// was: it was on it, or too near to stop short of it, when it was switched
-/// off (see [`FleetCore::steer_off_switched`]). Noted on the timeline for the
-/// person who switched it off; it stands as no alarm. See ADR-068.
+/// was, or into a zone switched on that routes keep out of (`variant` = `zone`):
+/// it was on it, or too near to stop short of it, when that was switched
+/// (see [`FleetCore::steer_off_switched`]). Noted on the timeline for the
+/// person who switched it; it stands as no alarm. See ADR-068.
 pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 
 /// A robot's `SoC` fell off the charger faster than any battery drains: by
@@ -1249,6 +1280,19 @@ struct HeldBack {
     idle: BTreeMap<String, Uuid>,
     /// Drives every route of which runs through `idle`, with the robots there.
     behind_idle: Vec<(Uuid, Vec<Uuid>)>,
+    /// Drives whose robot may not be sent now: it stands off every node with the
+    /// way to its first node held (see [`FleetCore::first_leg_held`]), or has not
+    /// announced its boot (see [`may_be_sent`]).
+    not_yet: Vec<Uuid>,
+}
+
+/// What a robot off every node waits for before it is sent on its way: the node
+/// it would drive to first, with the robots there, and the zones on the way.
+/// See [`FleetCore::first_leg_held`].
+#[derive(Debug, Clone)]
+struct FirstLeg {
+    node: Option<NodeWait>,
+    zones: Vec<ZoneWait>,
 }
 
 /// A drive held back because every route to its target runs through idle
@@ -2119,6 +2163,9 @@ pub struct FleetCore {
     /// Idle robots found no free wait node, by robot, with the sim time at
     /// which they are tried again. See [`WAIT_RETRY_MS`].
     wait_retry: HashMap<Uuid, u64>,
+    /// Those of [`Self::wait_retry`] that a held robot would still have moved
+    /// aside, to a plain node (see [`GiveWayTo::FreeNode`]).
+    may_step_aside: HashSet<Uuid>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
     /// See [`set_drive_times`](Self::set_drive_times).
@@ -2381,6 +2428,13 @@ pub struct FleetCore {
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,
+    /// Since when (sim ms) each robot has stood where it cannot drive on by
+    /// itself. See [`FleetCore::cannot_drive_on`].
+    stopped_since: HashMap<Uuid, u64>,
+    /// The robots [`FleetCore::reroute_blocked`] found last held, with no way
+    /// round, by a robot that has stopped or by one of these, each with the nodes
+    /// to keep off so as to go round it and all it stands behind.
+    stuck_behind_stopped: HashMap<Uuid, BTreeSet<String>>,
     /// The rings [`FleetCore::give_way`] found this tick with no robot that
     /// can give way: none moves first, so each robot's stall alarm stands at
     /// once, not once the drive-stall limit has passed.
@@ -2471,6 +2525,11 @@ pub struct FleetCore {
     /// The robots whose release was held short of another robot's node this
     /// tick, each with that node.
     node_waits: HashMap<Uuid, NodeWait>,
+    /// The robots a move was held back from this tick, each with what holds its
+    /// first leg (see [`FleetCore::first_leg_held`]): waits of the next tick's
+    /// traffic, which moves idle robots out of the way and names the rest in the
+    /// stall alarm.
+    first_legs: HashMap<Uuid, FirstLeg>,
     /// What [`Self::node_waits`] held as the last tick ended: what each robot
     /// stood waiting for as this tick's traffic began.
     node_waits_before: HashMap<Uuid, NodeWait>,
@@ -2710,7 +2769,7 @@ mod charging;
 use charging::{arrival_soc, charge_rate, clearly_sooner, fell_faster_than_drains};
 mod charge_watch;
 mod traffic;
-use traffic::{awaits_boot_announce, drives_by_release, stands_still};
+use traffic::{awaits_boot_announce, drives_by_release, may_be_sent, stands_still};
 mod shadow;
 use shadow::{stopping_way, stopping_way_by};
 mod stalls;

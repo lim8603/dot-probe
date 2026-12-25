@@ -30,7 +30,7 @@ use probe_fleet_interface::{CANCELLED, TaskSpec};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::RouteLink;
+use probe_world::{Polygon, RouteLink};
 
 use super::tests::{handed_over, input, link, nav_mission_to, node, square_zone, two_way};
 use super::*;
@@ -87,6 +87,11 @@ struct Bot {
     from: u32,
     /// Whether the fleet paused it: it holds still where it is until resumed.
     paused: bool,
+    /// The ticks it stands faulted, from the first to short of the second: it
+    /// holds still where it is and ends nothing.
+    faulted: Option<(u32, u32)>,
+    /// Whether it stands faulted now.
+    down: bool,
     /// Whether it reports a body and the speed it drives at, for the drive
     /// shadow to judge.
     bodied: bool,
@@ -274,6 +279,10 @@ impl Bot {
             }
         };
         robot.paused = self.paused;
+        if self.down {
+            robot.reported_fault = RobotFaultState::Fault;
+            robot.available = false;
+        }
         if let Some(rolling) = &self.rolling {
             rolling.report(&mut robot);
         } else if self.bodied {
@@ -345,8 +354,11 @@ impl Bot {
     /// release reaches further, or on to the node at the link's end. Arrived at
     /// the end of its route, its work is done; cancelled, it lets the work go
     /// at the node it stands at or comes to. Paused, it holds still where it
-    /// is. A rolling robot drives by its speed instead.
+    /// is; faulted, it does nothing. A rolling robot drives by its speed instead.
     fn drive_on(&mut self, places: &HashMap<String, (f64, f64)>) -> bool {
+        if self.down {
+            return false;
+        }
         if self.rolling.is_some() {
             return self.roll_on(places);
         }
@@ -398,6 +410,10 @@ struct Scene {
     /// The robots already sent along a route when a whole-tick run starts,
     /// each with its route.
     sent: Vec<(&'static str, Vec<&'static str>)>,
+    /// Those of [`Self::sent`] on a move to a wait node, not work.
+    to_wait: Vec<&'static str>,
+    /// The robots that stand faulted, each from one tick to short of another.
+    faulted: Vec<(&'static str, (u32, u32))>,
     /// The robots the fleet remembers carrying a payload.
     laden: Vec<&'static str>,
     /// Whether a laden robot gives way.
@@ -426,6 +442,8 @@ impl Scene {
             work_done: WorkDone::WaitNode,
             reroute_after_ms: 0,
             sent: Vec::new(),
+            to_wait: Vec::new(),
+            faulted: Vec::new(),
             laden: Vec::new(),
             laden_yield: LadenYield::GivesWay,
             give_way_to: GiveWayTo::FreeNode,
@@ -463,6 +481,20 @@ impl Scene {
     fn sent(mut self, name: &'static str, route: &[&'static str]) -> Self {
         self.robots.push((name, vec![(LIMIT, vec![route[0]])]));
         self.sent.push((name, route.to_vec()));
+        self
+    }
+
+    /// [`Self::sent`] with the robot on a move to the wait node `route` ends at.
+    fn sent_to_wait(self, name: &'static str, route: &[&'static str]) -> Self {
+        let mut scene = self.sent(name, route);
+        scene.to_wait.push(name);
+        scene
+    }
+
+    /// A robot that stands faulted where it is from tick `from` to short of
+    /// `until`; whole-tick runs only.
+    fn faulted(mut self, name: &'static str, from: u32, until: u32) -> Self {
+        self.faulted.push((name, (from, until)));
         self
     }
 
@@ -558,6 +590,12 @@ impl Scene {
                     .find(|(late, _)| late == name)
                     .map_or(0, |(_, tick)| *tick),
                 paused: false,
+                faulted: self
+                    .faulted
+                    .iter()
+                    .find(|(of, _)| of == name)
+                    .map(|(_, ticks)| *ticks),
+                down: false,
                 bodied: self.bodied,
                 rolling: self.rolling.then(|| {
                     let top = self.tops.iter().find(|(of, _)| of == name);
@@ -663,6 +701,12 @@ impl Scene {
         let mut waiting: HashMap<Uuid, &'static str> = HashMap::new();
         let mut outcome = Outcome::default();
         let mut quiet = 0;
+        // A faulted robot is one to go round only once it has stood a while.
+        let patience = if self.faulted.is_empty() {
+            PATIENCE
+        } else {
+            PATIENCE + u32::try_from(STOPPED_AFTER_MS / DEFAULT_TICK_DT_MS).expect("ticks")
+        };
         self.set_up_whole(&mut core, &mut bots, &places, &mut waiting);
         let wait_nodes: Vec<String> = self
             .graph
@@ -676,6 +720,11 @@ impl Scene {
                 let (mission, task) = nav_mission_to(target);
                 core.submit_mission(mission).expect("an order");
                 waiting.insert(task, name);
+            }
+            for bot in &mut bots {
+                bot.down = bot
+                    .faulted
+                    .is_some_and(|(from, until)| (from..until).contains(&tick));
             }
             let inputs: Vec<RobotInput> = bots
                 .iter_mut()
@@ -715,7 +764,7 @@ impl Scene {
             quiet = if moved { 0 } else { quiet + 1 };
             let all_in = orders.is_empty() && bots.iter().all(|bot| bot.from <= tick);
             let standing = bots.iter().all(|bot| bot.drive.is_none());
-            if all_in && ((waiting.is_empty() && standing) || quiet >= PATIENCE) {
+            if all_in && ((waiting.is_empty() && standing) || quiet >= patience) {
                 break;
             }
         }
@@ -754,8 +803,24 @@ impl Scene {
                 .iter_mut()
                 .find(|bot| bot.name == *name)
                 .expect("a robot");
-            let (mission, task) = nav_mission_to(route.last().expect("a route"));
-            core.submit_mission(mission).expect("an order");
+            let target = route.last().expect("a route");
+            let to_wait = self.to_wait.contains(name);
+            let task = if to_wait {
+                let task = Uuid::new_v4();
+                let node = (*target).to_owned();
+                let wait = ParkMove {
+                    task,
+                    node,
+                    accepted: false,
+                    keeps_off_ends: false,
+                };
+                core.wait_moves.insert(bot.id, wait);
+                task
+            } else {
+                let (mission, task) = nav_mission_to(target);
+                core.submit_mission(mission).expect("an order");
+                task
+            };
             let route: Vec<String> = route.iter().map(|n| (*n).to_owned()).collect();
             core.take_route(bot.id, task, route.clone(), places[&bot.at]);
             core.confirm_dispatch(task, bot.id);
@@ -782,7 +847,9 @@ impl Scene {
                 released: 0,
                 cancelled: false,
             });
-            waiting.insert(task, name);
+            if !to_wait {
+                waiting.insert(task, name);
+            }
         }
     }
 }
@@ -1564,6 +1631,37 @@ fn facing_no_way_round() {
                 "{outcome:#?}"
             );
             assert_eq!(outcome.aside, BTreeSet::from([aside]), "{outcome:#?}");
+        }
+    }
+}
+
+/// TC-12 with both robots on their way to wait nodes, `G` and `O`: no order
+/// would end the ring, so one gives way, once, to the wait node off its end of
+/// the lane and stays there, and the other drives to its own.
+#[test]
+fn moves_to_wait_nodes_facing_no_way_round() {
+    for (by_e1, by_e2, aside, at) in [(false, true, "B", "W2"), (true, false, "A", "W1")] {
+        let (mut nodes, links) = entry_pair_with_spurs(by_e1, by_e2);
+        for node in nodes.iter_mut().filter(|n| n.id == "G" || n.id == "O") {
+            node.service_point = true;
+        }
+        let scene = Scene::new(nodes, &links, Vec::new())
+            .sent_to_wait("A", &["E1", "E2", "G"])
+            .sent_to_wait("B", &["E2", "E1", "O"]);
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(
+                outcome.clash.is_none() && outcome.stuck.is_empty(),
+                "{outcome:#?}"
+            );
+            assert_eq!(
+                outcome.cancels,
+                BTreeMap::from([(aside, 1)]),
+                "{outcome:#?}"
+            );
+            assert!(outcome.stood[aside].contains(at), "{outcome:#?}");
+            let (other, own) = if aside == "A" { ("B", "O") } else { ("A", "G") };
+            assert!(outcome.stood[other].contains(own), "{outcome:#?}");
         }
     }
 }
@@ -4790,5 +4888,174 @@ fn a_move_to_give_way_held_where_it_was_asked_is_not_sent_again() {
             }),
             "the ring stands under the stall alarm"
         );
+    }
+}
+
+/// A one-way line `N0` to `N8`, and beside it another, `U0` to `U8`, joined to it
+/// both ways at each of the nodes `joined`.
+fn two_lines_side_by_side(joined: &[u32]) -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let (mut nodes, mut links) = one_way_line("N", 9, 0.0, false);
+    let (beside, along) = one_way_line("U", 9, 1.0, false);
+    nodes.extend(beside);
+    links.extend(along);
+    for i in joined {
+        links.extend(two_way(
+            &format!("J{i}"),
+            &format!("N{i}"),
+            &format!("U{i}"),
+        ));
+    }
+    (nodes, links)
+}
+
+/// A robot `H` faults on its way, at a node or on a link, with route still ahead
+/// of it, and stands for good. `R`, behind it, does not wait for it but goes
+/// round, though it was let drive up to it first; one robot down does not stop
+/// the others. `H`, down, is sent nothing for that.
+#[test]
+fn a_robot_faulted_on_its_way_is_gone_round() {
+    let (nodes, links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    for faults in 3..8 {
+        let scene = Scene::new(nodes.clone(), &links, Vec::new())
+            .staying()
+            .sent("H", &["N2", "N3", "N4", "N5", "N6"])
+            .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"])
+            .faulted("H", faults, LIMIT);
+        for reversed in [false, true] {
+            let outcome = scene.run_whole(reversed);
+            assert!(outcome.clash.is_none(), "{outcome:#?}");
+            assert!(
+                outcome.finished.contains_key("R"),
+                "H down at {faults}: {outcome:#?}"
+            );
+            assert!(!outcome.cancels.contains_key("H"), "{outcome:#?}");
+        }
+    }
+}
+
+/// [`a_robot_faulted_on_its_way_is_gone_round`] where `H` recovers a few seconds
+/// after: `R` waits behind it and drives on after it.
+#[test]
+fn a_robot_that_faults_for_a_moment_is_waited_for() {
+    let (nodes, links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .staying()
+        .sent("H", &["N2", "N3", "N4", "N5", "N6"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"])
+        .faulted("H", 3, 30);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert!(outcome.cancels.is_empty(), "{outcome:#?}");
+    }
+}
+
+/// `R1` stands behind the faulted `H` past the only way round, with none from
+/// where it is. `R2`, behind `R1`, does not wait behind both: it goes round from
+/// `N1`, off the nodes of either.
+#[test]
+fn a_robot_stuck_behind_a_faulted_one_is_gone_round_too() {
+    let (nodes, links) = two_lines_side_by_side(&[1, 8]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .staying()
+        .sent("H", &["N3", "N4", "N5", "N6"])
+        .sent("R1", &["N1", "N2", "N3", "N4"])
+        .order("R2 to N8", 20, "N8")
+        .idle("R2", "N0")
+        .faulted("H", 1, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R2 to N8"), "{outcome:#?}");
+        assert!(outcome.stuck.contains_key("R1"), "{outcome:#?}");
+    }
+}
+
+/// A robot faulted inside a zone one robot at a time drives keeps the others out
+/// of it for good: one that waits for the zone goes round it.
+#[test]
+fn a_zone_a_faulted_robot_stands_in_is_gone_round() {
+    let (mut nodes, mut links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    nodes.extend([at("X0", 3.0, -1.0), at("X1", 3.0, -3.0)]);
+    links.push(link("X0X1", "X0", "X1"));
+    let zone = Zone {
+        polygon: Polygon::new(vec![[10.0, -6.0], [14.0, -6.0], [14.0, 2.0], [10.0, 2.0]]),
+        ..square_zone("Z", 0.0, 0.0)
+    };
+    let scene = Scene::new(nodes, &links, vec![zone])
+        .staying()
+        .sent("H", &["X0", "X1"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5"])
+        .faulted("H", 0, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.finished.contains_key("R"), "{outcome:#?}");
+    }
+}
+
+/// Two robots face each other with no way round, one of them faulted: the other
+/// is not asked to give way, as the faulted one would not drive on past it, nor
+/// is the faulted one, which could not. The ring stands for a person.
+#[test]
+fn a_ring_with_a_faulted_robot_asks_none_to_give_way() {
+    let (nodes, links) = entry_pair_with_spurs(true, true);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .sent("A", &["E1", "E2", "G"])
+        .sent("B", &["E2", "E1", "O"])
+        .rerouting_after(60)
+        .faulted("B", 0, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.cancels.is_empty(), "{outcome:#?}");
+        assert!(
+            outcome.stuck["A"].contains("in a ring of A,B"),
+            "{outcome:#?}"
+        );
+    }
+}
+
+/// A robot faulted itself behind a faulted one is not sent round it: it could not
+/// go.
+#[test]
+fn a_faulted_robot_is_not_sent_round_another() {
+    let (nodes, links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .staying()
+        .sent("H", &["N3", "N4", "N5", "N6"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"])
+        .rerouting_after(60)
+        .faulted("H", 0, LIMIT)
+        .faulted("R", 6, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.stuck["R"].contains("held by H"), "{outcome:#?}");
+        assert!(outcome.cancels.is_empty(), "{outcome:#?}");
+    }
+}
+
+/// Two robots faulted on links, one on each line: the way round the first leads up
+/// to the second, so `R` waits where it is rather than be sent to and fro between
+/// the two.
+#[test]
+fn a_robot_between_two_faulted_ones_is_not_sent_to_and_fro() {
+    let (nodes, links) = two_lines_side_by_side(&[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .staying()
+        .sent("H1", &["N3", "N4"])
+        .sent("H2", &["U4", "U5"])
+        .sent("R", &["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8"])
+        .faulted("H1", 1, LIMIT)
+        .faulted("H2", 1, LIMIT);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(outcome.clash.is_none(), "{outcome:#?}");
+        assert!(outcome.cancels.is_empty(), "{outcome:#?}");
+        assert!(outcome.stuck["R"].contains("held by H1"), "{outcome:#?}");
     }
 }

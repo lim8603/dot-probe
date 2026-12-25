@@ -3,7 +3,7 @@
 
 use super::{
     Alarm, AlarmGrade, BTreeMap, BTreeSet, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP,
-    DoorNotLeftOpen, DoorPass, DoorSide, DoorSpan, FleetCore, HashSet, KeepOut, Port,
+    DoorNotLeftOpen, DoorPass, DoorSide, DoorSpan, FleetCore, HashMap, HashSet, KeepOut, Port,
     ProtocolExecutor, RobotInput, RobotTaskEvent, RouteGraph, RouteNode, TaskState, Uuid,
     WorldContext, WorldDesign, Zone, ZoneTaxonomy, alarm_params, capability,
 };
@@ -351,6 +351,18 @@ impl DoorSpan {
 }
 
 impl KeepOut {
+    /// The indices in `zones` of those a link lies in, by the node the link starts
+    /// from.
+    pub(super) fn by_start(zones: &[Self]) -> HashMap<String, Vec<usize>> {
+        let mut by_start: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, zone) in zones.iter().enumerate() {
+            for from in zone.ways.keys() {
+                by_start.entry(from.clone()).or_default().push(i);
+            }
+        }
+        by_start
+    }
+
     /// The zones of `zones` routes keep out of, as they cover `graph`.
     pub(super) fn of(graph: &RouteGraph, zones: &[Zone]) -> Vec<Self> {
         zones
@@ -367,6 +379,7 @@ impl KeepOut {
                     .collect();
                 let mut links = Vec::new();
                 let mut entering = Vec::new();
+                let mut ways: HashMap<String, HashMap<String, bool>> = HashMap::new();
                 for l in graph.links() {
                     // Along the link's shape: a curve bows off its chord (ADR-096 D6).
                     let Some(shape) = graph.shape(&l.from, &l.to) else {
@@ -374,9 +387,13 @@ impl KeepOut {
                     };
                     if zone.polygon.entry_along_path(&shape.points).is_some() {
                         links.push(l.id.clone());
-                        if !nodes.contains(&l.from) {
+                        let enters = !nodes.contains(&l.from);
+                        if enters {
                             entering.push(l.id.clone());
                         }
+                        ways.entry(l.from.clone())
+                            .or_default()
+                            .insert(l.to.clone(), enters);
                     }
                 }
                 Some(Self {
@@ -385,6 +402,8 @@ impl KeepOut {
                     nodes,
                     links,
                     entering,
+                    ways,
+                    zone: zone.id.clone(),
                 })
             })
             .collect()

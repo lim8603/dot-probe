@@ -7,21 +7,32 @@
 //! loop and its boot sequence, the order ledger (in memory, see [`ledger`]), the
 //! broker (see [`wire`]) and the upstream.
 //!
-//! A fleet run can be cut off at any tick and another started from the ledger,
-//! the robots driving on meanwhile. A scene picks the moment by what happened
-//! ([`Bench::until`]), not by the time.
+//! A fleet run can be cut off after any tick, or at a place inside one ([`Cut`]), and
+//! another started from the ledger, the robots driving on meanwhile. A scene picks
+//! the moment by what happened ([`Bench::until`]), not by the time.
 //!
-//! After every tick the bench holds the run to two rules, and a broken one fails
-//! the test with all that was said and done until then:
+//! After every tick the bench holds the run to six rules, and a broken one fails
+//! the test with all that was said and done until then. The [`Witness`] says what
+//! really became of the work.
 //!
-//! - Work ends in no failure and no hold: nothing a scene does here explains one,
-//!   unless a robot lost its power with the work on it ([`Bench::may_give_up`]).
-//! - An order not finished moves on, or an alarm about it or its robot stands.
+//! - Work whose payload may be aboard a robot goes to no other robot.
+//! - An order not finished moves on, is held, or an alarm about it or its robot stands.
+//! - An order is done only once a robot did it.
+//! - Work ends in no failure and no hold, unless the upstream withdrew it or a robot lost
+//!   its power with the work on it ([`Bench::may_give_up`]): nothing else a scene does
+//!   here explains one.
+//! - An order whose payload may be aboard ends in no failure and no cancel: it is held,
+//!   for a person to see to the payload.
+//! - No two robots are at the same task.
+//!
+//! And no two robots drive into each other: no robot of the bench has a scanner, which
+//! would stop it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use probe_charger::StubCharger;
 use probe_host_interface::{HostOrder, HostOrderState, HostSystem, OrderStatusReport};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -35,9 +46,13 @@ use crate::host_queue::QueuedHost;
 use crate::runtime::{FleetRuntime, WorldInstall};
 use crate::session::RobotSession;
 use crate::site_policy::AppliedPolicy;
+use crate::wire::HeldMission;
 use ledger::MemoryLedger;
 use wire::{BenchRobot, STEP};
+use witness::{WatchedPort, Witness};
 
+#[cfg(feature = "serve")]
+mod against_database;
 mod conduit;
 mod ledger;
 mod robot;
@@ -45,6 +60,7 @@ mod scenes;
 mod scenes_ours;
 mod vda;
 mod wire;
+mod witness;
 
 const MAP: &str = "floor";
 /// The solution that hands over.
@@ -53,6 +69,24 @@ const TICK: Duration = Duration::from_millis(DEFAULT_TICK_DT_MS);
 /// How long an order may stand still with no alarm about it. Longer than the window
 /// restored work waits for its robot in, which is a wait of its own.
 const STANDS_STILL: Duration = Duration::from_secs(90);
+
+/// How long into a tick a run is cut off that is to go while it waits for an answer. All
+/// before that wait takes no time on a paused clock, and the wait is a little longer than
+/// this: a message that takes no time has reached its robot, and no answer has come.
+const WAITING: Duration = Duration::from_millis(45);
+
+/// The places inside a tick a fleet run is cut off at. Between them they tell apart all
+/// that the ledger and a robot can know of work the fleet has decided on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// An order's work is decided and written, and not sent.
+    Written,
+    /// Work is sent, and its answer awaited in the tick that sent it: nothing written
+    /// says it went out.
+    Sent,
+    /// An answer that work was taken is in, and not written.
+    Answered,
+}
 
 /// What was said and done, with the time since the bench began.
 struct Log {
@@ -111,13 +145,18 @@ struct Run {
 /// See the module.
 struct Bench {
     site: Site,
+    /// The chargers on the floor, by name, and where a robot stands at each.
+    chargers: Vec<(String, (f64, f64))>,
     robots: Vec<Arc<dyn BenchRobot>>,
+    witness: Arc<Witness>,
     ledger: MemoryLedger,
     run: Option<Run>,
     log: Arc<Log>,
     next_tick: tokio::time::Instant,
     /// The last the upstream heard of each order handed in.
     orders: BTreeMap<String, Option<OrderStatusReport>>,
+    /// The orders the upstream withdrew.
+    withdrawn: BTreeSet<String>,
     /// By unfinished order: all that shows it move, and since when it is the same.
     unmoved: HashMap<String, (String, Instant)>,
     /// The fleet may give work up: fail it, or hold it for a person.
@@ -126,27 +165,40 @@ struct Bench {
     legs: tokio::task::JoinHandle<()>,
 }
 
+impl Drop for Bench {
+    /// The robots would go on for as long as the test runs, at each bench's cost.
+    fn drop(&mut self) {
+        self.legs.abort();
+    }
+}
+
 impl Bench {
     /// The floor with its robots on it and no fleet yet.
     fn new(site: Site, robots: Vec<Arc<dyn BenchRobot>>, log: Arc<Log>) -> Self {
         let moved = robots.clone();
+        let witness = Arc::new(Witness::default());
+        let sees = Arc::clone(&witness);
         let legs = tokio::spawn(async move {
             let mut step = tokio::time::interval(STEP);
             loop {
                 step.tick().await;
                 for robot in &moved {
                     robot.step();
+                    sees.step(robot.id(), robot.standing());
                 }
             }
         });
         Self {
             site,
+            chargers: Vec::new(),
             robots,
+            witness,
             ledger: MemoryLedger::default(),
             run: None,
             log,
             next_tick: tokio::time::Instant::now(),
             orders: BTreeMap::new(),
+            withdrawn: BTreeSet::new(),
             unmoved: HashMap::new(),
             may_give_up: false,
             legs,
@@ -166,6 +218,7 @@ impl Bench {
         );
         fleet.await_handover(Duration::from_secs(30), None);
         let host = QueuedHost::new("mes", HostSystem::Mes);
+        self.ledger.connect(&host);
         fleet.set_host(Box::new(host.clone()));
         fleet.set_claim_window_ms(DEFAULT_CLAIM_WINDOW_MS);
         fleet.restore(self.ledger.read_back());
@@ -177,13 +230,18 @@ impl Bench {
         let roster = self.robots.iter().map(|r| r.declaration()).collect();
         self.fleet().apply_robot_roster(SOLUTION, roster, None);
         self.tick().await;
-        let world = self.site.world();
+        let mut world = self.site.world();
+        for (id, at) in &self.chargers {
+            let charger = StubCharger::new(id.as_str(), *at, 7_000.0);
+            world.parts.chargers.push(Box::new(charger));
+        }
         self.fleet().install_world(world);
         self.tick().await;
         for asked in self.fleet().unconnected_channels() {
             let layouts = self.fleet().bundle_shelf();
             let robot = self.robots.iter().find(|r| r.id() == asked.robot_id);
             let port = robot.expect("a robot of the roster").open(layouts);
+            let port = Box::new(WatchedPort::new(port, &self.witness));
             let session = RobotSession::new(port).with_serial_number(asked.serial_number);
             self.fleet().register_robot(session);
         }
@@ -195,46 +253,106 @@ impl Bench {
         self.fleet().begin_service(SOLUTION).expect("serves");
     }
 
-    /// Cuts the fleet run off after a tick the ledger holds, as a power cut
-    /// would: nobody is told, and what was on its way is lost.
+    /// Cuts the fleet run off as a power cut would: nobody is told, and what was on its
+    /// way is lost. Between two ticks the ledger holds all the last one decided.
     fn cut_fleet(&mut self) {
         self.log.note("--- the fleet is cut off");
-        for order in self.orders.keys() {
-            assert!(self.ledger.holds(order), "{order} is not in the ledger yet");
-        }
         self.run = None;
+        self.ledger.disconnect();
+        self.witness.forget_words();
         for robot in &self.robots {
             robot.close();
         }
         self.unmoved.clear();
     }
 
+    /// Ticks until a tick comes to `place`, and cuts the fleet run off there.
+    async fn cut_fleet_at(&mut self, place: Cut) {
+        let from = clock::now();
+        while !self.tick_up_to(Some(place)).await {
+            if clock::since(from) >= STANDS_STILL {
+                self.fail(&format!("no tick came to {place:?}"));
+            }
+        }
+        self.log.note(&format!("--- {place:?}"));
+        self.cut_fleet();
+    }
+
     fn fleet(&mut self) -> &mut FleetRuntime {
         &mut self.run.as_mut().expect("a fleet runs").fleet
+    }
+
+    /// The work held for a person.
+    fn held(&self) -> Vec<HeldMission> {
+        let run = self.run.as_ref().expect("a fleet runs");
+        run.fleet.held_missions()
     }
 
     /// The upstream hands `order` in.
     fn submit(&mut self, order: HostOrder) {
         self.log.note(&format!("the upstream orders {order:?}"));
         self.orders.insert(order.external_id.clone(), None);
+        let order = order.with_order_id(Uuid::new_v4());
+        self.witness.follow(&order, |place| {
+            let mut nodes = self.site.nodes.iter();
+            let node = nodes.find(|node| node.id == place);
+            let node = node.expect("an order names nodes of the site");
+            (node.position.x, node.position.y)
+        });
+        self.ledger.receive(&order);
         let run = self.run.as_ref().expect("a fleet runs");
-        run.host.submit(order.with_order_id(Uuid::new_v4()));
+        run.host.submit(order);
+    }
+
+    /// The upstream withdraws `order`.
+    fn withdraw(&mut self, order: &str) {
+        self.log.note(&format!("the upstream withdraws {order}"));
+        assert!(self.ledger.withdraw(order), "{order} has ended");
+        self.withdrawn.insert(order.to_owned());
+        self.run.as_ref().expect("a fleet runs").host.cancel(order);
+    }
+
+    /// What the upstream last heard of `order`.
+    fn state_of(&self, order: &str) -> Option<HostOrderState> {
+        self.orders[order].as_ref().map(|told| told.state)
     }
 
     fn is_completed(&self, order: &str) -> bool {
-        let told = self.orders[order].as_ref();
-        told.is_some_and(|told| told.state == HostOrderState::Completed)
+        self.state_of(order) == Some(HostOrderState::Completed)
     }
 
     /// Lets the next tick come and, with a fleet running, does what the server's
     /// loop does in one.
     async fn tick(&mut self) {
+        self.tick_up_to(None).await;
+    }
+
+    /// [`Self::tick`], which goes no further than `cut` if it comes there. Returns
+    /// whether it did.
+    async fn tick_up_to(&mut self, cut: Option<Cut>) -> bool {
         self.next_tick += TICK;
         tokio::time::sleep_until(self.next_tick).await;
         assert!(!self.legs.is_finished(), "a robot's step panicked");
-        let Some(run) = &mut self.run else { return };
+        let began = clock::now();
+        let Some(run) = &mut self.run else {
+            return false;
+        };
         run.fleet.retire_finished(&self.ledger.take_committed());
-        run.fleet.tick_gated(Some(&mut self.ledger)).await;
+        let written = (cut == Some(Cut::Written)).then(|| self.ledger.cut_once_written());
+        let tick = run.fleet.tick_gated(Some(&mut self.ledger));
+        let whole = match (cut, written) {
+            (Some(Cut::Written), Some(written)) => tokio::select! {
+                biased;
+                report = tick => Some(report),
+                () = written.notified() => None,
+            },
+            (Some(Cut::Sent), _) => tokio::time::timeout(WAITING, tick).await.ok(),
+            _ => Some(tick.await),
+        };
+        let Some(report) = whole else { return true };
+        if cut == Some(Cut::Answered) && report.dispatched > 0 {
+            return true;
+        }
         let offer = run
             .fleet
             .ledger_offer(|stamps| stamps.iter().map(|(order, _)| *order).collect());
@@ -251,13 +369,14 @@ impl Bench {
             }
         }
         for (order, told) in &mut self.orders {
-            let now = run.host.status_of(order);
-            if now.is_some() && now != *told {
+            let now = self.ledger.status_of(order);
+            if now.is_some() && now != told.as_ref() {
                 self.log.note(&format!("the upstream hears {now:?}"));
-                *told = now;
+                *told = now.cloned();
             }
         }
-        self.judge();
+        self.judge(began);
+        false
     }
 
     /// Ticks until `done`, which must come within `within`.
@@ -279,20 +398,37 @@ impl Bench {
         }
     }
 
-    /// Holds the fleet to the rules of the module.
-    fn judge(&mut self) {
+    /// Holds the fleet to the rules of the module after a tick that began at `began`.
+    fn judge(&mut self, began: Instant) {
         let Some(run) = &self.run else { return };
+        if let Some(why) = self.witness.take_broken() {
+            self.fail(&why);
+        }
         for told in self.orders.values().flatten() {
-            if told.state.is_final() && told.state != HostOrderState::Completed && !self.may_give_up
-            {
-                self.fail(&format!(
-                    "{} ended {:?} though nothing was wrong with its robot: {:?}, {:?}",
-                    told.external_id, told.state, told.end_reason, told.detail
-                ));
+            let order = &told.external_id;
+            if told.state == HostOrderState::Completed && !self.witness.was_delivered(order) {
+                self.fail(&format!("{order} is said to be done, and no robot did it"));
+            }
+            if !told.state.is_final() || told.state == HostOrderState::Completed {
+                continue;
+            }
+            let ended = format!(
+                "{order} ended {:?}: {:?}, {:?}",
+                told.state, told.end_reason, told.detail
+            );
+            if let Some(robot) = self.witness.carrier(order, began) {
+                self.fail(&format!("{ended}, its payload aboard robot {robot}"));
+            }
+            let withdrawn =
+                told.state == HostOrderState::Cancelled && self.withdrawn.contains(order);
+            if !withdrawn && !self.may_give_up {
+                self.fail(&format!("{ended}, though nothing was wrong with its robot"));
             }
         }
         let held = run.fleet.held_missions();
-        if !held.is_empty() && !self.may_give_up {
+        let mut unasked = held.iter();
+        let unasked = unasked.find(|held| !self.withdrawn.contains(&held.external_id));
+        if let Some(held) = unasked.filter(|_| !self.may_give_up) {
             self.fail(&format!(
                 "held though nothing was wrong with its robot: {held:?}"
             ));
@@ -302,6 +438,12 @@ impl Bench {
         let mut unmoved = HashMap::new();
         let robots: Vec<Uuid> = self.robots.iter().map(|robot| robot.id()).collect();
         for order in self.ledger.under_way(&robots) {
+            if held
+                .iter()
+                .any(|held| held.external_id == order.external_id)
+            {
+                continue;
+            }
             let mut shows = order.text;
             let mut about = vec![order.external_id.to_owned(), order.order_id.to_string()];
             for robot in self

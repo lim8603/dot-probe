@@ -1,10 +1,10 @@
 use super::super::charging::failed_charge_reason;
 use super::super::tests::{
-    RefusingCharger, carrier, charge_core, charge_input, charging_core, core_at_dock_with,
-    core_at_port, core_on_line, core_with_world, crossing, dispatched_to, dock_status,
-    en_route_to_dock, ending_of, equipment_port, event_names, fitted_input, handed_over,
-    held_transport, input, late_reporting, line_world, nav_mission_to, node, on_boot, order_state,
-    pinned, refusal, report, sent_to, square_zone, standing, stop_sent, task_mismatch,
+    RefusingCharger, announcing, carrier, charge_core, charge_input, charging_core,
+    core_at_dock_with, core_at_port, core_on_line, core_with_world, crossing, dispatched_to,
+    dock_status, en_route_to_dock, ending_of, equipment_port, event_names, fitted_input,
+    handed_over, held_transport, input, late_reporting, line_world, nav_mission_to, node, on_boot,
+    order_state, pinned, refusal, report, sent_to, square_zone, standing, stop_sent, task_mismatch,
     through_the_ledger, tick, transport_order, transport_past_the_pickup, two_way, wait_core,
     with_serial, with_upstream, work_wait_core,
 };
@@ -25,8 +25,8 @@ use super::super::{
     ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE,
     SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, STOP_WAITING_CODE, Settlement, SitePolicy,
     TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding,
-    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorldContext, WorldParts,
-    ZoneTaxonomy, congestion, node_constraint, restart_state,
+    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorkDone, WorldContext,
+    WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, CHARGE_HELD_LADEN_CODE, CONTRACT_VERSION, PAYLOAD_MISMATCH_CODE,
@@ -2062,6 +2062,7 @@ fn a_charger_whose_node_no_robot_may_stand_on_is_passed_over() {
         ("safety", charge_core_with(|_| {}, vec![safety])),
     ];
     for (why, mut core) in cases {
+        core.site.work_done = WorkDone::Stay;
         let robot = Uuid::new_v4();
         for _ in 0..2 {
             let d = core.begin_tick(&[charge_input(robot, 10.0, 0.0, true, 0.2, vec![])]);
@@ -2209,13 +2210,20 @@ fn a_robot_rebooted_on_its_way_to_charge_is_sent_again() {
         input.capabilities.add(capability::FULL_FIDELITY_STATE);
         input
     };
-    let d1 = core.begin_tick(&[on_boot(low(true), "b1", Some("b1"))]);
+    let d1 = core.begin_tick(&[handed_over(
+        low(true),
+        CONTRACT_VERSION,
+        &[capability::CHARGE_CONTACTOR],
+    )]);
     assert_eq!(d1.dispatches.len(), 1);
     let nav_task = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(nav_task, robot);
     core.finish_tick();
 
-    let mut back = on_boot(low(false), "b2", None);
+    let mut back = announcing(on_boot(low(false), "b2", None), "b2");
+    if let Some(announce) = back.handover.announce.as_mut() {
+        announce.capabilities = vec![capability::CHARGE_CONTACTOR.to_owned()];
+    }
     back.reported_task = Some(nav_task);
     back.reported_executing = None;
     let mut released = Vec::new();
@@ -2251,7 +2259,7 @@ fn a_robot_rebooted_on_its_charger_has_the_charger_stood_down_first() {
     let at = |x: f64, available: bool, events: Vec<RobotTaskEvent>| {
         let mut input = charge_input(robot, x, 0.0, available, 0.2, events);
         input.capabilities.add(capability::FULL_FIDELITY_STATE);
-        on_boot(input, "b1", Some("b1"))
+        handed_over(input, CONTRACT_VERSION, &[capability::CHARGE_CONTACTOR])
     };
     let d1 = core.begin_tick(&[at(0.0, true, vec![])]);
     let nav_task = d1.dispatches[0].task_uuid;
@@ -4780,4 +4788,36 @@ fn a_charge_ended_short_before_its_answer_stands_the_same_alarm() {
         };
         assert_eq!(alarm(false), alarm(true), "{error}");
     }
+}
+
+/// A charge trip whose way to its first node another robot stands on does not go
+/// out and is no failed charge: the robot keeps its charger and is sent once the
+/// way is free.
+#[test]
+fn a_charge_trip_waits_for_the_way_off_its_link_and_keeps_its_charger() {
+    let mut core = charge_core();
+    let robot = Uuid::new_v4();
+    let mut robots = [
+        handed_over(
+            charge_input(robot, 7.0, 0.0, true, 0.1, Vec::new()),
+            CONTRACT_VERSION,
+            &[capability::CHARGE_CONTACTOR],
+        ),
+        handed_over(
+            input(Uuid::new_v4(), 10.0, 0.0, false),
+            CONTRACT_VERSION,
+            &[],
+        ),
+    ];
+    for _ in 0..3 {
+        let held = core.begin_tick(&robots);
+        core.finish_tick();
+        assert!(held.dispatches.is_empty(), "{held:?}");
+    }
+    assert!(core.charge_assignments.contains_key(&robot));
+    assert!(!core.failed_charges.contains_key(&robot));
+    robots[1].position = (10.0, 30.0);
+    let sent = core.begin_tick(&robots);
+    assert_eq!(sent.dispatches.len(), 1, "{sent:?}");
+    assert_eq!(sent.dispatches[0].robot_id, robot);
 }

@@ -9,7 +9,8 @@ use super::super::{
     CONTRACT_VERSION, DriveTimes, EvidenceGrade, FleetCore, GradeTimes, HOLD_RESEND_EVERY_MS,
     Interrupt, Lanes, Overrides, ParkMove, RELEASE_LATENCY_MS, RobotInput, RouteGraph,
     RouteProgress, RouteRelease, SitePolicy, TaskBinding, TaskSpec, UNLIMITED_LINK_SPEED_MPS, Uuid,
-    WaitKind, WorldContext, ZONE_BOX_SLACK_M, ZoneBox, ZoneTaxonomy, door_spans, node_constraint,
+    WaitKind, WorkDone, WorldContext, ZONE_BOX_SLACK_M, ZoneBox, ZoneTaxonomy, door_spans,
+    node_constraint,
 };
 use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::capability;
@@ -203,6 +204,7 @@ fn a_route_out_of_a_safety_zone_does_not_come_back_in() {
 
     let (mission, _) = nav_mission_to("G");
     core.submit_mission(mission).unwrap();
+    core.site.work_done = WorkDone::Stay;
     let decision = core.begin_tick(&[input(Uuid::new_v4(), 1.0, 1.0, true)]);
     assert!(decision.dispatches.is_empty(), "{decision:?}");
 }
@@ -1135,7 +1137,9 @@ fn entry_pair_graph(round: bool) -> RouteGraph {
 fn route_from_e1(core: &mut FleetCore, robot: Uuid, other: RobotInput) -> Vec<String> {
     let spec = TaskSpec::new(Uuid::new_v4(), "navigate").with_target(TaskBinding::node("G"));
     let inputs = [input(robot, 0.0, 0.0, true), other];
-    core.plan_and_attach_route(robot, spec, &inputs).route
+    core.plan_and_attach_route(robot, spec, &inputs)
+        .expect("sent")
+        .route
 }
 
 /// A dispatch keeps round a lane whose far end another robot stands at,
