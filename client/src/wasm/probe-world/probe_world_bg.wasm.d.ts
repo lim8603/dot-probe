@@ -13,6 +13,7 @@ export const curveRoundedCorner: (a: number, b: number, c: number, d: number, e:
 export const curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
 export const driveLimits: (a: any, b: any) => [number, number, number];
 export const kernelIdentity: () => [number, number, number];
+export const polygonContains: (a: number, b: number, c: number, d: number) => number;
 export const wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
 export const wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];
 export const wasmworldmodel_isObstacle: (a: number, b: number, c: number) => number;

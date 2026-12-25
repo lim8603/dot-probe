@@ -142,6 +142,13 @@ export function driveLimits(robot: any, carried: any): any;
  */
 export function kernelIdentity(): any;
 
+/**
+ * Whether the point `x`, `y` lies in the polygon with the corners `vertices`,
+ * flat `[x0, y0, x1, y1, …]`, by the test the fleet puts a node in a zone by. A
+ * polygon with no corners contains no point.
+ */
+export function polygonContains(vertices: Float64Array, x: number, y: number): boolean;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -158,6 +165,7 @@ export interface InitOutput {
     readonly curveWithEnds: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly driveLimits: (a: any, b: any) => [number, number, number];
     readonly kernelIdentity: () => [number, number, number];
+    readonly polygonContains: (a: number, b: number, c: number, d: number) => number;
     readonly wasmworldmodel_equipmentById: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_equipmentsByType: (a: number, b: number, c: number) => [number, number, number];
     readonly wasmworldmodel_isObstacle: (a: number, b: number, c: number) => number;
