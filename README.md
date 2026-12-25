@@ -43,7 +43,7 @@ never against a real one.
 | State, errors, battery, safety state, connection, factsheet | Yes, shown and raised as alarms |
 | Map check (the robot must have the fleet's map enabled) | Yes |
 | Emergency stop from the fleet | No such command in the standard: the fleet asks for a pause and says so |
-| Ports and doors where the robot exchanges signals with equipment | No: the robot gets no such work |
+| Ports, chargers and doors where the robot exchanges signals with equipment | No: the robot gets no such work |
 | Zones (`zoneSet`, `responses`), corridors, map download, certificate update | Not yet |
 | `visualization` | Not read |
 | Robots that leave 10 s or more between two states | No: they get no work |
