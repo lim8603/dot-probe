@@ -50,7 +50,7 @@ import { newestFirst, placedOnFrameWall } from './fleetOpsHistory';
 export const TIMELINE_LIMIT = 200;
 
 /**
- * Identity key of a timeline event, used to drop boundary duplicates between seeded (recorded) and
+ * Identity key of a timeline event, used to drop boundary duplicates between listed (server) and
  * live events. Server events carry no stable id, so the key is built from observable fields.
  */
 function timelineKey(e: FleetEvent): string {
@@ -559,31 +559,6 @@ const fleetSlice = createSlice({
       state.unreadAlarms = 0;
     },
 
-    /**
-     * Seeds the timeline with recorded history on connect, so events from before connecting also
-     * reach the severity counts and the rewind markers; both derive from `timeline`, so this is the
-     * one lever. The events are the recorded `FleetEvent`s as is, never synthesized.
-     *
-     * Coexists with live unshifts: merges with the current timeline, **dedups** (recent window events
-     * may overlap the first live frame), sorts newest first on the wall clock and cuts to
-     * `TIMELINE_LIMIT`, so the newest (live) events stay in front even when the fleet restarted its sim
-     * clock inside the window; one event recorded without a wall clock sorts them all by sim time.
-     *
-     * The badge (`unreadAlarms`) is not raised; history from before connecting is context, not news.
-     *
-     * The payload is oldest first, as a recording holds it. The events of one tick share a clock,
-     * so the stable sort keeps them as given: they are reversed first, newest on top like a live
-     * frame's.
-     */
-    timelineSeeded(state, action: PayloadAction<FleetEvent[]>) {
-      const incoming = action.payload;
-      if (!Array.isArray(incoming) || incoming.length === 0) return;
-      const seen = new Set(state.timeline.map(timelineKey));
-      const fresh = incoming.filter((e) => !seen.has(timelineKey(e))).reverse();
-      if (fresh.length === 0) return;
-      state.timeline = newestFirst(state.timeline.concat(fresh), null).slice(0, TIMELINE_LIMIT);
-    },
-
     /** Clears the "show more" pages (on connect or date change). */
     opsMoreReset(state) {
       state.opsMore = { ...initialOpsMore };
@@ -600,19 +575,26 @@ const fleetSlice = createSlice({
      * against the live `timeline` and existing `older`, and keeps them newest first on the wall
      * clock, as the day's list spans fleet runs whose sim clocks each start over. No `next_cursor`
      * means today's list is fully pulled (count and list match).
+     *
+     * `first` marks the newest page, read on connect and again after the connection was down. One
+     * that reaches a row already held leaves the paging where it was; otherwise events lie between
+     * the two, so paging goes on from the new page. Rows held are kept either way: the fleet that
+     * answers after a pair switched over may not list them.
      */
     opsMorePageLoaded(
       state,
-      action: PayloadAction<{ rows: FleetEvent[]; nextCursor: number | null }>,
+      action: PayloadAction<{ rows: FleetEvent[]; nextCursor: number | null; first?: boolean }>,
     ) {
-      const { rows, nextCursor } = action.payload;
-      const seen = new Set(state.timeline.map(timelineKey));
-      state.opsMore.older.forEach((e) => seen.add(timelineKey(e)));
+      const { rows, nextCursor, first } = action.payload;
+      const held = new Set(state.opsMore.older.map(timelineKey));
+      const seen = new Set([...held, ...state.timeline.map(timelineKey)]);
       const fresh = rows.filter((e) => !seen.has(timelineKey(e)));
       state.opsMore.older = newestFirst(state.opsMore.older.concat(fresh), null);
-      state.opsMore.nextCursor = nextCursor;
+      if (!first || !rows.some((e) => held.has(timelineKey(e)))) {
+        state.opsMore.nextCursor = nextCursor;
+        state.opsMore.exhausted = nextCursor === null;
+      }
       state.opsMore.initialized = true;
-      state.opsMore.exhausted = nextCursor === null;
       state.opsMore.loading = false;
     },
 
@@ -787,7 +769,6 @@ export const {
   statusFilterToggled,
   alarmsAcknowledged,
   timelineCleared,
-  timelineSeeded,
   opsMoreReset,
   opsMoreLoading,
   opsMorePageLoaded,

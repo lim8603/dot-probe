@@ -55,7 +55,6 @@ import {
   seedPoseCleared,
   seedPoseSet,
   timelineCleared,
-  timelineSeeded,
   opsMoreReset,
   opsMoreLoading,
   opsMorePageLoaded,
@@ -94,7 +93,6 @@ import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
   fetchRewindManifest,
   fetchRewindMarks,
-  fetchRewindWindow,
   fetchRewindWindowAtWall,
   frameAt,
   isRecordingOff,
@@ -422,34 +420,6 @@ export default function FleetView() {
   const rewindUrl = useMemo(() => rewindUrlFrom(fleetWsUrl), [fleetWsUrl]);
   // Window length in seconds from the manifest, used exactly as the server states it.
   const rewindSpanSecs = useRef(30);
-  const simTimeRef = useRef(simTimeMs);
-  useEffect(() => {
-    simTimeRef.current = simTimeMs;
-  }, [simTimeMs]);
-
-  // Seed the timeline **once per floor** with the real recorded history. Once the floor's first frame
-  // sets the sim time, the recorded window reaching `max_span` back from it is loaded, so alarms from
-  // before connecting also reach the counts and the rewind markers; the reducer does not raise the
-  // badge. A 503 (recording not configured) or any other failure passes silently: seeding is an
-  // extra, not an error path.
-  const seededGenRef = useRef(-1);
-  useEffect(() => {
-    const gen = visitGenRef.current;
-    if (!liveReady || seededGenRef.current === gen || simTimeMs === null) return;
-    seededGenRef.current = gen;
-    const token = currentFleetToken();
-    if (!token) return;
-    const atMs = simTimeMs;
-    fetchRewindManifest(rewindUrl, token)
-      .then((manifest) => fetchRewindWindow(rewindUrl, token, atMs, manifest.max_span_secs))
-      .then((window) => {
-        if (visitGenRef.current === gen) dispatch(timelineSeeded(window.events));
-      })
-      .catch(() => {
-        // Recording not configured (503) and the like: skip silently.
-      });
-  }, [liveReady, simTimeMs, rewindUrl, dispatch]);
-
   // The live track: as long as the recording is kept, on the wall clock, with the stretches it holds
   // and the marks along it, read on connect and every 15 s while live. During rewind the last read
   // stands, as the track does. See ADR-042.
@@ -631,7 +601,13 @@ export default function FleetView() {
   // "Show more" for today's list (ADR-056): pulls today's events older than `timeline` from server
   // pages. `nextCursor` is kept in a ref (no effect re-creation) to continue with the next page, and
   // `exhausted` is set once everything is pulled, when count and list match exactly.
+  //
+  // The newest page is owed on each visit to a floor and each time the connection opens: the
+  // frames carry only what happens while connected, so an alarm that came and went before that is
+  // on this list alone. It stays owed until a read brings it, a retry by hand included.
   const opsCursorRef = useRef<number | null>(null);
+  const opsFirstPageOwedRef = useRef(true);
+  const opsReadRef = useRef(0);
   useEffect(() => {
     opsCursorRef.current = opsMore.nextCursor;
   }, [opsMore.nextCursor]);
@@ -639,22 +615,28 @@ export default function FleetView() {
     const token = currentFleetToken();
     if (!token || !shownLiveId) return;
     const gen = visitGenRef.current;
+    const first = opsFirstPageOwedRef.current;
+    // A page still on its way when the newest one is asked for would move the cursor past it.
+    const read = (opsReadRef.current += 1);
+    const current = () => visitGenRef.current === gen && opsReadRef.current === read;
     dispatch(opsMoreLoading());
     fetchTimelineList(opsBase, token, {
-      cursor: opsCursorRef.current ?? undefined,
+      cursor: first ? undefined : (opsCursorRef.current ?? undefined),
       limit: 100,
     })
       .then((page) => {
-        if (visitGenRef.current !== gen) return;
+        if (!current()) return;
+        opsFirstPageOwedRef.current = false;
         dispatch(
           opsMorePageLoaded({
             rows: page.rows.map(opsRowToEvent),
             nextCursor: page.next_cursor ?? null,
+            first,
           }),
         );
       })
       .catch((err: unknown) => {
-        if (visitGenRef.current === gen) dispatch(opsMoreFailed(err instanceof Error ? err.message : String(err)));
+        if (current()) dispatch(opsMoreFailed(err instanceof Error ? err.message : String(err)));
       });
   }, [opsBase, dispatch, shownLiveId]);
   // With no live solution the pages clear; a floor switch clears them in the slice. Each floor then
@@ -669,8 +651,16 @@ export default function FleetView() {
   useEffect(() => {
     if (!liveReady || opsInitGenRef.current === visitGenRef.current) return;
     opsInitGenRef.current = visitGenRef.current;
+    opsFirstPageOwedRef.current = true;
     loadMoreOps();
   }, [liveReady, loadMoreOps]);
+  // Each time the connection opens, the first of a visit too: that visit's own read may have been
+  // answered before the first frame came.
+  useEffect(() => {
+    if (!socketOpen || !liveReady) return;
+    opsFirstPageOwedRef.current = true;
+    loadMoreOps();
+  }, [socketOpen, liveReady, loadMoreOps]);
 
   /**
    * Entering rewind needs only the manifest (ADR-042); once the timeline stands, the prefetch effect

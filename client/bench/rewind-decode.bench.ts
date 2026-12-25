@@ -134,8 +134,6 @@ function serveRewind(entries: Entry[]): Promise<Server> {
     if (url.pathname === '/rewind/marks') return response.writeHead(200, headers).end('{"bucket_ms":1000,"buckets":[]}');
     if (url.pathname !== '/rewind/window') return response.writeHead(404, headers).end();
     const at = url.searchParams.get('at_wall_ms');
-    // The connect-time read asks by sim time from the latest frame on, where nothing is recorded yet.
-    if (at === null) return response.writeHead(200, headers).end('{"entries":[],"truncated":false}');
     // The same click asks for the same moment give or take a pixel, so one body serves every round.
     const key = String(Math.round(Number(at) / 1000));
     const body = zipped.get(key) ?? gzipSync(windowBody(entries, Number(at), sealedTo), { level: 1 });

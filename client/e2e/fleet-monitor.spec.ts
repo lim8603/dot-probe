@@ -235,6 +235,67 @@ test('monitor view - critical/warning/info count the alarms standing now, and op
   await expect(opsPanel.locator('[data-stat="warning"]')).toContainText('0');
 });
 
+test('monitor view - alarms from before connecting, or from while the connection was down, are on the list', async ({ page }) => {
+  const start = Date.now();
+  // The fleet's list as it stands at each read, newest first; the frames carry none of these.
+  const row = (id: number, kind: string, detail: string) => ({
+    id,
+    wall_ms: start + id * 1000,
+    sim_ms: 4200 + id * 1000,
+    kind,
+    category: 'Alarm',
+    grade: 'Critical',
+    robot_id: null,
+    detail,
+  });
+  const before = [row(-50, 'AlarmCleared', 'BEFORE cleared'), row(-60, 'AlarmRaised', 'BEFORE raised')];
+  let rows = before;
+  await page.route('**/timeline/list**', (route) => {
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': 'authorization',
+      'access-control-allow-methods': 'GET, OPTIONS',
+    };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    return route.fulfill({
+      status: 200,
+      headers,
+      contentType: 'application/json',
+      body: JSON.stringify({ window_from_ms: 0, window_to_ms: 1, rows, next_cursor: null }),
+    });
+  });
+  // Frames of a recording are large, and connecting needs none.
+  const windows: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/rewind/window')) windows.push(request.url());
+  });
+  let sockets = 0;
+  let drop: (() => void) | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    sockets += 1;
+    ws.send(frame({ wall_time_ms: start, events: [], alarms: ACTIVE_ALARMS }));
+    drop = () => void ws.close();
+  });
+  await page.goto('/fleet');
+
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.getByText('BEFORE raised')).toBeVisible();
+  await expect(opsPanel.getByText('BEFORE cleared')).toBeVisible();
+
+  // One comes and goes while nothing is connected; what was read before stays.
+  rows = [row(3, 'AlarmCleared', 'AWAY cleared'), row(2, 'AlarmRaised', 'AWAY raised'), ...before];
+  drop!();
+  await expect.poll(() => sockets, { timeout: 20_000 }).toBeGreaterThan(1);
+  await expect(opsPanel.getByText('AWAY raised')).toBeVisible();
+  await expect(opsPanel.getByText('AWAY cleared')).toBeVisible();
+  await expect(opsPanel.getByText('BEFORE raised')).toHaveCount(1);
+
+  // The ones still standing need no list: every frame carries them.
+  await page.locator('[data-chip="alarm"]').click();
+  await expect(opsPanel.locator('[data-stat="active"]')).toContainText('2');
+  expect(windows).toEqual([]);
+});
+
 test('monitor view - "load more" pulls earlier records from the server', async ({ page }) => {
   const row = (detail: string, sim: number) => ({
     id: sim,
@@ -420,83 +481,6 @@ test('monitor view - robots stopped behind one another are one alarm row, which 
   await queue.getByText(ko.alarm.queue.frontNoAlarm).click();
   await page.locator('[data-chip="robot"]').click();
   await expect(page.getByRole('option', { selected: true })).toContainText(stopped.serial_number);
-});
-
-test('monitor view - the timeline is seeded from recorded history on connect', async ({ page }) => {
-  // The live frame has no alarm events; any pre-connect alarm can only come from the seed.
-  await mockFleetSocket(page, frame({ events: [] }));
-
-  // Recording window: a frame carrying one Critical alarm raised before connect (sim 4200).
-  const seededAlarm = {
-    sim_time_ms: 3000,
-    kind: 'AlarmRaised',
-    category: 'Alarm',
-    robot_id: FAULT_ROBOT.robot_id,
-    mission_id: null,
-    order_id: null,
-    severity: 'Critical',
-    detail: 'SEED: pre-connect estop',
-  };
-  const entries = [
-    {
-      sim_time_ms: 3000,
-      kind: 'Frame',
-      payload: frame({ sim_time_ms: 3000, events: [seededAlarm] }),
-    },
-  ];
-  await page.route('**/rewind/**', (route) => {
-    if (route.request().method() === 'OPTIONS') {
-      return route.fulfill({
-        status: 204,
-        headers: {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'authorization',
-          'access-control-allow-methods': 'GET, OPTIONS',
-        },
-      });
-    }
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/rewind/manifest')) {
-      return route.fulfill({
-        status: 200,
-        headers: { 'access-control-allow-origin': '*' },
-        contentType: 'application/json',
-        body: JSON.stringify({
-          segments: [
-            {
-              file: 'rewind-0000000000000.mcap',
-              wall_start_ms: 1_700_000_003_000,
-              wall_from_ms: 1_700_000_003_000,
-              wall_to_ms: 1_700_000_004_200,
-              sim_from_ms: 3000,
-              sim_to_ms: 4200,
-              entries: 1,
-              seekable: true,
-              run: 0,
-              run_id: 0,
-            },
-          ],
-          has_live_tail: true,
-          default_span_secs: 30,
-          max_span_secs: 120,
-          current_run: null,
-          retention_secs: null,
-        }),
-      });
-    }
-    return route.fulfill({
-      status: 200,
-      headers: { 'access-control-allow-origin': '*' },
-      contentType: 'application/json',
-      body: JSON.stringify({ entries, truncated: false }),
-    });
-  });
-
-  await page.goto('/fleet');
-
-  // The full timeline carries the pre-connect alarm: a real recorded event, not a synthesized one.
-  const opsPanel = page.getByRole('region', { name: ko.ops.title });
-  await expect(opsPanel.getByText('SEED: pre-connect estop')).toBeVisible();
 });
 
 test('monitor view - a one-off fact reads as noted and stands as no alarm', async ({ page }) => {
