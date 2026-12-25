@@ -28,6 +28,10 @@ use crate::runtime::RobotDeclaration;
 /// How often the fleet's side looks for what is due, as its broker seat does.
 const LINK_TICK: Duration = Duration::from_millis(200);
 
+/// How long after its last word the broker takes a robot for gone: its keep-alive of 5 s,
+/// and half as long again.
+const GONE_AFTER: Duration = Duration::from_millis(7_500);
+
 /// What a scene sets of its robot.
 pub(super) struct VdaSpec {
     pub(super) serial: &'static str,
@@ -37,6 +41,21 @@ pub(super) struct VdaSpec {
     pub(super) lag: Duration,
     /// The most nodes its factsheet says it takes in an order and lists in a state.
     pub(super) most_nodes: Option<usize>,
+    /// Its charge at the start, %.
+    pub(super) charge: f64,
+}
+
+impl VdaSpec {
+    /// A robot at `at` with nothing particular about it.
+    pub(super) fn new(serial: &'static str, at: (f64, f64)) -> Self {
+        Self {
+            serial,
+            at,
+            lag: Duration::from_millis(100),
+            most_nodes: None,
+            charge: 100.0,
+        }
+    }
 }
 
 /// See the module. Clones are the same robot.
@@ -60,6 +79,8 @@ struct Body {
     headers: u32,
     /// The last state sent to the fleet run connected, and when.
     said: Option<(Events, Instant)>,
+    /// Since when it is out of reach of any fleet, and whether the broker noticed.
+    out_of_reach: Option<(Instant, bool)>,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -77,12 +98,13 @@ struct Seat {
 impl VdaRobot {
     pub(super) fn new(spec: &VdaSpec, log: &Arc<Log>) -> Self {
         let id = Uuid::new_v4();
-        let (serial, (x, y)) = (spec.serial, spec.at);
+        let (serial, (x, y), charge) = (spec.serial, spec.at, spec.charge);
         let roster = format!(
             "[fleet]\nbroker = \"none:0\"\n[[robots]]\nid = \"{id}\"\n\
              serial_number = \"{serial}\"\nstart = {{ x = {x:.3}, y = {y:.3}, map = \"{MAP}\" }}\n\
              maps = [{{ id = \"{MAP}\", version = \"1\" }}]\n\
-             maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n"
+             maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n\
+             start_charge = {charge:.1}\ncharge_per_second = 5.0\n"
         );
         let mut roster = Roster::parse(&roster, std::path::Path::new(".")).expect("a roster");
         Self {
@@ -95,6 +117,7 @@ impl VdaRobot {
                 seat: None,
                 headers: 0,
                 said: None,
+                out_of_reach: None,
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -109,6 +132,38 @@ impl VdaRobot {
     /// The last state a fleet got from it; null before the first.
     pub(super) fn heard(&self) -> Value {
         self.body().heard.clone()
+    }
+
+    /// Drives into a dead spot: nothing more gets to or from it, and what is on its way is
+    /// lost.
+    pub(super) fn lose_reach(&self) {
+        let mut body = self.body();
+        assert!(body.out_of_reach.is_none(), "it is out of reach");
+        body.note("is out of reach");
+        body.out_of_reach = Some((clock::now(), false));
+    }
+
+    /// Is in reach again, and connects anew.
+    pub(super) fn regain_reach(&self) {
+        let mut body = self.body();
+        assert!(body.out_of_reach.is_some(), "it is in reach");
+        body.note("is in reach again");
+        body.lose_messages();
+        body.out_of_reach = None;
+        body.said = None;
+    }
+
+    /// A person at the robot pauses it, or ends the pause.
+    pub(super) fn pause_by_hand(&self, pause: bool) {
+        let mut body = self.body();
+        let mut asked = json!(body.header());
+        let kind = if pause { "startPause" } else { "stopPause" };
+        let id = format!("panel-{}", asked["headerId"]);
+        asked["actions"] = json!([{
+            "actionType": kind, "actionId": id, "blockingType": "NONE", "actionParameters": [],
+        }]);
+        body.note(&format!("has a person at it: {kind}"));
+        body.robot.on_instant_actions(asked.to_string().as_bytes());
     }
 
     fn body(&self) -> MutexGuard<'_, Body> {
@@ -147,6 +202,18 @@ impl BenchRobot for VdaRobot {
         let mut body = self.body();
         body.robot.tick(STEP.as_secs_f64());
         if body.seat.is_none() {
+            return;
+        }
+        if let Some((since, noticed)) = body.out_of_reach {
+            body.lose_messages();
+            if !noticed && clock::since(since) >= GONE_AFTER {
+                body.out_of_reach = Some((since, true));
+                let mut gone = json!(body.header());
+                gone["connectionState"] = json!("CONNECTION_BROKEN");
+                let gone = gone.to_string().into_bytes();
+                body.at_link(|link, now| ((), link.hear("connection", &gone, now)));
+            }
+            body.tick_link();
             return;
         }
         body.speak();
@@ -229,6 +296,12 @@ impl Body {
     fn send(&mut self, topic: &'static str, message: &Value) {
         let payload = message.to_string().into_bytes();
         self.wire.send_up(Message { topic, payload });
+    }
+
+    /// Drops all that has got to either end.
+    fn lose_messages(&mut self) {
+        self.wire.take_up();
+        self.wire.take_down();
     }
 
     /// The robot says what it has to, when the virtual robot's own link would.

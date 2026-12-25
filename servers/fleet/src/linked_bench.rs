@@ -23,11 +23,15 @@
 //! - An order whose payload may be aboard ends in no failure and no cancel: it is held,
 //!   for a person to see to the payload.
 //! - No two robots are at the same task.
+//!
+//! And no two robots drive into each other: no robot of the bench has a scanner, which
+//! would stop it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use probe_charger::StubCharger;
 use probe_host_interface::{HostOrder, HostOrderState, HostSystem, OrderStatusReport};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -135,6 +139,8 @@ struct Run {
 /// See the module.
 struct Bench {
     site: Site,
+    /// The chargers on the floor, by name, and where a robot stands at each.
+    chargers: Vec<(String, (f64, f64))>,
     robots: Vec<Arc<dyn BenchRobot>>,
     witness: Arc<Witness>,
     ledger: MemoryLedger,
@@ -149,6 +155,13 @@ struct Bench {
     unmoved: HashMap<String, (String, Instant)>,
     /// Moves the robots, whether a fleet runs or not.
     legs: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Bench {
+    /// The robots would go on for as long as the test runs, at each bench's cost.
+    fn drop(&mut self) {
+        self.legs.abort();
+    }
 }
 
 impl Bench {
@@ -169,6 +182,7 @@ impl Bench {
         });
         Self {
             site,
+            chargers: Vec::new(),
             robots,
             witness,
             ledger: MemoryLedger::default(),
@@ -207,7 +221,11 @@ impl Bench {
         let roster = self.robots.iter().map(|r| r.declaration()).collect();
         self.fleet().apply_robot_roster(SOLUTION, roster, None);
         self.tick().await;
-        let world = self.site.world();
+        let mut world = self.site.world();
+        for (id, at) in &self.chargers {
+            let charger = StubCharger::new(id.as_str(), *at, 7_000.0);
+            world.parts.chargers.push(Box::new(charger));
+        }
         self.fleet().install_world(world);
         self.tick().await;
         for asked in self.fleet().unconnected_channels() {

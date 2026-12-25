@@ -11,6 +11,7 @@ use serde_json::json;
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
 use super::{Bench, Cut, Log, Site};
+use crate::clock;
 use crate::fleet_core::tests::{link, node, two_way};
 
 /// How long a scene's work may take; far past what any of them needs.
@@ -18,13 +19,13 @@ const PATIENCE: Duration = Duration::from_mins(4);
 /// How long the fleet is gone at a restart.
 const GONE: Duration = Duration::from_secs(2);
 
-/// Nodes `N0` to `N11` in a line, 5 m apart, driven both ways.
-fn line() -> Site {
+/// `count` nodes in a line, `N0` on, `apart` metres from one to the next, driven both ways.
+fn line_of(count: u32, apart: f64) -> Site {
     let name = |i: u32| format!("N{i}");
-    let nodes: Vec<RouteNode> = (0..12)
-        .map(|i| node(&name(i), 5.0 * f64::from(i), 0.0))
+    let nodes: Vec<RouteNode> = (0..count)
+        .map(|i| node(&name(i), apart * f64::from(i), 0.0))
         .collect();
-    let links: Vec<RouteLink> = (0..11)
+    let links: Vec<RouteLink> = (0..count - 1)
         .flat_map(|i| two_way(&format!("L{i}"), &name(i), &name(i + 1)))
         .collect();
     Site {
@@ -32,6 +33,11 @@ fn line() -> Site {
         links,
         policy: "",
     }
+}
+
+/// Nodes `N0` to `N11` in a line, 5 m apart, driven both ways.
+fn line() -> Site {
+    line_of(12, 5.0)
 }
 
 /// `P`, `M`, `X` and `D` in a line, all driven both ways, and `S` on a spur off `X`: a
@@ -85,25 +91,47 @@ fn lane_with_a_way_round() -> Site {
     }
 }
 
+/// `A`, `M`, `X` and `K` in a line, `A` further off than a robot drives in the time the
+/// fleet waits for its answer, and across the line at `X` a way from `B` to `C`, all
+/// driven both ways.
+fn crossing() -> Site {
+    Site {
+        nodes: vec![
+            node("A", -20.0, 0.0),
+            node("M", 10.0, 0.0),
+            node("X", 20.0, 0.0),
+            node("K", 30.0, 0.0),
+            node("B", 20.0, -10.0),
+            node("C", 20.0, 10.0),
+        ],
+        links: [("A", "M"), ("M", "X"), ("X", "K"), ("B", "X"), ("X", "C")]
+            .iter()
+            .flat_map(|(a, b)| two_way(&format!("{a}{b}"), a, b))
+            .collect(),
+        policy: "",
+    }
+}
+
 fn stands_at(robot: &VdaRobot, (x, y): (f64, f64)) -> bool {
     let at = robot.standing();
     (at.0 - x).hypot(at.1 - y) < 0.1
 }
 
-/// The fleet is cut off with a robot on the way down the line and started again;
-/// the robot does its work to the end. Returns the bench as that leaves it.
-async fn restarted_on_the_way(most_nodes: Option<usize>) -> Bench {
+/// The fleet is cut off with a robot on the way down the `line` to its end and started
+/// again; the robot does its work to the end. `in_parts` says that one message to it
+/// cannot take the whole way. Returns the bench as that leaves it.
+async fn restarted_on_the_way(line: Site, most_nodes: Option<usize>, in_parts: bool) -> Bench {
     let log = Log::new();
     let spec = VdaSpec {
-        serial: "VDA-01",
-        at: (0.0, 0.0),
-        lag: Duration::from_millis(100),
         most_nodes,
+        ..VdaSpec::new("VDA-01", (0.0, 0.0))
     };
     let robot = VdaRobot::new(&spec, &log);
-    let mut bench = Bench::new(line(), vec![Arc::new(robot.clone())], log);
+    let end = line.nodes.last().expect("nodes");
+    let (end, at) = (end.id.clone(), (end.position.x, end.position.y));
+    let mut bench = Bench::new(line, vec![Arc::new(robot.clone())], log);
     bench.start_fleet().await;
-    bench.submit(HostOrder::moving("O-1", "N11"));
+    bench.submit(HostOrder::moving("O-1", end.as_str()));
 
     bench
         .until(PATIENCE, "the robot is at N3", |_| {
@@ -112,9 +140,9 @@ async fn restarted_on_the_way(most_nodes: Option<usize>) -> Bench {
         .await;
     let ahead = robot.events().node_states;
     assert_eq!(
-        ahead.iter().any(|n| n.node_id == "N11"),
-        most_nodes.is_none(),
-        "it knows its whole way unless its limit keeps the end from it"
+        ahead.iter().any(|n| n.node_id == end),
+        !in_parts,
+        "it knows its whole way unless a limit keeps the end from it"
     );
     let orders = bench.ledger.under_way(&[robot.id()]);
     assert!(
@@ -129,7 +157,7 @@ async fn restarted_on_the_way(most_nodes: Option<usize>) -> Bench {
     bench
         .until(PATIENCE, "the order is done", |b| b.is_completed("O-1"))
         .await;
-    assert!(stands_at(&robot, (55.0, 0.0)), "{:?}", robot.standing());
+    assert!(stands_at(&robot, at), "{:?}", robot.standing());
     bench
 }
 
@@ -142,11 +170,9 @@ async fn an_order_is_done_by_its_robot_wherever_in_a_tick_the_fleet_is_cut_off()
         let log = Log::new();
         let robot = |serial, at| {
             let spec = VdaSpec {
-                serial,
-                at,
                 // It has the order before a tick stops waiting for its answer.
                 lag: Duration::ZERO,
-                most_nodes: None,
+                ..VdaSpec::new(serial, at)
             };
             VdaRobot::new(&spec, &log)
         };
@@ -182,7 +208,7 @@ async fn an_order_is_done_by_its_robot_wherever_in_a_tick_the_fleet_is_cut_off()
 
 #[tokio::test(start_paused = true)]
 async fn a_robot_drives_on_through_a_fleet_restart() {
-    let mut bench = restarted_on_the_way(None).await;
+    let mut bench = restarted_on_the_way(line(), None, false).await;
     let alarms: Vec<_> = bench.fleet().active_alarms().cloned().collect();
     assert!(alarms.is_empty(), "nothing is left standing: {alarms:?}");
 }
@@ -192,13 +218,7 @@ async fn a_robot_drives_on_through_a_fleet_restart() {
 #[tokio::test(start_paused = true)]
 async fn a_withdrawal_no_tick_carried_out_stands_after_a_restart() {
     let log = Log::new();
-    let spec = VdaSpec {
-        serial: "VDA-01",
-        at: (0.0, 0.0),
-        lag: Duration::from_millis(100),
-        most_nodes: None,
-    };
-    let robot = VdaRobot::new(&spec, &log);
+    let robot = VdaRobot::new(&VdaSpec::new("VDA-01", (0.0, 0.0)), &log);
     let mut bench = Bench::new(line(), vec![Arc::new(robot.clone())], log);
     bench.start_fleet().await;
     bench.submit(HostOrder::moving("O-1", "N11"));
@@ -227,15 +247,7 @@ async fn a_withdrawal_no_tick_carried_out_stands_after_a_restart() {
 /// Two robots on [`line_with_a_spur`]: one nearer to `M`, where payloads are taken up,
 /// the other nearer to `D`, where they go.
 fn carrier_and_another(log: &Arc<Log>) -> (VdaRobot, VdaRobot, Vec<Arc<dyn BenchRobot>>) {
-    let robot = |serial, at| {
-        let spec = VdaSpec {
-            serial,
-            at,
-            lag: Duration::from_millis(100),
-            most_nodes: None,
-        };
-        VdaRobot::new(&spec, log)
-    };
+    let robot = |serial, at| VdaRobot::new(&VdaSpec::new(serial, at), log);
     let (carrier, other) = (robot("VDA-A", (-5.0, 0.0)), robot("VDA-B", (10.0, 5.0)));
     let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(carrier.clone()), Arc::new(other.clone())];
     (carrier, other, robots)
@@ -373,23 +385,27 @@ async fn a_payload_withdrawn_on_its_way_is_held_through_a_fleet_restart() {
 /// alone, so it cannot say the rest to the fleet started next.
 #[tokio::test(start_paused = true)]
 async fn a_robot_that_takes_few_nodes_drives_on_through_a_fleet_restart() {
-    restarted_on_the_way(Some(4)).await;
+    restarted_on_the_way(line(), Some(4), true).await;
 }
 
-/// A robot blocked short of the lane is called off its drive, to be sent round. It
-/// gives the order up, and the fleet is cut off before it hears so. The next run has
-/// nobody's word on that order but the robot's list of what it was asked.
+/// The same with no limit of the robot's own, on a way longer than the hundred nodes any
+/// message to one takes.
 #[tokio::test(start_paused = true)]
-async fn an_order_given_up_unheard_goes_out_again() {
+async fn a_robot_on_a_way_of_many_nodes_drives_on_through_a_fleet_restart() {
+    restarted_on_the_way(line_of(130, 1.0), None, true).await;
+}
+
+/// A robot blocked short of the lane is called off its drive, to be sent round, and has
+/// given the order up: the fleet has not heard it yet. Returns the bench, that robot and
+/// the one in its way.
+async fn given_up_unheard() -> (Bench, VdaRobot, VdaRobot) {
     let log = Log::new();
     let robot = |serial, at| {
         let spec = VdaSpec {
-            serial,
-            at,
             // Longer than a tick: a tick then falls between what the robot does and
             // the fleet's hearing of it.
             lag: Duration::from_millis(300),
-            most_nodes: None,
+            ..VdaSpec::new(serial, at)
         };
         VdaRobot::new(&spec, &log)
     };
@@ -434,7 +450,14 @@ async fn an_order_given_up_unheard_goes_out_again() {
         marks.is_some_and(|marks| marks.contains(task)),
         "the ledger holds why the drive was called off: {marks:?}"
     );
+    (bench, blocked, in_the_way)
+}
 
+/// The fleet is cut off before it hears that a robot gave its order up. The next run has
+/// nobody's word on that order but the robot's list of what it was asked.
+#[tokio::test(start_paused = true)]
+async fn an_order_given_up_unheard_goes_out_again() {
+    let (mut bench, blocked, _) = given_up_unheard().await;
     bench.cut_fleet();
     bench.pass(GONE).await;
     bench.start_fleet().await;
@@ -444,4 +467,317 @@ async fn an_order_given_up_unheard_goes_out_again() {
         })
         .await;
     assert!(stands_at(&blocked, (8.0, 0.0)), "{:?}", blocked.standing());
+}
+
+/// The same, and a person has paused the robot meanwhile. It stands for longer than a
+/// restarted fleet waits for work to be claimed, with nothing more to say of the order.
+#[tokio::test(start_paused = true)]
+async fn an_order_given_up_unheard_waits_for_its_robot_while_a_person_pauses_it() {
+    let (mut bench, blocked, _) = given_up_unheard().await;
+    bench.cut_fleet();
+    blocked.pause_by_hand(true);
+    bench.pass(GONE).await;
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(80)).await;
+    assert!(stands_at(&blocked, (-4.0, 0.0)), "{:?}", blocked.standing());
+    blocked.pause_by_hand(false);
+    bench
+        .until(PATIENCE, "both orders are done", |b| {
+            b.is_completed("A-1") && b.is_completed("B-1")
+        })
+        .await;
+    assert!(stands_at(&blocked, (8.0, 0.0)), "{:?}", blocked.standing());
+}
+
+/// The fleet hears that a robot gave its first drive up and is cut off as the drive is to
+/// go out again. That robot is out of reach of the next run: nothing is aboard it, so
+/// another robot does the order.
+#[tokio::test(start_paused = true)]
+async fn a_first_drive_given_up_before_a_restart_waits_for_no_robot() {
+    let (mut bench, blocked, other) = given_up_unheard().await;
+    bench.cut_fleet_at(Cut::Written).await;
+    assert!(
+        bench
+            .ledger
+            .under_way(&[])
+            .iter()
+            .any(|order| order.external_id == "A-1" && order.text.contains("Pending")),
+        "the drive is to go out again"
+    );
+    blocked.lose_reach();
+    bench.pass(GONE).await;
+    bench.start_fleet().await;
+    bench
+        .until(PATIENCE, "both orders are done", |b| {
+            b.is_completed("A-1") && b.is_completed("B-1")
+        })
+        .await;
+    assert!(stands_at(&other, (8.0, 0.0)), "{:?}", other.standing());
+}
+
+/// A robot goes out of reach with the drive to a payload just taken, and its answer never
+/// comes. It is at the payload, loaded, when it is heard again: the drive that takes the
+/// payload on is its own, not the nearer robot's.
+#[tokio::test(start_paused = true)]
+async fn the_robot_that_drove_to_the_payload_out_of_reach_takes_it_on() {
+    let log = Log::new();
+    let (carrier, other, robots) = carrier_and_another(&log);
+    let mut bench = Bench::new(line_with_a_spur(), robots, log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "M", "D", "pallet"));
+    bench
+        .until(PATIENCE, "the robot has the drive", |_| {
+            !carrier.events().order_id.is_empty()
+        })
+        .await;
+    carrier.lose_reach();
+    // Past the ten seconds the fleet waits for an answer.
+    bench.pass(Duration::from_secs(15)).await;
+    assert!(stands_at(&carrier, (0.0, 0.0)), "{:?}", carrier.standing());
+    carrier.regain_reach();
+    bench
+        .until(PATIENCE, "the payload is where it goes", |b| {
+            b.is_completed("T-1")
+        })
+        .await;
+    assert!(stands_at(&carrier, (20.0, 0.0)), "{:?}", carrier.standing());
+    assert!(stands_at(&other, (10.0, 5.0)), "{:?}", other.standing());
+}
+
+/// The fleet is cut off while it waits for the answer to a drive its robot has taken, and
+/// that robot is out of reach as the next run starts: the drive goes to no other robot
+/// meanwhile.
+#[tokio::test(start_paused = true)]
+async fn a_drive_awaiting_its_answer_at_a_restart_stays_with_its_robot() {
+    let log = Log::new();
+    let robot = |serial, at| {
+        let spec = VdaSpec {
+            // Its answer takes longer than the tick that follows the drive.
+            lag: Duration::from_millis(300),
+            ..VdaSpec::new(serial, at)
+        };
+        VdaRobot::new(&spec, &log)
+    };
+    let (near, other) = (robot("VDA-01", (0.0, 0.0)), robot("VDA-02", (10.0, 5.0)));
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(near.clone()), Arc::new(other.clone())];
+    let mut bench = Bench::new(line_with_a_spur(), robots, log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::moving("O-1", "P"));
+    bench
+        .until(PATIENCE, "the robot has the drive", |_| {
+            !near.events().order_id.is_empty()
+        })
+        .await;
+    let heard = near.heard();
+    assert_eq!(heard["orderId"], json!(""), "the fleet has not heard so");
+    bench.cut_fleet();
+    near.lose_reach();
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(1)).await;
+    assert!(
+        near.events().driving,
+        "it is on its way when it is heard again"
+    );
+    near.regain_reach();
+    bench
+        .until(PATIENCE, "the order is done", |b| b.is_completed("O-1"))
+        .await;
+    assert!(stands_at(&near, (-5.0, 0.0)), "{:?}", near.standing());
+    assert!(other.events().order_id.is_empty(), "one robot does it");
+}
+
+/// The upstream withdraws an order whose robot has it, before the fleet heard that robot's
+/// answer. The robot is told to stop, its answer takes nothing up, and it is free for the
+/// next order.
+#[tokio::test(start_paused = true)]
+async fn an_order_withdrawn_before_its_answer_is_taken_up_by_nothing() {
+    let log = Log::new();
+    let spec = VdaSpec {
+        lag: Duration::from_millis(300),
+        ..VdaSpec::new("VDA-01", (0.0, 0.0))
+    };
+    let robot = VdaRobot::new(&spec, &log);
+    let mut bench = Bench::new(line(), vec![Arc::new(robot.clone())], log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::moving("O-1", "N11"));
+    bench
+        .until(PATIENCE, "the robot has the drive", |_| {
+            !robot.events().order_id.is_empty()
+        })
+        .await;
+    assert_eq!(
+        robot.heard()["orderId"],
+        json!(""),
+        "and the fleet no answer"
+    );
+    bench.withdraw("O-1");
+    bench
+        .until(Duration::from_secs(1), "the robot is told to stop", |_| {
+            let mut asked = robot.events().instant_action_states.into_iter();
+            asked.any(|a| a.action_type == "cancelOrder")
+        })
+        .await;
+    bench.pass(Duration::from_secs(5)).await;
+    assert_eq!(bench.state_of("O-1"), Some(HostOrderState::Cancelled));
+    bench.submit(HostOrder::moving("O-2", "N0"));
+    bench
+        .until(PATIENCE, "the robot does its next order", |b| {
+            b.is_completed("O-2")
+        })
+        .await;
+}
+
+/// The same for the drive that takes a payload on: the order is held, and the robot
+/// stands with the payload instead of driving on with it.
+#[tokio::test(start_paused = true)]
+async fn a_payloads_drive_withdrawn_before_its_answer_is_held_where_it_stands() {
+    let log = Log::new();
+    let spec = VdaSpec {
+        lag: Duration::from_millis(300),
+        ..VdaSpec::new("VDA-01", (0.0, 0.0))
+    };
+    let robot = VdaRobot::new(&spec, &log);
+    let mut bench = Bench::new(line(), vec![Arc::new(robot.clone())], log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "N1", "N11", "pallet"));
+    bench
+        .until(PATIENCE, "the robot has the payload's drive", |_| {
+            let events = robot.events();
+            events.last_node_id == "N1" && !events.node_states.is_empty()
+        })
+        .await;
+    bench.withdraw("T-1");
+    bench
+        .until(PATIENCE, "the payload is held", |b| b.held().len() == 1)
+        .await;
+    bench.pass(Duration::from_secs(40)).await;
+    let at = robot.standing().0;
+    assert!(at < 15.0, "it was told to stop: {at}");
+}
+
+/// Two robots at the [`crossing`]: one just got the drive from `A` over `X` to `K`, to
+/// charge there or for an order, and the fleet has not heard so; one stands at `B`.
+async fn about_to_cross(charges: bool) -> (Bench, VdaRobot, VdaRobot) {
+    let log = Log::new();
+    let spec = VdaSpec {
+        charge: if charges { 25.0 } else { 100.0 },
+        ..VdaSpec::new("VDA-01", (-20.0, 0.0))
+    };
+    let first = VdaRobot::new(&spec, &log);
+    let other = VdaRobot::new(&VdaSpec::new("VDA-02", (20.0, -10.0)), &log);
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(first.clone()), Arc::new(other.clone())];
+    let mut bench = Bench::new(crossing(), robots, log);
+    bench.chargers = vec![("dock".to_owned(), (30.0, 0.0))];
+    bench.start_fleet().await;
+    if !charges {
+        bench.submit(HostOrder::moving("O-1", "K").pinned_to(Some("VDA-01".to_owned())));
+    }
+    bench
+        .until(PATIENCE, "the robot has its drive", |_| {
+            !first.events().order_id.is_empty()
+        })
+        .await;
+    assert_eq!(
+        first.heard()["orderId"],
+        json!(""),
+        "and the fleet no answer"
+    );
+    (bench, first, other)
+}
+
+/// The upstream orders the other robot from `B` over the crossing. It is not let onto the
+/// crossing while the first may still drive onto it. A first robot out of reach is in
+/// reach again after `out_for`. Returns how near the two came to each other.
+async fn crosses_behind(
+    bench: &mut Bench,
+    first: &VdaRobot,
+    other: &VdaRobot,
+    out_for: Option<Duration>,
+) -> f64 {
+    bench.submit(HostOrder::moving("O-2", "C").pinned_to(Some("VDA-02".to_owned())));
+    let from = clock::now();
+    let mut out_for = out_for;
+    let mut nearest = f64::INFINITY;
+    while !bench.is_completed("O-2") {
+        assert!(clock::since(from) < PATIENCE, "the other gets across");
+        if out_for
+            .take_if(|out_for| clock::since(from) >= *out_for)
+            .is_some()
+        {
+            first.regain_reach();
+        }
+        bench.tick().await;
+        let (at, others) = (first.standing(), other.standing());
+        nearest = nearest.min((at.0 - others.0).hypot(at.1 - others.1));
+        let onto_crossing = |robot: &VdaRobot| {
+            let mut ahead = robot.events().node_states.into_iter();
+            ahead.any(|node| node.node_id == "X" && node.released)
+        };
+        if onto_crossing(first) && onto_crossing(other) {
+            bench.fail("both robots are let onto the crossing");
+        }
+    }
+    nearest
+}
+
+/// A robot drives over the crossing out of reach, its answer to the drive still to come.
+/// The way it was sent on is kept, whether it is heard again on that way or only once its
+/// answer was given up on.
+#[tokio::test(start_paused = true)]
+async fn a_robot_out_of_reach_keeps_the_crossing_it_drives_over() {
+    for charges in [true, false] {
+        for out_for in [6, 13] {
+            let (mut bench, first, other) = about_to_cross(charges).await;
+            first.lose_reach();
+            let out_for = Some(Duration::from_secs(out_for));
+            crosses_behind(&mut bench, &first, &other, out_for).await;
+        }
+    }
+}
+
+/// The same with the fleet cut off, before it heard the robot's answer or after, and gone
+/// for each of the seconds in `gone`. The next run keeps the way the robot was sent on,
+/// whether it hears it at once or not at all for a while.
+async fn restarted_over_the_crossing(gone: &[u64]) {
+    for charges in [true, false] {
+        for (answered, in_reach) in [(true, true), (true, false), (false, true), (false, false)] {
+            for &gone in gone {
+                let (mut bench, first, other) = about_to_cross(charges).await;
+                if answered {
+                    bench
+                        .until(PATIENCE, "the fleet has the answer", |b| {
+                            let unanswered = b.ledger.fleet_state(first.id(), "unanswered");
+                            first.heard()["orderId"] != json!("") && unanswered.is_none()
+                        })
+                        .await;
+                }
+                bench.cut_fleet();
+                if !in_reach {
+                    first.lose_reach();
+                }
+                bench.pass(Duration::from_secs(gone)).await;
+                bench.start_fleet().await;
+                let out_for = (!in_reach).then_some(Duration::from_secs(20));
+                let nearest = crosses_behind(&mut bench, &first, &other, out_for).await;
+                assert!(
+                    nearest > 5.0,
+                    "charges {charges}, answered {answered}, in reach {in_reach}, gone {gone} s: {nearest:.1} m apart"
+                );
+            }
+        }
+    }
+}
+
+/// The robot is still far from the crossing as the next run starts, or about to come to it
+/// just as the other would from where it stands.
+#[tokio::test(start_paused = true)]
+async fn a_restarted_fleet_keeps_the_crossing_a_robot_drives_over() {
+    restarted_over_the_crossing(&[0, 12]).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "takes half a minute: every second of the drive to the crossing"]
+async fn a_restarted_fleet_keeps_the_crossing_whenever_it_starts() {
+    let gone: Vec<u64> = (0..14).collect();
+    restarted_over_the_crossing(&gone).await;
 }

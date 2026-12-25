@@ -21,6 +21,9 @@ use crate::clock;
 
 /// How near a place a robot that stands there is, m.
 const NEAR_M: f64 = 0.3;
+/// Two robots whose centres are nearer than this are in one another whichever way they
+/// face, m: every robot of the bench is 0.8 m wide or more.
+const WIDTH_M: f64 = 0.8;
 
 /// See the module.
 #[derive(Default)]
@@ -97,6 +100,11 @@ impl Witness {
             |a: (f64, f64), b: (f64, f64), within: f64| (a.0 - b.0).hypot(a.1 - b.1) < within;
         let mut seen = self.seen();
         let was = seen.was_at.insert(robot, at);
+        let mut others = seen.was_at.iter().filter(|(other, _)| **other != robot);
+        if let Some((other, _)) = others.find(|(_, its)| near(**its, at, WIDTH_M)) {
+            let why = format!("robots {other} and {robot} drove into each other at {at:?}");
+            seen.broken.get_or_insert(why);
+        }
         if !was.is_some_and(|was| near(was, at, 1e-6)) {
             return;
         }
