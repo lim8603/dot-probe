@@ -637,18 +637,18 @@ Slice 0 의 임시 2D 캔버스(`CanvasRenderer`)는 배경 타일·오버레이
 
 ### 6.1 클라이언트에서 사용하는 WASM 크레이트
 
-| 크레이트 | 용도 | 주요 API |
-|---------|------|---------|
-| `probe-world` | IR 파싱, 좌표 변환, Zone 질의, 충돌 검사 | `parse_world_pack()`, `query_zones()`, `check_collision()`, `transform_coords()` |
-| `probe-event` | ProbeEvent 타입 공유, KPI 표시 로직 | `ProbeEvent` enum, `format_event()`, `calculate_kpi()` |
+| 크레이트 | 용도 | 콘솔이 지금 부르는 것 | 바인딩만 있는 것 |
+|---------|------|---------|---------|
+| `probe-world` (`probe-math` · `probe-motion` 을 함께 묶음) | 링크 곡선 · 주행 한계 · 지도 질의 | 곡선 여덟(`curvePolyline` · `curveFacts` · `curveHeadings` 등 · 편집기와 관제 지도) · `driveLimits`(주행 제한값 미리보기) · `kernelIdentity`(시험) | `WasmWorldModel`(구역 · 설비 · 최단 경로 · 통행 가능) · `WasmWorldPack`(해시 · 읽기) |
+| `probe-event` | 이벤트 기록과 실행 묶음 읽기 | 없음 — 관제의 타임라인은 서버가 펼친 꼴(OpenAPI 생성 타입)로 받는다. 처음 쓰는 화면 = 실행 묶음 재생(§3.4.1 · TASK-062) | `WasmEventLog`(기간 · 종류로 고르기) · `parseRunBundle` |
 
 **같은 판정 = 같은 시뮬레이션(ADR-112)** — 콘솔과 서버가 같은 검출 · 평가 코드를 쓰게 하려고 WASM 으로 공유한다 · 콘솔에서 같은 판정을 따로 구현하지 않는다 · 콘솔이 아직 부르지 않는 바인딩도 설계의 일부.
 
 ### 6.2 WASM 빌드 및 로딩
 
 ```
-core/probe-world/ → wasm-pack build --target web → client/src/wasm/probe-world/
-core/probe-event/ → wasm-pack build --target web → client/src/wasm/probe-event/
+core/probe-world/ → npm run gen:wasm → client/src/wasm/probe-world/ (커밋함 · 소스 해시를 vitest 가 대조)
+core/probe-event/ → CI 가 빌드만 함 — 콘솔이 쓰기 시작할 때 client/src/wasm/probe-event/ 를 만든다
 ```
 
 | 항목 | 값 |
