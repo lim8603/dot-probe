@@ -150,6 +150,11 @@ impl FleetCore {
         tracing::warn!(robot = %input.robot_id, task = %task_id, door = %door.equipment_id, stage = door.stage, "the robot could not open a door in front of it: its task goes out again round the door");
         self.forget_cancels(*task_id);
         self.door_detours.insert(*task_id, avoid);
+        let why = alarm_params([
+            ("variant", "door".to_owned()),
+            ("door", door.equipment_id.clone()),
+        ]);
+        self.note_route_changed(input.robot_id, why);
         self.goes_again(input.robot_id, *task_id);
         self.end_route(input.robot_id, *task_id);
         true
