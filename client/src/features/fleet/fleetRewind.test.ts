@@ -16,6 +16,7 @@ import {
 } from './fleetRewind';
 import { recordedWallMs } from './fleetOpsHistory';
 import { FleetRequestError } from './fleetRest';
+import reducer, { rewindEntered, rewindWindowLoaded } from './fleetSlice';
 import type { FleetUpdate, RewindEntry, RewindManifest, RewindSegment } from './fleetTypes';
 
 function frameEntry(t: number, update: Partial<FleetUpdate>): RewindEntry {
@@ -75,6 +76,18 @@ describe('windowFromEntries', () => {
     ]);
     expect(window.events.map(recordedWallMs)).toEqual([W, W - 5_000]);
     expect(window.frames.map((f) => f.wall)).toEqual([W]);
+  });
+
+  it('is stored without the store walking every value of its frames', () => {
+    // The store freezes what it walks, so an array inside a frame left unfrozen was not visited.
+    const W = 1_700_000_060_000;
+    const event = { sim_time_ms: 120_000, kind: 'MissionStarted', category: 'Mission' };
+    const window = windowFromEntries([frameEntry(120_000, { wall_time_ms: W, events: [event as never] })]);
+    const entered = reducer(undefined, rewindEntered({ fromMs: W, toMs: W, spans: [] }));
+    const { frames, events } = reducer(entered, rewindWindowLoaded(window)).rewind;
+    expect(frames).toBe(window.frames);
+    expect(events).toBe(window.events);
+    expect(Object.isFrozen(frames[0].update.robots)).toBe(false);
   });
 });
 

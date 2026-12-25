@@ -90,7 +90,13 @@ export interface RewindWindow {
   truncated: boolean;
 }
 
-/** Builds a window from the parseable `Frame` entries of a response. */
+/**
+ * Builds a window from the parseable `Frame` entries of a response.
+ *
+ * Both arrays are frozen. The store deep-freezes what a reducer is given unless it is frozen
+ * already, and a window of a large fleet holds millions of values: walking them stops the screen
+ * for longer than parsing the response does. Nothing writes to a window once it is built.
+ */
 export function windowFromEntries(entries: RewindEntry[], truncated = false): RewindWindow {
   const frames: RewindFrame[] = [];
   const events: FleetEvent[] = [];
@@ -108,6 +114,8 @@ export function windowFromEntries(entries: RewindEntry[], truncated = false): Re
     frames.push({ t: entry.sim_time_ms, wall, update });
     events.push(...placedOnFrameWall(update.events, wall));
   }
+  Object.freeze(frames);
+  Object.freeze(events);
   return { frames, events, truncated };
 }
 
