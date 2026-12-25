@@ -290,7 +290,7 @@ impl FleetCore {
     /// its work, not a charger, and the count starts when the work ends.
     ///
     /// It names, as `holders`, the robots with nothing to do that stand on the
-    /// chargers it could charge at: they found nowhere to go (see
+    /// chargers it could charge at: they found nowhere to go, or stay (see
     /// [`Self::send_charged_to_wait`]), and this is the one alarm of it.
     fn charge_waiting_alarm(
         &mut self,
@@ -368,8 +368,7 @@ impl FleetCore {
             holders.sort_unstable();
             let holders = holders.join(", ");
             message = format!(
-                "{message}; {holders} stand on chargers with nothing to do and nowhere to go \
-                 — move them or free a place for them"
+                "{message}; {holders} stand on chargers with nothing to do — move them off"
             );
             params.insert("holders".to_owned(), holders);
         }
