@@ -1299,7 +1299,11 @@ impl FleetCore {
     /// the drive there, or on neither task, answers at once. A margin covers a
     /// slow link and an answer still on its way, so a robot heard on neither
     /// task is not let go before the event that ends the cycle with its reason. Nor is one
-    /// that may be on its way to the charger and not say so ([`Self::may_work_unsaid`]).
+    /// that may be on its way to the charger and not say so ([`Self::may_work_unsaid`]),
+    /// before it stands: the way it was let drive there is let go with the cycle. One with
+    /// no such way drives about without its charge, and is waited for no longer than any
+    /// that leaves its work out by a slip ([`Self::drives_unsaid_for_long`]): it is then
+    /// told to stand and named, and its charger is another's.
     ///
     /// The charger is released, and both tasks count as ended: the cycle may
     /// have been stopped on its way, with the drive the task to stop. A robot
@@ -1319,8 +1323,12 @@ impl FleetCore {
         } else {
             0
         };
+        let on_its_way = || {
+            self.may_work_unsaid(input)
+                && (self.routes.contains_key(&robot_id) || !self.drives_unsaid_for_long(robot_id))
+        };
         if self.clock.sim_time_ms().saturating_sub(since) <= protocol_ms + HANDSHAKE_STOP_MARGIN_MS
-            || !input.silent && self.may_work_unsaid(input)
+            || !input.silent && on_its_way()
         {
             return;
         }

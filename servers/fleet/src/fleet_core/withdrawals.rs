@@ -63,6 +63,15 @@ pub(super) struct UnsaidDrive {
     since: u64,
     /// When (sim ms) it was last heard to drive so.
     last: u64,
+    /// Since when (sim ms) its speed alone says so, its place staying.
+    by_speed: u64,
+}
+
+impl UnsaidDrive {
+    /// Whether for `window` ms its speed alone has said that it drives.
+    const fn by_speed_alone(&self, window: u64) -> bool {
+        self.last.saturating_sub(self.by_speed) >= window
+    }
 }
 
 /// What a robot is heard to say of a task taken away from it.
@@ -197,25 +206,50 @@ impl FleetCore {
     ///
     /// Every judgement that takes work from a robot for its silence asks this first, so
     /// none hands the work on, ends its order or lets its way go while another waits.
+    ///
+    /// One whose place has stayed while its speed alone says it moves, for the window that
+    /// takes lost work for lost, stands: its speed is wrong, and nothing else would ever
+    /// say so. One whose place moves or does not tell is waited for as long as it does:
+    /// the watch on a robot that moves on its own tells it to stand and calls a person
+    /// ([`Self::drives_unsaid_for_long`]).
     pub(super) fn may_work_unsaid(&self, input: &RobotInput) -> bool {
-        let moves = !stands_still(input) || input.placing.motion != PlaceMotion::Stands;
+        let stays = !place_moves(input)
+            && self
+                .unsaid_drives
+                .get(&input.robot_id)
+                .is_some_and(|drive| drive.by_speed_alone(self.lost_work_window_ms));
+        !stays && self.moves_unsaid(input)
+    }
+
+    /// Whether `input`'s robot moves, by its place or its speed, and names no work the
+    /// fleet has for it.
+    fn moves_unsaid(&self, input: &RobotInput) -> bool {
         let of_the_fleets = |task| self.reported_task_variant(input.robot_id, task).is_none();
-        moves && !input.said_on().is_some_and(of_the_fleets)
+        (!stands_still(input) || place_moves(input)) && !input.said_on().is_some_and(of_the_fleets)
     }
 
     /// Notes which robots of `inputs` drive with no word of any work of the fleet's (see
-    /// [`Self::may_work_unsaid`]). One that stops is noted until it has stood for the window
+    /// [`Self::moves_unsaid`]). One that stops is noted until it has stood for the window
     /// that takes lost work for lost.
     pub(super) fn note_unsaid_drives(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
-        for input in inputs.iter().filter(|i| i.heard && !i.silent) {
+        for input in inputs {
             let robot = input.robot_id;
-            if self.may_work_unsaid(input) {
-                let since = self.unsaid_drives.get(&robot).map_or(now, |d| d.since);
-                let drive = UnsaidDrive { since, last: now };
-                self.unsaid_drives.insert(robot, drive);
-            } else if input.said_on().is_some() {
+            let heard = input.heard && !input.silent;
+            let moves = heard && self.moves_unsaid(input);
+            if moves {
+                let new = UnsaidDrive {
+                    since: now,
+                    last: now,
+                    by_speed: now,
+                };
+                self.unsaid_drives.entry(robot).or_insert(new).last = now;
+            } else if heard && input.said_on().is_some() {
                 self.unsaid_drives.remove(&robot);
+            }
+            let by_speed = moves && !place_moves(input) && input.place_now().is_some();
+            if let Some(drive) = self.unsaid_drives.get_mut(&robot).filter(|_| !by_speed) {
+                drive.by_speed = now;
             }
         }
         let window = self.lost_work_window_ms;
@@ -224,9 +258,12 @@ impl FleetCore {
     }
 
     /// Whether `robot` drives with no word of its work, or has not stood since for the
-    /// window that takes lost work for lost.
+    /// window that takes lost work for lost. One whose speed alone has said so for as long
+    /// stood (see [`Self::may_work_unsaid`]).
     pub(super) fn drove_unsaid(&self, robot: Uuid) -> bool {
-        self.unsaid_drives.contains_key(&robot)
+        let window = self.lost_work_window_ms;
+        let drive = self.unsaid_drives.get(&robot);
+        drive.is_some_and(|drive| !drive.by_speed_alone(window))
     }
 
     /// Whether `robot` has driven with no word of its work for longer than any drive is
@@ -605,6 +642,11 @@ fn cancel(robot_id: Uuid, task_id: Uuid) -> InterruptIntent {
         robot_id,
         interrupt: Interrupt::CancelTask { task_id },
     }
+}
+
+/// Whether the place `input`'s robot gives says that it moves.
+fn place_moves(input: &RobotInput) -> bool {
+    input.placing.motion != PlaceMotion::Stands
 }
 
 #[cfg(test)]

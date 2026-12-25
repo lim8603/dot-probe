@@ -33,6 +33,7 @@ use super::super::{
     SW_UPDATE_FAILED_CODE, TaskState, UpdateOutcome, order_alarm,
 };
 use crate::mission::{Mission, MissionSpec};
+use crate::place_check::PlaceMotion;
 use crate::task::{Task, TaskDag};
 use probe_charger::{ChargerStatus, StubCharger};
 use probe_fleet_interface::ReleaseHeld;
@@ -4257,6 +4258,38 @@ fn a_robot_off_its_charge_lets_the_charger_go_within_the_margin() {
         core.begin_tick(std::slice::from_ref(&on_it));
     }
     assert!(!core.charge_assignments.contains_key(&robot));
+}
+
+/// A robot off its charge that goes on saying a speed while its place stays keeps its
+/// charger no longer than work is waited for from a robot that names none. Nor does one
+/// that drives about from there; one that may yet be on its way to the charger does.
+#[test]
+fn a_robot_off_its_charge_that_says_it_moves_lets_the_charger_go() {
+    const WINDOW_MS: u64 = 70_000;
+    for (motion, on_its_way, let_go) in [
+        (PlaceMotion::Stands, false, true),
+        (PlaceMotion::Moves, false, true),
+        (PlaceMotion::Moves, true, false),
+    ] {
+        let (mut core, robot, _) = releasing_at_direct_charger();
+        core.set_claim_window_ms(WINDOW_MS);
+        if on_its_way {
+            let trip = core.charge_assignments[&robot].nav_task;
+            let way = ["A", "M", "B"].map(str::to_owned).to_vec();
+            core.take_route(robot, trip, way, (0.0, 0.0));
+        }
+        let mut says = fitted_input(robot, 20.0, 0.0, false, 0.95, vec![]);
+        says.drive.speed = 0.08;
+        says.placing.motion = motion;
+        let mut hears_for = |ms: u64| {
+            for _ in 0..ms / DEFAULT_TICK_DT_MS {
+                tick(&mut core, std::slice::from_ref(&says));
+            }
+            core.charge_assignments.contains_key(&robot)
+        };
+        assert!(hears_for(WINDOW_MS - 2_000), "{motion:?} {on_its_way}");
+        assert_eq!(hears_for(4_000), !let_go, "{motion:?} {on_its_way}");
+    }
 }
 
 /// The charge task of a cycle let go with no answer is no mission's task:
