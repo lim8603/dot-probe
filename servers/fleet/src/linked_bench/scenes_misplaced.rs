@@ -414,6 +414,48 @@ async fn a_robot_heard_again_on_its_way_is_believed_at_once() {
     }
 }
 
+/// The fleet is started anew while a robot is on its way. Where the robot says it is on that
+/// way it is believed at once and goes on; elsewhere it is in doubt, whatever it says of its
+/// work, and once it is back it does that work.
+#[tokio::test(start_paused = true)]
+async fn a_robot_at_work_is_measured_by_its_way_after_a_restart() {
+    for ours in [true, false] {
+        for misplaced in [false, true] {
+            let case = format!("ours: {ours}, misplaced: {misplaced}");
+            let log = Log::new();
+            let first = if ours {
+                Standing::Ours(ours_at(ELSEWHERE, &log))
+            } else {
+                Standing::Vda(VdaRobot::new(&VdaSpec::new("VDA-01", ELSEWHERE), &log))
+            };
+            let robot = first.robot();
+            let (mut bench, _) = both_known(Arc::clone(&robot), log).await;
+            sent(&mut bench, "O-1", &*robot, "X");
+            let under_way = |_: &Bench| robot.standing().0 > ELSEWHERE.0 + 5.0;
+            bench.until(PATIENCE, "it is under way", under_way).await;
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(1)).await;
+            first.says_it_is_at(misplaced.then_some((ELSEWHERE.0, ELSEWHERE.1 - 30.0)));
+            bench.start_fleet().await;
+            for _ in 0..25 {
+                bench.tick().await;
+                if !misplaced {
+                    assert!(!settling(&bench, robot.id()), "{case}");
+                }
+            }
+            assert_eq!(settling(&bench, robot.id()), misplaced, "{case}");
+            let told = accused(&bench, robot.id());
+            let moved = misplaced.then(|| (AlarmGrade::Warning, "moved".to_owned()));
+            assert_eq!(told, moved, "{case}");
+            first.says_it_is_at(None);
+            bench
+                .until(PATIENCE, "it is done", |b| b.is_completed("O-1"))
+                .await;
+            assert_eq!(accused(&bench, robot.id()), None, "{case}");
+        }
+    }
+}
+
 /// A robot drives on out of reach to the end of what it was let, and is started again there.
 /// It comes back without its work, and does not find its pose. It stands somewhere on that
 /// way, and nobody else is let onto it, the fleet started anew by then or not.

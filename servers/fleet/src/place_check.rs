@@ -202,13 +202,16 @@ pub struct Known {
     pub place: Option<(f64, f64)>,
     /// The way it was let drive, which it may have come to the end of since.
     pub way: Vec<Stretch>,
+    /// Part of that way cannot be told on the floor, as before the world is in: the robot
+    /// may be there, so that it is not on the rest is nothing against its word.
+    pub way_untold: bool,
     /// What a person was to see to before it is believed again.
     pub doubt: Option<PlaceDoubt>,
 }
 
 impl Known {
     fn is_empty(&self) -> bool {
-        self.place.is_none() && self.way.is_empty()
+        self.place.is_none() && self.way.is_empty() && !self.way_untold
     }
 
     /// How far (m) `at` lies off it, and from where.
@@ -365,7 +368,7 @@ impl PlaceCheck {
             self.known = Known {
                 place: Some(last.at),
                 way: self.way.clone(),
-                doubt: None,
+                ..Known::default()
             };
         }
         self.first_heard = None;
@@ -405,20 +408,21 @@ impl PlaceCheck {
         let known = self.known.nearest(fix.at);
         let where_known = known.is_some_and(|(far, _)| far <= MARGIN_M);
         if !std::mem::replace(&mut self.placed, true) {
-            // One heard first on a task drives its way: to wait for it to hold still would
-            // stop it, and its next reports are checked as any others. So does one that may
-            // not have booted, on a way the fleet does not know.
+            // One on a task drives its way: where nothing is known against that, to wait for
+            // it to hold still would stop it, and its next reports are checked as any others.
+            // So does one that may not have booted, on a way the fleet does not know.
             let drives_on = || match &self.believed {
-                None => true,
+                None => self.known.is_empty(),
                 Some(from) => !self.booted && self.known.way.is_empty() && in_reach(from),
             };
             if where_known || !self.checks_first || said.at_work && drives_on() {
                 return true;
             }
-            if let Some((_, from)) = known {
+            let moved = known.filter(|_| !self.known.way_untold);
+            if let Some((_, from)) = moved {
                 self.note("moved", from, fix);
             }
-            self.try_at(fix, known.is_some());
+            self.try_at(fix, moved.is_some());
             return false;
         }
         let Some(last) = self.trying.map(|trying| trying.last).or(self.believed) else {
