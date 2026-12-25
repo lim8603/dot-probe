@@ -13,7 +13,10 @@ export interface AlarmMark {
   tone: 'warning' | 'error';
   /** Rings with cut corners rather than round ones: the red grades, whose tag shows an octagon. */
   cornered: boolean;
-  /** Filled or outlined tag and ring, which keeps grades of one tone apart without colour. */
+  /**
+   * Filled or outlined tag and ring, which keeps grades of one tone apart without colour. The fill is solid:
+   * a tint between ring and disc is lost at the size the map draws.
+   */
   filled: boolean;
   /** A second ring outside the first, for the highest grade alone, as on the alarm list's chip. */
   doubled: boolean;
@@ -73,7 +76,7 @@ export function alarmRingsSvg({ tone, radius, cornered, filled, doubled }: Alarm
     return `<path d="M${corners.map(([x, y]) => `${c + x} ${c + y}`).join('L')}Z" ${paint}/>`;
   };
   return (
-    ring(radius, filled ? alpha(tone, 0.3) : 'none', tone) +
+    ring(radius, filled ? tone : 'none', tone) +
     (doubled ? ring(radius + ALARM_RING_GAP, 'none', alpha(tone, 0.55)) : '')
   );
 }
