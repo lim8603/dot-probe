@@ -777,7 +777,7 @@ impl FleetCore {
     /// One in the field is asked once it stands at the end of what it was let drive
     /// (see [`Self::where_course_changes`]), and there though it may just have turned
     /// for another change (see [`Self::may_change_course`]): nothing else frees the
-    /// ring. See ADR-106 D2.
+    /// ring. See ADR-106.
     ///
     /// One the shadow stopped a robot for is asked as a robot sent round is: once it
     /// has waited as long as the site says, where its course may change (see

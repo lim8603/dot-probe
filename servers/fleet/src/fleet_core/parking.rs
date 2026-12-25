@@ -207,7 +207,7 @@ impl FleetCore {
     /// let go and chosen again next tick. One that gives way (see [`Self::give_way`])
     /// is let go only for want of a route: the work its robot let go for it waits
     /// until it has ended, and let go sooner, would go out where the robots face each
-    /// other. See ADR-103 D5.
+    /// other. See ADR-103.
     ///
     /// [`CHARGE_WAITING_CODE`]: crate::fleet_core::CHARGE_WAITING_CODE
     ///
