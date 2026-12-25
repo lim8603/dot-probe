@@ -221,7 +221,8 @@ impl FleetCore {
     /// Whether `robot` was found moving with no order of the fleet's, and no person has it
     /// yet (see the module): one may be at it, so it is given nothing, and the fleet does not
     /// let it go by itself.
-    pub(super) fn is_stray(&self, robot: Uuid) -> bool {
+    #[must_use]
+    pub fn is_stray(&self, robot: Uuid) -> bool {
         self.uncommanded
             .get(&robot)
             .is_some_and(|watch| watch.stray.is_some())

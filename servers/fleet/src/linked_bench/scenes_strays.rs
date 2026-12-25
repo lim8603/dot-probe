@@ -54,16 +54,18 @@ fn ours(log: &Arc<Log>) -> OurRobot {
 }
 
 /// What the alarm says of `robot`'s work that it moves on its own.
-fn found_out(bench: &Bench, robot: Uuid) -> Option<String> {
+fn found_out(bench: &Bench, id: Uuid) -> Option<String> {
     let run = bench.run.as_ref().expect("a fleet runs");
-    let robot = robot.to_string();
+    let robot = id.to_string();
     let mut alarms = run.fleet.active_alarms();
     let alarm = alarms.find(|a| {
         a.code.as_str() == "robot_task_mismatch"
             && a.source == robot
             && a.params.contains_key("moved_m")
-    })?;
-    Some(alarm.params["variant"].clone())
+    });
+    let stopped = run.fleet.is_stopped_uncommanded(id);
+    assert_eq!(alarm.is_some(), stopped, "what it is refused work for");
+    Some(alarm?.params["variant"].clone())
 }
 
 /// Lets a second pass and returns whether `robot` stood through it.

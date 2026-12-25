@@ -215,10 +215,12 @@ pub struct IntakeLive {
     /// Reason codes, in the words the handover and a robot's own refusals use;
     /// empty where none holds. First at most one of the robot's state:
     /// `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
-    /// `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
-    /// findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
+    /// `emergency_stop`, `fault`, `alarm:<code>` or `not_localized`, which a robot
+    /// that is not believed where it says it is gives as well. Then each of the
+    /// fleet's findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
     /// `payload_mismatch`. Then what the fleet itself holds it to:
-    /// `circuit_breaker`, and `fleet_move:park`, `fleet_move:wait` or
+    /// `circuit_breaker`, `uncommanded` while it is stopped for having moved with no
+    /// order, until a person has it, and `fleet_move:park`, `fleet_move:wait` or
     /// `fleet_move:rejoin`. A task the robot holds is no reason.
     pub refused: Vec<String>,
     /// Fitted capabilities the roster gives the robot and its announcement does
@@ -559,15 +561,24 @@ impl RobotLive {
     }
 
     /// Attach what the fleet itself holds the robot to, after its findings: a
-    /// tripped circuit breaker (`circuit_breaker`) and a move of its own the
+    /// tripped circuit breaker (`circuit_breaker`), the stop of one that moved with
+    /// no order (`uncommanded`) and a move of its own the
     /// robot is on or bound for (`fleet_move:park`, `fleet_move:wait` or
-    /// `fleet_move:rejoin`). Both keep work from the robot, pinned work
+    /// `fleet_move:rejoin`). Each keeps work from the robot, pinned work
     /// included, as the core's allocation reads them.
     #[must_use]
-    pub fn with_fleet_holds(mut self, tripped: bool, own_move: Option<&str>) -> Self {
+    pub fn with_fleet_holds(
+        mut self,
+        tripped: bool,
+        uncommanded: bool,
+        own_move: Option<&str>,
+    ) -> Self {
         if let Some(intake) = self.intake.as_mut() {
             if tripped {
                 intake.refused.push("circuit_breaker".to_owned());
+            }
+            if uncommanded {
+                intake.refused.push("uncommanded".to_owned());
             }
             if let Some(kind) = own_move {
                 intake.refused.push(format!("fleet_move:{kind}"));
@@ -2268,10 +2279,11 @@ mod tests {
         assert_eq!(held.not_judged, ["payload"]);
 
         // What the fleet itself holds the robot to follows its findings: a
-        // tripped breaker, then the move of its own it waits on.
+        // tripped breaker, its stop for moving with no order, then the move of the
+        // fleet's own it waits on.
         let held = RobotLive::from_snapshot(&snap, None, false)
             .with_readiness(Some(&findings))
-            .with_fleet_holds(true, Some("park"))
+            .with_fleet_holds(true, true, Some("park"))
             .intake
             .expect("a live row carries it");
         assert_eq!(
@@ -2281,14 +2293,30 @@ mod tests {
                 "layout_mismatch",
                 "clock_off",
                 "circuit_breaker",
+                "uncommanded",
                 "fleet_move:park"
             ]
         );
         let free = RobotLive::from_snapshot(&snap, None, false)
-            .with_fleet_holds(false, None)
+            .with_fleet_holds(false, false, None)
             .intake
             .expect("a live row carries it");
         assert_eq!(free.refused, ["not_automatic"]);
+
+        // One not believed where it says it is, as one that is not localized.
+        snap.mode = RobotModeState::Automatic;
+        let state = RobotStateUpdated {
+            mode: RobotModeState::Automatic,
+            ..RobotStateUpdated::new(snap.robot_id, 0.0, 0.0, 0.0, RobotRunState::Idle)
+        };
+        for (unsure, refused) in [(None, vec![]), (Some((0.0, 0.0)), vec!["not_localized"])] {
+            let placing = crate::place_check::Placing {
+                unsure,
+                ..Default::default()
+            };
+            snap.apply_checked(&state, placing);
+            assert_eq!(intake(&snap, None).refused, refused);
+        }
     }
 
     /// A robot's drive limits read on the wire axis by axis in the kernel's

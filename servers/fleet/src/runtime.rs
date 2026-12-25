@@ -3622,6 +3622,13 @@ impl FleetRuntime {
         self.core.own_move_of(robot)
     }
 
+    /// Whether `robot` is stopped for having moved with no order, and waits for a person.
+    /// See [`FleetCore::is_stray`].
+    #[must_use]
+    pub fn is_stopped_uncommanded(&self, robot: Uuid) -> bool {
+        self.core.is_stray(robot)
+    }
+
     /// Whether `robot`'s circuit breaker has tripped, by the same count and
     /// threshold the tick hands the core.
     #[must_use]
