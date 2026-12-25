@@ -667,7 +667,8 @@ impl FleetCore {
         &waiting - &on_other_work
     }
 
-    /// Whether the site has this robot in service. See ADR-068.
+    /// Whether the site has this robot in service, and it stands where it can be sent from
+    /// and moved by no hand but the fleet's. See ADR-068.
     ///
     /// Robots are the one override kind with no design layer: `enabled` for a
     /// robot is the override or nothing, and nothing means available. The row
@@ -680,6 +681,7 @@ impl FleetCore {
     pub(super) fn robot_in_service(&self, input: &RobotInput) -> bool {
         !self.off_graph.contains(&input.robot_id)
             && !self.stranded.contains(&input.robot_id)
+            && !self.is_stray(input.robot_id)
             && self.overrides.robot_available(input.robot_id)
     }
 

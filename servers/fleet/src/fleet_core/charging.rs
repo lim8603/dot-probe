@@ -478,6 +478,7 @@ impl FleetCore {
             || self.has_work_out(input.robot_id)
             || self.off_graph.contains(&input.robot_id)
             || self.stranded.contains(&input.robot_id)
+            || self.is_stray(input.robot_id)
             || self.park_moves.contains_key(&input.robot_id)
             || self.wait_moves.contains_key(&input.robot_id)
             || self.rejoin_moves.contains_key(&input.robot_id)

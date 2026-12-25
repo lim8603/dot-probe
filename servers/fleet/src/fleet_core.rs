@@ -751,7 +751,10 @@ const MISMATCH_CODE: &str = "robot_state_mismatch";
 
 /// A robot reports a task the fleet cannot let it go on with: one it does not
 /// hold (`unknown`), one pinned to another robot (`taken`), or one that ended and
-/// the robot keeps after being told to stop (`ended_kept`). See ADR-051.
+/// the robot keeps after being told to stop (`ended_kept`). Or it moves on automatic with
+/// no order of the fleet's, whichever of these it says of its work, and `no_task` where
+/// it says it has none: `moved_m` and the parameters beside it are there then. See
+/// ADR-051.
 const TASK_MISMATCH_CODE: &str = "robot_task_mismatch";
 
 /// Ended tasks remembered after their work leaves memory.
@@ -2802,6 +2805,9 @@ pub struct FleetCore {
     /// Each robot told to stop an ended task it reported, with what starts
     /// its grace.
     ended_stops: HashMap<(Uuid, Uuid), EndedStop>,
+    /// The robots heard on automatic with no order of the fleet's, each with how it has
+    /// moved since. See [`uncommanded`].
+    uncommanded: HashMap<Uuid, uncommanded::Uncommanded>,
     /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
     /// Each tick reconciles every robot's reported alarm set into it, so it always
@@ -2922,6 +2928,7 @@ mod speed_cap;
 mod sw_update;
 mod tick;
 mod traffic_case;
+mod uncommanded;
 mod views;
 mod wait_rings;
 

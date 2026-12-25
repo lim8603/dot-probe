@@ -210,6 +210,7 @@ impl FleetCore {
             wall_clock: system_wall_ms,
             ended_tasks: (std::collections::VecDeque::new(), HashSet::new()),
             ended_stops: HashMap::new(),
+            uncommanded: HashMap::new(),
             alarms: AlarmManager::new(),
             tick_times: None,
         }

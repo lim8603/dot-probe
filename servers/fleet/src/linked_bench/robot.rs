@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 use super::Log;
 use super::conduit::{ConduitPort, Message};
-use super::wire::{BenchRobot, STEP, Wire};
+use super::wire::{BenchRobot, STEP, Strays, Wire};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
 use crate::node_pairs::Footprint;
@@ -103,6 +103,8 @@ pub(super) struct Body {
     pose: Pose,
     /// Where it says it is, being elsewhere (m).
     misplaced: Option<(f64, f64)>,
+    /// It goes off on its own while it has no path.
+    strays: Option<Strays>,
     /// How fast it goes now, m/s.
     speed: f64,
     /// `None` with its power off.
@@ -171,6 +173,7 @@ impl OurRobot {
             serial: spec.serial,
             pose: Pose { x, y, theta: 0.0 },
             misplaced: None,
+            strays: None,
             speed: 0.0,
             on: None,
             disk: None,
@@ -206,6 +209,24 @@ impl OurRobot {
         let mut body = self.body();
         body.note(&format!("says from now on that it is at {place:?}"));
         body.misplaced = place;
+    }
+
+    /// Goes off on its own from now on, or no longer.
+    pub(super) fn strays(&self, strays: Option<Strays>) {
+        let mut body = self.body();
+        body.note(&format!("goes off on its own: {strays:?}"));
+        body.strays = strays;
+    }
+
+    /// Its key is turned to manual, or back to automatic.
+    pub(super) fn is_driven_by_hand(&self, by_hand: bool) {
+        let mut body = self.body();
+        body.note(&format!("has its key on manual: {by_hand}"));
+        body.on().duty.mode = if by_hand {
+            RobotModeState::Manual
+        } else {
+            RobotModeState::Automatic
+        };
     }
 
     /// People move it, its power off.
@@ -774,7 +795,11 @@ impl Body {
         let mut pose = self.pose;
         let on = self.on();
         let Some(drive) = &mut on.drive else {
-            self.speed = 0.0;
+            let held = on.duty.held;
+            let (dx, dy) = self.strays.map_or((0.0, 0.0), |strays| strays.step(held));
+            self.pose.x += dx;
+            self.pose.y += dy;
+            self.speed = dx.hypot(dy) / STEP.as_secs_f64();
             return;
         };
         let top = drive.cap.unwrap_or(SPEED).min(SPEED);

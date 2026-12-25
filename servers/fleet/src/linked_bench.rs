@@ -25,7 +25,8 @@
 //!   for a person to see to the payload.
 //! - No two robots are at the same task.
 //!
-//! - No robot that says what is so stands under an alarm that it does not add up.
+//! - No robot that does as it is told, and says what is so, stands under an alarm that
+//!   its places do not add up or that it moves on its own.
 //!
 //! And no two robots drive into each other: no robot of the bench has a scanner, which
 //! would stop it.
@@ -72,6 +73,7 @@ mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;
 mod scenes_places;
+mod scenes_strays;
 mod scenes_unanswered;
 mod vda;
 mod wire;
@@ -189,7 +191,8 @@ struct Bench {
     unmoved: HashMap<String, (String, Instant)>,
     /// The fleet may give work up: fail it, or hold it for a person.
     may_give_up: bool,
-    /// A robot says what is not so: the fleet may stand an alarm that it does not add up.
+    /// A robot says what is not so, or moves on its own: the fleet may stand an alarm that
+    /// it does.
     may_accuse: bool,
     /// Moves the robots, whether a fleet runs or not.
     legs: tokio::task::JoinHandle<()>,
@@ -551,10 +554,12 @@ impl Bench {
             }
         }
         let mut alarms = run.fleet.active_alarms();
-        let accuses = alarms.find(|a| a.code.as_str() == POSITION_IMPLAUSIBLE_CODE);
+        let accuses = alarms.find(|a| {
+            a.code.as_str() == POSITION_IMPLAUSIBLE_CODE || a.params.contains_key("moved_m")
+        });
         if let Some(alarm) = accuses.filter(|_| !self.may_accuse) {
             self.fail(&format!(
-                "a robot that is where it says is not believed: {alarm:?}"
+                "a robot is accused that did as it was told and said so: {alarm:?}"
             ));
         }
         let held = run.fleet.held_missions();
