@@ -4,11 +4,11 @@
 use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FirstLeg, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held,
-    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent,
-    ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, RouteSent,
-    Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind,
-    WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, body_reach, distance,
-    door_spans, first_shadowed, hold_let_on, robot_outline, whole_link,
+    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, Place,
+    ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease,
+    RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid,
+    WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, body_reach,
+    distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
 
@@ -250,19 +250,49 @@ impl FleetCore {
     }
 
     /// Takes the first legs last tick held moves back for (see
-    /// [`Self::first_leg_held`]) as this tick's waits.
+    /// [`Self::first_leg_held`]) as this tick's waits. One held only for zones asks for
+    /// them in its turn among the robots on their routes: asking once those had theirs,
+    /// it would wait for as long as they stream through. One held for a node too would
+    /// only keep the zones from robots that can go.
     fn wait_to_set_off(&mut self) {
         for (robot, FirstLeg { node, zones }) in std::mem::take(&mut self.first_legs) {
             if self.routes.contains_key(&robot) {
                 continue;
             }
+            if !zones.is_empty() {
+                if node.is_none() {
+                    let asked = zones.iter().map(|wait| wait.zone.clone()).collect();
+                    self.set_off_asks.insert(robot, asked);
+                }
+                self.traffic_waits.insert(robot, zones);
+            }
             if let Some(wait) = node {
                 self.node_waits.insert(robot, wait);
             }
-            if !zones.is_empty() {
-                self.traffic_waits.insert(robot, zones);
-            }
         }
+    }
+
+    /// The turns of the robots that ask to be let into zones to set off, in the order
+    /// of their ids.
+    fn set_off_turns(&mut self) -> Vec<TrafficTurn> {
+        let mut asks: Vec<(Uuid, Vec<String>)> = std::mem::take(&mut self.set_off_asks)
+            .into_iter()
+            .filter(|(robot, _)| !self.routes.contains_key(robot))
+            .collect();
+        asks.sort_unstable();
+        asks.into_iter()
+            .map(|(robot, zones)| TrafficTurn::SetOff(robot, zones))
+            .collect()
+    }
+
+    /// Lets `robot`, off every node, into `zones` for the move that takes it off later
+    /// this tick. It waits for no robot meanwhile.
+    fn let_set_off(&mut self, robot: Uuid, zones: Vec<String>) {
+        for wait in self.traffic_waits.get_mut(&robot).into_iter().flatten() {
+            wait.standing.clear();
+            wait.granted.clear();
+        }
+        self.set_off_grants.insert(robot, zones);
     }
 
     /// Whether a move is held back from `robot` while its first leg is held: it
@@ -275,8 +305,10 @@ impl FleetCore {
     /// What `input`'s robot, off every node, would drive into on its way to the
     /// node of `route` at index `first`, the one it first drives to: the robots at
     /// that node or let drive to it, or beside it, and the zones on the way kept
-    /// from it. `None` where the way is free, for a robot at that node already, and
-    /// for one that does not drive by releases, which traffic stops where it is.
+    /// from it; or the robots it would pass too close to on the rest of the link it
+    /// stands on (see [`Shadows::near`]). `None` where the way is free, for a robot at
+    /// that node already, and for one that does not drive by releases, which traffic
+    /// stops where it is.
     /// For one that said it speaks another contract, the whole route is judged so,
     /// wherever it stands: nothing holds it short of a node of it.
     ///
@@ -307,6 +339,8 @@ impl FleetCore {
         }
         let current = world.zones_of(at.0, at.1);
         let zones = world.zones_on_way_in(route, first, at, &current);
+        let way = self.way_onto(input, route, first);
+        let beside = self.shadows().near(world, robot, way.as_slice());
         let end = world.graph.get_node(node)?;
         let end = (end.position.x, end.position.y);
         let holders: Vec<Uuid> = self
@@ -328,6 +362,10 @@ impl FleetCore {
             })
             .collect();
         let zones = self.zones_kept_from(input, &zones, inputs);
+        let (holders, kind) = match way {
+            Some(way) if holders.is_empty() => (beside, WaitKind::Shadow(way.link)),
+            _ => (holders, WaitKind::Node),
+        };
         if holders.is_empty() && zones.is_empty() {
             return None;
         }
@@ -335,14 +373,42 @@ impl FleetCore {
             node: (!holders.is_empty()).then(|| NodeWait {
                 node: node.clone(),
                 holders,
-                kind: WaitKind::Node,
+                kind,
             }),
             zones,
         })
     }
 
+    /// The way `input`'s robot, off every node, drives to the node of `route` at index
+    /// `first`, the one it first drives to: the rest of the link it stands on. `None`
+    /// for one at a node, or on no link that ends there.
+    pub(super) fn way_onto(
+        &self,
+        input: &RobotInput,
+        route: &[String],
+        first: usize,
+    ) -> Option<Place> {
+        let world = self.world.as_ref()?;
+        let spot = self.spot_of(input, world)?;
+        let node = route.get(first)?;
+        match first.checked_sub(1) {
+            Some(behind) => standing_on(
+                &world.graph,
+                &(route.get(behind)?.clone(), node.clone()),
+                spot.position.0,
+                spot.position.1,
+            )
+            .and_then(|at| {
+                let to_m = whole_link(&world.graph, route, first)?.to_m;
+                Some(Place { to_m, ..at })
+            }),
+            None => world.link_onto(&spot, node),
+        }
+    }
+
     /// What of `route` keeps `input`'s robot from being sent along the whole of it:
-    /// the first node another robot holds, and the zones on it kept from the robot.
+    /// the first node another robot holds, or the first link it would pass too close to
+    /// one on, and the zones on it kept from the robot.
     fn whole_route_held(
         &mut self,
         input: &RobotInput,
@@ -359,6 +425,16 @@ impl FleetCore {
                 node: node.clone(),
                 holders,
                 kind: WaitKind::Node,
+            })
+        });
+        let node = node.or_else(|| {
+            let held = self
+                .shadows()
+                .first_held(world, input.robot_id, route, (0, last))?;
+            Some(NodeWait {
+                node: route[held.index].clone(),
+                holders: held.holders,
+                kind: held.kind,
             })
         });
         let zones: Vec<String> = world
@@ -510,6 +586,7 @@ impl FleetCore {
             .collect();
         self.clear_traffic_waits();
         self.wait_to_set_off();
+        let set_off = self.set_off_turns();
         let lap = Lap::start(self.tick_times.as_ref());
         self.recover_releases(inputs);
         let (progress, holds) = self.progress_and_holds(inputs);
@@ -517,7 +594,7 @@ impl FleetCore {
         self.place_robots(inputs, &progress);
         let lap = Lap::start(self.tick_times.as_ref());
         // Phase 1 — build occupancy + per-hop requests.
-        let Some((occupancy, turns, clear_ahead)) =
+        let Some((occupancy, mut turns, clear_ahead)) =
             self.traffic_requests(inputs, &progress, &holds)
         else {
             lap.end(Phase::TrafficRequests);
@@ -533,6 +610,7 @@ impl FleetCore {
             }
             return Vec::new();
         };
+        turns.extend(set_off);
         let turns = self.by_wait(turns, &held_short);
 
         let mut interrupts = self.resume_release_drivers(&turns);
@@ -563,18 +641,28 @@ impl FleetCore {
                 .get(&robot_id)
                 .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
             // A robot that drives by releases stands at the end of its release
-            // instead: traffic neither pauses nor resumes it.
-            let by_release = turns
-                .iter()
-                .any(|turn| matches!(turn, TrafficTurn::Release(step) if step.robot == robot_id));
+            // instead, and one yet to set off has no move to stop: traffic neither
+            // pauses nor resumes them.
+            let turn = turns.iter().find(|turn| turn.robot() == robot_id);
+            let by_pause = matches!(turn, Some(TrafficTurn::Hop(..)));
+            let sets_off = matches!(turn, Some(TrafficTurn::SetOff(..)));
             if !all_granted {
-                if !by_release && self.paused.insert(robot_id) {
+                if sets_off && !self.traffic_waits.contains_key(&robot_id) {
+                    // One to be brought back onto the network waits under its own
+                    // alarm.
+                    continue;
+                }
+                if by_pause && self.paused.insert(robot_id) {
                     interrupts.push(InterruptIntent {
                         robot_id,
                         interrupt: Interrupt::Pause,
                     });
                 }
                 held.push((robot_id, zones));
+                continue;
+            }
+            if sets_off {
+                self.let_set_off(robot_id, zones);
                 continue;
             }
             // Record each grant once per new zone entry: the robot asks for the
@@ -591,7 +679,7 @@ impl FleetCore {
                 }
                 self.last_grant.insert(robot_id, zones);
             }
-            if !by_release && self.paused.remove(&robot_id) {
+            if by_pause && self.paused.remove(&robot_id) {
                 interrupts.push(InterruptIntent {
                     robot_id,
                     interrupt: Interrupt::Resume,
@@ -641,7 +729,9 @@ impl FleetCore {
                             .map(|node| WaitedFor::Node(node.clone()))
                     })
                     .map(|waited| (step.robot, waited)),
-                TrafficTurn::Hop(robot, zones) => Some((*robot, WaitedFor::Zones(zones.clone()))),
+                TrafficTurn::Hop(robot, zones) | TrafficTurn::SetOff(robot, zones) => {
+                    Some((*robot, WaitedFor::Zones(zones.clone())))
+                }
             })
             .collect();
         let (routes, releases) = (&self.routes, &self.releases);
@@ -722,7 +812,9 @@ impl FleetCore {
                     };
                     (step.robot, asks, way_out)
                 }
-                TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
+                TrafficTurn::Hop(robot, zones) | TrafficTurn::SetOff(robot, zones) => {
+                    (*robot, zones.clone(), None)
+                }
             };
             if !zones.is_empty() {
                 if let Some(got) = self.arbitrate_bundle(occupancy, &mut taken, robot, &zones) {
@@ -788,23 +880,10 @@ impl FleetCore {
         let (before, _) = step.first.as_ref()?;
         let route = self.routes.get(&step.robot)?;
         let release = self.releases.get(&step.robot)?;
-        let world = self.world.as_ref().filter(|w| w.shadow.ready())?;
-        let mine = self.robot_places.get(&step.robot)?;
+        let world = self.world.as_ref()?;
         let end = if step.row { step.exit } else { before + 1 };
-        let (index, holders) = first_shadowed(
-            &world.shadow.spans(),
-            &world.graph,
-            route,
-            (release.until, end),
-            (step.robot, mine.outline),
-            &self.shadow_held,
-        )?;
-        let link = (route[index - 1].clone(), route[index].clone());
-        Some(Held {
-            index,
-            holders,
-            kind: WaitKind::Shadow(link),
-        })
+        self.shadows()
+            .first_held(world, step.robot, route, (release.until, end))
     }
 
     /// Whether `holder` can go on from `node` once `robot` has moved: it was
@@ -1061,7 +1140,7 @@ impl FleetCore {
     /// The node `input`'s robot, not heard from when its task ended, may still
     /// drive straight to: the first of the way kept for it (see [`UnheardWay`]),
     /// unless it said it drives to a later one.
-    fn unheard_entry(&self, input: &RobotInput) -> Option<String> {
+    pub(super) fn unheard_entry(&self, input: &RobotInput) -> Option<String> {
         if self.routes.contains_key(&input.robot_id) {
             return None;
         }
@@ -1073,6 +1152,7 @@ impl FleetCore {
     /// The zones among `zones` that `input`'s robot may not be sent into now, each
     /// with the other robots standing in it or let into it as traffic, work and
     /// moves of this tick left them; empty where traffic lets it into all of them.
+    /// One let in to set off counts though its move has not gone out yet.
     pub(super) fn zones_kept_from(
         &mut self,
         input: &RobotInput,
@@ -1099,6 +1179,12 @@ impl FleetCore {
                     zone_id: zone.clone(),
                     robot_id: *robot,
                 }
+            }));
+        }
+        for (robot, zones) in &self.set_off_grants {
+            occupancy.extend(zones.iter().map(|zone| ZoneOccupancy {
+                zone_id: zone.clone(),
+                robot_id: *robot,
             }));
         }
         let robot = input.robot_id;
@@ -1339,7 +1425,7 @@ impl FleetCore {
     /// another robot holds, which a robot taken earlier this tick may just have
     /// been let drive to; never onto a link alongside or across which it would
     /// pass too close to another robot's body or to the way that one was let
-    /// on (see [`first_shadowed`]); never back, never inside a door pass, never short of
+    /// on (see [`Shadows::first_held`]); never back, never inside a door pass, never short of
     /// the least the robot may hold. A release that grows goes out with the
     /// next number, and what it lets the robot drive to joins `holds`. A robot
     /// held short of another's node is kept with that node for the stall alarm
@@ -1397,29 +1483,13 @@ impl FleetCore {
             }
             None => end,
         };
-        let shadowed = self
-            .robot_places
-            .get(&step.robot)
-            .filter(|_| world.shadow.ready())
-            .and_then(|mine| {
-                first_shadowed(
-                    &world.shadow.spans(),
-                    &world.graph,
-                    route,
-                    (release.until, end),
-                    (step.robot, mine.outline),
-                    &self.shadow_held,
-                )
-            });
+        let shadowed = Shadows::of(&self.robot_places, &self.shadow_held, &self.shadow_paused)
+            .first_held(world, step.robot, route, (release.until, end));
         let end = match shadowed {
-            Some((index, holders)) => {
-                let link = (route[index - 1].clone(), route[index].clone());
-                short_of = Some(Held {
-                    index,
-                    holders,
-                    kind: WaitKind::Shadow(link),
-                });
-                index - 1
+            Some(held) => {
+                let cut = held.index - 1;
+                short_of = Some(held);
+                cut
             }
             None => end,
         };
@@ -2046,7 +2116,7 @@ pub(super) fn may_be_sent(input: &RobotInput) -> bool {
 /// Whether `input`'s robot said it speaks another contract. It gets no new work,
 /// and drives what it must, a mission under way, an update, a charge, by whole
 /// routes: only a Pause stops it, short of a zone.
-fn speaks_another_contract(input: &RobotInput) -> bool {
+pub(super) fn speaks_another_contract(input: &RobotInput) -> bool {
     input.handover.announce.is_some() && !drives_by_release(input)
 }
 

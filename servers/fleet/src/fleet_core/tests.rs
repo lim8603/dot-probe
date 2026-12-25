@@ -752,6 +752,7 @@ pub(super) fn crossing_with(
                 node: route[1].to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         core.take_route(robot, task, route.map(str::to_owned).to_vec(), (x, y));
@@ -2295,6 +2296,7 @@ pub(super) fn move_to(node: &str, accepted: bool) -> ParkMove {
         node: node.to_owned(),
         accepted,
         keeps_off_ends: false,
+        aside: false,
     }
 }
 

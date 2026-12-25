@@ -52,8 +52,8 @@ use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
-    Along, LinkBy, LinkKey, ON_LINK_M, Place, first_shadowed, index_places, links_by_near,
-    on_the_way, places, standing_off_route, touching, whole_link,
+    Along, LinkBy, LinkKey, ON_LINK_M, Place, index_places, links_by_near, on_the_way, places,
+    standing_off_route, standing_on, touching, whole_link,
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
@@ -504,12 +504,14 @@ enum WaitedFor {
 
 /// One robot's turn in this tick's traffic, taken in the order
 /// [`FleetCore::by_wait`] puts them: one that drives by releases, with its
-/// way ahead, or one stopped and let go by Pause and Resume, with the zones its
-/// next hop asks for.
+/// way ahead; one stopped and let go by Pause and Resume, with the zones its
+/// next hop asks for; or one off every node with no route yet, with the zones on
+/// its way onto its first node, whose move goes out later in the tick.
 #[derive(Debug)]
 enum TrafficTurn {
     Release(ReleaseStep),
     Hop(Uuid, Vec<String>),
+    SetOff(Uuid, Vec<String>),
 }
 
 /// A link by its ends, `(from, to)`.
@@ -1402,6 +1404,12 @@ struct ParkMove {
     /// off the ends held then as well. A robot moved out of the way may have
     /// had its place chosen past such an end, and keeps to its own nodes.
     keeps_off_ends: bool,
+    /// Whether the robot moves to give way to robots it faced (see
+    /// [`FleetCore::give_way`]), whatever work it let go for it. It is called to
+    /// nothing else until it has: stopped at the end of its release, it may still
+    /// stand in their way. A move sent again under another id is still one.
+    #[serde(default)]
+    aside: bool,
 }
 
 /// Where a robot that gives way moves: a wait node, reached keeping off the
@@ -2513,9 +2521,6 @@ pub struct FleetCore {
     /// sets off from the wait node. Offered while it moves, it would go back to
     /// the robot where it faced the other, and the two would face again.
     giving_way: HashMap<Uuid, Uuid>,
-    /// Robots on a move to give way, of whatever work they let go, each with
-    /// the move's task. See [`FleetCore::gave_way_in_vain`].
-    aside_moves: HashMap<Uuid, Uuid>,
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,
@@ -2621,6 +2626,14 @@ pub struct FleetCore {
     /// traffic, which moves idle robots out of the way and names the rest in the
     /// stall alarm.
     first_legs: HashMap<Uuid, FirstLeg>,
+    /// The robots off every node that would set off for a free node this tick, each
+    /// with the zones on its way there it takes a turn for (see
+    /// [`TrafficTurn::SetOff`]).
+    set_off_asks: HashMap<Uuid, Vec<String>>,
+    /// The zones this tick's traffic granted each robot of
+    /// [`Self::set_off_asks`]: kept from every other robot sent off later in the
+    /// tick, whether its own move has gone out yet or not.
+    set_off_grants: HashMap<Uuid, Vec<String>>,
     /// What [`Self::node_waits`] held as the last tick ended: what each robot
     /// stood waiting for as this tick's traffic began.
     node_waits_before: HashMap<Uuid, NodeWait>,
@@ -2863,9 +2876,11 @@ mod charging;
 use charging::{arrival_soc, charge_rate, clearly_sooner, fell_faster_than_drains};
 mod charge_watch;
 mod traffic;
-use traffic::{awaits_boot_announce, drives_by_release, may_be_sent, stands_still};
+use traffic::{
+    awaits_boot_announce, drives_by_release, may_be_sent, speaks_another_contract, stands_still,
+};
 mod shadow;
-use shadow::{stopping_way, stopping_way_by};
+use shadow::{Shadows, stopping_way, stopping_way_by};
 mod stalls;
 use stalls::drive_ms;
 mod allocation;
@@ -2908,5 +2923,7 @@ mod traffic_bench;
 #[cfg(test)]
 mod wait_bench;
 
+#[cfg(test)]
+mod set_off_tests;
 #[cfg(test)]
 pub(crate) mod tests;

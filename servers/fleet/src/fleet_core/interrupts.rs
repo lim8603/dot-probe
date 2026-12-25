@@ -491,7 +491,6 @@ impl FleetCore {
         self.wait_moves.remove(&robot);
         self.rejoin_moves.remove(&robot);
         self.giving_way.remove(&robot);
-        self.aside_moves.remove(&robot);
         self.calling_back.remove(&robot);
         self.restored_own_routes.remove(&robot);
         for task in &tasks {
@@ -755,7 +754,7 @@ impl FleetCore {
             if let Some(node) = node {
                 again.node = node;
                 again.keeps_off_ends = false;
-                self.aside_moves.insert(robot, task);
+                again.aside = true;
             }
         }
         self.reroutes.insert(task, off);
