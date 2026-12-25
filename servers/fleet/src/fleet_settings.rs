@@ -61,10 +61,26 @@ pub struct StoredComms {
     /// turns Danger. A row saved before this existed reads as the default.
     #[serde(default = "default_danger_after_mins")]
     pub danger_after_mins: u64,
+    /// The claim window in seconds, `None` when none was saved: each host then
+    /// keeps the window it started with.
+    #[serde(default)]
+    pub restart_claim_secs: Option<u64>,
 }
 
 fn default_danger_after_mins() -> u64 {
     crate::comms_config::DEFAULT_DANGER_AFTER.as_secs() / 60
+}
+
+/// The claim window saved from the console, if one was. A restart reads it ahead
+/// of the orders it brings back, so their wait goes by it from the start.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn saved_restart_claim(ledger: &Ledger) -> Result<Option<u64>, sqlx::Error> {
+    Ok(load::<StoredComms>(ledger, COMMS)
+        .await?
+        .and_then(|saved| saved.restart_claim_secs))
 }
 
 /// The software-update time limit as stored.
@@ -317,6 +333,7 @@ pub async fn restore(
             if let Err(e) = comms.apply_danger_mins(saved.danger_after_mins) {
                 tracing::warn!("fleet settings: saved danger threshold refused ({e})");
             }
+            comms.apply_saved_restart_claim(saved.restart_claim_secs);
         }
         Ok(None) => {}
         Err(e) => tracing::warn!(

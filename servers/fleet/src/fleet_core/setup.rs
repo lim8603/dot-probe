@@ -35,6 +35,7 @@ impl FleetCore {
             reclaim_held: HashSet::new(),
             reclaim_failed: HashSet::new(),
             claim_window_ms: DEFAULT_CLAIM_WINDOW_MS,
+            lost_work_window_ms: DEFAULT_CLAIM_WINDOW_MS,
             off_graph: HashSet::new(),
             stranded: HashSet::new(),
             not_localized_since: HashMap::new(),
@@ -96,6 +97,8 @@ impl FleetCore {
             unheard_since_restart: HashMap::new(),
             taken_off: HashMap::new(),
             places_kept: HashMap::new(),
+            places_unsure: HashSet::new(),
+            new_place_after: crate::place_check::NEW_PLACE_AFTER,
             driving_on: HashSet::new(),
             own_moves_restored: HashMap::new(),
             read_back: HashMap::new(),
@@ -146,6 +149,7 @@ impl FleetCore {
             resets_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
+            withdrawn: BTreeMap::new(),
             site: SitePolicy::default(),
             stop_waits_on_held: false,
             sw_updates: BTreeMap::new(),
@@ -210,6 +214,7 @@ impl FleetCore {
             wall_clock: system_wall_ms,
             ended_tasks: (std::collections::VecDeque::new(), HashSet::new()),
             ended_stops: HashMap::new(),
+            uncommanded: HashMap::new(),
             alarms: AlarmManager::new(),
             tick_times: None,
         }
@@ -285,11 +290,28 @@ impl FleetCore {
         self.drive_times
     }
 
-    /// How long (sim time) a restored mission waits for its robot to reclaim it
-    /// before it fails. Takes effect at the next [`restore`](Self::restore), but for the
-    /// alarm about a robot not heard since a restart, which goes by the window as it is.
+    /// The claim window a run starts with, both for the waits after a restart (see
+    /// [`set_restart_claim_window_ms`](Self::set_restart_claim_window_ms)) and for a
+    /// robot heard that reports being on none of its work or move, which is given this
+    /// long (sim time) before that is ended or sent again.
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
         self.claim_window_ms = window_ms;
+        self.lost_work_window_ms = window_ms;
+    }
+
+    /// The claim window of the waits a restart leaves: how long (sim time) a restored
+    /// mission waits for its robot to reclaim it before it fails, and a way or the
+    /// fleet's own moves are kept unremarked for a robot not heard since. A wait already
+    /// running goes by the window as it is when looked at. A robot heard speaks for
+    /// itself, so how long it is given does not change with this.
+    pub(crate) fn set_restart_claim_window_ms(&mut self, window_ms: u64) {
+        self.claim_window_ms = window_ms;
+    }
+
+    /// The restart window and the one a heard robot is given, ms.
+    #[cfg(test)]
+    pub(crate) fn claim_windows_ms(&self) -> (u64, u64) {
+        (self.claim_window_ms, self.lost_work_window_ms)
     }
 
     /// How far a robot's clock may stand from the fleet's; the next tick

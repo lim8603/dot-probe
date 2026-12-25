@@ -22,6 +22,7 @@ use super::{
     UnheardWay,
 };
 use crate::persist::FleetStateRow;
+use crate::place_check::{Known, Stretch};
 use crate::task::RouteSent;
 
 /// The kind of row holding a robot's [`OwnMoves`].
@@ -324,7 +325,13 @@ impl FleetCore {
             let Some((x, y)) = input.place() else {
                 continue;
             };
-            let kept = self.places_kept.entry(input.robot_id).or_insert((x, y));
+            let robot = input.robot_id;
+            if input.placing.unsure.is_none() {
+                self.places_unsure.remove(&robot);
+            } else if !self.places_kept.contains_key(&robot) {
+                self.places_unsure.insert(robot);
+            }
+            let kept = self.places_kept.entry(robot).or_insert((x, y));
             if (x - kept.0).hypot(y - kept.1) > NODE_AT_SLACK_M {
                 *kept = (x, y);
             }
@@ -337,6 +344,39 @@ impl FleetCore {
     #[must_use]
     pub fn place_kept(&self, robot: Uuid) -> Option<(f64, f64)> {
         self.places_kept.get(&robot).copied()
+    }
+
+    /// Where `robot` was when the fleet last knew: the place it stood at, and the way it
+    /// was let drive then, which it may have come to the end of since.
+    #[must_use]
+    pub fn known_of(&self, robot: Uuid) -> Known {
+        let place = self.place_kept(robot);
+        let place = place.filter(|_| !self.places_unsure.contains(&robot));
+        let mut way: Vec<Stretch> = Vec::new();
+        if let (Some(unheard), Some(world)) = (self.unheard_ways.get(&robot), &self.world) {
+            let node = |id: &String| world.graph.get_node(id);
+            let nodes = unheard.route.iter().filter_map(node);
+            let nodes = nodes.map(|n| (n.position.x, n.position.y));
+            way.extend(nodes.map(|at| (at, at)));
+            for hop in unheard.route.windows(2) {
+                let shape = world.graph.shape(&hop[0], &hop[1]);
+                let points = shape.iter().flat_map(|shape| shape.points.windows(2));
+                way.extend(points.map(|p| ((p[0][0], p[0][1]), (p[1][0], p[1][1]))));
+            }
+        }
+        Known { place, way }
+    }
+
+    /// How long a robot is heard before its place is believed where nothing the fleet knew
+    /// speaks for it. See ADR-103.
+    pub fn set_new_place_after(&mut self, after: std::time::Duration) {
+        self.new_place_after = after;
+    }
+
+    /// See [`Self::set_new_place_after`].
+    #[must_use]
+    pub fn new_place_after(&self) -> std::time::Duration {
+        self.new_place_after
     }
 
     /// The way each robot may be driving should the fleet end now: the whole of the
@@ -570,7 +610,10 @@ impl FleetCore {
                 // no restart, its place would be kept as long.
                 LAST_PLACE => match serde_json::from_value::<LastPlace>(row.body) {
                     Ok(LastPlace { x, y }) => {
-                        self.places_kept.entry(robot).or_insert((x, y));
+                        let own_word = self.places_unsure.remove(&robot);
+                        if own_word || !self.places_kept.contains_key(&robot) {
+                            self.places_kept.insert(robot, (x, y));
+                        }
                     }
                     Err(e) => tracing::warn!(%robot, "fleet state: last place unreadable: {e}"),
                 },
@@ -594,15 +637,16 @@ impl FleetCore {
         self.assert_charge_commands();
     }
 
-    /// Hold again for `robot` the work it may have taken with its answer
-    /// lost, while the work has still not gone out, or the move of the fleet's
-    /// own has not been taken. The first steady report of the robot settles it,
-    /// as any comes after the dispatch.
+    /// Hold again for `robot` the work it may have taken with its answer lost: while the work
+    /// has still not gone out, waits for that robot's word since it was taken away, or is a
+    /// move of the fleet's own that has not been taken. The first steady report of the robot
+    /// settles it, as any comes after the dispatch.
     fn restore_unanswered(&mut self, robot: Uuid, held: Unanswered) {
         for task in held.tasks {
             let pending = self
                 .find_task(task)
                 .is_some_and(|t| t.state() == TaskState::Pending)
+                || self.is_withdrawn_out(task)
                 || self.own_move_awaits_acceptance(robot, task);
             if self.unanswered.contains_key(&task) || !pending {
                 continue;
@@ -616,8 +660,8 @@ impl FleetCore {
     /// Holds what was read back of `robot` for as long as it is not heard. An alarm names it
     /// for that once the claim window after the hand-over has passed (see
     /// [`Self::detect_comms_lost`]).
-    fn await_word_of(&mut self, robot: Uuid) {
-        let since = (!self.awaiting_handover).then(|| self.clock.sim_time_ms());
+    pub(super) fn await_word_of(&mut self, robot: Uuid) {
+        let since = self.waiting_since();
         self.unheard_since_restart.entry(robot).or_insert(since);
     }
 
@@ -709,10 +753,8 @@ impl FleetCore {
     }
 
     fn restore_own_moves(&mut self, robot: Uuid, moves: OwnMoves) {
-        if !self.own_moves_restored.contains_key(&robot) {
-            let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
-            self.own_moves_restored.insert(robot, deadline);
-        }
+        let since = self.waiting_since();
+        self.own_moves_restored.entry(robot).or_insert(since);
         if let Some(charge) = moves.charge {
             let now = self.clock.sim_time_ms();
             self.read_back.insert(charge.nav_task, 0);

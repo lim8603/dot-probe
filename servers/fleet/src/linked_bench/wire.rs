@@ -49,6 +49,27 @@ pub(super) trait BenchRobot: Send + Sync {
     fn charge(&self) -> f64;
 }
 
+/// A robot goes off on its own, whatever it says of its orders.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Strays {
+    /// How fast, m/s along either axis.
+    pub(super) by: (f64, f64),
+    /// It stands for a pause.
+    pub(super) heeds: bool,
+}
+
+impl Strays {
+    /// How far it goes in a step, `paused` or not.
+    pub(super) fn step(&self, paused: bool) -> (f64, f64) {
+        let s = if paused && self.heeds {
+            0.0
+        } else {
+            STEP.as_secs_f64()
+        };
+        (self.by.0 * s, self.by.1 * s)
+    }
+}
+
 /// The two lines between one robot and a fleet run. A message arrives `lag` after
 /// it was sent, in the order sent; with nobody connected it is lost.
 pub(super) struct Wire<M> {

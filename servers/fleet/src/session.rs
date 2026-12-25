@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::clock;
 use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
+use crate::place_check::{Known, PlaceCheck, Said};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
 
@@ -86,6 +87,7 @@ pub struct RobotSession {
     link: LinkMarks,
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
+    place_check: PlaceCheck,
 }
 
 /// Counts that tell whether a robot has been heard steadily since a given doubt
@@ -144,6 +146,7 @@ impl RobotSession {
             steady_from: None,
             link: LinkMarks::default(),
             link_drops: Vec::new(),
+            place_check: PlaceCheck::default(),
         }
     }
 
@@ -197,6 +200,31 @@ impl RobotSession {
     /// its held work resumed, or a person released it.
     pub fn reset_failures(&mut self) {
         self.consecutive_failures = 0;
+    }
+
+    /// Has the robot's first place checked too, against where the fleet knows it to have
+    /// been (see [`PlaceCheck::check_first`]). For a robot on a floor, whose localizer
+    /// may be wrong as it starts.
+    #[must_use]
+    pub fn with_first_place_checked(mut self) -> Self {
+        self.place_check.check_first();
+        self
+    }
+
+    /// The robot was on `known` when the fleet last knew (see [`PlaceCheck::was_on`]).
+    pub fn was_on(&mut self, known: Known, new_place_after: Duration) {
+        let stood = known.place;
+        let taken = self.place_check.was_on(known, new_place_after);
+        // Held at its own word until now, it is held there from now on.
+        if taken && self.snapshot.placing.unsure.is_some() {
+            self.snapshot.last_place = stood;
+        }
+    }
+
+    /// A person has seen to where the robot says it is (see
+    /// [`PlaceCheck::trust_again`]).
+    pub fn trust_place(&mut self) {
+        self.place_check.trust_again(clock::now());
     }
 
     /// When a state report last came in, on the monotonic clock.
@@ -277,7 +305,12 @@ impl RobotSession {
                         self.snapshot.answered = None;
                     }
                     self.note_link_drop(&state);
-                    self.snapshot.apply_state(&state);
+                    let announced = self.snapshot.handover.announce.as_ref();
+                    let hardware = announced.and_then(|announce| announce.hardware);
+                    let top_mps = hardware.and_then(|limits| limits.axes().speed_mps);
+                    let said = Said::of(&state, top_mps);
+                    let placing = self.place_check.take(&said, clock::now());
+                    self.snapshot.apply_checked(&state, placing);
                     self.take_completions(&state.completed_tasks);
                     self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());

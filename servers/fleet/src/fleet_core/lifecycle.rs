@@ -39,6 +39,7 @@ impl FleetCore {
             named,
             holds,
             redirects,
+            withdrawn,
             endings,
             received,
             withdrawals,
@@ -46,21 +47,11 @@ impl FleetCore {
             laden,
             confirmed_empty,
             fleet_state,
+            // The runtime's to apply: it holds the live window.
+            restart_claim_secs: _,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
-        // A ledger reached after boot holds older news than what was settled since.
-        let (laden, confirmed_empty): (Vec<_>, Vec<_>) = (
-            laden
-                .into_iter()
-                .filter(|robot| !self.confirmed_empty.contains(robot))
-                .collect(),
-            confirmed_empty
-                .into_iter()
-                .filter(|robot| !self.laden.contains(robot))
-                .collect(),
-        );
-        self.laden.extend(laden);
-        self.confirmed_empty.extend(confirmed_empty);
+        self.restore_payload_memory(laden, confirmed_empty);
         for external_id in withdrawals {
             if !self.waiting_withdrawals.contains(&external_id) {
                 self.waiting_withdrawals.push(external_id);
@@ -116,9 +107,10 @@ impl FleetCore {
             self.held.insert(mission, hold);
         }
         self.redirects.extend(redirects);
+        self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()
-            .filter(|m| !self.held.contains_key(m))
+            .filter(|m| !self.held.contains_key(m) && !self.withdrawn.contains_key(m))
             .collect();
         let held: HashSet<Uuid> = self
             .orders
@@ -136,6 +128,21 @@ impl FleetCore {
         self.restore_fleet_state(fleet_state);
         self.received_before_restart = received_order;
         self.put_in_order_received();
+    }
+
+    /// Takes back which robots carry a payload and which are known to be empty. A ledger
+    /// reached after boot holds older news than what was settled since.
+    fn restore_payload_memory(
+        &mut self,
+        laden: impl IntoIterator<Item = Uuid>,
+        empty: impl IntoIterator<Item = Uuid>,
+    ) {
+        let mut laden: Vec<Uuid> = laden.into_iter().collect();
+        laden.retain(|robot| !self.confirmed_empty.contains(robot));
+        let mut empty: Vec<Uuid> = empty.into_iter().collect();
+        empty.retain(|robot| !self.laden.contains(robot));
+        self.laden.extend(laden);
+        self.confirmed_empty.extend(empty);
     }
 
     /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.
@@ -193,16 +200,11 @@ impl FleetCore {
         if missions.is_empty() {
             return;
         }
-        // Before the handover no robot has been told where it is, so the window
-        // would run out on robots that are fine.
-        let deadline_ms = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
+        let since_ms = self.waiting_since();
         match &mut self.unclaimed {
             Some(unclaimed) => unclaimed.missions.extend(missions),
             None => {
-                self.unclaimed = Some(UnclaimedWork {
-                    deadline_ms,
-                    missions,
-                });
+                self.unclaimed = Some(UnclaimedWork { since_ms, missions });
             }
         }
     }
@@ -219,9 +221,10 @@ impl FleetCore {
         if unclaimed.missions.is_empty() {
             return;
         }
+        let now = self.clock.sim_time_ms();
         if unclaimed
-            .deadline_ms
-            .is_none_or(|deadline| self.clock.sim_time_ms() < deadline)
+            .since_ms
+            .is_none_or(|since| now.saturating_sub(since) < self.claim_window_ms)
         {
             self.unclaimed = Some(unclaimed);
             return;
@@ -393,6 +396,7 @@ impl FleetCore {
             .filter(|m| {
                 !m.state().is_terminal()
                     && !self.held.contains_key(&m.id())
+                    && !self.withdrawn.contains_key(&m.id())
                     && (immediate || !Self::under_way(m) || Self::awaits_hold(m))
                     && !Self::stands_for_update(m)
             })
@@ -528,14 +532,13 @@ impl FleetCore {
         if !std::mem::take(&mut self.awaiting_handover) {
             return;
         }
-        let deadline_ms = self.claim_deadline_ms();
-        if let Some(unclaimed) = &mut self.unclaimed {
-            unclaimed.deadline_ms.get_or_insert(deadline_ms);
-        }
-        for deadline in self.own_moves_restored.values_mut() {
-            deadline.get_or_insert(deadline_ms);
-        }
         let now = self.clock.sim_time_ms();
+        if let Some(unclaimed) = &mut self.unclaimed {
+            unclaimed.since_ms.get_or_insert(now);
+        }
+        for since in self.own_moves_restored.values_mut() {
+            since.get_or_insert(now);
+        }
         for since in self.unheard_since_restart.values_mut() {
             since.get_or_insert(now);
         }
@@ -553,10 +556,13 @@ impl FleetCore {
         self.unclaimed.is_some()
     }
 
-    pub(super) fn claim_deadline_ms(&self) -> u64 {
-        self.clock
-            .sim_time_ms()
-            .saturating_add(self.claim_window_ms)
+    /// When the wait for a robot a restart has not heard begins: now, or not
+    /// yet while the hand-over is awaited, since no robot has been told where it
+    /// is by then and the window would run out on robots that are fine. The
+    /// start is kept rather than the end, so the wait goes by the claim window
+    /// as it is when looked at.
+    pub(super) fn waiting_since(&self) -> Option<u64> {
+        (!self.awaiting_handover).then(|| self.clock.sim_time_ms())
     }
 
     /// The robots that rebuild their own bindings from their reports after a
@@ -764,7 +770,8 @@ impl FleetCore {
         .and_then(WorldContext::layout_bundle)
     }
 
-    /// What still runs on the current world.
+    /// What still runs on the current world. Work taken away is not among it: the way its
+    /// robot may still drive is kept from the others, and nothing more of it goes out.
     #[must_use]
     pub fn swap_blockers(&self) -> SwapBlockers {
         let mut missions: Vec<Uuid> = self
@@ -773,6 +780,7 @@ impl FleetCore {
             .filter(|m| {
                 Self::under_way(m)
                     && !self.held.contains_key(&m.id())
+                    && !self.withdrawn.contains_key(&m.id())
                     && !self.waits_on_the_reserved_world(m)
                     && (!self.stopping || !Self::awaits_hold(m))
             })
@@ -924,7 +932,7 @@ impl FleetCore {
     }
 
     /// Whether `task` is out at a robot.
-    fn is_out(task: &Task) -> bool {
+    pub(super) fn is_out(task: &Task) -> bool {
         matches!(
             task.state(),
             TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
@@ -945,7 +953,7 @@ impl FleetCore {
         let lost: Vec<(Uuid, String)> = self
             .missions
             .iter()
-            .filter(|m| !m.state().is_terminal())
+            .filter(|m| !m.state().is_terminal() && !self.withdrawn.contains_key(&m.id()))
             .filter_map(|m| {
                 // A hold cancels the leg it stopped; a resume runs it again.
                 let held = self.held.contains_key(&m.id());

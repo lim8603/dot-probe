@@ -65,6 +65,7 @@ use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
+use probe_fleet_server::place_check::NEW_PLACE_AFTER;
 use probe_fleet_server::recorder::RecorderHandle;
 use probe_fleet_server::replication::{self, SyncGuard};
 use probe_fleet_server::retention_config::RetentionConfig;
@@ -831,7 +832,9 @@ fn wire_conduit_robots(
             channel: Channel::Conduit,
         };
         let adapter = connector(&request)?;
-        let session = RobotSession::new(adapter).with_serial_number(request.serial_number);
+        let session = RobotSession::new(adapter)
+            .with_serial_number(request.serial_number)
+            .with_first_place_checked();
         runtime.register_robot(session);
         println!(
             "conduit robot {robot_id} (CONDUIT-{:02}) channel open on the embedded broker",
@@ -884,8 +887,22 @@ fn wire_stub_robots(
     Ok(())
 }
 
-/// How long restored work waits for its robot to reclaim it before it fails
-/// (`FLEET_RECOVERY_CLAIM_S`, seconds). Returns the window in seconds.
+/// How long a robot is heard before its place is believed where nothing the fleet knew
+/// speaks for it (`FLEET_NEW_PLACE_WAIT_S`, seconds). Before the first robot is registered,
+/// which is told it then.
+fn wire_new_place_wait(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let wait_s: u64 = std::env::var("FLEET_NEW_PLACE_WAIT_S")
+        .ok()
+        .map_or(Ok(NEW_PLACE_AFTER.as_secs()), |v| v.parse())
+        .map_err(|e| format!("FLEET_NEW_PLACE_WAIT_S: {e}"))?;
+    runtime.set_new_place_after(Duration::from_secs(wait_s));
+    Ok(())
+}
+
+/// The claim window this run starts with (`FLEET_RECOVERY_CLAIM_S`, seconds), until
+/// one saved from the console replaces it. Returns the window in seconds.
 fn wire_claim_window(
     runtime: &mut FleetRuntime,
 ) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
@@ -954,8 +971,15 @@ async fn restore_from_ledger(
                          starting, so no order is taken over the ones it holds"
                         )
                     })?;
+            let comms = runtime.comms();
+            let source = if comms.saved_restart_claim_secs().is_some() {
+                "saved from the console"
+            } else {
+                "FLEET_RECOVERY_CLAIM_S"
+            };
             println!(
-                "restart recovery: {restored} (robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
+                "restart recovery: {restored} (robots reclaim within {}s — {source})",
+                comms.restart_claim_secs()
             );
             if let Some(alarm) = ledger::unreadable_orders_alarm(&restored.unreadable) {
                 eprintln!("{}", alarm.1);
@@ -978,7 +1002,8 @@ async fn restore_from_ledger(
         }
         Intake::Connecting(_) => println!(
             "restart recovery: waits for the order ledger; intake opens after it (robots reclaim \
-             within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
+             within {claim_s}s — FLEET_RECOVERY_CLAIM_S — unless the ledger holds a time saved \
+             from the console)"
         ),
         Intake::Volatile | Intake::Unavailable => {
             eprintln!("restart recovery: NONE — no order ledger, so nothing survives a restart");
@@ -1151,6 +1176,7 @@ fn spawn_late_restore(
     epoch: Uuid,
 ) {
     let (commands, host) = (handle.commands.clone(), host.clone());
+    let comms = std::sync::Arc::clone(&handle.comms);
     tokio::spawn(async move {
         let target = late.target;
         if let Some(restored) =
@@ -1159,7 +1185,8 @@ fn spawn_late_restore(
         {
             println!(
                 "order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied) — \
-                 restart recovery: {restored} — order intake OPEN"
+                 restart recovery: {restored} (robots reclaim within {}s) — order intake OPEN",
+                comms.restart_claim_secs()
             );
         }
     });
@@ -2543,6 +2570,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Box::new(AstarRouter::new(RouteGraph::default())),
         Box::new(BasicTrafficManager::new()),
     );
+    wire_new_place_wait(&mut runtime)?;
     let boot = world.as_ref().map(boot_world);
     // In-process stub robots, none unless `FLEET_STUB_ROBOTS` asks for them.
     wire_stub_robots(&mut runtime, world.as_ref())?;

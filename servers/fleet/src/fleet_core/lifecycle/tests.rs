@@ -2094,6 +2094,38 @@ fn work_its_robot_came_back_without_fails_after_the_claim_window() {
     );
 }
 
+/// What a robot that is heard says of its work needs no long wait: the window a
+/// person sets for robots not heard since a restart, longer or shorter, leaves
+/// the end of work a robot came back without where it was.
+#[test]
+fn the_restart_window_leaves_work_a_heard_robot_came_back_without() {
+    for restart_window_ms in [200, 1_800_000] {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.set_restart_claim_window_ms(restart_window_ms);
+        let (mission, task) = nav_mission_to("M");
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[full_fidelity(robot, 0.0)]);
+        core.confirm_dispatch(task, robot);
+        core.finish_tick();
+
+        let back = [back_without(robot, task, 0.0)];
+        assert!(released_over(&mut core, 2, &back).is_empty());
+        assert_eq!(
+            core.missions()[0].state(),
+            MissionState::Running,
+            "{restart_window_ms}: inside the window the work waits"
+        );
+        assert_eq!(
+            released_over(&mut core, 8, &back),
+            vec![(robot, task)],
+            "{restart_window_ms}"
+        );
+        assert_eq!(core.missions()[0].state(), MissionState::Failed);
+    }
+}
+
 /// A robot that reports the work again inside the window keeps it.
 #[test]
 fn work_its_robot_reports_again_inside_the_window_is_kept() {
@@ -2331,6 +2363,66 @@ fn restored_work_whose_robot_never_returns_fails_after_the_claim_window() {
     assert!(
         core.swap_blockers().is_empty(),
         "nothing is left to wait on"
+    );
+}
+
+/// The window is one a person may change while it runs: restored work waits by
+/// the window as it is now, counted from when the wait began.
+#[test]
+fn a_claim_window_changed_while_it_runs_is_followed_by_restored_work() {
+    let others = [input(Uuid::new_v4(), 0.0, 0.0, false)];
+
+    let (mut core, _task) = restored_with_a_bound_mission(Uuid::new_v4());
+    tick_n(&mut core, 3, &others);
+    core.set_restart_claim_window_ms(10_000);
+    tick_n(&mut core, 10, &others);
+    assert_eq!(
+        core.missions()[0].state(),
+        MissionState::Running,
+        "a longer window holds past the old end"
+    );
+    core.set_restart_claim_window_ms(1_000);
+    tick_n(&mut core, 1, &others);
+    assert_eq!(
+        core.missions()[0].state(),
+        MissionState::Failed,
+        "a window already over by the new length ends the wait"
+    );
+}
+
+/// The fleet's own moves read back by a restart wait by the window as it is now
+/// too.
+#[test]
+fn a_claim_window_changed_while_it_runs_is_followed_by_restored_own_moves() {
+    let robot = Uuid::new_v4();
+    let mut before = charge_core();
+    before.wait_moves.insert(
+        robot,
+        ParkMove {
+            task: Uuid::new_v4(),
+            node: "B".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+            aside: false,
+        },
+    );
+    let mut core = charge_core();
+    core.set_restart_claim_window_ms(5 * DEFAULT_TICK_DT_MS);
+    core.restore(through_the_ledger(&before, &[]));
+    let others = [input(Uuid::new_v4(), 10.0, 0.0, false)];
+
+    tick_n(&mut core, 2, &others);
+    core.set_restart_claim_window_ms(100 * DEFAULT_TICK_DT_MS);
+    tick_n(&mut core, 10, &others);
+    assert!(
+        core.wait_moves.contains_key(&robot),
+        "a longer window holds past the old end"
+    );
+    core.set_restart_claim_window_ms(5 * DEFAULT_TICK_DT_MS);
+    tick_n(&mut core, 1, &others);
+    assert!(
+        !core.wait_moves.contains_key(&robot),
+        "a window already over by the new length lets the move go"
     );
 }
 

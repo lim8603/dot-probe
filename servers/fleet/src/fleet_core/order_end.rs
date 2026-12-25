@@ -3,6 +3,7 @@
 
 #[cfg(test)]
 use super::HashMap;
+use super::withdrawals::Withdrawn;
 use super::{
     Alarm, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, CancelKind, ENDED_TASK_RETENTION,
     EndReason, Ending, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState, LedgerStamp, Mission,
@@ -15,7 +16,8 @@ use super::{
 /// and task for the robots that cannot recover a binding on their own, the
 /// robot of each update hold, which no robot reports, the robot the order
 /// named for each of its missions whatever that robot's channel, the holds and
-/// redirects of its missions, and why it began to end.
+/// redirects of its missions, those taken away that wait for their robots, and why it began
+/// to end.
 #[derive(Debug, serde::Serialize)]
 struct LedgerBindings<'a> {
     missions: BTreeMap<String, String>,
@@ -27,6 +29,10 @@ struct LedgerBindings<'a> {
     named: BTreeMap<String, String>,
     holds: BTreeMap<String, &'a Hold>,
     redirects: BTreeMap<String, &'a Redirect>,
+    /// The missions taken away and the robots that may still have some of them. Left out
+    /// when empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    withdrawn: BTreeMap<String, &'a Withdrawn>,
     /// Why the order began to end and where its payload was, noted where a
     /// mission of it ended with others still going: no robot reports why
     /// another robot's mission ended. Left out until then.
@@ -171,12 +177,17 @@ impl FleetCore {
             .iter()
             .filter_map(|id| self.redirects.get(id).map(|r| (id.to_string(), r)))
             .collect();
+        let withdrawn = mission_ids
+            .iter()
+            .filter_map(|id| self.withdrawn.get(id).map(|w| (id.to_string(), w)))
+            .collect();
         LedgerBindings {
             missions,
             tasks,
             named,
             holds,
             redirects,
+            withdrawn,
             ending: self.endings.get(&record.order().id()),
         }
     }
@@ -367,9 +378,9 @@ impl FleetCore {
     }
 
     /// Stand one alarm per order with a held mission, and the deadline alarm
-    /// for one held because it overran; clear them once nothing of the order is
-    /// held (resumed, settled, withdrawn or sent on). A person decides how a hold
-    /// ends, but no reset releases it, so both read `Auto`.
+    /// for one that overran and is held, or waits for its robot's word; clear them once
+    /// nothing of the order is held (resumed, settled, withdrawn or sent on) or waits.
+    /// A person decides how a hold ends, but no reset releases it, so both read `Auto`.
     pub(super) fn signal_order_holds(&mut self) {
         // order -> (external id, held as a restart suspect, held over its deadline)
         let mut held: BTreeMap<OrderId, (String, bool, bool)> = BTreeMap::new();
@@ -383,6 +394,13 @@ impl FleetCore {
             entry.1 |= hold.cause == EndReason::RestartSuspect;
             entry.2 |= hold.outcome == HeldOutcome::DeadlineExceeded;
         }
+        // Order -> external id.
+        let mut overdue_waits: BTreeMap<OrderId, String> = BTreeMap::new();
+        for mission in self.overdue_withdrawn() {
+            if let Some(record) = self.orders.record_of_mission(mission) {
+                overdue_waits.insert(record.order().id(), record.external_id().to_owned());
+            }
+        }
         let stale: Vec<(String, String)> = self
             .alarms
             .active_alarms()
@@ -393,6 +411,10 @@ impl FleetCore {
                 )
             })
             .filter(|a| !held.keys().any(|order| order.to_string() == a.source))
+            .filter(|a| {
+                a.code.as_str() != order_alarm::DEADLINE_CODE
+                    || !overdue_waits.keys().any(|o| o.to_string() == a.source)
+            })
             .map(|a| (a.code.to_string(), a.source.clone()))
             .collect();
         for (code, source) in stale {
@@ -422,18 +444,13 @@ impl FleetCore {
             .with_params(params)
             .with_recovery(AlarmRecovery::Auto);
             self.stand_alarm(order_alarm::HELD_CODE, &source, Some(alarm));
-            let deadline = overdue.then(|| {
-                Alarm::new(
-                    order_alarm::DEADLINE_CODE,
-                    AlarmGrade::Danger,
-                    format!("Order {external_id} passed its payload exposure deadline"),
-                    &source,
-                    now,
-                )
-                .with_params(alarm_params([("order", external_id)]))
-                .with_recovery(AlarmRecovery::Auto)
-            });
+            let deadline = overdue.then(|| overdue_alarm(&external_id, &source, now));
             self.stand_alarm(order_alarm::DEADLINE_CODE, &source, deadline);
+        }
+        for (order_id, external_id) in overdue_waits {
+            let source = order_id.to_string();
+            let alarm = overdue_alarm(&external_id, &source, now);
+            self.stand_alarm(order_alarm::DEADLINE_CODE, &source, Some(alarm));
         }
     }
 
@@ -739,6 +756,19 @@ impl LedgerStamp {
             bindings: 0,
         }
     }
+}
+
+/// The alarm of an order that outstayed its payload's exposure limit and is still open.
+fn overdue_alarm(external_id: &str, source: &str, now: u64) -> Alarm {
+    Alarm::new(
+        order_alarm::DEADLINE_CODE,
+        AlarmGrade::Danger,
+        format!("Order {external_id} passed its payload exposure deadline"),
+        source,
+        now,
+    )
+    .with_params(alarm_params([("order", external_id.to_owned())]))
+    .with_recovery(AlarmRecovery::Auto)
 }
 
 impl std::io::Write for Hashed<'_> {

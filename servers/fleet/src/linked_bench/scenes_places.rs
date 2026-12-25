@@ -20,11 +20,11 @@ const PATIENCE: Duration = Duration::from_mins(4);
 const GONE: Duration = Duration::from_secs(2);
 
 /// Where the crossing lies in the scenes with a robot on it: far from the origin.
-const FAR: (f64, f64) = (500.0, 500.0);
+pub(super) const FAR: (f64, f64) = (500.0, 500.0);
 
 /// A way from `B` over `X` to `C`, and one from `A` that ends at `X`, both driven both
 /// ways, with `X` at `x`. No robot is moved out of the way.
-fn crossing(x: (f64, f64)) -> Site {
+pub(super) fn crossing(x: (f64, f64)) -> Site {
     Site {
         nodes: [("A", -40.0, 0.0), ("X", 0.0, 0.0), ("B", 0.0, -10.0)]
             .into_iter()
@@ -40,7 +40,7 @@ fn crossing(x: (f64, f64)) -> Site {
 }
 
 /// The robot at `B` of the [`crossing`] at `x`, to be sent over it.
-fn before_the_crossing(x: (f64, f64), log: &Arc<Log>) -> VdaRobot {
+pub(super) fn before_the_crossing(x: (f64, f64), log: &Arc<Log>) -> VdaRobot {
     VdaRobot::new(&VdaSpec::new("VDA-02", (x.0, x.1 - 10.0)), log)
 }
 
@@ -49,7 +49,7 @@ fn sent_over_the_crossing(bench: &mut Bench) {
 }
 
 /// Lets `time` pass, in which `other` may not be let onto the crossing.
-async fn kept_off_the_crossing(bench: &mut Bench, other: &VdaRobot, time: Duration) {
+pub(super) async fn kept_off_the_crossing(bench: &mut Bench, other: &VdaRobot, time: Duration) {
     let from = clock::now();
     while clock::since(from) < time {
         bench.tick().await;
@@ -70,7 +70,7 @@ async fn one_on_the_crossing(standing: Arc<dyn BenchRobot>, log: Arc<Log>) -> (B
     (bench, other)
 }
 
-fn ours_on_the_crossing(log: &Arc<Log>) -> OurRobot {
+pub(super) fn ours_on_the_crossing(log: &Arc<Log>) -> OurRobot {
     let spec = OurSpec {
         id: Uuid::new_v4(),
         serial: "OUR-01",
@@ -97,8 +97,10 @@ async fn a_robot_never_heard_stands_in_nobodys_way() {
             let log = Log::new();
             let first = VdaRobot::new(&VdaSpec::new("VDA-01", (x.0 - 40.0, x.1)), &log);
             let other = before_the_crossing(x, &log);
-            let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(first.clone()), Arc::new(other)];
+            let robots: Vec<Arc<dyn BenchRobot>> =
+                vec![Arc::new(first.clone()), Arc::new(other.clone())];
             let mut bench = Bench::new(crossing(x), robots, log);
+            bench.knows(&other);
             first.lose_reach();
             if restarted {
                 bench.start_fleet().await;

@@ -1,0 +1,226 @@
+//! The scenes of an order taken away from a robot that may go on with it: the order ends
+//! by what the robot says became of the work, however long that takes and whatever fleet
+//! hears it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use probe_host_interface::{HostEndReason, HostOrder, HostOrderState, HostPayloadLocation};
+use uuid::Uuid;
+
+use super::robot::{Dials, OurRobot, OurSpec};
+use super::scenes::crossing;
+use super::vda::{VdaRobot, VdaSpec};
+use super::wire::BenchRobot;
+use super::{Bench, Log, PAST_THE_WINDOW, SOLUTION};
+
+/// How long a scene's work may take; far past what any of them needs.
+const PATIENCE: Duration = Duration::from_mins(4);
+/// How long the fleet is gone at a restart.
+const GONE: Duration = Duration::from_secs(2);
+/// Where the payload of `T-1` is taken up, along the way, m.
+const PICKUP: f64 = 10.0;
+
+fn ours(log: &Arc<Log>) -> OurRobot {
+    let spec = OurSpec {
+        id: Uuid::new_v4(),
+        serial: "OUR-01",
+        at: (-20.0, 0.0),
+        lag: Duration::from_millis(100),
+        dials: Dials::BeforeThePort,
+    };
+    OurRobot::new(&spec, log)
+}
+
+fn of_a_maker(log: &Arc<Log>) -> VdaRobot {
+    VdaRobot::new(&VdaSpec::new("VDA-01", (-20.0, 0.0)), log)
+}
+
+/// One robot, on its way to the payload of the transport `T-1`, with most of it to go.
+async fn on_the_way(robot: &Arc<dyn BenchRobot>, log: Arc<Log>) -> Bench {
+    let mut bench = Bench::new(crossing(), vec![Arc::clone(robot)], log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "M", "K", "pallet"));
+    bench
+        .until(PATIENCE, "it is on its way", |_| robot.standing().0 > -15.0)
+        .await;
+    bench
+}
+
+async fn restart(bench: &mut Bench) {
+    bench.cut_fleet();
+    bench.pass(GONE).await;
+    bench.start_fleet().await;
+}
+
+/// The mission of `T-1`.
+fn mission(bench: &Bench) -> Uuid {
+    let told = bench.orders["T-1"].as_ref().expect("it was taken in");
+    told.mission_ids[0]
+}
+
+fn assert_waits(bench: &Bench) {
+    assert_eq!(bench.state_of("T-1"), Some(HostOrderState::Processing));
+    assert!(bench.held().is_empty(), "nothing says what the robot did");
+}
+
+/// Its upstream withdraws an order, or a person cancels it, while its robot is out of reach
+/// on the way to the payload. The robot knows nothing of it and drives on to where people
+/// put the payload on it. The upstream never hears that the payload is where it was: the
+/// order stays open, over a restart of the fleet too, and is held for a person once the
+/// robot is heard.
+#[tokio::test(start_paused = true)]
+async fn an_order_taken_away_unheard_is_held_where_its_robot_came_to_the_payload() {
+    for (by_person, restarts, is_ours) in [
+        (false, false, false),
+        (false, false, true),
+        (false, true, false),
+        (false, true, true),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let log = Log::new();
+        let robot: Arc<dyn BenchRobot> = if is_ours {
+            Arc::new(ours(&log))
+        } else {
+            Arc::new(of_a_maker(&log))
+        };
+        let mut bench = on_the_way(&robot, log).await;
+        robot.lose_reach();
+        bench.pass(Duration::from_secs(1)).await;
+        if by_person {
+            // A person gave the work up, not the upstream.
+            bench.may_give_up = true;
+            let work = mission(&bench);
+            let taken = bench.fleet().cancel_mission(work).await;
+            taken.expect("it runs");
+        } else {
+            bench.withdraw("T-1");
+        }
+        bench.tick().await;
+        if restarts {
+            restart(&mut bench).await;
+        }
+        bench
+            .until(PATIENCE, "it stands at the payload", |_| {
+                (robot.standing().0 - PICKUP).abs() < 0.3
+            })
+            .await;
+        bench.pass(PAST_THE_WINDOW).await;
+        assert_waits(&bench);
+        robot.regain_reach();
+        bench
+            .until(PATIENCE, "a person is to see to it", |b| {
+                !b.held().is_empty()
+            })
+            .await;
+        assert_eq!(bench.state_of("T-1"), Some(HostOrderState::Processing));
+    }
+}
+
+/// The same, with the robot heard again short of the payload. It is told to stop, does, and
+/// the order ends with the payload where it was.
+#[tokio::test(start_paused = true)]
+async fn an_order_taken_away_unheard_ends_once_its_robot_stopped_short_of_the_payload() {
+    for (restarts, is_ours) in [(false, false), (false, true), (true, false), (true, true)] {
+        let log = Log::new();
+        let robot: Arc<dyn BenchRobot> = if is_ours {
+            Arc::new(ours(&log))
+        } else {
+            Arc::new(of_a_maker(&log))
+        };
+        let mut bench = on_the_way(&robot, log).await;
+        robot.lose_reach();
+        bench.pass(Duration::from_secs(1)).await;
+        bench.withdraw("T-1");
+        bench.tick().await;
+        if restarts {
+            restart(&mut bench).await;
+        }
+        bench.pass(Duration::from_secs(2)).await;
+        assert_waits(&bench);
+        robot.regain_reach();
+        bench
+            .until(PATIENCE, "it is withdrawn", |b| {
+                b.state_of("T-1") == Some(HostOrderState::Cancelled)
+            })
+            .await;
+        assert!(robot.standing().0 < PICKUP - 1.0, "short of the payload");
+        let told = bench.orders["T-1"].as_ref().expect("the end");
+        let at_the_pickup = HostPayloadLocation::Origin {
+            target: Some("M".to_owned()),
+        };
+        assert_eq!(told.payload_location, Some(at_the_pickup));
+    }
+}
+
+/// The robot of a withdrawn order never comes back, and people take it off the roster. The
+/// order ends then, and the upstream hears that nobody knows where the payload is.
+#[tokio::test(start_paused = true)]
+async fn an_order_taken_away_ends_once_its_robot_is_off_the_roster() {
+    for restarts in [false, true] {
+        let log = Log::new();
+        let first = ours(&log);
+        let robot: Arc<dyn BenchRobot> = Arc::new(first.clone());
+        let mut bench = on_the_way(&robot, log).await;
+        first.power_cut();
+        bench.pass(Duration::from_secs(1)).await;
+        bench.withdraw("T-1");
+        bench.tick().await;
+        if restarts {
+            restart(&mut bench).await;
+        }
+        bench.pass(PAST_THE_WINDOW).await;
+        assert_waits(&bench);
+        let id = robot.id().to_string();
+        let mut alarms = bench.fleet().active_alarms();
+        assert!(
+            alarms.any(|a| a.code.as_str() == "robot_comms_lost" && a.source == id),
+            "a person is told whom it waits for"
+        );
+        drop(alarms);
+        bench.fleet().apply_robot_roster(SOLUTION, Vec::new(), None);
+        bench
+            .until(PATIENCE, "the order ends", |b| {
+                b.state_of("T-1") == Some(HostOrderState::Cancelled)
+            })
+            .await;
+        let told = bench.orders["T-1"].as_ref().expect("the end");
+        assert_eq!(told.end_reason, Some(HostEndReason::UpstreamCancel));
+        assert_eq!(told.payload_location, Some(HostPayloadLocation::Unknown));
+    }
+}
+
+/// A robot says that it took the cancel and drives on with the work. Taking it is no word
+/// that it stopped: a person is called, the robot is told again all the while, and the
+/// order is not said to be over.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_takes_the_cancel_and_drives_on_is_named() {
+    let log = Log::new();
+    let first = ours(&log);
+    let robot: Arc<dyn BenchRobot> = Arc::new(first.clone());
+    let mut bench = on_the_way(&robot, log).await;
+    first.drives_on_when_cancelled();
+    bench.withdraw("T-1");
+    bench
+        .until(Duration::from_secs(10), "a person is called", |b| {
+            let run = b.run.as_ref().expect("a fleet runs");
+            let mut alarms = run.fleet.active_alarms();
+            alarms.any(|a| {
+                a.code.as_str() == "robot_task_mismatch"
+                    && a.source == robot.id().to_string()
+                    && a.params.get("variant").is_some_and(|v| v == "ended_kept")
+            })
+        })
+        .await;
+    assert_waits(&bench);
+    let told = first.cancels_taken();
+    bench.pass(Duration::from_secs(5)).await;
+    assert!(first.cancels_taken() >= told + 4, "it is told again");
+    assert_waits(&bench);
+    bench
+        .until(PATIENCE, "it came to the payload all the same", |b| {
+            !b.held().is_empty()
+        })
+        .await;
+}

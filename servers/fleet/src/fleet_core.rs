@@ -103,9 +103,9 @@ const ON_LINK_HEADING_TOLERANCE_RAD: f64 = 5.0 * std::f64::consts::PI / 180.0;
 /// node that stands on the new route network. See [`FleetCore::set_park_limit_m`].
 pub const DEFAULT_PARK_LIMIT_M: f64 = 10.0;
 
-/// How long (sim time) a restored mission waits for its robot to reclaim it, and how long
-/// a robot not heard since a restart keeps a way or work held for it before an alarm names
-/// it. See [`FleetCore::set_claim_window_ms`].
+/// How long (sim time) a restored mission waits for its robot to reclaim it, a robot not
+/// heard since a restart keeps a way or work held for it before an alarm names it, and a
+/// robot heard on none of its work is given. See [`FleetCore::set_claim_window_ms`].
 pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 120_000;
 
 /// The Fleet's topological view of the site: the route graph (snap a robot pose
@@ -751,7 +751,10 @@ const MISMATCH_CODE: &str = "robot_state_mismatch";
 
 /// A robot reports a task the fleet cannot let it go on with: one it does not
 /// hold (`unknown`), one pinned to another robot (`taken`), or one that ended and
-/// the robot keeps after being told to stop (`ended_kept`). See ADR-051.
+/// the robot keeps after being told to stop (`ended_kept`). Or it moves on automatic with
+/// no order of the fleet's, whichever of these it says of its work, and `no_task` where
+/// it says it has none: `moved_m` and the parameters beside it are there then. See
+/// ADR-051.
 const TASK_MISMATCH_CODE: &str = "robot_task_mismatch";
 
 /// Ended tasks remembered after their work leaves memory.
@@ -843,6 +846,14 @@ const HANDSHAKE_STOP_FALLBACK_MS: u64 = 15 * 60_000;
 /// for the drive-stall limit: the fleet cannot tell where on the network it is, its
 /// work waits, and no protocol makes the robot say so with an alarm of its own.
 const OFF_GRAPH_CODE: &str = "off_graph";
+
+/// What a robot says of where it is does not add up: a place farther from the last than
+/// it can drive in the time (`jumped`), or one that goes on while it says it stands
+/// (`speed_disagrees`). Its place is not taken meanwhile, so it is sent nowhere and
+/// both places are kept from others. A `Warning` that goes once its place holds; where
+/// it comes again and again, a `Danger` until a person has seen to the robot and
+/// released it as they do its circuit breaker. See ADR-103.
+pub const POSITION_IMPLAUSIBLE_CODE: &str = "robot_position_implausible";
 
 /// A robot standing on a link, off any node, that can set off for no node
 /// without turning on the spot: no link it stands on drives the way it faces.
@@ -1359,9 +1370,8 @@ struct ReservedWorld {
 /// yet (ADR-051).
 #[derive(Debug)]
 struct UnclaimedWork {
-    /// Sim time at which work still unclaimed fails; `None` until the handover,
-    /// when the window starts.
-    deadline_ms: Option<u64>,
+    /// Sim time from which the claim window runs; `None` until the handover.
+    since_ms: Option<u64>,
     /// Each restored mission and the robot it was bound to, if any.
     missions: HashMap<MissionId, Option<Uuid>>,
 }
@@ -1491,6 +1501,10 @@ pub struct RobotInput {
     /// Where the robot stood by its last localized report, or by what a restart
     /// read back of it; `None` for one that never said. Read [`place`](Self::place).
     pub last_place: Option<(f64, f64)>,
+    /// What the fleet makes of the place the latest report gave. One it does not
+    /// believe leaves the robot not [`localized`](Self::localized), and is kept from
+    /// other robots beside the place it is known at.
+    pub placing: crate::place_check::Placing,
     /// Whether the robot reports holding still on a Pause. A restarted fleet
     /// reads it to take back the traffic holds it no longer remembers, so a
     /// later grant resumes the robot.
@@ -1596,6 +1610,9 @@ pub struct RobotInput {
     /// Whether the robot's key is on automatic. A robot just turned back to it
     /// is not moved until a person has had time to step away. See ADR-107.
     pub automatic: bool,
+    /// The robot does not say which way its key is, as one that no longer hears its mode
+    /// switch: not on automatic, and no word that a person has it either.
+    pub mode_unsaid: bool,
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,
@@ -2215,8 +2232,11 @@ pub struct FleetCore {
     /// Orders of restored work no robot reclaimed: held for a person, or failed.
     reclaim_held: HashSet<Uuid>,
     reclaim_failed: HashSet<Uuid>,
-    /// See [`set_claim_window_ms`](Self::set_claim_window_ms).
+    /// See [`set_restart_claim_window_ms`](Self::set_restart_claim_window_ms).
     claim_window_ms: u64,
+    /// How long a robot heard on none of its work or move is given. See
+    /// [`set_claim_window_ms`](Self::set_claim_window_ms).
+    lost_work_window_ms: u64,
     /// Robots standing off the route network this tick, held out of assignment.
     off_graph: HashSet<Uuid>,
     /// Robots standing on a link they can leave by no way without turning this
@@ -2414,12 +2434,17 @@ pub struct FleetCore {
     /// Where each robot is known to stand, for the next run of the fleet to read
     /// back (see [`FleetCore::keep_places`]).
     places_kept: HashMap<Uuid, (f64, f64)>,
+    /// Those of them that are the robot's own word, not believed yet: nothing else is known
+    /// of where it is.
+    places_unsure: HashSet<Uuid>,
+    /// See [`set_new_place_after`](Self::set_new_place_after).
+    new_place_after: std::time::Duration,
     /// The robots heard driving a way as the latest tick began: the way is kept for the
     /// next run, and no place, which would be behind them by the time it is read.
     driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see
     /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
-    /// since, each with the sim time (ms) past which the moves are let go;
+    /// since, each with the sim time (ms) it has been waited for since;
     /// `None` until the hand-over is in.
     own_moves_restored: HashMap<Uuid, Option<u64>>,
     /// The tasks that were out at a robot when a restart read them back, each with its
@@ -2604,6 +2629,9 @@ pub struct FleetCore {
     /// Why each order is ending and where its payload is, noted where its
     /// mission ends and read when the order's final report goes out.
     endings: HashMap<OrderId, Ending>,
+    /// The missions taken away that wait for their robots to say what became of them. See
+    /// [`withdrawals`].
+    withdrawn: BTreeMap<MissionId, withdrawals::Withdrawn>,
     /// The site's payload-hold options (`InitFleet.policy_json`).
     site: SitePolicy,
     /// A graceful stop under [`HeldOnStop::Wait`] is under way: it has not
@@ -2790,6 +2818,9 @@ pub struct FleetCore {
     /// Each robot told to stop an ended task it reported, with what starts
     /// its grace.
     ended_stops: HashMap<(Uuid, Uuid), EndedStop>,
+    /// The robots heard on automatic with no order of the fleet's, each with how it has
+    /// moved since. See [`uncommanded`].
+    uncommanded: HashMap<Uuid, uncommanded::Uncommanded>,
     /// Standing active-alarm store — the robot fault axis. See ADR-054.
     ///
     /// Each tick reconciles every robot's reported alarm set into it, so it always
@@ -2890,6 +2921,7 @@ mod alarms;
 mod setup;
 pub use setup::default_max_live_orders;
 mod congestion;
+pub(crate) use congestion::STANDING_MPS;
 mod dispatch;
 mod give_way;
 mod holds;
@@ -2909,8 +2941,10 @@ mod speed_cap;
 mod sw_update;
 mod tick;
 mod traffic_case;
+mod uncommanded;
 mod views;
 mod wait_rings;
+mod withdrawals;
 
 pub use congestion::BusyWeights;
 

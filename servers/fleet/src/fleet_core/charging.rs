@@ -478,6 +478,7 @@ impl FleetCore {
             || self.has_work_out(input.robot_id)
             || self.off_graph.contains(&input.robot_id)
             || self.stranded.contains(&input.robot_id)
+            || self.is_stray(input.robot_id)
             || self.park_moves.contains_key(&input.robot_id)
             || self.wait_moves.contains_key(&input.robot_id)
             || self.rejoin_moves.contains_key(&input.robot_id)
@@ -1657,12 +1658,14 @@ impl FleetCore {
     }
 
     /// Whether the fleet may end `robot`'s charge now: no other robot holds
-    /// the entry node of the dock it charges in. Ended, the robot backs out
-    /// onto that node on its own, as the charger's protocol has it, with no
-    /// release to wait for, and a robot let drive through the node meanwhile
-    /// would meet it there. Held, the charge goes on and is judged again next
-    /// tick; one held past [`BACK_OUT_HELD_WARN_MS`] is logged. A robot not
-    /// charging in a dock may always end. See ADR-103.
+    /// the entry node of the dock it charges in. While it charges, that node is
+    /// kept clear and others drive through it. From when the charge is told to
+    /// end until the robot lets the task go, it holds the node, though it stays
+    /// at the contact node and drives out only on the fleet's next move: ended
+    /// while another robot drives through, both would hold the node. Held, the
+    /// charge goes on and is judged again next tick; one held past
+    /// [`BACK_OUT_HELD_WARN_MS`] is logged. A robot not charging in a dock may
+    /// always end. See ADR-103.
     fn may_back_out(&mut self, robot: Uuid, inputs: &[RobotInput]) -> bool {
         let Some(entry) = self.charging_dock_entry(robot) else {
             self.back_out_held_since.remove(&robot);

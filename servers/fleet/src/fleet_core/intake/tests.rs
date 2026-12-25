@@ -1,6 +1,6 @@
 use super::super::tests::{
-    back_without, core_with_service_points, core_with_world, declare_pallet, event_names,
-    fake_wall, finished, input, order_state, refusal, released_over, report, set_wall,
+    back_without, cancelled_by_robot, core_with_service_points, core_with_world, declare_pallet,
+    event_names, fake_wall, finished, input, order_state, refusal, released_over, report, set_wall,
     takes_new_work, through_the_ledger, transport_order, transport_past_the_pickup, with_serial,
     with_upstream,
 };
@@ -708,9 +708,9 @@ fn a_completed_order_raises_no_alarm() {
     );
 }
 
-/// An overdue order whose robot is carrying the payload must interrupt it —
+/// An overdue order whose robot is on the way to its payload must interrupt it —
 /// the same reason a withdrawal does (a robot that keeps driving is not
-/// stopped).
+/// stopped) — and ends once that robot says it let the work go.
 #[test]
 fn an_overdue_order_interrupts_the_robot_carrying_it() {
     let mut core = core_with_world();
@@ -726,24 +726,21 @@ fn an_overdue_order_interrupts_the_robot_carrying_it() {
     core.finish_tick();
 
     // Tick to the deadline (1200 ms); the robot is busy, nothing completes.
-    let mut expiry = None;
+    let mut told = false;
     for _ in 0..6 {
-        let decision = core.begin_tick(&[input(robot, 10.0, 0.0, false)]);
-        if core.orders()[0].order().state().is_terminal() {
-            expiry = Some(decision);
-            break;
-        }
+        let decision = core.begin_tick(&[input(robot, 5.0, 0.0, false)]);
+        told |= decision.interrupts.iter().any(|i| {
+            i.robot_id == robot
+                && matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == task)
+        });
     }
-    let decision = expiry.expect("the deadline must end the order");
+    assert!(told, "the robot must be interrupted");
+    assert_eq!(core.orders()[0].order().state(), OrderState::Processing);
 
+    core.begin_tick(&[cancelled_by_robot(robot, task)]);
     assert_eq!(
         core.orders()[0].order().state(),
         OrderState::DeadlineExceeded
-    );
-    assert!(
-        decision.interrupts.iter().any(|i| i.robot_id == robot
-            && matches!(i.interrupt, Interrupt::CancelTask { task_id } if task_id == task)),
-        "the carrying robot must be interrupted"
     );
     let report = host.status_of("MES-DL2").expect("status");
     assert_eq!(report.state, HostOrderState::DeadlineExceeded);

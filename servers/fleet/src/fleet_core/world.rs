@@ -10,6 +10,7 @@ use super::{
     RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection, TravelTime,
     UNLIMITED_LINK_SPEED_MPS, Unworkable, Uuid, WaitTier, WorldContext, WorldDesign, WorldError,
     Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near, node_constraint,
+    standing_off_route,
 };
 /// How far off a node's centre a robot at the node still stands where node
 /// holds read it, in metres. One that stops at the centre, to turn on the spot
@@ -1405,6 +1406,16 @@ impl WorldContext {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, place)| place)
+    }
+
+    /// Where on a link a robot at `at` stands, at a node or off every one. `None` off the
+    /// network and at the centre of a node.
+    pub(super) fn standing_at(&self, at: (f64, f64)) -> Option<Place> {
+        let spot = self.spot(at.0, at.1, true);
+        match spot.node.as_deref() {
+            Some(node) => self.standing_short_of(node, at),
+            None => standing_off_route(&self.links_of(&spot)),
+        }
     }
 
     /// The rest of the link a robot at `spot`, off every node, stands on that ends at

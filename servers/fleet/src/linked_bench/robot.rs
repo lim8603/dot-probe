@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 use super::Log;
 use super::conduit::{ConduitPort, Message};
-use super::wire::{BenchRobot, STEP, Wire};
+use super::wire::{BenchRobot, STEP, Strays, Wire};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
 use crate::node_pairs::Footprint;
@@ -101,6 +101,10 @@ pub(super) struct Body {
     id: Uuid,
     serial: &'static str,
     pose: Pose,
+    /// Where it says it is, being elsewhere (m).
+    misplaced: Option<(f64, f64)>,
+    /// It goes off on its own while it has no path.
+    strays: Option<Strays>,
     /// How fast it goes now, m/s.
     speed: f64,
     /// `None` with its power off.
@@ -121,6 +125,10 @@ pub(super) struct Body {
     waiting: Vec<Message>,
     /// The last state that got to a fleet.
     heard: Option<pb::RobotState>,
+    /// It takes a cancel and drives on.
+    drives_on_when_cancelled: bool,
+    /// How many cancels of the task it drives for it took.
+    cancels_taken: usize,
     log: Arc<Log>,
 }
 
@@ -168,6 +176,8 @@ impl OurRobot {
             id,
             serial: spec.serial,
             pose: Pose { x, y, theta: 0.0 },
+            misplaced: None,
+            strays: None,
             speed: 0.0,
             on: None,
             disk: None,
@@ -179,6 +189,8 @@ impl OurRobot {
             out_of_reach: false,
             waiting: Vec::new(),
             heard: None,
+            drives_on_when_cancelled: false,
+            cancels_taken: 0,
             log: Arc::clone(log),
         };
         body.start(Duration::ZERO);
@@ -196,6 +208,39 @@ impl OurRobot {
         body.on = None;
         body.speed = 0.0;
         body.waiting.clear();
+    }
+
+    /// Says from now on that it is at `place`, or where it is.
+    pub(super) fn says_it_is_at(&self, place: Option<(f64, f64)>) {
+        let mut body = self.body();
+        body.note(&format!("says from now on that it is at {place:?}"));
+        body.misplaced = place;
+    }
+
+    /// Goes off on its own from now on, or no longer.
+    pub(super) fn strays(&self, strays: Option<Strays>) {
+        let mut body = self.body();
+        body.note(&format!("goes off on its own: {strays:?}"));
+        body.strays = strays;
+    }
+
+    /// Its key is turned to manual, or back to automatic.
+    pub(super) fn is_driven_by_hand(&self, by_hand: bool) {
+        let mut body = self.body();
+        body.note(&format!("has its key on manual: {by_hand}"));
+        body.on().duty.mode = if by_hand {
+            RobotModeState::Manual
+        } else {
+            RobotModeState::Automatic
+        };
+    }
+
+    /// People move it, its power off.
+    pub(super) fn is_carried_to(&self, (x, y): (f64, f64)) {
+        let mut body = self.body();
+        assert!(body.on.is_none(), "its power is on");
+        body.note("is carried elsewhere");
+        (body.pose.x, body.pose.y) = (x, y);
     }
 
     /// Its power comes back: a new boot, with what the disk held.
@@ -227,6 +272,16 @@ impl OurRobot {
         let answer = answer.expect("an answer on its way");
         self.body().fleet_hears(&answer);
         self.lose_reach();
+    }
+
+    /// From now on it says that it takes a cancel and drives on.
+    pub(super) fn drives_on_when_cancelled(&self) {
+        self.body().drives_on_when_cancelled = true;
+    }
+
+    /// How many cancels of the task it drives for it took.
+    pub(super) fn cancels_taken(&self) -> usize {
+        self.body().cancels_taken
     }
 
     /// What it would say of itself now, sent or not. Its power is on.
@@ -508,11 +563,14 @@ impl Body {
         let on = self.on.as_ref().expect("its power is on");
         let alarms = self.standing_alarms(alarms);
         // Its odometry starts at the origin, until its first pose is found.
-        let pose = if on.duty.localized {
+        let mut pose = if on.duty.localized {
             self.pose
         } else {
             Pose::ORIGIN
         };
+        if let Some((x, y)) = self.misplaced {
+            (pose.x, pose.y) = (x, y);
+        }
         let seen = Observed {
             pose,
             velocity: RobotVelocity {
@@ -665,11 +723,15 @@ impl Body {
 
     fn carry_out(&mut self, orders: Orders) {
         let speed = self.speed;
+        let heeds = !self.drives_on_when_cancelled;
+        let cancels = orders.robot.iter();
+        let cancels = cancels.filter(|order| matches!(order, RobotOrder::CancelTask));
+        self.cancels_taken += cancels.count();
         let on = self.on();
         for order in orders.robot {
             match order {
                 RobotOrder::CancelTask => {
-                    if let Some(drive) = &mut on.drive {
+                    if let Some(drive) = on.drive.as_mut().filter(|_| heeds) {
                         drive.stopping.get_or_insert(speed * speed / (2.0 * SLOWS));
                     }
                 }
@@ -753,7 +815,11 @@ impl Body {
         let mut pose = self.pose;
         let on = self.on();
         let Some(drive) = &mut on.drive else {
-            self.speed = 0.0;
+            let held = on.duty.held;
+            let (dx, dy) = self.strays.map_or((0.0, 0.0), |strays| strays.step(held));
+            self.pose.x += dx;
+            self.pose.y += dy;
+            self.speed = dx.hypot(dy) / STEP.as_secs_f64();
             return;
         };
         let top = drive.cap.unwrap_or(SPEED).min(SPEED);

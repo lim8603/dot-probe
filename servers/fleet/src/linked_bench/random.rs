@@ -327,7 +327,7 @@ impl Play {
         // The fleet ran here before: on its very first day nothing tells it where a robot
         // it never heard stands, and it lets others drive there.
         for robot in bench.robots.clone() {
-            bench.ledger.knows_place(robot.id(), robot.standing());
+            bench.knows(&*robot);
         }
         Self {
             out_of_reach: vec![false; serials.len()],

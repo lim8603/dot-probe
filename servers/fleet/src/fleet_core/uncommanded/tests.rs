@@ -1,0 +1,365 @@
+use super::super::tests::{
+    charge_core, core_with_world, input, nav_mission_to, sent_to, task_mismatch, tick,
+};
+use super::super::{
+    BTreeSet, DEFAULT_TICK_DT_MS, FleetCore, Interrupt, ParkMove, RobotInput, TickDecision,
+    UnclaimedWork, Uuid,
+};
+use super::{HOLD_RESEND_EVERY_MS, STOPPING_GRACE_MS};
+use crate::ids::MissionId;
+use crate::place_check::PlaceMotion;
+use std::collections::HashMap;
+
+/// A robot on the line `A` to `B`, which goes back and forth on it at `mps`.
+struct Walk {
+    core: FleetCore,
+    robot: RobotInput,
+    mps: f64,
+    /// How far it has gone, m.
+    gone: f64,
+}
+
+impl Walk {
+    /// Heard standing with nothing to do for longer than any grace, by a fleet with work
+    /// for nobody. It drives, says so, and its place shows it.
+    fn idle(core: FleetCore) -> Self {
+        let mut walk = Self {
+            core,
+            robot: input(Uuid::new_v4(), 5.0, 0.0, true),
+            mps: 0.0,
+            gone: 0.0,
+        };
+        walk.ticks(STOPPING_GRACE_MS);
+        walk.goes(1.0, PlaceMotion::Moves);
+        walk
+    }
+
+    fn goes(&mut self, mps: f64, motion: PlaceMotion) {
+        self.mps = mps;
+        self.robot.placing.motion = motion;
+        self.robot.drive.speed = if motion == PlaceMotion::Moves {
+            mps
+        } else {
+            0.0
+        };
+    }
+
+    fn stands(&mut self) {
+        self.goes(0.0, PlaceMotion::Stands);
+    }
+
+    fn tick(&mut self) -> TickDecision {
+        #[allow(clippy::cast_precision_loss, reason = "a fifth of a second")]
+        let step = self.mps * DEFAULT_TICK_DT_MS as f64 / 1_000.0;
+        self.gone += step;
+        self.robot.position.0 = 5.0 + (self.gone + 5.0) % 10.0 - 5.0;
+        tick(&mut self.core, std::slice::from_ref(&self.robot))
+    }
+
+    /// Lets `ms` pass and returns when, in ms from now, the robot was told to stand.
+    fn ticks(&mut self, ms: u64) -> Vec<u64> {
+        let from = self.core.sim_time_ms();
+        let mut told = Vec::new();
+        while self.core.sim_time_ms() - from < ms {
+            let decision = self.tick();
+            if sent_to(&decision, self.robot.robot_id, &Interrupt::Pause) {
+                told.push(self.core.sim_time_ms() - from);
+            }
+        }
+        told
+    }
+
+    fn mismatch(&self) -> Option<String> {
+        task_mismatch(&self.core, self.robot.robot_id)
+    }
+
+    /// Whether the fleet holds that it moves on its own.
+    fn is_caught(&self) -> bool {
+        self.core.is_stray(self.robot.robot_id)
+    }
+}
+
+/// Whatever it says of its work, a robot on automatic that goes away from where it stood
+/// with no order is told to stand for as long as it moves, and a person is told.
+#[test]
+fn a_robot_that_moves_with_no_order_is_told_to_stand_whatever_it_says() {
+    for variant in ["no_task", "unknown", "ended_kept", "taken"] {
+        let mut core = core_with_world();
+        let task = Uuid::new_v4();
+        let says = match variant {
+            "no_task" => None,
+            "ended_kept" => {
+                core.note_ended_tasks([task]);
+                Some(task)
+            }
+            "taken" => {
+                let (mission, task) = nav_mission_to("B");
+                core.submit_mission(mission).expect("a mission");
+                assert!(core.reconcile_binding(task, Uuid::new_v4()));
+                Some(task)
+            }
+            _ => Some(task),
+        };
+        let mut walk = Walk::idle(core);
+        walk.robot.reported_executing = says;
+        walk.robot.reported_task = says;
+        // What it says it is on began as it set off.
+        let within = STOPPING_GRACE_MS + 5_000;
+        let told = walk.ticks(within + 10 * HOLD_RESEND_EVERY_MS);
+        assert!(told[0] <= within, "{variant}: {told:?}");
+        assert!(
+            told.windows(2)
+                .all(|two| two[1] - two[0] == HOLD_RESEND_EVERY_MS),
+            "{variant}: {told:?}"
+        );
+        assert_eq!(walk.mismatch().as_deref(), Some(variant));
+
+        let mut alarms = walk.core.active_alarms();
+        let alarm = alarms.find(|a| a.code.as_str() == "robot_task_mismatch");
+        let params = alarm.expect("it stands").params.clone();
+        assert_eq!(params["mode"], "Automatic", "{variant}");
+        assert!(params["moved_m"].parse::<f64>().expect("metres") >= 1.0);
+        let task = says.map(|task| task.to_string()).unwrap_or_default();
+        assert_eq!(params["task"], task, "{variant}");
+        let since: u64 = params["mode_since_ms"].parse().expect("a time");
+        assert!(since > 1_600_000_000_000, "the wall clock: {since}");
+    }
+}
+
+/// It took the Pause and stands. The alarm calls a person until one has it: it is given
+/// no work, called to no charger and pushed nowhere, and nothing lets it go.
+#[test]
+fn a_robot_stopped_for_it_is_given_nothing_until_a_person_has_it() {
+    let mut walk = Walk::idle(charge_core());
+    assert!(!walk.ticks(10_000).is_empty());
+    walk.stands();
+    walk.robot.paused = true;
+    // Low as well: the charger would have it.
+    for battery in [1.0, 0.2] {
+        walk.robot.battery = battery;
+        let (mission, _) = nav_mission_to("M");
+        walk.core.submit_mission(mission).expect("a mission");
+        for _ in 0..200 {
+            let decision = walk.tick();
+            assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+            assert!(decision.interrupts.is_empty(), "{:?}", decision.interrupts);
+        }
+    }
+    let robot = walk.robot.robot_id;
+    assert!(walk.core.busy_robots().contains(&robot), "nor is it pushed");
+    assert!(walk.core.has_stopped(robot), "others go round it");
+    assert_eq!(walk.mismatch().as_deref(), Some("no_task"));
+
+    walk.robot.battery = 1.0;
+    walk.robot.automatic = false;
+    walk.robot.available = false;
+    let mut resumed = false;
+    for _ in 0..10 {
+        let decision = walk.tick();
+        resumed |= sent_to(&decision, robot, &Interrupt::Resume);
+        assert_eq!(walk.mismatch(), None);
+    }
+    assert!(
+        resumed,
+        "it would stand once on automatic, for no reason told"
+    );
+    walk.robot.paused = false;
+    walk.robot.automatic = true;
+    walk.robot.available = true;
+    let sent = (0..10).any(|_| !walk.tick().dispatches.is_empty());
+    assert!(sent, "it is given work again");
+}
+
+/// What a handover says of the pause stands too: the robot lets go of one it does not name.
+#[test]
+fn a_robot_stopped_for_it_is_handed_over_paused() {
+    use super::super::tests::{announcing, on_boot};
+    let mut walk = Walk::idle(core_with_world());
+    walk.ticks(10_000);
+    assert!(walk.is_caught());
+    walk.stands();
+    walk.robot = announcing(on_boot(walk.robot.clone(), "next", None), "next");
+    let decision = walk.tick();
+    assert!(decision.inits[0].paused);
+}
+
+/// Why a robot moves, or seems to, and what of it makes it so.
+type Reason = (&'static str, fn(&mut Walk, Uuid));
+
+/// Robots that move, or seem to, for a reason: none is told to stand.
+#[test]
+fn a_robot_that_moves_for_a_reason_is_left_alone() {
+    let own_move = |task| ParkMove {
+        task,
+        node: "B".to_owned(),
+        accepted: true,
+        keeps_off_ends: false,
+        aside: false,
+    };
+    let reasons: [Reason; 10] = [
+        ("not on automatic", |w, _| w.robot.automatic = false),
+        ("the last word of one not heard", |w, _| {
+            w.robot.silent = true;
+        }),
+        ("not heard steadily yet", |w, _| w.robot.settling = true),
+        ("not localized, or its place not believed", |w, _| {
+            w.robot.localized = false;
+        }),
+        ("its wheels spin", |w, _| {
+            w.robot.placing.motion = PlaceMotion::Stands;
+        }),
+        ("the solution is to hand over", |w, _| {
+            w.core.awaiting_handover = true;
+        }),
+        ("an order's task", |w, task| {
+            w.core.task_robot.insert(task, w.robot.robot_id);
+        }),
+        ("a dispatch not answered", |w, task| {
+            w.core.unanswered.insert(task, w.robot.robot_id);
+        }),
+        ("an answer on its way", |w, task| {
+            let to = w.robot.robot_id;
+            w.core.set_awaited_answers(HashMap::from([(task, to)]));
+        }),
+        ("work of before a restart", |w, task| {
+            w.core.unclaimed = Some(UnclaimedWork {
+                since_ms: None,
+                missions: HashMap::from([(MissionId::from_uuid(task), Some(w.robot.robot_id))]),
+            });
+        }),
+    ];
+    for (why, reason) in reasons {
+        let mut walk = Walk::idle(core_with_world());
+        let task = Uuid::new_v4();
+        for _ in 0..300 {
+            reason(&mut walk, task);
+            let decision = walk.tick();
+            let robot = walk.robot.robot_id;
+            assert!(!sent_to(&decision, robot, &Interrupt::Pause), "{why}");
+        }
+        assert!(!walk.is_caught(), "{why}");
+    }
+    for which in 0..3 {
+        let mut walk = Walk::idle(core_with_world());
+        let (robot, task) = (walk.robot.robot_id, Uuid::new_v4());
+        walk.robot.reported_executing = Some(task);
+        walk.robot.reported_task = Some(task);
+        let core = &mut walk.core;
+        let moves = [
+            &mut core.wait_moves,
+            &mut core.park_moves,
+            &mut core.rejoin_moves,
+        ];
+        moves
+            .into_iter()
+            .nth(which)
+            .expect("one of three")
+            .insert(robot, own_move(task));
+        assert!(
+            walk.ticks(60_000).is_empty(),
+            "the fleet's own move {which}"
+        );
+    }
+}
+
+/// One whose order just ended slows down, turns and stands; so does one told to stop, which
+/// may drive on to its next node first.
+#[test]
+fn a_robot_has_time_to_stand_after_its_last_order() {
+    for (names_it, grace) in [(false, 10_000), (true, 30_000)] {
+        let mut walk = Walk::idle(core_with_world());
+        let task = Uuid::new_v4();
+        let robot = walk.robot.robot_id;
+        walk.core.unanswered.insert(task, robot);
+        walk.ticks(20_000);
+        walk.core.unanswered.remove(&task);
+        walk.core.note_ended_tasks([task]);
+        walk.robot.reported_executing = names_it.then_some(task);
+        assert!(walk.ticks(grace).is_empty(), "names it: {names_it}");
+        walk.stands();
+        assert!(walk.ticks(10_000).is_empty());
+        assert!(!walk.is_caught());
+    }
+}
+
+/// A task called off is no order once the cancel is out, though it is live and the robot's.
+#[test]
+fn a_robot_that_drives_on_after_a_cancel_is_told_to_stand() {
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).expect("a mission");
+    let mut walk = Walk::idle(core);
+    let robot = walk.robot.robot_id;
+    assert!(walk.core.reconcile_binding(task, robot));
+    walk.robot.reported_executing = Some(task);
+    walk.robot.reported_task = Some(task);
+    walk.robot.available = false;
+    assert!(walk.ticks(60_000).is_empty(), "it does its order");
+    walk.core.reroute_cancels.insert(task, BTreeSet::new());
+    let told = walk.ticks(STOPPING_GRACE_MS + 10_000);
+    assert!(told[0] > STOPPING_GRACE_MS, "{told:?}");
+    assert_eq!(walk.mismatch().as_deref(), Some("ended_kept"));
+}
+
+/// One that says no speed, or that it stands, is watched for longer. One that creeps is
+/// seen by how far it has come, and one whose place only drifts is not.
+#[test]
+fn a_robot_is_seen_to_move_by_its_place() {
+    for (mps, motion, earliest, latest) in [
+        (1.5, PlaceMotion::Moves, 3_000, 4_000),
+        (1.0, PlaceMotion::MovesUnsaid, 10_000, 12_000),
+        (0.05, PlaceMotion::MovesUnsaid, 10_000, 25_000),
+    ] {
+        let mut walk = Walk::idle(core_with_world());
+        walk.goes(mps, motion);
+        let told = walk.ticks(60_000);
+        assert!(
+            (earliest..=latest).contains(&told[0]),
+            "{mps} m/s: {told:?}"
+        );
+    }
+    let mut walk = Walk::idle(core_with_world());
+    for _ in 0..30 {
+        // A step in a quarter of an hour.
+        walk.goes(0.5, PlaceMotion::MovesUnsaid);
+        assert!(walk.ticks(400).is_empty());
+        walk.stands();
+        assert!(walk.ticks(900_000 / 10).is_empty());
+    }
+}
+
+/// A robot no longer says its mode, as one whose mode switch has fallen silent. That is no
+/// word that a person has it: found out before, it stands on. It is not found out anew by
+/// then, as it is not on automatic either.
+#[test]
+fn a_robot_that_no_longer_says_its_mode_is_neither_let_go_nor_found_out() {
+    let unsaid = |walk: &mut Walk| {
+        (walk.robot.automatic, walk.robot.mode_unsaid) = (false, true);
+        walk.robot.available = false;
+    };
+    let mut walk = Walk::idle(core_with_world());
+    unsaid(&mut walk);
+    assert!(walk.ticks(60_000).is_empty());
+    assert!(!walk.is_caught());
+
+    let mut walk = Walk::idle(core_with_world());
+    walk.ticks(10_000);
+    assert!(walk.is_caught());
+    unsaid(&mut walk);
+    assert!(
+        !walk.ticks(5_000).is_empty(),
+        "it moves on, and is told again"
+    );
+    walk.stands();
+    walk.robot.paused = true;
+    let robot = walk.robot.robot_id;
+    for _ in 0..50 {
+        assert!(!sent_to(&walk.tick(), robot, &Interrupt::Resume));
+    }
+    assert_eq!(walk.mismatch().as_deref(), Some("no_task"));
+    // The switch is heard again, on manual.
+    walk.robot.mode_unsaid = false;
+    let resumed = (0..10).any(|_| sent_to(&walk.tick(), robot, &Interrupt::Resume));
+    assert!(resumed);
+    assert_eq!(walk.mismatch(), None);
+}

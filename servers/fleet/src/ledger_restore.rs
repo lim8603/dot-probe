@@ -256,6 +256,7 @@ pub async fn load(
     snapshot.laden = ledger.laden_robots().await?;
     snapshot.confirmed_empty = ledger.confirmed_empty_robots().await?;
     snapshot.fleet_state = ledger.fleet_state().await?;
+    snapshot.restart_claim_secs = crate::fleet_settings::saved_restart_claim(ledger).await?;
     Ok((snapshot, unreadable))
 }
 

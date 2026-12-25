@@ -1,7 +1,7 @@
 use super::super::tests::{
-    alarm_on, announcing, core_on_line, core_with_world, facing_back, full_fidelity, input,
-    line_graph, line_route, nav_mission_to, on_boot, rejoin_core, task_mismatch, tick,
-    with_upstream,
+    alarm_on, announcing, cancelled_by_robot, core_on_line, core_with_world, facing_back,
+    full_fidelity, input, line_graph, line_route, nav_mission_to, on_boot, rejoin_core, sent_to,
+    task_mismatch, tick, with_upstream,
 };
 use super::super::{
     BTreeSet, CONTRACT_VERSION, CancelKind, FleetCore, Interrupt, OrderState, ParkMove, ProbeEvent,
@@ -72,7 +72,7 @@ fn a_mission_carried_to_its_end_names_its_robot_once() {
 }
 
 /// A withdrawn order whose robot keeps driving is not withdrawn — the
-/// cancel must reach the robot as an interrupt.
+/// cancel must reach the robot as an interrupt, and the robot say it let go.
 #[test]
 fn cancelling_a_running_order_interrupts_its_robot() {
     let mut core = core_with_world();
@@ -86,16 +86,19 @@ fn cancelling_a_running_order_interrupts_its_robot() {
     host.cancel("MES-C2");
     let decision = core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
 
-    assert_eq!(
-        core.orders()[0].order().cancellation(),
-        Some(CancelKind::InFlight)
-    );
+    assert_eq!(core.orders()[0].order().state(), OrderState::Processing);
     assert_eq!(decision.interrupts.len(), 1);
     assert_eq!(decision.interrupts[0].robot_id, robot);
     assert!(matches!(
         decision.interrupts[0].interrupt,
         Interrupt::CancelTask { task_id } if task_id == task
     ));
+    core.finish_tick();
+    core.begin_tick(&[cancelled_by_robot(robot, task)]);
+    assert_eq!(
+        core.orders()[0].order().cancellation(),
+        Some(CancelKind::InFlight)
+    );
     // In a transport the payload's location is what matters — the event must
     // say which robot the cancelled order's load is on, so the operator does not
     // have to go looking.
@@ -568,6 +571,37 @@ fn a_robot_off_a_node_within_reach_is_brought_back_onto_it() {
     assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
 }
 
+/// The window a person sets for robots not heard since a restart leaves a move
+/// a heard robot came back without to be sent again when it would have been.
+#[test]
+fn the_restart_window_leaves_a_move_a_heard_robot_came_back_without() {
+    for restart_window_ms in [200, 1_800_000] {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.set_restart_claim_window_ms(restart_window_ms);
+        let robot = Uuid::new_v4();
+        let task = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task,
+                node: "B".to_owned(),
+                accepted: true,
+                keeps_off_ends: false,
+                aside: false,
+            },
+        );
+        let back = full_fidelity(robot, 0.0);
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        core.clock.advance(900).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        assert_eq!(core.wait_moves[&robot].task, task, "{restart_window_ms}");
+        core.clock.advance(100).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        assert_ne!(core.wait_moves[&robot].task, task, "{restart_window_ms}");
+    }
+}
+
 /// A move of the fleet's own that takes the place of another, here one
 /// sent round robots in its way, gets a claim window of its own: the time
 /// the robot reported nothing of the first does not count against the
@@ -616,4 +650,29 @@ fn a_new_own_move_gets_a_claim_window_of_its_own() {
         core.wait_moves[&robot].task, second,
         "unreported for a window of its own, it is sent again"
     );
+}
+
+/// A robot handed over on work the fleet does not hold, or another robot has, is told to
+/// stand for a person, and the fleet does not let it go: it would drive that work on. Off
+/// the work, it stands for nothing.
+#[test]
+fn a_robot_held_for_work_that_is_not_its_own_stands_until_it_is_off_it() {
+    for taken in [false, true] {
+        let mut core = core_with_world();
+        let (mission, theirs) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        assert!(core.reconcile_binding(theirs, Uuid::new_v4()));
+        let robot = Uuid::new_v4();
+        let mut held = input(robot, 5.0, 0.0, false);
+        held.reported_executing = Some(if taken { theirs } else { Uuid::new_v4() });
+        held.reported_task = held.reported_executing;
+        held.paused = true;
+        let resumed = |core: &mut FleetCore, robots: &[_]| {
+            (0..50).any(|_| sent_to(&tick(core, robots), robot, &Interrupt::Resume))
+        };
+        assert!(!resumed(&mut core, &[held.clone()]), "taken: {taken}");
+        held.reported_executing = None;
+        held.reported_task = None;
+        assert!(resumed(&mut core, &[held]), "taken: {taken}");
+    }
 }

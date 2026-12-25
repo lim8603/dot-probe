@@ -86,33 +86,10 @@ impl FleetCore {
             return None;
         }
 
-        self.count_unanswered_as_sent(idx);
-        let in_flight: Vec<TaskId> = self.missions[idx]
-            .dag()
-            .tasks()
-            .iter()
-            .filter(|t| {
-                matches!(
-                    t.state(),
-                    TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
-                )
-            })
-            .map(Task::id)
-            .collect();
-        for task_id in &in_flight {
-            if let Some(task) = self.missions[idx].dag_mut().task_mut(*task_id) {
-                let _ = task.cancel();
-            }
-            self.forget_cancels(task_id.as_uuid());
-        }
-        let interrupts: Vec<(Uuid, Uuid)> = in_flight
-            .iter()
-            .map(TaskId::as_uuid)
-            .filter_map(|task| {
-                let taken = self.task_robot.remove(&task);
-                let robot = taken.or_else(|| self.sent_unanswered(task))?;
-                Some((robot, task))
-            })
+        let interrupts: Vec<(Uuid, Uuid)> = self
+            .stop_tasks_out(mission_id)
+            .into_iter()
+            .filter_map(|(task, robot, _)| Some((robot?, task)))
             .collect();
         self.clear_route(robot);
 
@@ -134,17 +111,19 @@ impl FleetCore {
         Some(interrupts)
     }
 
-    /// Moves on the tasks of the mission at `idx` whose answers are still to come as if
-    /// their robot had taken them.
-    fn count_unanswered_as_sent(&mut self, idx: usize) {
-        let tasks = self.missions[idx].dag().tasks().iter();
-        let unanswered: Vec<TaskId> = tasks
+    /// Moves on the tasks of `mission` whose answers are still to come as if their robot had
+    /// taken them.
+    pub(super) fn count_unanswered_as_sent(&mut self, mission: MissionId) {
+        let tasks = self.missions.of_id(mission).map(|m| m.dag().tasks());
+        let unanswered: Vec<Uuid> = tasks
+            .into_iter()
+            .flatten()
             .filter(|t| t.state() == TaskState::Pending)
-            .map(Task::id)
-            .filter(|t| self.sent_unanswered(t.as_uuid()).is_some())
+            .map(|t| t.id().as_uuid())
+            .filter(|t| self.sent_unanswered(*t).is_some())
             .collect();
-        for task in &unanswered {
-            if let Some(task) = self.missions[idx].dag_mut().task_mut(*task)
+        for task in unanswered {
+            if let Some(task) = self.find_task_mut(task)
                 && task.assign().is_ok()
             {
                 let _ = task.dispatch();
@@ -212,7 +191,10 @@ impl FleetCore {
             let Some(idx) = self.missions.iter().position(|m| m.id() == mission_id) else {
                 continue;
             };
-            if self.missions[idx].state().is_terminal() || Self::only_hold_left(&self.missions[idx])
+            // Nothing more of work taken away goes out, so it cannot take this run down.
+            if self.missions[idx].state().is_terminal()
+                || Self::only_hold_left(&self.missions[idx])
+                || self.withdrawn.contains_key(&mission_id)
             {
                 continue;
             }

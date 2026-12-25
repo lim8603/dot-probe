@@ -179,6 +179,8 @@ impl FleetCore {
                         })
                     })
                     .chain(onto_first)
+                    // It may stand where it says it does and is not believed.
+                    .chain(input.placing.unsure.and_then(|at| world.standing_at(at)))
                     .collect();
                 // A robot let on that does not say how far along it is keeps
                 // its release from the route's start, as node holds read it:

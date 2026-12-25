@@ -17,6 +17,8 @@
 //! meet, or when no robot has moved for [`QUIET`] ticks. [`Ending`] says which, and
 //! each robot left under way says where it stands and whom it waits for.
 
+use std::time::{Duration, Instant};
+
 use probe_world::{LinkShape, OrientationType, Port};
 use serde_json::{Value, json};
 
@@ -25,6 +27,7 @@ use crate::fleet_core::wait_bench::{self, Seed};
 use crate::node_pairs::Footprint;
 use crate::order::{OrderStep, StepKind};
 use crate::payload_fit::{Carrier, DeclaredPayload, PayloadFacts};
+use crate::place_check::{PlaceCheck, Said};
 use crate::site_policy::AppliedPolicy;
 
 /// Ticks nobody has moved for after which a drive counts as stuck: two minutes, past
@@ -333,6 +336,10 @@ struct Walker {
     /// Where it was a tick ago, and the ticks since it moved, under way.
     was: (f64, f64),
     still: u32,
+    /// The fleet's check of the places it reports, from its first report on.
+    check: PlaceCheck,
+    began: Instant,
+    reports: u32,
 }
 
 /// Whether `task_type` is a pick or a drop.
@@ -431,7 +438,26 @@ impl Walker {
             robot.route_next = None;
             robot.release = None;
         }
+        self.check_place(&mut robot);
         robot
+    }
+
+    /// Has the place `robot` reports checked, as its session does.
+    fn check_place(&mut self, robot: &mut RobotInput) {
+        let said = Said {
+            at: Some(robot.position),
+            speed: Some(robot.drive.speed.abs()),
+            at_work: robot.reported_executing.is_some(),
+            automatic: robot.automatic,
+            ..Said::default()
+        };
+        let now = Duration::from_millis(DEFAULT_TICK_DT_MS) * self.reports;
+        self.reports += 1;
+        robot.placing = self.check.take(&said, self.began + now);
+        if robot.placing.unsure.is_some() {
+            robot.localized = false;
+            robot.last_place = robot.placing.stands;
+        }
     }
 
     /// Drives or works one tick, and says whether anything of it moved.
@@ -697,6 +723,9 @@ fn pick(site: &Site, number: u64) -> Picked {
             let name: &'static str = Box::leak(format!("R{:03}", i + 1).into_boxed_str());
             Walker {
                 was: site.places[&node],
+                check: PlaceCheck::default(),
+                began: Instant::now(),
+                reports: 0,
                 bot: Bot {
                     name,
                     id: Uuid::from_u128(i as u128 + 1),
@@ -974,6 +1003,13 @@ impl Course {
         let tick = self.tick;
         let inputs: Vec<RobotInput> = walkers.iter_mut().map(|w| w.report(site, core)).collect();
         let decision = core.begin_tick(&inputs);
+        let accuses = core.active_alarms().find(|a| {
+            a.code.as_str() == POSITION_IMPLAUSIBLE_CODE || a.params.contains_key("moved_m")
+        });
+        assert!(
+            accuses.is_none(),
+            "a robot is accused that did as it was told and said so: {accuses:?}"
+        );
         let mut moved = false;
         for dispatch in &decision.dispatches {
             core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);

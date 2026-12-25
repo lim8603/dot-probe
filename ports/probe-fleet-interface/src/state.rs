@@ -263,6 +263,9 @@ pub struct RobotStateUpdated {
     pub theta: f64,
     /// Linear velocity (m/s).
     pub velocity: f64,
+    /// The robot leaves its velocity out: the zero above is nobody's word.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub velocity_unsaid: bool,
     /// Battery state of charge (0.0 – 1.0). `None` = the robot does not say, as
     /// before its battery management is first read: not known, never full.
     #[serde(default)]
@@ -499,6 +502,7 @@ impl RobotStateUpdated {
             y,
             theta,
             velocity: 0.0,
+            velocity_unsaid: false,
             battery: Some(1.0),
             localized: true,
             mode: RobotModeState::Automatic,
@@ -869,6 +873,7 @@ mod tests {
         let mut state =
             RobotStateUpdated::new(Uuid::new_v4(), 10.5, 20.25, 1.5, RobotRunState::Navigating);
         state.velocity = 0.75;
+        state.velocity_unsaid = true;
         state.battery = Some(0.625);
         state.localized = false;
         state.mode = RobotModeState::Manual;

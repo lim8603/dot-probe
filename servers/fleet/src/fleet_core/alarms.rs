@@ -6,10 +6,10 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    MISMATCH_CODE, Mission, MissionId, PAYLOAD_MISMATCH_CODE, PayloadJudgement, ProbeEvent,
-    ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
-    SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WireAlarmCategory,
-    WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
+    MISMATCH_CODE, Mission, MissionId, PAYLOAD_MISMATCH_CODE, POSITION_IMPLAUSIBLE_CODE,
+    PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput,
+    SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid,
+    WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -368,8 +368,8 @@ impl FleetCore {
     /// [`Self::holds_while_silent`]) has the alarm turned Danger. Nothing is taken
     /// from it: it may still be driving or carrying, so handing its work or ground
     /// to another robot risks a collision or the same work done twice. A person
-    /// decides, by cancelling the order or taking the robot out of service. Once
-    /// it holds nothing the alarm falls back to Warning.
+    /// decides, by taking the robot off the roster: an order cancelled waits for the robot's
+    /// word all the same. Once it holds nothing the alarm falls back to Warning.
     ///
     /// A robot whose last report said it took a system reset is restarting: its
     /// Warning says so. It still stands, since the restart may fail, and work
@@ -405,7 +405,7 @@ impl FleetCore {
                     Alarm::new(
                         COMMS_LOST_CODE,
                         AlarmGrade::Danger,
-                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot; once it is safe, cancel its order or take it out of service",
+                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot, cancelled or not; if it cannot come back, take it off the roster once it is safe",
                         &source,
                         now_ms,
                     )
@@ -658,6 +658,43 @@ impl FleetCore {
                 AlarmGrade::Warning,
                 text,
             );
+        }
+    }
+
+    /// Stands [`POSITION_IMPLAUSIBLE_CODE`] on each robot whose word on where it is does
+    /// not add up, and lets it down on one whose place is believed again. A silent
+    /// robot's stands as it is.
+    pub(super) fn signal_place_doubts(&mut self, inputs: &[RobotInput]) {
+        for input in inputs.iter().filter(|input| !input.silent) {
+            let doubt = input.placing.doubt.as_ref();
+            let grade = if doubt.is_some_and(|doubt| doubt.lasting) {
+                AlarmGrade::Danger
+            } else {
+                AlarmGrade::Warning
+            };
+            let text = doubt.map(|doubt| {
+                let what = match doubt.variant {
+                    "jumped" => "is farther from its last place than it can drive in the time",
+                    "moved" => "is not where it was before it or the fleet started",
+                    _ => "moves on while it says it stands",
+                };
+                let place = |(x, y): (f64, f64)| format!("{x:.1}, {y:.1}");
+                let todo = if doubt.lasting {
+                    "check its localization, then release it"
+                } else {
+                    "it is sent nowhere until its place holds"
+                };
+                (
+                    format!("the robot {what} — {todo}"),
+                    alarm_params([
+                        ("variant", doubt.variant.to_owned()),
+                        ("last", place(doubt.from)),
+                        ("said", place(doubt.to)),
+                        ("times", doubt.times.to_string()),
+                    ]),
+                )
+            });
+            self.stand_robot_alarm(POSITION_IMPLAUSIBLE_CODE, input.robot_id, grade, text);
         }
     }
 

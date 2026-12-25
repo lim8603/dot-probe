@@ -215,6 +215,8 @@ impl FleetCore {
     /// Restored work no robot reclaims fails once the claim window closes.
     pub(super) fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
+        self.uncommanded
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
         for input in inputs {
             self.take_own_task_endings(input);
             let remembered = match self.memory_not_held(input) {
@@ -231,6 +233,7 @@ impl FleetCore {
                 .reported_executing
                 .filter(|task| self.reported_task_variant(input.robot_id, *task) == Some("ended"))
                 .or(remembered);
+            stops.extend(self.watch_uncommanded(input, executing));
             stops.extend(self.judge_reported_task(
                 input.robot_id,
                 executing,
@@ -344,7 +347,7 @@ impl FleetCore {
                     out.iter()
                         .any(|task| self.task_boot.get(task).is_some_and(|sent| sent != boot))
                 });
-                if booted_since || now.saturating_sub(since) >= self.claim_window_ms {
+                if booted_since || now.saturating_sub(since) >= self.lost_work_window_ms {
                     lost.push((*mission_id, input.robot_id, out));
                 }
             }
@@ -359,9 +362,11 @@ impl FleetCore {
                     .flat_map(|cycle| [cycle.nav_task, cycle.charge_task]),
             )
             .collect();
-        let bound = &self.task_robot;
-        self.task_boot
-            .retain(|task, _| bound.contains_key(task) || own.contains(task));
+        let mut boots = std::mem::take(&mut self.task_boot);
+        boots.retain(|task, _| {
+            self.task_robot.contains_key(task) || own.contains(task) || self.is_withdrawn_out(*task)
+        });
+        self.task_boot = boots;
         lost.sort_unstable_by_key(|(mission, _, _)| mission.as_uuid());
         for (mission, robot, tasks) in lost {
             self.lost_work.remove(&mission);
@@ -442,7 +447,7 @@ impl FleetCore {
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| self.task_boot.get(&task).is_some_and(|sent| sent != boot));
-            if booted_since || now.saturating_sub(since) >= self.claim_window_ms {
+            if booted_since || now.saturating_sub(since) >= self.lost_work_window_ms {
                 lost.push((robot, task));
             }
         }
@@ -534,19 +539,33 @@ impl FleetCore {
             },
             (variant, _) => (variant, None),
         };
+        // One found moving on its own keeps its alarm until a person has it, whatever it
+        // says of its work by then.
+        let watch = self.uncommanded.get(&robot_id);
+        let stray = watch.and_then(|watch| watch.stray.clone());
+        let variant = variant.or(stray.as_ref().map(|stray| stray.variant));
         let transition = match variant {
             None => self
                 .alarms
                 .clear(&AlarmCode::new(TASK_MISMATCH_CODE), &source, now_ms),
             Some(variant) => {
                 let detail = match variant {
+                    _ if stray.is_some() => {
+                        "The robot is heard on automatic and moves with no order of the fleet's — see whether a person drives it by hand, and check its mode switch and what it reports"
+                    }
                     "taken" => "The robot reports a task another robot holds — check both",
                     "ended_kept" => {
                         "The robot keeps a task that ended after being told to stop — check it"
                     }
                     _ => "The robot reports a task the fleet does not hold — check it",
                 };
-                let task = executing.map(|t| t.to_string()).unwrap_or_default();
+                let named = stray.as_ref().and_then(|stray| stray.task);
+                let task = executing.or(named).map(|t| t.to_string());
+                let mut params = alarm_params([
+                    ("variant", variant.to_owned()),
+                    ("task", task.unwrap_or_default()),
+                ]);
+                params.extend(stray.into_iter().flat_map(|stray| stray.params));
                 self.alarms.raise(
                     Alarm::new(
                         TASK_MISMATCH_CODE,
@@ -557,10 +576,7 @@ impl FleetCore {
                     )
                     .with_recovery(AlarmRecovery::Auto)
                     .with_origin(AlarmOrigin::Control)
-                    .with_params(alarm_params([
-                        ("variant", variant.to_owned()),
-                        ("task", task),
-                    ])),
+                    .with_params(params),
                 )
             }
         };
@@ -662,7 +678,8 @@ impl FleetCore {
                 // does not name, so a pause of the drive shadow is named too,
                 // and so is one it holds while letting it go would drive a
                 // route the fleet does not hold.
-                paused: self.paused.contains(&input.robot_id)
+                paused: self.is_stray(input.robot_id)
+                    || self.paused.contains(&input.robot_id)
                     || self.shadow_paused.contains_key(&input.robot_id)
                     || self.held_for_restore(input)
                     || (input.paused && self.pause_stands(input)),
@@ -728,7 +745,9 @@ impl FleetCore {
             // The try ended, as on a `TaskCompleted` event: a course change its
             // cancel made stands.
             self.settle_course_change(robot_id, task_uuid);
-            if self.take_late_ending(robot_id, task_uuid, None) {
+            if self.withdrawn_task_done(robot_id, task_uuid)
+                || self.take_late_ending(robot_id, task_uuid, None)
+            {
                 changed = true;
                 continue;
             }
@@ -837,7 +856,7 @@ impl FleetCore {
     /// Binds the mission of `task`, which `robot` says ended just now, to `robot` where
     /// it is bound to none, as after a restart: its next leg, or its payload, is that
     /// robot's.
-    fn bind_by_its_word(&mut self, task: Uuid, robot: Uuid) {
+    pub(super) fn bind_by_its_word(&mut self, task: Uuid, robot: Uuid) {
         if let Some(mission) = self.mission_of_task(task) {
             self.mission_robot.entry(mission).or_insert(robot);
         }
@@ -1032,7 +1051,7 @@ impl FleetCore {
 
     /// Notes that `robot` started task `task_uuid`, as a robot's task event
     /// would: for a robot whose progress the fleet reads off its state report.
-    fn note_task_started(&mut self, task_uuid: Uuid, robot: Uuid) {
+    pub(super) fn note_task_started(&mut self, task_uuid: Uuid, robot: Uuid) {
         let envelope = self.envelope();
         self.append(ProbeEvent::TaskStarted {
             envelope,
