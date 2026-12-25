@@ -477,9 +477,9 @@ fn a_robot_is_stopped_for_a_body_on_its_way_wherever_it_stands() {
     }
 }
 
-/// A robot told to stand for another keeps the way it was let on from it until it has
-/// come to a stand: in the tick it is told, for as long as it slows, and for good where it
-/// went out of reach with no word that it holds the pause.
+/// A robot told to stand for another keeps the way it was let on from it until it stands
+/// and says that it holds the pause: in the tick it is told, for as long as it slows, and
+/// while it stands with no word of the pause, which may not have reached it.
 #[test]
 fn a_robot_told_to_stand_keeps_its_way_until_it_stands() {
     for (speed, silent, paused, goes) in [
@@ -488,7 +488,8 @@ fn a_robot_told_to_stand_keeps_its_way_until_it_stands() {
         (1.0, true, false, false),
         (0.0, true, false, false),
         (0.0, true, true, true),
-        (0.0, false, false, true),
+        (0.0, false, false, false),
+        (0.0, false, true, true),
     ] {
         let case = format!("speed {speed}, silent {silent}, paused {paused}");
         let (mut core, [a, b], mut inputs) = standing_across(-2.4);
@@ -503,6 +504,24 @@ fn a_robot_told_to_stand_keeps_its_way_until_it_stands() {
         let d = tick(&mut core, &inputs);
         assert_eq!(d.dispatches.len(), usize::from(goes), "{case}: {d:?}");
     }
+}
+
+/// One that stands with a way let on to it may set off on it before the pause gets there:
+/// the way is its own in the tick it is told, and until it says that it holds the pause.
+#[test]
+fn a_robot_standing_as_it_is_told_to_keeps_its_way_until_it_holds_the_pause() {
+    let (mut core, [a, b], mut inputs) = standing_across(-2.0);
+    inputs[0] = idle_like(&inputs[0], a, (9.4, 0.0));
+    inputs[1].drive.speed = 0.0;
+    inputs[1].drive.accel = Some(1.0);
+    core.submit_mission(nav_mission_to("A1").0).unwrap();
+    for nth in 0..3 {
+        let d = tick(&mut core, &inputs);
+        assert!(sent_to(&d, b, &Interrupt::Pause), "{nth}: {d:?}");
+        assert!(d.dispatches.is_empty(), "{nth}: {d:?}");
+    }
+    inputs[1].paused = true;
+    assert_eq!(tick(&mut core, &inputs).dispatches.len(), 1);
 }
 
 /// A robot on a link is not sent up to one that stands ahead of it on that link; one that
@@ -666,6 +685,25 @@ fn a_robot_on_a_link_is_not_sent_onto_a_node_one_paused_for_it_or_in_doubt_stand
         let held = core.first_leg_held(&robots[0], &way, 0, &robots);
         let holders = held.and_then(|leg| leg.node).map(|wait| wait.holders);
         assert_eq!(holders, Some(vec![b]), "in doubt {in_doubt}");
+    }
+}
+
+/// A robot off every link is not sent to a node beside which another says it stands, though
+/// that is not believed and it is known far from there: it may stand at either place.
+#[test]
+fn a_robot_off_every_link_is_not_sent_to_a_node_one_in_doubt_says_it_is_beside() {
+    for (says, keeps) in [((19.0, 0.0), true), ((14.0, 0.0), false)] {
+        let (mut core, [a, b], inputs) = crossing(-6.0, true);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        let mut other = idle_like(&inputs[1], b, (10.0, -6.0));
+        other.available = false;
+        other.placing.unsure = Some(says);
+        let robots = [idle_like(&inputs[0], a, (20.0, 6.0)), other];
+        tick(&mut core, &robots);
+        let held = core.first_leg_held(&robots[0], &["A1".to_owned()], 0, &robots);
+        let holders = held.and_then(|leg| leg.node).map(|wait| wait.holders);
+        assert_eq!(holders, keeps.then(|| vec![b]), "says {says:?}");
     }
 }
 
