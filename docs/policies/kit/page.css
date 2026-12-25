@@ -1,0 +1,27 @@
+/* Shared look of the policy pages. Layout: one column, three sections. */
+:root{--bg:#EEF1F4;--paper:#FFFFFF;--fg:#212121;--muted:#5C6166;--lane:#6B6B6B;--edge:#D3D9DF;--a:#1565C0;--b:#A84E00;--c:#8E24AA;--g:#7A7F85;--bad:#D32F2F;--ok:#2E7D32;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#181C1F;--paper:#1E1E1E;--fg:#F5F5F5;--muted:#A8ADB2;--lane:#999999;--edge:#33393E;--a:#42A5F5;--b:#FFB74D;--c:#BA68C8;--g:#9AA0A6;--bad:#EF5350;--ok:#66BB6A;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#181C1F;--paper:#1E1E1E;--fg:#F5F5F5;--muted:#A8ADB2;--lane:#999999;--edge:#33393E;--a:#42A5F5;--b:#FFB74D;--c:#BA68C8;--g:#9AA0A6;--bad:#EF5350;--ok:#66BB6A;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.65 "IBM Plex Sans KR","Malgun Gothic",sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 16px 48px;display:grid;gap:28px}
+h1{font-size:1.5rem;margin:0;text-wrap:balance}
+h2{font-size:1.1rem;margin:0 0 10px}
+h3{margin:0;font-size:1rem}
+p{margin:0}
+ul{margin:0;padding-left:1.2em;display:grid;gap:6px}
+a{color:var(--a)}
+.meta{color:var(--muted);font:500 12px "IBM Plex Mono",Consolas,monospace}
+.card{background:var(--paper);border:1px solid var(--edge);border-radius:10px;padding:14px;display:grid;gap:10px;min-width:0}
+.limits{display:grid;gap:14px}
+svg{width:100%;height:auto;display:block}
+.steps{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:600 14px "IBM Plex Sans KR","Malgun Gothic",sans-serif;background:var(--paper);color:var(--fg);border:1px solid var(--lane);border-radius:8px;padding:6px 14px;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.count{font:500 13px "IBM Plex Mono",Consolas,monospace;color:var(--muted)}
+.say{min-height:5em}
+.say b{display:block}
+.legend{color:var(--muted);font-size:13px}
+text{font-family:"IBM Plex Sans KR","Malgun Gothic",sans-serif;fill:var(--fg);font-size:14px}
+.nid{font:500 13px "IBM Plex Mono",Consolas,monospace;fill:var(--muted)}

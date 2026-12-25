@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가까운 자리 함께 잡기</title>
+<meta name="claude:search" content="관제가 한 지점에 로봇 한 대만 들이고, 몸이나 안전 감지 영역가 닿을 만큼 가까운 지점은 함께 잡는 방식을 그림으로 설명합니다. 단계 버튼으로 넘겨 보고, 풀리지 않는 경우를 확인합니다. AMR 교통 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-03 · 상태: 검증(시뮬레이터) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-03 · Status: verified in simulation · as of the code on 2026-12-25</p>
+<h1 data-l="ko">한 자리에 한 대, 가까운 자리는 함께 잡는다</h1>
+<h1 data-l="en">One robot per spot, and nearby spots are held together</h1>
+<p data-l="ko"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← 목차</a></p>
+<p data-l="en"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← Contents</a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">N5와 N6은 서로 다른 지점입니다. 「한 지점에 한 대」만 지키면 A는 N5까지 갈 수 있습니다. 하지만 지점 간격이 1 m이고 운반차 길이가 2.1 m이면 두 대는 겹칩니다.</p>
+<p data-l="en">N5 and N6 are two different spots. With only "one robot per spot", A may drive to N5. But the spots are 1 m apart and each carrier is 2.1 m long, so the two would overlap.</p>
+<p class="legend" data-l="ko">시험 장면의 값을 실제 비율로 그렸습니다. 지점 간격 1 m, 운반차 2.1 × 1.3 m. 진한 사각 = 로봇 몸, 점선 사각 = 안전 감지 영역(몸에서 0.3 m). 안전 감지 영역은 로봇의 센서가 살피는 곳입니다.</p>
+<p class="legend" data-l="en">Drawn to scale from a test scene: spots 1 m apart, carriers 2.1 × 1.3 m. Solid box = robot body, dashed box = safety field (0.3 m beyond the body), the area the robot's scanner watches.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. The fix</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">큰 빗금 테두리 = 로봇이 선 자리 · 작은 빗금 테두리 = 함께 잡힌 자리 · 점선 테두리 = 미리 잡은 자리 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">Large hatched ring = spot the robot stands on · small hatched ring = spot held along with it · dashed ring = spot reserved ahead · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 촘촘한 지도는 길이 닫힌다</h3>
+<h3 data-l="en">Not solved: on a tight map, roads close</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">B가 N6에 서 있는 동안 N4부터 N8까지 아무도 쓰지 못합니다. 충돌은 막지만 길은 좁아집니다. 200대 시뮬레이션에서는 충전 중인 로봇이 옆 통로 지점까지 잡아, 안쪽 충전기로 가는 길이 15분 넘게 닫혔습니다.</p>
+<p data-l="en">While B stands on N6, no one else can use N4 to N8. It prevents a collision but narrows the road. In a simulation of 200 robots, a charging robot also held a spot in the aisle beside it, and the way to the chargers further in stayed closed for over 15 minutes.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases it does not solve</h3>
+<ul>
+<li data-l="ko">둘 다 달리고 있을 때 가까워지는 것은 이 방식이 보지 않습니다. 「주행 그림자」라는 별도의 규칙이 맡습니다.</li>
+<li data-l="en">It does not cover two robots that come close while both are moving. A separate rule, the driving shadow, handles that.</li>
+<li data-l="ko">로봇 모델의 치수가 등록돼 있지 않으면 함께 잡을 자리를 계산하지 못합니다.</li>
+<li data-l="en">If the size of a robot model is not entered, the spots to hold together cannot be worked out.</li>
+<li data-l="ko">사람이나 놓인 물건은 이 방식이 보지 않습니다. 로봇의 안전 센서가 맡습니다.</li>
+<li data-l="en">This does not see people or objects. The robot's safety scanner handles those.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">지점 간격을 넓히지 않고 운영하면 동시에 움직일 수 있는 대수가 줄어듭니다.</li>
+<li data-l="en">Run with spots close together, fewer robots can move at the same time.</li>
+<li data-l="ko">등록한 안전 감지 영역 값이 실제보다 작으면 관제가 들여보낸 로봇이 센서 때문에 섭니다. 로봇이 보고한 값이 더 크면 관제가 알람을 올립니다.</li>
+<li data-l="en">If the entered safety field is smaller than the real one, a robot the fleet manager let in may be stopped by its scanner. When a robot reports a longer reach, the fleet manager raises an alarm.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var T=PK.t,i;
+
+/* Two roads merging at N4. */
+var merge=PK.stage({nodes:{N3:[12,0],N4:[16,0],N5:[20,0],S:[16,-4]},
+links:[["N3","N4"],["N4","N5"],["S","N4"]],labels:{N3:[0,42],N4:[-22,42],N5:[0,42],S:[30,5]},scale:30,pad:50});
+
+/* A one-way line for the robot standing on a link. */
+var mid=PK.stage({nodes:{N0:[0,0],N1:[4,0],N2:[8,0],N3:[12,0]},
+links:[["N0","N1"],["N1","N2"],["N2","N3"]],labels:{N0:[0,42],N1:[0,42],N2:[0,42],N3:[0,42]},scale:36,pad:50});
+
+/* A line with spots 1 m apart, drawn large enough for bodies to scale. */
+var N={},L=[],LAB={};
+for(i=0;i<10;i++){N["N"+i]=[i,0];LAB["N"+i]=[0,76]}
+for(i=1;i<10;i++)L.push(["N"+(i-1),"N"+i]);
+var line=PK.stage({nodes:N,links:L,labels:LAB,scale:64,pad:100});
+
+/* A half circle from S to E, and a lane beside it through C. */
+var bend=PK.stage({nodes:{S:[95,5],E:[95,9],W:[91,9],C:[98,9],C2:[101,9]},
+links:[["E","W"],["C2","C"],["C","E"]],labels:{S:[-26,5],E:[-20,-24],W:[0,-24],C:[34,62],C2:[0,-24]},scale:55,pad:60});
+
+/* Body (solid) and safety field (dashed) of a robot, to scale; `angle` in degrees, counter-clockwise. */
+function box(st,p,c,len,wid,angle){
+var q=st.xy(p),k=st.scale;
+function rect(l,w,attr){return'<rect x="'+(-l*k/2)+'" y="'+(-w*k/2)+'" width="'+(l*k)+'" height="'+(w*k)+'" rx="4" '+attr+'/>'}
+return'<g transform="translate('+q[0]+' '+q[1]+') rotate('+(-(angle||0))+')">'+
+rect(len+0.6,wid+0.6,'fill="none" stroke="var(--'+c+')" stroke-width="1.5" stroke-dasharray="6 4"')+
+rect(len,wid,'fill="var(--'+c+')" fill-opacity=".16" stroke="var(--'+c+')" stroke-width="2"')+'</g>'}
+function carrier(st,p,c,angle){return box(st,p,c,2.1,1.3,angle)}
+function beside(list,c){return list.map(function(n){return line.hold(n,c,12)}).join("")}
+function resv(st,list,c){return list.map(function(n){return st.resv(n,c,20)}).join("")}
+function note(st,p,ko,en,c,dy){return st.text(p,T(ko,en),{dy:dy,c:c})}
+
+/* The half circle of `bend`, with its arrow at the far point of the curve. */
+function arc(){
+var a=bend.xy("S"),b=bend.xy("E"),r=2*bend.scale,m=bend.xy([97,7]);
+return'<path d="M'+a[0]+' '+a[1]+'A'+r+' '+r+' 0 0 0 '+b[0]+' '+b[1]+'" fill="none" stroke="var(--lane)" stroke-width="2"/>'+
+'<path d="M'+m[0]+' '+(m[1]-7)+'l6 12h-12z" fill="var(--lane)"/>'}
+function curve(){return arc()+bend.graph()}
+
+/* Robot B stands on N6 and holds the spots it reaches. */
+function standing(){return line.graph()+carrier(line,"N6","b")+line.hold("N6","b",20)+beside(["N4","N5","N7","N8"],"b")}
+
+var steps=[
+[["한 지점에는 한 대만 들입니다","Only one robot per spot"],
+ ["A와 B가 모두 N4를 지나려 합니다. 먼저 허가받은 A가 N4를 잡고, B는 S에서 기다립니다.","A and B both need N4. A was cleared first and takes N4. B waits at S."],
+ merge,
+ function(){return merge.graph()+merge.path(["N3","N4","N5"],"a",-6)+merge.path(["S","N4","N5"],"b",6)+merge.hold("N3","a",22)+resv(merge,["N4","N5"],"a")+merge.hold("S","b",22)+merge.robot("N3","a","A")+merge.robot("S","b","B",{wait:1})}],
+[["지점 사이에 선 로봇은 양 끝을 잡습니다","A robot between spots holds both ends"],
+ ["할 일이 없는 B가 N1과 N2 사이에 서 있습니다. 어느 쪽으로 움직일지 모르므로 관제는 양 끝을 모두 B의 자리로 둡니다.","B has no task and stands between N1 and N2. It may move either way, so the fleet manager keeps both ends for B."],
+ mid,
+ function(){return mid.graph()+mid.hold("N1","b",22)+mid.hold("N2","b",22)+mid.robot([6,0],"b","B")}],
+[["닿는 자리는 함께 잡습니다","Spots within reach are held too"],
+ ["관제는 지도와 로봇 치수로, 두 대가 서면 안전 감지 영역가 상대 몸에 닿는 지점 쌍을 미리 계산합니다. B가 N6에 서면 N4, N5, N7, N8도 B의 것이 됩니다.","From the map and the robot sizes, the fleet manager works out in advance which two spots would put one robot's safety field on the other's body. With B on N6, spots N4, N5, N7 and N8 are held for B too."],
+ line,
+ function(){return standing()+line.robot("N6","b","B")+note(line,[6,0],"함께 잡힌 자리","held together","b",-68)}],
+[["다가오는 A는 N3까지만 갑니다","A is cleared only up to N3"],
+ ["A의 허가는 함께 잡힌 첫 자리인 N4 앞에서 끝납니다. 두 운반차의 몸과 필드가 닿지 않습니다.","A's go-ahead ends before N4, the first spot held for B. Neither carrier's field touches the other."],
+ line,
+ function(){return standing()+carrier(line,"N3","a")+line.hold("N3","a",20)+line.robot("N3","a","A",{wait:1})+line.robot("N6","b","B")+note(line,"N3","A 허가 끝","A stops here","a",-68)}],
+[["작은 로봇은 더 가까이 갑니다","A small robot may come closer"],
+ ["A가 0.8 × 0.6 m 로봇이면 N4까지 갑니다. 함께 잡는 자리는 서로 마주치는 두 로봇의 크기에 따라 달라집니다.","If A is a 0.8 × 0.6 m robot, it may drive to N4. Which spots are held together depends on the sizes of both robots."],
+ line,
+ function(){return line.graph()+carrier(line,"N6","b")+box(line,"N4","a",0.8,0.6)+line.hold("N6","b",20)+beside(["N5","N7"],"b")+line.hold("N4","a",20)+line.robot("N4","a","A",{wait:1})+line.robot("N6","b","B")}],
+[["곡선이 스치는 자리도 함께 잡습니다","Spots a curve brushes past are held as well"],
+ ["C는 곡선 위에 있지 않지만, 곡선을 도는 운반차가 C에 선 로봇에 닿습니다. B가 C에 있으면 A는 곡선에 들어가지 않고 S에서 기다립니다.","C is not on the curve, yet a carrier going round it would reach a robot standing there. While B is on C, A does not enter the curve and waits at S."],
+ bend,
+ function(){var p=[95+2*Math.SQRT1_2,7+2*Math.SQRT1_2];return curve()+carrier(bend,"C","b",180)+carrier(bend,p,"a",135)+bend.cross([96.95,8.65])+bend.hold("C","b",20)+bend.hold("S","a",20)+bend.robot("S","a","A",{wait:1})+bend.robot("C","b","B")+note(bend,[99,6.8],"돌면 닿는 자리","would touch here","a",0)}]
+];
+
+PK.onLang(function(){
+document.getElementById("fig-problem").innerHTML=line.svg(line.graph()+carrier(line,"N5","a")+carrier(line,"N6","b")+line.cross([5.5,0.55])+line.robot("N5","a","A")+line.robot("N6","b","B")+note(line,[5.5,0],"겹침","overlap","bad",-68),T("지점이 달라도 두 운반차가 겹치는 장면","Two carriers overlap although they are on different spots"));
+document.getElementById("fig-limit").innerHTML=line.svg(standing()+["N4","N5","N7","N8"].map(function(n){return line.cross(n)}).join("")+line.robot("N6","b","B")+line.dim([4,0],[8,0],T("B가 서 있는 동안 닫힘","closed while B stands"),-90),T("서 있는 운반차 한 대가 앞뒤 지점까지 닫는 장면","One standing carrier closes the spots before and after it"));
+});
+PK.stepper("fig-step",steps.map(function(s){
+return[s[0],s[1],function(){return s[2].svg(s[3](),T(s[0][0],s[0][1]))}]}));
+})();
+</script>
+</body>
+</html>
