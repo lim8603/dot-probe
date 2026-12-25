@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::clock;
 use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
-use crate::place_check::{Known, PlaceCheck, Said};
+use crate::place_check::{Known, PlaceCheck, Said, Stretch};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
 
@@ -219,6 +219,11 @@ impl RobotSession {
         if taken && self.snapshot.placing.unsure.is_some() {
             self.snapshot.last_place = stood;
         }
+    }
+
+    /// The robot is let drive `way` from now on (see [`PlaceCheck::is_let_drive`]).
+    pub fn is_let_drive(&mut self, way: Vec<Stretch>) {
+        self.place_check.is_let_drive(way);
     }
 
     /// A person has seen to where the robot says it is (see

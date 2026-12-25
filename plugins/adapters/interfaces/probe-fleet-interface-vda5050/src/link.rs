@@ -258,6 +258,10 @@ pub struct RobotLink {
     /// Stands for the robot's boot, which the standard does not tell: one for the
     /// life of this channel. A robot that restarted shows it by the order it lost.
     boot_id: String,
+    /// How often it may have restarted meanwhile (see [`Self::note_boot`]).
+    untold_boots: u32,
+    /// Its connection changed since its last state.
+    link_changed: bool,
     layouts: Layouts,
 
     /// Who the robot says it is: every message to it repeats it.
@@ -356,6 +360,8 @@ impl RobotLink {
             serial: serial.into(),
             // In the order of the fleet's runs, which the robot's list does not tell.
             boot_id: Uuid::now_v7().to_string(),
+            untold_boots: 0,
+            link_changed: false,
             layouts,
             named: None,
             online_since: None,
@@ -428,6 +434,7 @@ impl RobotLink {
 
     fn hear_connection(&mut self, message: &Connection, now: Now, out: &mut Vec<Out>) {
         self.name(&message.header);
+        self.link_changed = true;
         self.connected = message.connection_state == ConnectionState::Online;
         // A person may do anything to it before it is heard again.
         self.said = false;
@@ -458,6 +465,7 @@ impl RobotLink {
 
     fn hear_state(&mut self, state: State, now: Now, out: &mut Vec<Out>) {
         self.name(&state.header);
+        self.note_boot(&state, now);
         self.online_since.get_or_insert(now.at);
         self.heard = Some(now.at);
         self.asked_state = None;
@@ -565,6 +573,26 @@ impl RobotLink {
         self.learn_way();
         self.go_on(now, out);
         self.report(now, out);
+    }
+
+    /// Counts that the robot may have restarted between its last state and `state`, which
+    /// the standard gives no word for: it starts up, counts its states anew, or connected
+    /// again after longer than a dead spot takes. The last looks the same for one that drove
+    /// on out of reach, so what this is read for must hold for that one too. `boot_id`
+    /// stands: what the fleet handed over and sent a robot that never went off is still
+    /// good.
+    fn note_boot(&mut self, state: &State, now: Now) {
+        let link_changed = std::mem::replace(&mut self.link_changed, false);
+        let Some(last) = &self.state else {
+            return;
+        };
+        let starts = |state: &State| state.operating_mode == OperatingMode::Startup;
+        if starts(state) && !starts(last)
+            || state.header.header_id < last.header.header_id
+            || link_changed && self.unheard(now)
+        {
+            self.untold_boots += 1;
+        }
     }
 
     /// Notes whether the robot refused the pause, or end of one, asked for last.
@@ -1619,6 +1647,7 @@ impl RobotLink {
                 route: Some(held.clone()),
             });
         robot.handover.boot_id = Some(self.boot_id.clone());
+        robot.handover.untold_boots = self.untold_boots;
         robot.handover.handover_boot_id = self.epoch.is_some().then(|| self.boot_id.clone());
         robot.handover.wall_clock_ms = DateTime::parse_from_rfc3339(&state.header.timestamp)
             .ok()

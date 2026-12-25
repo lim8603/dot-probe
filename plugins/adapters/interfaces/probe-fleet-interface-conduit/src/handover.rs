@@ -298,6 +298,7 @@ pub fn report_from_pb(msg: &pb::RobotState) -> HandoverReport {
         layout_active: msg.layout_active.as_ref().map(slot_from_pb),
         layout_ready: msg.layout_ready.as_ref().map(slot_from_pb),
         robot_settings_hash: msg.robot_settings_hash.clone(),
+        untold_boots: 0,
     }
 }
 

@@ -976,4 +976,17 @@ pub struct HandoverReport {
     /// none from a fleet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub robot_settings_hash: Option<String>,
+    /// How often the robot may have booted while `boot_id` stood, counted by the adapter
+    /// of a protocol that does not tell a boot. Not every one was a boot: a robot out of
+    /// reach for long looks the same. 0 on a robot that tells its boots.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub untold_boots: u32,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands the field by reference"
+)]
+const fn is_zero(count: &u32) -> bool {
+    *count == 0
 }

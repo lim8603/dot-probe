@@ -386,6 +386,48 @@ fn a_robot_that_connects_is_announced_and_takes_the_handover() {
     assert!(wall_clock_ms.is_some());
 }
 
+/// The standard gives a robot no word for having restarted. What looks like it is counted,
+/// and nothing else: a robot that says little, or was out of reach for a moment, did not.
+#[test]
+fn what_may_have_been_a_boot_is_counted() {
+    type Meanwhile = fn(&mut Bench);
+    let out_for = |bench: &mut Bench, time: Duration| {
+        bench.connection("CONNECTION_BROKEN");
+        bench.pass(time);
+        bench.connect();
+    };
+    for (time, boots) in [(UNHEARD, 1), (UNHEARD / 2, 0)] {
+        let mut bench = Bench::ready();
+        bench.say();
+        out_for(&mut bench, time);
+        bench.say();
+        assert_eq!(bench.report().handover.untold_boots, boots, "{time:?}");
+    }
+    let cases: [(&str, Meanwhile, u32); 4] = [
+        ("it says little", |b| b.pass(Duration::from_mins(2)), 0),
+        ("it goes on", |b| b.state["headerId"] = json!(8), 0),
+        ("it counts anew", |b| b.state["headerId"] = json!(0), 1),
+        (
+            "it starts up",
+            |b| b.state["operatingMode"] = json!("STARTUP"),
+            1,
+        ),
+    ];
+    for (why, meanwhile, boots) in cases {
+        let mut bench = Bench::ready();
+        bench.state["headerId"] = json!(7);
+        bench.say();
+        let before = bench.report().handover;
+        meanwhile(&mut bench);
+        for _ in 0..3 {
+            bench.say();
+        }
+        let after = bench.report().handover;
+        assert_eq!(after.untold_boots - before.untold_boots, boots, "{why}");
+        assert_eq!(after.boot_id, before.boot_id, "{why}");
+    }
+}
+
 /// Lost on the way, an order goes out again with the same content until the robot
 /// says it holds it, and only then is the dispatch answered.
 #[test]

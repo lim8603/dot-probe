@@ -352,19 +352,37 @@ impl FleetCore {
     pub fn known_of(&self, robot: Uuid) -> Known {
         let place = self.place_kept(robot);
         let place = place.filter(|_| !self.places_unsure.contains(&robot));
-        let mut way: Vec<Stretch> = Vec::new();
-        if let (Some(unheard), Some(world)) = (self.unheard_ways.get(&robot), &self.world) {
-            let node = |id: &String| world.graph.get_node(id);
-            let nodes = unheard.route.iter().filter_map(node);
-            let nodes = nodes.map(|n| (n.position.x, n.position.y));
-            way.extend(nodes.map(|at| (at, at)));
-            for hop in unheard.route.windows(2) {
-                let shape = world.graph.shape(&hop[0], &hop[1]);
-                let points = shape.iter().flat_map(|shape| shape.points.windows(2));
-                way.extend(points.map(|p| ((p[0][0], p[0][1]), (p[1][0], p[1][1]))));
-            }
-        }
+        let way = self.way_let(robot);
+        let way = way.map_or_else(Vec::new, |way| self.stretches_of(way));
         Known { place, way }
+    }
+
+    /// The nodes of the way `robot` may be driving: the whole route held for it, or the way
+    /// kept for one that may not have heard its task end.
+    #[must_use]
+    pub fn way_let(&self, robot: Uuid) -> Option<&[String]> {
+        let kept = || self.unheard_ways.get(&robot).map(|way| &way.route);
+        self.routes
+            .get(&robot)
+            .or_else(kept)
+            .map(std::vec::Vec::as_slice)
+    }
+
+    /// The floor under `way`, its nodes and the links between them; empty with no world.
+    #[must_use]
+    pub fn stretches_of(&self, way: &[String]) -> Vec<Stretch> {
+        let Some(world) = &self.world else {
+            return Vec::new();
+        };
+        let nodes = way.iter().filter_map(|id| world.graph.get_node(id));
+        let nodes = nodes.map(|n| (n.position.x, n.position.y));
+        let mut floor: Vec<Stretch> = nodes.map(|at| (at, at)).collect();
+        for hop in way.windows(2) {
+            let shape = world.graph.shape(&hop[0], &hop[1]);
+            let points = shape.iter().flat_map(|shape| shape.points.windows(2));
+            floor.extend(points.map(|p| ((p[0][0], p[0][1]), (p[1][0], p[1][1]))));
+        }
+        floor
     }
 
     /// How long a robot is heard before its place is believed where nothing the fleet knew

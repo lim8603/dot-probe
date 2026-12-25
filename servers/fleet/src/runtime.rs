@@ -55,7 +55,7 @@ use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, Updat
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
-use crate::place_check::Known;
+use crate::place_check::{Known, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -340,6 +340,11 @@ pub struct RobotActorHandle {
     reported_capabilities: Capabilities,
     report_rx: watch::Receiver<RobotReport>,
     command_tx: mpsc::Sender<Command>,
+    /// The way the robot is let drive, for its Actor to check its places against. Not a
+    /// command: those wait behind the answer to a dispatch, and the robot's reports do not.
+    way_tx: watch::Sender<Vec<Stretch>>,
+    /// The nodes of the way last put there.
+    way_told: Vec<String>,
     /// Shared with the Actor. See [`TrafficQueued`].
     traffic_queued: TrafficQueued,
     join: JoinHandle<()>,
@@ -519,6 +524,8 @@ struct RobotActor {
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     command_rx: mpsc::Receiver<Command>,
+    /// The way the robot is let drive.
+    way_rx: watch::Receiver<Vec<Stretch>>,
     /// Shared with the handle. See [`TrafficQueued`].
     traffic_queued: TrafficQueued,
     /// A counters command sent to the robot is still waiting for its answer.
@@ -740,6 +747,10 @@ impl RobotActor {
     /// emit safety events on the Fast Path, forward task events, publish report.
     fn poll_once(&mut self) {
         self.session.advance(self.poll_dt_ms);
+        if self.way_rx.has_changed().unwrap_or(false) {
+            let way = self.way_rx.borrow_and_update().clone();
+            self.session.is_let_drive(way);
+        }
         let events = self.session.reconcile();
         self.session
             .judge_silence(clock::now(), self.comms.offline_after());
@@ -2142,6 +2153,23 @@ impl FleetRuntime {
         }
     }
 
+    /// Tells each robot's actor the way the robot is let drive, where that changed. Before
+    /// the tick's dispatches go out: a robot may be heard on its way soon after.
+    fn tell_ways(&mut self) {
+        for handle in &mut self.handles {
+            let way = self.core.way_let(handle.robot_id).unwrap_or_default();
+            if handle.way_told == way {
+                continue;
+            }
+            let floor = self.core.stretches_of(way);
+            // With no world in yet the way lies nowhere: told once one is.
+            if way.is_empty() || !floor.is_empty() {
+                handle.way_told = way.to_vec();
+                handle.way_tx.send_replace(floor);
+            }
+        }
+    }
+
     /// See [`FleetCore::set_new_place_after`]. For the robots registered from now on.
     pub fn set_new_place_after(&mut self, after: Duration) {
         self.core.set_new_place_after(after);
@@ -3341,6 +3369,7 @@ impl FleetRuntime {
         };
         let (report_tx, report_rx) = watch::channel(initial);
         let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
+        let (way_tx, way_rx) = watch::channel(Vec::new());
         let traffic_queued = TrafficQueued::default();
 
         let actor = RobotActor {
@@ -3353,6 +3382,7 @@ impl FleetRuntime {
             counters_tx: self.counters_tx.clone(),
             link_drops_tx: self.link_drops_tx.clone(),
             command_rx,
+            way_rx,
             traffic_queued: Arc::clone(&traffic_queued),
             counters_waiting: Arc::default(),
             estop_rx: self.estop_tx.subscribe(),
@@ -3373,6 +3403,8 @@ impl FleetRuntime {
             reported_capabilities,
             report_rx,
             command_tx,
+            way_tx,
+            way_told: Vec::new(),
             traffic_queued,
             join,
             comms: Arc::clone(&self.comms),
@@ -4068,6 +4100,7 @@ impl FleetRuntime {
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();
+        self.tell_ways();
         for robot in &decision.resumed {
             self.reset_breaker(*robot).await;
         }
@@ -7346,6 +7379,8 @@ mod tests {
             })
             .1,
             command_tx: mpsc::channel(1).0,
+            way_tx: watch::channel(Vec::new()).0,
+            way_told: Vec::new(),
             traffic_queued: TrafficQueued::default(),
             join: tokio::spawn(std::future::pending()),
             comms: Arc::clone(comms),

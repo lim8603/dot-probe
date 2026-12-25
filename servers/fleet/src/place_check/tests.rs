@@ -103,6 +103,50 @@ fn a_place_too_far_to_drive_to_is_not_believed_and_the_way_back_is() {
     assert_eq!(robot.says(0.0).doubt, None);
 }
 
+/// A robot says a wrong place and then another. The second is near enough to have been
+/// driven to since the fleet last believed it, which was long ago: that is no way back.
+#[test]
+fn a_second_wrong_place_is_no_way_back() {
+    let mut booted = Heard::standing_at(0.0);
+    booted.said.boot = Some("one");
+    booted.says(0.0);
+    booted.at_s += 40.0;
+    booted.said.boot = Some("two");
+    booted.said.at_work = true;
+    assert!(booted.says(20.0).unsure.is_some());
+    assert!(booted.says(55.0).unsure.is_some(), "it booted");
+    let (took, _) = booted.until_believed(55.0);
+    assert!(took >= NEW - 5.0, "{took}");
+
+    let mut wandered = Heard::standing_at(0.0);
+    for second in 0..20_u32 {
+        let slid = wandered.says(30.0 + 0.5 * f64::from(second));
+        assert!(slid.unsure.is_some(), "{second}");
+    }
+    assert!(wandered.says(12.0).unsure.is_some(), "it slid for long");
+
+    let mut lost = Heard::standing_at(0.0);
+    lost.said.at = None;
+    lost.said.at_work = true;
+    lost.at_s += 40.0;
+    lost.hear();
+    assert!(lost.says(80.0).unsure.is_some());
+    assert!(lost.says(50.0).unsure.is_some(), "it had lost its place");
+}
+
+/// One that drives comes back further on its way than where it left it.
+#[test]
+fn a_robot_that_drives_is_believed_again_as_its_place_is_back_on_its_way() {
+    let mut robot = Heard::standing_at(0.0);
+    (robot.said.at_work, robot.said.speed) = (true, Some(1.5));
+    for second in 1..=30_u32 {
+        let x = 1.5 * f64::from(second);
+        let away = second % 14 == 7;
+        let placing = robot.says(if away { x + 30.0 } else { x });
+        assert_eq!(placing.unsure.is_some(), away, "{second}");
+    }
+}
+
 /// People set the robot's place anew, or it was wrong before.
 #[test]
 fn a_place_it_jumped_to_is_believed_once_it_holds() {
@@ -233,6 +277,64 @@ fn a_robot_that_booted_is_checked_against_where_it_was() {
         let (took, doubts) = robot.until_believed(says);
         assert_eq!(took >= NEW, takes_a_minute, "{says}: {took}");
         assert_eq!(doubts.contains(&"moved"), takes_a_minute);
+    }
+}
+
+/// The robot is started again before it is believed anywhere, as by a person called to it.
+/// What the fleet knew of it from before stands, and the boot does not start its word over.
+#[test]
+fn a_robot_that_boots_again_unbelieved_is_still_checked_against_where_it_was() {
+    let way = [((50.0, 0.0), (90.0, 0.0))];
+    for known in [at(50.0), along(&way)] {
+        let mut robot = Heard::first(known);
+        robot.said.boot = Some("one");
+        assert!(robot.says(0.0).unsure.is_some());
+        robot.at_s += 20.0;
+        robot.said.boot = Some("two");
+        let again = robot.says(0.0);
+        assert_eq!(again.unsure, Some((0.0, 0.0)));
+        assert_eq!(again.doubt.expect("it stands").variant, "moved");
+        assert_ne!(again.stands, Some((0.0, 0.0)), "it is known elsewhere");
+        assert_eq!(robot.says(50.5).unsure, None, "it is back");
+    }
+}
+
+/// One heard again on the way it was let drive drove there, whether it booted since or not.
+#[test]
+fn a_robot_heard_again_on_the_way_it_was_let_drive_is_believed_at_once() {
+    for (says, believed) in [(20.0, true), (45.0, false)] {
+        for boots in ["told", "untold", "none"] {
+            let mut robot = Heard::standing_at(0.0);
+            robot.said.boot = Some("one");
+            robot.says(0.0);
+            robot.check.is_let_drive(vec![((0.0, 0.0), (30.0, 0.0))]);
+            robot.at_s += 60.0;
+            match boots {
+                "told" => robot.said.boot = Some("two"),
+                "untold" => robot.said.untold_boots += 1,
+                _ => {}
+            }
+            let case = format!("{says}, boots: {boots}");
+            assert_eq!(robot.says(says).unsure.is_none(), believed, "{case}");
+        }
+    }
+}
+
+/// One that may not have booted is on a task the fleet does not know the way of: to hold it
+/// for a minute would stop it, for all that is known.
+#[test]
+fn a_robot_that_may_have_booted_goes_on_with_its_task() {
+    for (boots, believed) in [(false, true), (true, false)] {
+        let mut robot = Heard::standing_at(0.0);
+        robot.said.boot = Some("one");
+        robot.says(0.0);
+        robot.said.at_work = true;
+        robot.at_s += 20.0;
+        robot.said.untold_boots += 1;
+        if boots {
+            robot.said.boot = Some("two");
+        }
+        assert_eq!(robot.says(12.0).unsure.is_none(), believed, "{boots}");
     }
 }
 

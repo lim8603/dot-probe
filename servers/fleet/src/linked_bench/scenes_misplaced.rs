@@ -243,6 +243,78 @@ async fn a_robot_moved_while_it_was_off_is_heard_for_a_while_first() {
     }
 }
 
+/// The last the fleet heard of `robot`: whether it is heard on before its place is believed.
+fn settling(bench: &Bench, robot: Uuid) -> bool {
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let live = run.fleet.robot_snapshots();
+    let live = live.iter().find(|s| s.robot_id == robot);
+    live.expect("it is known").placing.settling
+}
+
+/// A robot whose protocol does not tell a boot was not heard for two minutes, switched off
+/// for all the fleet knows, and says as it connects that it is in another aisle. That is
+/// heard for as long as from one that says it booted, and both places are kept from others.
+/// Where it stood, it is believed at once.
+#[tokio::test(start_paused = true)]
+async fn a_vda_robot_that_connects_elsewhere_is_heard_for_a_while_first() {
+    for moved in [true, false] {
+        let log = Log::new();
+        let robot = VdaRobot::new(&VdaSpec::new("VDA-01", FAR), &log);
+        let (mut bench, other) = both_known(Arc::new(robot.clone()), log).await;
+        robot.lose_reach();
+        bench.pass(Duration::from_mins(2)).await;
+        robot.says_it_is_at(moved.then_some(ELSEWHERE));
+        robot.regain_reach();
+        bench.pass(Duration::from_secs(1)).await;
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_secs(50)).await;
+        assert_eq!(settling(&bench, robot.id()), moved);
+        let told = accused(&bench, robot.id());
+        let moved = moved.then(|| (AlarmGrade::Warning, "moved".to_owned()));
+        assert_eq!(told, moved);
+        robot.says_it_is_at(None);
+        sent(&mut bench, "O-1", &robot, "A");
+        bench
+            .until(PATIENCE, "both orders are done", |b| {
+                b.is_completed("O-1") && b.is_completed("O-2")
+            })
+            .await;
+        assert_eq!(accused(&bench, robot.id()), None);
+    }
+}
+
+/// A robot drives through a dead spot, and is heard again further on its way or at the end
+/// of it. The fleet let it drive there: nothing is in doubt, and it is not held for that.
+#[tokio::test(start_paused = true)]
+async fn a_robot_heard_again_on_its_way_is_believed_at_once() {
+    for unheard in [12, 60].map(Duration::from_secs) {
+        for ours in [true, false] {
+            let log = Log::new();
+            let robot: Arc<dyn BenchRobot> = if ours {
+                Arc::new(ours_at(ELSEWHERE, &log))
+            } else {
+                Arc::new(VdaRobot::new(&VdaSpec::new("VDA-01", ELSEWHERE), &log))
+            };
+            let (mut bench, _) = both_known(Arc::clone(&robot), log).await;
+            sent(&mut bench, "O-1", &*robot, "X");
+            let under_way = |_: &Bench| robot.standing().0 > ELSEWHERE.0 + 0.5;
+            bench.until(PATIENCE, "it is under way", under_way).await;
+            robot.lose_reach();
+            bench.pass(unheard).await;
+            robot.regain_reach();
+            for _ in 0..15 {
+                bench.tick().await;
+                let case = format!("ours: {ours}, after {unheard:?}");
+                assert!(!settling(&bench, robot.id()), "{case}");
+                assert_eq!(accused(&bench, robot.id()), None, "{case}");
+            }
+            bench
+                .until(PATIENCE, "it is done", |b| b.is_completed("O-1"))
+                .await;
+        }
+    }
+}
+
 /// The robots are on the broker before what the ledger holds is read back, as with a ledger
 /// reached late. One that waits for its place to be believed is measured by what the ledger
 /// says of it then, and one believed by then is not doubted for it.
