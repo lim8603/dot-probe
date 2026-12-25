@@ -60,7 +60,11 @@
   "error": {
     "title": "문제가 발생했습니다",
     "description": "화면을 표시하는 중 오류가 발생했습니다.",
-    "retry": "다시 시도"
+    "retry": "다시 시도",
+    "notFetched": "화면을 받지 못했습니다",
+    "notFetchedWhy": "서버와의 통신이 끊겼거나, 서버가 새 버전으로 바뀌었습니다.",
+    "serverSilent": "서버가 답하지 않습니다. 통신이 돌아오면 다시 시도하세요.",
+    "toMonitor": "관제로"
   },
   "placeholder": {
     "comingSoon": "준비 중"

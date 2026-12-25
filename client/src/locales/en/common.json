@@ -60,7 +60,11 @@
   "error": {
     "title": "Something went wrong",
     "description": "An error occurred while rendering this view.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "notFetched": "This screen could not be loaded",
+    "notFetchedWhy": "The connection to the server dropped, or the server was updated.",
+    "serverSilent": "The server is not answering. Try again once the connection is back.",
+    "toMonitor": "To fleet"
   },
   "placeholder": {
     "comingSoon": "Coming soon"
