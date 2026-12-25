@@ -73,7 +73,7 @@
 | TASK-027 | 안전 레벨별 속도 제한 (Emergency/Warning/Caution) | MS-004 | INT-003 | Forge | **Done** | TASK-025 | ISO 3691-4, ADR-005 · 스텝: §A S-curve (jerk-limited) 속도 프로필 — Done / §B 조향 케이블 보호 + 3단계 readiness 설정화 — Done |
 | | **MS-004 · Phase 2.5 — 프로세스 아키텍처** | | | | | | |
 | TASK-028 | 프로세스 아키텍처 (ControlThread + SafetyThread + AlgorithmThreads + tokio) | MS-004 | INT-003 | Forge | **Done** | TASK-011 | probe-runtime 크레이트, 6스레드 + Supervisor |
-| TASK-099 | 알고리즘 스레드 구조 정합 (구 「AlgorithmThread → tokio task 전환」) | MS-004 | INT-003 | Pulse | **Planned (#626)** — 분석 끝: 전용 스레드로 두고 옮기지 않음 · 남음 = 문서와 주석 | TASK-028 | 까닭 = 알고리즘의 계산은 중간에 양보하지 않아 tokio 로 옮기면 관제 링크와 감시가 늦어짐 · ADR-010 과 ADR-078 ② 가 이미 정함. 남음 = ADR-006 §2 의 낡은 문장(구 TASK-028A) |
+| TASK-099 | 알고리즘 스레드 구조 정합 (구 「AlgorithmThread → tokio task 전환」) | MS-004 | INT-003 | Pulse | **Done (#627)** — 전용 스레드로 두고 옮기지 않음 · ADR-006 과 주석을 맞춤(`a343403a5`) | TASK-028 | 까닭 = 알고리즘의 계산은 중간에 양보하지 않아 tokio 로 옮기면 관제 링크와 감시가 늦어짐 · ADR-010 과 ADR-078 ② 가 이미 정함(구 TASK-028A) |
 | | **MS-004 · Phase 3 — 네비게이션** | | | | | | |
 | TASK-029 | TraversalGrid + Layered Architecture (Static/Dynamic/Inflation) | MS-004 | INT-004 | Forge | **Done** | TASK-003 | ADR-006 §1.1, probe-robot/traversal.rs |
 | TASK-030 | Cost-Aware A* Path Planner (SmacPlanner2D 스타일) | MS-004 | INT-004 | Forge | **Done** | TASK-029 | ADR-007, probe-robot/astar.rs · 스텝: §A TraversalGrid 롤링 윈도우 전환 (Local Costmap) — Done |
