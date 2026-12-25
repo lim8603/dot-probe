@@ -646,7 +646,7 @@ fn a_cancel_as_the_path_ends_keeps_the_robot_from_the_work_after_it() {
     use probe_robot::runtime::RuntimeEvent;
     let (doors_on, dock_on) = (row("f1"), docked("f1"));
     let doors = [door("door-1", "B", "C", "RF")];
-    let past_a_door = through_doors(&["B", "C", "D"], &doors, &doors_on.0);
+    let past_a_door = through_doors(&["A", "B", "C", "D"], &doors, &doors_on.0);
     let at_a_port = pick(&task(1), Some(rf_protocol()), &dock_on.0);
     for (work, on, msg) in [
         ("a door", doors_on, past_a_door),
@@ -662,6 +662,10 @@ fn a_cancel_as_the_path_ends_keeps_the_robot_from_the_work_after_it() {
         *robot.seat.link() = link;
         robot.robot = robot.seat.robot();
         robot.cancel(task);
+        assert!(
+            robot.seat.link().on(job.run),
+            "{work}: still driving, so the cancel waits on the runtime"
+        );
         let (ends, events) = tokio::sync::broadcast::channel(8);
         ends.send(RuntimeEvent::NavigationCompleted {
             task_id: job.path_id,
