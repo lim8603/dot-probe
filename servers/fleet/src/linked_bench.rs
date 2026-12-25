@@ -11,11 +11,18 @@
 //! another started from the ledger, the robots driving on meanwhile. A scene picks
 //! the moment by what happened ([`Bench::until`]), not by the time.
 //!
-//! After every tick the bench holds the run to two rules, and a broken one fails
-//! the test with all that was said and done until then:
+//! After every tick the bench holds the run to six rules, and a broken one fails
+//! the test with all that was said and done until then. The [`Witness`] says what
+//! really became of the work.
 //!
-//! - Work ends in no failure and no hold: nothing a scene does here explains one.
-//! - An order not finished moves on, or an alarm about it or its robot stands.
+//! - Work whose payload may be aboard a robot goes to no other robot.
+//! - An order not finished moves on, is held, or an alarm about it or its robot stands.
+//! - An order is done only once a robot did it.
+//! - Work ends in no failure and no hold, unless the upstream withdrew it: nothing else
+//!   a scene does here explains one.
+//! - An order whose payload may be aboard ends in no failure and no cancel: it is held,
+//!   for a person to see to the payload.
+//! - No two robots are at the same task.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -34,13 +41,16 @@ use crate::host_queue::QueuedHost;
 use crate::runtime::{FleetRuntime, WorldInstall};
 use crate::session::RobotSession;
 use crate::site_policy::AppliedPolicy;
+use crate::wire::HeldMission;
 use ledger::MemoryLedger;
 use wire::{BenchRobot, STEP};
+use witness::{WatchedPort, Witness};
 
 mod ledger;
 mod scenes;
 mod vda;
 mod wire;
+mod witness;
 
 const MAP: &str = "floor";
 /// The solution that hands over.
@@ -126,6 +136,7 @@ struct Run {
 struct Bench {
     site: Site,
     robots: Vec<Arc<dyn BenchRobot>>,
+    witness: Arc<Witness>,
     ledger: MemoryLedger,
     run: Option<Run>,
     log: Arc<Log>,
@@ -144,18 +155,22 @@ impl Bench {
     /// The floor with its robots on it and no fleet yet.
     fn new(site: Site, robots: Vec<Arc<dyn BenchRobot>>, log: Arc<Log>) -> Self {
         let moved = robots.clone();
+        let witness = Arc::new(Witness::default());
+        let sees = Arc::clone(&witness);
         let legs = tokio::spawn(async move {
             let mut step = tokio::time::interval(STEP);
             loop {
                 step.tick().await;
                 for robot in &moved {
                     robot.step();
+                    sees.step(robot.id(), robot.standing());
                 }
             }
         });
         Self {
             site,
             robots,
+            witness,
             ledger: MemoryLedger::default(),
             run: None,
             log,
@@ -199,6 +214,7 @@ impl Bench {
             let layouts = self.fleet().bundle_shelf();
             let robot = self.robots.iter().find(|r| r.id() == asked.robot_id);
             let port = robot.expect("a robot of the roster").open(layouts);
+            let port = Box::new(WatchedPort::new(port, &self.witness));
             let session = RobotSession::new(port).with_serial_number(asked.serial_number);
             self.fleet().register_robot(session);
         }
@@ -216,6 +232,7 @@ impl Bench {
         self.log.note("--- the fleet is cut off");
         self.run = None;
         self.ledger.disconnect();
+        self.witness.forget_words();
         for robot in &self.robots {
             robot.close();
         }
@@ -238,11 +255,23 @@ impl Bench {
         &mut self.run.as_mut().expect("a fleet runs").fleet
     }
 
+    /// The work held for a person.
+    fn held(&self) -> Vec<HeldMission> {
+        let run = self.run.as_ref().expect("a fleet runs");
+        run.fleet.held_missions()
+    }
+
     /// The upstream hands `order` in.
     fn submit(&mut self, order: HostOrder) {
         self.log.note(&format!("the upstream orders {order:?}"));
         self.orders.insert(order.external_id.clone(), None);
         let order = order.with_order_id(Uuid::new_v4());
+        self.witness.follow(&order, |place| {
+            let mut nodes = self.site.nodes.iter();
+            let node = nodes.find(|node| node.id == place);
+            let node = node.expect("an order names nodes of the site");
+            (node.position.x, node.position.y)
+        });
         self.ledger.receive(&order);
         let run = self.run.as_ref().expect("a fleet runs");
         run.host.submit(order);
@@ -277,6 +306,7 @@ impl Bench {
         self.next_tick += TICK;
         tokio::time::sleep_until(self.next_tick).await;
         assert!(!self.legs.is_finished(), "a robot's step panicked");
+        let began = clock::now();
         let Some(run) = &mut self.run else {
             return false;
         };
@@ -318,7 +348,7 @@ impl Bench {
                 *told = now.cloned();
             }
         }
-        self.judge();
+        self.judge(began);
         false
     }
 
@@ -341,21 +371,34 @@ impl Bench {
         }
     }
 
-    /// Holds the fleet to the rules of the module.
-    fn judge(&mut self) {
+    /// Holds the fleet to the rules of the module after a tick that began at `began`.
+    fn judge(&mut self, began: Instant) {
         let Some(run) = &self.run else { return };
+        if let Some(why) = self.witness.take_broken() {
+            self.fail(&why);
+        }
         for told in self.orders.values().flatten() {
-            let withdrawn = told.state == HostOrderState::Cancelled
-                && self.withdrawn.contains(&told.external_id);
-            if told.state.is_final() && told.state != HostOrderState::Completed && !withdrawn {
-                self.fail(&format!(
-                    "{} ended {:?} though nothing was wrong with its robot: {:?}, {:?}",
-                    told.external_id, told.state, told.end_reason, told.detail
-                ));
+            let order = &told.external_id;
+            if told.state == HostOrderState::Completed && !self.witness.was_delivered(order) {
+                self.fail(&format!("{order} is said to be done, and no robot did it"));
+            }
+            if !told.state.is_final() || told.state == HostOrderState::Completed {
+                continue;
+            }
+            let ended = format!(
+                "{order} ended {:?}: {:?}, {:?}",
+                told.state, told.end_reason, told.detail
+            );
+            if let Some(robot) = self.witness.carrier(order, began) {
+                self.fail(&format!("{ended}, its payload aboard robot {robot}"));
+            }
+            if told.state != HostOrderState::Cancelled || !self.withdrawn.contains(order) {
+                self.fail(&format!("{ended}, though nothing was wrong with its robot"));
             }
         }
         let held = run.fleet.held_missions();
-        if !held.is_empty() {
+        let mut unasked = held.iter();
+        if let Some(held) = unasked.find(|held| !self.withdrawn.contains(&held.external_id)) {
             self.fail(&format!(
                 "held though nothing was wrong with its robot: {held:?}"
             ));
@@ -365,6 +408,12 @@ impl Bench {
         let mut unmoved = HashMap::new();
         let robots: Vec<Uuid> = self.robots.iter().map(|robot| robot.id()).collect();
         for order in self.ledger.under_way(&robots) {
+            if held
+                .iter()
+                .any(|held| held.external_id == order.external_id)
+            {
+                continue;
+            }
             let mut shows = order.text;
             let mut about = vec![order.external_id.to_owned(), order.order_id.to_string()];
             for robot in self

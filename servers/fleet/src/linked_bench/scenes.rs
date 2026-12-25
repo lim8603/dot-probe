@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use probe_host_interface::{HostOrder, HostOrderState};
+use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep, HostStepKind};
 use probe_vda_robot::message::ActionStatus;
 use probe_world::{RouteLink, RouteNode};
 use serde_json::json;
@@ -222,6 +222,151 @@ async fn a_withdrawal_no_tick_carried_out_stands_after_a_restart() {
         })
         .await;
     assert!(stands_at(&robot, (0.0, 0.0)), "{:?}", robot.standing());
+}
+
+/// Two robots on [`line_with_a_spur`]: one nearer to `M`, where payloads are taken up,
+/// the other nearer to `D`, where they go.
+fn carrier_and_another(log: &Arc<Log>) -> (VdaRobot, VdaRobot, Vec<Arc<dyn BenchRobot>>) {
+    let robot = |serial, at| {
+        let spec = VdaSpec {
+            serial,
+            at,
+            lag: Duration::from_millis(100),
+            most_nodes: None,
+        };
+        VdaRobot::new(&spec, log)
+    };
+    let (carrier, other) = (robot("VDA-A", (-5.0, 0.0)), robot("VDA-B", (10.0, 5.0)));
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(carrier.clone()), Arc::new(other.clone())];
+    (carrier, other, robots)
+}
+
+fn step(kind: HostStepKind, target: &str) -> HostOrderStep {
+    HostOrderStep::new(kind, target)
+}
+
+/// A payload is taken to where it goes by the robot that took it up, people loading it
+/// or its own pick, though the fleet is cut off on the way and another robot stands
+/// nearer.
+#[tokio::test(start_paused = true)]
+async fn a_payload_goes_on_with_its_robot_through_a_fleet_restart() {
+    let picked = vec![step(HostStepKind::Pick, "M"), step(HostStepKind::Drop, "D")];
+    for steps in [Vec::new(), picked] {
+        let log = Log::new();
+        let (carrier, _, robots) = carrier_and_another(&log);
+        let mut bench = Bench::new(line_with_a_spur(), robots, log);
+        bench.start_fleet().await;
+        bench.submit(HostOrder::new("T-1", "M", "D", "pallet").with_steps(steps));
+        bench
+            .until(PATIENCE, "the payload is on its way", |_| {
+                carrier.standing().0 > 5.0
+            })
+            .await;
+        bench.cut_fleet();
+        bench.pass(GONE).await;
+        bench.start_fleet().await;
+        bench
+            .until(PATIENCE, "the payload is where it goes", |b| {
+                b.is_completed("T-1")
+            })
+            .await;
+        assert!(stands_at(&carrier, (20.0, 0.0)), "{:?}", carrier.standing());
+        assert!(carrier.events().loads.is_empty(), "it is off the robot");
+    }
+}
+
+/// The payload is loaded and the drive that takes it on is about to go out, or just did,
+/// as the fleet is cut off. Wherever that is in the tick, the drive goes to the robot
+/// that stands with the payload, not to the one nearer to where it goes.
+#[tokio::test(start_paused = true)]
+async fn a_payloads_drive_goes_to_its_robot_wherever_in_a_tick_the_fleet_is_cut_off() {
+    for place in [Cut::Written, Cut::Sent, Cut::Answered] {
+        let log = Log::new();
+        let (carrier, other, robots) = carrier_and_another(&log);
+        let mut bench = Bench::new(line_with_a_spur(), robots, log);
+        bench.start_fleet().await;
+        bench.submit(HostOrder::new("T-1", "M", "D", "pallet"));
+        bench
+            .until(PATIENCE, "the robot is at the payload", |_| {
+                stands_at(&carrier, (0.0, 0.0))
+            })
+            .await;
+        bench.cut_fleet_at(place).await;
+        bench.pass(GONE).await;
+        bench.start_fleet().await;
+        bench
+            .until(PATIENCE, "the payload is where it goes", |b| {
+                b.is_completed("T-1")
+            })
+            .await;
+        assert!(stands_at(&carrier, (20.0, 0.0)), "{:?}", carrier.standing());
+        assert!(stands_at(&other, (10.0, 5.0)), "{:?}", other.standing());
+    }
+}
+
+/// An order ends with its payload aboard, taken up by the robot's own pick. The ledger
+/// tells a fleet started later which robot carries it, until another order has it put
+/// down.
+#[tokio::test(start_paused = true)]
+async fn a_payload_an_order_left_aboard_is_known_after_a_restart() {
+    let log = Log::new();
+    let (carrier, _, robots) = carrier_and_another(&log);
+    let mut bench = Bench::new(line_with_a_spur(), robots, log);
+    bench.start_fleet().await;
+    let pick = vec![step(HostStepKind::Pick, "M")];
+    bench.submit(HostOrder::new("T-1", "M", "M", "pallet").with_steps(pick));
+    bench
+        .until(PATIENCE, "the payload is taken up", |b| {
+            b.is_completed("T-1")
+        })
+        .await;
+    assert_eq!(carrier.events().loads.len(), 1, "it is aboard");
+    bench.cut_fleet();
+    bench.pass(GONE).await;
+    assert_eq!(bench.ledger.read_back().laden, [carrier.id()]);
+    bench.start_fleet().await;
+    let drop = vec![step(HostStepKind::Drop, "D")];
+    let order = HostOrder::new("T-2", "M", "D", "pallet").with_steps(drop);
+    bench.submit(order.pinned_to(Some("VDA-A".to_owned())));
+    bench
+        .until(PATIENCE, "the payload is put down", |b| {
+            b.is_completed("T-2")
+        })
+        .await;
+    assert!(carrier.events().loads.is_empty(), "it is off the robot");
+    assert!(bench.ledger.read_back().laden.is_empty());
+}
+
+/// An order withdrawn with its payload on the way is held for a person, and still is
+/// after a restart.
+#[tokio::test(start_paused = true)]
+async fn a_payload_withdrawn_on_its_way_is_held_through_a_fleet_restart() {
+    let log = Log::new();
+    let (carrier, _, robots) = carrier_and_another(&log);
+    let mut bench = Bench::new(line_with_a_spur(), robots, log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "M", "D", "pallet"));
+    bench
+        .until(PATIENCE, "the payload is on its way", |_| {
+            carrier.standing().0 > 5.0
+        })
+        .await;
+    bench.withdraw("T-1");
+    let held = |bench: &Bench| {
+        let held = bench.held();
+        held.len() == 1 && held[0].robot_id == carrier.id().to_string()
+    };
+    bench.until(PATIENCE, "the payload is held", held).await;
+    bench.cut_fleet();
+    bench.pass(GONE).await;
+    bench.start_fleet().await;
+    bench.pass(Duration::from_mins(2)).await;
+    assert!(held(&bench), "{:?}", bench.held());
+    let at = carrier.standing().0;
+    assert!(
+        at > 5.0 && at < 15.0,
+        "it stands where it was told to: {at}"
+    );
 }
 
 /// Each message to a robot that takes few nodes shows it the start of its way

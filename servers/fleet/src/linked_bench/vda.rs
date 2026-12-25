@@ -125,7 +125,11 @@ impl BenchRobot for VdaRobot {
         RobotDeclaration {
             serial_number: self.serial.to_owned(),
             robot_id: self.id,
-            capabilities: caps(&[capability::VDA5050, capability::NAVIGATION]),
+            capabilities: caps(&[
+                capability::VDA5050,
+                capability::NAVIGATION,
+                capability::LOAD_HANDLING,
+            ]),
             longer_side_m: Some(1.0),
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
