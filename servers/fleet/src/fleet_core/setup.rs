@@ -46,6 +46,7 @@ impl FleetCore {
             automatic_since: HashMap::new(),
             wait_moves: HashMap::new(),
             wait_retry: HashMap::new(),
+            may_step_aside: HashSet::new(),
             park_limit_m: DEFAULT_PARK_LIMIT_M,
             drive_times: GradeTimes::default(),
             busy: congestion::BusyReader::default(),

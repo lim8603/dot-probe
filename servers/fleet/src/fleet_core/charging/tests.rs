@@ -25,8 +25,8 @@ use super::super::{
     ReportedAlarm, RobotInput, RouteGraph, SHADOW_HEAD_ON_CODE, SOC_FELL_CODE,
     SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, STOP_WAITING_CODE, Settlement, SitePolicy,
     TRIP_CHECK_MS, TRIP_SLACK, TRIP_STALL_MS, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding,
-    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorldContext, WorldParts,
-    ZoneTaxonomy, congestion, node_constraint, restart_state,
+    TaskSpec, Uuid, WaitTier, WireAlarmGrade, WireAlarmRecovery, WorkDone, WorldContext,
+    WorldParts, ZoneTaxonomy, congestion, node_constraint, restart_state,
 };
 use super::super::{
     BTreeSet, CHARGE_HELD_LADEN_CODE, CONTRACT_VERSION, PAYLOAD_MISMATCH_CODE,
@@ -2062,6 +2062,7 @@ fn a_charger_whose_node_no_robot_may_stand_on_is_passed_over() {
         ("safety", charge_core_with(|_| {}, vec![safety])),
     ];
     for (why, mut core) in cases {
+        core.site.work_done = WorkDone::Stay;
         let robot = Uuid::new_v4();
         for _ in 0..2 {
             let d = core.begin_tick(&[charge_input(robot, 10.0, 0.0, true, 0.2, vec![])]);

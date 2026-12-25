@@ -2131,6 +2131,9 @@ pub struct FleetCore {
     /// Idle robots found no free wait node, by robot, with the sim time at
     /// which they are tried again. See [`WAIT_RETRY_MS`].
     wait_retry: HashMap<Uuid, u64>,
+    /// Those of [`Self::wait_retry`] that a held robot would still have moved
+    /// aside, to a plain node (see [`GiveWayTo::FreeNode`]).
+    may_step_aside: HashSet<Uuid>,
     /// See [`set_park_limit_m`](Self::set_park_limit_m).
     park_limit_m: f64,
     /// See [`set_drive_times`](Self::set_drive_times).

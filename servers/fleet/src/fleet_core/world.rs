@@ -876,6 +876,16 @@ impl WorldContext {
         nodes
     }
 
+    /// Whether a robot may be left standing on `node`, one of
+    /// [`Self::yield_nodes`], with nothing to do: it lies in no traffic zone,
+    /// which the robot would keep others out of, and inside no lane, which it
+    /// would close both ways. See ADR-104.
+    #[must_use]
+    pub fn rests_a_robot(&self, node: &RouteNode) -> bool {
+        !self.lanes.inner.contains_key(&node.id)
+            && self.zones_of(node.position.x, node.position.y).is_empty()
+    }
+
     /// Whether `node` lies inside a lane one of `route`'s links runs on: a
     /// robot standing there holds the whole lane both ways, so stepped aside
     /// there it would still stand in that route's way. See ADR-103.

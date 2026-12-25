@@ -1,12 +1,13 @@
 use super::super::tests::{
-    carrier, charge_input, core_on_line, core_with_service_points, core_with_world, input, link,
-    node, on_its_way, square_zone, two_way, wait_core, with_serial, work_wait_core,
+    carrier, charge_input, core_on_line, core_with_service_points, core_with_world, handed_over,
+    input, link, nav_mission_to, node, on_its_way, square_zone, two_way, wait_core, with_serial,
+    work_wait_core,
 };
 use super::super::{
-    DEFAULT_TICK_DT_MS, FleetCore, Interrupt, RobotInput, RouteGraph, TaskBinding, TickDecision,
-    UpdateReadySignal, Uuid, WAIT_RETRY_MS,
+    CONTRACT_VERSION, DEFAULT_TICK_DT_MS, FleetCore, GiveWayTo, Interrupt, RobotInput, RouteGraph,
+    TaskBinding, TickDecision, UpdateReadySignal, Uuid, WAIT_RETRY_MS, node_constraint,
 };
-use probe_fleet_interface::RobotTaskEvent;
+use probe_fleet_interface::{Capabilities, ReleaseHeld, RobotTaskEvent};
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -384,4 +385,165 @@ fn a_parked_robot_signals_solution_once() {
         d3.signals.is_empty(),
         "the readiness is signalled once, not every tick the robot is held"
     );
+}
+
+/// A line `A`-`B`-`C` driven both ways with a spur to `S` off `B` and no wait
+/// node, an idle robot that can take no work at `B`, and one at `A`.
+fn idle_on_the_only_way() -> (FleetCore, [RobotInput; 2]) {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 20.0, 0.0),
+            node("S", 10.0, 10.0),
+        ],
+        &[
+            two_way("AB", "A", "B"),
+            two_way("BC", "B", "C"),
+            two_way("BS", "B", "S"),
+        ]
+        .concat(),
+    );
+    let idle = RobotInput {
+        capabilities: Capabilities::new(),
+        ..input(Uuid::new_v4(), 10.0, 0.0, true)
+    };
+    let going = input(Uuid::new_v4(), 0.0, 0.0, true);
+    let robots = [idle, going].map(|robot| handed_over(robot, CONTRACT_VERSION, &[]));
+    (core_on_line(&graph, Vec::new()), robots)
+}
+
+/// The place the idle robot of [`idle_on_the_only_way`] is sent once an order
+/// for the other to drive past it is in, within `ticks` ticks, and whether that
+/// order went out.
+fn sent_out_of_the_way(core: &mut FleetCore, ticks: usize) -> (Option<String>, bool) {
+    let (_, mut robots) = idle_on_the_only_way();
+    // The idle robot looks for a wait node before the order comes in.
+    core.begin_tick(&robots);
+    core.finish_tick();
+    let (mission, task) = nav_mission_to("C");
+    core.submit_mission(mission).unwrap();
+    let mut moved = None;
+    for _ in 0..ticks {
+        let d = core.begin_tick(&robots);
+        for sent in &d.dispatches {
+            core.confirm_dispatch(sent.task_uuid, sent.robot_id);
+        }
+        moved = moved.or(wait_target(&d, robots[0].robot_id));
+        if let Some(sent) = d.dispatches.iter().find(|sent| sent.task_uuid == task) {
+            robots[1].available = false;
+            robots[1].reported_executing = Some(task);
+            robots[1].route_next = Some(1);
+            robots[1].release = sent.spec.released_until.map(ReleaseHeld::dispatched);
+        }
+        core.finish_tick();
+    }
+    (moved, robots[1].reported_executing.is_some())
+}
+
+/// An idle robot with no wait node to go to that stands on the only way of a
+/// drive steps aside to a plain node, where the site lets robots do so: the
+/// drive goes out and is not held behind it. On a site of wait nodes only, the
+/// drive is held.
+#[test]
+fn an_idle_robot_with_no_wait_node_steps_aside_to_a_plain_node_for_a_drive() {
+    let (mut core, _) = idle_on_the_only_way();
+    assert_eq!(
+        sent_out_of_the_way(&mut core, 5),
+        (Some("S".to_owned()), true)
+    );
+    let (mut core, _) = idle_on_the_only_way();
+    core.site.give_way_to = GiveWayTo::WaitNode;
+    assert_eq!(sent_out_of_the_way(&mut core, 5), (None, false));
+}
+
+/// A line `Q`-`P`-`R` with a spur to a dock's entry node `E` off `P`, the dock
+/// at `D`, and a wait node `W` past `R`.
+fn dock_off_a_junction() -> RouteGraph {
+    RouteGraph::from_nodes_and_links(
+        vec![
+            node("Q", -10.0, 0.0),
+            node("P", 0.0, 0.0),
+            node("R", 10.0, 0.0),
+            node("E", 0.0, 10.0),
+            RouteNode {
+                constraints: vec![node_constraint::DOCK.to_owned()],
+                ..node("D", 0.0, 13.0)
+            },
+            RouteNode {
+                service_point: true,
+                ..node("W", 20.0, 0.0)
+            },
+        ],
+        &[
+            two_way("QP", "Q", "P"),
+            two_way("PR", "P", "R"),
+            two_way("RW", "R", "W"),
+            two_way("PE", "P", "E"),
+            two_way("ED", "E", "D"),
+        ]
+        .concat(),
+    )
+}
+
+/// A robot done with its work where robots come and go, a dock's entry node,
+/// with every wait node taken, goes to a plain node out of the way, stays there
+/// for as long as no wait node frees, and goes to the first that does. On a site
+/// of wait nodes only it stays where its work ended.
+#[test]
+fn a_robot_done_with_its_work_leaves_a_docks_entry_node_for_a_plain_one() {
+    let ticks = usize::try_from(2 * WAIT_RETRY_MS / DEFAULT_TICK_DT_MS).unwrap();
+    let (robot, on_w) = (Uuid::new_v4(), Uuid::new_v4());
+    let waiting = input(on_w, 20.0, 0.0, true);
+    let mut core = core_on_line(&dock_off_a_junction(), Vec::new());
+    let d = core.begin_tick(&[input(robot, 0.0, 10.0, true), waiting.clone()]);
+    assert_eq!(wait_target(&d, robot).as_deref(), Some("P"));
+    let task = d.dispatches[0].task_uuid;
+    core.confirm_dispatch(task, robot);
+    let mut arrived = input(robot, 0.0, 0.0, false);
+    arrived.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: robot,
+        task_id: task,
+    }];
+    core.begin_tick(&[arrived, waiting.clone()]);
+    for _ in 0..ticks {
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true), waiting.clone()]);
+        assert_eq!(wait_target(&d, robot), None, "it stays: {d:?}");
+    }
+    let sent = (0..ticks).find_map(|_| {
+        let d = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+        wait_target(&d, robot)
+    });
+    assert_eq!(sent.as_deref(), Some("W"));
+
+    let mut core = core_on_line(&dock_off_a_junction(), Vec::new());
+    core.site.give_way_to = GiveWayTo::WaitNode;
+    for _ in 0..ticks {
+        let d = core.begin_tick(&[input(robot, 0.0, 10.0, true), waiting.clone()]);
+        assert_eq!(wait_target(&d, robot), None);
+    }
+}
+
+/// The plain node a robot done with its work goes to is one it may be left at:
+/// in no traffic zone, which it would keep others out of, inside no lane, which
+/// it would close both ways, and off the ways of other robots.
+#[test]
+fn a_robot_done_with_its_work_rests_off_zones_lanes_and_others_ways() {
+    let (robot, on_w, driving) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let waiting = input(on_w, 20.0, 0.0, true);
+    let sent = |core: &mut FleetCore, more: Option<RobotInput>| {
+        let mut robots = vec![input(robot, 0.0, 10.0, true), waiting.clone()];
+        robots.extend(more);
+        let d = core.begin_tick(&robots);
+        wait_target(&d, robot)
+    };
+    // `P` in a zone; `R` inside the lane from `P` to `W`.
+    let mut core = core_on_line(&dock_off_a_junction(), vec![square_zone("Z", -2.0, 2.0)]);
+    assert_eq!(sent(&mut core, None).as_deref(), Some("Q"));
+    // `Q` and `P` on another robot's way.
+    let mut core = core_on_line(&dock_off_a_junction(), Vec::new());
+    core.routes
+        .insert(driving, vec!["Q".into(), "P".into(), "E".into()]);
+    let at_q = input(driving, -10.0, 0.0, false);
+    assert_eq!(sent(&mut core, Some(at_q)), None);
 }
