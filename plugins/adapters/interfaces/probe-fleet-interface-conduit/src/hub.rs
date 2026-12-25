@@ -23,11 +23,11 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    CountersReplies, DispatchAcks, FailureGate, ack_topic, announce_from_pb, announce_topic,
-    await_interrupt_ack, awaits_ack, cmd_topic, counters_cmd_topic, counters_from_pb,
-    counters_reply_topic, counters_topic, drop_unawaited_acks, event_topic, from_pb_state,
-    init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic, not_in_contract, pb, state_topic,
-    sync_to_pb, sync_topic, take_once, tenant, to_pb_dispatch, to_pb_interrupt,
+    CountersReplies, DispatchAcks, RobotReports, ack_topic, announce_topic, await_interrupt_ack,
+    awaits_ack, cmd_topic, counters_cmd_topic, counters_reply_topic, counters_topic,
+    drop_unawaited_acks, event_topic, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic,
+    not_in_contract, pb, state_topic, sync_to_pb, sync_topic, take_once, tenant, to_pb_dispatch,
+    to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -54,15 +54,7 @@ struct Route {
     /// The adapter this route feeds. A robot connected again gets a new adapter
     /// while the old one may still be alive; only the owner takes the route down.
     owner: Uuid,
-    robot_id: Uuid,
-    state: mpsc::Sender<RobotStateUpdated>,
-    ack: DispatchAcks,
-    interrupt_ack: mpsc::Sender<pb::InterruptAck>,
-    event: mpsc::Sender<RobotTaskEvent>,
-    failures: FailureGate,
-    announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
-    counters: mpsc::Sender<RobotCounters>,
-    counters_replies: CountersReplies,
+    reports: RobotReports,
 }
 
 /// The topics the fleet's link listens on for one robot.
@@ -124,13 +116,7 @@ impl ConduitHub {
         extra_caps: Capabilities,
     ) -> Result<HubConduitAdapter, AdapterError> {
         let adapter_id = Uuid::new_v4();
-        let (state_tx, state_rx) = mpsc::channel();
-        let acks = DispatchAcks::default();
-        let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
-        let (announce_tx, announce_rx) = mpsc::channel();
-        let (counters_tx, counters_rx) = mpsc::channel();
-        let counters_replies = CountersReplies::default();
+        let (reports, streams) = RobotReports::open(robot_id);
 
         {
             // The routes stay locked until the subscriptions are pushed, so an older
@@ -142,15 +128,7 @@ impl ConduitHub {
                 tenant(robot_id),
                 Route {
                     owner: adapter_id,
-                    robot_id,
-                    state: state_tx,
-                    ack: acks.clone(),
-                    interrupt_ack: interrupt_ack_tx,
-                    event: event_tx,
-                    failures: FailureGate::default(),
-                    announce: announce_tx,
-                    counters: counters_tx,
-                    counters_replies: counters_replies.clone(),
+                    reports,
                 },
             );
             let mut tx = self.inner.tx();
@@ -171,15 +149,13 @@ impl ConduitHub {
             robot_id,
             capabilities,
             hub: Arc::clone(&self.inner),
-            state_rx: Mutex::new(Some(state_rx)),
-            // Completion rides the state stream (`completed_tasks`); only endings
-            // that are not completions arrive here.
-            event_rx: Mutex::new(Some(event_rx)),
-            acks,
-            interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
-            announce_rx: Mutex::new(Some(announce_rx)),
-            counters_rx: Mutex::new(Some(counters_rx)),
-            counters_replies,
+            state_rx: Mutex::new(Some(streams.state)),
+            event_rx: Mutex::new(Some(streams.event)),
+            acks: streams.acks,
+            interrupt_ack_rx: Mutex::new(streams.interrupt_ack),
+            announce_rx: Mutex::new(Some(streams.announce)),
+            counters_rx: Mutex::new(Some(streams.counters)),
+            counters_replies: streams.counters_replies,
         })
     }
 }
@@ -206,62 +182,8 @@ impl Inner {
         else {
             return;
         };
-        let routes = self.routes();
-        let Some(route) = routes.get(tenant) else {
-            return;
-        };
-        match leaf {
-            "state" => {
-                if let Ok(msg) = pb::RobotState::decode(payload) {
-                    let mut state = from_pb_state(&msg);
-                    state.robot_id = route.robot_id;
-                    let _ = route.state.send(state);
-                    if let Some(event) = msg
-                        .last_failure
-                        .as_ref()
-                        .and_then(|failed| route.failures.pass(route.robot_id, failed))
-                    {
-                        let _ = route.event.send(event);
-                    }
-                }
-            }
-            "ack" => {
-                if let Ok(ack) = pb::DispatchAck::decode(payload) {
-                    route.ack.deliver(ack);
-                }
-            }
-            "interrupt_ack" => {
-                if let Ok(ack) = pb::InterruptAck::decode(payload) {
-                    let _ = route.interrupt_ack.send(ack);
-                }
-            }
-            "event" => {
-                if let Some(event) = pb::RobotEvent::decode(payload)
-                    .ok()
-                    .and_then(|msg| route.failures.pass_event(route.robot_id, &msg))
-                {
-                    let _ = route.event.send(event);
-                }
-            }
-            "announce" => {
-                if let Some(mut announce) = pb::RobotAnnounce::decode(payload)
-                    .ok()
-                    .and_then(|msg| announce_from_pb(&msg))
-                {
-                    announce.robot_id = route.robot_id;
-                    let _ = route.announce.send(announce);
-                }
-            }
-            "counters" => {
-                if let Some(counters) = pb::RobotCounters::decode(payload)
-                    .ok()
-                    .and_then(|msg| counters_from_pb(route.robot_id, &msg))
-                {
-                    let _ = route.counters.send(counters);
-                }
-            }
-            "counters_reply" => route.counters_replies.deliver(route.robot_id, payload),
-            _ => {}
+        if let Some(route) = self.routes().get(tenant) {
+            route.reports.deliver(leaf, payload);
         }
     }
 }

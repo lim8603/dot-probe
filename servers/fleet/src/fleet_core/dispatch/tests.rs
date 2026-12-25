@@ -1,7 +1,7 @@
 use super::super::tests::{
-    alarm_on, core_at_dock, core_with_detour, core_with_ports, core_with_world, dispatched_route,
-    driving, event_names, facing_back, handed_over, input, labelled_port, loader, nav_mission_to,
-    node, refusal, rejoin_core, rejoins_to, square_zone, steps_order, task_spec,
+    alarm_on, core_at_dock, core_at_dock_with, core_with_detour, core_with_ports, core_with_world,
+    dispatched_route, driving, event_names, facing_back, handed_over, input, labelled_port, loader,
+    nav_mission_to, node, refusal, rejoin_core, rejoins_to, square_zone, steps_order, task_spec,
     through_the_ledger, tick, two_way, with_serial, with_upstream,
 };
 use super::super::{
@@ -11,6 +11,7 @@ use super::super::{
     REJOIN_AFTER_AUTO_MS, RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding, TaskState,
     TickDecision, Uuid,
 };
+use crate::order::{Order, OrderSource, OrderSpec, OrderStep, StepKind};
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
 use probe_host_interface::{HostCancelKind, HostRejectionReason, HostSystem};
@@ -1130,4 +1131,30 @@ fn a_late_answer_does_not_bring_failed_work_back() {
     core.finish_tick();
     let told = host.status_of("MES-TRIPPED").expect("a report");
     assert_eq!(told.state, HostOrderState::Failed);
+}
+
+/// A pick at a port goes out with its route to the node the port stands on, whatever the
+/// port is named: ports that share a contact node are not all named after it.
+#[test]
+fn a_pick_goes_out_with_its_route_whatever_its_port_is_named() {
+    for port in ["D", "P-DOCK"] {
+        let mut named = labelled_port(port, "Dock");
+        named.equip_id = Some("EQ-1".to_owned());
+        let mut core = core_at_dock_with(named, Vec::new(), 0.0);
+        let steps = vec![OrderStep::new(StepKind::Pick, port)];
+        let spec = OrderSpec::new(port, "A", "pallet").with_steps(steps);
+        core.submit_order(Order::new(OrderSource::OrderSimulator, spec), "R-1")
+            .unwrap();
+        let robot = Uuid::new_v4();
+        let drive = tick(&mut core, &[loader(robot, 0.0)]).dispatches;
+        core.confirm_dispatch(drive[0].task_uuid, robot);
+        let mut there = loader(robot, 20.0);
+        there.task_events = vec![RobotTaskEvent::TaskCompleted {
+            robot_id: robot,
+            task_id: drive[0].task_uuid,
+        }];
+        let pick = tick(&mut core, &[there]).dispatches;
+        assert_eq!(pick[0].spec.route, ["B", "D"], "port {port}");
+        assert_eq!(core.route_of(robot), Some(&pick[0].spec.route[..]));
+    }
 }

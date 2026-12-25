@@ -14,6 +14,7 @@
 
 use wasm_bindgen::prelude::*;
 
+use crate::types::Polygon;
 use crate::world_model::WorldModel;
 use crate::world_pack::WorldPack;
 
@@ -125,6 +126,16 @@ fn checked_curve(trajectory: JsValue) -> Result<Nurbs, JsError> {
     let curve = curve_from(trajectory)?;
     curve.validate().map_err(|e| JsError::new(&e.to_string()))?;
     Ok(curve)
+}
+
+/// Whether the point `x`, `y` lies in the polygon with the corners `vertices`,
+/// flat `[x0, y0, x1, y1, …]`, by the test the fleet puts a node in a zone by. A
+/// polygon with no corners contains no point.
+#[wasm_bindgen(js_name = "polygonContains")]
+pub fn polygon_contains(vertices: &[f64], x: f64, y: f64) -> bool {
+    let (corners, _) = vertices.as_chunks::<2>();
+    let vertices = corners.to_vec();
+    Polygon { vertices }.contains_point(x, y)
 }
 
 /// A link's curve as a polyline that strays from it by at most `tolerance_m`,

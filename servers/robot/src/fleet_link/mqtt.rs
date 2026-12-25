@@ -2135,7 +2135,8 @@ impl Topics {
 /// Whether `now` says something `last` did not, beyond where the robot stands,
 /// its clock, its battery and the numbers of its drive limits, which the
 /// heartbeat carries.
-fn changed(last: &pb::RobotState, now: &pb::RobotState) -> bool {
+#[must_use]
+pub fn changed(last: &pb::RobotState, now: &pb::RobotState) -> bool {
     let settled = |s: &pb::RobotState| pb::RobotState {
         x: 0.0,
         y: 0.0,

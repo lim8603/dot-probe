@@ -58,12 +58,13 @@ import type { EditorSelection } from '../layout/LayoutCanvas';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
 import type { OverlayDocument } from '../layout/overlayTypes';
 import { EMPTY_OVERLAY } from '../layout/overlayTypes';
+import { outlineContains } from '../layout/zoneArea';
 import { DEFAULT_SITE_EXTENT } from '../layout/mapProjection';
 import { OVERLAY_LAYER_KEYS, type OverlayLayerKey } from '../layout/editorTools';
 import RobotPopup, { type PopupRedirect } from './RobotPopup';
 import RobotNavigation, { NAVIGATION_BOTTOM_PX } from './RobotNavigation';
 import { nearestNode } from './nearestNode';
-import { placeLabel, pointInPolygon, routeEnds } from './fleetPlaces';
+import { placeLabel, routeEnds } from './fleetPlaces';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import { NON_MODAL, useCloseOnOutsidePress, useNonModalHost } from './nonModalPanel';
 import CheckMenuItem from '../../components/CheckMenuItem';
@@ -764,7 +765,7 @@ export default function FleetMap({
 
   const zoneLabel = useMemo(() => {
     if (!selectedMarker || !doc) return null;
-    const zone = doc.zones.find((z) => pointInPolygon(selectedMarker.x, selectedMarker.y, z.polygon));
+    const zone = doc.zones.find((z) => outlineContains(z.polygon, selectedMarker.x, selectedMarker.y));
     return zone ? zone.name : null;
   }, [selectedMarker, doc]);
 

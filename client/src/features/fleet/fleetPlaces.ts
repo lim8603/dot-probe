@@ -5,19 +5,8 @@
  * only, so the fleet's refusal is not the first the person hears of a place it will not take.
  */
 import { portEnabled, type OverlayDocument } from '../layout/overlayTypes';
+import { outlineContains } from '../layout/zoneArea';
 import { effectiveEnabled, type OverrideMap } from './useSolutionOverrides';
-
-/** Point-in-polygon by ray casting, as the fleet tests a node against a zone's outline. */
-export function pointInPolygon(x: number, y: number, ring: readonly (readonly number[])[]): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    const straddles = yi > y !== yj > y;
-    if (straddles && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
 
 /** A place a robot can be sent to: a port or a node id, with the node it stands on there. */
 export interface StandPlace {
@@ -43,7 +32,7 @@ export function standPlaces(doc: OverlayDocument, overrides: OverrideMap): Stand
           effectiveEnabled(overrides, 'node', n.id, n.enabled ?? true) &&
           !n.constraints.includes('no-stop') &&
           !n.constraints.includes('charging-only') &&
-          !safety.some((z) => pointInPolygon(n.position.x, n.position.y, z.polygon)),
+          !safety.some((z) => outlineContains(z.polygon, n.position.x, n.position.y)),
       )
       .map((n) => n.id),
   );

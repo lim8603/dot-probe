@@ -104,6 +104,16 @@ impl<M> Wire<M> {
     pub(super) fn take_down(&mut self) -> Vec<M> {
         take_due(&mut self.down)
     }
+
+    /// All that is on its way to the fleet, arrived or not, in the order sent.
+    pub(super) fn take_all_up(&mut self) -> Vec<M> {
+        self.up.drain(..).map(|(_, message)| message).collect()
+    }
+
+    /// All that is on its way to the robot, arrived or not, in the order sent.
+    pub(super) fn take_all_down(&mut self) -> Vec<M> {
+        self.down.drain(..).map(|(_, message)| message).collect()
+    }
 }
 
 fn take_due<M>(line: &mut VecDeque<(Instant, M)>) -> Vec<M> {

@@ -1598,6 +1598,32 @@ test('monitor - a robot driving without drive settings shows its hardware limits
   await expect(section.locator('[data-axis="speed_mps"]')).toContainText('1.2');
 });
 
+test('monitor - a robot popup names the zone the robot stands in, and no zone for one outside them all', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // The seeded zone runs from (1, 1) to (5, 3).
+  await mockFleetSocket(
+    page,
+    frame({ robots: [{ ...READY_ROBOT, x: 3, y: 2 }, { ...FAULT_ROBOT, x: 8, y: 2 }] }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  const pick = async (serial: string) => {
+    await page.locator('[data-chip="robot"]').click();
+    await page.getByRole('option').filter({ hasText: serial }).click();
+    await expect(page.locator('[data-popup-head]')).toContainText(serial);
+  };
+
+  await pick(READY_ROBOT.serial_number);
+  await expect(page.locator('[data-popup-where]')).toHaveText(`${ko.popup.zone} 작업`);
+
+  await pick(FAULT_ROBOT.serial_number);
+  await expect(page.locator('[data-popup-where]')).toHaveCount(0);
+});
+
 test('monitor - a robot carrying out a redirect says where a person sent it, in its popup and when followed', async ({
   page,
   request,

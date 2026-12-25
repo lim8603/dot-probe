@@ -356,6 +356,7 @@ impl FleetCore {
                         held.unroutable.push((allocation.task_id, why));
                         continue;
                     }
+                    tracing::warn!(task = %allocation.task_id, robot = %allocation.robot_id, "work at a port goes out with no route: {why}");
                     spec
                 }
                 Routed::BehindIdle(_, robots) => {
@@ -875,8 +876,9 @@ impl FleetCore {
             };
             // A robot that joins links is told the link it stands on: the route
             // starts at that link's start node, already behind it.
-            let mut req =
-                world.plan_request(spec.task_id, robot_id, origin, target, &Reach::of(input));
+            // A route ends at a node: a port is planned to as the node it stands at.
+            let to = world.ports.node_of(&target).to_owned();
+            let mut req = world.plan_request(spec.task_id, robot_id, origin, to, &Reach::of(input));
             req.arriving_from.clone_from(&link_from);
             let joined = link_from.filter(|_| joins_links(input));
             self.keep_round_doors(world, spec.task_id, &mut req);

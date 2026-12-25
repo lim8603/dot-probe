@@ -18,8 +18,9 @@
 //! - Work whose payload may be aboard a robot goes to no other robot.
 //! - An order not finished moves on, is held, or an alarm about it or its robot stands.
 //! - An order is done only once a robot did it.
-//! - Work ends in no failure and no hold, unless the upstream withdrew it: nothing else
-//!   a scene does here explains one.
+//! - Work ends in no failure and no hold, unless the upstream withdrew it or a robot lost
+//!   its power with the work on it ([`Bench::may_give_up`]): nothing else a scene does
+//!   here explains one.
 //! - An order whose payload may be aboard ends in no failure and no cancel: it is held,
 //!   for a person to see to the payload.
 //! - No two robots are at the same task.
@@ -50,8 +51,11 @@ use ledger::MemoryLedger;
 use wire::{BenchRobot, STEP};
 use witness::{WatchedPort, Witness};
 
+mod conduit;
 mod ledger;
+mod robot;
 mod scenes;
+mod scenes_ours;
 mod vda;
 mod wire;
 mod witness;
@@ -153,6 +157,8 @@ struct Bench {
     withdrawn: BTreeSet<String>,
     /// By unfinished order: all that shows it move, and since when it is the same.
     unmoved: HashMap<String, (String, Instant)>,
+    /// The fleet may give work up: fail it, or hold it for a person.
+    may_give_up: bool,
     /// Moves the robots, whether a fleet runs or not.
     legs: tokio::task::JoinHandle<()>,
 }
@@ -192,6 +198,7 @@ impl Bench {
             orders: BTreeMap::new(),
             withdrawn: BTreeSet::new(),
             unmoved: HashMap::new(),
+            may_give_up: false,
             legs,
         }
     }
@@ -410,13 +417,16 @@ impl Bench {
             if let Some(robot) = self.witness.carrier(order, began) {
                 self.fail(&format!("{ended}, its payload aboard robot {robot}"));
             }
-            if told.state != HostOrderState::Cancelled || !self.withdrawn.contains(order) {
+            let withdrawn =
+                told.state == HostOrderState::Cancelled && self.withdrawn.contains(order);
+            if !withdrawn && !self.may_give_up {
                 self.fail(&format!("{ended}, though nothing was wrong with its robot"));
             }
         }
         let held = run.fleet.held_missions();
         let mut unasked = held.iter();
-        if let Some(held) = unasked.find(|held| !self.withdrawn.contains(&held.external_id)) {
+        let unasked = unasked.find(|held| !self.withdrawn.contains(&held.external_id));
+        if let Some(held) = unasked.filter(|_| !self.may_give_up) {
             self.fail(&format!(
                 "held though nothing was wrong with its robot: {held:?}"
             ));

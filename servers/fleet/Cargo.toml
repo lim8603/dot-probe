@@ -148,6 +148,10 @@ probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/prob
 # The virtual VDA 5050 robots, written without a look at the adapter they test.
 probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050", features = ["embedded-broker"] }
 probe-vda-robot-server = { path = "../vda-robot" }
+# One of our robots on the linked bench: its own link to the fleet decides all it says.
+probe-robot-server = { path = "../robot", default-features = false }
+probe-robot = { path = "../../core/probe-robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"] }
 tracing-subscriber = { workspace = true }
 tokio-tungstenite = { workspace = true }
