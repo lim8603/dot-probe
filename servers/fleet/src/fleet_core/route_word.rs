@@ -210,7 +210,7 @@ impl FleetCore {
 
     /// Whether `task` is a move of the fleet's own to `robot` that still
     /// waits for the robot's acceptance, and so is sent again each tick.
-    fn own_move_awaits_acceptance(&self, robot: Uuid, task: Uuid) -> bool {
+    pub(super) fn own_move_awaits_acceptance(&self, robot: Uuid, task: Uuid) -> bool {
         [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
             .iter()
             .any(|moves| {

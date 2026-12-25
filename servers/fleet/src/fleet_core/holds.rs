@@ -24,7 +24,8 @@ impl FleetCore {
 
     /// Hold `mission` instead of ending it when its robot may carry the payload
     ///: a mission of an order, bound to a robot, past its first leg.
-    /// Its in-flight tasks are cancelled so the robot stops; the returned
+    /// Its in-flight tasks are cancelled so the robot stops, and so is one whose answer
+    /// is still to come: the robot may have it. The returned
     /// `(robot, task)` pairs are the interrupts to deliver. `None` = not held;
     /// the caller ends the mission as before.
     pub(super) fn try_hold(
@@ -85,6 +86,7 @@ impl FleetCore {
             return None;
         }
 
+        let unanswered = self.count_unanswered_as_sent(idx);
         let in_flight: Vec<TaskId> = self.missions[idx]
             .dag()
             .tasks()
@@ -106,9 +108,16 @@ impl FleetCore {
         let interrupts: Vec<(Uuid, Uuid)> = in_flight
             .iter()
             .map(TaskId::as_uuid)
-            .filter_map(|task| self.task_robot.remove(&task).map(|r| (r, task)))
+            .filter_map(|task| {
+                let taken = self.task_robot.remove(&task);
+                let robot = taken.or_else(|| self.sent_unanswered(task))?;
+                Some((robot, task))
+            })
             .collect();
-        self.clear_route(robot);
+        // With its answer still to come, nothing says the robot does not drive the way.
+        if !unanswered {
+            self.clear_route(robot);
+        }
 
         self.held.insert(
             mission_id,
@@ -126,6 +135,25 @@ impl FleetCore {
         self.report_held(&external_id, order_id, cause, place);
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
+    }
+
+    /// Moves on the tasks of the mission at `idx` whose answers are still to come as if
+    /// their robot had taken them, and says whether there were any.
+    fn count_unanswered_as_sent(&mut self, idx: usize) -> bool {
+        let tasks = self.missions[idx].dag().tasks().iter();
+        let unanswered: Vec<TaskId> = tasks
+            .filter(|t| t.state() == TaskState::Pending)
+            .map(Task::id)
+            .filter(|t| self.sent_unanswered(t.as_uuid()).is_some())
+            .collect();
+        for task in &unanswered {
+            if let Some(task) = self.missions[idx].dag_mut().task_mut(*task)
+                && task.assign().is_ok()
+            {
+                let _ = task.dispatch();
+            }
+        }
+        !unanswered.is_empty()
     }
 
     /// Tell the upstream an order is held, where the site asks for it.
