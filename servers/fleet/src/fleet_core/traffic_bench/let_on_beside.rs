@@ -34,7 +34,6 @@ fn merge_beside_a_link() -> (Vec<RouteNode>, Vec<RouteLink>) {
 /// it has driven by. Let on both, the first would stop on the link for the body
 /// at `W`, and the second wait at `W` for `M`, which the first holds.
 #[test]
-#[ignore = "fails: a release that grows does not hold the link it grows onto against the robots judged after it in the tick"]
 fn two_let_on_in_one_tick_do_not_meet_beside_a_link() {
     let (nodes, links) = merge_beside_a_link();
     let scene = Scene::new(nodes, &links, Vec::new())
