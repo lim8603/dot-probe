@@ -30,7 +30,10 @@ impl FleetCore {
                     continue;
                 }
                 if let RobotTaskEvent::TaskFailed {
-                    task_id, handshake, ..
+                    task_id,
+                    error,
+                    handshake,
+                    ..
                 } = event
                 {
                     // Only a failure the task can take now is evidence of this run. A
@@ -53,7 +56,12 @@ impl FleetCore {
                     }) {
                         self.failed_unstarted.insert(*task_id);
                     }
-                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop {
+                    // The robot's own word counts whatever its state says by now: the
+                    // stop may have been released before the ending was heard, and one
+                    // an alarm called for reads as a fault.
+                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop
+                        || error == probe_fleet_interface::EMERGENCY_STOP
+                    {
                         EndReason::EmergencyStop
                     } else {
                         EndReason::TaskFailed

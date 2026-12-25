@@ -174,6 +174,41 @@ fn an_emergency_stop_is_the_cause_of_its_hold() {
     );
 }
 
+/// A robot's own word that an emergency stop ended its task is the cause, whatever
+/// its state says by then: the stop may have been released while the robot was out
+/// of reach, or stand under an alarm the state reads as a fault.
+#[test]
+fn a_robots_word_that_an_emergency_stop_ended_its_task_is_the_cause() {
+    let cause = |error: &str, fault| {
+        let (mut core, _host, carrier, delivery) = transport_past_the_pickup();
+        let mut ended = input(carrier, 20.0, 0.0, false);
+        ended.reported_fault = fault;
+        ended.task_events = vec![
+            RobotTaskEvent::TaskStarted {
+                robot_id: carrier,
+                task_id: delivery,
+            },
+            RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: carrier,
+                task_id: delivery,
+                error: error.into(),
+                handshake: None,
+                attempt: 0,
+            },
+        ];
+        core.begin_tick(&[ended]);
+        core.finish_tick();
+        core.held().values().next().map(|h| h.cause)
+    };
+    for fault in [RobotFaultState::None, RobotFaultState::Fault] {
+        let stopped = cause(probe_fleet_interface::EMERGENCY_STOP, fault);
+        assert_eq!(stopped, Some(EndReason::EmergencyStop), "{fault:?}");
+        let failed = cause("path_failed", fault);
+        assert_eq!(failed, Some(EndReason::TaskFailed), "{fault:?}");
+    }
+}
+
 /// The upstream withdrawing an order its robot is carrying: the robot stops
 /// and the order is held open. Withdrawn again while held, it ends as
 /// withdrawn and the robot is free.
