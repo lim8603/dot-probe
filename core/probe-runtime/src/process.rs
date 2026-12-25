@@ -945,7 +945,8 @@ impl RobotProcess {
     /// control loop reads the position every tick; until the first read the mode is
     /// unknown and a moving robot stops. From then on the software switch is refused, and
     /// the safety thread raises `OPERATING_SWITCH_COMM_LOSS` when the switch stays silent
-    /// for [`DEVICE_STALE_MS`]. Returns the device's index in the device manager.
+    /// for [`DEVICE_STALE_MS`], the mode unknown again until it answers. Returns the
+    /// device's index in the device manager.
     ///
     /// # Errors
     /// [`RuntimeError::DeviceFeed`] when an operating switch is already attached or the
@@ -4616,6 +4617,11 @@ mod tests {
         // The link goes down: every slave falls silent. It comes back: both recover.
         handle.set_link_down(true);
         assert!(alarms_until(&process, |a| a.contains(codes::OPERATING_SWITCH_COMM_LOSS)).await);
+        assert_eq!(
+            inputs.operating_mode(),
+            RobotModeState::Unknown,
+            "nobody hears where the switch stands"
+        );
         handle.set_link_down(false);
         handle.set_slave_ok(1, true);
         assert!(
@@ -4626,6 +4632,7 @@ mod tests {
             .await,
             "the bus recovers and its slaves with it"
         );
+        assert_eq!(inputs.operating_mode(), RobotModeState::Automatic);
         process.shutdown().await.unwrap();
     }
 
@@ -4890,6 +4897,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_fitted_switch_sets_the_mode_and_refuses_the_software_switch() {
         use probe_device::SwitchPosition;
+        use probe_robot::RobotModeState;
         use probe_robot::alarm::codes;
 
         let mut process = RobotProcess::spawn(
@@ -4939,6 +4947,16 @@ mod tests {
 
         silent.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(alarms_until(&process, |a| a.contains(codes::OPERATING_SWITCH_COMM_LOSS)).await);
+        assert!(
+            duty_until(&process, |d| d.mode == RobotModeState::Unknown).await,
+            "it no longer says automatic"
+        );
+        assert!(speed_until(&process, |v| v < 1e-9).await, "and stands");
+
+        // Turned while its link is down: the mode it comes back with is the one read.
+        *turned.lock().unwrap() = Some(SwitchPosition::Manual);
+        silent.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(duty_until(&process, |d| d.mode == RobotModeState::Manual).await);
         process.shutdown().await.unwrap();
     }
 

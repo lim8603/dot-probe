@@ -148,7 +148,8 @@ pub enum RobotModeState {
     /// Maintenance: "manual operation for maintenance purposes" (ISO 3691-4). Not a fault;
     /// reporting it as one would send people to a machine already being serviced.
     Maintenance,
-    /// Not known yet. In this layer only for a robot whose mode-key reader has not been read yet.
+    /// Not known: the mode-key reader has not been read yet, gives no position, or has
+    /// fallen silent.
     Unknown,
 }
 
@@ -160,6 +161,15 @@ impl RobotModeState {
     #[must_use]
     pub const fn is_automatic(self) -> bool {
         matches!(self, Self::Automatic)
+    }
+
+    /// Returns whether people have taken the robot out of automatic: the switch reads a
+    /// mode of theirs. An unknown mode says nobody did, only that it cannot be read, so
+    /// what waits for people, or ends because of them, goes by this and not by
+    /// [`is_automatic`](Self::is_automatic).
+    #[must_use]
+    pub const fn is_taken_over(self) -> bool {
+        matches!(self, Self::SemiAutomatic | Self::Manual | Self::Maintenance)
     }
 
     /// The mode an operating switch selects; `Unknown` when it gives no position.
@@ -340,6 +350,20 @@ mod tests {
         ] {
             assert!(!m.is_automatic(), "{m} must not open work assignment");
         }
+    }
+
+    /// A mode nobody can read is neither automatic nor people taking the robot over.
+    #[test]
+    fn people_take_the_robot_over_by_a_mode_the_switch_reads() {
+        for m in [
+            RobotModeState::SemiAutomatic,
+            RobotModeState::Manual,
+            RobotModeState::Maintenance,
+        ] {
+            assert!(m.is_taken_over(), "{m}");
+        }
+        assert!(!RobotModeState::Automatic.is_taken_over());
+        assert!(!RobotModeState::Unknown.is_taken_over());
     }
 
     /// This layer is the source, so its default is the opposite of the Fleet's (see the module docs).

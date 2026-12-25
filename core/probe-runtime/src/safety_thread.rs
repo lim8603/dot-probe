@@ -135,6 +135,11 @@ pub struct SafetyInputs {
     /// its store are one compare-exchange: a device fitted in between makes the store
     /// fail, and the switch a person turned on the robot wins.
     operating_switch: std::sync::atomic::AtomicU8,
+    /// Whether the fitted operating switch has fallen silent, its last reading no longer
+    /// what a person has it on. Written by the safety loop alone, every cycle it watches
+    /// the switch: kept apart from the reading, it never overwrites one that comes in as
+    /// the switch answers again.
+    switch_silent: std::sync::atomic::AtomicBool,
     /// The last safety cycle's verdict on a full stop and the E-Stop clear it decided
     /// after, as one value so a reader never pairs a verdict with another cycle's
     /// count: [`NO_VERDICT`] before the first cycle, [`FULL_STOP`] while a full stop is
@@ -762,6 +767,7 @@ impl SafetyInputs {
                 operating_switch: std::sync::atomic::AtomicU8::new(encode_mode(
                     RobotModeState::Automatic,
                 )),
+                switch_silent: std::sync::atomic::AtomicBool::new(false),
                 stop_verdict: std::sync::atomic::AtomicU64::new(NO_VERDICT),
                 cut_clears: std::sync::atomic::AtomicU64::new(0),
                 brake_fault: std::sync::atomic::AtomicU8::new(BrakeFault::None.encode()),
@@ -896,10 +902,17 @@ impl SafetyInputs {
         );
     }
 
-    /// The mode the operating switch selects. `Automatic` for a robot without a switch
-    /// until its software switch is turned.
+    /// The mode the operating switch selects, `Unknown` while the switch is silent (see
+    /// `OPERATING_SWITCH_COMM_LOSS`). `Automatic` for a robot without a switch until its
+    /// software switch is turned.
     #[must_use]
     pub fn operating_mode(&self) -> RobotModeState {
+        if self
+            .switch_silent
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return RobotModeState::Unknown;
+        }
         decode_mode(
             self.operating_switch
                 .load(std::sync::atomic::Ordering::Acquire)
@@ -2545,7 +2558,8 @@ impl DeviceWatch {
 
     /// Raises the code of every watched device whose heartbeat has not moved for its
     /// stale time since it first answered, its [`WatchedDevice::no_answer_code`] for
-    /// one that never answered in its first-answer time; returns the start-up verdict
+    /// one that never answered in its first-answer time; an operating switch silent so
+    /// leaves the mode unknown ([`SafetyInputs::operating_mode`]); returns the start-up verdict
     /// on them, on the protective-stop device's self test ([`SelfTestCheck`]), on the
     /// main contactor ([`MainOpenCheck`]), on the brake's hold ([`BrakeHoldCheck`]) and on the brake
     /// release test ([`ReleaseTest`]), with how many devices it looked at. `main` is
@@ -2584,8 +2598,15 @@ impl DeviceWatch {
             if answered {
                 if count != self.seen[i].0 {
                     self.seen[i] = (count, now_ms);
-                } else if now_ms.saturating_sub(self.seen[i].1) > u64::from(device.stale_ms) {
+                }
+                let silent = now_ms.saturating_sub(self.seen[i].1) > u64::from(device.stale_ms);
+                if silent {
                     raw.raise(device.code);
+                }
+                if device.code == codes::OPERATING_SWITCH_COMM_LOSS {
+                    inputs
+                        .switch_silent
+                        .store(silent, std::sync::atomic::Ordering::Release);
                 }
             } else {
                 let powered = match device.rail {
@@ -3251,6 +3272,45 @@ mod tests {
         assert_eq!(verdict, BootVerdict::Passed);
         assert!(raw.contains(codes::SAFETY_SCANNER_COMM_LOSS));
         assert!(!raw.contains(codes::DEVICE_NO_ANSWER_AT_BOOT));
+    }
+
+    /// A switch not heard from says nothing of where a person turned it: the mode is
+    /// unknown from when its silence raises its code, not at a cycle or two missed, and
+    /// what it reads again once it answers.
+    #[test]
+    fn a_switch_fallen_silent_leaves_the_mode_unknown_until_it_answers() {
+        let (inputs, _feeds) = SafetyInputs::new(1.0);
+        let heartbeat = Heartbeat::new();
+        assert!(inputs.fit_switch());
+        assert!(inputs.watch_device(WatchedDevice {
+            name: "switch".into(),
+            code: codes::OPERATING_SWITCH_COMM_LOSS,
+            heartbeat: heartbeat.clone(),
+            stale_ms: 1_000,
+            first_answer_ms: 5_000,
+            rail: PowerRail::Control,
+            first_report: None,
+        }));
+        let mut watch = DeviceWatch::new();
+        let mut mode_at = |now_ms| {
+            let (_, raw) = look(&mut watch, &inputs, now_ms, false);
+            let lost = raw.contains(codes::OPERATING_SWITCH_COMM_LOSS);
+            (inputs.operating_mode(), lost)
+        };
+        inputs.store_switch(Some(SwitchPosition::Automatic));
+        heartbeat.beat();
+        assert_eq!(mode_at(0), (RobotModeState::Automatic, false));
+        assert_eq!(
+            mode_at(1_000),
+            (RobotModeState::Automatic, false),
+            "not lost yet"
+        );
+        assert_eq!(mode_at(1_020), (RobotModeState::Unknown, true));
+
+        // Turned while nobody heard it.
+        inputs.store_switch(Some(SwitchPosition::Manual));
+        heartbeat.beat();
+        assert_eq!(mode_at(1_040), (RobotModeState::Manual, false));
     }
 
     /// A BMS watched for its first report, as a BMS answers its cycle before it has
