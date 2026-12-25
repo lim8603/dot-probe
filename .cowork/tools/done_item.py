@@ -3,6 +3,7 @@
 쓰는 법(저장소 루트에서):
 
     python .cowork/tools/done_item.py TASK-216:S6 [TASK-237:S2 …]
+    python .cowork/tools/done_item.py --count      (지우지 않고 수만 다시 센다: 항목을 더했을 때)
 
 - 인수는 `TASK-NNN:Sn` 이다. 두 단계에 걸친 항목은 목록에 적힌 그대로 `TASK-217:S1-S2` 로 준다.
 - `remaining_work.md` 에서 그 줄을 지우고, 다른 줄의 「앞 조건」 칸에서 그 항목을 뺀다(다 빠지면 「—」).
@@ -74,7 +75,7 @@ def main(arguments):
     if not arguments:
         raise SystemExit(__doc__)
     remaining, plan = read(REMAINING), read(PLAN)
-    for argument in arguments:
+    for argument in arguments if arguments != ["--count"] else []:
         remaining = remove(remaining, label_of(argument))
 
     per_bundle = Counter(int(b) for b in re.findall(ROW, remaining, re.M))
