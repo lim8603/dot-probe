@@ -5,8 +5,10 @@
 use probe_fleet_interface::ReleaseHeld;
 
 use super::dispatch::Unsent;
+use super::restart_state::LAST_PLACE;
 use super::tests::{
-    charge_input, core_with_world, handed_over, input, sent_to, standing_across, wait_core,
+    charge_input, core_with_world, handed_over, input, sent_to, standing_across,
+    through_the_ledger, wait_core,
 };
 use super::{
     CONTRACT_VERSION, FIELD_STOP_PUSH_AFTER_MS, FleetCore, Interrupt, NodeWait, RobotInput,
@@ -222,4 +224,65 @@ fn a_robot_on_a_route_that_never_said_where_it_stands_holds_what_it_was_let_driv
     let (held, _, turns) = ask(&mut core, &driving);
     assert_eq!(held, [true, true, false]);
     assert_eq!(turns, 1);
+}
+
+/// The place kept of `robot` for the next run, as its row holds it.
+fn row_of(core: &FleetCore, robot: Uuid) -> Option<(f64, f64)> {
+    let mut rows = core.fleet_state_rows().into_iter();
+    let row = rows.find(|row| row.robot_id == robot && row.kind == LAST_PLACE)?;
+    let at = |axis: &str| row.body[axis].as_f64().expect("a number");
+    Some((at("x"), at("y")))
+}
+
+/// Where a robot with no route stands is kept for the next run, as it was first read while
+/// its reports only waver, and anew once it has moved. On a route its way is kept instead.
+#[test]
+fn a_robots_place_is_kept_for_the_next_run_and_does_not_waver() {
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    assert_eq!(row_of(&core, robot), None);
+    core.keep_places(&[lost(robot, None)]);
+    assert_eq!(row_of(&core, robot), None, "it never said");
+    for x in [10.0, 10.02, 9.97, 10.03] {
+        core.keep_places(&[input(robot, x, 0.0, true)]);
+        assert_eq!(row_of(&core, robot), Some((10.0, 0.0)), "at {x}");
+    }
+    core.keep_places(&[input(robot, 10.2, 0.0, true)]);
+    assert_eq!(row_of(&core, robot), Some((10.2, 0.0)));
+    core.keep_places(&[lost(robot, Some((10.2, 0.0)))]);
+    assert_eq!(
+        row_of(&core, robot),
+        Some((10.2, 0.0)),
+        "no longer localized"
+    );
+
+    let route = ["M", "B"].map(str::to_owned).to_vec();
+    core.take_route(robot, Uuid::new_v4(), route, (10.2, 0.0));
+    core.keep_places(&[input(robot, 14.0, 0.0, false)]);
+    assert_eq!(row_of(&core, robot), None);
+    core.clear_route(robot);
+    assert_eq!(row_of(&core, robot), Some((14.0, 0.0)));
+}
+
+/// The next run knows the place, past the window it waits for its robots in, and hands it
+/// on to the one after. What the robot says itself stands over it.
+#[test]
+fn a_place_read_back_is_kept_until_the_robot_says_where_it_is() {
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    core.keep_places(&[input(robot, 10.0, 0.0, true)]);
+    for _ in 0..2 {
+        let before = core;
+        core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.restore(through_the_ledger(&before, &[]));
+        core.clock.advance(5_000).unwrap();
+        core.begin_tick(&[]);
+        assert_eq!(core.place_kept(robot), Some((10.0, 0.0)));
+        assert_eq!(row_of(&core, robot), Some((10.0, 0.0)));
+    }
+    let row = core.fleet_state_rows();
+    core.begin_tick(&[input(robot, 20.0, 0.0, true)]);
+    core.restore_fleet_state(row);
+    assert_eq!(core.place_kept(robot), Some((20.0, 0.0)));
 }

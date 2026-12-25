@@ -2342,6 +2342,9 @@ pub struct FleetCore {
     /// robot has not been heard since, each with the sim time (ms) past which
     /// the way is let go; `None` until the hand-over is in.
     unheard_restored: HashMap<Uuid, Option<u64>>,
+    /// Where each robot is known to stand, for the next run of the fleet to read
+    /// back (see [`FleetCore::keep_places`]).
+    places_kept: HashMap<Uuid, (f64, f64)>,
     /// The robots a restart read back the fleet's own moves of (see
     /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
     /// since, each with the sim time (ms) past which the moves are let go;

@@ -1727,6 +1727,7 @@ fn own_moves_a_restart_read_back_for_robots_not_heard_are_let_go_after_the_claim
     assert!(
         core.fleet_state_rows()
             .iter()
+            .filter(|row| row.kind == super::super::restart_state::OWN_MOVE)
             .all(|row| row.robot_id != charging && row.robot_id != waiting),
         "nor are they written back"
     );

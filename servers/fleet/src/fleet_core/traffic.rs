@@ -1206,8 +1206,10 @@ impl FleetCore {
 
     /// Reads where each robot in `inputs` with a [place](RobotInput::place) stands
     /// on the network as the tick begins (see [`Spot`]): the links it stands by too
-    /// for a robot with no route.
+    /// for a robot with no route. The places are kept for the next run of the fleet
+    /// too ([`Self::keep_places`]).
     pub(super) fn read_spots(&mut self, inputs: &[RobotInput]) {
+        self.keep_places(inputs);
         self.spots = self.world.as_ref().map_or_else(HashMap::new, |world| {
             inputs
                 .iter()
