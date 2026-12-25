@@ -141,6 +141,8 @@ struct SimRobot {
     /// A fault takes the robot as it reaches the end of a path to here along x, ahead
     /// of the path's completion.
     faults_at_x: Option<f64>,
+    /// The work never hears that the runtime let a path go for a stop.
+    loses_stops: bool,
     /// The runtime takes each path up and lets it go for a stop before it is seen.
     drops_paths_unseen: bool,
     stopped: Vec<Uuid>,
@@ -341,6 +343,7 @@ impl SimRobot {
             refuses_aloud: false,
             never_takes_paths: false,
             faults_at_x: None,
+            loses_stops: false,
             drops_paths_unseen: false,
             stopped: Vec::new(),
             queue_ms: 0,
@@ -752,7 +755,9 @@ impl SimRobot {
                 self.duty.task = None;
                 self.duty.run = RobotRunState::Idle;
                 self.duty.fault = probe_robot::RobotFaultState::Fault;
-                self.stopped.push(id);
+                if !self.loses_stops {
+                    self.stopped.push(id);
+                }
             } else if left == 0 {
                 self.pose = goal;
                 if (goal.x - DOCK.0).abs() < 1e-9 {

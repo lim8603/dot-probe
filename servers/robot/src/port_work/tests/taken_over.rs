@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 use probe_fleet_interface::equipment::{
     EquipmentStep, HandshakeCause, HandshakeFailure, TransferDirection, TransferPhase,
 };
-use probe_handshake::dispatch;
-use probe_robot::{RobotFaultState, RobotModeState};
+use probe_handshake::{Scenario, dispatch};
+use probe_robot::{RobotFaultState, RobotModeState, WorkStage};
 
 use super::fork::rack;
 use super::{
@@ -206,6 +206,8 @@ fn a_path_refused_for_the_switch_is_sent_again_on_automatic() {
                     away.turn(r, now, queued);
                     if away.away(now) && legs == 1 {
                         assert!(work.on_dock(), "{told}: it stands in the dock");
+                        let stage = r.stages.last().copied().flatten();
+                        assert_eq!(stage, Some(WorkStage::Undocking), "{told}: its fields");
                     }
                 },
             );
@@ -239,9 +241,80 @@ fn a_task_the_robot_left_off_automatic_is_not_driven_once_it_is_back() {
     );
 
     assert!(run.result.is_err());
+    assert!(robot.ended_ms < AWAY_MS, "nothing to wait for");
     assert!(robot.legs.is_empty(), "never drove");
     assert!(!robot.loaded);
     assert_eq!(robot.pio_out.lines, 0, "its lines are down");
+}
+
+/// A run that fails while the robot waits at the entry node for automatic ends there and
+/// then, its lines down: the robot never set off, and has no way back to wait for.
+#[test]
+fn a_failure_at_the_entry_node_off_automatic_ends_the_run_without_waiting() {
+    let spec = transfer_port();
+    for mode in [RobotModeState::Manual, RobotModeState::Unknown] {
+        let mut robot = SimRobot::new(&spec, false);
+        robot.duty.mode = mode;
+        let run = run_with(
+            &mut robot,
+            &step(&spec, TransferDirection::Receive, 0),
+            |r, _, now| {
+                if now == 10_000 {
+                    r.world.set_scenario("A1", Scenario::ErrorAt(0));
+                }
+            },
+        );
+
+        let failure = run.result.unwrap_err();
+        assert_eq!(failure.cause, Some(HandshakeCause::Interlock), "{mode:?}");
+        assert!(robot.ended_ms < 60_000, "{mode:?}: {} ms", robot.ended_ms);
+        assert!(robot.legs.is_empty(), "{mode:?}");
+        assert_eq!(robot.pio_out.lines, 0, "{mode:?}");
+    }
+}
+
+/// A run that fails on the way in while the robot stands off automatic gives the way in
+/// up at once, not only as the way out is sent: left in the runtime it would drive the
+/// robot on into the equipment as the switch turns back.
+#[test]
+fn a_failure_on_the_way_in_off_automatic_takes_the_way_in_back_at_once() {
+    let spec = transfer_port();
+    for mode in [RobotModeState::Manual, RobotModeState::Unknown] {
+        let mut robot = SimRobot::new(&spec, false);
+        robot.glides = true;
+        robot.path_cycles = 15;
+        let mut away = Away::to(mode);
+        let mut furthest: f64 = 0.0;
+        let run = run_with(
+            &mut robot,
+            &step(&spec, TransferDirection::Receive, 0),
+            |r, work, now| {
+                let halfway = r.path.is_some() && r.pose.x > 0.5;
+                away.turn(r, now, halfway);
+                match away.since {
+                    Some(at) if now == at + 1_000 => {
+                        assert!(r.path.is_some(), "{mode:?}: it stands on its way in");
+                        r.world.set_scenario("A1", Scenario::ErrorAt(0));
+                    }
+                    Some(at) if now > at + 1_200 && away.away(now) => {
+                        assert!(r.path.is_none(), "{mode:?}: the way in is given up");
+                        assert!(work.on_dock(), "{mode:?}: it stands part way in");
+                    }
+                    _ => {}
+                }
+                furthest = furthest.max(r.pose.x);
+            },
+        );
+
+        assert_eq!(
+            run.result.unwrap_err().cause,
+            Some(HandshakeCause::Interlock),
+            "{mode:?}"
+        );
+        assert!(furthest < DOCK.0 / 2.0 + 0.2, "{mode:?}: {furthest} m in");
+        assert_eq!(robot.legs.len(), 2, "{mode:?}: in, and back out");
+        assert_eq!(robot.pose, CONTACT, "{mode:?}");
+    }
 }
 
 /// A fault that stops the robot in the dock shows the equipment the robot's error
@@ -274,16 +347,21 @@ fn a_fault_at_the_goal_ends_a_docking_and_not_a_drive_out() {
     let spec = transfer_port();
     let step = step(&spec, TransferDirection::Receive, 0);
 
-    let mut robot = SimRobot::new(&spec, false);
-    robot.faults_at_x = Some(DOCK.0);
-    let run = run_with(&mut robot, &step, |r, work, _| {
-        assert!(r.conveyor.is_none(), "no transfer");
-        assert!(!work.docked(), "never taken for docked");
-    });
-    let failure = run.result.unwrap_err();
-    assert_eq!(failure.cause, Some(HandshakeCause::RobotAction));
-    assert_eq!(failure.phase, TransferPhase::Before);
-    assert!(robot.material.load(Ordering::Acquire), "nothing moved");
+    // The robot's state may show the fault ahead of the event that ends its path, or
+    // without it.
+    for loses_stops in [false, true] {
+        let mut robot = SimRobot::new(&spec, false);
+        robot.faults_at_x = Some(DOCK.0);
+        robot.loses_stops = loses_stops;
+        let run = run_with(&mut robot, &step, |r, work, _| {
+            assert!(r.conveyor.is_none(), "no transfer");
+            assert!(!work.docked(), "never taken for docked");
+        });
+        let failure = run.result.unwrap_err();
+        assert_eq!(failure.cause, Some(HandshakeCause::RobotAction));
+        assert_eq!(failure.phase, TransferPhase::Before);
+        assert!(robot.material.load(Ordering::Acquire), "nothing moved");
+    }
 
     let mut robot = SimRobot::new(&spec, false);
     robot.faults_at_x = Some(CONTACT.x);

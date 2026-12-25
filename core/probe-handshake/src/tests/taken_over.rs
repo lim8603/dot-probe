@@ -4,9 +4,13 @@
 
 use super::{HOUR, R_ERROR, Script, TICK_MS, World, deliver_plan, receive_plan};
 use crate::executor::{
-    Cause, Event, Executor, Inputs, Mode, Outputs, Phase, Progress, TransferCommand,
+    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, Mode, Outputs, Phase, Progress,
+    TransferCommand,
 };
 use crate::plan::{Direction, Plan};
+
+/// How a transfer order that ran and then failed is reported.
+const FAILED: Progress = Progress::Failed(ActionFailure::Blocked);
 
 /// Longer than any step of the plans may take, in ms.
 const AWAY_MS: u64 = 1_800_000;
@@ -79,12 +83,14 @@ fn back_later(turned: &mut Turned) {
         let out = turned.executor.step(&inputs, &mut world.events);
         world.apply(&out);
     }
+    assert_eq!(world.outs_off_automatic, 0, "no undocking off automatic");
     world.mode = Mode::Automatic;
     world.advance();
     let limit = world.now + HOUR;
     world.run(&mut turned.executor, limit);
 }
 
+/// Whether any step timed out.
 fn timed_out(world: &World) -> bool {
     world.events.iter().any(|e| matches!(e, Event::TimedOut(_)))
 }
@@ -170,10 +176,74 @@ fn back_later_checking(turned: &mut Turned, check: impl Fn(&World)) {
         world.apply(&out);
     }
     check(world);
+    assert_eq!(world.outs_off_automatic, 0, "no undocking off automatic");
     world.mode = Mode::Automatic;
     world.advance();
     let limit = world.now + HOUR;
     world.run(&mut turned.executor, limit);
+}
+
+/// Runs a pick until its device has run and failed with both load sensors at their start,
+/// and the cycle that takes the failure up: the run settles, the device stopped.
+fn settling() -> (World, Executor) {
+    let mut world = World::new(Direction::Receive, Script::default());
+    let mut executor = Executor::new(receive_plan(0), 0).unwrap();
+    let running = |world: &World| {
+        world
+            .transfer_report
+            .is_some_and(|r| r.progress == Progress::Running)
+    };
+    while !running(&world) {
+        let inputs = world.inputs();
+        let out = executor.step(&inputs, &mut world.events);
+        world.apply(&out);
+        world.advance();
+    }
+    let inputs = world.inputs();
+    executor.step(&inputs, &mut world.events);
+    world.moving = None;
+    world.transfer_report.as_mut().unwrap().progress = FAILED;
+    let inputs = world.inputs();
+    let out = executor.step(&inputs, &mut world.events);
+    assert_eq!(out.transfer.unwrap().kind, TransferCommand::Stop);
+    assert_eq!(world.finished(), None, "it waits for the sensors");
+    world.apply(&out);
+    world.advance();
+    (world, executor)
+}
+
+/// A person turning the switch while the run settles after its device failed is a hand on
+/// a transfer all the same: whether the payload has moved is not known yet, and the
+/// equipment still sees the robot's lines up. A switch that cannot be read lets the wait
+/// end, and the robot backs out once it is on automatic.
+#[test]
+fn a_person_taking_the_robot_over_as_a_transfer_settles_ends_it_under_the_error_signal() {
+    let (mut world, mut executor) = settling();
+    world.mode = Mode::People;
+    let inputs = world.inputs();
+    let out = executor.step(&inputs, &mut world.events);
+    assert_eq!(out.lines & R_ERROR, R_ERROR, "at once");
+    let failure = world.finished().expect("the run ends").unwrap_err();
+    assert_eq!(
+        (failure.phase, failure.cause),
+        (Phase::During, Cause::RobotAction)
+    );
+    assert!(out.drive.is_none_or(|order| order.kind == DriveTo::Dock));
+
+    let (mut world, mut executor) = settling();
+    world.mode = Mode::Unknown;
+    for _ in 0..AWAY_MS / TICK_MS {
+        let inputs = world.inputs();
+        let out = executor.step(&inputs, &mut world.events);
+        assert_eq!(out.lines & R_ERROR, 0);
+        world.apply(&out);
+        world.advance();
+    }
+    assert_eq!(world.finished(), None);
+    world.mode = Mode::Automatic;
+    let limit = world.now + HOUR;
+    world.run(&mut executor, limit);
+    assert_eq!(world.finished().unwrap().unwrap_err().phase, Phase::Before);
 }
 
 /// A robot that has to back out of a docking that failed waits for automatic too, its
