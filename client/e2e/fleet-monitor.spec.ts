@@ -4891,11 +4891,80 @@ const BREAKER_ALARM = {
   source: READY_ROBOT.robot_id,
 };
 
+/** The fleet stopped the robot for moving with no order, and believes its position no more. */
+const HELD_TWICE = [
+  {
+    code: 'robot_task_mismatch',
+    grade: 'Warning',
+    message: 'the robot moves with no order',
+    raised_at_ms: 4000,
+    recovery: 'None',
+    source: READY_ROBOT.robot_id,
+    params: { variant: 'ended_kept', moved_m: '1.4', from: '1.0, 2.0', mode: 'Automatic', mode_since_ms: '1766700000000' },
+  },
+  {
+    code: 'robot_position_implausible',
+    grade: 'Danger',
+    message: 'the robot is farther from its last place than it can drive in the time',
+    raised_at_ms: 4100,
+    recovery: 'None',
+    source: READY_ROBOT.robot_id,
+    params: { variant: 'jumped', last: '1.0, 2.0', said: '9.0, 2.0', times: '3' },
+  },
+];
+
+test('monitor - a robot held for its position and for moving with no order asks after both, and one in passing doubt has no release', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const passing = { ...HELD_TWICE[1], grade: 'Warning', source: FAULT_ROBOT.robot_id };
+  const robots = [
+    { ...READY_ROBOT, ...INSIDE_SITE },
+    { ...FAULT_ROBOT, ...INSIDE_SITE },
+  ];
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(frame({ robots, alarms: [...HELD_TWICE, passing] }));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+
+  await page.getByRole('option').filter({ hasText: FAULT_ROBOT.serial_number }).click();
+  await expect(page.locator('[data-popup-head]')).toContainText(FAULT_ROBOT.serial_number);
+  await expect(page.locator('[data-robot-alarm]')).toContainText('(1.0, 2.0) → (9.0, 2.0) m');
+  await expect(page.locator('[data-popup-breaker]')).toHaveCount(0);
+
+  await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
+  // The band over the page words the alarm by its grade, as the popup does.
+  const lasting = ko.alarm.message.robot_position_implausible_lasting.slice(0, 22);
+  await expect(page.locator('[data-robot-alarm]')).toContainText(lasting);
+  await expect(page.locator('[data-kpi-strip]')).toContainText(lasting);
+  const notice = page.locator('[data-popup-breaker]');
+  await expect(notice).toHaveAttribute('data-popup-breaker', 'position uncommanded');
+  await expect(notice).toContainText(`${ko.breaker.title.position} · ${ko.breaker.title.uncommanded}`);
+  await expect(page.locator('[data-breaker-release]')).toBeInViewport({ ratio: 1 });
+  await page.locator('[data-breaker-release]').click();
+  const asks = page.getByRole('dialog').locator('[data-release-asks]');
+  await expect(asks).toHaveText([ko.breaker.confirm.position, ko.breaker.confirm.uncommanded]);
+
+  // One release lets go of all, so what comes to hold the robot while the question is open is asked too.
+  socket!.send(frame({ robots, alarms: [...HELD_TWICE, passing, BREAKER_ALARM] }));
+  await expect(asks).toHaveText([
+    ko.breaker.confirm.breaker,
+    ko.breaker.confirm.position,
+    ko.breaker.confirm.uncommanded,
+  ]);
+});
+
 // The notice stands only on the robot with the alarm; releasing asks once and says what the fleet answered.
 for (const [status, result] of [
   [200, 'released'],
   [202, 'unrecorded'],
-  [409, 'notTripped'],
+  [409, 'nothingHeld'],
 ] as const) {
   test(`monitor - a tripped breaker is released from the robot popup (${status})`, async ({ page, request, cleanup }) => {
     const live = await seedLiveSolution(request, cleanup);
@@ -4940,7 +5009,7 @@ for (const [status, result] of [
     await expect(page.locator('[data-popup-breaker]')).toHaveCount(0);
 
     await page.getByRole('option').filter({ hasText: READY_ROBOT.serial_number }).click();
-    await expect(page.locator('[data-popup-breaker]')).toContainText(ko.breaker.title);
+    await expect(page.locator('[data-popup-breaker]')).toContainText(ko.breaker.title.breaker);
     // The way out is on screen as the popup opens, not below its fold.
     await expect(page.locator('[data-breaker-release]')).toBeInViewport({ ratio: 1 });
     await expect(page.locator('[data-intake-reason="circuit_breaker"]')).toContainText(ko.intake.reason.circuit_breaker);
@@ -4948,7 +5017,8 @@ for (const [status, result] of [
 
     await page.locator('[data-breaker-release]').click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText(ko.breaker.confirm);
+    await expect(dialog.locator('[data-release-asks]')).toHaveText([ko.breaker.confirm.breaker]);
+    await expect(dialog).toContainText(ko.breaker.effect);
     expect(posts).toEqual([]);
     await dialog.getByRole('button', { name: ko.breaker.release }).click();
 

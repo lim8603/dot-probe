@@ -337,6 +337,12 @@
       "robot_task_mismatch_unknown": "The robot reports a task the fleet does not hold — check it",
       "robot_task_mismatch_taken": "The robot reports a task assigned to another robot — check both",
       "robot_task_mismatch_ended_kept": "The robot keeps reporting a task that ended after being told to stop — check it",
+      "robot_task_mismatch_moved_m": "The robot says it is on automatic and moved {{moved_m}} m with no order from the fleet — it was told to stop and is given no new work. Check whether a person is driving it, and whether its mode switch and its reports are right. Clears once it reports a mode other than automatic, or once you have found why and release it from its popup",
+      "robot_position_implausible": "The position the robot reports does not add up — the fleet sends it no new move until the position holds. Clears by itself once it does; if it comes again, check the robot's localization",
+      "robot_position_implausible_jumped": "The robot's position jumped farther than it can have driven, ({{last}}) → ({{said}}) m — the fleet sends it no new move until the position holds. Clears by itself once it does; if it comes again, check the robot's localization",
+      "robot_position_implausible_moved": "The robot says it is somewhere other than where it was known to be before it or the fleet restarted, ({{last}}) → ({{said}}) m — check that it was moved. Clears by itself once the position has held for a while (about a minute unless set otherwise); until then the fleet sends it no new move",
+      "robot_position_implausible_speed_disagrees": "The robot says it stands while its position moves on, ({{last}}) → ({{said}}) m — check the position and speed it reports. The fleet sends it no new move until the position holds, and the alarm clears by itself then",
+      "robot_position_implausible_lasting": "The position the robot reports keeps failing to add up and is not believed ({{times}} times lately, last ({{last}}) → ({{said}}) m) — the fleet sends it no new move. Check the robot's localization, then release it from its popup. It does not clear by itself",
       "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again",
       "off_graph_not_localized": "The robot has not found its position for over {{limit_s}} s — the fleet cannot tell where it is, so its work waits and it is given none. Localize it again at the robot, and if it still finds no position, check what keeps it from doing so. Clears by itself once the robot finds its position on the route network",
       "robot_comms_lost": "No report from the robot — check its power and network. Its work waits until it is back",
@@ -346,7 +352,7 @@
       "robot_system_reset_refused_no_agent": "The robot did not take the system reset, as no agent is set up to start it again — have someone check the robot's agent settings",
       "robot_system_reset": "The robot restarts for the system reset asked for at its panel",
       "robot_comms_lost_system_reset": "Restarting for the system reset asked for at its panel — if it does not come back, check its agent and power; its work waits for it",
-      "robot_comms_lost_holding": "No report for over {{after_min}} min while the robot holds work — its task and cleared path are not handed to another robot until a person decides. Check its power and network; if it cannot come back, cancel the order or take the robot out of service",
+      "robot_comms_lost_holding": "No report for over {{after_min}} min while the robot holds work — cancelling the order still waits for the robot's answer, so its task and cleared path go to no other robot. Check its power and network. If it cannot come back, make sure it is safe, then take the robot off the solution's Robots tab",
       "robot_contract_unsupported": "The robot speaks conduit contract {{contract}}, which this fleet gives no work to (it takes {{accepted}}) — it is given no new work. Bring the robot's and the fleet's software into line",
       "robot_clock_off": "The robot's clock is {{offset_ms}} ms off the fleet's — check time sync on the robot's host",
       "robot_clock_off_warn": "The robot's clock is {{offset_ms}} ms off the fleet's — it keeps taking work. Check time sync on the robot's host",
@@ -727,15 +733,25 @@
     "pinRequired": "Starts with a drop — a robot must be named"
   },
   "breaker": {
-    "title": "Stopped after repeated failures",
-    "release": "Release breaker",
-    "confirm": "Have you seen to why it failed? Once released, the fleet gives this robot work again, orders naming it included.",
+    "title": {
+      "breaker": "Stopped after repeated failures",
+      "position": "Position not believed",
+      "uncommanded": "Moved with no order"
+    },
+    "release": "Release",
+    "dialogTitle": "Release robot",
+    "confirm": {
+      "breaker": "Have you seen to why it failed its work?",
+      "position": "Have you checked the robot's localization? Once released, the position it reports is believed again as soon as it holds.",
+      "uncommanded": "Have you checked that nobody is driving or pushing the robot, and why it moved with no order? If it still reports a task the fleet does not know, or one of another robot, it stays stopped after the release."
+    },
+    "effect": "Once released, the fleet gives this robot work again, orders naming it included.",
     "failed": "Could not release: {{reason}}",
     "rewindBlocked": "Cannot be released during rewind",
     "result": {
-      "released": "Released the breaker of {{robot}}.",
-      "unrecorded": "Released the breaker of {{robot}}, but who released it was not recorded.",
-      "notTripped": "The breaker of {{robot}} is no longer tripped."
+      "released": "Released {{robot}}.",
+      "unrecorded": "Released {{robot}}, but who released it was not recorded.",
+      "nothingHeld": "There is nothing left to release on {{robot}}."
     }
   },
   "intake": {
@@ -1436,7 +1452,7 @@
       "mission_not_redirectable": "The work left is not a single drive, so it cannot be sent elsewhere — settle it instead",
       "unknown_place": "The place is not one to stand on in the running world — choose another destination; pass-through nodes and charging spots cannot be chosen",
       "unknown_robot": "This fleet holds no such robot — check which solution the fleet is serving",
-      "breaker_not_tripped": "This robot's breaker has not tripped, so there is nothing to release",
+      "breaker_not_tripped": "Nothing holds this robot, so there is nothing to release",
       "door_not_left_open": "No door-left-open alarm stands for this door — it has closed or someone confirmed it already",
       "no_world_swap_reserved": "No world swap is reserved — it has already happened or was withdrawn",
       "order_not_unreadable": "Not an unfinished order this fleet cannot read — it has been settled or the fleet has taken it back",

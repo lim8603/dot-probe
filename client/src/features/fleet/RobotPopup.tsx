@@ -20,7 +20,7 @@ import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import IntakeSection from './IntakeSection';
 import BreakerSection from './BreakerSection';
-import { breakerTripped } from './breaker';
+import { releaseReasons } from './breaker';
 import { popupNotice } from './popupNotice';
 import { intakeView } from './intake';
 import SelfCheckSection from './SelfCheckSection';
@@ -33,7 +33,7 @@ import { alarmGradeMark } from './robotStatus';
 import type { SolutionOverride } from './useSolutionOverrides';
 import { fs } from '../../theme/tokens';
 import { mapPopover, mapPopoverScroll } from '../layout/mapChrome';
-import { alarmSentence } from './alarmText';
+import { standingAlarmSentence } from './alarmText';
 import { speedCapValue } from './speedCap';
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { ROBOT_KINDS, robotKindOf } from '../master/robotKind';
@@ -117,9 +117,9 @@ export interface RobotPopupProps {
   onSettlePayload?: (aboard: boolean) => Promise<PayloadSettleResult>;
   /** Why the memory cannot be settled now (rewind); the buttons stay visible and disabled. */
   payloadBlockedReason?: string;
-  /** Releases the robot's tripped circuit breaker; without it the button is not shown. */
+  /** Lets the robot go from what holds it (see `releaseReasons`); without it the button is not shown. */
   onReleaseBreaker?: () => Promise<void>;
-  /** Why the breaker cannot be released now (rewind). */
+  /** Why the robot cannot be released now (rewind). */
   breakerBlockedReason?: string;
   /** Where a refused settlement sends the person when the robot's work is under way, not held. */
   onOpenOrders?: () => void;
@@ -268,13 +268,13 @@ export default function RobotPopup({
           <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
           {/* Why it stopped: the most urgent standing alarm in words. */}
           {alarm && (
-            <Tooltip title={alarmSentence(t, alarm.code, alarm.params, alarm.message)}>
+            <Tooltip title={standingAlarmSentence(t, alarm)}>
               <Typography
                 noWrap
                 data-robot-alarm
                 sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0, color: alarmMark ? alarmColor : undefined }}
               >
-                {alarmSentence(t, alarm.code, alarm.params, alarm.message)}
+                {standingAlarmSentence(t, alarm)}
               </Typography>
             </Tooltip>
           )}
@@ -365,7 +365,7 @@ export default function RobotPopup({
           <BreakerSection
             key={`breaker-${robot.robotId}`}
             robot={robot.serialNumber ?? robot.robotId.slice(0, 8)}
-            tripped={breakerTripped(alarms, robot.robotId)}
+            reasons={releaseReasons(alarms, robot.robotId)}
             onRelease={onReleaseBreaker}
             blockedReason={breakerBlockedReason}
           />

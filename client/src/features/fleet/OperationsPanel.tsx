@@ -52,7 +52,7 @@ import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus 
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { groupAlarmQueues } from './alarmQueues';
 import AlarmQueueRow, { AlarmGradeChip } from './AlarmQueueRow';
-import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
+import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence } from './alarmText';
 import { HeldList } from './HeldMissions';
 import OrderList from './OrderList';
 import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
@@ -989,7 +989,7 @@ function ActiveAlarmList({
             </Stack>
             {/* Bottom line: the human-readable reason */}
             <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>
-              {alarmSentence(t, alarm.code, alarm.params, alarm.message, robotName)}
+              {standingAlarmSentence(t, alarm, robotName)}
             </Typography>
           </Stack>
         );

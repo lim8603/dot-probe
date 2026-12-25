@@ -15,7 +15,7 @@ import {
   WarningAmber as UnconfirmedIcon,
 } from '../../components/icons';
 import { fontFamily, fs } from '../../theme/tokens';
-import { alarmSentence } from './alarmText';
+import { alarmSentence, standingAlarmSentence } from './alarmText';
 import type { AlarmLive, CheckStepLive, SelfCheckLive } from './fleetTypes';
 import { alarmGradeMark } from './robotStatus';
 import { itemKey, selfCheckView, stateKey, stepAlarm, stepWait, type CheckStateKey } from './selfCheck';
@@ -155,7 +155,7 @@ function StepLine({
   const wait = stepWait(step);
   const sentence = step.code
     ? alarm
-      ? alarmSentence(t, alarm.code, alarm.params, alarm.message)
+      ? standingAlarmSentence(t, alarm)
       : alarmSentence(t, step.code, {}, null)
     : null;
   return (
