@@ -63,12 +63,25 @@ describe('nearestNode', () => {
     expect(near.turn).toBeCloseTo(-Math.PI / 2, 6);
   });
 
-  it('reads a curved link by the leg of its control polygon at the node', () => {
+  it('reads a curved link by the heading it reaches the node with', () => {
     const curved = link('a', 'b', {
       trajectory: { degree: 2, knot_vector: [0, 0, 0, 1, 1, 1], control_points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] },
     });
     const near = nearestNode(doc([node('a', 0, 0), node('b', 1, 1)], [curved]), { x: 1, y: 1, theta: 0 })!;
     expect(near.turn).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it('reads the heading of a curve whose last two control points are one', () => {
+    // The curve swings out and comes back to b heading west; the straight line between its ends runs east.
+    const curved = link('a', 'b', {
+      trajectory: {
+        degree: 3,
+        knot_vector: [0, 0, 0, 0, 1, 1, 1, 1],
+        control_points: [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 1, y: 0.5 }, { x: 1, y: 0.5 }],
+      },
+    });
+    const near = nearestNode(doc([node('a', 0, 0), node('b', 1, 0.5)], [curved]), { x: 1, y: 0.5, theta: 0 })!;
+    expect(near.turn).toBeCloseTo(Math.atan2(0.5, -2), 6);
   });
 
   it('meets a link driven in reverse facing back along it, not the way it runs', () => {

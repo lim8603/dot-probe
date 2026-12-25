@@ -1,3 +1,4 @@
+import { curveHeadingsOf } from '../layout/linkCurves';
 import { layoutArrivalRadius, type OverlayDocument, type OverlayLink } from '../layout/overlayTypes';
 
 /**
@@ -47,20 +48,18 @@ function fold(angle: number): number {
 }
 
 /**
- * The direction a link runs at one of its ends, radians counterclockwise. A clamped curve leaves
- * its first control point toward the second and reaches its last from the one before, so the end
- * legs of the control polygon give the tangents; a straight link runs from node to node.
+ * The direction a link runs at one of its ends, radians counterclockwise. A curve's comes from the
+ * kernel the fleet checks a robot's heading with, never from its control points: two of them may be
+ * one point, and then the leg between them has no direction while the curve still has one. A
+ * straight link, or a curve the kernel cannot read, runs from node to node. See ADR-112.
  */
 function endDirection(
   link: OverlayLink,
   end: 'from' | 'to',
   at: (id: string) => { x: number; y: number } | undefined,
 ): number | null {
-  const points = link.trajectory?.control_points;
-  if (points && points.length >= 2) {
-    const [a, b] = end === 'to' ? [points[points.length - 2], points[points.length - 1]] : [points[0], points[1]];
-    if (a.x !== b.x || a.y !== b.y) return Math.atan2(b.y - a.y, b.x - a.x);
-  }
+  const headings = link.trajectory ? curveHeadingsOf(link.trajectory) : null;
+  if (headings) return end === 'to' ? headings.end : headings.start;
   const from = at(link.from);
   const to = at(link.to);
   if (!from || !to || (from.x === to.x && from.y === to.y)) return null;

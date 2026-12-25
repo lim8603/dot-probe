@@ -1095,20 +1095,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 ### 7.2 공개 함수 (wasm-bindgen)
 
-```rust
-// probe-world WASM API (예시)
-
-#[wasm_bindgen]
-pub fn parse_world_pack(data: &[u8]) -> JsValue;       // World Pack 파싱
-#[wasm_bindgen]
-pub fn transform_coordinates(x: f64, y: f64, from: &str, to: &str) -> JsValue;
-#[wasm_bindgen]
-pub fn query_zones_at_point(world: &JsValue, x: f64, y: f64) -> JsValue;
-#[wasm_bindgen]
-pub fn check_collision(world: &JsValue, polygon: &JsValue) -> bool;
-#[wasm_bindgen]
-pub fn find_route(world: &JsValue, from_node: &str, to_node: &str) -> JsValue;
-```
+정본은 코드다 — `core/probe-world/src/wasm.rs` · `core/probe-event/src/wasm.rs`(콘솔 쪽 타입 = `client/src/wasm/probe-world/probe_world.d.ts`). 콘솔이 지금 부르는 것과 바인딩만 있는 것의 구분은 [ui_spec.md](ui_spec.md) §6.1 이 든다.
 
 ### 7.3 WASM 빌드 제약
 

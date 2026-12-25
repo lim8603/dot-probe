@@ -63,7 +63,7 @@ probe/                                     Workspace Root (ADR-016)
 │   └── host-sim/                            (계획 — MS-008) 상위 시뮬레이션 — BC: HostSim
 │
 ├── client/                                솔루션 통합 클라이언트 (React + TS) — workspace 외부
-│   └── src/wasm/                            (계획) WASM 바인딩 (probe-world, probe-event)
+│   └── src/wasm/                            WASM 바인딩 (probe-world · probe-event 는 실행 묶음 재생 때)
 │
 └── docs/                                  공식 산출물 export
 ```
@@ -125,7 +125,7 @@ probe/                                     Workspace Root (ADR-016)
                         + plugins 주입 (Box<dyn> 생성자 주입 — Scheduler/Planner/Traffic)
      servers/robot-sim ─→ servers/robot(assembly) + 가상 디바이스 (ADR-017 · ADR-070 Am.4 · Am.5)
 
-   client/src/wasm/ (계획) ─→ probe-world, probe-event (WASM target)
+   client/src/wasm/ ─→ probe-world (WASM target · probe-event 는 실행 묶음 재생 때)
 ```
 
 ### 1.4 조립 레이어와 소비자
