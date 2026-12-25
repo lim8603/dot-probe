@@ -400,6 +400,22 @@ export function kernelIdentity() {
     return takeFromExternrefTable0(ret[0]);
 }
 
+/**
+ * Whether the point `x`, `y` lies in the polygon with the corners `vertices`,
+ * flat `[x0, y0, x1, y1, …]`, by the test the fleet puts a node in a zone by. A
+ * polygon with no corners contains no point.
+ * @param {Float64Array} vertices
+ * @param {number} x
+ * @param {number} y
+ * @returns {boolean}
+ */
+export function polygonContains(vertices, x, y) {
+    const ptr0 = passArrayF64ToWasm0(vertices, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.polygonContains(ptr0, len0, x, y);
+    return ret !== 0;
+}
+
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -755,6 +771,13 @@ function handleError(f, args) {
 
 function isLikeNone(x) {
     return x === undefined || x === null;
+}
+
+function passArrayF64ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 8, 8) >>> 0;
+    getFloat64ArrayMemory0().set(arg, ptr / 8);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passStringToWasm0(arg, malloc, realloc) {

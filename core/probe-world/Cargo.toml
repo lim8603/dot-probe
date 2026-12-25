@@ -14,7 +14,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-wasm = ["wasm-bindgen", "serde-wasm-bindgen", "js-sys", "getrandom", "uuid/js"]
+wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen", "dep:js-sys", "dep:getrandom", "uuid/js"]
 # OpenAPI schemas for the types a server publishes in its API contract.
 openapi = ["dep:utoipa"]
 # The standard protocols as the Solution's migrations ship them, for tests.

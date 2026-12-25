@@ -92,15 +92,14 @@ impl Polygon {
     #[must_use]
     pub fn contains_point(&self, x: f64, y: f64) -> bool {
         let mut inside = false;
-        let n = self.vertices.len();
-        let mut j = n - 1;
-        for i in 0..n {
-            let (xi, yi) = (self.vertices[i][0], self.vertices[i][1]);
-            let (xj, yj) = (self.vertices[j][0], self.vertices[j][1]);
+        let Some(&[mut xj, mut yj]) = self.vertices.last() else {
+            return false;
+        };
+        for &[xi, yi] in &self.vertices {
             if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
                 inside = !inside;
             }
-            j = i;
+            (xj, yj) = (xi, yi);
         }
         inside
     }
@@ -265,6 +264,14 @@ mod tests {
         let poly = Polygon::new(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
         assert!(poly.contains_point(0.5, 0.5));
         assert!(!poly.contains_point(2.0, 2.0));
+    }
+
+    #[test]
+    fn a_polygon_with_no_corners_contains_no_point() {
+        let read = Polygon {
+            vertices: Vec::new(),
+        };
+        assert!(!read.contains_point(0.0, 0.0));
     }
 
     /// A path enters where its first piece to meet the polygon does, in metres
