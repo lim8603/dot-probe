@@ -340,7 +340,8 @@ impl RobotSession {
                     // Whether it charged enough is the charge cycle's to judge, which waits
                     // before it tries one that ended short again.
                     let own_charge = error == probe_fleet_interface::CHARGE_ENDED;
-                    if !(fleet_ended || under_estop || own_charge) {
+                    let route_unknown = error == probe_fleet_interface::ROUTE_UNKNOWN;
+                    if !(fleet_ended || under_estop || own_charge || route_unknown) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                     }
                 }

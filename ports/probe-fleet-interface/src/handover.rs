@@ -88,6 +88,11 @@ pub const PATH_FAILED: &str = "path_failed";
 /// [`EMERGENCY_STOP`], not this.
 pub const PATH_DROPPED: &str = "path_dropped";
 
+/// A task's ending: the fleet's side called it off, as the fleet restarted and can no
+/// longer tell the robot the rest of its route. Nothing of the task's work is done, and
+/// neither the robot nor the route is at fault.
+pub const ROUTE_UNKNOWN: &str = "route_unknown";
+
 /// A task's ending: the robot stopped it on the fleet's cancel.
 pub const CANCELLED: &str = "cancelled";
 

@@ -1512,6 +1512,16 @@ impl FleetCore {
             {
                 self.charge_trip_gives_way(robot_id, &assignment);
             }
+            // Called off by the fleet's side with no note of why, as after a restart: the
+            // trip is still wanted (see [`Self::called_off_and_forgot`]).
+            RobotTaskEvent::TaskFailed { error, .. }
+                if task_id == nav_task
+                    && driving
+                    && !self.switched_off_cancels.contains(&task_id)
+                    && self.is_wanted_back(task_id, error) =>
+            {
+                self.charge_trip_sent_round(robot_id, task_id);
+            }
             // The robot freed itself (the stop ack, or a nav/charge failure):
             // release the charger and end the cycle. A completion the fleet
             // decided on was recorded when it told the robot to stop; one the
@@ -1552,10 +1562,10 @@ impl FleetCore {
     /// round robots standing in its way (see [`Self::reroute_blocked`]): it
     /// keeps its charger, and the trip goes out again under a new task id, its
     /// route kept off their nodes. A late copy of the answer finds the old id
-    /// ended. See ADR-103.
+    /// ended. So does a trip called off with no note of why, by any way. See ADR-103.
     fn charge_trip_sent_round(&mut self, robot: Uuid, task: Uuid) {
         let off = self.reroute_cancels.remove(&task).unwrap_or_default();
-        tracing::info!(%robot, %task, "the robot let its charge trip go to be sent round robots standing in its way");
+        tracing::info!(%robot, %task, "the robot let its charge trip go for the fleet: it goes out again");
         let again = Uuid::new_v4();
         if let Some(cycle) = self.charge_assignments.get_mut(&robot) {
             cycle.nav_task = again;

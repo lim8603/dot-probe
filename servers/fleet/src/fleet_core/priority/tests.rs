@@ -293,7 +293,7 @@ fn an_order_whose_dispatch_awaits_its_answer_is_assigned() {
         if gave_up {
             core.dispatch_unanswered(sent, robot);
         } else {
-            core.set_awaited_answers([sent].into());
+            core.set_awaited_answers([(sent, robot)].into());
         }
         core.site.raise_after_ms = Some(0);
         core.begin_tick(&free);

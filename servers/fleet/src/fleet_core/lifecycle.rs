@@ -97,8 +97,7 @@ impl FleetCore {
             .map(Mission::id)
             .filter(|id| !self.missions.iter().any(|m| m.id() == *id))
             .collect();
-        self.missions
-            .extend(missions.into_iter().filter(|m| restored.contains(&m.id())));
+        self.take_up_missions(missions.into_iter().filter(|m| restored.contains(&m.id())));
         self.task_robot.extend(task_robot);
         self.mission_robot.extend(mission_robot);
         // The order's choice, not a binding a dispatch made: it stands over
@@ -137,6 +136,16 @@ impl FleetCore {
         self.restore_fleet_state(fleet_state);
         self.received_before_restart = received_order;
         self.put_in_order_received();
+    }
+
+    /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.
+    fn take_up_missions(&mut self, missions: impl Iterator<Item = Mission>) {
+        let missions: Vec<Mission> = missions.collect();
+        let tasks = missions.iter().flat_map(|m| m.dag().tasks());
+        let out = tasks.filter(|t| Self::is_out(t));
+        self.read_back
+            .extend(out.map(|t| (t.id().as_uuid(), t.attempt())));
+        self.missions.extend(missions);
     }
 
     /// Puts the orders a restart brought back, and their missions, in the order the
@@ -553,9 +562,10 @@ impl FleetCore {
 
     /// The robots that rebuild their own bindings from their reports after a
     /// restart (ADR-052), so the ledger leaves out which task is with them. Whose a
-    /// mission under way is stays in: its robot may have let its task go, or not come
-    /// back with the payload aboard. Orders and mission DAGs are kept in full: a
-    /// report says which robot is on a task, not the graph it runs.
+    /// mission under way is stays in whatever the robot: it may have let its task go,
+    /// or not come back with the payload aboard. One not begun is any robot's again,
+    /// unless its order named one. Orders and mission DAGs are kept in full: a report
+    /// says which robot is on a task, not the graph it runs.
     pub(super) fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
         inputs
             .iter()
@@ -911,13 +921,15 @@ impl FleetCore {
     /// leg or let a try go, and the next has not gone out. Asked then, the robot
     /// need say nothing of the mission.
     pub(super) fn between_tries(mission: &Mission) -> bool {
-        Self::under_way(mission)
-            && !mission.dag().tasks().iter().any(|t| {
-                matches!(
-                    t.state(),
-                    TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
-                )
-            })
+        Self::under_way(mission) && !mission.dag().tasks().iter().any(Self::is_out)
+    }
+
+    /// Whether `task` is out at a robot.
+    fn is_out(task: &Task) -> bool {
+        matches!(
+            task.state(),
+            TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+        )
     }
 
     /// Cancel the waiting missions whose targets the new world does not have.

@@ -2143,8 +2143,8 @@ impl FleetRuntime {
 
     /// Tell the core which dispatches robots have yet to answer.
     fn tell_awaited_answers(&mut self) {
-        self.core
-            .set_awaited_answers(self.awaited.keys().copied().collect());
+        let sent = self.awaited.iter().map(|(task, w)| (*task, w.robot_id));
+        self.core.set_awaited_answers(sent.collect());
     }
 
     /// The orders waiting raised since the last call. See

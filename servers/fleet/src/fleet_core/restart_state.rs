@@ -244,7 +244,7 @@ impl FleetCore {
             .into_iter()
             .filter_map(|(robot, moves)| row(robot, OWN_MOVE, &moves));
         let mut unanswered: HashMap<Uuid, Unanswered> = HashMap::new();
-        for (task, robot) in &self.unanswered {
+        for (task, robot) in self.unanswered.iter().chain(&self.awaited_answers) {
             unanswered.entry(*robot).or_default().tasks.insert(*task);
         }
         let unanswered = unanswered
@@ -347,9 +347,17 @@ impl FleetCore {
 
     /// The robot a cancel of `task` went to: the one its work is bound to, or
     /// the one whose own move (charge trip, move before a swap, to a wait node
-    /// or back onto the network) it is.
+    /// or back onto the network) it is. A robot that tells its own work is bound to
+    /// none after a restart before it is heard: the cancel read back names it.
     fn cancel_robot(&self, task: Uuid) -> Option<Uuid> {
-        self.task_robot.get(&task).copied().or_else(|| {
+        let read_back = || self.restored_cancels.get(&task).copied();
+        let carries = || {
+            self.mission_robot
+                .get(&self.mission_of_task(task)?)
+                .copied()
+        };
+        let bound = self.task_robot.get(&task).copied();
+        bound.or_else(read_back).or_else(carries).or_else(|| {
             self.charge_assignments
                 .keys()
                 .chain(self.park_moves.keys())
@@ -578,6 +586,7 @@ impl FleetCore {
         }
         if let Some(charge) = moves.charge {
             let now = self.clock.sim_time_ms();
+            self.read_back.insert(charge.nav_task, 0);
             self.charge_assignments
                 .entry(robot)
                 .or_insert_with(|| charge.into_assignment(now));

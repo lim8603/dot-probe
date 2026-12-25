@@ -30,6 +30,8 @@ pub struct Facts {
     actions: HashMap<String, Vec<String>>,
     /// How many nodes of an order the robot takes; `None` when it names no limit.
     pub most_nodes: Option<u32>,
+    /// The most instant actions its list may have.
+    pub most_instants: Option<u32>,
     /// Seconds: the shortest time the robot leaves between two states.
     pub min_state_interval: f64,
     /// Seconds: the shortest time the fleet may leave between two orders.
@@ -83,6 +85,7 @@ impl Facts {
                 .iter()
                 .map(|a| (a.action_type.clone(), a.action_scopes.clone()))
                 .collect(),
+            most_instants: most("state.instantActionStates"),
             most_nodes: most("order.nodes")
                 .into_iter()
                 .chain(by_edges)
@@ -156,13 +159,10 @@ impl Facts {
             .filter(|(fitted, _)| *fitted)
             .map(|(_, name)| name.to_owned())
             .collect(),
-            unsaid: [
-                capability::PAYLOAD_PRESENCE_DETECTION,
-                capability::PIO_RF,
-                capability::PIO_IR,
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            // The signals it may exchange with equipment are left out, so it gets no work
+            // that needs them: it would drive into the dock before it exchanged any, where
+            // ADR-094 D5 has a robot wait at the entry for the equipment's leave.
+            unsaid: vec![capability::PAYLOAD_PRESENCE_DETECTION.to_owned()],
             announced_at_ms: now_ms,
             drive: self.kinematics.map(|kinematics| AnnouncedDrive {
                 kinematics,

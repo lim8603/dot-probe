@@ -1,7 +1,7 @@
 //! What the fleet asks of a robot, as VDA 5050 actions.
 
-use probe_fleet_interface::AdapterError;
 use probe_fleet_interface::types::{HOST_EXTRA_KEY, Interrupt, TaskSpec};
+use probe_fleet_interface::{AdapterError, EquipmentStep};
 
 use crate::messages::{Action, ActionParameter, BlockingType};
 
@@ -22,11 +22,18 @@ pub const CHARGE: &str = "charge";
 /// # Errors
 ///
 /// [`AdapterError::UnsupportedCapability`] for what an order has no place for: a
-/// payload slot by its name, and a door the robot would have to signal.
+/// payload slot by its name, a door the robot would have to signal, and equipment that is
+/// to let the robot in first (ADR-094 D5).
 pub fn task_actions(task: &TaskSpec) -> Result<Vec<Action>, AdapterError> {
     if let Some(slot) = task.equipment.as_ref().and_then(|e| e.slot.as_ref()) {
         return Err(AdapterError::UnsupportedCapability(format!(
             "a VDA5050 order cannot name payload slot `{slot}`"
+        )));
+    }
+    if let Some(step) = task.equipment.as_ref().filter(|step| lets_in_first(step)) {
+        return Err(AdapterError::UnsupportedCapability(format!(
+            "a VDA5050 order cannot have the robot wait for equipment `{}` to let it in",
+            step.equipment_id
         )));
     }
     if !task.doors.is_empty() {
@@ -55,6 +62,13 @@ pub fn task_actions(task: &TaskSpec) -> Result<Vec<Action>, AdapterError> {
         blocking_type: BlockingType::Hard,
         action_parameters: parameters,
     }])
+}
+
+/// Whether the equipment is to let the robot in before it drives there: one whose protocol
+/// trades no signals gives no leave.
+fn lets_in_first(step: &EquipmentStep) -> bool {
+    let protocol = step.protocol.as_ref();
+    protocol.is_some_and(|protocol| protocol.medium != "NONE")
 }
 
 /// `action`, with nothing else done beside it.

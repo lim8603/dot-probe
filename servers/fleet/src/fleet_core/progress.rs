@@ -746,6 +746,7 @@ impl FleetCore {
                     self.note_task_started(task_uuid, robot_id);
                 }
                 self.note_task_completed(task_uuid, robot_id);
+                self.bind_by_its_word(task_uuid, robot_id);
                 changed = true;
             }
         }

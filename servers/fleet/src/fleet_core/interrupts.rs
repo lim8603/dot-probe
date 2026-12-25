@@ -203,6 +203,7 @@ impl FleetCore {
             || self.reroute_answer(input, event)
             || self.take_back_answer(input, event)
             || self.give_way_answer(input, event)
+            || self.called_off_and_forgot(input, event)
     }
 
     /// Settles the course change of `robot` that `task`'s cancel made, now
@@ -557,19 +558,55 @@ impl FleetCore {
     /// answer is its claim to work a restart brought back: the mission stays bound to it
     /// and waits for it, however long something else keeps it standing.
     pub(super) fn goes_again(&mut self, robot: Uuid, task: Uuid) {
+        let mission = self.mission_of_task(task);
+        let bound = mission.and_then(|mission| self.mission_robot.get(&mission));
+        if bound.is_some_and(|bound| *bound != robot) {
+            return;
+        }
         if let Some(task) = self.find_task_mut(task) {
             task.go_again();
         }
         self.task_robot.remove(&task);
-        let Some(mission) = self.mission_of_task(task) else {
+        let Some(mission) = mission else {
             return;
         };
-        let bound = *self.mission_robot.entry(mission).or_insert(robot);
-        if bound == robot
-            && let Some(unclaimed) = &mut self.unclaimed
-        {
+        self.mission_robot.insert(mission, robot);
+        if let Some(unclaimed) = &mut self.unclaimed {
             unclaimed.missions.remove(&mission);
         }
+    }
+
+    /// Whether `error` ended the try of `task` out now by the fleet's own doing, of which
+    /// this run has no note (see [`Self::called_off_and_forgot`]).
+    pub(super) fn is_wanted_back(&self, task: Uuid, error: &str) -> bool {
+        let attempt = self.find_task(task).map_or(0, Task::attempt);
+        error == probe_fleet_interface::ROUTE_UNKNOWN
+            || error == probe_fleet_interface::CANCELLED
+                && self.read_back.get(&task) == Some(&attempt)
+    }
+
+    /// Takes `event`, the end of a task the fleet's side called off with no note of why,
+    /// and says whether it was one: the run that did went down before the ledger had it, or
+    /// this one could not tell the robot the rest of its route. The work is still wanted,
+    /// as the task of an order that ended is over before its robot answers, so it goes out
+    /// again. Asked last, after each cancel this run knows of. Work this run sent is not
+    /// it: a robot that cancels that of its own accord failed it.
+    fn called_off_and_forgot(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
+            return false;
+        };
+        if !self.is_wanted_back(*task_id, error)
+            || !self
+                .find_task(*task_id)
+                .is_some_and(|t| t.state().can_transition_to(TaskState::Failed))
+        {
+            return false;
+        }
+        tracing::info!(robot = %input.robot_id, task = %task_id, error, "the fleet called the task off and has no note of why: it goes out again");
+        self.forget_cancels(*task_id);
+        self.goes_again(input.robot_id, *task_id);
+        self.end_route(input.robot_id, *task_id);
+        true
     }
 
     /// Takes `event`, a robot's answer to the cancel that takes its drive back

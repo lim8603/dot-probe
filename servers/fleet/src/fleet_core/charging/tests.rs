@@ -722,7 +722,7 @@ fn a_charging_robot_is_let_go_only_for_work_it_would_take() {
         let (mission, tasks) = nav_mission_to("M");
         core.submit_mission(mission).unwrap();
         if awaited {
-            core.set_awaited_answers([tasks].into());
+            core.set_awaited_answers([(tasks, Uuid::new_v4())].into());
         }
         core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
         core.charge_assignments[&robot].stage == ChargeStage::Releasing
@@ -751,7 +751,7 @@ fn work_awaiting_its_robots_answer_takes_no_other_robot() {
     let (second, behind) = nav_mission_to("M");
     core.submit_mission(first).unwrap();
     core.submit_mission(second).unwrap();
-    core.set_awaited_answers([sent].into());
+    core.set_awaited_answers([(sent, answering)].into());
     let decision = core.begin_tick(&[
         charge_input(answering, 0.0, 0.0, false, 0.9, vec![]),
         charge_input(free, 0.0, 0.0, true, 0.9, vec![]),
@@ -1407,6 +1407,42 @@ fn a_robot_that_would_reach_its_charger_too_low_stands_trip_late_until_it_arrive
         standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
         "arrived"
     );
+}
+
+/// A trip the fleet's side called off with no note of why is still wanted, and says nothing
+/// of the charger: it goes out again, to the same one.
+#[test]
+fn a_trip_the_fleet_called_off_and_forgot_goes_out_again() {
+    for error in [
+        probe_fleet_interface::ROUTE_UNKNOWN,
+        probe_fleet_interface::CANCELLED,
+    ] {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.finish_tick();
+        let cycle = core.charge_assignments.get_mut(&robot).unwrap();
+        cycle.stage = ChargeStage::EnRoute;
+        let (trip, charger) = (cycle.nav_task, cycle.charger.clone());
+        core.read_back.insert(trip, 0);
+        let let_go = RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: trip,
+            attempt: 0,
+            error: error.to_owned(),
+            door: None,
+            handshake: None,
+        };
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, false, 0.2, vec![let_go])]);
+        core.finish_tick();
+        assert!(
+            standing(&core, CHARGE_FAILED_CODE, robot).is_none(),
+            "{error}"
+        );
+        let cycle = &core.charge_assignments[&robot];
+        assert_eq!(cycle.charger, charger, "{error}");
+        assert_ne!(cycle.nav_task, trip, "{error}");
+    }
 }
 
 /// A robot sent round to its charger is judged by the way round it drives,

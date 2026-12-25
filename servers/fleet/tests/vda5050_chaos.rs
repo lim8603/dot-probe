@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::handover::{CANCELLED, PATH_DROPPED};
+use probe_fleet_interface::handover::{CANCELLED, PATH_DROPPED, ROUTE_UNKNOWN};
 use probe_fleet_interface::{
     AdapterAck, BundleNotice, DispatchReceipt, EMERGENCY_STOP, EquipmentStep, InitRobot, Interrupt,
     LayoutRef, RobotStateUpdated, RobotTaskEvent, TaskSpec, route_hash,
@@ -962,16 +962,15 @@ impl Play {
         let charged = job.spec.task_type == "charge" && error == CANCELLED;
         self.done_in_calm += u32::from(charged && self.calm());
         let done = self.truly_done.contains(&job.spec.task_id);
-        // An order with its action ahead cannot be told more after a restart.
-        let cannot_be_told = job.restored && job.spec.equipment.is_some();
-        // Nor can one of which the robot was told only a part.
-        let told_in_part = job.restored && self.most_nodes.is_some() && error == PATH_DROPPED;
+        // An order with its action ahead, or of which the robot was told only a part, cannot
+        // be told more after a restart: it is wanted back, with nothing of its work done.
+        let route_lost = job.restored && !done && error == ROUTE_UNKNOWN;
         // Nor can a restarted fleet always tell that a stop is over: it ends the work.
         let taken_for_stopped = job.restored && error == EMERGENCY_STOP;
         // A run before gave it up, and this one finds it cut short. Told as anything but
         // cancelled, the fleet fails work it only wanted back.
         let cut_short = job.restored && job.cancel_there && !done && error == CANCELLED;
-        let excused = cannot_be_told || told_in_part || taken_for_stopped || cut_short;
+        let excused = route_lost || taken_for_stopped || cut_short;
         // Every order it lets go of here it was told to: the fleet takes only that for its
         // own doing.
         let cancel = format!("{}.{}.", job.spec.task_id, job.spec.attempt);
@@ -979,7 +978,7 @@ impl Play {
         let mut listed = events.instant_action_states.iter();
         let told_to =
             listed.any(|a| a.action_type == "cancelOrder" && a.action_id.starts_with(&cancel));
-        if told_to && error == PATH_DROPPED && !cannot_be_told && !told_in_part {
+        if told_to && error == PATH_DROPPED {
             self.job = Some(job);
             self.fail("an order the fleet called off is told as let go by the robot");
         }

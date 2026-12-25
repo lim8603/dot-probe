@@ -491,12 +491,14 @@ impl OrderBook {
     #[must_use]
     pub fn resumed(state: &State) -> Option<Self> {
         let Named { last, end, .. } = named(&state.order_id)?;
-        let at = state.last_node_sequence_id / 2;
         let left = || state.node_states.iter().map(|n| n.sequence_id / 2);
         let next = left().min();
-        if last > MOST_NODES || left().max().unwrap_or(at) > last {
+        if last > MOST_NODES || left().max().is_some_and(|furthest| furthest > last) {
             return None;
         }
+        // A number past the end is one of the order before: it traversed none of this one.
+        let at = state.last_node_sequence_id / 2;
+        let at = if at > last { 0 } else { at };
         let traversed = next.map_or(at, |next| next.saturating_sub(1));
         let until = state
             .node_states
@@ -779,6 +781,17 @@ impl OrderBook {
         }
     }
 
+    /// Whether `state`'s robot drives an order of this id by another way: one sent before
+    /// under the same task and try, which got there after all.
+    #[must_use]
+    pub fn goes_another_way_in(&self, state: &State) -> bool {
+        state.order_id == self.id
+            && state.node_states.iter().any(|left| {
+                let node = self.route.nodes.get((left.sequence_id / 2) as usize);
+                node.is_none_or(|node| node.id != left.node_id)
+            })
+    }
+
     /// Reads a report and says what became of the order.
     pub fn read(&mut self, state: &State) -> Outcome {
         if state.order_id != self.id {
@@ -837,13 +850,25 @@ impl OrderBook {
             && let Some(through) = through_with(state, &self.id, CANCEL)
         {
             let over = through && !busy && !state.driving;
+            // Refused, it was not what ended the work that failed.
+            let mut asked = asks(state, &self.id, CANCEL);
+            if over
+                && !asked.any(|status| status == ActionStatus::Finished)
+                && let Some(why) = self.failure(state)
+            {
+                return Outcome::Failed(why);
+            }
             return if over {
                 Outcome::Cancelled
             } else {
                 Outcome::UnderWay
             };
         }
-        if let Some(why) = self.failure(state) {
+        // Told by the run before to give the order up, a robot says that what it had yet to
+        // begin failed. It is read once the robot is through with that.
+        let mut asked = asks(state, &self.id, CANCEL);
+        let giving_up = !cleared && asked.any(|status| status != ActionStatus::Failed);
+        if !giving_up && let Some(why) = self.failure(state) {
             return Outcome::Failed(why);
         }
         if cleared && !self.arrived(state) {
@@ -968,9 +993,14 @@ impl OrderBook {
     }
 
     fn arrived(&self, state: &State) -> bool {
-        let end = &self.route.nodes[self.last as usize];
-        state.last_node_id == end.id
-            && (self.last == 0 || state.last_node_sequence_id == 2 * self.last)
+        let end = &self.route.nodes[self.last as usize].id;
+        // The end of an order taken up from a report may be known by its mark alone.
+        let there = if end.is_empty() {
+            named(&self.id).is_some_and(|named| named.end == mark(&state.last_node_id))
+        } else {
+            state.last_node_id == *end
+        };
+        there && (self.last == 0 || state.last_node_sequence_id == 2 * self.last)
     }
 
     fn all_actions(&self, state: &State, status: ActionStatus) -> bool {
