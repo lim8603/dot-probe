@@ -36,8 +36,8 @@ struct Unanswered {
     tasks: BTreeSet<Uuid>,
 }
 
-/// The kind of row holding the way a robot not heard from was let drive of a
-/// route that ended meanwhile ([`UnheardWay`]).
+/// The kind of row holding the way a robot may be driving ([`UnheardWay`]): what a
+/// restart keeps for it until it is heard.
 pub(super) const UNHEARD_WAY: &str = "unheard_way";
 
 /// The kind of row holding what the fleet remembers of a robot's last
@@ -259,9 +259,9 @@ impl FleetCore {
             .into_iter()
             .filter_map(|(robot, doors)| row(robot, DOOR_OPEN, &doors));
         let ways = self
-            .unheard_ways
-            .iter()
-            .filter_map(|(robot, way)| row(*robot, UNHEARD_WAY, way));
+            .ways_driven()
+            .into_iter()
+            .filter_map(|(robot, way)| row(robot, UNHEARD_WAY, &way));
         let charges = self
             .charge_memories()
             .into_iter()
@@ -275,6 +275,31 @@ impl FleetCore {
             .collect();
         rows.sort_unstable_by(|a, b| (a.robot_id, &a.kind).cmp(&(b.robot_id, &b.kind)));
         rows
+    }
+
+    /// The way each robot may be driving should the fleet end now: the whole of the
+    /// route held for it, or the way kept for one not heard from.
+    ///
+    /// The whole route, not the release: a release reaches the robot before the ledger
+    /// holds it, so the one read back may fall short of where the robot was let drive.
+    /// Written with the tick that sends the route, it is there however soon after the
+    /// fleet ends, the robot's answer in or not.
+    fn ways_driven(&self) -> HashMap<Uuid, UnheardWay> {
+        let mut ways = self.unheard_ways.clone();
+        for (robot, route) in &self.routes {
+            let (Some(head), Some(until)) =
+                (self.route_heads.get(robot), route.len().checked_sub(1))
+            else {
+                continue;
+            };
+            let way = UnheardWay {
+                task: head.task,
+                route: route.clone(),
+                until,
+            };
+            ways.insert(*robot, way);
+        }
+        ways
     }
 
     /// The doors left open whose alarm stands, by the robot that left each.
@@ -448,7 +473,9 @@ impl FleetCore {
                 },
                 UNHEARD_WAY => match serde_json::from_value::<UnheardWay>(row.body) {
                     Ok(way) => {
-                        if !self.unheard_ways.contains_key(&robot) {
+                        if !self.unheard_ways.contains_key(&robot)
+                            && !self.routes.contains_key(&robot)
+                        {
                             let deadline =
                                 (!self.awaiting_handover).then(|| self.claim_deadline_ms());
                             self.unheard_ways.insert(robot, way);

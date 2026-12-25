@@ -442,11 +442,12 @@ impl RouteRelease {
     }
 }
 
-/// The way a robot not heard from was let drive of a route that ended while it
-/// was not heard: the route, the task it was for and the furthest index let
-/// go. Its task ended, but the robot may not have heard it end and drives on to
-/// the end of what it was let drive; node holds keep that way until the robot
-/// is heard and no longer runs the task. See ADR-103.
+/// The way a robot not heard from may be driving: the route, the task it is for and
+/// the furthest index let go. Its task ended while it was not heard, and it may not
+/// have heard it end and drives on to the end of what it was let drive; or the fleet
+/// was restarted, and what the robot was let drive is read back before the robot is
+/// heard. Node holds keep that way until the robot is heard and no longer runs the
+/// task. See ADR-103.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct UnheardWay {
     task: Uuid,

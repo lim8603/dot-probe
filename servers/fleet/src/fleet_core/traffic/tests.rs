@@ -272,6 +272,41 @@ fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
     );
 }
 
+/// A restart keeps the way of a robot that was heard to the end as well: the route it
+/// was sent on, all of it, until it is heard without the task, or has the route taken
+/// back for it. So it does with the answer to the dispatch still out.
+#[test]
+fn a_restart_keeps_the_way_each_robot_was_sent_on() {
+    let (mut before, robot, at) = unheard_way_scene();
+    before.keep_unheard_ways(std::slice::from_ref(&at));
+    let whole = before.routes[&robot].clone();
+    before.releases.get_mut(&robot).expect("a release").until = 0;
+    let (mut core, _, _) = unheard_way_scene();
+    core.clear_route(robot);
+    core.releases.clear();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, &[]));
+    let way = &core.unheard_ways[&robot];
+    assert_eq!((&way.route, way.until), (&whole, whole.len() - 1));
+
+    let registered = RobotInput {
+        heard: false,
+        reported_executing: None,
+        reported_task: None,
+        ..at.clone()
+    };
+    core.keep_unheard_ways(std::slice::from_ref(&registered));
+    assert!(holds_n4(&mut core, &registered), "not yet heard");
+    core.keep_unheard_ways(std::slice::from_ref(&at));
+    assert!(holds_n4(&mut core, &at), "heard on the task");
+    let off = RobotInput {
+        heard: true,
+        ..registered
+    };
+    core.keep_unheard_ways(std::slice::from_ref(&off));
+    assert!(!holds_n4(&mut core, &off), "heard without it");
+}
+
 /// A robot that drives by releases, called back for work on its way to a
 /// wait node, is not stopped where it is: its release grows no further, and
 /// its move is cancelled once it stands at the node its release ends at.
