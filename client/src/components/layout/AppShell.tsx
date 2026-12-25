@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { Box, Toolbar } from '@mui/material';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAppSelector } from '../../app/hooks';
@@ -24,7 +25,9 @@ export default function AppShell() {
   if (isFullScreenPath(location.pathname)) {
     return (
       <Box component="main" sx={{ height: '100vh', overflow: 'hidden' }}>
-        <Outlet />
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </Box>
     );
   }
@@ -54,7 +57,10 @@ export default function AppShell() {
           <Toolbar variant="dense" />
           <Breadcrumb />
           <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
-            <Outlet />
+            {/* A screen still being fetched leaves its place empty; the shell stays. */}
+            <Suspense fallback={null}>
+              <Outlet />
+            </Suspense>
           </Box>
         </Box>
       </Box>

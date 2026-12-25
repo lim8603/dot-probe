@@ -126,7 +126,7 @@ import { loadPickedLive, pickLive, savePickedLive, useLiveSolutions } from './us
 import RunningSolutionPicker from './RunningSolutionPicker';
 import { useSeedPoses } from './useSeedPoses';
 import { robotKind, robotNameOf, seedsToApply } from './robotRecords';
-import { robotTopAlarm } from './robotStatus';
+import { robotTopAlarm, topAlarmGrades } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { speedCapMark } from './speedCap';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
@@ -785,6 +785,7 @@ export default function FleetView() {
     [liveHeld],
   );
 
+  const alarmGrades = useMemo(() => topAlarmGrades(displayAlarms), [displayAlarms]);
   const markers = useMemo<RobotMarker[]>(
     () =>
       displayRobots.flatMap((robot) => {
@@ -807,10 +808,11 @@ export default function FleetView() {
             payload: payloadMark(robotPayload(robot, displayAlarms)),
             kind: robotKind(robot.robotId, seedStore.entries, kindOfModel),
             speedCap: speedCapMark(robot.speedCapMps),
+            alarmGrade: alarmGrades.get(robot.robotId) ?? null,
           },
         ];
       }),
-    [displayRobots, heldByRobot, displayAlarms, seedStore.entries, kindOfModel],
+    [displayRobots, heldByRobot, displayAlarms, alarmGrades, seedStore.entries, kindOfModel],
   );
 
   // Full state for the popup; markers carry only what drawing needs, so they lack battery and mode.

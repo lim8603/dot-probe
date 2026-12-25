@@ -150,4 +150,7 @@ listenerMiddleware.startListening({
   },
 });
 const savedLanguage = store.getState().auth.user?.language;
-if (savedLanguage) void i18n.changeLanguage(savedLanguage);
+/** Settles once a saved session's language is on: the first render waits for it rather than flash Korean. */
+export const savedLanguageShown: Promise<unknown> = savedLanguage
+  ? i18n.changeLanguage(savedLanguage)
+  : Promise.resolve();

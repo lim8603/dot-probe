@@ -179,6 +179,15 @@ export function robotTopAlarm(alarms: readonly AlarmLive[], robotId: string): Al
   return top;
 }
 
+/** Each alarm source's highest standing grade, for a view that marks every robot at once. */
+export function topAlarmGrades(alarms: readonly AlarmLive[]): Map<string, string> {
+  const grades = new Map<string, string>();
+  for (const { source, grade } of alarms) {
+    if (alarmGradeRank(grade) > alarmGradeRank(grades.get(source))) grades.set(source, grade);
+  }
+  return grades;
+}
+
 /**
  * How full the gauge's arc is: the reported speed over the gauge's end ({@link gaugeScale}), clamped
  * to the arc.

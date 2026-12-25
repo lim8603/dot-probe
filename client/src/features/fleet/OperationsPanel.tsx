@@ -50,6 +50,8 @@ import {
 import { recordedWallMs } from './fleetOpsHistory';
 import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus } from './fleetTypes';
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
+import { groupAlarmQueues } from './alarmQueues';
+import AlarmQueueRow, { AlarmGradeChip } from './AlarmQueueRow';
 import { alarmSentence, alarmSubject, eventDetail, eventHeadline, formatElapsed } from './alarmText';
 import { HeldList } from './HeldMissions';
 import OrderList from './OrderList';
@@ -724,6 +726,8 @@ export default function OperationsPanel({
         ) : standingShown !== null ? (
           <ActiveAlarmList
             alarms={standingShown}
+            allAlarms={activeAlarms}
+            robots={allRobots}
             nowMs={nowMs}
             robotName={robotName}
             selectedRobotId={selectedRobotId}
@@ -838,6 +842,8 @@ export default function OperationsPanel({
  */
 function ActiveAlarmList({
   alarms,
+  allAlarms,
+  robots,
   nowMs,
   robotName,
   selectedRobotId,
@@ -848,6 +854,9 @@ function ActiveAlarmList({
   onOpenCrashLoop,
 }: {
   alarms: AlarmLive[];
+  /** Every standing alarm, where `alarms` may be one severity of them. */
+  allAlarms: AlarmLive[];
+  robots: Robot[];
   nowMs: number | null;
   robotName: (robotId: string) => string | null;
   selectedRobotId: string | null;
@@ -873,6 +882,7 @@ function ActiveAlarmList({
       ),
     [alarms],
   );
+  const entries = useMemo(() => groupAlarmQueues(sorted, robotName), [sorted, robotName]);
 
   if (sorted.length === 0 && software === null) {
     return (
@@ -882,16 +892,24 @@ function ActiveAlarmList({
 
   const fleetList = (
     <Stack spacing={0.75} role="list" aria-label={software ? t('alarm.software.fleetSource') : t('stats.active')}>
-      {sorted.map((alarm, i) => {
+      {entries.map((entry, i) => {
+        if (entry.queue) {
+          return (
+            <AlarmQueueRow
+              key={entry.queue.key}
+              queue={entry.queue}
+              robots={robots}
+              alarms={allAlarms}
+              nowMs={nowMs}
+              robotName={robotName}
+              selectedRobotId={selectedRobotId}
+              onPickRobot={onSelectRobot}
+            />
+          );
+        }
+        const { alarm } = entry;
         const mark = alarmGradeMark(alarm.grade);
-        // Unknown grades stay neutral; color comes from the tone, meaning from the grade text.
         const color = mark ? theme.palette[mark.tone].main : theme.palette.text.disabled;
-        // Fill, outline and ring keep the five grades apart even in greyscale: caution and danger =
-        // outline, warning and emergency = fill, critical = fill plus an outer ring. Color (yellow / red)
-        // comes from the tone separately.
-        const filled = alarm.grade === 'Warning' || alarm.grade === 'Emergency' || alarm.grade === 'Critical';
-        const ring = alarm.grade === 'Critical';
-        const label = mark ? t(mark.labelKey) : alarm.grade;
         const selected = alarm.source === selectedRobotId;
         const name = alarmSubject(t, alarm, robotName);
         const pick = () =>
@@ -928,30 +946,10 @@ function ActiveAlarmList({
             {/* Top line: grade, robot, whether someone must go (recovery), elapsed time */}
             <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
               {/* What a robot's alarm is about rides on the grade's tooltip, not the row. */}
-              <Tooltip
-                placement="top"
-                title={alarm.category ? t(`alarm.category.${alarm.category}`, { defaultValue: alarm.category }) : ''}
-              >
-                <Box
-                  component="span"
-                  sx={{
-                    flex: 'none',
-                    px: 0.75,
-                    height: 18,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    borderRadius: 1,
-                    fontSize: fs.badge,
-                    fontWeight: 700,
-                    color: filled ? theme.palette[mark ? mark.tone : 'error'].contrastText : color,
-                    bgcolor: filled ? color : 'transparent',
-                    border: filled ? 'none' : `1px solid ${color}`,
-                    boxShadow: ring ? `0 0 0 2px ${alpha(color, 0.4)}` : 'none',
-                  }}
-                >
-                  {label}
-                </Box>
-              </Tooltip>
+              <AlarmGradeChip
+                grade={alarm.grade}
+                tip={alarm.category ? t(`alarm.category.${alarm.category}`, { defaultValue: alarm.category }) : ''}
+              />
               <Typography noWrap sx={{ fontSize: fs.label, fontWeight: 600, minWidth: 0 }}>
                 {name}
               </Typography>

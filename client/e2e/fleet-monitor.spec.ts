@@ -361,6 +361,67 @@ test('monitor view - the alarm tab "active" shows the standing active set', asyn
   await expect(selected).toContainText('E2E-AMR-002');
 });
 
+test('monitor view - robots stopped behind one another are one alarm row, which names whom they wait behind', async ({ page }) => {
+  const robot = (n: number, status = 'Working') => ({
+    ...WORKING_ROBOT,
+    robot_id: `${n}0000000-0000-4000-8000-000000000000`,
+    serial_number: `E2E-Q-${n}`,
+    status,
+  });
+  const [front, second, third, fourth, alone, stopped] = [1, 2, 3, 4, 5, 6].map((n) => robot(n));
+  const stalled = (who: { robot_id: string }, holder: { serial_number: string }, raised: number) => ({
+    ...ACTIVE_ALARMS[0],
+    code: 'robot_drive_stalled',
+    source: who.robot_id,
+    raised_at_ms: raised,
+    params: { variant: 'traffic_node', limit_s: '30', nodes: 'n1', holders: holder.serial_number },
+  });
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [front, second, third, fourth, alone, stopped],
+      events: [],
+      alarms: [
+        { ...ACTIVE_ALARMS[0], source: alone.robot_id, raised_at_ms: 100 },
+        // Two stand in its way, and the second named is the one with an alarm of its own.
+        stalled(second, { serial_number: `${front.serial_number}, ${stopped.serial_number}` }, 1000),
+        stalled(third, second, 2000),
+        stalled(fourth, third, 3000),
+        { ...ACTIVE_ALARMS[1], source: stopped.robot_id, raised_at_ms: 500 },
+      ],
+    }),
+  );
+  await page.goto('/fleet');
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await page.locator('[data-chip="alarm"]').click();
+  const activeStat = opsPanel.locator('[data-stat="active"]');
+  await activeStat.click();
+
+  // Five alarms on three rows; the count stays the alarms'.
+  await expect(activeStat).toContainText('5');
+  const rows = opsPanel.getByRole('list', { name: ko.stats.active }).getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  const queue = opsPanel.locator('[data-alarm-queue]');
+  await expect(queue).toContainText(ko.alarm.queue.behind.replace('{{count}}', '3'));
+  // Both are named, the one with the alarm first, and why they wait is said in the row itself.
+  const fronts = queue.locator('[data-alarm-queue-front]');
+  await expect(fronts).toHaveCount(2);
+  await expect(fronts.nth(0)).toContainText(stopped.serial_number);
+  await expect(fronts.nth(0)).toContainText(ko.alarm.grade.Emergency);
+  await expect(fronts.nth(1)).toContainText(ko.alarm.queue.frontNoAlarm);
+  await expect(queue).toContainText('허가받았습니다');
+  for (const waiting of [second, third, fourth]) {
+    await expect(queue.getByRole('button', { name: waiting.serial_number, exact: true })).toBeVisible();
+  }
+
+  // A name goes to that robot, the row itself to the one at the front.
+  await queue.getByRole('button', { name: third.serial_number, exact: true }).click();
+  await expect(queue.getByRole('button', { name: third.serial_number, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await queue.getByText(ko.alarm.queue.frontNoAlarm).click();
+  await page.locator('[data-chip="robot"]').click();
+  await expect(page.getByRole('option', { selected: true })).toContainText(stopped.serial_number);
+});
+
 test('monitor view - the timeline is seeded from recorded history on connect', async ({ page }) => {
   // The live frame has no alarm events; any pre-connect alarm can only come from the seed.
   await mockFleetSocket(page, frame({ events: [] }));
@@ -1893,6 +1954,275 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
  * must still reach the canvas. Holding the overlay until the background version has answered
  * forces that order.
  */
+/** What the monitor draws for a robot, or for one kind of site object, at a given metres per pixel. */
+async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, resolution: number) {
+  return page.evaluate(
+    ([from, key, res]) => {
+      type Color = string | number[] | CanvasPattern;
+      interface DrawnStyle {
+        getZIndex(): number | undefined;
+        getText(): { getText(): string; getOffsetY(): number } | null;
+        getStroke(): { getColor(): Color; getLineDash(): number[] | null } | null;
+        getFill(): { getColor(): Color } | null;
+        getImage(): { getSrc?(): string | undefined; getRotation(): number } | null;
+      }
+      interface Source {
+        getFeatures(): Array<{ get(key: string): unknown }>;
+      }
+      const hook = (
+        window as unknown as {
+          __probeLayoutTest?: Record<string, Source> & {
+            map: { getLayers(): { getArray(): Array<{ getSource?(): unknown; getStyleFunction?(): (f: unknown, r: number) => DrawnStyle | DrawnStyle[] }> } };
+          };
+        }
+      ).__probeLayoutTest;
+      const feature = hook?.[from].getFeatures().find((f) => f.get('featureId') === key);
+      const layer = hook?.map.getLayers().getArray().find((l) => l.getSource?.() === hook[from]);
+      if (!feature || !layer?.getStyleFunction) return null;
+      return [layer.getStyleFunction()(feature, res)].flat().map((style) => ({
+        z: style.getZIndex() ?? 0,
+        text: style.getText()?.getText() ?? null,
+        // How far above the robot the text stands, px.
+        lift: -(style.getText()?.getOffsetY() ?? 0),
+        stroke: String(style.getStroke()?.getColor() ?? ''),
+        dashed: Boolean(style.getStroke()?.getLineDash()?.length),
+        patterned: style.getFill()?.getColor() instanceof CanvasPattern,
+        icon: style.getImage()?.getSrc?.() ?? null,
+        turned: style.getImage()?.getRotation() ?? 0,
+      }));
+    },
+    [source, id, resolution] as const,
+  );
+}
+
+/**
+ * The robots whose names are on the map now. A style only asks for a name: the map drops it where it
+ * would cover something, so this reads the boxes the last frame gave room to. A robot's own outline has
+ * one as well, and is told apart by holding the robot's centre.
+ */
+async function namedOnMap(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      new Promise<string[]>((done) => {
+        interface Placed {
+          minX: number;
+          minY: number;
+          maxX: number;
+          maxY: number;
+          value: { get(key: string): unknown; getGeometry(): { getCoordinates(): number[] } };
+        }
+        interface Frame {
+          pixelRatio: number;
+          declutter: Record<string, { all(): Placed[] }> | null;
+        }
+        const { map } = (
+          window as unknown as {
+            __probeLayoutTest: {
+              map: {
+                once(type: 'postrender', listener: (event: { frameState: Frame | null }) => void): void;
+                render(): void;
+                getPixelFromCoordinate(c: number[]): number[];
+              };
+            };
+          }
+        ).__probeLayoutTest;
+        map.once('postrender', ({ frameState }) => {
+          const names = new Set<string>();
+          for (const box of Object.values(frameState?.declutter ?? {}).flatMap((tree) => tree.all())) {
+            if (box.value.get('featureKind') !== 'robot') continue;
+            const [x, y] = map.getPixelFromCoordinate(box.value.getGeometry().getCoordinates()).map((v) => v * frameState!.pixelRatio);
+            const around = box.minX <= x && x <= box.maxX && box.minY <= y && y <= box.maxY;
+            if (!around) names.add(box.value.get('featureId') as string);
+          }
+          done([...names].sort());
+        });
+        map.render();
+      }),
+  );
+}
+
+test('monitor map - a robot with an alarm is drawn over the others and named above a caution', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const calm = { ...WORKING_ROBOT, x: 3, y: 2 };
+  // Working, as most robots with an alarm are: the disc's colour says nothing of it.
+  const warned = { ...WORKING_ROBOT, robot_id: '44444444-4444-4444-4444-444444444444', serial_number: 'E2E-AMR-004', x: 7, y: 4 };
+  const urgent = { ...FAULT_ROBOT, x: 5, y: 1 };
+  const cautioned = { ...WORKING_ROBOT, robot_id: '55555555-5555-5555-5555-555555555555', serial_number: 'E2E-AMR-005', x: 6, y: 2 };
+  const alarm = (source: string, grade: string) => ({ ...ACTIVE_ALARMS[0], source, grade });
+  await mockFleetSocket(
+    page,
+    frame({
+      robots: [calm, warned, urgent, cautioned],
+      events: [],
+      alarms: [alarm(warned.robot_id, 'Warning'), alarm(urgent.robot_id, 'Emergency'), alarm(cautioned.robot_id, 'Caution')],
+    }),
+  );
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  const drawn = async (robot: { robot_id: string }) => (await drawnOnMap(page, 'robots', robot.robot_id, 0.5)) ?? [];
+  const top = async (robot: { robot_id: string }) => Math.max(0, ...(await drawn(robot)).map((style) => style.z));
+  const names = async (robot: { robot_id: string }) =>
+    (await drawn(robot)).flatMap((style) => (style.text === null ? [] : [{ text: style.text, raised: style.z > 0 }]));
+  await expect.poll(async () => (await drawn(warned)).length).toBeGreaterThan(0);
+
+  // Higher grades over lower ones, and any alarm over none.
+  const order = [await top(calm), await top(cautioned), await top(warned), await top(urgent)];
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(new Set(order).size).toBe(4);
+  // One name each. The alarmed ones carry theirs in the raised tag; a caution leaves the usual label.
+  for (const robot of [calm, cautioned, warned, urgent]) expect(await names(robot)).toHaveLength(1);
+  expect((await names(calm))[0].raised).toBe(false);
+  expect((await names(warned))[0]).toEqual({ text: '004', raised: true });
+  expect((await names(urgent))[0]).toEqual({ text: '002', raised: true });
+  // No name may cover a robot: every disc is placed, and drawn, before any of them.
+  const labelTop = Math.max(...(await Promise.all([calm, cautioned, warned, urgent].map(drawn))).flat().filter((s) => s.text).map((s) => s.z));
+  for (const robot of [calm, cautioned, warned, urgent]) expect(await top(robot)).toBeGreaterThan(labelTop);
+  // Standing apart, all four have room for their names, with an alarm or without.
+  await expect.poll(() => namedOnMap(page)).toEqual([calm, cautioned, warned, urgent].map((r) => r.robot_id).sort());
+});
+
+test('monitor map - a press on a robot standing where a higher alarm would put its name picks that robot', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const warned = { ...WORKING_ROBOT, x: 5, y: 3 };
+  const cautioned = { ...READY_ROBOT, x: 5, y: 3 };
+  const seen = (robots: unknown[], standing = true) =>
+    frame({
+      robots,
+      events: [],
+      alarms: !standing ? [] : [
+        { ...ACTIVE_ALARMS[0], source: warned.robot_id, grade: 'Warning' },
+        { ...ACTIVE_ALARMS[0], source: cautioned.robot_id, grade: 'Caution' },
+      ],
+    });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen([warned], false));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  // The neighbour stands north of it by exactly as much as the name does, whatever size that is drawn at.
+  await pagePoint(page, warned.x, warned.y);
+  const { resolution } = await mapView(page);
+  const tagLift = async () =>
+    (await drawnOnMap(page, 'robots', warned.robot_id, resolution))?.find((style) => style.text)?.lift ?? 0;
+  // Its name is under it until the alarm comes, though it stands still meanwhile.
+  await expect.poll(tagLift).toBeLessThan(0);
+  socket!.send(seen([warned]));
+  await expect.poll(tagLift).toBeGreaterThan(0);
+  await expect.poll(() => namedOnMap(page)).toContain(warned.robot_id);
+  cautioned.y += (await tagLift()) * resolution;
+  socket!.send(seen([warned, cautioned]));
+  await expect
+    .poll(async () => (await drawnOnMap(page, 'robots', cautioned.robot_id, resolution))?.length ?? 0)
+    .toBeGreaterThan(0);
+  await expect.poll(() => namedOnMap(page)).not.toContain(warned.robot_id);
+
+  const at = await pagePoint(page, cautioned.x, cautioned.y);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator('[data-popup-head]')).toContainText(cautioned.serial_number);
+});
+
+test('monitor map - a robot standing still is drawn anew when its state, alarm, load, heading, pick or theme changes', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const robot = { ...WORKING_ROBOT, x: 5, y: 3 };
+  const alarm = (grade: string) => ({ alarms: [{ ...ACTIVE_ALARMS[0], source: robot.robot_id, grade }] });
+  const seen = (change: object = {}, rest: object = {}) => frame({ robots: [{ ...robot, ...change }], events: [], ...rest });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen());
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  // At the map's own resolution, where a kept drawing would be found.
+  await pagePoint(page, robot.x, robot.y);
+  const { resolution } = await mapView(page);
+  const look = async () => JSON.stringify(await drawnOnMap(page, 'robots', robot.robot_id, resolution));
+  await expect.poll(look).toContain('003');
+  const plain = await look();
+
+  // Each change is one frame, and the frame after it takes the change back.
+  const looks = new Set([plain]);
+  for (const changed of [
+    seen({ status: 'Fault' }),
+    seen({}, alarm('Caution')),
+    seen({}, alarm('Warning')),
+    seen({}, alarm('Critical')),
+    seen({ payload_aboard: true }),
+    seen({ enabled: false }),
+    seen({ theta: Math.PI / 2 }),
+  ]) {
+    socket!.send(changed);
+    await expect.poll(look).not.toBe(plain);
+    looks.add(await look());
+    socket!.send(seen());
+    await expect.poll(look).toBe(plain);
+  }
+  // And no two of them look alike.
+  expect(looks.size).toBe(8);
+
+  await page.getByRole('button', { name: new RegExp(`${common.theme.toggleLight}|${common.theme.toggleDark}`) }).click();
+  await expect.poll(look).not.toBe(plain);
+  const themed = await look();
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, robot.serial_number).click();
+  await expect.poll(look).not.toBe(themed);
+});
+
+test('monitor map - seen whole the site is drawn neutral, and close in its zones take their colours back', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const zone = (id: string, taxonomy: string) => ({
+    id,
+    name: id,
+    taxonomy,
+    polygon: [[1, 1], [3, 1], [3, 3], [1, 3]],
+  });
+  await page.route('**/api/v1/solutions/*/overlay', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { data: { zones: unknown[] } };
+    body.data.zones = [zone('z-route', 'route'), zone('z-barred', 'restricted')];
+    await route.fulfill({ response, json: body });
+  });
+  await mockFleetSocket(page, frame({ events: [] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  const outline = async (id: string, resolution: number) => (await drawnOnMap(page, 'zones', id, resolution))?.[0] ?? null;
+  await expect.poll(() => outline('z-route', 1)).not.toBeNull();
+
+  const [whole, close] = [await outline('z-route', 1), await outline('z-route', 0.05)];
+  expect(whole!.stroke).not.toBe(close!.stroke);
+  // Never red, which is an alarm's here, nor dashed, which says out of use.
+  for (const resolution of [1, 0.05]) {
+    const barred = await outline('z-barred', resolution);
+    expect(barred!.patterned).toBe(true);
+    expect(barred!.dashed).toBe(false);
+    expect(barred!.stroke).not.toBe(close!.stroke);
+  }
+});
+
 test('monitor view - an overlay that arrives after the map still draws its zones', async ({
   page,
   request,
@@ -3997,15 +4327,17 @@ test('monitor - a door left open: the alarm row opens the door, which a person c
 });
 
 /** The view the map shows now: centre in site metres and rotation in radians, through the dev hook. */
-async function mapView(page: Page): Promise<{ x: number; y: number; rotation: number }> {
+async function mapView(page: Page): Promise<{ x: number; y: number; rotation: number; resolution: number }> {
   return page.evaluate(() => {
     const view = (
       window as unknown as {
-        __probeLayoutTest: { map: { getView(): { getCenter(): number[]; getRotation(): number } } };
+        __probeLayoutTest: {
+          map: { getView(): { getCenter(): number[]; getRotation(): number; getResolution(): number } };
+        };
       }
     ).__probeLayoutTest.map.getView();
     const [x, y] = view.getCenter();
-    return { x, y, rotation: view.getRotation() };
+    return { x, y, rotation: view.getRotation(), resolution: view.getResolution() };
   });
 }
 
