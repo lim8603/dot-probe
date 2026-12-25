@@ -4,7 +4,7 @@ use probe_fleet_interface::handover::BundleNotice;
 use probe_fleet_interface::handover::{AnnouncedLimits, CONTRACT_VERSION};
 use probe_fleet_interface::{
     BUSY, CANCELLED, EMERGENCY_STOP, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, NOT_AUTOMATIC,
-    PATH_FAILED, PATH_REFUSED,
+    PATH_DROPPED, PATH_FAILED, PATH_REFUSED,
 };
 use probe_fleet_interface_conduit::{doors_to_pb, equipment_from_pb, equipment_to_pb, pb};
 use probe_robot::WorkStage;
@@ -175,7 +175,7 @@ fn layout(map: &str, bx: f64) -> (BundleNotice, Vec<u8>) {
 
 /// A layout on `map` whose node `B` is a dock this robot drives into forward from
 /// `A` and backs out of; its notice and bytes.
-fn docked(map: &str) -> (BundleNotice, Vec<u8>) {
+pub(super) fn docked(map: &str) -> (BundleNotice, Vec<u8>) {
     drawn_dock(map, 0.0, Some(std::f64::consts::PI))
 }
 
@@ -330,7 +330,11 @@ fn transfer_protocol() -> ProtocolBody {
     probe_world::protocol::seeded_body(SEED, "Probe standard transfer IR").unwrap()
 }
 
-fn pick(task: &str, protocol: Option<PinnedProtocol>, on: &BundleNotice) -> pb::DispatchRequest {
+pub(super) fn pick(
+    task: &str,
+    protocol: Option<PinnedProtocol>,
+    on: &BundleNotice,
+) -> pb::DispatchRequest {
     port_task(task, TransferDirection::Receive, protocol, on)
 }
 
@@ -386,7 +390,7 @@ fn charge(task: &str, on: &BundleNotice) -> pb::DispatchRequest {
     request
 }
 
-fn rf_protocol() -> PinnedProtocol {
+pub(super) fn rf_protocol() -> PinnedProtocol {
     PinnedProtocol::new("p-1".into(), 2, "RF".into(), false, transfer_protocol())
 }
 
@@ -1233,40 +1237,55 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
     use probe_robot::runtime::RuntimeEvent;
     use probe_robot::{LegFault, PathFault};
 
-    let on = layout("f1", 2.0);
-    for (ending, expected) in [
+    type Ending = fn(Uuid) -> RuntimeEvent;
+    let failed: Ending = |task_id| RuntimeEvent::NavigationFailed {
+        task_id,
+        fault: PathFault {
+            leg: 0,
+            fault: LegFault::Kinematics,
+        },
+        retried: false,
+    };
+    let endings: [(Ending, _); 7] = [
         (
-            RuntimeEvent::NavigationCompleted {
-                task_id: Uuid::nil(),
-            },
+            |task_id| RuntimeEvent::NavigationCompleted { task_id },
             Ok(super::mqtt::Driven::Completed {
                 marker_writes: None,
             }),
         ),
         (
-            RuntimeEvent::NavigationRefused {
-                task_id: Uuid::nil(),
-            },
+            |task_id| RuntimeEvent::NavigationRefused { task_id },
             Err(PATH_REFUSED),
         ),
+        (failed, Err(PATH_FAILED)),
         (
-            RuntimeEvent::NavigationFailed {
-                task_id: Uuid::nil(),
-                fault: PathFault {
-                    leg: 0,
-                    fault: LegFault::Kinematics,
-                },
-                retried: false,
-            },
-            Err(PATH_FAILED),
-        ),
-        (
-            RuntimeEvent::NavigationCancelled {
-                task_id: Uuid::nil(),
-            },
+            |task_id| RuntimeEvent::NavigationCancelled { task_id },
             Err(CANCELLED),
         ),
-    ] {
+        (
+            |task_id| RuntimeEvent::NavigationDropped {
+                task_id,
+                stop: RobotFaultState::EmergencyStop,
+            },
+            Err(EMERGENCY_STOP),
+        ),
+        (
+            |task_id| RuntimeEvent::NavigationDropped {
+                task_id,
+                stop: RobotFaultState::Fault,
+            },
+            Err(PATH_DROPPED),
+        ),
+        (
+            |task_id| RuntimeEvent::NavigationDropped {
+                task_id,
+                stop: RobotFaultState::None,
+            },
+            Err(PATH_DROPPED),
+        ),
+    ];
+    let on = layout("f1", 2.0);
+    for (ending, expected) in endings {
         let mut link = ready(&on);
         let Dispatch::Take(job) = link.offer(&navigate(&task(1), MISSION, &["B"], &on.0)) else {
             panic!("taken");
@@ -1274,43 +1293,23 @@ async fn a_path_that_ends_before_its_watcher_first_looks_still_ends_as_it_did() 
         let (events_tx, events) = tokio::sync::broadcast::channel(8);
         let (_duty_tx, duty) = tokio::sync::watch::channel(DutySample::START);
         // An earlier take's path ending first is not this one's.
-        events_tx
-            .send(RuntimeEvent::NavigationFailed {
-                task_id: Uuid::new_v4(),
-                fault: PathFault {
-                    leg: 0,
-                    fault: LegFault::Kinematics,
-                },
-                retried: false,
-            })
-            .unwrap();
+        events_tx.send(failed(Uuid::new_v4())).unwrap();
         // This path ended, and left the runtime, before the watcher started.
-        let ending = match ending {
-            RuntimeEvent::NavigationCompleted { .. } => RuntimeEvent::NavigationCompleted {
-                task_id: job.path_id,
-            },
-            RuntimeEvent::NavigationRefused { .. } => RuntimeEvent::NavigationRefused {
-                task_id: job.path_id,
-            },
-            RuntimeEvent::NavigationCancelled { .. } => RuntimeEvent::NavigationCancelled {
-                task_id: job.path_id,
-            },
-            _ => RuntimeEvent::NavigationFailed {
-                task_id: job.path_id,
-                fault: PathFault {
-                    leg: 0,
-                    fault: LegFault::Kinematics,
-                },
-                retried: false,
-            },
-        };
-        events_tx.send(ending).unwrap();
+        events_tx.send(ending(job.path_id)).unwrap();
         let link = std::sync::Mutex::new(link);
-        assert_eq!(
-            super::mqtt::watch_path(&link, &duty, events, job.run, job.path_id, None, &mut None)
-                .await,
-            expected
+        let mut unsettled = None;
+        let watch = super::mqtt::watch_path(
+            &link,
+            &duty,
+            events,
+            job.run,
+            job.path_id,
+            None,
+            &mut unsettled,
         );
+        // An ending it does not read would leave it watching for good.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), watch).await;
+        assert_eq!(ended, Ok(expected));
     }
 }
 

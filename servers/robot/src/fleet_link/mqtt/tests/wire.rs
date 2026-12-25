@@ -15,6 +15,7 @@ use probe_fleet_interface_conduit::{
     MAX_PACKET_BYTES, ack_topic, announce_topic, cmd_topic, event_topic, interrupt_ack_topic,
     state_topic,
 };
+use probe_robot::ActiveAlarms;
 use probe_robot::alarm::codes::FLEET_LINK_LOST;
 
 /// How long a test waits for what must come.
@@ -493,6 +494,184 @@ fn an_answer_goes_out_before_the_state_it_led_to_and_an_ending_after_it() {
             assert!(told < answered, "ending {told}, answer {answered}");
         }
         runtime.block_on(process.shutdown()).unwrap();
+    }
+}
+
+/// A robot started up on a layout whose `B` stands 100 m from it, and its seat,
+/// whose client never connects.
+struct Standing {
+    robot: Uuid,
+    on: BundleNotice,
+    process: RobotProcess,
+    seat: Arc<Seat>,
+    eventloop: rumqttc::EventLoop,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Standing {
+    fn new() -> Self {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let robot = Uuid::new_v4();
+        let on = layout(100.0);
+        let (process, link) = {
+            let _inside = runtime.enter();
+            process_and_link(robot, Some(&on), |_| {})
+        };
+        runtime
+            .block_on(process.send_command(ControlCommand::Initialize))
+            .unwrap();
+        started(&runtime, &process);
+        let (seat, eventloop) = queued_seat(link, &process, 64);
+        Self {
+            robot,
+            on: on.0,
+            process,
+            seat,
+            eventloop,
+            runtime,
+        }
+    }
+
+    fn send(&self, command: ControlCommand) {
+        self.runtime
+            .block_on(self.process.send_command(command))
+            .unwrap();
+    }
+
+    /// The fleet's cancel of `task`, which the robot answers as taken.
+    fn cancel(&mut self, task: Uuid) {
+        let cancel = pb::InterruptRequest {
+            request_id: Uuid::new_v4().to_string(),
+            kind: pb::InterruptKind::CancelTask.into(),
+            task_id: task.to_string(),
+            attempt: 1,
+            ..pb::InterruptRequest::default()
+        };
+        self.runtime
+            .block_on(self.seat.on_interrupt(&cancel.encode_to_vec()));
+    }
+
+    /// Waits until the seat told the fleet that `task` ended, and returns why.
+    fn why_ended(&mut self, task: Uuid) -> String {
+        let (events, task) = (event_topic(self.robot), task.to_string());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            for (topic, payload) in queued(&mut self.eventloop) {
+                if topic == events {
+                    let event = pb::RobotEvent::decode(payload.as_slice()).unwrap();
+                    let (of, why) = ended(&event).expect("an ending");
+                    assert_eq!(of, task);
+                    return why.to_owned();
+                }
+            }
+            assert!(Instant::now() < deadline, "the task never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn end(self) {
+        self.runtime.block_on(self.process.shutdown()).unwrap();
+    }
+}
+
+/// A robot stopped by its own emergency stop as its path starts ends the task by it,
+/// though the path came and went before its watch first saw it in the runtime.
+#[test]
+fn a_stop_as_the_path_starts_ends_the_task_by_it() {
+    let mut robot = Standing::new();
+    let task = Uuid::new_v4();
+    let dispatch = drive(task, Uuid::new_v4(), &robot.on).encode_to_vec();
+    robot.runtime.block_on(async {
+        robot.seat.on_dispatch(&dispatch).await;
+        robot
+            .process
+            .send_command(ControlCommand::EmergencyStop)
+            .await
+            .unwrap();
+    });
+    assert_eq!(robot.why_ended(task), EMERGENCY_STOP);
+    robot.end();
+}
+
+/// A cancel of a task whose path the runtime no longer holds, and whose end the
+/// robot's own watch missed, still ends it: the runtime answers every cancel.
+#[test]
+fn a_cancel_ends_a_task_whose_path_ended_unheard() {
+    let mut robot = Standing::new();
+    let task = Uuid::new_v4();
+    let dispatch = drive(task, Uuid::new_v4(), &robot.on);
+    let taken = robot.seat.link().take_dispatch(
+        &dispatch,
+        &robot.seat.feed.duty.borrow(),
+        &ActiveAlarms::NONE,
+    );
+    let crate::fleet_link::Dispatch::Take(job) = taken else {
+        panic!("expected the task taken, got {taken:?}");
+    };
+    for command in super::super::path_commands(&job).into_iter().flatten() {
+        robot.send(command);
+    }
+    robot.send(ControlCommand::EmergencyStop);
+    let mut duty = robot.process.async_handle.duty_rx.clone();
+    robot
+        .runtime
+        .block_on(async {
+            let stopped = |d: &probe_runtime::control_thread::DutySample| {
+                d.fault == probe_robot::RobotFaultState::EmergencyStop
+            };
+            tokio::time::timeout(PATIENCE, duty.wait_for(stopped)).await
+        })
+        .expect("the stop")
+        .unwrap();
+    // The watch hears only what comes from now on: the path's end is gone by.
+    std::thread::sleep(Duration::from_millis(200));
+    let events = robot.seat.feed.events.resubscribe();
+    let working = robot
+        .runtime
+        .spawn(Arc::clone(&robot.seat).run(*job, true, events, None));
+    robot.cancel(task);
+    assert_eq!(robot.why_ended(task), CANCELLED);
+    robot.runtime.block_on(working).unwrap();
+    robot.end();
+}
+
+/// A cancel that finds the path just driven to its end, before its watch read so,
+/// ends the task there: the robot, which answered the cancel as taken, goes on to
+/// neither the door nor the equipment the route leads to.
+#[test]
+fn a_cancel_as_the_path_ends_keeps_the_robot_from_the_work_after_it() {
+    use crate::fleet_link::tests::{
+        Offer as _, docked, door, pick, ready, rf_protocol, row, task, through_doors,
+    };
+    use probe_robot::runtime::RuntimeEvent;
+    let (doors_on, dock_on) = (row("f1"), docked("f1"));
+    let doors = [door("door-1", "B", "C", "RF")];
+    let past_a_door = through_doors(&["B", "C", "D"], &doors, &doors_on.0);
+    let at_a_port = pick(&task(1), Some(rf_protocol()), &dock_on.0);
+    for (work, on, msg) in [
+        ("a door", doors_on, past_a_door),
+        ("equipment", dock_on, at_a_port),
+    ] {
+        let mut robot = Standing::new();
+        let mut link = ready(&on);
+        let job = match link.offer(&msg) {
+            crate::fleet_link::Dispatch::Take(job) => *job,
+            other => panic!("{work}: expected the task taken, got {other:?}"),
+        };
+        let task = job.run.task;
+        *robot.seat.link() = link;
+        robot.robot = robot.seat.robot();
+        robot.cancel(task);
+        let (ends, events) = tokio::sync::broadcast::channel(8);
+        ends.send(RuntimeEvent::NavigationCompleted {
+            task_id: job.path_id,
+        })
+        .unwrap();
+        robot
+            .runtime
+            .block_on(Arc::clone(&robot.seat).run(job, true, events, None));
+        assert_eq!(robot.why_ended(task), CANCELLED, "{work}");
+        robot.end();
     }
 }
 

@@ -273,9 +273,20 @@ pub enum RuntimeEvent {
     /// returned to the caller says why.
     NavigationRefused { task_id: Uuid },
     /// The current navigation task was cancelled and the robot stands. A cancel
-    /// taken while the robot turned on the spot ends once the turn is finished;
-    /// any other ends at once. See ADR-106.
+    /// taken while the robot turned on the spot ends once the turn is finished,
+    /// one taken while it drove once it slowed to a stand; any other ends at once.
+    /// A cancel that finds the robot on no task names the task last sent to start:
+    /// it is over, and whoever asks missed how it ended. See ADR-106.
     NavigationCancelled { task_id: Uuid },
+    /// The robot let the current navigation task go short of its end, by no fault
+    /// of the path and no cancel: `stop` is the full stop latched then, or
+    /// [`RobotFaultState::None`] where start-up was asked for again under way. A
+    /// path may start and be let go between two looks at [`RobotRuntime::current_task`],
+    /// so only this event tells of it for certain.
+    NavigationDropped {
+        task_id: Uuid,
+        stop: RobotFaultState,
+    },
     /// A pausing alarm stopped the robot; it keeps its task and path (ADR-079
     /// Amendment 2). `code` is the first pausing alarm in catalog order.
     SafetyPaused { code: AlarmCode },
@@ -357,6 +368,9 @@ pub struct RobotRuntime {
     /// The task whose path the follower holds: kept once the path is driven, so
     /// its end stays readable until the next path starts.
     path_task_id: Option<Uuid>,
+    /// The task last sent to start, taken or refused, which a cancel that finds
+    /// none held names.
+    last_sent: Option<Uuid>,
     /// A release that came for a path before the path started, `(task, count)`:
     /// taken up when that path starts. See [`Self::release_path`].
     early_release: Option<(Uuid, usize)>,
@@ -531,6 +545,7 @@ impl RobotRuntime {
             current_task_id: None,
             cancel_after_turn: None,
             cancel_when_still: None,
+            last_sent: None,
             path_task_id: None,
             early_release: None,
             fleet_cap: (0, None),
@@ -1128,7 +1143,9 @@ impl RobotRuntime {
     ///
     /// Returns an error if not in `Initializing` state.
     pub fn initialize(&mut self) -> Result<(), RobotError> {
-        self.transition(RobotRunState::Idle)
+        self.transition(RobotRunState::Idle)?;
+        self.let_go(RobotFaultState::None);
+        Ok(())
     }
 
     /// Whether joystick input counts: only while the operating switch is on manual. The
@@ -1181,6 +1198,7 @@ impl RobotRuntime {
         task_id: Uuid,
         waypoints: Vec<Waypoint>,
     ) -> (Result<(), RobotError>, Vec<Waypoint>) {
+        self.last_sent = Some(task_id);
         // A path that comes while a cancel waits on a turn takes over from it, as it
         // would from the robot the cancel stood: the cancelled task ends first, once
         // the path is known to be taken. The turn moves the robot nowhere, and the
@@ -1320,24 +1338,31 @@ impl RobotRuntime {
     /// Ends all motion and work and latches `fault` until a person's reset.
     fn stop_and_latch(&mut self, fault: RobotFaultState) {
         self.latch(fault);
-        self.current_velocity = VelocityCommand::ZERO;
-        self.shaper.stop();
-        self.path_follower.clear();
-        self.work_stage = None;
-        self.holds.work = false;
-        self.current_task_id = None;
-        // A cancel the robot was finishing a turn or slowing down for ends with the
-        // stop.
-        if let Some(task_id) = self.take_waiting_cancel() {
-            self.pending_events
-                .push(RuntimeEvent::NavigationCancelled { task_id });
-        }
+        self.let_go(fault);
         // A stop is not a run state. The fault axis carries it and the run axis drops
         // to idle; neither fact hides the other.
         self.set_fault(fault);
         if self.run.is_active() {
             let _ = self.transition(RobotRunState::Idle);
         }
+    }
+
+    /// Stands the robot at once and lets its path and task go for `stop`, naming the
+    /// task once: cancelled when a cancel waited on it, as a cancel the robot was
+    /// finishing a turn or slowing down for ends with the stop, else dropped.
+    fn let_go(&mut self, stop: RobotFaultState) {
+        self.halt();
+        self.path_follower.clear();
+        self.work_stage = None;
+        self.holds.work = false;
+        let cancelled = self.take_waiting_cancel();
+        let held = self.current_task_id.take();
+        let ended = match (cancelled, held) {
+            (Some(task_id), _) => RuntimeEvent::NavigationCancelled { task_id },
+            (None, Some(task_id)) => RuntimeEvent::NavigationDropped { task_id, stop },
+            (None, None) => return,
+        };
+        self.pending_events.push(ended);
     }
 
     /// Raises the alarm that keeps `fault` standing once its cause goes away:
@@ -1421,7 +1446,8 @@ impl RobotRuntime {
     }
 
     /// Cancels the current task: the robot stands, back to Idle, and
-    /// [`RuntimeEvent::NavigationCancelled`] names the task.
+    /// [`RuntimeEvent::NavigationCancelled`] names the task. On no task, it names
+    /// the one last sent to start, so a cancel is always answered.
     ///
     /// A robot turning on the spot finishes the turn first and only then stands, a
     /// turn a safety pause held up included: stopped mid-turn it faces along no
@@ -1471,7 +1497,7 @@ impl RobotRuntime {
         self.holds.work = false;
         self.current_velocity = VelocityCommand::ZERO;
         self.shaper.stop();
-        if let Some(task_id) = self.current_task_id.take() {
+        if let Some(task_id) = self.current_task_id.take().or(self.last_sent) {
             self.pending_events
                 .push(RuntimeEvent::NavigationCancelled { task_id });
         }
@@ -2014,17 +2040,11 @@ impl RobotRuntime {
             self.latch_critical(&active);
             if self.stop_rises_to(due) {
                 self.start_warning.stand();
-                self.halt();
-                // A cancel the robot was finishing a turn or slowing down for ends
-                // where the stop holds it.
+                // A called-off path's motion is not what a field stop resumes.
                 if self.cancel_after_turn.is_some() || self.cancel_when_still.is_some() {
-                    self.drop_task();
+                    self.path_command = None;
                 }
-                self.latch(due);
-                self.set_fault(due);
-                if self.run.is_active() {
-                    let _ = self.transition(RobotRunState::Idle);
-                }
+                self.stop_and_latch(due);
                 self.interrupt_steer_check();
                 return;
             }
@@ -2750,6 +2770,139 @@ mod tests {
         rt.emergency_stop();
         assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
         assert!(rt.current_velocity().is_stopped());
+    }
+
+    /// The tasks `events` name as over, with how: the stop a dropped one was let go
+    /// for, `None` for a cancelled one. Any other end fails the test.
+    fn endings(events: &[RuntimeEvent]) -> Vec<(Uuid, Option<RobotFaultState>)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                RuntimeEvent::NavigationDropped { task_id, stop } => Some((*task_id, Some(*stop))),
+                RuntimeEvent::NavigationCancelled { task_id } => Some((*task_id, None)),
+                RuntimeEvent::NavigationCompleted { .. }
+                | RuntimeEvent::NavigationFailed { .. }
+                | RuntimeEvent::NavigationRefused { .. } => panic!("ended by {e:?}"),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// However the runtime lets a path go short of its end, it holds neither the task
+    /// nor the path after, and names the task exactly once: with the stop that ended
+    /// it, or as cancelled where a cancel waited on it. Read off
+    /// [`RobotRuntime::current_task`] alone, a path that came and went between two
+    /// looks would never be known to be over.
+    #[test]
+    fn a_path_let_go_is_named_once_with_what_ended_it() {
+        type End = fn(&mut RobotRuntime) -> Vec<RuntimeEvent>;
+        let ways: [(&str, End, Option<RobotFaultState>); 7] = [
+            (
+                "an emergency stop",
+                |rt| {
+                    rt.emergency_stop();
+                    rt.drain_events()
+                },
+                Some(RobotFaultState::EmergencyStop),
+            ),
+            (
+                "a critical alarm of the safety loop",
+                |rt| {
+                    let mut alarms = ActiveAlarms::NONE;
+                    alarms.raise(codes::BRAKE_ENGAGE_TIMEOUT);
+                    rt.full_stop(&alarms);
+                    rt.drain_events()
+                },
+                Some(RobotFaultState::Fault),
+            ),
+            (
+                "an emergency the runtime finds in its own tick",
+                |rt| {
+                    rt.battery = 0.01;
+                    rt.tick(20)
+                },
+                Some(RobotFaultState::EmergencyStop),
+            ),
+            (
+                "a critical alarm first read in the tick",
+                |rt| {
+                    let mut alarms = ActiveAlarms::NONE;
+                    alarms.raise(codes::BRAKE_ENGAGE_TIMEOUT);
+                    let mut events = Vec::new();
+                    rt.tick_into(20, MotionEnvelope::UNRESTRICTED, &alarms, |e| {
+                        events.push(e);
+                    });
+                    events
+                },
+                Some(RobotFaultState::Fault),
+            ),
+            (
+                "start-up asked for again",
+                |rt| {
+                    rt.initialize().unwrap();
+                    rt.drain_events()
+                },
+                Some(RobotFaultState::None),
+            ),
+            (
+                "an emergency stop on a cancel that slows the robot",
+                |rt| {
+                    rt.cancel_task();
+                    rt.emergency_stop();
+                    rt.drain_events()
+                },
+                None,
+            ),
+            (
+                "an emergency in the tick on a cancel that slows the robot",
+                |rt| {
+                    rt.cancel_task();
+                    rt.battery = 0.01;
+                    rt.tick(20)
+                },
+                None,
+            ),
+        ];
+        for (way, end, stop) in ways {
+            let mut rt = make_runtime();
+            let task = under_way(&mut rt, 0.3);
+            rt.drain_events();
+            let mut events = end(&mut rt);
+            for _ in 0..5 {
+                events.extend(rt.tick(20));
+            }
+            assert_eq!(endings(&events), [(task, stop)], "{way}");
+            assert_eq!(rt.current_task(), None, "{way}");
+            assert_eq!(rt.path_progress(), None, "{way}");
+            assert_eq!(rt.run_state(), RobotRunState::Idle, "{way}");
+            assert!(rt.current_velocity().is_stopped(), "{way}");
+        }
+    }
+
+    /// A cancel that finds the robot on no task names the one last sent to start,
+    /// taken or refused: whoever asks holds a task whose end it missed. Before any
+    /// was sent there is none to name.
+    #[test]
+    fn a_cancel_on_no_task_names_the_one_last_sent_to_start() {
+        let mut rt = make_runtime();
+        rt.drain_events();
+        rt.cancel_task();
+        assert!(endings(&rt.drain_events()).is_empty(), "none sent yet");
+
+        let task = under_way(&mut rt, 0.3);
+        rt.emergency_stop();
+        rt.drain_events();
+        rt.cancel_task();
+        assert_eq!(endings(&rt.drain_events()), [(task, None)]);
+
+        let refused = TaskSpec::new(Uuid::new_v4(), "navigate");
+        assert!(
+            rt.start_navigation(&refused, vec![Waypoint::new(10.0, 0.0)])
+                .is_err()
+        );
+        rt.drain_events();
+        rt.cancel_task();
+        assert_eq!(endings(&rt.drain_events()), [(refused.task_id, None)]);
     }
 
     /// Resets `rt` as the control loop does: the reset, then the first safety cycle

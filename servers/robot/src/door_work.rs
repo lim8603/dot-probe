@@ -63,6 +63,8 @@ pub struct DoorSensed<'a> {
     pub completed: &'a [Uuid],
     /// Paths the runtime refused, or gave up on at a leg, since the last cycle.
     pub dropped: &'a [Uuid],
+    /// Paths the runtime let go for a stop since the last cycle, with the stop.
+    pub stopped: &'a [(Uuid, RobotFaultState)],
     /// The robot is no longer on the task the pass belongs to.
     pub left: bool,
 }
@@ -278,6 +280,12 @@ impl DoorWork {
             pass.may_run = false;
             return;
         }
+        // Taken up and let go again, though it may never have been seen in the
+        // runtime.
+        if let Some((_, stop)) = sensed.stopped.iter().find(|(path, _)| *path == pass.path) {
+            pass.take_up = TakeUp::TakenUp;
+            pass.stopped |= *stop == RobotFaultState::EmergencyStop;
+        }
         if duty.task == Some(pass.path) {
             pass.take_up = TakeUp::TakenUp;
             if let Some((_, leg)) = duty.path.filter(|&(id, _)| id == pass.path) {
@@ -373,15 +381,17 @@ pub struct DoorRobot<'a> {
     pub on_task: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
-/// Takes the runtime's events since the last cycle: the paths completed, and those
-/// refused or given up on.
+/// Takes the runtime's events since the last cycle: the paths completed, those
+/// refused or given up on, and those let go for a stop.
 fn drain_paths(
     events: &mut broadcast::Receiver<RuntimeEvent>,
     completed: &mut Vec<Uuid>,
     dropped: &mut Vec<Uuid>,
+    stopped: &mut Vec<(Uuid, RobotFaultState)>,
 ) {
     completed.clear();
     dropped.clear();
+    stopped.clear();
     loop {
         match events.try_recv() {
             Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
@@ -389,6 +399,7 @@ fn drain_paths(
                 RuntimeEvent::NavigationRefused { task_id }
                 | RuntimeEvent::NavigationFailed { task_id, .. },
             ) => dropped.push(task_id),
+            Ok(RuntimeEvent::NavigationDropped { task_id, stop }) => stopped.push((task_id, stop)),
             Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
             Err(_) => break,
         }
@@ -431,6 +442,7 @@ pub async fn run(
     let mut work = DoorWork::start(door, through, path, now_ms())?;
     let mut completed = Vec::new();
     let mut dropped = Vec::new();
+    let mut stopped = Vec::new();
     let mut called_off = false;
     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(CYCLE_MS));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -440,7 +452,12 @@ pub async fn run(
             called_off = true;
             work.call_off();
         }
-        drain_paths(&mut robot.events, &mut completed, &mut dropped);
+        drain_paths(
+            &mut robot.events,
+            &mut completed,
+            &mut dropped,
+            &mut stopped,
+        );
         // Copied apart from the task check: a borrow held while that takes the link
         // waits on whoever holds the link to read the duty, and once the runtime is
         // waiting to write it, neither read goes ahead.
@@ -452,6 +469,7 @@ pub async fn run(
             duty,
             completed: &completed,
             dropped: &dropped,
+            stopped: &stopped,
             left,
         };
         let commands = work.cycle(&sensed);
