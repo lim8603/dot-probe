@@ -454,6 +454,9 @@ pub struct RobotPlaces {
     /// or not saying its place on its route. All are kept from the others as
     /// `let_on` is.
     pub may_reach: Vec<Place>,
+    /// It has come to a stand and sets off on nothing it was let on while it is told to
+    /// stand: out of reach, only where it said that it holds that pause.
+    pub stands: bool,
 }
 
 /// A robot's way along its route: `route[next]` the node it drives to next,
@@ -492,12 +495,7 @@ pub fn places(
         Some((standing_on(graph, &link, x, y)?, a))
     });
     let Some((at, a)) = on_way else {
-        let let_on: Vec<Place> = along.map_or_else(Vec::new, |a| {
-            let end = if a.released { a.until } else { a.next };
-            (a.next.max(1)..=end)
-                .filter_map(|i| whole_link(graph, a.route, i))
-                .collect()
-        });
+        let let_on = along.map_or_else(Vec::new, |a| whole_way(graph, a));
         return RobotPlaces {
             shadow: let_on.clone(),
             let_on,
@@ -520,8 +518,22 @@ pub fn places(
         },
         shadow,
         body: if at_node { Vec::new() } else { vec![at] },
-        may_reach: Vec::new(),
+        ..RobotPlaces::default()
     }
+}
+
+/// The links of `along` its robot was let on and has not left behind, each whole: what it
+/// may cover where it cannot be told how far along the first of them it is.
+#[must_use]
+pub fn whole_way(graph: &RouteGraph, along: Along<'_>) -> Vec<Place> {
+    let end = if along.released {
+        along.until
+    } else {
+        along.next
+    };
+    (along.next.max(1)..=end)
+        .filter_map(|i| whole_link(graph, along.route, i))
+        .collect()
 }
 
 /// The whole of the link from `route[i - 1]` to `route[i]`, or none for a

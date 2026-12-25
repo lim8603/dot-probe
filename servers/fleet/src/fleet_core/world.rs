@@ -4,7 +4,7 @@
 use super::{
     Arc, BTreeSet, Bound, BundleRef, Busy, Closed, ContactOffset, Cow, Departure, Dock, DoorSpan,
     DriveGrade, DriveTimes, Equipment, EquipmentStep, Exit, GradeTimes, HashMap, HashSet, KeepOut,
-    Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, MissingProtocol, NODE_AT_SLACK_M,
+    Kinematics, Lanes, LayoutBundle, LegTimes, LinkBy, LinkKey, MissingProtocol, NODE_AT_SLACK_M,
     ON_LINK_HEADING_TOLERANCE_RAD, ON_LINK_M, OverrideKind, Overrides, PathResult, PinnedProtocol,
     Place, PlanRequest, Port, PortMap, ProtocolExecutor, Reach, RobotInput, RouteCosts, RouteGraph,
     RouteNode, Spot, TargetNaming, TaskBinding, TransferDirection, TravelTime,
@@ -119,8 +119,19 @@ impl WorldContext {
     pub fn set_overrides(&mut self, overrides: Overrides) {
         let design = std::mem::take(&mut self.design);
         let costing = std::mem::take(&mut self.costing);
+        let node_pairs = std::mem::take(&mut self.node_pairs);
+        let shadow = std::mem::take(&mut self.shadow);
         *self = Self::build(design, overrides);
         self.costing = costing;
+        (self.node_pairs, self.shadow) = (node_pairs, shadow);
+    }
+
+    /// The network as designed, what is switched off among it: where a robot is and what it
+    /// may drive is read off this one. Switching a link off takes no robot off it, and none
+    /// back that was let drive it. Where a robot may be sent is read off the usable graph.
+    /// See ADR-068.
+    pub(super) fn drawn(&self) -> &RouteGraph {
+        &self.design.graph
     }
 
     /// What the live layer says right now — the console reads it to mark the
@@ -201,18 +212,20 @@ impl WorldContext {
         let zones_near = Arc::new(crate::zone_grid::ZoneGrid::of(
             zones.iter().chain(&door_zones).map(|z| &z.polygon),
         ));
-        let node_links = links_by_node(&graph);
-        let link_speeds = link_speeds(&graph);
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
-        let links_near = Arc::new(crate::link_grid::LinkGrid::of(&graph));
+        let (links_near, drawn_links_near) =
+            link_grids(&graph, &design.graph, closed_links.is_empty());
         let mut world = Self {
+            node_links: links_by_node(&design.graph),
             design,
             overrides,
             cost_floor: cost_floor(&graph),
             lanes: Lanes::of(&graph),
+            link_speeds: link_speeds(&graph),
             graph,
             nearest,
             links_near,
+            drawn_links_near,
             costing: congestion::Costing::default(),
             zones,
             ports,
@@ -226,8 +239,6 @@ impl WorldContext {
             kept_from: KeepOut::by_start(&keep_outs),
             keep_outs,
             wait_nodes: Vec::new(),
-            node_links,
-            link_speeds,
             node_pairs: crate::node_pairs::NodePairs::default(),
             // A unit test ticks the core on its own thread: a table coming in
             // between two ticks would change what the next one judges.
@@ -1395,12 +1406,30 @@ impl WorldContext {
             .map(|n| n.id.as_str())
     }
 
+    /// The switched-off node a robot at `(x, y)` stands at, as [`Self::node_at`] reads one
+    /// that is on: it stands there, though no robot is sent there.
+    fn switched_off_at(&self, x: f64, y: f64) -> Option<&str> {
+        let graph = self.drawn();
+        self.closed_nodes
+            .iter()
+            .filter_map(|id| graph.get_node(id))
+            .map(|n| (n, (n.position.x - x).hypot(n.position.y - y)))
+            .filter(|(n, off)| {
+                let radius = n
+                    .arrival_radius
+                    .unwrap_or_else(|| graph.node_arrival_radius());
+                *off <= radius + NODE_AT_SLACK_M
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| n.id.as_str())
+    }
+
     /// Where a robot at `at`, at `node` but off its centre by more than
     /// [`NODE_CENTRE_M`], stands on the network: on the nearest of the links
     /// that start or end at the node, within [`ON_LINK_M`] of it. `None` for a
     /// robot at the node's centre, which node holds read where it stands.
     pub(super) fn standing_short_of(&self, node: &str, at: (f64, f64)) -> Option<Place> {
-        let centre = &self.graph.get_node(node)?.position;
+        let centre = &self.drawn().get_node(node)?.position;
         if (centre.x - at.0).hypot(centre.y - at.1) <= NODE_CENTRE_M {
             return None;
         }
@@ -1408,7 +1437,7 @@ impl WorldContext {
             .get(node)?
             .iter()
             .filter_map(|link| {
-                let (gap, along) = self.graph.shape(&link.0, &link.1)?.place(at.0, at.1);
+                let (gap, along) = self.drawn().shape(&link.0, &link.1)?.place(at.0, at.1);
                 (gap <= ON_LINK_M).then(|| {
                     let place = Place {
                         link: link.clone(),
@@ -1438,10 +1467,10 @@ impl WorldContext {
         let links = self.links_of(spot);
         let on = links
             .iter()
-            .filter(|by| by.enabled && by.gap <= ON_LINK_M && by.link.1 == node)
+            .filter(|by| by.gap <= ON_LINK_M && by.link.1 == node)
             .min_by(|a, b| a.gap.total_cmp(&b.gap))?;
         Some(Place {
-            to_m: self.graph.shape(&on.link.0, &on.link.1)?.length,
+            to_m: self.drawn().shape(&on.link.0, &on.link.1)?.length,
             from_m: on.along,
             link: on.link.clone(),
         })
@@ -1459,7 +1488,10 @@ impl WorldContext {
     /// Where a robot at `(x, y)` stands on the network (see [`Spot`]), with
     /// the links it stands by read now only if `read_links`.
     pub(super) fn spot(&self, x: f64, y: f64, read_links: bool) -> Spot {
-        let node = self.node_at(x, y).map(str::to_owned);
+        let node = self
+            .node_at(x, y)
+            .or_else(|| self.switched_off_at(x, y))
+            .map(str::to_owned);
         let by = if node.is_some() {
             Some(Vec::new())
         } else {
@@ -1473,15 +1505,36 @@ impl WorldContext {
     }
 
     /// The links a robot at `at` off every node stands by, as far off as traffic
-    /// holds or the drive shadow read a robot on a link.
+    /// holds or the drive shadow read a robot on a link, each with whether it is
+    /// switched on now.
     pub(super) fn links_by_at(&self, at: (f64, f64)) -> Vec<LinkBy> {
-        links_by_near(
-            &self.graph,
-            &self.links_near,
+        let mut links = links_by_near(
+            self.drawn(),
+            &self.drawn_links_near,
             at.0,
             at.1,
             self.on_link_m().max(ON_LINK_M),
-        )
+        );
+        for by in &mut links {
+            by.enabled = self.drives(&by.link.0, &by.link.1);
+        }
+        links
+    }
+
+    /// The links a robot at `spot`, off every node, is on: those within
+    /// [`Self::on_link_m`] of it that are switched on, or, with none, those switched off
+    /// under it.
+    pub(super) fn links_under(&self, spot: &Spot) -> Vec<LinkKey> {
+        let reach = self.on_link_m();
+        let by = self.links_of(spot);
+        let under = |on: bool| {
+            by.iter()
+                .filter(|by| by.enabled == on && by.gap <= reach)
+                .map(|by| by.link.clone())
+                .collect::<Vec<_>>()
+        };
+        let on = under(true);
+        if on.is_empty() { under(false) } else { on }
     }
 
     /// The links `spot` stands by: as read with it, or read now.
@@ -1511,9 +1564,28 @@ pub(super) fn hold_let_on(
     }
 }
 
+/// The grids over the links of `usable` and of `drawn`, the design it was sifted out of:
+/// one grid where that left no link out (`whole`).
+fn link_grids(
+    usable: &RouteGraph,
+    drawn: &RouteGraph,
+    whole: bool,
+) -> (
+    Arc<crate::link_grid::LinkGrid>,
+    Arc<crate::link_grid::LinkGrid>,
+) {
+    let near = Arc::new(crate::link_grid::LinkGrid::of(usable));
+    let drawn_near = if whole {
+        Arc::clone(&near)
+    } else {
+        Arc::new(crate::link_grid::LinkGrid::of(drawn))
+    };
+    (near, drawn_near)
+}
+
 /// Each node's links on `graph`, leaving it or arriving at it.
-fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<crate::drive_shadow::LinkKey>> {
-    let mut node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>> = HashMap::new();
+fn links_by_node(graph: &RouteGraph) -> HashMap<String, Vec<LinkKey>> {
+    let mut node_links: HashMap<String, Vec<LinkKey>> = HashMap::new();
     for l in graph.links() {
         let key = (l.from.clone(), l.to.clone());
         node_links

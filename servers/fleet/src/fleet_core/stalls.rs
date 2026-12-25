@@ -203,7 +203,8 @@ impl FleetCore {
     /// stops being watched. See ADR-085.
     ///
     /// Watched = the fleet holds a route for the robot, or a move it holds back
-    /// while the robot's first leg is held. Left out while the robot
+    /// while the robot's first leg is held, or the drive shadow holds it on the way of work
+    /// taken away from it (see [`Self::waits_to_set_off`]). Left out while the robot
     /// works at a place (it stands there by design, and its own step limits
     /// watch the handshake), charges (it has no way to drive, and the charge's
     /// own watch tells one that does not rise), is faulted or raises an alarm that refuses work

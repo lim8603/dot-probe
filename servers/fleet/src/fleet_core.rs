@@ -132,6 +132,9 @@ pub struct WorldContext {
     /// Derived: where the links of the graph above pass, to tell a point near
     /// one of them without reading them all. Shared for the same reason.
     links_near: Arc<crate::link_grid::LinkGrid>,
+    /// Derived: where the links of the design pass, those switched off among them, to
+    /// tell which a robot stands by. Shared for the same reason.
+    drawn_links_near: Arc<crate::link_grid::LinkGrid>,
     /// Derived: the least a route on the graph above costs per straight metre
     /// (see [`cost_floor`]), so a straight run bounds a route's cost from below.
     cost_floor: f64,
@@ -182,16 +185,16 @@ pub struct WorldContext {
     /// idle robot asks every tick whether it stands on one, so they are not
     /// sifted out of the whole graph each time.
     wait_nodes: Vec<String>,
-    /// Derived: the links that start or end at each node of the graph above,
-    /// for a robot standing short of a node to be read on the link it stands
+    /// Derived: the links that start or end at each node of the design, for a robot standing short of a node to be read on the link it stands
     /// on ([`Self::standing_short_of`]) without a pass over every link.
     node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>>,
     /// Derived: the top speed (m/s) of each link of the graph above, by its
     /// `from` node and then its `to` node, for a release window to read the
     /// links of a route without a pass over every link.
     link_speeds: HashMap<String, HashMap<String, f64>>,
-    /// Derived with the robots that drive the graph above: the nodes traffic
-    /// holds together. Worked out again for a new graph or new robots.
+    /// Derived from the design and the robots that drive it: the nodes traffic
+    /// holds together. Worked out again for a new design or new robots, not for
+    /// what is switched on: a robot on a link switched off under it is there still.
     node_pairs: crate::node_pairs::NodePairs,
     /// Derived the same way, off the tick: the stretches of links where robots
     /// on two of them interfere, for the drive shadow. See ADR-103.

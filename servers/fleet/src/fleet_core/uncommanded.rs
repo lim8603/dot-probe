@@ -401,11 +401,11 @@ impl FleetCore {
         let to = route.get(next)?;
         let world = self.world.as_ref()?;
         let link = if let Some(before) = next.checked_sub(1) {
-            world.graph.shape(&route[before], to)
+            world.drawn().shape(&route[before], to)
         } else {
             let (x, y) = input.place_now()?;
             let on = world.link_onto(&world.spot(x, y, false), to)?;
-            world.graph.shape(&on.link.0, &on.link.1)
+            world.drawn().shape(&on.link.0, &on.link.1)
         };
         Some(DrivesOut {
             task,

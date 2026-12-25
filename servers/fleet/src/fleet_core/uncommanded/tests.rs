@@ -2,8 +2,8 @@ use super::super::tests::{
     charge_core, core_with_world, input, nav_mission_to, sent_to, task_mismatch, tick,
 };
 use super::super::{
-    BTreeSet, DEFAULT_TICK_DT_MS, FleetCore, Interrupt, ParkMove, RobotInput, RouteRelease,
-    TickDecision, UnclaimedWork, Uuid,
+    BTreeSet, DEFAULT_TICK_DT_MS, FleetCore, Interrupt, Overrides, ParkMove, RobotInput,
+    RouteRelease, TickDecision, UnclaimedWork, Uuid,
 };
 use super::{GRACE_MS, HOLD_RESEND_EVERY_MS, STOPPING_GRACE_MS};
 use crate::ids::MissionId;
@@ -443,6 +443,19 @@ fn a_robot_told_to_stop_may_drive_out_the_link_it_is_on() {
                 assert!(!walk.is_caught(), "{case}");
             }
         }
+    }
+}
+
+/// The link switched off under it is the link it drives out all the same.
+#[test]
+fn a_robot_told_to_stop_may_drive_out_a_link_switched_off_under_it() {
+    for route_next in [0, 1] {
+        let mut walk = told_to_stop(true, route_next);
+        let off = ["AM", "AM~r"].map(|link| ("link", link, false));
+        walk.core.set_overrides(Overrides::from_wire(off));
+        walk.goes(0.1, PlaceMotion::Moves);
+        assert_eq!(walk.ticks(48_000), [0_u64; 0], "to node {route_next}");
+        assert!(!walk.is_caught(), "to node {route_next}");
     }
 }
 

@@ -238,6 +238,9 @@ impl FleetCore {
     /// Resume came from. One dropped is not owed: a robot still holding a
     /// pause once its pause no longer stands is resumed by
     /// [`Self::reassert_holds`].
+    ///
+    /// Puts every cancel ahead of the rest too: a robot let go before it is told that its
+    /// work is called off sets off on it.
     pub(super) fn keep_standing_pauses(
         &self,
         inputs: &[RobotInput],
@@ -249,6 +252,7 @@ impl FleetCore {
                     .iter()
                     .any(|input| input.robot_id == intent.robot_id && self.pause_stands(input))
         });
+        interrupts.sort_by_key(|i| !matches!(i.interrupt, Interrupt::CancelTask { .. }));
     }
 
     /// Forgets what traffic held each robot for last tick, zones and nodes
@@ -305,7 +309,9 @@ impl FleetCore {
     }
 
     /// Whether a move is held back from `robot` while its first leg is held: it
-    /// waits in traffic with no route.
+    /// waits in traffic with no route. So does one whose work was taken away and that the
+    /// drive shadow holds short of a body on its way: no more than the other is it to be sent
+    /// round, and it stands in the way of others where it is.
     pub(super) fn waits_to_set_off(&self, robot: Uuid) -> bool {
         !self.routes.contains_key(&robot)
             && (self.node_waits.contains_key(&robot) || self.traffic_waits.contains_key(&robot))
@@ -324,11 +330,10 @@ impl FleetCore {
     /// No release holds a robot short of that node: it stands on the way there and
     /// stops nowhere between. So a move whose first leg is held does not go out.
     ///
-    /// Another robot stopped on a link that ends at the node holds it only because
-    /// it may drive there next, as this one does. Neither would set off if each
-    /// kept the other, so it is no bar while it stands clear of the node; the one
-    /// sent first keeps the other from it. Nor is a robot the drive shadow holds
-    /// paused for this one, which waits for it to go. See ADR-103.
+    /// The way is judged for all the drive shadow and node holds judge a robot on it for:
+    /// sent out for less, the robot would only drive up to what stands on it. What a robot
+    /// holds that is no bar to this one (see [`Self::no_bar_to`]) is left out, but never the
+    /// place it stands at. See ADR-103.
     pub(super) fn first_leg_held(
         &mut self,
         input: &RobotInput,
@@ -349,27 +354,26 @@ impl FleetCore {
         let current = world.zones_of(at.0, at.1);
         let zones = world.zones_on_way_in(route, first, at, &current);
         let way = self.way_onto(input, route, first);
-        let beside = self.shadows().near(world, robot, way.as_slice());
-        let end = world.graph.get_node(node)?;
-        let end = (end.position.x, end.position.y);
-        let holders: Vec<Uuid> = self
-            .holds_of_others(robot, inputs)
-            .holders_of(node, robot)
-            .into_iter()
-            .filter(|holder| {
-                let paused_for = self.shadow_paused.get(holder);
-                !paused_for.is_some_and(|near| near.contains(&robot))
-                    && !inputs.iter().any(|other| {
-                        let clear =
-                            body_reach(other) + body_reach(input) + DEFAULT_FIELD_SIDE_MARGIN_M;
-                        other.robot_id == *holder
-                            && self.only_stands_on_a_link(other)
-                            && other
-                                .place()
-                                .is_some_and(|(x, y)| (x - end.0).hypot(y - end.1) > clear)
-                    })
-            })
-            .collect();
+        let mut holds = self.holds_of_others(robot, inputs);
+        holds.without(&self.no_bar_to(input, std::slice::from_ref(node), inputs));
+        let world = self.world.as_ref()?;
+        let standing = self.standing(world, inputs);
+        let on_the_way_there = |holds: &NodeHolds| match &way {
+            Some(way) => holds.on_link(way, robot),
+            None => holds.holders_of(node, robot),
+        };
+        let mut holders = on_the_way_there(&holds);
+        for other in on_the_way_there(standing.at_nodes()) {
+            if !holders.contains(&other) {
+                holders.push(other);
+            }
+        }
+        let mut beside = self.shadows().near(world, robot, way.as_slice());
+        for other in standing.bodies_on(robot, way.as_slice()) {
+            if !beside.contains(&other) {
+                beside.push(other);
+            }
+        }
         let zones = self.zones_kept_from(input, &zones, inputs);
         let (holders, kind) = match way {
             Some(way) if holders.is_empty() => (beside, WaitKind::Shadow(way.link)),
@@ -388,6 +392,44 @@ impl FleetCore {
         })
     }
 
+    /// The robots of `inputs` whose holds are no bar to `input`'s robot on its way over
+    /// `nodes`, as they are not to drive before it has gone.
+    ///
+    /// A robot stopped on a link holds the node at its end only because it may drive there
+    /// next, as this one does. Neither would set off if each kept the other, so it is no bar
+    /// while it stands clear of `nodes`; the one sent first keeps the other from them. Nor is
+    /// a robot that stands paused for this one (see [`Shadows::stands_for`]). Where either
+    /// stands is judged apart, by its body.
+    fn no_bar_to(
+        &self,
+        input: &RobotInput,
+        nodes: &[String],
+        inputs: &[RobotInput],
+    ) -> HashSet<Uuid> {
+        let Some(world) = self.world.as_ref() else {
+            return HashSet::new();
+        };
+        let shadows = self.shadows();
+        let clear_of_all = |other: &RobotInput| {
+            let clear = body_reach(other) + body_reach(input) + DEFAULT_FIELD_SIDE_MARGIN_M;
+            other.place().is_some_and(|(x, y)| {
+                nodes
+                    .iter()
+                    .filter_map(|id| world.drawn().get_node(id))
+                    .all(|n| (x - n.position.x).hypot(y - n.position.y) > clear)
+            })
+        };
+        inputs
+            .iter()
+            .filter(|other| other.robot_id != input.robot_id)
+            .filter(|other| {
+                shadows.stands_for(other.robot_id, input.robot_id)
+                    || self.only_stands_on_a_link(other) && clear_of_all(other)
+            })
+            .map(|other| other.robot_id)
+            .collect()
+    }
+
     /// The way `input`'s robot, off every node, drives to the node of `route` at index
     /// `first`, the one it first drives to: the rest of the link it stands on. `None`
     /// for one at a node, or on no link that ends there.
@@ -402,13 +444,13 @@ impl FleetCore {
         let node = route.get(first)?;
         match first.checked_sub(1) {
             Some(behind) => standing_on(
-                &world.graph,
+                world.drawn(),
                 &(route.get(behind)?.clone(), node.clone()),
                 spot.position.0,
                 spot.position.1,
             )
             .and_then(|at| {
-                let to_m = whole_link(&world.graph, route, first)?.to_m;
+                let to_m = whole_link(world.drawn(), route, first)?.to_m;
                 Some(Place { to_m, ..at })
             }),
             None => world.link_onto(&spot, node),
@@ -416,36 +458,55 @@ impl FleetCore {
     }
 
     /// What of `route` keeps `input`'s robot from being sent along the whole of it:
-    /// the first node another robot holds, or the first link it would pass too close to
-    /// one on, and the zones on it kept from the robot.
+    /// the first node or lane another robot holds or stands at, or the first link it would
+    /// pass too close to one on, and the zones on it kept from the robot. Nothing stops it
+    /// on the way, so all of it is judged as each piece of a release is, less what is no bar
+    /// to it (see [`Self::no_bar_to`]).
     fn whole_route_held(
         &mut self,
         input: &RobotInput,
         route: &[String],
         inputs: &[RobotInput],
     ) -> Option<FirstLeg> {
+        let robot = input.robot_id;
         let (x, y) = input.place()?;
         let last = route.len().saturating_sub(1);
-        let holds = self.holds_of_others(input.robot_id, inputs);
+        let mut holds = self.holds_of_others(robot, inputs);
+        holds.without(&self.no_bar_to(input, route, inputs));
+        // A lane held both ways is held by a robot that is let into it only after this one,
+        // which takes all of its route at once: what else bars this one are the nodes it holds.
+        holds.only_lanes_driven();
         let world = self.world.as_ref()?;
-        let node = route.iter().find_map(|node| {
-            let holders = holds.holders_of(node, input.robot_id);
-            (!holders.is_empty()).then(|| NodeWait {
-                node: node.clone(),
-                holders,
-                kind: WaitKind::Node,
+        let standing = self.standing(world, inputs);
+        let wait = |index: usize, holders: Vec<Uuid>, kind: WaitKind| NodeWait {
+            node: route[index].clone(),
+            holders,
+            kind,
+        };
+        let on_its_way = |holds: &NodeHolds| {
+            let at_first = holds.holders_of(route.first()?, robot);
+            if !at_first.is_empty() {
+                return Some((0, at_first, WaitKind::Node));
+            }
+            let held = holds.first_held(route, 0, last, robot, world)?;
+            Some((held.index, held.holders, held.kind))
+        };
+        let held = [on_its_way(&holds), on_its_way(standing.at_nodes())];
+        let held = held.into_iter().flatten().min_by_key(|(index, ..)| *index);
+        let node = held.or_else(|| {
+            (1..=last).find_map(|index| {
+                let link = whole_link(world.drawn(), route, index)?;
+                let way = std::slice::from_ref(&link);
+                let mut near = self.shadows().near(world, robot, way);
+                for other in standing.bodies_on(robot, way) {
+                    if !near.contains(&other) {
+                        near.push(other);
+                    }
+                }
+                (!near.is_empty()).then_some((index, near, WaitKind::Shadow(link.link)))
             })
         });
-        let node = node.or_else(|| {
-            let held = self
-                .shadows()
-                .first_held(world, input.robot_id, route, (0, last))?;
-            Some(NodeWait {
-                node: route[held.index].clone(),
-                holders: held.holders,
-                kind: held.kind,
-            })
-        });
+        let node = node.map(|(index, holders, kind)| wait(index, holders, kind));
         let zones: Vec<String> = world
             .route_entries(route, x, y, &world.zones_of(x, y), 0, last)
             .into_iter()
@@ -493,8 +554,8 @@ impl FleetCore {
             return;
         };
         let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
-        world.shadow.refresh(&world.graph, outlines.clone());
-        world.node_pairs.refresh(&world.graph, outlines);
+        world.shadow.refresh(&world.design.graph, outlines.clone());
+        world.node_pairs.refresh(&world.design.graph, outlines);
     }
 
     /// What traffic is asked this tick, read on the world: the zones each
@@ -1120,7 +1181,7 @@ impl FleetCore {
         if let Some(node) = spot.node.as_deref() {
             return world.reach(Vec::new(), &[node.to_owned()], until - next + 1);
         }
-        let under = links_under(world, &spot);
+        let under = world.links_under(&spot);
         let mut ends: Vec<String> = Vec::new();
         for end in under.iter().flat_map(|(from, to)| [from, to]) {
             if !ends.contains(end) {
@@ -1148,7 +1209,7 @@ impl FleetCore {
         }
         let (next, until) = input.route_next.zip(input.released_until())?;
         let spot = self.spot_of(input, world)?;
-        if until < next || spot.node.is_some() || !links_under(world, &spot).is_empty() {
+        if until < next || spot.node.is_some() || !world.links_under(&spot).is_empty() {
             return None;
         }
         let (x, y) = input.place()?;
@@ -1288,7 +1349,7 @@ impl FleetCore {
             && let Some(spot) = self.spot_of(input, world)
             && spot.node.is_none()
         {
-            for link in links_under(world, &spot) {
+            for link in world.links_under(&spot) {
                 if !links.contains(&link) {
                     links.push(link);
                 }
@@ -1530,7 +1591,7 @@ impl FleetCore {
         holds.take_route(route, release.until, end, step.robot, &world.lanes);
         // What it is let on is its own from now, for the drive shadow of the
         // robots judged after it this tick as for the next.
-        let grown = (release.until + 1..=end).filter_map(|i| whole_link(&world.graph, route, i));
+        let grown = (release.until + 1..=end).filter_map(|i| whole_link(world.drawn(), route, i));
         hold_let_on(
             &mut self.robot_places,
             &mut self.shadow_held,
@@ -1948,7 +2009,7 @@ impl FleetCore {
         {
             let from = *head.from.get_or_insert([x, y]);
             let world = self.world.as_ref();
-            let first = route.first().and_then(|id| world?.graph.get_node(id));
+            let first = route.first().and_then(|id| world?.drawn().get_node(id));
             head.past_first = match (world, first) {
                 (Some(world), Some(node)) => {
                     let to = [node.position.x, node.position.y];
@@ -2058,7 +2119,12 @@ impl FleetCore {
     /// it may be on the task and not say so ([`Self::may_drive_unsaid`]). One that does not
     /// say where it is may stand anywhere on that way. A robot that drives by no release was
     /// let drive the whole route.
+    ///
+    /// One the drive shadow holds paused is let go by it alone while such a way is kept (see
+    /// [`Self::pause_shadowed`]): resumed with the end of its work, it would set off into the
+    /// body on that way.
     pub(super) fn clear_route(&mut self, robot_id: Uuid) {
+        let mut shadow_held = false;
         if let (Some(route), Some(head)) =
             (self.routes.get(&robot_id), self.route_heads.get(&robot_id))
             && (self.unheard.contains(&robot_id)
@@ -2077,12 +2143,14 @@ impl FleetCore {
                 sent: head.sent.clone(),
             };
             self.unheard_ways.insert(robot_id, way);
+            shadow_held = self.shadow_paused.contains_key(&robot_id);
         }
         self.routes.remove(&robot_id);
         self.route_heads.remove(&robot_id);
         self.route_known.remove(&robot_id);
         self.releases.remove(&robot_id);
-        if self.paused.remove(&robot_id) | self.shadow_paused.remove(&robot_id).is_some() {
+        let let_go = !shadow_held && self.shadow_paused.remove(&robot_id).is_some();
+        if self.paused.remove(&robot_id) || let_go {
             self.released.insert(robot_id);
         }
         self.last_grant.remove(&robot_id);
@@ -2093,18 +2161,6 @@ impl FleetCore {
 fn links_along(way: &[String]) -> Vec<LinkKey> {
     way.windows(2)
         .map(|hop| (hop[0].clone(), hop[1].clone()))
-        .collect()
-}
-
-/// The enabled links a robot at `spot`, off every node, is on: those within
-/// [`WorldContext::on_link_m`] of it.
-fn links_under(world: &WorldContext, spot: &Spot) -> Vec<LinkKey> {
-    let on_link = world.on_link_m();
-    world
-        .links_of(spot)
-        .iter()
-        .filter(|by| by.enabled && by.gap <= on_link)
-        .map(|by| by.link.clone())
         .collect()
 }
 

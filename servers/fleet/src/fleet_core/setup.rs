@@ -351,10 +351,16 @@ impl FleetCore {
 
     /// Replace the planner plugin. It keeps its own graph, so a new world needs a
     /// planner built on that world's graph.
+    ///
+    /// The routes planned on the old one are let go, each as when its task ends
+    /// ([`Self::clear_route`]): a robot that may be driving one with no word of it, as one
+    /// that has not answered its dispatch, keeps that way from the others.
     pub fn set_planner(&mut self, planner: Box<dyn PlannerPort>) {
         self.planner = planner;
-        // Routes name nodes of the old graph.
-        self.routes.clear();
+        let routed: Vec<Uuid> = self.routes.keys().copied().collect();
+        for robot in routed {
+            self.clear_route(robot);
+        }
         self.route_heads.clear();
         self.route_known.clear();
     }
