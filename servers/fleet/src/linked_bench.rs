@@ -51,6 +51,8 @@ use ledger::MemoryLedger;
 use wire::{BenchRobot, STEP};
 use witness::{WatchedPort, Witness};
 
+#[cfg(feature = "serve")]
+mod against_database;
 mod conduit;
 mod ledger;
 mod robot;

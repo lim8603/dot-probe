@@ -43,7 +43,7 @@ fn line() -> Site {
 /// `P`, `M`, `X` and `D` in a line, all driven both ways, and `S` on a spur off `X`: a
 /// robot at `P` is the nearer to `M`, one at `S` to `D`, and neither is in the other's
 /// way there.
-fn line_with_a_spur() -> Site {
+pub(super) fn line_with_a_spur() -> Site {
     Site {
         nodes: vec![
             node("P", -5.0, 0.0),

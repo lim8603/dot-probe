@@ -52,9 +52,29 @@ pub(super) struct UnderWay<'a> {
     pub(super) robots: Vec<Uuid>,
 }
 
+/// One thing the ledger was handed, or read, in the order it was.
+#[cfg_attr(
+    not(feature = "serve"),
+    expect(dead_code, reason = "a build without the database plays no tape")
+)]
+pub(super) enum Taped {
+    /// A fleet run connected.
+    Connected,
+    Received(HostOrder),
+    Withdrawn(String),
+    Committed {
+        reports: Vec<OrderStatusReport>,
+        offer: LedgerOffer,
+    },
+    /// The run connected is gone, with what a next one would restore from.
+    Gone(Box<FleetPersistSnapshot>),
+}
+
 /// See the module.
 #[derive(Default)]
 pub(super) struct MemoryLedger {
+    /// All it was handed, from when a test asks for it on.
+    pub(super) tape: Option<Vec<Taped>>,
     /// Every order ever handed over, the first first. A finished one stays.
     rows: Vec<Row>,
     /// Robot, kind and body.
@@ -78,17 +98,29 @@ impl MemoryLedger {
     /// Has what `host` is told from here on written with the commits.
     pub(super) fn connect(&mut self, host: &QueuedHost) {
         self.reports = Some(host.subscribe_status());
+        self.note(|| Taped::Connected);
+    }
+
+    fn note(&mut self, what: impl FnOnce() -> Taped) {
+        if let Some(tape) = &mut self.tape {
+            tape.push(what());
+        }
     }
 
     /// The run connected is gone, and what it had not written with it.
     pub(super) fn disconnect(&mut self) {
         self.reports = None;
         self.cut_once_written = None;
+        if self.tape.is_some() {
+            let holds = Box::new(self.read_back());
+            self.note(|| Taped::Gone(holds));
+        }
     }
 
     /// Writes `order`, which carries its id, as the server does before it says it took
     /// the order.
     pub(super) fn receive(&mut self, order: &HostOrder) {
+        self.note(|| Taped::Received(order.clone()));
         let mut submitted = order.clone();
         self.rows.push(Row {
             order_id: submitted.order_id.take().expect("an order with its id"),
@@ -104,6 +136,7 @@ impl MemoryLedger {
     /// Writes that the upstream withdrew `external_id`, as the server does before it
     /// says it heard. Returns whether that order was open.
     pub(super) fn withdraw(&mut self, external_id: &str) -> bool {
+        self.note(|| Taped::Withdrawn(external_id.to_owned()));
         let open = self
             .unfinished()
             .find(|row| row.external_id == external_id)
@@ -130,13 +163,19 @@ impl MemoryLedger {
     /// ledger's does. Orders that waiting raised go to the event history alone, which no
     /// restart reads.
     pub(super) fn commit(&mut self, offer: LedgerOffer) {
-        while let Some(reports) = &mut self.reports {
-            match reports.try_recv() {
-                Ok(published) => self.statuses.push(published.report),
+        let mut reports = Vec::new();
+        while let Some(said) = &mut self.reports {
+            match said.try_recv() {
+                Ok(published) => reports.push(published.report),
                 Err(TryRecvError::Lagged(lost)) => panic!("{lost} statuses came to no commit"),
                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,
             }
         }
+        self.note(|| Taped::Committed {
+            reports: reports.clone(),
+            offer: offer.clone(),
+        });
+        self.statuses.append(&mut reports);
         for mark in offer.payload_marks {
             if mark.aboard {
                 self.laden.insert(mark.robot);
@@ -278,7 +317,7 @@ fn read(text: &str) -> serde_json::Value {
 }
 
 /// The tasks in an order's `missions`, read where the ledger's own query does.
-fn tasks_of(missions: &serde_json::Value) -> Vec<Uuid> {
+pub(super) fn tasks_of(missions: &serde_json::Value) -> Vec<Uuid> {
     let list = |value: &serde_json::Value| value.as_array().cloned().unwrap_or_default();
     list(missions)
         .iter()
