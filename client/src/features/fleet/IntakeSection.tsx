@@ -15,7 +15,7 @@ import {
 } from '../../components/icons';
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { fontFamily, fs } from '../../theme/tokens';
-import { alarmSentence } from './alarmText';
+import { alarmSentence, standingAlarmSentence } from './alarmText';
 import type { AlarmLive, IntakeLive } from './fleetTypes';
 import { intakeView, type IntakeReason, type IntakeRow, type IntakeState } from './intake';
 import { alarmGradeMark } from './robotStatus';
@@ -222,7 +222,7 @@ function IntakeLine({
           >
             <Typography sx={{ fontSize: fs.help, fontWeight: 600, lineHeight: 1.4, color: ink }}>
               {alarm
-                ? alarmSentence(t, alarm.code, alarm.params, alarm.message)
+                ? standingAlarmSentence(t, alarm)
                 : alarmSentence(t, row.alarmCode, {}, null)}
             </Typography>
             <Typography sx={{ fontSize: fs.help, fontFamily: fontFamily.mono, color: 'text.secondary' }}>

@@ -26,7 +26,7 @@ import {
   poseSource,
 } from './robotStatus';
 import { fs } from '../../theme/tokens';
-import { alarmSentence } from './alarmText';
+import { standingAlarmSentence } from './alarmText';
 
 /** A heading in radians as whole degrees, −179 to 180, as a person reads a compass turn. */
 function headingDegrees(theta: number): number {
@@ -196,7 +196,7 @@ export function RobotDashboard({
   const pose = poseSource(robot);
   const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
   // The alarm in words: under its cell where there is room, in the cell's tooltip where there is not.
-  const sentence = alarm ? alarmSentence(t, alarm.code, alarm.params, alarm.message) : null;
+  const sentence = alarm ? standingAlarmSentence(t, alarm) : null;
   const mismatch = payload !== null && payload.mismatch !== null;
   const load = loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
   // A payload aboard is what a glance looks for, so it alone takes a colour; an empty robot stays faint.

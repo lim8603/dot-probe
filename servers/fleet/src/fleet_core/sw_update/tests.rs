@@ -1,7 +1,7 @@
 use super::super::tests::{
-    alarm_on, at_service_point, core_with_service_points, handed_over, held_for_update, hold_ticks,
-    input, line_world, link, nav_mission_to, node, on_boot, order_state, parts_of, refusal,
-    square_zone, through_the_ledger, two_way, with_serial,
+    alarm_on, at_service_point, cancelled_by_robot, core_with_service_points, handed_over,
+    held_for_update, hold_ticks, input, line_world, link, nav_mission_to, node, on_boot,
+    order_state, parts_of, refusal, square_zone, through_the_ledger, two_way, with_serial,
 };
 use super::super::{
     CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, CONTRACT_VERSION, ChargeDone, FleetCore,
@@ -1180,6 +1180,9 @@ fn an_immediate_stop_cancels_an_update_not_yet_held() {
     let drive = core.begin_tick(&[start]).dispatches[0].task_uuid;
     core.confirm_dispatch(drive, robot);
     assert_eq!(core.begin_stop(true), vec![(robot, drive)]);
+    core.finish_tick();
+    assert!(core.stop_drained());
+    core.begin_tick(&[cancelled_by_robot(robot, drive)]);
     core.finish_tick();
     assert_eq!(order_state(&core, "SW-DRIVING"), OrderState::Cancelled);
 

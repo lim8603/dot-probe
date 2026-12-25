@@ -515,10 +515,13 @@ fn settle_payload_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn confirm_door_closed_doc() {}
 
-/// `POST /robots/{id}/breaker/release` — a person who has seen to why a robot
-/// kept failing its work releases its tripped circuit breaker: it is offered
-/// work again and its `robot_circuit_breaker_tripped` alarm clears. Any access
-/// token.
+/// `POST /robots/{id}/breaker/release` — a person who has seen to the robot lets
+/// it go from whichever of these holds it: a tripped circuit breaker
+/// (`robot_circuit_breaker_tripped`), a place that is not believed until a person
+/// has seen to it (`robot_position_implausible` at `Danger`), a stop for moving
+/// with no order (`robot_task_mismatch` with `moved_m`). It is offered work again
+/// and the alarm clears. A robot that still reports work that is not its own
+/// stays stopped until it no longer does. Any access token.
 #[utoipa::path(
     post,
     path = "/robots/{id}/breaker/release",
@@ -528,7 +531,7 @@ fn confirm_door_closed_doc() {}
         (status = 202, description = "Released, but the fleet database has not recorded who did it", body = wire::BreakerReleased),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "No such robot in this fleet", body = ErrorBody),
-        (status = 409, description = "The robot's circuit breaker has not tripped", body = ErrorBody),
+        (status = 409, description = "Nothing a person releases holds the robot: no tripped breaker, no place in doubt until a person has seen to it, no stop for moving with no order", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

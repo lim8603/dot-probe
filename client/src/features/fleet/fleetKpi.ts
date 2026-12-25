@@ -124,6 +124,8 @@ export interface StripAlarm {
   /** Identifies the same alarm across the rotation. */
   key: string;
   severity: Severity;
+  /** The alarm's own grade, which `severity` folds: some alarms are worded by it. */
+  grade: string;
   simTimeMs: number;
   robotId: string | null;
   /** Event kind; the screen builds the text through i18n. */
@@ -151,6 +153,7 @@ export function stripAlarms(alarms: AlarmLive[], limit: number = ALARM_STRIP_LIM
     .map((a) => ({
       key: `${a.code}-${a.source}`,
       severity: 'critical' as const,
+      grade: a.grade,
       simTimeMs: a.raised_at_ms,
       robotId: a.source,
       kind: 'AlarmRaised',

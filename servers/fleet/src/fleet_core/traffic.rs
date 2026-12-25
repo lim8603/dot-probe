@@ -11,6 +11,7 @@ use super::{
     distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
+use crate::place_check::PlaceMotion;
 
 /// What a tick's traffic turns came to: the zones each robot asked for, those
 /// granted, and the releases that grew.
@@ -815,8 +816,8 @@ impl FleetCore {
                     let way_out = self
                         .way_out(step, &holds, progress)
                         .or_else(|| self.shadowed_out(step));
-                    // Called back, it is let no further (see `grow_release`).
-                    let asks = if self.calling_back.contains_key(&step.robot) {
+                    // Called back or in doubt, it is let no further (see `grow_release`).
+                    let asks = if step.unsure || self.calling_back.contains_key(&step.robot) {
                         Vec::new()
                     } else {
                         step.asks(way_out.as_ref())
@@ -1451,7 +1452,8 @@ impl FleetCore {
     /// next number, and what it lets the robot drive to joins `holds`. A robot
     /// held short of another's node is kept with that node for the stall alarm
     /// and for moving an idle holder aside. One being called back for work is
-    /// let no further: it is to stop at the end of what it holds (ADR-106 D3).
+    /// let no further: it is to stop at the end of what it holds (ADR-106 D3). Nor
+    /// is one that is not believed where it says it is, until it is again.
     /// See ADR-103.
     fn grow_release(
         &mut self,
@@ -1460,7 +1462,7 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
-        if self.calling_back.contains_key(&step.robot) {
+        if step.unsure || self.calling_back.contains_key(&step.robot) {
             return None;
         }
         let world = self.world.as_ref()?;
@@ -1977,7 +1979,8 @@ impl FleetCore {
     /// One heard again and not localized keeps it until it is: it may have
     /// driven on, and stands somewhere on that way. One whose answer to the task is
     /// still out, or never came, keeps it until that is settled
-    /// ([`Self::settle_unanswered`]): what it reports may be from before.
+    /// ([`Self::settle_unanswered`]): what it reports may be from before. One that may be on
+    /// the task and not say so keeps it as well ([`Self::may_drive_unsaid`]).
     ///
     /// A way a restart read back is kept for a robot not heard since, however long that
     /// takes, as it would be with no restart, until people take the robot off the roster
@@ -1987,6 +1990,11 @@ impl FleetCore {
         self.unheard = inputs
             .iter()
             .filter(|i| i.silent)
+            .map(|i| i.robot_id)
+            .collect();
+        self.unplaced = inputs
+            .iter()
+            .filter(|i| i.heard && !i.silent && i.place_now().is_none())
             .map(|i| i.robot_id)
             .collect();
         self.said_on = inputs
@@ -2010,6 +2018,7 @@ impl FleetCore {
                         || input.said_on() == Some(way.task)
                         || input.place_now().is_none()
                         || self.sent_unanswered(way.task) == Some(*robot)
+                        || self.may_drive_unsaid(way.task, self.may_work_unsaid(input))
                 }
                 None => self.unheard_since_restart.contains_key(robot),
             }
@@ -2050,14 +2059,18 @@ impl FleetCore {
     /// The way it was let drive is kept (see [`UnheardWay`]) unless the robot is heard and
     /// last said it is on no such task. Not heard, it may not know that the task ended. Last
     /// heard on it, by a report or by its answer that it takes it, however lately, it may
-    /// have gone out of reach since. With its answer still to come it may have set off. A
-    /// robot that drives by no release was let drive the whole route.
+    /// have gone out of reach since. With its answer still to come it may have set off, and
+    /// it may be on the task and not say so ([`Self::may_drive_unsaid`]). One that does not
+    /// say where it is may stand anywhere on that way. A robot that drives by no release was
+    /// let drive the whole route.
     pub(super) fn clear_route(&mut self, robot_id: Uuid) {
         if let (Some(route), Some(head)) =
             (self.routes.get(&robot_id), self.route_heads.get(&robot_id))
             && (self.unheard.contains(&robot_id)
+                || self.unplaced.contains(&robot_id)
                 || self.said_on.get(&robot_id) == Some(&head.task)
-                || self.sent_unanswered(head.task) == Some(robot_id))
+                || self.sent_unanswered(head.task) == Some(robot_id)
+                || self.may_drive_unsaid(head.task, self.drove_unsaid(robot_id)))
         {
             let last = route.len().saturating_sub(1);
             let release = self.releases.get(&robot_id);
@@ -2113,6 +2126,12 @@ pub(super) fn said_next_for(input: &RobotInput, task: Uuid) -> Option<usize> {
 /// Whether `input`'s robot stands still: slower than [`STANDING_MPS`].
 pub(super) fn stands_still(input: &RobotInput) -> bool {
     input.drive.speed.abs() < STANDING_MPS
+}
+
+/// How fast (m/s) `input`'s robot says it goes; `None` for one that moves and does not
+/// say, whose [`RobotInput::drive`] may hold the most it can instead.
+pub(super) fn said_speed(input: &RobotInput) -> Option<f64> {
+    (input.placing.motion != PlaceMotion::MovesUnsaid).then(|| input.drive.speed.abs())
 }
 
 /// Whether `input`'s robot speaks the contract: it drives a route only as far as

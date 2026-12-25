@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::clock;
+use crate::drive_shadow::DriveNow;
 use crate::health::{HealthGrade, RobotHealthSnapshot};
-use crate::place_check::Placing;
+use crate::place_check::{PlaceDoubt, PlaceMotion, Placing, UNSAID_TOP_MPS};
 use crate::robot_handover::HandoverInput;
 
 /// How long an alarm a robot reported and then dropped stays in
@@ -69,6 +70,9 @@ pub struct RobotSnapshot {
     pub placing: Placing,
     /// Linear velocity (m/s).
     pub velocity: f64,
+    /// The robot leaves its velocity out: the zero above is nobody's word.
+    #[serde(skip)]
+    pub velocity_unsaid: bool,
     /// Reported operating mode: what the physical key says.
     ///
     /// Software cannot change this; the selector is lockable by IEC 60204-1
@@ -270,6 +274,7 @@ impl RobotSnapshot {
             last_place: None,
             placing: Placing::default(),
             velocity: 0.0,
+            velocity_unsaid: false,
             // Never reported: we have not been told which way the key is turned,
             // and "not told" must not read as "automatic".
             mode: RobotModeState::Unknown,
@@ -329,6 +334,7 @@ impl RobotSnapshot {
             self.last_place = Some((state.x, state.y));
         }
         self.velocity = state.velocity;
+        self.velocity_unsaid = state.velocity_unsaid;
 
         // Current becomes previous before the new report lands, so every fold
         // leaves one step of history behind it.
@@ -430,6 +436,37 @@ impl RobotSnapshot {
             self.last_place = placing.stands;
         }
         self.placing = placing;
+    }
+
+    /// The most the robot said it can drive (m/s), as its hardware announced it.
+    #[must_use]
+    pub fn announced_top_mps(&self) -> Option<f64> {
+        let hardware = self.handover.announce.as_ref()?.hardware?;
+        hardware.axes().speed_mps
+    }
+
+    /// How the robot drives now. One that moves and leaves its speed out is taken to be at
+    /// the most it can drive: read as standing, it would need no way to stop in.
+    #[must_use]
+    pub fn drives(&self) -> DriveNow {
+        let speed = if self.velocity_unsaid && self.placing.motion == PlaceMotion::MovesUnsaid {
+            let top = self.announced_top_mps().filter(|top| *top > 0.0);
+            top.unwrap_or(UNSAID_TOP_MPS)
+        } else {
+            self.velocity
+        };
+        DriveNow::of(speed, self.drive_limits.as_ref())
+    }
+
+    /// A person is to see to where the robot says it is: the place it gave last is not
+    /// believed from now on, rather than from its next report on, which may be a while off.
+    pub fn doubt_place(&mut self, doubt: PlaceDoubt) {
+        if self.localized {
+            self.localized = false;
+            self.placing.unsure = Some((self.x, self.y));
+            self.placing.settling = true;
+        }
+        self.placing.doubt = Some(doubt);
     }
 
     /// Takes `alarms` as the latest report's, holding the ones the report before

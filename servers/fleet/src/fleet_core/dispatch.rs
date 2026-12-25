@@ -1387,7 +1387,8 @@ impl FleetCore {
     /// did not go out, the robot refused it, or was heard since without it. The route and
     /// release the decision took for it are let go while still that task's, and so is the
     /// way kept for the robot meanwhile, unless the robot last said it is on that task: it
-    /// is then this dispatch it does not have, and an earlier one it drives. They stand for
+    /// is then this dispatch it does not have, and an earlier one it drives, or does not say
+    /// where it stands: it may have had the work and lost it. They stand for
     /// a robot only once it has taken the work; kept, they would hold nodes no robot
     /// drives to, or stand in for the route of work the robot is running. The task stays as
     /// it was and is offered again.
@@ -1400,13 +1401,17 @@ impl FleetCore {
         {
             self.clear_route(robot_id);
         }
-        if self.said_on.get(&robot_id) != Some(&task_uuid)
-            && self
-                .unheard_ways
-                .get(&robot_id)
-                .is_some_and(|way| way.task == task_uuid)
-        {
-            self.unheard_ways.remove(&robot_id);
+        if !self.unplaced.contains(&robot_id) {
+            self.drop_way_of(task_uuid, robot_id);
+        }
+    }
+
+    /// Lets the way kept for `robot` go where it is `task`'s, unless the robot last said it
+    /// is on that task.
+    fn drop_way_of(&mut self, task: Uuid, robot: Uuid) {
+        let its = self.unheard_ways.get(&robot);
+        if self.said_on.get(&robot) != Some(&task) && its.is_some_and(|way| way.task == task) {
+            self.unheard_ways.remove(&robot);
         }
     }
 
@@ -1427,6 +1432,8 @@ impl FleetCore {
     /// asked for the route it holds (see [`Self::ask_routes`]). See ADR-113.
     pub fn refuse_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid, reason: &str) {
         self.dispatch_not_taken(task_uuid, robot_id);
+        // Its own word that it did not take the work says that it drove none of it.
+        self.drop_way_of(task_uuid, robot_id);
         if reason == ROUTE_DIFFERS {
             tracing::warn!(robot = %robot_id, task = %task_uuid, "the robot runs the task on another route than the one sent: taken as accepted, its route is asked for");
             self.confirm_dispatch(task_uuid, robot_id);

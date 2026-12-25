@@ -72,6 +72,7 @@ use crate::payload_hold::{
     Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
+use crate::place_check::PlaceDoubt;
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{
@@ -446,10 +447,10 @@ impl RouteRelease {
 /// The way a robot may be driving with no route held for it: the route, the task it is
 /// for and the furthest index let go. Its task ended while it was not heard, while
 /// it last said it was on it, or before it said whether it took it, and it may not have
-/// heard it end and drives on to the end of what it was let drive; or the fleet was
-/// restarted, and what the robot was let drive is read back before the robot is heard.
-/// Node holds keep that way until the robot is heard and no longer runs the task. See
-/// ADR-103.
+/// heard it end and drives on to the end of what it was let drive; or it did not say where
+/// it is, having stopped anywhere on that way; or the fleet was restarted, and what the
+/// robot was let drive is read back before the robot is heard. Node holds keep that way
+/// until the robot is heard to say where it is and no longer runs the task. See ADR-103.
 ///
 /// The try and what the route was sent with name it: a restart takes it back for the
 /// robot that still drives it. A row written without them names no try of an order's
@@ -463,6 +464,13 @@ struct UnheardWay {
     attempt: u32,
     #[serde(default)]
     sent: RouteSent,
+}
+
+impl UnheardWay {
+    /// The nodes the robot was let drive to, in order.
+    fn driven(&self) -> &[String] {
+        self.route.get(..=self.until).unwrap_or(&self.route)
+    }
 }
 
 /// Work decided for a robot and not sent, for want of the ledger's record of it.
@@ -482,6 +490,9 @@ struct HeldForLedger {
 #[derive(Debug)]
 struct ReleaseStep {
     robot: Uuid,
+    /// The robot is not believed where it says it is: it is let no further than it was,
+    /// and asks for nothing.
+    unsure: bool,
     held: Vec<String>,
     window: usize,
     /// Whether the window reaches past a row of nodes the robot may not stand
@@ -1392,7 +1403,8 @@ pub struct SwapBlockers {
     pub missions: Vec<Uuid>,
     /// Robots in a fleet-managed charge cycle, sorted.
     pub charging: Vec<Uuid>,
-    /// Robots being moved onto the new route network before the swap, sorted.
+    /// Robots being moved onto the new route network before the swap, and those that may be
+    /// driving a way it does not draw the same with no word from them, sorted.
     pub parking: Vec<Uuid>,
 }
 
@@ -2416,6 +2428,13 @@ pub struct FleetCore {
     releases: HashMap<Uuid, RouteRelease>,
     /// The robots not heard from as the latest tick began.
     unheard: HashSet<Uuid>,
+    /// The robots heard by then that do not say where they stand, or are not believed.
+    unplaced: HashSet<Uuid>,
+    /// The robots not believed where they say they are until a person has seen to them,
+    /// with why.
+    place_doubts: HashMap<Uuid, PlaceDoubt>,
+    /// Those of them read back whose own check has not been heard to hold it yet.
+    place_doubts_untold: HashSet<Uuid>,
     /// The task each robot last said it is on ([`RobotInput::said_on`]): as the latest tick
     /// began, or in an answer that has come since.
     said_on: HashMap<Uuid, Uuid>,
@@ -2714,6 +2733,9 @@ pub struct FleetCore {
     /// Missions whose robot reports none of their work, with the sim time that
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
+    /// The robots that drive with no word of their work, or did lately. See
+    /// [`note_unsaid_drives`](Self::note_unsaid_drives).
+    unsaid_drives: HashMap<Uuid, withdrawals::UnsaidDrive>,
     /// Robots that took a move of the fleet's own and report none of it, with
     /// that move's id and the sim time that was first seen: each move gets a
     /// claim window of its own. See [`watch_lost_moves`](Self::watch_lost_moves).

@@ -392,7 +392,8 @@ impl FleetCore {
                 .entry(record.order().id())
                 .or_insert_with(|| (record.external_id().to_owned(), false, false));
             entry.1 |= hold.cause == EndReason::RestartSuspect;
-            entry.2 |= hold.outcome == HeldOutcome::DeadlineExceeded;
+            entry.2 |= hold.cause == EndReason::DeadlineExceeded
+                || hold.outcome == HeldOutcome::DeadlineExceeded;
         }
         // Order -> external id.
         let mut overdue_waits: BTreeMap<OrderId, String> = BTreeMap::new();

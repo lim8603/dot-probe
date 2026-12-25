@@ -36,7 +36,8 @@ pub const UNKNOWN_ROBOT: &str = "fleet.unknown_robot";
 pub const HELD: &str = "held";
 /// The robot has work under way, which says where its payload is.
 pub const UNDER_WAY: &str = "under_way";
-/// The robot's circuit breaker has not tripped.
+/// Nothing holds the robot that a person releases: no tripped circuit breaker, no
+/// place in doubt until a person has seen to it, no stop for moving with no order.
 pub const BREAKER_NOT_TRIPPED: &str = "fleet.breaker_not_tripped";
 /// No left-open alarm stands against the door.
 pub const DOOR_NOT_LEFT_OPEN: &str = "fleet.door_not_left_open";

@@ -6,47 +6,53 @@ import { useTranslation } from 'react-i18next';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
 import { Warning as WarningIcon } from '../../components/icons';
 import { fs } from '../../theme/tokens';
+import { RELEASE_REASONS, type ReleaseReason } from './breaker';
 import { popupNotice } from './popupNotice';
 
 /**
- * The popup's notice that the fleet gives the robot no work after repeated failures, with the way
- * out: a person releases the breaker after seeing to the cause. One confirmation, since releasing it
- * sends the robot work again. Not hidden by role: the fleet takes any token, as it does for resuming
- * a held mission.
+ * The popup's notice that the fleet holds the robot until a person has seen to it, with the way out:
+ * the person releases it. One confirmation, which asks after each thing that holds it, since releasing
+ * it sends the robot work again. Not hidden by role: the fleet takes any token, as it does for
+ * resuming a held mission.
  */
 export default function BreakerSection({
   robot,
-  tripped,
+  reasons,
   onRelease,
   blockedReason,
 }: {
   /** Display name of the robot. */
   robot: string;
-  tripped: boolean;
-  /** Releases the breaker and says how it went; rejects when the fleet could not. */
+  /** What holds the robot that a release lets go; none hides the notice. */
+  reasons: readonly ReleaseReason[];
+  /** Releases the robot and says how it went; rejects when the fleet could not. */
   onRelease?: () => Promise<void>;
   /** Why it cannot be released now (rewind); the button stays visible and disabled. */
   blockedReason?: string;
 }) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
-  const [asking, setAsking] = useState(false);
+  /** What held the robot when the person pressed; null while no question is open. */
+  const [asked, setAsked] = useState<readonly ReleaseReason[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One release lets go of all, so what comes to hold the robot meanwhile is asked after too. What has
+  // gone meanwhile stays, so the question does not empty under the person reading it.
+  const asks = asked && RELEASE_REASONS.filter((reason) => asked.includes(reason) || reasons.includes(reason));
   const close = () => {
-    setAsking(false);
+    setAsked(null);
     setError(null);
   };
 
   return (
     <>
-      {tripped && (
+      {reasons.length > 0 && (
         // One row: the popup is held to the map's height, and the way out must not be below the fold. The
-        // alarm's sentence just above says what the breaker does.
-        <Stack direction="row" alignItems="center" spacing={0.75} data-popup-breaker sx={popupNotice(theme)}>
+        // alarm's sentence says what to look at.
+        <Stack direction="row" alignItems="center" spacing={0.75} data-popup-breaker={reasons.join(' ')} sx={popupNotice(theme)}>
           <WarningIcon sx={{ fontSize: 15, color: 'warning.dark', flex: 'none' }} />
-          <Typography noWrap sx={{ flex: 1, minWidth: 0, fontSize: fs.caption, fontWeight: 700, color: 'warning.dark' }}>
-            {t('breaker.title')}
+          <Typography sx={{ flex: 1, minWidth: 0, fontSize: fs.caption, fontWeight: 700, color: 'warning.dark' }}>
+            {reasons.map((reason) => t(`breaker.title.${reason}`)).join(' · ')}
           </Typography>
           {onRelease && (
             <Tooltip title={blockedReason ?? ''}>
@@ -56,7 +62,7 @@ export default function BreakerSection({
                   color="inherit"
                   size="small"
                   disabled={blockedReason !== undefined}
-                  onClick={() => setAsking(true)}
+                  onClick={() => setAsked(reasons)}
                   data-breaker-release
                   sx={{ fontSize: fs.help, whiteSpace: 'nowrap' }}
                 >
@@ -68,11 +74,11 @@ export default function BreakerSection({
         </Stack>
       )}
       {/* Kept apart from the notice: the alarm may clear while the question is still on screen. */}
-      {asking && onRelease && (
+      {asks && onRelease && (
         <FormDialogFrame
           open
           narrow
-          title={t('breaker.release')}
+          title={t('breaker.dialogTitle')}
           subtitle={robot}
           onSubmit={(e) => {
             e.preventDefault();
@@ -88,7 +94,14 @@ export default function BreakerSection({
           submitLabel={t('breaker.release')}
           banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('breaker.failed', { reason: error })}</Alert> : undefined}
         >
-          <Typography sx={{ fontSize: fs.body }}>{t('breaker.confirm')}</Typography>
+          <Stack spacing={1}>
+            {asks.map((reason) => (
+              <Typography key={reason} data-release-asks={reason} sx={{ fontSize: fs.body }}>
+                {t(`breaker.confirm.${reason}`)}
+              </Typography>
+            ))}
+            <Typography sx={{ fontSize: fs.body }}>{t('breaker.effect')}</Typography>
+          </Stack>
         </FormDialogFrame>
       )}
     </>

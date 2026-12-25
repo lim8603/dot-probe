@@ -215,8 +215,13 @@ impl FleetCore {
     /// Restored work no robot reclaims fails once the claim window closes.
     pub(super) fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
-        self.uncommanded
-            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        self.note_unsaid_drives(inputs);
+        // One read back is kept until its robot is there to be judged.
+        let taken_off = &self.taken_off;
+        self.uncommanded.retain(|robot, watch| {
+            inputs.iter().any(|i| i.robot_id == *robot)
+                || watch.stray.is_some() && !taken_off.contains_key(robot)
+        });
         for input in inputs {
             self.take_own_task_endings(input);
             let remembered = match self.memory_not_held(input) {
@@ -285,9 +290,10 @@ impl FleetCore {
     /// session forgets the lost tasks.
     ///
     /// Only a robot whose state is full fidelity counts: for any other, saying
-    /// nothing is not saying it holds nothing. The window absorbs the frames a
-    /// robot sends before it has taken a dispatch in. An update hold is never out
-    /// with a robot that way: it was sent none.
+    /// nothing is not saying it holds nothing. Nor is it for one that may be on the work
+    /// and not say so ([`Self::may_work_unsaid`]): the window counts from where it stands.
+    /// The window absorbs the frames a robot sends before it has taken a dispatch in. An
+    /// update hold is never out with a robot that way: it was sent none.
     fn watch_lost_work(&mut self, inputs: &[RobotInput]) {
         if self.awaiting_handover {
             return;
@@ -299,6 +305,9 @@ impl FleetCore {
             .iter()
             .filter(|i| !i.silent && i.capabilities.has(capability::FULL_FIDELITY_STATE))
         {
+            if self.may_work_unsaid(input) {
+                continue;
+            }
             for (mission_id, robot) in &self.mission_robot {
                 if *robot != input.robot_id || self.held.contains_key(mission_id) {
                     continue;
@@ -385,7 +394,8 @@ impl FleetCore {
     /// reports for a whole claim window, or reports a boot other than the one
     /// it took the move on. Left taken, the move would keep the robot busy for
     /// good, and keep back the work of a robot giving way (see
-    /// [`Self::held_for_giving_way`]). The old id is noted ended, so a late
+    /// [`Self::held_for_giving_way`]). Here too the window counts from where the robot
+    /// stands. The old id is noted ended, so a late
     /// report of it is told to stop. A charge cycle's drive or charge lost the
     /// same way is taken back by [`Self::lost_charge`]: left taken, it would
     /// keep the charger as well.
@@ -432,7 +442,10 @@ impl FleetCore {
                 }
                 continue;
             }
-            if input.reported_executing == Some(task) || input.reported_completed.contains(&task) {
+            if input.reported_executing == Some(task)
+                || input.reported_completed.contains(&task)
+                || self.may_work_unsaid(input)
+            {
                 continue;
             }
             seen.insert(robot);

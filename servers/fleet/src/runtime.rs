@@ -55,7 +55,7 @@ use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, Updat
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
-use crate::place_check::Known;
+use crate::place_check::{Known, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -340,6 +340,11 @@ pub struct RobotActorHandle {
     reported_capabilities: Capabilities,
     report_rx: watch::Receiver<RobotReport>,
     command_tx: mpsc::Sender<Command>,
+    /// The way the robot is let drive, for its Actor to check its places against. Not a
+    /// command: those wait behind the answer to a dispatch, and the robot's reports do not.
+    way_tx: watch::Sender<Vec<Stretch>>,
+    /// The nodes of the way last put there.
+    way_told: Vec<String>,
     /// Shared with the Actor. See [`TrafficQueued`].
     traffic_queued: TrafficQueued,
     join: JoinHandle<()>,
@@ -519,6 +524,8 @@ struct RobotActor {
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
     link_drops_tx: mpsc::Sender<crate::link_drops::LinkDrop>,
     command_rx: mpsc::Receiver<Command>,
+    /// The way the robot is let drive.
+    way_rx: watch::Receiver<Vec<Stretch>>,
     /// Shared with the handle. See [`TrafficQueued`].
     traffic_queued: TrafficQueued,
     /// A counters command sent to the robot is still waiting for its answer.
@@ -740,6 +747,10 @@ impl RobotActor {
     /// emit safety events on the Fast Path, forward task events, publish report.
     fn poll_once(&mut self) {
         self.session.advance(self.poll_dt_ms);
+        if self.way_rx.has_changed().unwrap_or(false) {
+            let way = self.way_rx.borrow_and_update().clone();
+            self.session.is_let_drive(way);
+        }
         let events = self.session.reconcile();
         self.session
             .judge_silence(clock::now(), self.comms.offline_after());
@@ -863,8 +874,10 @@ pub enum ReleaseBreakerError {
     /// This fleet holds no robot with that id.
     #[error("no such robot")]
     UnknownRobot,
-    /// The robot's breaker has not tripped: there is nothing to release.
-    #[error("the robot's circuit breaker has not tripped")]
+    /// Nothing a person releases holds the robot: its breaker has not tripped, its place
+    /// is not in doubt until a person has seen to it, and it was not stopped for moving
+    /// with no order.
+    #[error("nothing holds the robot that a person releases")]
     NotTripped,
 }
 
@@ -2119,11 +2132,26 @@ impl FleetRuntime {
     /// Bring back the work in progress a restart read from the order ledger
     /// (ADR-051, ADR-077 ⑧). See
     /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).
+    ///
+    /// A ledger reached once the solution is in service brings back work and ways of robots
+    /// its roster may not name: they are let go as [`Self::begin_service`] lets them go.
     pub fn restore(&mut self, snapshot: crate::persist::FleetPersistSnapshot) {
         self.comms
             .apply_saved_restart_claim(snapshot.restart_claim_secs);
         self.core.restore(snapshot);
         self.tell_where_known();
+        if self.stop.is_none() && self.serving.is_some() {
+            self.let_go_unlisted();
+        }
+    }
+
+    /// Tells the core that people took off each robot it holds something for that no roster
+    /// names, where a roster has come at all.
+    fn let_go_unlisted(&mut self) {
+        if self.roster_heard {
+            let held_for = self.core.robots_held_for().collect();
+            self.tell_taken_off(held_for);
+        }
     }
 
     /// Tells the actor of each robot whose place is not believed yet where the fleet knows
@@ -2136,6 +2164,23 @@ impl FleetRuntime {
             let known = Command::WasOn(self.core.known_of(robot), after);
             if handle.command_tx.try_send(known).is_err() {
                 tracing::warn!(%robot, "the robot's actor did not take where the fleet knew it: its place is believed once it has held for a while");
+            }
+        }
+    }
+
+    /// Tells each robot's actor the way the robot is let drive, where that changed. Before
+    /// the tick's dispatches go out: a robot may be heard on its way soon after.
+    fn tell_ways(&mut self) {
+        for handle in &mut self.handles {
+            let way = self.core.way_let(handle.robot_id).unwrap_or_default();
+            if handle.way_told == way {
+                continue;
+            }
+            let floor = self.core.stretches_of(way);
+            // With no world in yet the way lies nowhere: told once one is.
+            if way.is_empty() || !floor.is_empty() {
+                handle.way_told = way.to_vec();
+                handle.way_tx.send_replace(floor);
             }
         }
     }
@@ -2831,8 +2876,8 @@ impl FleetRuntime {
     ///
     /// # Errors
     /// [`ReleaseBreakerError::UnknownRobot`] for a robot this fleet does not
-    /// hold, and [`ReleaseBreakerError::NotTripped`] for one whose breaker holds
-    /// nothing back.
+    /// hold, and [`ReleaseBreakerError::NotTripped`] for one that none of
+    /// these holds back.
     pub async fn release_breaker(&mut self, robot: Uuid) -> Result<u32, ReleaseBreakerError> {
         let mut handles = self.handles.iter();
         let handle = handles.find(|h| h.robot_id == robot);
@@ -2841,7 +2886,7 @@ impl FleetRuntime {
             .latest_report();
         let failures = report.consecutive_failures;
         let doubt = report.snapshot.placing.doubt.as_ref();
-        let distrusted = doubt.is_some_and(|doubt| doubt.lasting);
+        let distrusted = self.core.trust_place(robot) || doubt.is_some_and(|doubt| doubt.lasting);
         let stray = self.core.let_stray_go(robot);
         if failures < self.threshold && !distrusted && !stray {
             return Err(ReleaseBreakerError::NotTripped);
@@ -2969,10 +3014,7 @@ impl FleetRuntime {
         self.stop = None;
         self.serving = Some(owner.to_owned());
         self.core.set_payload_facts(self.payload_facts());
-        if self.roster_heard {
-            let held_for = self.core.robots_held_for().collect();
-            self.tell_taken_off(held_for);
-        }
+        self.let_go_unlisted();
         self.core.resume_service();
         self.end_handover();
         Ok(())
@@ -3339,6 +3381,7 @@ impl FleetRuntime {
         };
         let (report_tx, report_rx) = watch::channel(initial);
         let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
+        let (way_tx, way_rx) = watch::channel(Vec::new());
         let traffic_queued = TrafficQueued::default();
 
         let actor = RobotActor {
@@ -3351,6 +3394,7 @@ impl FleetRuntime {
             counters_tx: self.counters_tx.clone(),
             link_drops_tx: self.link_drops_tx.clone(),
             command_rx,
+            way_rx,
             traffic_queued: Arc::clone(&traffic_queued),
             counters_waiting: Arc::default(),
             estop_rx: self.estop_tx.subscribe(),
@@ -3371,6 +3415,8 @@ impl FleetRuntime {
             reported_capabilities,
             report_rx,
             command_tx,
+            way_tx,
+            way_told: Vec::new(),
             traffic_queued,
             join,
             comms: Arc::clone(&self.comms),
@@ -3586,6 +3632,13 @@ impl FleetRuntime {
     #[must_use]
     pub fn own_move_of(&self, robot: Uuid) -> Option<&'static str> {
         self.core.own_move_of(robot)
+    }
+
+    /// Whether `robot` is stopped for having moved with no order, and waits for a person.
+    /// See [`FleetCore::is_stray`].
+    #[must_use]
+    pub fn is_stopped_uncommanded(&self, robot: Uuid) -> bool {
+        self.core.is_stray(robot)
     }
 
     /// Whether `robot`'s circuit breaker has tripped, by the same count and
@@ -3904,10 +3957,7 @@ impl FleetRuntime {
                         .snapshot
                         .route_next
                         .and_then(|n| usize::try_from(n).ok()),
-                    drive: crate::drive_shadow::DriveNow::of(
-                        report.snapshot.velocity,
-                        report.snapshot.drive_limits.as_ref(),
-                    ),
+                    drive: report.snapshot.drives(),
                     release: report.snapshot.release,
                     held_route: report.snapshot.held_route.clone(),
                     route_answers: Vec::new(),
@@ -4066,6 +4116,7 @@ impl FleetRuntime {
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();
+        self.tell_ways();
         for robot in &decision.resumed {
             self.reset_breaker(*robot).await;
         }
@@ -5727,17 +5778,20 @@ mod tests {
     #[tokio::test]
     async fn a_way_read_back_goes_once_its_robot_is_taken_off_the_roster() {
         let id = Uuid::new_v4();
-        let read_back = || {
-            let mut rt = runtime();
+        let left_behind = || {
             let way = serde_json::json!({"task": Uuid::new_v4(), "route": ["A", "B"], "until": 1});
-            rt.restore(crate::persist::FleetPersistSnapshot {
+            crate::persist::FleetPersistSnapshot {
                 fleet_state: vec![crate::persist::FleetStateRow {
                     robot_id: id,
                     kind: "unheard_way".to_owned(),
                     body: way,
                 }],
                 ..crate::persist::FleetPersistSnapshot::default()
-            });
+            }
+        };
+        let read_back = || {
+            let mut rt = runtime();
+            rt.restore(left_behind());
             let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
             rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-1"));
             rt
@@ -5771,6 +5825,22 @@ mod tests {
         assert!(kept(&mut rt), "no solution is in service");
         rt.begin_service("sol-1").expect("sol-1 starts");
         assert!(!kept(&mut rt), "taken off while the fleet was down");
+
+        // The ledger is reached with the solution in service already.
+        for on_the_roster in [true, false] {
+            let mut rt = runtime();
+            let roster = if on_the_roster {
+                named()
+            } else {
+                declare("R-2", Uuid::new_v4(), &[])
+            };
+            rt.apply_robot_roster("sol-1", roster, None);
+            rt.begin_service("sol-1").expect("sol-1 starts");
+            rt.restore(left_behind());
+            let inputs = rt.robot_states();
+            rt.core.begin_tick(&inputs);
+            assert_eq!(rt.core.robots_held_for().count() == 1, on_the_roster);
+        }
     }
 
     /// The same hash twice does nothing — that is what lets master-data saves
@@ -7344,6 +7414,8 @@ mod tests {
             })
             .1,
             command_tx: mpsc::channel(1).0,
+            way_tx: watch::channel(Vec::new()).0,
+            way_told: Vec::new(),
             traffic_queued: TrafficQueued::default(),
             join: tokio::spawn(std::future::pending()),
             comms: Arc::clone(comms),

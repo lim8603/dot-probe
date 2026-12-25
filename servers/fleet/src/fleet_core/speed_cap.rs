@@ -11,6 +11,7 @@
 use probe_fleet_interface::SpeedCapHeld;
 
 use super::congestion::STANDING_MPS;
+use super::traffic::said_speed;
 use super::{
     AlarmGrade, BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt, InterruptIntent,
     NodeWait, RELEASE_LATENCY_MS, Reach, RobotInput, SPEED_CAP_UNHEEDED_CODE, TravelTime,
@@ -427,7 +428,12 @@ impl FleetCore {
                 .or_insert_with(|| FlowCap::new(task, attempt));
             cap.take_up(held);
             let found = if on_task {
-                cap.heeding(held, input.drive, Heard::of(input, now), now)
+                // Only its own word on its speed says that it is over the cap.
+                let drive = DriveNow {
+                    speed: said_speed(input).unwrap_or(0.0),
+                    ..input.drive
+                };
+                cap.heeding(held, drive, Heard::of(input, now), now)
             } else {
                 cap.unheard();
                 None

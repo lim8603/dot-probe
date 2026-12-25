@@ -6,16 +6,18 @@ use std::time::Duration;
 
 use probe_alarm::AlarmGrade;
 use probe_host_interface::HostOrder;
+use serde_json::json;
 use uuid::Uuid;
 
 use super::robot::OurRobot;
 use super::scenes_places::{
-    FAR, before_the_crossing, crossing, kept_off_the_crossing, ours_on_the_crossing,
+    FAR, before_the_crossing, crossing, kept_off_the_crossing, ours_at, ours_on_the_crossing,
 };
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, POSITION_IMPLAUSIBLE_CODE};
+use super::{Bench, Log, POSITION_IMPLAUSIBLE_CODE, Site};
 use crate::clock;
+use crate::fleet_core::tests::{node, two_way};
 use crate::persist::{FleetPersistSnapshot, FleetStateRow};
 use crate::place_check::NEW_PLACE_AFTER;
 
@@ -130,11 +132,94 @@ async fn the_place_a_robot_jumps_to_is_kept_as_well() {
     kept_off_the_crossing(&mut bench, &other, Duration::from_secs(20)).await;
 }
 
+/// Another is on its way past already when a robot says that it is on that way, at a node of
+/// it or between two. The one on its way stops short of there, also where it says nothing of
+/// its speed, and goes on by itself once the robot is known to be elsewhere.
+#[tokio::test(start_paused = true)]
+async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
+    let ahead = (FAR.0, FAR.1 + 4.0);
+    for (said, speed_unsaid) in [(FAR, false), (ahead, false), (FAR, true), (ahead, true)] {
+        let log = Log::new();
+        let first = ours_at(ELSEWHERE, &log);
+        let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
+        if speed_unsaid {
+            other.leaves_out_its_speed();
+        }
+        sent(&mut bench, "O-2", &other, "C");
+        let under_way = |_: &Bench| {
+            let mut ahead = other.events().node_states.into_iter();
+            other.standing().1 > FAR.1 - 9.5 && ahead.any(|n| n.node_id == "C" && n.released)
+        };
+        bench.until(PATIENCE, "it is let through", under_way).await;
+        first.says_it_is_at(Some(said));
+        let from = clock::now();
+        while clock::since(from) < Duration::from_secs(20) {
+            bench.tick().await;
+            let short = said.1 - other.standing().1;
+            assert!(short > 1.0, "{short} m short of it, which said {said:?}");
+        }
+        first.says_it_is_at(None);
+        bench
+            .until(PATIENCE, "it goes on", |b| b.is_completed("O-2"))
+            .await;
+    }
+}
+
+/// Two robots on their ways each say for a moment that they are on the way of the other.
+/// Both stop for that, and neither waits for the other for good.
+#[tokio::test(start_paused = true)]
+async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
+    let ends = [("P0", 0.0, 0.0), ("P1", 40.0, 0.0), ("Q0", 0.0, 20.0)];
+    let site = || Site {
+        nodes: ends
+            .into_iter()
+            .chain([("Q1", 40.0, 20.0)])
+            .map(|(id, x, y)| node(id, x, y))
+            .collect(),
+        links: [("P0", "P1"), ("Q0", "Q1")]
+            .iter()
+            .flat_map(|(a, b)| two_way(a, a, b))
+            .collect(),
+        policy: "{}",
+    };
+    // For a moment, and for long enough to be believed there.
+    for for_s in [3, 10] {
+        let log = Log::new();
+        let first = VdaRobot::new(&VdaSpec::new("VDA-01", (0.0, 0.0)), &log);
+        let other = VdaRobot::new(&VdaSpec::new("VDA-02", (0.0, 20.0)), &log);
+        let robots: [&VdaRobot; 2] = [&first, &other];
+        let each = robots.map(|r| Arc::new(r.clone()) as Arc<dyn BenchRobot>);
+        let mut bench = Bench::new(site(), each.to_vec(), log);
+        bench.may_accuse = true;
+        bench.start_fleet().await;
+        bench.pass(Duration::from_secs(70)).await;
+        sent(&mut bench, "O-1", &first, "P1");
+        sent(&mut bench, "O-2", &other, "Q1");
+        let both_drive = |_: &Bench| robots.iter().all(|r| r.standing().0 > 3.0);
+        bench
+            .until(PATIENCE, "both are under way", both_drive)
+            .await;
+        first.says_it_is_at(Some((12.0, 20.0)));
+        other.says_it_is_at(Some((12.0, 0.0)));
+        bench.pass(Duration::from_secs(for_s)).await;
+        if !robots.iter().all(|r| r.events().paused) {
+            bench.fail("both stop for it");
+        }
+        first.says_it_is_at(None);
+        other.says_it_is_at(None);
+        bench
+            .until(PATIENCE, "both orders are done", |b| {
+                b.is_completed("O-1") && b.is_completed("O-2")
+            })
+            .await;
+    }
+}
+
 /// A robot whose place jumps again and again is sent nowhere until a person has seen to it
-/// and releases it, and its place stays its own.
+/// and releases it, the fleet started anew by then or not, and its place stays its own.
 #[tokio::test(start_paused = true)]
 async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
-    for which in [0, 1] {
+    for (which, restarted) in [(0, false), (1, false), (0, true), (1, true)] {
         let log = Log::new();
         let first = &Standing::both(&log)[which];
         let robot = first.robot();
@@ -144,6 +229,12 @@ async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
             first.is_heard_at(&mut bench, ELSEWHERE).await;
             first.says_it_is_at(None);
             first.is_heard_at(&mut bench, FAR).await;
+        }
+        if restarted {
+            bench.pass(Duration::from_secs(1)).await;
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(2)).await;
+            bench.start_fleet().await;
         }
         sent(&mut bench, "O-1", &*robot, "A");
         sent(&mut bench, "O-2", &other, "C");
@@ -161,6 +252,43 @@ async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
             .await;
         assert_eq!(accused(&bench, robot.id()), None);
     }
+}
+
+/// The ledger is reached late, and says that a person was to see to a robot that this run
+/// has believed by then. It waits for that person at once, not from its next word on.
+#[tokio::test(start_paused = true)]
+async fn a_doubt_the_ledger_tells_of_late_waits_for_a_person_too() {
+    let log = Log::new();
+    let robot = ours_on_the_crossing(&log);
+    let (mut bench, _) = both_known(Arc::new(robot.clone()), log).await;
+    let body = json!({"variant": "jumped", "from": FAR, "to": ELSEWHERE, "times": 3});
+    let row = FleetStateRow {
+        robot_id: robot.id(),
+        kind: "place_doubt".to_owned(),
+        body,
+    };
+    bench.fleet().restore(FleetPersistSnapshot {
+        fleet_state: vec![row],
+        ..FleetPersistSnapshot::default()
+    });
+    sent(&mut bench, "O-1", &robot, "A");
+    bench.tick().await;
+    for tick in 0..150 {
+        bench.tick().await;
+        assert!(settling(&bench, robot.id()), "{tick}");
+        let told = accused(&bench, robot.id());
+        assert_eq!(told, Some((AlarmGrade::Danger, "jumped".to_owned())));
+        let kept = bench.ledger.fleet_state(robot.id(), "place_doubt");
+        assert!(kept.is_some(), "{tick}");
+    }
+    assert!((robot.standing().0 - FAR.0).abs() < 0.1, "it waits");
+    let released = bench.fleet().release_breaker(robot.id()).await;
+    released.expect("there is something to release");
+    bench
+        .until(PATIENCE, "it does its work", |b| b.is_completed("O-1"))
+        .await;
+    let kept = bench.ledger.fleet_state(robot.id(), "place_doubt");
+    assert!(kept.is_none());
 }
 
 /// A robot is switched off and on again, the fleet running on or started anew as well.
@@ -211,6 +339,112 @@ async fn a_robot_moved_while_it_was_off_is_heard_for_a_while_first() {
             .until(PATIENCE, "its order is done", |b| b.is_completed("O-1"))
             .await;
         assert_eq!(accused(&bench, robot.id()), None);
+    }
+}
+
+/// The last the fleet heard of `robot`: whether it is heard on before its place is believed.
+fn settling(bench: &Bench, robot: Uuid) -> bool {
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let live = run.fleet.robot_snapshots();
+    let live = live.iter().find(|s| s.robot_id == robot);
+    live.expect("it is known").placing.settling
+}
+
+/// A robot whose protocol does not tell a boot was not heard for two minutes, switched off
+/// for all the fleet knows, and says as it connects that it is in another aisle. That is
+/// heard for as long as from one that says it booted, and both places are kept from others.
+/// Where it stood, it is believed at once.
+#[tokio::test(start_paused = true)]
+async fn a_vda_robot_that_connects_elsewhere_is_heard_for_a_while_first() {
+    for moved in [true, false] {
+        let log = Log::new();
+        let robot = VdaRobot::new(&VdaSpec::new("VDA-01", FAR), &log);
+        let (mut bench, other) = both_known(Arc::new(robot.clone()), log).await;
+        robot.lose_reach();
+        bench.pass(Duration::from_mins(2)).await;
+        robot.says_it_is_at(moved.then_some(ELSEWHERE));
+        robot.regain_reach();
+        bench.pass(Duration::from_secs(1)).await;
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_secs(50)).await;
+        assert_eq!(settling(&bench, robot.id()), moved);
+        let told = accused(&bench, robot.id());
+        let moved = moved.then(|| (AlarmGrade::Warning, "moved".to_owned()));
+        assert_eq!(told, moved);
+        robot.says_it_is_at(None);
+        sent(&mut bench, "O-1", &robot, "A");
+        bench
+            .until(PATIENCE, "both orders are done", |b| {
+                b.is_completed("O-1") && b.is_completed("O-2")
+            })
+            .await;
+        assert_eq!(accused(&bench, robot.id()), None);
+    }
+}
+
+/// A robot drives through a dead spot, and is heard again further on its way or at the end
+/// of it. The fleet let it drive there: nothing is in doubt, and it is not held for that.
+#[tokio::test(start_paused = true)]
+async fn a_robot_heard_again_on_its_way_is_believed_at_once() {
+    for unheard in [12, 60].map(Duration::from_secs) {
+        for ours in [true, false] {
+            let log = Log::new();
+            let robot: Arc<dyn BenchRobot> = if ours {
+                Arc::new(ours_at(ELSEWHERE, &log))
+            } else {
+                Arc::new(VdaRobot::new(&VdaSpec::new("VDA-01", ELSEWHERE), &log))
+            };
+            let (mut bench, _) = both_known(Arc::clone(&robot), log).await;
+            sent(&mut bench, "O-1", &*robot, "X");
+            let under_way = |_: &Bench| robot.standing().0 > ELSEWHERE.0 + 0.5;
+            bench.until(PATIENCE, "it is under way", under_way).await;
+            robot.lose_reach();
+            bench.pass(unheard).await;
+            robot.regain_reach();
+            for _ in 0..15 {
+                bench.tick().await;
+                let case = format!("ours: {ours}, after {unheard:?}");
+                assert!(!settling(&bench, robot.id()), "{case}");
+                assert_eq!(accused(&bench, robot.id()), None, "{case}");
+            }
+            bench
+                .until(PATIENCE, "it is done", |b| b.is_completed("O-1"))
+                .await;
+        }
+    }
+}
+
+/// A robot drives on out of reach to the end of what it was let, and is started again there.
+/// It comes back without its work, and does not find its pose. It stands somewhere on that
+/// way, and nobody else is let onto it, the fleet started anew by then or not.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_comes_back_lost_keeps_the_way_it_was_let_drive() {
+    for restarted in [false, true] {
+        let log = Log::new();
+        let robot = ours_at(ELSEWHERE, &log);
+        let (mut bench, other) = both_known(Arc::new(robot.clone()), log).await;
+        bench.may_give_up = true;
+        sent(&mut bench, "O-1", &robot, "X");
+        let under_way = |_: &Bench| robot.standing().0 > ELSEWHERE.0 + 0.5;
+        bench.until(PATIENCE, "it is under way", under_way).await;
+        robot.lose_reach();
+        let there = |_: &Bench| (robot.standing().0 - FAR.0).abs() < 0.3;
+        bench.until(PATIENCE, "it drives on", there).await;
+        robot.power_cut();
+        bench.pass(Duration::from_secs(1)).await;
+        robot.regain_reach();
+        robot.power_on_off_the_map();
+        let back = |_: &Bench| robot.heard().is_some_and(|h| h.executing_task.is_empty());
+        bench.until(PATIENCE, "it is back", back).await;
+        bench.pass(Duration::from_secs(5)).await;
+        if restarted {
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(1)).await;
+            bench.start_fleet().await;
+            bench.pass(Duration::from_secs(5)).await;
+        }
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(2)).await;
     }
 }
 
