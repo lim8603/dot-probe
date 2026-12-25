@@ -37,6 +37,8 @@ use super::*;
 use crate::site_policy::SpeedCapMode;
 use speed::Rolling;
 
+mod let_on_beside;
+mod seed;
 mod speed;
 
 /// Ticks with nobody moving after which a run counts as stuck.

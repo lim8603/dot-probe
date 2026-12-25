@@ -27,12 +27,12 @@ use super::*;
 
 /// The seed's route network, its chargers and its robots: each charger's
 /// placement and place, each robot's position, heading, model id and body.
-struct Seed {
-    nodes: Vec<RouteNode>,
-    links: Vec<RouteLink>,
-    zones: Vec<Zone>,
+pub(super) struct Seed {
+    pub(super) nodes: Vec<RouteNode>,
+    pub(super) links: Vec<RouteLink>,
+    pub(super) zones: Vec<Zone>,
     chargers: Vec<(String, (f64, f64))>,
-    robots: Vec<((f64, f64, f64), String, crate::node_pairs::Footprint)>,
+    pub(super) robots: Vec<((f64, f64, f64), String, crate::node_pairs::Footprint)>,
     /// Each robot's model id and body by its serial number, as a run's frame names it.
     by_serial: HashMap<String, (String, crate::node_pairs::Footprint)>,
 }
@@ -47,7 +47,7 @@ fn read_seed() -> Option<Seed> {
 
 /// The seed an overlay and a bundle describe, as the seed tool writes them or as
 /// [`SCENE`] keeps them.
-fn seed_of(overlay: &serde_json::Value, bundle: &serde_json::Value) -> Seed {
+pub(super) fn seed_of(overlay: &serde_json::Value, bundle: &serde_json::Value) -> Seed {
     let nodes = serde_json::from_value(overlay["nodes"].clone()).expect("nodes");
     let links = serde_json::from_value(overlay["links"].clone()).expect("links");
     let zones = overlay["zones"]
@@ -141,7 +141,7 @@ fn seed_of(overlay: &serde_json::Value, bundle: &serde_json::Value) -> Seed {
     }
 }
 
-fn core_of(seed: &Seed) -> FleetCore {
+pub(super) fn core_of(seed: &Seed) -> FleetCore {
     let graph = RouteGraph::from_nodes_and_links(seed.nodes.clone(), &seed.links);
     let mut core = FleetCore::new(
         Box::new(GreedyScheduler::new()),
