@@ -33,12 +33,14 @@ pub(super) struct Witness(Mutex<Seen>);
 struct Seen {
     /// By the upstream's id.
     orders: BTreeMap<String, Work>,
-    /// By task sent out for an order: that order, and the place it is at.
-    tasks: HashMap<Uuid, (String, String)>,
+    /// By task sent out for an order.
+    tasks: HashMap<Uuid, Sent>,
     /// By robot: where it was a step ago.
     was_at: HashMap<Uuid, (f64, f64)>,
     /// By robot: the task it last said to this fleet run that it is at.
     at_work: HashMap<Uuid, Uuid>,
+    /// When a robot first said something to this fleet run.
+    first_word: Option<Instant>,
     /// The first rule found broken.
     broken: Option<String>,
 }
@@ -48,10 +50,19 @@ struct Place {
     at: (f64, f64),
 }
 
+/// A task of an order: which, where it is, and of what type.
+struct Sent {
+    order: String,
+    place: String,
+    task_type: String,
+}
+
 struct Work {
     /// Where its payload is taken up; `None` for an order that carries none.
     from: Option<Place>,
     to: Place,
+    /// The robot takes its payload up and puts it down itself; people do otherwise.
+    by_itself: bool,
     /// The robots its work was sent to.
     sent_to: BTreeSet<Uuid>,
     /// Those of them that stood at `from` since, or all with nothing to take up.
@@ -59,8 +70,14 @@ struct Work {
     /// One of those stood at `to` since.
     delivered: bool,
     /// The robot that said it finished its way to `from`, and since when: from then on
-    /// the payload may be aboard it.
+    /// the payload may be aboard it, until it says it is where it goes.
     carrier: Option<(Uuid, Instant)>,
+    /// A robot said so. A robot lists what it finished for as long as its order goes on.
+    put_down: bool,
+}
+
+fn near(a: (f64, f64), b: (f64, f64), within: f64) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) < within
 }
 
 impl Witness {
@@ -86,18 +103,18 @@ impl Witness {
         let work = Work {
             from,
             to,
+            by_itself: !order.steps.is_empty(),
             sent_to: BTreeSet::new(),
             been_there: BTreeSet::new(),
             delivered: false,
             carrier: None,
+            put_down: false,
         };
         self.seen().orders.insert(order.external_id.clone(), work);
     }
 
     /// A step after which `robot` is at `at`.
     pub(super) fn step(&self, robot: Uuid, at: (f64, f64)) {
-        let near =
-            |a: (f64, f64), b: (f64, f64), within: f64| (a.0 - b.0).hypot(a.1 - b.1) < within;
         let mut seen = self.seen();
         let was = seen.was_at.insert(robot, at);
         let mut others = seen.was_at.iter().filter(|(other, _)| **other != robot);
@@ -125,7 +142,11 @@ impl Witness {
 
     /// Whether a robot took `order` where it goes, and its payload from where it was.
     pub(super) fn was_delivered(&self, order: &str) -> bool {
-        self.seen().orders[order].delivered
+        let seen = self.seen();
+        let work = &seen.orders[order];
+        // With no lag the fleet hears of a stop before the step that sees the robot stand.
+        let mut robots = work.been_there.iter().filter_map(|r| seen.was_at.get(r));
+        work.delivered || robots.any(|at| near(work.to.at, *at, NEAR_M))
     }
 
     /// The robot the payload of `order` may be aboard, as the fleet could know at `at`.
@@ -143,7 +164,14 @@ impl Witness {
 
     /// The fleet run is gone: the next hears every robot anew.
     pub(super) fn forget_words(&self) {
-        self.seen().at_work.clear();
+        let mut seen = self.seen();
+        seen.at_work.clear();
+        seen.first_word = None;
+    }
+
+    /// Whether any robot said something to this fleet run before `at`.
+    pub(super) fn heard_any_before(&self, at: Instant) -> bool {
+        self.seen().first_word.is_some_and(|first| first < at)
     }
 
     fn sent(&self, robot: Uuid, task: &TaskSpec) {
@@ -151,8 +179,12 @@ impl Witness {
             return;
         };
         let mut seen = self.seen();
-        let place = target.place().to_owned();
-        seen.tasks.insert(task.task_id, (order.clone(), place));
+        let sent = Sent {
+            order: order.clone(),
+            place: target.place().to_owned(),
+            task_type: task.task_type.clone(),
+        };
+        seen.tasks.insert(task.task_id, sent);
         let Some(work) = seen.orders.get_mut(order) else {
             return;
         };
@@ -170,6 +202,7 @@ impl Witness {
     fn heard(&self, state: &RobotStateUpdated) {
         let robot = state.robot_id;
         let mut seen = self.seen();
+        seen.first_word.get_or_insert_with(clock::now);
         for task in &state.completed_tasks {
             seen.finished(robot, *task);
         }
@@ -190,13 +223,17 @@ impl Witness {
 impl Seen {
     /// `robot` says it finished `task`.
     fn finished(&mut self, robot: Uuid, task: Uuid) {
-        let Some((order, place)) = self.tasks.get(&task) else {
+        let Some(sent) = self.tasks.get(&task) else {
             return;
         };
-        let Some(work) = self.orders.get_mut(order) else {
+        let Some(work) = self.orders.get_mut(&sent.order) else {
             return;
         };
-        if work.from.as_ref().is_some_and(|from| from.id == *place) {
+        let puts_down = !work.by_itself || sent.task_type == "drop";
+        if work.to.id == sent.place && puts_down {
+            work.carrier = None;
+            work.put_down = true;
+        } else if work.from.as_ref().is_some_and(|from| from.id == sent.place) && !work.put_down {
             work.carrier.get_or_insert((robot, clock::now()));
         }
     }

@@ -1,0 +1,703 @@
+//! Runs of the linked bench that a seed decides whole: the floor, the robots and how
+//! late their messages are, the orders, and when the upstream withdraws one, a robot
+//! goes out of reach and the fleet is cut off.
+//!
+//! What tends to break is where these meet, so most of them come together, within
+//! [`TOGETHER`] of each other. The rules of the bench hold after every tick. At the end
+//! every order is done, withdrawn or held for a person, or an alarm says why not, and
+//! each robot nobody is to see to still does an order of its own. A person is there for
+//! what the fleet leaves to one and would keep a robot standing: ending the pause a fleet
+//! started anew finds it in, and now and then taking a held payload off it.
+//!
+//! A failure names its seed. [`ONE_SEED`] runs that one alone.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface_vda5050::link::PAUSED_AT_ROBOT;
+use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind};
+use probe_world::{RouteLink, RouteNode};
+use uuid::Uuid;
+
+use super::robot::{Dials, OurRobot, OurSpec};
+use super::vda::{VdaRobot, VdaSpec};
+use super::wire::BenchRobot;
+use super::{Bench, Cut, Log, Site};
+use crate::clock;
+use crate::fleet_core::tests::{link, node};
+
+/// The variable that holds the one seed to run.
+const ONE_SEED: &str = "LINKED_BENCH_SEED";
+/// The variable that says which seeds the many runs are of, as `<first>+<how many>`.
+const SEEDS: &str = "LINKED_BENCH_SEEDS";
+
+/// Nodes of the floor along each axis, and how far apart they are, m.
+const COLUMNS: u32 = 4;
+const ROWS: u32 = 3;
+const APART: f64 = 6.0;
+/// Where the floor begins on either axis, m: far off the origin, where a robot never
+/// heard is taken to stand.
+const FROM: f64 = 100.0;
+
+/// Orders come and trouble starts within this time.
+const BUSY_S: u64 = 60;
+/// How near each other the parts of one trouble start.
+const TOGETHER: Duration = Duration::from_secs(3);
+/// How long a run waits for the place in a tick it is to be cut off at.
+const COMES_THERE: Duration = Duration::from_secs(10);
+/// How long the work may take once nothing more happens to it.
+const SETTLES: Duration = Duration::from_mins(10);
+/// How long after its alarm a person is at a robot.
+const PERSON_COMES: Duration = Duration::from_secs(20);
+/// How long nothing moves before it is taken to stand for good: longer than anything the
+/// fleet waits for.
+const STANDS_FOR_GOOD: Duration = Duration::from_mins(2);
+/// How lately an alarm about an order that does not end must have stood: a drive called
+/// off and sent out again takes its alarm down for a while.
+const LATELY: Duration = Duration::from_secs(45);
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self) -> u64 {
+        // SplitMix64.
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.roll() % n as u64).expect("below a usize")
+    }
+
+    /// From `least` to `most`, both among them.
+    fn between(&mut self, least: usize, most: usize) -> usize {
+        least + self.below(most - least + 1)
+    }
+
+    /// True `part` times in `of` on average.
+    fn chance(&mut self, part: usize, of: usize) -> bool {
+        self.below(of) < part
+    }
+
+    /// Up to `most`, in tenths of a second.
+    fn time(&mut self, most: Duration) -> Duration {
+        let tenths = most.as_millis() / 100;
+        let tenths = self.below(usize::try_from(tenths).expect("minutes") + 1);
+        Duration::from_millis(tenths as u64 * 100)
+    }
+
+    /// The fleet goes by the order of ids where nothing else decides.
+    fn id(&mut self) -> Uuid {
+        Uuid::from_u64_pair(self.roll(), self.roll())
+    }
+
+    fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
+        &of[self.below(of.len())]
+    }
+
+    fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            items.swap(i, self.below(i + 1));
+        }
+    }
+}
+
+/// What happens in a run.
+#[derive(Debug, Clone)]
+enum Event {
+    Submit(Box<HostOrder>),
+    /// The upstream withdraws one of its open orders, the number taken modulo how many.
+    Withdraw(usize),
+    /// The fleet is cut off at a place inside a tick or after one, for so long.
+    CutFleet(Option<Cut>, Duration),
+    /// The robot of that number goes out of reach, for so long.
+    LoseReach(usize, Duration),
+    RegainReach(usize),
+}
+
+impl Event {
+    /// Whether it takes a fleet to happen.
+    fn needs_fleet(&self) -> bool {
+        matches!(
+            self,
+            Self::Submit(_) | Self::Withdraw(_) | Self::CutFleet(..)
+        )
+    }
+}
+
+/// A grid of two-way links with its corners joined to the nodes inside, some of them left
+/// out or one way. The ways part at every node: between two that have only one way on they
+/// are one lane, which a robot that stands at its end keeps to itself for as long as it
+/// does. And with any one node taken by a robot that stands, every other is still in reach
+/// of every other. A floor without either tells of its traffic and not of restarts.
+fn floor(dice: &mut Dice) -> (Vec<RouteNode>, Vec<RouteLink>) {
+    let name = |x: u32, y: u32| format!("N{x}{y}");
+    let nodes: Vec<RouteNode> = (0..COLUMNS)
+        .flat_map(|x| (0..ROWS).map(move |y| (x, y)))
+        .map(|(x, y)| {
+            let at = |i: u32| FROM + APART * f64::from(i);
+            node(&name(x, y), at(x), at(y))
+        })
+        .collect();
+    let mut links: Vec<(String, String)> = Vec::new();
+    for x in 0..COLUMNS {
+        for y in 0..ROWS {
+            let mut both = |to: String| {
+                links.push((name(x, y), to.clone()));
+                links.push((to, name(x, y)));
+            };
+            if x + 1 < COLUMNS {
+                both(name(x + 1, y));
+            }
+            if y + 1 < ROWS {
+                both(name(x, y + 1));
+            }
+        }
+    }
+    let (right, top) = (COLUMNS - 1, ROWS - 1);
+    for (x, y, inside) in [
+        (0, 0, name(1, 1)),
+        (0, top, name(1, top - 1)),
+        (right, 0, name(right - 1, 1)),
+        (right, top, name(right - 1, top - 1)),
+    ] {
+        links.push((name(x, y), inside.clone()));
+        links.push((inside, name(x, y)));
+    }
+    let mut leave_out = links.clone();
+    dice.shuffle(&mut leave_out);
+    leave_out.truncate(dice.below(links.len() / 2));
+    for out in leave_out {
+        let without: Vec<_> = links.iter().filter(|l| **l != out).cloned().collect();
+        if parts_everywhere(&nodes, &without) && goes_round_any(&nodes, &without) {
+            links = without;
+        }
+    }
+    let links = links
+        .iter()
+        .map(|(from, to)| link(&format!("{from}-{to}"), from, to))
+        .collect();
+    (nodes, links)
+}
+
+/// Whether every node has three others next to it.
+fn parts_everywhere(nodes: &[RouteNode], links: &[(String, String)]) -> bool {
+    nodes.iter().all(|node| {
+        let beside = links.iter().filter_map(|(from, to)| match &node.id {
+            id if id == from => Some(to),
+            id if id == to => Some(from),
+            _ => None,
+        });
+        beside.collect::<BTreeSet<_>>().len() >= 3
+    })
+}
+
+/// Whether every node is in reach of every other with any one of them taken.
+fn goes_round_any(nodes: &[RouteNode], links: &[(String, String)]) -> bool {
+    let reached = |taken: &str, start: &str, back: bool| {
+        let mut seen = BTreeSet::from([start]);
+        let mut next = vec![start];
+        while let Some(at) = next.pop() {
+            for (from, to) in links {
+                let (from, to) = if back { (to, from) } else { (from, to) };
+                if from == at && to != taken && seen.insert(to) {
+                    next.push(to);
+                }
+            }
+        }
+        seen.len()
+    };
+    nodes.iter().all(|taken| {
+        let start = nodes.iter().find(|n| n.id != taken.id).expect("two nodes");
+        [false, true]
+            .iter()
+            .all(|back| reached(&taken.id, &start.id, *back) == nodes.len() - 1)
+    })
+}
+
+/// How an order stands at the end of a run.
+type Ends = BTreeMap<String, usize>;
+
+struct Play {
+    bench: Bench,
+    /// Those that can be paused by hand, and since when each is said to stand so.
+    by_hand: Vec<(VdaRobot, Option<Instant>)>,
+    /// A person sees to each held payload, once it is held for [`PERSON_COMES`], but for
+    /// one the robot itself took up: the virtual robot lets nobody else take it off.
+    settles: bool,
+    held_since: HashMap<String, Instant>,
+    /// By the number an event names it by: whether it is out of reach.
+    out_of_reach: Vec<bool>,
+    events: Vec<(Duration, Event)>,
+    serials: Vec<&'static str>,
+    /// The nodes orders go to.
+    places: Vec<String>,
+}
+
+impl Play {
+    fn new(dice: &mut Dice) -> Self {
+        let log = Log::new();
+        let (nodes, links) = floor(dice);
+        let mut places: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
+        dice.shuffle(&mut places);
+        let at = |id: &str| {
+            let node = nodes.iter().find(|n| n.id == id).expect("a node");
+            (node.position.x, node.position.y)
+        };
+        let charger = dice
+            .chance(1, 3)
+            .then(|| places.pop().expect("a node for the charger"));
+
+        let mut robots: Vec<Arc<dyn BenchRobot>> = Vec::new();
+        let mut serials = Vec::new();
+        let mut by_hand = Vec::new();
+        let names = [
+            ["VDA-1", "OUR-1"],
+            ["VDA-2", "OUR-2"],
+            ["VDA-3", "OUR-3"],
+            ["VDA-4", "OUR-4"],
+        ];
+        for (i, names) in names.iter().enumerate().take(dice.between(2, 4)) {
+            let at = at(&places[i]);
+            let lag = Duration::from_millis(*dice.pick(&[0, 100, 300]));
+            if dice.chance(1, 2) {
+                let low = charger.is_some() && dice.chance(1, 2);
+                let spec = VdaSpec {
+                    id: dice.id(),
+                    lag,
+                    most_nodes: dice.chance(1, 4).then_some(4),
+                    charge: if low { 25.0 } else { 100.0 },
+                    ..VdaSpec::new(names[0], at)
+                };
+                let robot = VdaRobot::new(&spec, &log);
+                by_hand.push((robot.clone(), None));
+                robots.push(Arc::new(robot));
+                serials.push(names[0]);
+            } else {
+                let dials = if dice.chance(1, 2) {
+                    Dials::BeforeThePort
+                } else {
+                    Dials::After(dice.time(Duration::from_secs(5)))
+                };
+                let spec = OurSpec {
+                    id: dice.id(),
+                    serial: names[1],
+                    at,
+                    lag,
+                    dials,
+                };
+                robots.push(Arc::new(OurRobot::new(&spec, &log)));
+                serials.push(names[1]);
+            }
+        }
+        dice.shuffle(&mut places);
+
+        let events = events(dice, &serials, &places);
+        for (at, event) in &events {
+            log.note(&format!("to come at {:.1}: {event:?}", at.as_secs_f64()));
+        }
+        let settles = dice.chance(3, 4);
+        let chargers = charger.map(|id| ("dock".to_owned(), at(&id)));
+        for link in &links {
+            log.note(&format!("a link {}", link.id));
+        }
+        let site = Site {
+            nodes,
+            links,
+            policy: "",
+        };
+        let mut bench = Bench::new(site, robots, log);
+        bench.chargers.extend(chargers);
+        bench.tells_places = true;
+        Self {
+            out_of_reach: vec![false; serials.len()],
+            by_hand,
+            settles,
+            held_since: HashMap::new(),
+            bench,
+            events,
+            serials,
+            places,
+        }
+    }
+
+    /// Plays the run to its end. Returns how its orders stand there.
+    async fn run(mut self) -> (Ends, String) {
+        self.bench.start_fleet().await;
+        self.play_events().await;
+        let mut ends = self.settle().await;
+        if !ends.keys().any(|end| end.starts_with("stuck")) {
+            self.order_each_robot_once();
+            for (end, count) in self.settle().await {
+                *ends.entry(end).or_default() = count;
+            }
+        }
+        let lines = self.bench.log.lines.lock().expect("the log").join("\n");
+        (ends, lines)
+    }
+
+    async fn play_events(&mut self) {
+        let began = clock::now();
+        // The cut to come and since when, and when the fleet starts again.
+        let mut armed = None;
+        let mut starts_at = None;
+        while !self.events.is_empty() || armed.is_some() || starts_at.is_some() {
+            if starts_at.is_some_and(|at| clock::now() >= at) {
+                starts_at = None;
+                self.bench.start_fleet().await;
+            }
+            let now = clock::since(began);
+            for (at, event) in std::mem::take(&mut self.events) {
+                let waits = event.needs_fleet() && (starts_at.is_some() || armed.is_some());
+                if at > now || waits {
+                    self.events.push((at, event));
+                    continue;
+                }
+                match event {
+                    Event::Submit(order) => self.bench.submit(*order),
+                    Event::Withdraw(number) => self.withdraw_one(number),
+                    Event::CutFleet(place, gone) => armed = Some((place, gone, clock::now())),
+                    Event::LoseReach(robot, time) => {
+                        if !std::mem::replace(&mut self.out_of_reach[robot], true) {
+                            self.bench.robots[robot].lose_reach();
+                            self.events.push((now + time, Event::RegainReach(robot)));
+                        }
+                    }
+                    Event::RegainReach(robot) => {
+                        self.out_of_reach[robot] = false;
+                        self.bench.robots[robot].regain_reach();
+                    }
+                }
+            }
+            if let Some((place, gone, since)) = armed {
+                let there = self.bench.tick_up_to(place).await;
+                if there || place.is_none() || clock::since(since) >= COMES_THERE {
+                    self.bench
+                        .log
+                        .note(&format!("--- {place:?}, come to: {there}"));
+                    self.bench.cut_fleet();
+                    armed = None;
+                    starts_at = Some(clock::now() + gone);
+                }
+            } else {
+                self.tick().await;
+            }
+        }
+    }
+
+    /// A tick, and what a person does after it.
+    async fn tick(&mut self) {
+        self.bench.tick().await;
+        if self.settles && self.bench.run.is_some() {
+            let mut held = self.bench.held();
+            held.retain(|held| {
+                let mut robots = self.by_hand.iter().map(|(robot, _)| robot);
+                let robot = robots.find(|robot| robot.id().to_string() == held.robot_id);
+                robot.is_none_or(|robot| robot.events().loads.is_empty())
+            });
+            for held in held {
+                let since = self.held_since.entry(held.mission_id.clone());
+                if clock::since(*since.or_insert_with(clock::now)) >= PERSON_COMES {
+                    self.bench.settle_held(&held);
+                }
+            }
+        }
+        let Some(run) = &self.bench.run else { return };
+        for (robot, since) in &mut self.by_hand {
+            let id = robot.id().to_string();
+            let mut alarms = run.fleet.active_alarms();
+            if !alarms.any(|a| a.source == id && a.code.to_string() == PAUSED_AT_ROBOT) {
+                *since = None;
+            } else if clock::since(*since.get_or_insert_with(clock::now)) >= PERSON_COMES {
+                *since = None;
+                robot.pause_by_hand(false);
+            }
+        }
+    }
+
+    fn withdraw_one(&mut self, number: usize) {
+        let open: Vec<String> = self
+            .bench
+            .ledger
+            .under_way(&[])
+            .iter()
+            .map(|order| order.external_id.to_owned())
+            .filter(|order| !self.bench.withdrawn.contains(order))
+            .collect();
+        if !open.is_empty() {
+            self.bench.withdraw(&open[number % open.len()]);
+        }
+    }
+
+    /// Gives every robot with nothing held aboard an order only it can do, each to a place
+    /// of its own: work it still holds in some way would keep it from it.
+    fn order_each_robot_once(&mut self) {
+        let held = self.bench.held();
+        for (i, robot) in self.bench.robots.clone().iter().enumerate() {
+            if held.iter().all(|h| h.robot_id != robot.id().to_string()) {
+                let order = HostOrder::moving(format!("LAST-{i}"), self.places[i].as_str());
+                self.bench
+                    .submit(order.pinned_to(Some(self.serials[i].to_owned())));
+            }
+        }
+    }
+
+    /// Ticks until every order has ended or is held, nothing moves any more, or for
+    /// [`SETTLES`]. Fails if an order is then neither with no alarm about it.
+    async fn settle(&mut self) -> Ends {
+        let from = clock::now();
+        let mut alarmed = HashMap::new();
+        let mut moved = (String::new(), from);
+        loop {
+            let held = self.bench.held();
+            let mut open = self.bench.ledger.under_way(&self.robot_ids());
+            open.retain(|order| held.iter().all(|h| h.external_id != order.external_id));
+            for order in &open {
+                let codes = self.bench.told_why(order);
+                if !codes.is_empty() {
+                    alarmed.insert(order.external_id.to_owned(), (codes, clock::now()));
+                }
+            }
+            let mut shows = String::new();
+            for order in &open {
+                shows += &order.text;
+            }
+            for robot in &self.bench.robots {
+                let ((x, y), charge) = (robot.standing(), robot.charge());
+                write!(shows, "\n{x:.2} {y:.2} {charge:.2}").expect("into a string");
+            }
+            if shows != moved.0 {
+                moved = (shows, clock::now());
+            }
+            if open.is_empty()
+                || clock::since(moved.1) >= STANDS_FOR_GOOD
+                || clock::since(from) >= SETTLES
+            {
+                let mut ends = Ends::new();
+                for order in &open {
+                    let alarm = alarmed.get(order.external_id);
+                    let Some((codes, _)) = alarm.filter(|(_, at)| clock::since(*at) < LATELY)
+                    else {
+                        let order = order.external_id;
+                        self.bench
+                            .fail(&format!("{order} does not end, and no alarm says why"));
+                    };
+                    *ends.entry(format!("stuck: {codes:?}")).or_default() += 1;
+                }
+                *ends.entry("held".to_owned()).or_default() += held.len();
+                for told in self.bench.orders.values().flatten() {
+                    if told.state.is_final() {
+                        *ends.entry(format!("{:?}", told.state)).or_default() += 1;
+                    }
+                }
+                return ends;
+            }
+            self.tick().await;
+        }
+    }
+
+    fn robot_ids(&self) -> Vec<Uuid> {
+        self.bench.robots.iter().map(|robot| robot.id()).collect()
+    }
+}
+
+/// The orders of a run and the trouble in it, in time.
+fn events(dice: &mut Dice, serials: &[&'static str], places: &[String]) -> Vec<(Duration, Event)> {
+    let busy = Duration::from_secs(BUSY_S);
+    let mut events = Vec::new();
+    for i in 0..dice.between(3, 7) {
+        let at = dice.time(busy);
+        events.push((at, Event::Submit(Box::new(order(dice, i, serials, places)))));
+    }
+    for _ in 0..dice.between(2, 5) {
+        let start = dice.time(busy) + Duration::from_secs(1);
+        // Of three parts each comes in some of the troubles, and one at least in all.
+        let sure = dice.below(3);
+        if sure == 0 || dice.chance(1, 2) {
+            let place = *dice.pick(&[
+                None,
+                Some(Cut::Written),
+                Some(Cut::Sent),
+                Some(Cut::Answered),
+            ]);
+            let gone = dice.time(Duration::from_secs(13));
+            events.push((start + dice.time(TOGETHER), Event::CutFleet(place, gone)));
+        }
+        if sure == 1 || dice.chance(1, 3) {
+            events.push((start + dice.time(TOGETHER), Event::Withdraw(dice.below(64))));
+        }
+        if sure == 2 || dice.chance(1, 2) {
+            let all = dice.chance(1, 5);
+            let one = dice.below(serials.len());
+            for robot in (0..serials.len()).filter(|i| all || *i == one) {
+                let time = Duration::from_secs(1) + dice.time(Duration::from_secs(24));
+                events.push((start + dice.time(TOGETHER), Event::LoseReach(robot, time)));
+            }
+        }
+    }
+    events.sort_by_key(|(at, _)| *at);
+    events
+}
+
+/// A drive, a payload people load and unload, or one the robot picks and drops itself,
+/// which only a robot that says it handles loads is given.
+fn order(dice: &mut Dice, number: usize, serials: &[&'static str], places: &[String]) -> HostOrder {
+    let from = dice.below(places.len());
+    let to = (from + dice.between(1, places.len() - 1)) % places.len();
+    let (from, to) = (places[from].as_str(), places[to].as_str());
+    let handles: Vec<&str> = serials
+        .iter()
+        .copied()
+        .filter(|serial| serial.starts_with("VDA"))
+        .collect();
+    let id = format!("O-{number}");
+    let (order, can) = match dice.below(4) {
+        0 if !handles.is_empty() => {
+            let steps = vec![
+                HostOrderStep::new(HostStepKind::Pick, from),
+                HostOrderStep::new(HostStepKind::Drop, to),
+            ];
+            let order = HostOrder::new(id, from, to, "pallet").with_steps(steps);
+            (order, handles)
+        }
+        0 | 1 => (HostOrder::moving(id, to), serials.to_vec()),
+        _ => (HostOrder::new(id, from, to, "pallet"), serials.to_vec()),
+    };
+    let pinned = dice.chance(1, 5).then(|| (*dice.pick(&can)).to_owned());
+    order.pinned_to(pinned).with_order_id(dice.id())
+}
+
+/// `text` with each id written as the number of its first appearance: what is made anew
+/// in every run then reads alike in two that went alike.
+fn without_ids(text: &str) -> String {
+    const LONG: usize = 36;
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut out = String::new();
+    let mut from = 0;
+    while from < text.len() {
+        let id = text
+            .get(from..from + LONG)
+            .filter(|id| Uuid::try_parse(id).is_ok());
+        if let Some(id) = id {
+            let next = names.len();
+            let number = *names.entry(id).or_insert(next);
+            write!(out, "id{number}").expect("into a string");
+            from += LONG;
+        } else {
+            let letter = text[from..].chars().next().expect("not at the end");
+            out.push(letter);
+            from += letter.len_utf8();
+        }
+    }
+    out
+}
+
+/// Plays the run of `seed`, on a clock of its own. Returns how its orders stand at the
+/// end and all that was said and done.
+fn play(seed: u64) -> (Ends, String) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async { Play::new(&mut Dice(seed)).run().await })
+}
+
+/// Plays every run of `seeds` and fails with the seeds of those that broke a rule.
+fn play_all(seeds: Range<u64>) {
+    // Half the cores: the machine is shared.
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let workers = (cores / 2).max(1) as u64;
+    let played: Vec<(u64, Result<Ends, String>)> = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..workers)
+            .map(|worker| {
+                let mine = seeds.clone().filter(move |seed| seed % workers == worker);
+                scope.spawn(move || {
+                    mine.map(|seed| {
+                        let played = std::panic::catch_unwind(|| play(seed).0);
+                        (seed, played.map_err(|why| first_line(&*why)))
+                    })
+                    .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .flat_map(|part| part.join().expect("each run is caught"))
+            .collect()
+    });
+    let mut all = Ends::new();
+    let mut broken = Vec::new();
+    let mut stuck = Vec::new();
+    for (seed, played) in &played {
+        match played {
+            Ok(ends) => {
+                for (end, count) in ends {
+                    *all.entry(end.clone()).or_default() += count;
+                    if end.starts_with("stuck") {
+                        stuck.push(format!("seed {seed}: {end}"));
+                    }
+                }
+            }
+            Err(why) => broken.push(format!("seed {seed}: {why}")),
+        }
+    }
+    println!("{} runs: {all:#?}\n{}", played.len(), stuck.join("\n"));
+    assert!(
+        broken.is_empty(),
+        "{} of {} runs broke a rule:\n{}",
+        broken.len(),
+        played.len(),
+        broken.join("\n")
+    );
+}
+
+fn first_line(why: &(dyn std::any::Any + Send)) -> String {
+    let text = why
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| why.downcast_ref::<&str>().copied());
+    let line = text.and_then(|text| text.lines().next());
+    line.unwrap_or("a panic with no words").to_owned()
+}
+
+#[test]
+fn whatever_comes_together_the_work_ends_or_somebody_is_told() {
+    play_all(0..12);
+}
+
+#[test]
+fn a_seed_is_one_run() {
+    for seed in [2, 4] {
+        let (one, other) = (without_ids(&play(seed).1), without_ids(&play(seed).1));
+        let mut lines = one.lines().zip(other.lines());
+        let differ = lines.find(|(a, b)| a != b);
+        assert!(differ.is_none(), "seed {seed} went two ways: {differ:#?}");
+        assert_eq!(one.len(), other.len(), "seed {seed} went on for longer");
+    }
+}
+
+#[test]
+#[ignore = "minutes on half the cores, for a change of what the fleet does at a restart"]
+fn whatever_comes_together_over_many_more_runs() {
+    let (first, count) = std::env::var(SEEDS).map_or((1_000, 2_000), |of| {
+        let (first, count) = of.split_once('+').expect("a first seed and how many");
+        let number = |text: &str| text.parse::<u64>().expect("a number");
+        (number(first), number(count))
+    });
+    play_all(first..first + count);
+}
+
+#[test]
+#[ignore = "one run, of the seed the environment names"]
+fn one_seed() {
+    let seed = std::env::var(ONE_SEED).expect("a seed");
+    let (ends, lines) = play(seed.parse().expect("a number"));
+    println!("{lines}\n{ends:?}");
+}

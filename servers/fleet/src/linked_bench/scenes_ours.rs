@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use probe_fleet_interface::CANCELLED;
 use probe_host_interface::HostOrder;
+use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::wire::BenchRobot;
@@ -65,6 +66,7 @@ fn lane_with_a_way_round() -> Site {
 
 fn spec(serial: &'static str, at: (f64, f64)) -> OurSpec {
     OurSpec {
+        id: Uuid::new_v4(),
         serial,
         at,
         lag: Duration::from_millis(100),

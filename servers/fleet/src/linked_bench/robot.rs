@@ -54,6 +54,8 @@ use crate::runtime::RobotDeclaration;
 const SPEED: f64 = 1.0;
 /// How hard it slows for a cancel, m/s²: the product's own for a straight leg.
 const SLOWS: f64 = 1.2;
+/// Its charge, 0 to 1, which nothing it does changes.
+const BATTERY: f32 = 0.9;
 /// From its power coming on until it knows where it stands and takes work. Well
 /// inside the window a restarted fleet waits for its robots.
 const STARTS_UP: Duration = Duration::from_secs(10);
@@ -66,6 +68,7 @@ const SILENCE_NOTICED: Duration = Duration::from_secs(10);
 
 /// What a scene sets of its robot.
 pub(super) struct OurSpec {
+    pub(super) id: Uuid,
     pub(super) serial: &'static str,
     /// Where it stands at the start, m.
     pub(super) at: (f64, f64),
@@ -159,7 +162,7 @@ struct Drive {
 impl OurRobot {
     /// A robot with its power on, started up.
     pub(super) fn new(spec: &OurSpec, log: &Arc<Log>) -> Self {
-        let id = Uuid::new_v4();
+        let id = spec.id;
         let (x, y) = spec.at;
         let mut body = Body {
             id,
@@ -204,28 +207,6 @@ impl OurRobot {
         if body.seat.is_some() && !body.out_of_reach {
             body.connect(false);
         }
-    }
-
-    /// Drives into a dead spot: nothing more gets to or from it, and what is on its way is
-    /// lost.
-    pub(super) fn lose_reach(&self) {
-        let mut body = self.body();
-        assert!(!body.out_of_reach, "it is out of reach");
-        body.note("is out of reach");
-        body.out_of_reach = true;
-        body.dials_at = None;
-        body.lose_messages();
-        body.off.get_or_insert((clock::now(), false));
-    }
-
-    /// Is in reach again, and connects anew.
-    pub(super) fn regain_reach(&self) {
-        let mut body = self.body();
-        assert!(body.out_of_reach, "it is in reach");
-        body.note("is in reach again");
-        body.lose_messages();
-        body.out_of_reach = false;
-        body.dials_at = body.seat.is_some().then(clock::now);
     }
 
     /// What it would say of itself now, sent or not. Its power is on.
@@ -306,9 +287,32 @@ impl BenchRobot for OurRobot {
         body.off.get_or_insert((clock::now(), false));
     }
 
+    fn lose_reach(&self) {
+        let mut body = self.body();
+        assert!(!body.out_of_reach, "it is out of reach");
+        body.note("is out of reach");
+        body.out_of_reach = true;
+        body.dials_at = None;
+        body.lose_messages();
+        body.off.get_or_insert((clock::now(), false));
+    }
+
+    fn regain_reach(&self) {
+        let mut body = self.body();
+        assert!(body.out_of_reach, "it is in reach");
+        body.note("is in reach again");
+        body.lose_messages();
+        body.out_of_reach = false;
+        body.dials_at = body.seat.is_some().then(clock::now);
+    }
+
     fn standing(&self) -> (f64, f64) {
         let pose = self.body().pose;
         (pose.x, pose.y)
+    }
+
+    fn charge(&self) -> f64 {
+        f64::from(BATTERY)
     }
 }
 
@@ -335,7 +339,7 @@ impl Body {
             ready_at: clock::now() + takes,
             duty: DutySample {
                 mode: RobotModeState::Automatic,
-                battery: Some(0.9),
+                battery: Some(BATTERY),
                 ..DutySample::START
             },
             drive: None,

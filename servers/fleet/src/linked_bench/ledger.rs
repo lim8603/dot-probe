@@ -304,6 +304,16 @@ impl MemoryLedger {
             .collect()
     }
 
+    /// All that a run started now would know, for the log.
+    pub(super) fn holds(&self) -> Vec<String> {
+        let orders = self
+            .unfinished()
+            .map(|row| format!("{} {:?} {}", row.external_id, row.state, row.bindings));
+        let state = self.fleet_state.iter();
+        let state = state.map(|(robot, kind, body)| format!("{robot} {kind} {body}"));
+        orders.chain(state).collect()
+    }
+
     /// What the fleet decided about `robot` of `kind`, as text.
     pub(super) fn fleet_state(&self, robot: Uuid, kind: &str) -> Option<&str> {
         let mut rows = self.fleet_state.iter();

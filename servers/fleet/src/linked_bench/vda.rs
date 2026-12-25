@@ -12,7 +12,7 @@ use probe_fleet_interface::{
 };
 use probe_fleet_interface_vda5050::link::{Now, Out, RobotLink};
 use probe_vda_robot::catalogue::factsheet;
-use probe_vda_robot::message::{Events, Header, timestamp};
+use probe_vda_robot::message::{Events, Header, State, timestamp};
 use probe_vda_robot::robot::Robot;
 use probe_vda_robot::roster::Roster;
 use serde_json::{Value, json};
@@ -32,8 +32,13 @@ const LINK_TICK: Duration = Duration::from_millis(200);
 /// and half as long again.
 const GONE_AFTER: Duration = Duration::from_millis(7_500);
 
+/// How fast it charges, % a second. A charge takes two minutes: longer than a robot stands
+/// before the fleet wonders why, and no longer than a run has patience for.
+const CHARGES: f64 = 0.5;
+
 /// What a scene sets of its robot.
 pub(super) struct VdaSpec {
+    pub(super) id: Uuid,
     pub(super) serial: &'static str,
     /// Where it stands at the start, m.
     pub(super) at: (f64, f64),
@@ -49,6 +54,7 @@ impl VdaSpec {
     /// A robot at `at` with nothing particular about it.
     pub(super) fn new(serial: &'static str, at: (f64, f64)) -> Self {
         Self {
+            id: Uuid::new_v4(),
             serial,
             at,
             lag: Duration::from_millis(100),
@@ -97,14 +103,14 @@ struct Seat {
 
 impl VdaRobot {
     pub(super) fn new(spec: &VdaSpec, log: &Arc<Log>) -> Self {
-        let id = Uuid::new_v4();
+        let id = spec.id;
         let (serial, (x, y), charge) = (spec.serial, spec.at, spec.charge);
         let roster = format!(
             "[fleet]\nbroker = \"none:0\"\n[[robots]]\nid = \"{id}\"\n\
              serial_number = \"{serial}\"\nstart = {{ x = {x:.3}, y = {y:.3}, map = \"{MAP}\" }}\n\
              maps = [{{ id = \"{MAP}\", version = \"1\" }}]\n\
              maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n\
-             start_charge = {charge:.1}\ncharge_per_second = 5.0\n"
+             start_charge = {charge:.1}\ncharge_per_second = {CHARGES}\n"
         );
         let mut roster = Roster::parse(&roster, std::path::Path::new(".")).expect("a roster");
         Self {
@@ -132,25 +138,6 @@ impl VdaRobot {
     /// The last state a fleet got from it; null before the first.
     pub(super) fn heard(&self) -> Value {
         self.body().heard.clone()
-    }
-
-    /// Drives into a dead spot: nothing more gets to or from it, and what is on its way is
-    /// lost.
-    pub(super) fn lose_reach(&self) {
-        let mut body = self.body();
-        assert!(body.out_of_reach.is_none(), "it is out of reach");
-        body.note("is out of reach");
-        body.out_of_reach = Some((clock::now(), false));
-    }
-
-    /// Is in reach again, and connects anew.
-    pub(super) fn regain_reach(&self) {
-        let mut body = self.body();
-        assert!(body.out_of_reach.is_some(), "it is in reach");
-        body.note("is in reach again");
-        body.lose_messages();
-        body.out_of_reach = None;
-        body.said = None;
     }
 
     /// A person at the robot pauses it, or ends the pause.
@@ -261,12 +248,30 @@ impl BenchRobot for VdaRobot {
         body.seat = None;
     }
 
-    fn standing(&self) -> (f64, f64) {
+    fn lose_reach(&self) {
         let mut body = self.body();
-        let header = body.header();
-        let events = body.robot.events();
-        let at = body.robot.state(header, events).mobile_robot_position;
+        assert!(body.out_of_reach.is_none(), "it is out of reach");
+        body.note("is out of reach");
+        body.out_of_reach = Some((clock::now(), false));
+    }
+
+    fn regain_reach(&self) {
+        let mut body = self.body();
+        assert!(body.out_of_reach.is_some(), "it is in reach");
+        body.note("is in reach again");
+        body.lose_messages();
+        body.out_of_reach = None;
+        body.said = None;
+    }
+
+    fn standing(&self) -> (f64, f64) {
+        let at = self.body().state().mobile_robot_position;
         (at.x, at.y)
+    }
+
+    fn charge(&self) -> f64 {
+        let supply = self.body().state().power_supply;
+        supply.state_of_charge.expect("a charge") / 100.0
     }
 }
 
@@ -291,6 +296,12 @@ impl Body {
             manufacturer: robot.manufacturer.clone(),
             serial_number: robot.serial_number.clone(),
         }
+    }
+
+    fn state(&mut self) -> State {
+        let header = self.header();
+        let events = self.robot.events();
+        self.robot.state(header, events)
     }
 
     fn send(&mut self, topic: &'static str, message: &Value) {
