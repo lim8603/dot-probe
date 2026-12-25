@@ -210,8 +210,9 @@ fn a_robots_word_that_an_emergency_stop_ended_its_task_is_the_cause() {
 }
 
 /// The upstream withdrawing an order its robot is carrying: the robot stops
-/// and the order is held open. Withdrawn again while held, it ends as
-/// withdrawn and the robot is free.
+/// and the order is held open. Withdrawn again while held, it stays so, its
+/// alarm up and its robot given nothing: the payload is aboard, and somebody is
+/// to say where it goes. Once a person has, it ends as withdrawn.
 #[test]
 fn an_upstream_withdrawal_while_carrying_holds_the_order_open() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
@@ -238,13 +239,21 @@ fn an_upstream_withdrawal_while_carrying_holds_the_order_open() {
     assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
 
     host.cancel("MES-H");
-    report(&mut core, carrier, Vec::new());
+    for _ in 0..3 {
+        report(&mut core, carrier, Vec::new());
+    }
+    assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
+    let mission = core.held().keys().next().expect("held").as_uuid();
+    assert!(order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_some());
+    assert!(!takes_new_work(&mut core, carrier));
+
+    core.settle_held(mission, &Settlement::ReturnedToOrigin)
+        .expect("held");
     assert!(core.held().is_empty());
-    assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
-    assert_eq!(
-        host.status_of("MES-H").map(|r| r.state),
-        Some(HostOrderState::Cancelled)
-    );
+    let (state, reason, _) = ending_of(&host);
+    assert_eq!(state, HostOrderState::Cancelled);
+    assert_eq!(reason, Some(HostEndReason::UpstreamCancel));
+    assert!(takes_new_work(&mut core, carrier));
 }
 
 /// Resumed, the same robot carries on from the leg that stopped.
@@ -2032,10 +2041,10 @@ fn done_with(robot: Uuid, step: Uuid) -> RobotInput {
 }
 
 /// The upstream may withdraw a held order at any time, also while its robot has yet to end
-/// the step it was told to stop, or is not heard. The order ends once the robot is off it,
-/// with the payload where it is by then, and the fleet knows of the payload it left aboard.
+/// the step it was told to stop, or is not heard. Off the step with the payload aboard, the
+/// robot stays held until a person has seen to it, and the order ends for the withdrawal.
 #[test]
-fn a_held_order_withdrawn_mid_step_ends_once_its_robot_is_off_the_step() {
+fn a_held_order_withdrawn_mid_step_stays_for_a_person_with_its_payload_aboard() {
     for (cause, heard) in [
         (EndReason::UpstreamCancel, true),
         (EndReason::UpstreamCancel, false),
@@ -2074,30 +2083,28 @@ fn a_held_order_withdrawn_mid_step_ends_once_its_robot_is_off_the_step() {
             "{cause:?}: nobody wants the work any more"
         );
 
-        for _ in 0..2 {
+        for _ in 0..3 {
             tick(&mut core, &[done_with(robot, pick)]);
         }
-        assert!(core.held().is_empty(), "{cause:?}");
-        assert_eq!(
-            ending_of(&host),
-            (
-                HostOrderState::Cancelled,
-                Some(HostEndReason::UpstreamCancel),
-                Some(HostPayloadLocation::OnRobot { robot_id: robot })
-            )
-        );
-        assert!(core.laden.contains(&robot), "{cause:?}");
+        assert_eq!(core.held()[&mission].place, PayloadPlace::OnRobot { robot });
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
         assert!(!takes_new_work(&mut core, robot), "{cause:?}");
+        core.settle_held(mission.as_uuid(), &Settlement::Unknown)
+            .expect("held");
+        let (state, reason, _) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Cancelled, "{cause:?}");
+        assert_eq!(reason, Some(HostEndReason::UpstreamCancel), "{cause:?}");
     }
 }
 
 /// How the step ended may come a tick behind the state that shows the robot off it: the
-/// order withdrawn meanwhile, in the very tick of that state too, ends by that word, a
-/// payload the failed pick left aboard remembered.
+/// order withdrawn meanwhile, in the very tick of that state too, goes by that word, also
+/// where the robot's sensor reads empty by then. A payload the failed pick left aboard is for
+/// a person; left at the equipment, the order ends.
 #[test]
 fn a_held_order_withdrawn_mid_step_hears_how_the_step_failed() {
     use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
-    for as_it_leaves in [false, true] {
+    for (as_it_leaves, aboard) in [(false, true), (true, true), (false, false), (true, false)] {
         let (mut core, host, robot, pick) = withdrawn_mid("pick");
         if !as_it_leaves {
             host.cancel("MES-H");
@@ -2106,32 +2113,49 @@ fn a_held_order_withdrawn_mid_step_hears_how_the_step_failed() {
         if as_it_leaves {
             host.cancel("MES-H");
         }
-        tick(&mut core, &[loader(robot, 0.0)]);
-        let mut says = loader(robot, 0.0);
+        let off = RobotInput {
+            reported_load: (!aboard).then_some(false),
+            ..loader(robot, 0.0)
+        };
+        tick(&mut core, std::slice::from_ref(&off));
+        let case = format!("as it leaves the step: {as_it_leaves}, aboard: {aboard}");
+        assert_eq!(core.held().len(), 1, "{case}");
+        let (phase, holder) = if aboard {
+            (TransferPhase::After, PayloadHolder::Robot)
+        } else {
+            (TransferPhase::Before, PayloadHolder::Equipment)
+        };
+        let mut says = off;
         says.task_events.push(RobotTaskEvent::TaskFailed {
             door: None,
             robot_id: robot,
             task_id: pick,
             error: probe_fleet_interface::HANDSHAKE.into(),
-            handshake: Some(handshake_report(TransferPhase::After, PayloadHolder::Robot)),
+            handshake: Some(handshake_report(phase, holder)),
             attempt: 0,
         });
         tick(&mut core, &[says]);
-        let (state, _, place) = ending_of(&host);
-        assert_eq!(state, HostOrderState::Cancelled);
-        assert_eq!(
-            place,
-            Some(HostPayloadLocation::OnRobot { robot_id: robot }),
-            "withdrawn as it leaves the step: {as_it_leaves}"
-        );
-        assert!(core.laden.contains(&robot), "{as_it_leaves}");
+        if aboard {
+            let hold = core.held().values().next().expect("held");
+            assert_eq!(hold.place, PayloadPlace::OnRobot { robot }, "{case}");
+            assert_eq!(
+                order_state(&core, "MES-H"),
+                OrderState::Processing,
+                "{case}"
+            );
+        } else {
+            assert!(core.held().is_empty(), "{case}");
+            let (state, _, place) = ending_of(&host);
+            assert_eq!(state, HostOrderState::Cancelled, "{case}");
+            assert_ne!(place, Some(HostPayloadLocation::Unknown), "{case}");
+        }
     }
 }
 
-/// A robot people took off the roster never says how its step ended: the order withdrawn
-/// meanwhile ends without that word, and until they do, it stands as a held order.
+/// A robot people took off the roster never says how its step ended, and may have the payload
+/// aboard: the order withdrawn meanwhile stands as a held order until a person settles it.
 #[test]
-fn a_held_order_withdrawn_mid_step_ends_where_its_robot_is_gone() {
+fn a_held_order_withdrawn_mid_step_stays_for_a_person_where_its_robot_is_gone() {
     let (mut core, host, robot, pick) = withdrawn_mid("pick");
     let mission = core.held().keys().next().expect("held").as_uuid();
     let unheard = RobotInput {
@@ -2143,20 +2167,21 @@ fn a_held_order_withdrawn_mid_step_ends_where_its_robot_is_gone() {
     assert!(order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_some());
     assert!(core.robots_held_for().any(|held| held == robot));
     core.robot_taken_off(robot, 0);
-    tick(&mut core, &[unheard]);
-    assert_eq!(
-        ending_of(&host),
-        (
-            HostOrderState::Cancelled,
-            Some(HostEndReason::UpstreamCancel),
-            Some(HostPayloadLocation::Unknown)
-        )
-    );
+    for inputs in [&[unheard][..], &[]] {
+        tick(&mut core, inputs);
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Processing);
+        assert!(order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_some());
+    }
+    core.settle_held(mission, &Settlement::Unknown)
+        .expect("held");
+    let (state, reason, _) = ending_of(&host);
+    assert_eq!(state, HostOrderState::Cancelled);
+    assert_eq!(reason, Some(HostEndReason::UpstreamCancel));
 }
 
 /// That the upstream withdrew a held order is read back with its hold, so a restarted fleet
-/// ends it once the robot is off the step. A hold written without that word stays for a
-/// person.
+/// ends it once the robot is off the step with nothing aboard. A hold written without that
+/// word stays for a person.
 #[test]
 fn a_held_order_withdrawn_mid_step_is_still_withdrawn_after_a_restart() {
     for written_before in [false, true] {
@@ -2187,19 +2212,18 @@ fn a_held_order_withdrawn_mid_step_is_still_withdrawn_after_a_restart() {
         };
         tick(&mut core, &[unheard]);
         assert_eq!(core.held().len(), 1);
+        let empty = RobotInput {
+            reported_load: Some(false),
+            ..loader(robot, 0.0)
+        };
         for _ in 0..2 {
-            tick(&mut core, &[done_with(robot, pick)]);
+            tick(&mut core, std::slice::from_ref(&empty));
         }
         if written_before {
             assert_eq!(core.held().len(), 1, "for a person");
             continue;
         }
-        let (state, _, place) = ending_of(&host);
-        assert_eq!(state, HostOrderState::Cancelled);
-        assert_eq!(
-            place,
-            Some(HostPayloadLocation::OnRobot { robot_id: robot })
-        );
+        assert_eq!(ending_of(&host).0, HostOrderState::Cancelled);
     }
 }
 
@@ -2239,26 +2263,31 @@ fn a_quarantined_order_takes_back_the_dispatch_that_had_no_answer() {
 }
 
 /// Nothing the robot leaves unsaid ends a held order the upstream withdrew: neither its first
-/// words after it was not heard, nor that it names no work while it drives.
+/// words after it was not heard, nor that it names no work while it drives, nor, where it has
+/// no load sensor, that it is off the step. One whose sensor reads empty has nothing aboard.
 #[test]
 fn a_held_order_withdrawn_mid_step_waits_for_a_word_that_counts() {
     let (mut core, host, robot, pick) = withdrawn_mid("pick");
     host.cancel("MES-H");
     tick(&mut core, &[at_its_step(robot, pick)]);
-    let settling = RobotInput {
-        settling: true,
+    let empty = RobotInput {
+        reported_load: Some(false),
         ..loader(robot, 0.0)
     };
-    let mut drives = loader(robot, 0.0);
+    let settling = RobotInput {
+        settling: true,
+        ..empty.clone()
+    };
+    let mut drives = empty.clone();
     drives.drive.speed = 0.4;
-    for unsaid in [settling, drives] {
+    for unsaid in [settling, drives, loader(robot, 0.0)] {
         for _ in 0..5 {
             tick(&mut core, std::slice::from_ref(&unsaid));
         }
         assert_eq!(core.held().len(), 1);
     }
     for _ in 0..2 {
-        tick(&mut core, &[loader(robot, 0.0)]);
+        tick(&mut core, std::slice::from_ref(&empty));
     }
     let (state, _, place) = ending_of(&host);
     assert_eq!(state, HostOrderState::Cancelled);
@@ -2290,9 +2319,9 @@ fn an_overdue_held_order_withdrawn_mid_drop_ends_for_the_withdrawal() {
 }
 
 /// Read back by a fleet whose roster does not name its robot, a held order the upstream
-/// withdrew ends once the claim window is over.
+/// withdrew stays for a person past the claim window too: that robot may have the payload.
 #[test]
-fn a_held_order_withdrawn_mid_step_ends_where_no_roster_names_its_robot_after_a_restart() {
+fn a_held_order_withdrawn_mid_step_stays_where_no_roster_names_its_robot_after_a_restart() {
     let (mut before, host, robot, pick) = withdrawn_mid("pick");
     host.cancel("MES-H");
     let busy = at_its_step(robot, pick);
@@ -2307,12 +2336,14 @@ fn a_held_order_withdrawn_mid_step_ends_where_no_roster_names_its_robot_after_a_
     core.restore(snapshot);
     tick(&mut core, &[]);
     assert_eq!(core.held().len(), 1);
-    for _ in 0..=1_000 / DEFAULT_TICK_DT_MS {
+    for _ in 0..=2_000 / DEFAULT_TICK_DT_MS {
         tick(&mut core, &[]);
     }
-    let (state, _, place) = ending_of(&host);
-    assert_eq!(state, HostOrderState::Cancelled);
-    assert_eq!(place, Some(HostPayloadLocation::Unknown));
+    let mission = core.held().keys().next().expect("held").as_uuid();
+    assert!(order_alarm_on(&core, order_alarm::HELD_CODE, mission).is_some());
+    core.settle_held(mission, &Settlement::Unknown)
+        .expect("held");
+    assert_eq!(ending_of(&host).0, HostOrderState::Cancelled);
 }
 
 /// A quarantined order the upstream withdraws ends at once where no robot had any of it, and

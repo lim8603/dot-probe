@@ -158,8 +158,9 @@ pub struct Hold {
     #[serde(default)]
     pub resumable: bool,
     /// The upstream has withdrawn the order since. It ends by itself once the robot is
-    /// off the work: until then the robot may finish the step it was told to stop, and
-    /// with it move the payload.
+    /// off the work with nothing aboard: until then the robot may finish the step it was
+    /// told to stop, and with it move the payload. With the payload aboard, a person
+    /// settles it.
     #[serde(default)]
     pub withdrawn: bool,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
