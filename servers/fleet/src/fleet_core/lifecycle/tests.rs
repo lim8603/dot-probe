@@ -2334,6 +2334,66 @@ fn restored_work_whose_robot_never_returns_fails_after_the_claim_window() {
     );
 }
 
+/// The window is one a person may change while it runs: restored work waits by
+/// the window as it is now, counted from when the wait began.
+#[test]
+fn a_claim_window_changed_while_it_runs_is_followed_by_restored_work() {
+    let others = [input(Uuid::new_v4(), 0.0, 0.0, false)];
+
+    let (mut core, _task) = restored_with_a_bound_mission(Uuid::new_v4());
+    tick_n(&mut core, 3, &others);
+    core.set_claim_window_ms(10_000);
+    tick_n(&mut core, 10, &others);
+    assert_eq!(
+        core.missions()[0].state(),
+        MissionState::Running,
+        "a longer window holds past the old end"
+    );
+    core.set_claim_window_ms(1_000);
+    tick_n(&mut core, 1, &others);
+    assert_eq!(
+        core.missions()[0].state(),
+        MissionState::Failed,
+        "a window already over by the new length ends the wait"
+    );
+}
+
+/// The fleet's own moves read back by a restart wait by the window as it is now
+/// too.
+#[test]
+fn a_claim_window_changed_while_it_runs_is_followed_by_restored_own_moves() {
+    let robot = Uuid::new_v4();
+    let mut before = charge_core();
+    before.wait_moves.insert(
+        robot,
+        ParkMove {
+            task: Uuid::new_v4(),
+            node: "B".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+            aside: false,
+        },
+    );
+    let mut core = charge_core();
+    core.set_claim_window_ms(5 * DEFAULT_TICK_DT_MS);
+    core.restore(through_the_ledger(&before, &[]));
+    let others = [input(Uuid::new_v4(), 10.0, 0.0, false)];
+
+    tick_n(&mut core, 2, &others);
+    core.set_claim_window_ms(100 * DEFAULT_TICK_DT_MS);
+    tick_n(&mut core, 10, &others);
+    assert!(
+        core.wait_moves.contains_key(&robot),
+        "a longer window holds past the old end"
+    );
+    core.set_claim_window_ms(5 * DEFAULT_TICK_DT_MS);
+    tick_n(&mut core, 1, &others);
+    assert!(
+        !core.wait_moves.contains_key(&robot),
+        "a window already over by the new length lets the move go"
+    );
+}
+
 /// Restored work nobody reclaims ends by order: a payload a robot may be
 /// carrying is held for a person, the rest fails.
 #[test]

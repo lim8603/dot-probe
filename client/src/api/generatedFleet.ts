@@ -39,12 +39,14 @@ export interface paths {
         };
         /**
          * `GET /config/comms` — how long a robot may stay silent before it reads as
-         *     offline, with the accepted range. Any access token reads.
+         *     offline or its alarm turns Danger, and the restart claim window, with the
+         *     accepted ranges. Any access token reads.
          */
         get: operations["config_comms_get_doc"];
         /**
-         * `PUT /config/comms` — set the offline threshold. Administrator and above
-         *     only; saved to the fleet database first, then applied on the next poll.
+         * `PUT /config/comms` — set the offline threshold, the danger threshold and the
+         *     restart claim window. Administrator and above only; saved to the fleet
+         *     database first, then applied on the next poll.
          */
         put: operations["config_comms_put_doc"];
         post?: never;
@@ -1002,7 +1004,8 @@ export interface components {
         /**
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
          *     a robot may stay silent before it reads as offline, and how long one may stay
-         *     silent holding work before its alarm turns Danger, with the accepted ranges.
+         *     silent holding work before its alarm turns Danger, and how long the fleet
+         *     waits for a robot to claim what it holds for it, with the accepted ranges.
          */
         CommsSettings: {
             /**
@@ -1025,6 +1028,12 @@ export interface components {
             default_offline_after_secs: number;
             /**
              * Format: int64
+             * @description The claim window of a fleet whose host and administrator set none, in
+             *     seconds.
+             */
+            default_restart_claim_secs: number;
+            /**
+             * Format: int64
              * @description Longest accepted danger threshold, in minutes.
              */
             max_danger_after_mins: number;
@@ -1033,6 +1042,11 @@ export interface components {
              * @description Longest accepted value, in seconds.
              */
             max_offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description Longest accepted claim window, in seconds.
+             */
+            max_restart_claim_secs: number;
             /**
              * Format: int64
              * @description Shortest accepted danger threshold, in minutes.
@@ -1045,9 +1059,26 @@ export interface components {
             min_offline_after_secs: number;
             /**
              * Format: int64
+             * @description Shortest accepted claim window, in seconds.
+             */
+            min_restart_claim_secs: number;
+            /**
+             * Format: int64
              * @description Seconds without a report before a robot reads as offline.
              */
             offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description The claim window in seconds. After a restart, the fleet waits this long
+             *     from the solution's hand-over for a robot it has not heard: restored work
+             *     the robot does not report then fails or is held for a person, the fleet's
+             *     own moves for it are let go, and a way or work still held for it raises
+             *     its `robot_comms_lost` alarm. At any time, a robot that reports being on
+             *     none of its work or move is given this long before the fleet ends the
+             *     work or sends the move again. Outside the accepted range only when the
+             *     host set it so (`FLEET_RECOVERY_CLAIM_S`).
+             */
+            restart_claim_secs: number;
         };
         /** @description `PUT /config/comms` request body. */
         CommsUpdate: {
@@ -1062,6 +1093,13 @@ export interface components {
              * @description New offline threshold in seconds, within the range the `GET` reports.
              */
             offline_after_secs: number;
+            /**
+             * Format: int64
+             * @description New claim window in seconds, within the range the `GET` reports; waits
+             *     already running go by it. A value given here also replaces the one the
+             *     host set, at later starts too. Left out, the window stays as it is.
+             */
+            restart_claim_secs?: number | null;
         };
         /**
          * @description Which console order a `POST /orders` body carries, one per tab of the
@@ -2833,7 +2871,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The offline threshold and its range, in seconds. */
+            /** @description The comms settings and their ranges. */
             200: {
                 headers: {
                     [name: string]: unknown;

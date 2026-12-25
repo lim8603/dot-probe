@@ -285,9 +285,11 @@ impl FleetCore {
         self.drive_times
     }
 
-    /// How long (sim time) a restored mission waits for its robot to reclaim it
-    /// before it fails. Takes effect at the next [`restore`](Self::restore), but for the
-    /// alarm about a robot not heard since a restart, which goes by the window as it is.
+    /// The claim window: how long (sim time) a restored mission waits for its robot to
+    /// reclaim it before it fails, a way or the fleet's own moves are kept unremarked for
+    /// a robot not heard since a restart, and a robot that reports being on none of its
+    /// work or move is given before that is ended or sent again. Every wait, one already
+    /// running too, goes by the window as it is when looked at.
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
         self.claim_window_ms = window_ms;
     }

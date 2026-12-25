@@ -2110,6 +2110,8 @@ impl FleetRuntime {
     /// (ADR-051, ADR-077 ⑧). See
     /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).
     pub fn restore(&mut self, snapshot: crate::persist::FleetPersistSnapshot) {
+        self.comms
+            .apply_saved_restart_claim(snapshot.restart_claim_secs);
         self.core.restore(snapshot);
     }
 
@@ -3199,9 +3201,11 @@ impl FleetRuntime {
         self.core.set_off_graph_tolerance(default_m, factor);
     }
 
-    /// How long (sim time) a restored mission waits for its robot to reclaim it.
-    /// Set before [`restore`](Self::restore).
+    /// The claim window this run starts with (see
+    /// [`FleetCore::set_claim_window_ms`](crate::fleet_core::FleetCore::set_claim_window_ms)).
+    /// One saved from the console replaces it.
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
+        self.comms.set_restart_claim_ms(window_ms);
         self.core.set_claim_window_ms(window_ms);
     }
 
@@ -4008,6 +4012,7 @@ impl FleetRuntime {
         self.core.set_comms_danger_after_ms(
             u64::try_from(self.comms.danger_after().as_millis()).unwrap_or(u64::MAX),
         );
+        self.core.set_claim_window_ms(self.comms.restart_claim_ms());
         let lap = Lap::start(self.tick_times.as_ref());
         self.tell_awaited_answers();
         let decision = self.core.begin_tick(&inputs);

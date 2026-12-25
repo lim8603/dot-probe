@@ -1359,9 +1359,8 @@ struct ReservedWorld {
 /// yet (ADR-051).
 #[derive(Debug)]
 struct UnclaimedWork {
-    /// Sim time at which work still unclaimed fails; `None` until the handover,
-    /// when the window starts.
-    deadline_ms: Option<u64>,
+    /// Sim time from which the claim window runs; `None` until the handover.
+    since_ms: Option<u64>,
     /// Each restored mission and the robot it was bound to, if any.
     missions: HashMap<MissionId, Option<Uuid>>,
 }
@@ -2419,7 +2418,7 @@ pub struct FleetCore {
     driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see
     /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
-    /// since, each with the sim time (ms) past which the moves are let go;
+    /// since, each with the sim time (ms) it has been waited for since;
     /// `None` until the hand-over is in.
     own_moves_restored: HashMap<Uuid, Option<u64>>,
     /// The tasks that were out at a robot when a restart read them back, each with its

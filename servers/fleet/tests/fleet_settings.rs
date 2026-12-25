@@ -181,6 +181,48 @@ async fn the_threshold_reads_for_anyone_and_changes_for_an_administrator() {
     assert_eq!(comms.danger_after(), Duration::from_mins(15));
 }
 
+/// The restart claim window reads with its range beside the other comms
+/// settings, changes within it, and stays as it is when left out.
+#[tokio::test]
+async fn the_restart_claim_window_reads_and_changes_with_the_comms_settings() {
+    let comms = Arc::new(CommsConfig::default());
+    let port = serve(Intake::Volatile, Arc::clone(&comms)).await;
+    let admin = token_as("Administrator");
+    let (status, body) = request(port, "GET", "", Some(&admin)).await;
+    assert_eq!(status, 200);
+    for field in [
+        "\"restart_claim_secs\":120",
+        "\"min_restart_claim_secs\":30",
+        "\"max_restart_claim_secs\":1800",
+        "\"default_restart_claim_secs\":120",
+    ] {
+        assert!(body.contains(field), "{field}: {body}");
+    }
+
+    for refused in [29, 1801] {
+        let json = format!(r#"{{"offline_after_secs":20,"restart_claim_secs":{refused}}}"#);
+        let (status, _) = request(port, "PUT", &json, Some(&admin)).await;
+        assert_eq!(status, 400, "{refused}");
+    }
+    assert_eq!(comms.offline_after_secs(), 10, "refusals change nothing");
+
+    let (status, body) = request(
+        port,
+        "PUT",
+        r#"{"offline_after_secs":10,"restart_claim_secs":600}"#,
+        Some(&admin),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"restart_claim_secs\":600"), "{body}");
+    let (status, body) = request(port, "PUT", r#"{"offline_after_secs":20}"#, Some(&admin)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("\"restart_claim_secs\":600"),
+        "left out, it stays: {body}"
+    );
+}
+
 /// Anyone signed in reads the software-update time limit and its range; only an
 /// administrator changes it, and only within the range.
 #[tokio::test]
@@ -465,8 +507,25 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         Some(StoredComms {
             offline_after_secs: 25,
             danger_after_mins: 5,
-        })
+            restart_claim_secs: None,
+        }),
+        "a window nobody set is not saved"
     );
+    for json in [
+        r#"{"offline_after_secs":25,"restart_claim_secs":600}"#,
+        r#"{"offline_after_secs":25}"#,
+    ] {
+        let (status, body) = request(port, "PUT", json, Some(&token_as("Administrator"))).await;
+        assert_eq!(status, 200, "{body}");
+        let saved: Option<StoredComms> = fleet_settings::load(&ledger, fleet_settings::COMMS)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.and_then(|s| s.restart_claim_secs),
+            Some(600),
+            "saved, and kept when a change leaves it out"
+        );
+    }
 
     let sw_update = Arc::new(SwUpdateConfig::default());
     let port = serve_run(
@@ -596,6 +655,30 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         "the next run judges robot clocks by the saved thresholds"
     );
 
+    let next_comms = CommsConfig::default();
+    next_comms.set_restart_claim_ms(5_000);
+    fleet_settings::restore(&ledger, &next_comms, None).await;
+    assert_eq!(
+        next_comms.restart_claim_secs(),
+        600,
+        "a saved window replaces the one the next run's host gave it"
+    );
+    fleet_settings::save(
+        &ledger,
+        fleet_settings::COMMS,
+        &serde_json::json!({ "offline_after_secs": 25, "danger_after_mins": 5 }),
+    )
+    .await
+    .unwrap();
+    let next_comms = CommsConfig::default();
+    next_comms.set_restart_claim_ms(5_000);
+    fleet_settings::restore(&ledger, &next_comms, None).await;
+    assert_eq!(
+        next_comms.restart_claim_secs(),
+        5,
+        "a row saved without a window leaves the run the one it started with"
+    );
+
     let dir = std::env::temp_dir().join(format!("probe-fleet-settings-{}", Uuid::new_v4()));
     let host_retention = RetentionConfig::load_or_init(&dir, 30, 24);
     let next_run = CommsConfig::default();
@@ -655,6 +738,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
         &StoredComms {
             offline_after_secs: 40,
             danger_after_mins: 12,
+            restart_claim_secs: None,
         },
     )
     .await

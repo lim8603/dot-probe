@@ -119,11 +119,11 @@
     "/config/comms": {
       "get": {
         "tags": [],
-        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline, with the accepted range. Any access token reads.",
+        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline or its alarm turns Danger, and the restart claim window, with the\naccepted ranges. Any access token reads.",
         "operationId": "config_comms_get_doc",
         "responses": {
           "200": {
-            "description": "The offline threshold and its range, in seconds.",
+            "description": "The comms settings and their ranges.",
             "content": {
               "application/json": {
                 "schema": {
@@ -146,7 +146,7 @@
       },
       "put": {
         "tags": [],
-        "summary": "`PUT /config/comms` — set the offline threshold. Administrator and above\nonly; saved to the fleet database first, then applied on the next poll.",
+        "summary": "`PUT /config/comms` — set the offline threshold, the danger threshold and the\nrestart claim window. Administrator and above only; saved to the fleet\ndatabase first, then applied on the next poll.",
         "operationId": "config_comms_put_doc",
         "requestBody": {
           "content": {
@@ -2807,7 +2807,7 @@
       },
       "CommsSettings": {
         "type": "object",
-        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, and how long one may stay\nsilent holding work before its alarm turns Danger, with the accepted ranges.",
+        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, and how long one may stay\nsilent holding work before its alarm turns Danger, and how long the fleet\nwaits for a robot to claim what it holds for it, with the accepted ranges.",
         "required": [
           "offline_after_secs",
           "min_offline_after_secs",
@@ -2816,7 +2816,11 @@
           "danger_after_mins",
           "min_danger_after_mins",
           "max_danger_after_mins",
-          "default_danger_after_mins"
+          "default_danger_after_mins",
+          "restart_claim_secs",
+          "min_restart_claim_secs",
+          "max_restart_claim_secs",
+          "default_restart_claim_secs"
         ],
         "properties": {
           "danger_after_mins": {
@@ -2837,6 +2841,12 @@
             "description": "The value a fleet runs with when none was saved, in seconds.",
             "minimum": 0
           },
+          "default_restart_claim_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The claim window of a fleet whose host and administrator set none, in\nseconds.",
+            "minimum": 0
+          },
           "max_danger_after_mins": {
             "type": "integer",
             "format": "int64",
@@ -2847,6 +2857,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Longest accepted value, in seconds.",
+            "minimum": 0
+          },
+          "max_restart_claim_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted claim window, in seconds.",
             "minimum": 0
           },
           "min_danger_after_mins": {
@@ -2861,10 +2877,22 @@
             "description": "Shortest accepted value, in seconds.",
             "minimum": 0
           },
+          "min_restart_claim_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted claim window, in seconds.",
+            "minimum": 0
+          },
           "offline_after_secs": {
             "type": "integer",
             "format": "int64",
             "description": "Seconds without a report before a robot reads as offline.",
+            "minimum": 0
+          },
+          "restart_claim_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The claim window in seconds. After a restart, the fleet waits this long\nfrom the solution's hand-over for a robot it has not heard: restored work\nthe robot does not report then fails or is held for a person, the fleet's\nown moves for it are let go, and a way or work still held for it raises\nits `robot_comms_lost` alarm. At any time, a robot that reports being on\nnone of its work or move is given this long before the fleet ends the\nwork or sends the move again. Outside the accepted range only when the\nhost set it so (`FLEET_RECOVERY_CLAIM_S`).",
             "minimum": 0
           }
         }
@@ -2889,6 +2917,15 @@
             "type": "integer",
             "format": "int64",
             "description": "New offline threshold in seconds, within the range the `GET` reports.",
+            "minimum": 0
+          },
+          "restart_claim_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New claim window in seconds, within the range the `GET` reports; waits\nalready running go by it. A value given here also replaces the one the\nhost set, at later starts too. Left out, the window stays as it is.",
             "minimum": 0
           }
         }
