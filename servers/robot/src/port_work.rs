@@ -89,8 +89,8 @@ use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, St
 use probe_robot::steer_check::{SteerOutcome, SteerUnconfirmed};
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotModeState,
-    RobotRunState, WorkStage,
+    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotRunState,
+    WorkStage,
 };
 use probe_runtime::attachment_runtime::{Answered, AttachmentCommand, AttachmentEnds};
 use probe_runtime::config::ForkSection;
@@ -881,7 +881,7 @@ impl PortWork {
         let Some(watch) = self.charge else {
             return;
         };
-        if sensed.duty.mode != RobotModeState::Automatic || sensed.left {
+        if sensed.duty.mode.is_taken_over() || sensed.left {
             self.stop_charge(ChargeStop::Person);
         }
         // The check after the charge raised it: the charge is over, not stopped.
@@ -2508,11 +2508,16 @@ fn apply_charger(charge: Option<&ChargeContactor>, command: ChargerCommand) {
 /// Keeps the robot held at the charger it halted at until people take it out of
 /// automatic: the charger's contacts may still be out, and the next task must not
 /// drive it off them.
-fn hold_until_taken_over(charge: ChargeContactor, mut duty: watch::Receiver<DutySample>) {
+fn hold_until_taken_over(charge: ChargeContactor, duty: watch::Receiver<DutySample>) {
     tokio::spawn(async move {
-        let _ = duty.wait_for(|d| d.mode != RobotModeState::Automatic).await;
+        taken_over(duty).await;
         charge.hold(false);
     });
+}
+
+/// Waits until people take the robot out of automatic, or its control loop is gone.
+async fn taken_over(mut duty: watch::Receiver<DutySample>) {
+    let _ = duty.wait_for(|d| d.mode.is_taken_over()).await;
 }
 
 /// Shows what `work`'s last cycle did, `now` ms into the handshake: the steps it
