@@ -1824,6 +1824,19 @@ impl Link {
         }
     }
 
+    /// The runtime refused the piece take `run` was last sent on: the robot stands where
+    /// the piece began, and a cancel from here on ends the task at once. Returns whether
+    /// one came for the piece already, which the runtime had nothing to cancel by.
+    pub fn piece_refused(&mut self, run: Run) -> bool {
+        self.progress
+            .as_mut()
+            .filter(|p| p.run == run)
+            .is_some_and(|progress| {
+                progress.path_end = progress.reached;
+                progress.called_off
+            })
+    }
+
     /// Whether the fleet cancelled take `run` while the robot drove. The runtime may
     /// have driven the piece to its end by then, with nothing left to cancel: the
     /// task then ends as cancelled before the work that would follow.

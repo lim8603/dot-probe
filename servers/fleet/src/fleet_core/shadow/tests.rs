@@ -4,6 +4,7 @@ use super::super::tests::{
     standing_across, tick,
 };
 use super::*;
+use probe_fleet_interface::ReleaseHeld;
 
 /// A robot the shadow pauses is recorded waiting on the link it drives next
 /// only by its word for its route's own task: a robot still reporting another
@@ -114,6 +115,47 @@ fn a_robot_on_what_was_switched_off_is_in_the_way_as_before() {
         assert!(holds.holders_of("C+", a).is_empty(), "{off:?}");
         inputs[1].position = (5.0, 9.0);
         assert!(grows(&mut core, &inputs, a, off), "nobody there: {off:?}");
+    }
+}
+
+/// A robot that says it is at a node beside another's way, and is not believed, stops that
+/// one and keeps others from setting off past it, whether the node is switched on or not.
+#[test]
+fn a_robot_in_doubt_at_a_node_switched_off_is_in_the_way_as_before() {
+    let beside = [node("C", 5.0, 0.9), node("C+", 5.0, 9.0)];
+    for off in [false, true] {
+        for (says, in_the_way) in [((5.0, 0.9), true), ((5.0, 9.0), false)] {
+            let case = format!("switched off: {off}, says {says:?}");
+            let scene = || {
+                let links = vec![link("CC", "C", "C+")];
+                let (mut core, [a, _], mut inputs) =
+                    crossing_with(-6.0, true, beside.to_vec(), links);
+                inputs[1].placing.unsure = Some(says);
+                inputs[0].position = (3.6, 0.0);
+                if off {
+                    core.set_overrides(Overrides::from_wire([("node", "C", false)]));
+                }
+                (core, a, inputs)
+            };
+            let (mut core, a, mut inputs) = scene();
+            core.releases.get_mut(&a).expect("let on").until = 1;
+            inputs[0].release = Some(ReleaseHeld::dispatched(1));
+            inputs[0].drive.speed = 1.0;
+            let d = tick(&mut core, &inputs);
+            assert_eq!(sent_to(&d, a, &Interrupt::Pause), in_the_way, "{case}");
+
+            let (mut core, a, mut inputs) = scene();
+            core.clear_route(a);
+            core.wait_moves.remove(&a);
+            inputs[0] = RobotInput {
+                footprint: inputs[0].footprint,
+                handover: inputs[0].handover.clone(),
+                ..input(a, 3.6, 0.0, true)
+            };
+            tick(&mut core, &inputs);
+            let held = core.first_leg_held(&inputs[0], &["A1".to_owned()], 0, &inputs);
+            assert_eq!(held.is_some(), in_the_way, "sets off: {case}");
+        }
     }
 }
 

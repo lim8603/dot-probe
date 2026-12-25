@@ -614,7 +614,10 @@ impl RobotActor {
                         }
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
-                    Some(Command::TrustPlace) => self.session.trust_place(),
+                    Some(Command::TrustPlace) => {
+                        self.session.trust_place();
+                        self.publish_report();
+                    }
                     Some(Command::WasOn(known, after)) => self.session.was_on(known, after),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
                     Some(Command::Init(init)) => {
@@ -7621,6 +7624,43 @@ mod tests {
             .settle_held(mission, &crate::payload_hold::Settlement::Unknown)
             .expect("held");
         assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
+    }
+
+    /// Once the Actor has taken a person's word on where its robot is, the report the next tick
+    /// reads says so too, though the robot has said nothing since: read with the doubt still in
+    /// it, the alarm the word took down would stand again.
+    #[tokio::test(start_paused = true)]
+    async fn a_released_doubt_is_gone_from_the_report_before_the_next_poll() {
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 7));
+        let mut session = RobotSession::new(Box::new(adapter));
+        let doubt = crate::place_check::PlaceDoubt {
+            variant: "jumped",
+            from: (0.0, 0.0),
+            to: (5.0, 0.0),
+            times: 3,
+            lasting: true,
+        };
+        let known = crate::place_check::Known {
+            doubt: Some(doubt),
+            ..crate::place_check::Known::default()
+        };
+        session.was_on(known, Duration::from_mins(1));
+        runtime.register_robot(session);
+        let doubted = |runtime: &FleetRuntime| {
+            let report = runtime.handles[0].latest_report();
+            report.snapshot.placing.doubt.is_some()
+        };
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 1)).await;
+        assert!(doubted(&runtime));
+
+        assert_eq!(runtime.release_breaker(robot).await.ok(), Some(0));
+        // The clock stands still while anything is ready to run, so no poll is due.
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!doubted(&runtime));
     }
 
     /// The core moved the robot's traffic edge when it decided a Pause, so a

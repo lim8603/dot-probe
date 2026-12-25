@@ -181,8 +181,11 @@ struct World {
     transfer_report: Option<Report>,
     docks: u32,
     estop: bool,
-    /// Who moves the robot: off automatic its drives stand still, and none starts.
+    /// Who moves the robot: off automatic its drives stand still, and none starts, held
+    /// back by whoever sends it.
     mode: Mode,
+    /// Drives back to the entry node ordered off automatic.
+    outs_off_automatic: u32,
     events: Vec<Event>,
     max_transferring: bool,
 }
@@ -206,6 +209,7 @@ impl World {
             docks: 0,
             estop: false,
             mode: Mode::Automatic,
+            outs_off_automatic: 0,
             events: Vec::new(),
             max_transferring: false,
         }
@@ -262,19 +266,17 @@ impl World {
     fn apply(&mut self, out: &Outputs) {
         self.robot_lines = if out.peer.is_some() { out.lines } else { 0 };
         self.max_transferring |= out.transferring;
+        // A drive no longer ordered is given up, on automatic or off it.
+        self.drive
+            .take_if(|(id, ..)| out.drive.is_none_or(|order| order.id != *id));
         if let Some(order) = out.drive
             && order.id != self.drive_seen
         {
             if self.mode == Mode::Automatic {
                 self.drive_seen = order.id;
                 self.drive = Some((order.id, order.kind, 3));
-            } else if order.kind != DriveTo::Dock {
-                // The runtime refuses it; a drive in is held back by whoever sends it.
-                self.drive_seen = order.id;
-                self.drive_report = Some(Report {
-                    id: order.id,
-                    progress: Progress::Failed(ActionFailure::Blocked),
-                });
+            } else {
+                self.outs_off_automatic += u32::from(order.kind == DriveTo::EntryNode);
             }
         }
         if let Some(order) = out.transfer

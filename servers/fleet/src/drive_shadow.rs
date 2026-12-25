@@ -454,8 +454,8 @@ pub struct RobotPlaces {
     /// or not saying its place on its route. All are kept from the others as
     /// `let_on` is.
     pub may_reach: Vec<Place>,
-    /// It has come to a stand and sets off on nothing it was let on while it is told to
-    /// stand: out of reach, only where it said that it holds that pause.
+    /// It stands and says that it holds a pause: it sets off on nothing it was let on
+    /// until it is let go.
     pub stands: bool,
 }
 

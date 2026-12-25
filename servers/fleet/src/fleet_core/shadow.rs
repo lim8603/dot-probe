@@ -62,8 +62,8 @@ impl<'a> Shadows<'a> {
     }
 
     /// Whether `other` stands paused for `robot`. It drives on only once `robot` has gone,
-    /// so kept from going by the way `other` was let on, neither would. One only told to
-    /// stand still slows on that way, and one out of reach may not have been told.
+    /// so kept from going by the way `other` was let on, neither would. Until it says that it
+    /// holds the pause it may not have heard it: it slows on that way, or sets off on it.
     pub(super) fn stands_for(&self, other: Uuid, robot: Uuid) -> bool {
         self.paused.get(&other).is_some_and(|n| n.contains(&robot))
             && self.places.get(&other).is_some_and(|at| at.stands)
@@ -253,7 +253,7 @@ impl FleetCore {
                 } else if let Some(along) = along {
                     here.let_on = whole_way(world.drawn(), along);
                 }
-                here.stands = stands_still(input) && (input.paused || !input.silent);
+                here.stands = stands_still(input) && input.paused;
                 here.body
                     .extend(input.placing.unsure.and_then(|at| world.standing_at(at)));
                 if input.place_now().is_none() {
@@ -396,8 +396,8 @@ impl FleetCore {
             let spot = self.spot_of(input, world);
             let node = spot.as_ref().and_then(|spot| spot.node.as_deref());
             let unsure = input.placing.unsure;
-            let said = unsure.and_then(|(x, y)| world.node_at(x, y));
-            for node in node.into_iter().chain(said) {
+            let said = unsure.and_then(|(x, y)| world.spot(x, y, false).node);
+            for node in node.into_iter().chain(said.as_deref()) {
                 standing.take(node, input.robot_id);
             }
         }
