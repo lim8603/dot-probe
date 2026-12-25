@@ -117,6 +117,13 @@ impl MemoryLedger {
         }
     }
 
+    /// Has the ledger hold from a day before that `robot` stood at `at`.
+    pub(super) fn knows_place(&mut self, robot: Uuid, (x, y): (f64, f64)) {
+        let place = serde_json::json!({"x": x, "y": y}).to_string();
+        self.fleet_state
+            .push((robot, "last_place".to_owned(), place));
+    }
+
     /// Writes `order`, which carries its id, as the server does before it says it took
     /// the order.
     pub(super) fn receive(&mut self, order: &HostOrder) {
