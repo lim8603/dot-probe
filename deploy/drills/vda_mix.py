@@ -2,19 +2,22 @@
 
 Two steps, with the seed brought into Solution between them:
 
-    python deploy/drills/vda_mix.py bundle <seed folder> <new folder> --robots 20 [--seed 1]
+    python deploy/drills/vda_mix.py bundle <seed folder> <new folder> --robots 20 [--seed 1] \\
+        [--open-chargers EL-CHG-01,EL-CHG-02]
     python deploy/seed_reference.py <new folder> --promote ...
     python deploy/drills/vda_mix.py rosters <new folder>/roster.toml --map <map id> \\
         --sim <robot-sim roster> --vda <vda-robot roster> [--behaviours all] [--person-after 120] \\
         [--start-charges 28,32] [--drain-per-metre 0.015] [--charge-per-second 0.05] [--certs deploy/certs]
 
 `bundle` copies the seed. In the copy each model that loses robots gets a twin,
-`<model>_vda5050`, that declares the channel `vda5050` in place of `conduit` and is the
-same otherwise, and waits wherever the model may. The robots taken are drawn with
+`<model>_vda5050`, that declares the channel `vda5050` in place of `conduit`, has no
+signal module, for the standard has no word of one, and is the same otherwise, and
+waits wherever the model may. The robots taken are drawn with
 `--seed` in proportion to their models and become new robots of the twin, `V-<serial>`,
 at the same places: Solution keeps the originals, and the seed's own folder brings them
 back. The solution keeps its name, so the mixed one takes the place of the live one when
-promoted.
+promoted. A robot without a signal module charges only where the charger asks for no
+signal: `--open-chargers` makes the ones named so, as units of a type of their own.
 
 `rosters` splits the roster that `seed_reference.py` wrote: the site's robots go to
 robot-sim (`run-local-stack.ps1 -Conduit -Roster`), the others to `vda-robot-serve`.
@@ -39,6 +42,8 @@ import sys
 
 SUFFIX = "_vda5050"
 PREFIX = "V-"
+SIGNAL_MODULES = {"pio_ir", "pio_rf"}
+NO_SIGNAL = {"template": "custom", "medium": "NONE"}
 
 # Each is what one robot does differently, as keys of its entry in the roster of
 # servers/vda-robot (RobotConfig says what they mean). The times are a site's, not a
@@ -104,7 +109,7 @@ def mixed(bundle: dict, overlay: dict, taken: int, seed: int) -> list[str]:
         capabilities = twin["body"]["capabilities"]
         if "conduit" not in capabilities:
             raise ValueError(f"model {row['name']} does not declare conduit: {capabilities}")
-        twin["body"]["capabilities"] = sorted({*capabilities, "vda5050"} - {"conduit"})
+        twin["body"]["capabilities"] = sorted({*capabilities, "vda5050"} - {"conduit", *SIGNAL_MODULES})
         if "stand_in" in row:
             twin["stand_in"] = f"5eed0000-0000-4000-9001-{len(stand_ins):012x}"
             stand_ins[row["stand_in"]] = twin["stand_in"]
@@ -117,6 +122,27 @@ def mixed(bundle: dict, overlay: dict, taken: int, seed: int) -> list[str]:
     left = {r["model"] for r in bundle["robots"]}
     bundle["robot_models"] = [m for m in bundle["robot_models"] if m["name"] in left]
     return serials
+
+
+def open_chargers(bundle: dict, names: list[str]) -> None:
+    """Has the chargers `names` of `bundle` ask for no signal, in place.
+
+    Solution finds a unit by its tag and its type, so one that was there with a signal
+    would be taken for it: each is of a new type, `<type>-open`."""
+    units = {u["name"]: u for u in bundle["equipment"]}
+    types = {t["name"]: t for t in bundle["equipment_types"]}
+    for name in names:
+        unit = units.get(name)
+        if not unit or types[unit["equipment_type"]]["body"]["kind"] != "Charger":
+            raise ValueError(f"the seed has no charger {name}")
+        kind = unit["equipment_type"] + "-open"
+        if kind not in types:
+            types[kind] = json.loads(json.dumps(types[unit["equipment_type"]]))
+            types[kind]["name"] = types[kind]["body"]["name"] = kind
+            bundle["equipment_types"].append(types[kind])
+        unit["equipment_type"] = kind
+        for port in unit["ports"]:
+            port["protocol"] = dict(NO_SIGNAL)
 
 
 def entries(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -216,6 +242,7 @@ def make_bundle(args) -> None:
     bundle = json.loads((args.folder / "bundle.json").read_text(encoding="utf-8"))
     overlay = json.loads((args.folder / bundle["overlay"]).read_text(encoding="utf-8"))
     serials = mixed(bundle, overlay, args.robots, args.seed)
+    open_chargers(bundle, [n for n in args.open_chargers.split(",") if n])
     args.out.mkdir(parents=True)
     # The roster is written anew when the seed goes in.
     for file in args.folder.iterdir():
@@ -251,6 +278,7 @@ def main() -> int:
     one.add_argument("out", type=pathlib.Path)
     one.add_argument("--robots", type=int, required=True, help="how many to turn")
     one.add_argument("--seed", type=int, default=1, help="draws which")
+    one.add_argument("--open-chargers", default="", help="the chargers that ask a robot for no signal, by tag")
     one.set_defaults(run=make_bundle)
     two = steps.add_parser("rosters", help="the two rosters of a seed that has gone in")
     two.add_argument("roster", type=pathlib.Path)

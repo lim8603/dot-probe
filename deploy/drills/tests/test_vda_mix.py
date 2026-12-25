@@ -80,7 +80,7 @@ class Bundle(unittest.TestCase):
         self.assertEqual(models["lift"], before["robot_models"][0])
         twin = models["lift_vda5050"]
         self.assertEqual(twin["body"]["name"], "lift_vda5050")
-        self.assertEqual(twin["body"]["capabilities"], ["navigation", "pio_ir", "vda5050"])
+        self.assertEqual(twin["body"]["capabilities"], ["navigation", "vda5050"], "no signal module either")
         self.assertEqual(twin["payloads"], ["roll"])
 
         both = {twin["stand_in"], models["top_vda5050"]["stand_in"]}
@@ -93,6 +93,24 @@ class Bundle(unittest.TestCase):
         runs = [tool.mixed(*seed(), 4, seed=s) for s in (1, 1, 2)]
         self.assertEqual(runs[0], runs[1])
         self.assertNotEqual(runs[0], runs[2])
+
+    def test_a_charger_opened_is_a_unit_of_a_type_of_its_own_that_asks_for_no_signal(self):
+        def unit(name, kind):
+            return {"name": name, "equipment_type": kind, "ports": [{"id": "C1", "protocol": {"template": "charger", "medium": "IR"}}]}
+
+        def kind(name, what):
+            return {"name": name, "body": {"name": name, "kind": what}}
+
+        bundle = {"equipment": [unit("CHG-1", "chg"), unit("CHG-2", "chg"), unit("CHG-3", "chg"), unit("CTR-1", "ctr")],
+                  "equipment_types": [kind("chg", "Charger"), kind("ctr", "Station")]}
+        tool.open_chargers(bundle, ["CHG-1", "CHG-3"])
+        self.assertEqual([u["equipment_type"] for u in bundle["equipment"]], ["chg-open", "chg", "chg-open", "ctr"])
+        self.assertEqual([u["ports"][0]["protocol"]["medium"] for u in bundle["equipment"]], ["NONE", "IR", "NONE", "IR"])
+        self.assertEqual([t["name"] for t in bundle["equipment_types"]], ["chg", "ctr", "chg-open"])
+        self.assertEqual(bundle["equipment_types"][2]["body"], {"name": "chg-open", "kind": "Charger"})
+        for wrong in ("CTR-1", "CHG-9"):
+            with self.assertRaisesRegex(ValueError, wrong):
+                tool.open_chargers(bundle, [wrong])
 
     def test_a_model_left_without_robots_is_dropped(self):
         bundle, overlay = seed()
