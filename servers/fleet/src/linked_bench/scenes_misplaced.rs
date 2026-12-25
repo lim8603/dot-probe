@@ -538,3 +538,31 @@ async fn what_the_ledger_knows_late_counts_for_a_robot_that_waits() {
         assert_eq!(live.placing.settling, waits, "{case}");
     }
 }
+
+/// Nothing the fleet knew speaks for where a new robot says it is, and the fleet is started
+/// anew before it is believed. What the robot said to the run before is no more than its word:
+/// it is heard for as long again.
+#[tokio::test(start_paused = true)]
+async fn a_new_robot_is_not_believed_for_what_it_said_before_a_restart() {
+    let log = Log::new();
+    let robot = ours_on_the_crossing(&log);
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(robot.clone())];
+    let mut bench = Bench::new(crossing(FAR), robots, log);
+    bench.may_accuse = true;
+    robot.says_it_is_at(Some(ELSEWHERE));
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(20)).await;
+    for run in 0..2 {
+        assert!(settling(&bench, robot.id()), "run {run}");
+        bench.cut_fleet();
+        bench.pass(Duration::from_secs(1)).await;
+        bench.start_fleet().await;
+        bench.pass(Duration::from_secs(20)).await;
+    }
+    for second in 20..50 {
+        assert!(settling(&bench, robot.id()), "{second}");
+        bench.pass(Duration::from_secs(1)).await;
+    }
+    bench.pass(Duration::from_secs(20)).await;
+    assert!(!settling(&bench, robot.id()), "it held for a minute");
+}
