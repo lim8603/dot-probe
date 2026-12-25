@@ -529,12 +529,11 @@ impl FleetCore {
         if candidates.is_empty() {
             return None;
         }
-        // The nodes other robots keep, as `keeps` judges it, each found once.
+        // The nodes other robots keep, each found once for all candidates.
         let kept: HashSet<&str> = inputs
             .iter()
             .filter(|other| other.robot_id != input.robot_id)
-            .filter_map(RobotInput::place)
-            .filter_map(|(x, y)| world.nearest_node_id(x, y))
+            .flat_map(|other| self.nodes_kept_by(other, world))
             .collect();
         let taken = |id: &str| {
             kept.contains(id)

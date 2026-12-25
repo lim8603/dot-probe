@@ -13,8 +13,8 @@ use super::{
     Interrupt, InterruptIntent, PULLED_OFF_CHARGER_CODE, ParkMove, PathResult, PlanError,
     ProbeEvent, Reach, RobotInput, RobotTaskEvent, RouteProgress, SOC_JUMP, SOC_JUMP_WINDOW_MS,
     TRIP_CHECK_MS, TRIP_SLACK, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding, TaskSpec,
-    TripLate, TripWatch, Unworkable, Uuid, WorldContext, WorldError, alarm_params, capability,
-    dock_fit, may_be_sent,
+    TripLate, TripWatch, UnheardWay, Unworkable, Uuid, WorldContext, WorldError, alarm_params,
+    capability, dock_fit, may_be_sent,
 };
 
 /// How near (m) a robot stands to a charger with no route node to be on it,
@@ -628,19 +628,35 @@ impl FleetCore {
         }
     }
 
-    /// Whether `input`'s robot keeps a place from other robots: `node` is the
-    /// node nearest it, or without a world it is within [`CHARGER_STAND_M`] of
-    /// `xy`. Wider than [`stands_on`](Self::stands_on) on purpose: a robot on
-    /// its way onto or off a place still holds it, and so does one that no longer
-    /// knows where it is.
+    /// Whether `input`'s robot keeps a place from other robots: `node` is one of the
+    /// [nodes it keeps](Self::nodes_kept_by), or without a world it is, or says it is,
+    /// within [`CHARGER_STAND_M`] of `xy`.
     fn keeps(&self, input: &RobotInput, node: Option<&str>, xy: (f64, f64)) -> bool {
-        let Some((x, y)) = input.place() else {
-            return false;
-        };
         match (node, self.world.as_ref()) {
-            (Some(node), Some(world)) => world.nearest_node_id(x, y) == Some(node),
-            _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
+            (Some(node), Some(world)) => self.nodes_kept_by(input, world).any(|kept| kept == node),
+            _ => places_of(input).any(|(x, y)| (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M),
         }
+    }
+
+    /// The nodes `input`'s robot keeps from being chosen for another to stand at: the one
+    /// nearest it, also where it says it is and is not believed, and those of the way it
+    /// may still drive though its task ended (see [`UnheardWay`]), anywhere on which it
+    /// may stand. Wider than [`stands_on`](Self::stands_on) on purpose: a robot on its way
+    /// onto or off a place still holds it, and so does one that no longer knows where it
+    /// is. The rest of a route it drives is not among them: it only passes. See ADR-103.
+    pub(super) fn nodes_kept_by<'w>(
+        &'w self,
+        input: &RobotInput,
+        world: &'w WorldContext,
+    ) -> impl Iterator<Item = &'w str> {
+        let way = self.unheard_ways.get(&input.robot_id);
+        places_of(input)
+            .filter_map(|(x, y)| world.nearest_node_id(x, y))
+            .chain(
+                way.into_iter()
+                    .flat_map(UnheardWay::driven)
+                    .map(String::as_str),
+            )
     }
 
     /// The cycle has its robot on the charger: power is asked for and the cycle
@@ -741,8 +757,7 @@ impl FleetCore {
             inputs
                 .iter()
                 .filter(|other| other.robot_id != input.robot_id)
-                .filter_map(RobotInput::place)
-                .filter_map(|(x, y)| world.nearest_node_id(x, y))
+                .flat_map(|other| self.nodes_kept_by(other, world))
                 .collect()
         });
         let charging_at: HashSet<String> = self
@@ -1809,6 +1824,11 @@ impl ChargeAssignment {
             ChargeStage::Dispatching | ChargeStage::Docking | ChargeStage::Releasing => None,
         }
     }
+}
+
+/// Where `input`'s robot stands and, where that is not believed, says it stands.
+fn places_of(input: &RobotInput) -> impl Iterator<Item = (f64, f64)> {
+    input.place().into_iter().chain(input.placing.unsure)
 }
 
 #[cfg(test)]
