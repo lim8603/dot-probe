@@ -185,8 +185,9 @@ pub struct WorldContext {
     /// idle robot asks every tick whether it stands on one, so they are not
     /// sifted out of the whole graph each time.
     wait_nodes: Vec<String>,
-    /// Derived: the links that start or end at each node of the design, for a robot standing short of a node to be read on the link it stands
-    /// on ([`Self::standing_short_of`]) without a pass over every link.
+    /// Derived: the links that start or end at each node of the design, for a robot
+    /// standing short of a node to be read on the link it stands on
+    /// ([`Self::standing_short_of`]) without a pass over every link.
     node_links: HashMap<String, Vec<crate::drive_shadow::LinkKey>>,
     /// Derived: the top speed (m/s) of each link of the graph above, by its
     /// `from` node and then its `to` node, for a release window to read the
