@@ -1249,6 +1249,18 @@ struct HeldBack {
     idle: BTreeMap<String, Uuid>,
     /// Drives every route of which runs through `idle`, with the robots there.
     behind_idle: Vec<(Uuid, Vec<Uuid>)>,
+    /// Drives whose robot stands off every node with the way to its first node
+    /// held (see [`FleetCore::first_leg_held`]).
+    first_leg: Vec<Uuid>,
+}
+
+/// What a robot off every node waits for before it is sent on its way: the node
+/// it would drive to first, with the robots there, and the zones on the way.
+/// See [`FleetCore::first_leg_held`].
+#[derive(Debug, Clone)]
+struct FirstLeg {
+    node: Option<NodeWait>,
+    zones: Vec<ZoneWait>,
 }
 
 /// A drive held back because every route to its target runs through idle
@@ -2471,6 +2483,11 @@ pub struct FleetCore {
     /// The robots whose release was held short of another robot's node this
     /// tick, each with that node.
     node_waits: HashMap<Uuid, NodeWait>,
+    /// The robots a move was held back from this tick, each with what holds its
+    /// first leg (see [`FleetCore::first_leg_held`]): waits of the next tick's
+    /// traffic, which moves idle robots out of the way and names the rest in the
+    /// stall alarm.
+    first_legs: HashMap<Uuid, FirstLeg>,
     /// What [`Self::node_waits`] held as the last tick ended: what each robot
     /// stood waiting for as this tick's traffic began.
     node_waits_before: HashMap<Uuid, NodeWait>,

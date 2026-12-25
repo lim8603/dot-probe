@@ -3389,7 +3389,8 @@ fn a_robot_on_an_unsupported_contract_is_given_no_work() {
             probe_fleet_interface::CONTRACT_VERSION + 1,
             &[],
         ),
-        handed_over(input(current, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
+        // Past the edge of the zone the other stands in.
+        handed_over(input(current, 6.0, 0.0, true), CONTRACT_VERSION, &[]),
     ];
     let decision = core.begin_tick(&robots);
     core.finish_tick();

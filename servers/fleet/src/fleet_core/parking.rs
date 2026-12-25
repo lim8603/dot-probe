@@ -71,10 +71,12 @@ impl FleetCore {
         }
         resend
             .into_iter()
-            .map(|(robot, park)| DispatchIntent {
-                robot_id: robot,
-                task_uuid: park.task,
-                spec: self.park_spec(&park, robot, inputs),
+            .filter_map(|(robot, park)| {
+                Some(DispatchIntent {
+                    robot_id: robot,
+                    task_uuid: park.task,
+                    spec: self.park_spec(&park, robot, inputs)?,
+                })
             })
             .collect()
     }
@@ -173,8 +175,14 @@ impl FleetCore {
             .map(|(_, id)| id)
     }
 
-    /// The navigate spec of a park move, routed on the current world.
-    fn park_spec(&mut self, park: &ParkMove, robot: Uuid, inputs: &[RobotInput]) -> TaskSpec {
+    /// The navigate spec of a park move, routed on the current world; `None`
+    /// while the way to its first node is held.
+    fn park_spec(
+        &mut self,
+        park: &ParkMove,
+        robot: Uuid,
+        inputs: &[RobotInput],
+    ) -> Option<TaskSpec> {
         let position = self
             .world
             .as_ref()
@@ -195,7 +203,8 @@ impl FleetCore {
     /// (ADR-095). A move the robot answered for and did not take is re-emitted. A
     /// robot with no free wait node stays where it is and is tried again next
     /// tick; a layout short of wait nodes is the promotion gate's to point out,
-    /// not an alarm's.
+    /// not an alarm's. A move, whatever made it, whose way to its first node is
+    /// held is let go and chosen again next tick.
     ///
     /// None starts while a swap is reserved, the fleet stops or a hand-over is
     /// awaited, as with charge cycles, nor for a robot `given` work this tick.
@@ -243,17 +252,24 @@ impl FleetCore {
         }
         resend
             .into_iter()
-            .map(|(robot, wait)| {
+            .filter_map(|(robot, wait)| {
                 if wait.keeps_off_ends
                     && let Some(input) = inputs.iter().find(|i| i.robot_id == robot)
                 {
                     self.keep_off_ends_now(input, wait.task);
                 }
-                DispatchIntent {
+                let Some(spec) = self.park_spec(&wait, robot, inputs) else {
+                    // Kept, the move would keep the robot from work that sets off
+                    // the other way.
+                    self.wait_moves.remove(&robot);
+                    self.reroutes.remove(&wait.task);
+                    return None;
+                };
+                Some(DispatchIntent {
                     robot_id: robot,
                     task_uuid: wait.task,
-                    spec: self.park_spec(&wait, robot, inputs),
-                }
+                    spec,
+                })
             })
             .collect()
     }
@@ -596,7 +612,9 @@ impl FleetCore {
                 self.wait_retry.insert(input.robot_id, now + WAIT_RETRY_MS);
                 continue;
             };
-            tracing::info!(robot = %input.robot_id, node = %node, "sending a robot done with its work to a wait node");
+            if !self.waits_to_set_off(input.robot_id) {
+                tracing::info!(robot = %input.robot_id, node = %node, "sending a robot done with its work to a wait node");
+            }
             let wait = self.wait_move_keeping_off_ends(input, node);
             self.wait_moves.insert(input.robot_id, wait);
             busy.insert(input.robot_id);

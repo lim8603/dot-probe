@@ -147,6 +147,7 @@ impl FleetCore {
             drive_watch: HashMap::new(),
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
+            first_legs: HashMap::new(),
             node_waits_before: HashMap::new(),
             traffic_rings: HashMap::new(),
             field_waits: HashMap::new(),

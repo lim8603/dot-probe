@@ -1135,7 +1135,9 @@ fn entry_pair_graph(round: bool) -> RouteGraph {
 fn route_from_e1(core: &mut FleetCore, robot: Uuid, other: RobotInput) -> Vec<String> {
     let spec = TaskSpec::new(Uuid::new_v4(), "navigate").with_target(TaskBinding::node("G"));
     let inputs = [input(robot, 0.0, 0.0, true), other];
-    core.plan_and_attach_route(robot, spec, &inputs).route
+    core.plan_and_attach_route(robot, spec, &inputs)
+        .expect("sent")
+        .route
 }
 
 /// A dispatch keeps round a lane whose far end another robot stands at,

@@ -4781,3 +4781,35 @@ fn a_charge_ended_short_before_its_answer_stands_the_same_alarm() {
         assert_eq!(alarm(false), alarm(true), "{error}");
     }
 }
+
+/// A charge trip whose way to its first node another robot stands on does not go
+/// out and is no failed charge: the robot keeps its charger and is sent once the
+/// way is free.
+#[test]
+fn a_charge_trip_waits_for_the_way_off_its_link_and_keeps_its_charger() {
+    let mut core = charge_core();
+    let robot = Uuid::new_v4();
+    let mut robots = [
+        handed_over(
+            charge_input(robot, 7.0, 0.0, true, 0.1, Vec::new()),
+            CONTRACT_VERSION,
+            &[capability::CHARGE_CONTACTOR],
+        ),
+        handed_over(
+            input(Uuid::new_v4(), 10.0, 0.0, false),
+            CONTRACT_VERSION,
+            &[],
+        ),
+    ];
+    for _ in 0..3 {
+        let held = core.begin_tick(&robots);
+        core.finish_tick();
+        assert!(held.dispatches.is_empty(), "{held:?}");
+    }
+    assert!(core.charge_assignments.contains_key(&robot));
+    assert!(!core.failed_charges.contains_key(&robot));
+    robots[1].position = (10.0, 30.0);
+    let sent = core.begin_tick(&robots);
+    assert_eq!(sent.dispatches.len(), 1, "{sent:?}");
+    assert_eq!(sent.dispatches[0].robot_id, robot);
+}

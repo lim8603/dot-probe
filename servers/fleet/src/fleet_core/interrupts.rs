@@ -891,7 +891,8 @@ impl FleetCore {
     /// zone have gone, and they wait for it in turn. Left out, a ring of zone and
     /// node waits would be no ring for [`Self::give_way`] and stand for good. No
     /// way round the zone is looked for, as none is for a robot that waits for a
-    /// zone outside a ring.
+    /// zone outside a ring. So is one that waits to set off, whatever for: it has
+    /// no route yet to be sent round on.
     fn note_zone_waits_in_rings(&mut self, inputs: &[RobotInput], cancels: &[InterruptIntent]) {
         let now = self.clock.sim_time_ms();
         let held: Vec<Uuid> = self
@@ -920,6 +921,13 @@ impl FleetCore {
             .map(|(robot, _)| *robot)
             .collect();
         self.no_way_round.extend(held);
+        let setting_off: Vec<Uuid> = self
+            .traffic_rings
+            .keys()
+            .copied()
+            .filter(|robot| self.waits_to_set_off(*robot))
+            .collect();
+        self.no_way_round.extend(setting_off);
     }
 
     /// Whether a cancel the fleet sent to change `task`'s course is out and

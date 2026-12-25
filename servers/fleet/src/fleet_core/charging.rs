@@ -4,6 +4,7 @@
 use crate::order::OrderPriority;
 use probe_fleet_interface::policy::UrgentRelease;
 
+use super::dispatch::Unsent;
 use super::{
     BTreeSet, Bound, CHARGE_FAILED_RETRY_FIRST_MS, CHARGE_HANDED_OVER_CODE, CHARGE_HELD_DANGER_SOC,
     CHARGE_NOT_RISING, CHARGE_RETRY_FIRST_MS, Capabilities, ChargeAssignment, ChargeCommand,
@@ -549,10 +550,19 @@ impl FleetCore {
         let (task_uuid, spec) = if in_place {
             (assignment.charge_task, self.charge_task_spec(&assignment))
         } else {
-            let (spec, unrouted) = self.charge_nav_spec(&assignment, input.robot_id, inputs);
-            if let Some(why) = unrouted {
-                self.drop_unrouted_charge(input.robot_id, &assignment.charger, &why);
-                return;
+            let (spec, unsent) = self.charge_nav_spec(&assignment, input.robot_id, inputs);
+            match unsent {
+                Some(Unsent::NoRoute(why)) => {
+                    self.drop_unrouted_charge(input.robot_id, &assignment.charger, &why);
+                    return;
+                }
+                // The cycle stands, its drive sent once the way is free (see
+                // `send_charge_drive`).
+                Some(Unsent::FirstLegHeld) => {
+                    self.charge_assignments.insert(input.robot_id, assignment);
+                    return;
+                }
+                None => {}
             }
             (assignment.nav_task, spec)
         };
@@ -1346,8 +1356,9 @@ impl FleetCore {
 
     /// Build the nav-to-dock spec for a charge cycle, planning + attaching a
     /// route (and storing it for per-hop gating) when a world is configured, with
-    /// the planner's failure beside it: a drive no route reaches does not go out
-    /// ([`drop_unrouted_charge`](Self::drop_unrouted_charge)).
+    /// why it does not go out beside it: no route reaches the charger
+    /// ([`drop_unrouted_charge`](Self::drop_unrouted_charge)), or the way to the
+    /// route's first node is held.
     ///
     /// The drive carries the charger's step when the robot runs its protocol, so
     /// the robot stops at the entry node for the handshake. See ADR-094.
@@ -1356,7 +1367,7 @@ impl FleetCore {
         assignment: &ChargeAssignment,
         robot_id: Uuid,
         inputs: &[RobotInput],
-    ) -> (TaskSpec, Option<PlanError>) {
+    ) -> (TaskSpec, Option<Unsent>) {
         let mut spec = TaskSpec::new(assignment.nav_task, "navigate")
             .with_param("target_x", serde_json::json!(assignment.dock_xy.0))
             .with_param("target_y", serde_json::json!(assignment.dock_xy.1));
@@ -1371,8 +1382,8 @@ impl FleetCore {
 
     /// The drive of `robot_id`'s charge cycle to its charger, emitted until the
     /// robot accepts it: none while its answer is out (see
-    /// [`Self::may_send_own_move`]), and none where no route reaches the charger,
-    /// which ends the cycle.
+    /// [`Self::may_send_own_move`]) or the way to its first node is held, and
+    /// none where no route reaches the charger, which ends the cycle.
     fn send_charge_drive(
         &mut self,
         robot_id: Uuid,
@@ -1382,11 +1393,15 @@ impl FleetCore {
         if self.sent_unanswered(assignment.nav_task).is_some() {
             return None;
         }
-        let (spec, unrouted) = self.charge_nav_spec(assignment, robot_id, inputs);
-        if let Some(why) = unrouted {
-            self.end_charge_cycle(robot_id);
-            self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
-            return None;
+        let (spec, unsent) = self.charge_nav_spec(assignment, robot_id, inputs);
+        match unsent {
+            Some(Unsent::NoRoute(why)) => {
+                self.end_charge_cycle(robot_id);
+                self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
+                return None;
+            }
+            Some(Unsent::FirstLegHeld) => return None,
+            None => {}
         }
         Some(DispatchIntent {
             robot_id,

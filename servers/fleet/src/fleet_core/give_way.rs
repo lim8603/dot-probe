@@ -127,10 +127,14 @@ impl FleetCore {
                 unpushed.insert(blocker);
                 continue;
             };
-            if field {
-                tracing::info!(robot = %blocker, ?waiting, node = %node, "moving an idle robot out of the protective field of a robot stopped on it");
-            } else {
-                tracing::info!(robot = %blocker, ?waiting, node = %node, "moving an idle robot out of the way");
+            // The move of a robot whose first leg is held is chosen anew each
+            // tick: it is told of once.
+            if !self.waits_to_set_off(blocker) {
+                if field {
+                    tracing::info!(robot = %blocker, ?waiting, node = %node, "moving an idle robot out of the protective field of a robot stopped on it");
+                } else {
+                    tracing::info!(robot = %blocker, ?waiting, node = %node, "moving an idle robot out of the way");
+                }
             }
             self.note_course_change(input, None);
             let task = Uuid::new_v4();
@@ -186,7 +190,7 @@ impl FleetCore {
             let ahead = inputs
                 .iter()
                 .find(|i| i.robot_id == waiting)
-                .map(|i| self.nodes_held_ahead(i))
+                .map(|i| self.nodes_held_ahead(i, inputs))
                 .unwrap_or_default();
             for blocker in blockers {
                 let entry = in_the_way.entry(blocker).or_default();
@@ -363,7 +367,12 @@ impl FleetCore {
             // a node too: on a link with no route, as one left there by a cancel.
             let at = world.node_at(x, y);
             let beside = matches!(wait.kind, WaitKind::Shadow(_));
-            if at.is_none() && !beside {
+            // One waiting to set off along a link holds the nodes at its ends.
+            let setting_off = at.is_none() && self.waits_to_set_off(*holder);
+            if setting_off {
+                off.extend(self.nodes_held_ahead(input, inputs));
+            }
+            if at.is_none() && !beside && !setting_off {
                 return None;
             }
             let no_way_on = self.routes.get(holder).is_none_or(|route| {
@@ -702,7 +711,7 @@ impl FleetCore {
             .collect();
         let off: BTreeSet<String> = others
             .iter()
-            .flat_map(|other| self.nodes_held_ahead(other))
+            .flat_map(|other| self.nodes_held_ahead(other, inputs))
             .chain(shut.iter().cloned())
             .collect();
         let ways: Vec<Vec<String>> = others.iter().map(|other| self.route_ahead(other)).collect();

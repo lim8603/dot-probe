@@ -2,12 +2,12 @@ use super::super::tests::{
     alarm_on, cleared, on_boot, stall_core, stall_ticks, ticks_in_limit, with_serial, x_of,
 };
 use super::super::tests::{
-    announcing, cancels, carrier, core_on_line, core_with_detour_and_zones, core_with_world,
-    crossing, detour_core, dispatched_route, dispatched_route_from, door_graph, door_world,
-    driving, driving_to_c, event_names, handed_over, hold_release, input, lane_graph, line_graph,
-    line_route, link, moves_sent, nav_mission_to, node, on_its_way, push_core, refusal, released,
-    releasing, restarted_while_driving, sent_across, sent_to, square_zone, standing_across,
-    steps_order, through_the_ledger, two_way, zone_around_m,
+    announcing, announcing_drive, cancels, carrier, core_on_line, core_with_detour_and_zones,
+    core_with_world, crossing, detour_core, dispatched_route, dispatched_route_from, door_graph,
+    door_world, driving, driving_to_c, event_names, handed_over, hold_release, input, lane_graph,
+    line_graph, line_route, link, moves_sent, nav_mission_to, node, on_its_way, push_core, refusal,
+    released, releasing, restarted_while_driving, sent_across, sent_to, square_zone, standing,
+    standing_across, steps_order, through_the_ledger, two_way, zone_around_m,
 };
 use super::super::{
     AlarmGrade, DOOR_LEFT_OPEN_CODE, DRIVE_STALLED_CODE, ProbeEvent, ReportedAlarm,
@@ -16,7 +16,7 @@ use super::super::{
 use super::super::{
     Arc, BTreeSet, CONTRACT_VERSION, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, Interrupt,
     InterruptIntent, NodeHolds, NodeWait, Overrides, ParkMove, Phase, RobotInput, RouteGraph,
-    RouteRelease, TickDecision, TickTimes, Uuid, WaitKind, ZoneTaxonomy,
+    RouteRelease, TickDecision, TickTimes, Uuid, WaitKind, WorkDone, ZoneTaxonomy,
 };
 use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
@@ -177,7 +177,7 @@ fn a_robot_reporting_another_task_holds_its_way_from_the_start() {
     let (mut core, robot, mut at) = unheard_way_scene();
     at.reported_executing = Some(Uuid::new_v4());
     at.route_next = Some(4);
-    let ahead = core.nodes_held_ahead(&at);
+    let ahead = core.nodes_held_ahead(&at, std::slice::from_ref(&at));
     assert!(ahead.contains("N2"), "{ahead:?}");
 
     at.silent = true;
@@ -2268,4 +2268,192 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
         order(vec![turn(second, &["Z2"]), turn(first, &["Z2"])]),
         [first, second]
     );
+}
+
+/// A robot standing on the link `A` → `B`, off every node and facing `B`, that
+/// joins links or not, and another standing at `other_at`, out of service:
+/// `A` → `B` → `C`, and `D` → `B`, with `zones`.
+fn mid_link(joins: bool, other_at: (f64, f64), zones: Vec<Zone>) -> (FleetCore, [RobotInput; 2]) {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 20.0, 0.0),
+            node("D", 10.0, 4.0),
+        ],
+        &[
+            link("AB", "A", "B"),
+            link("BC", "B", "C"),
+            link("DB", "D", "B"),
+        ],
+    );
+    let core = core_on_line(&graph, zones);
+    let mut on_link = announcing_drive(input(Uuid::new_v4(), 5.0, 0.0, true), false);
+    if let Some(drive) = on_link
+        .handover
+        .announce
+        .as_mut()
+        .and_then(|a| a.drive.as_mut())
+    {
+        drive.joins_links = joins;
+    }
+    let other = handed_over(
+        input(Uuid::new_v4(), other_at.0, other_at.1, false),
+        CONTRACT_VERSION,
+        &[],
+    );
+    (core, [on_link, other])
+}
+
+/// Work for a robot standing on a link goes out only once the zones on the way
+/// to the link's end are free: no release holds it short of that node.
+#[test]
+fn a_robot_on_a_link_is_not_sent_on_into_a_zone_another_stands_in() {
+    for joins in [true, false] {
+        let (mut core, mut robots) =
+            mid_link(joins, (10.0, 4.0), vec![square_zone("Z", 8.0, 12.0)]);
+        let (mission, _) = nav_mission_to("C");
+        core.submit_mission(mission).unwrap();
+        for _ in 0..3 {
+            let held = core.begin_tick(&robots);
+            assert!(held.dispatches.is_empty(), "joins {joins}: {held:?}");
+            core.finish_tick();
+        }
+        robots[1].position = (30.0, 4.0);
+        let sent = core.begin_tick(&robots);
+        assert_eq!(sent.dispatches.len(), 1, "joins {joins}: {sent:?}");
+    }
+}
+
+/// [`a_robot_on_a_link_is_not_sent_on_into_a_zone_another_stands_in`] with the
+/// other robot standing at the link's end.
+#[test]
+fn a_robot_on_a_link_is_not_sent_on_onto_a_node_another_stands_at() {
+    for joins in [true, false] {
+        let (mut core, mut robots) = mid_link(joins, (10.0, 0.0), Vec::new());
+        let (mission, _) = nav_mission_to("C");
+        core.submit_mission(mission).unwrap();
+        for _ in 0..3 {
+            let held = core.begin_tick(&robots);
+            assert!(held.dispatches.is_empty(), "joins {joins}: {held:?}");
+            core.finish_tick();
+        }
+        robots[1].position = (30.0, 0.0);
+        let sent = core.begin_tick(&robots);
+        assert_eq!(sent.dispatches.len(), 1, "joins {joins}: {sent:?}");
+    }
+}
+
+/// A robot whose work waits for the way off its link says so once the stall
+/// limit has passed, naming the robot at the link's end.
+#[test]
+fn a_robot_that_cannot_set_off_along_its_link_stands_under_the_stall_alarm() {
+    for (at, zones, variant) in [
+        ((10.0, 0.0), Vec::new(), "traffic_node"),
+        ((10.0, 4.0), vec![square_zone("Z", 8.0, 12.0)], "traffic"),
+    ] {
+        let (mut core, mut robots) = mid_link(true, at, zones);
+        robots[1].serial_number = Some("OTHER".to_owned());
+        let (mission, _) = nav_mission_to("C");
+        core.submit_mission(mission).unwrap();
+        core.drive_stall_timeout_ms = 1_000;
+        for _ in 0..ticks_in_limit() + 2 {
+            core.begin_tick(&robots);
+            core.finish_tick();
+        }
+        let alarm = standing(&core, DRIVE_STALLED_CODE, robots[0].robot_id)
+            .unwrap_or_else(|| panic!("{variant}: no stall alarm"));
+        assert_eq!(alarm.params["variant"], variant);
+        assert_eq!(alarm.params["holders"], "OTHER");
+    }
+}
+
+/// An idle robot standing at the end of the link a robot is to set off along is
+/// moved aside, and the robot sent on once it has gone.
+#[test]
+fn an_idle_robot_at_the_end_of_the_link_a_robot_sets_off_along_is_moved_aside() {
+    let (mut core, mut robots) = mid_link(true, (10.0, 0.0), Vec::new());
+    core.site.work_done = WorkDone::Stay;
+    robots[1].available = true;
+    robots[1].capabilities = probe_fleet_interface::Capabilities::default();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    let moved = (0..4).any(|_| {
+        let d = core.begin_tick(&robots);
+        core.finish_tick();
+        assert!(
+            !d.dispatches.iter().any(|sent| sent.task_uuid == task),
+            "{d:?}"
+        );
+        d.dispatches
+            .iter()
+            .any(|sent| sent.robot_id == robots[1].robot_id)
+    });
+    assert!(moved, "the idle robot is moved aside");
+}
+
+/// Two robots stopped on two links that end at one node do not keep each other
+/// from setting off: one goes, and the other waits for it.
+#[test]
+fn of_two_robots_stopped_on_links_to_one_node_one_sets_off() {
+    let (mut core, mut robots) = mid_link(true, (10.0, 2.0), Vec::new());
+    robots[1] = RobotInput {
+        robot_id: robots[1].robot_id,
+        position: (10.0, 2.0),
+        theta: -std::f64::consts::FRAC_PI_2,
+        ..robots[0].clone()
+    };
+    for target in ["C", "B"] {
+        let (mission, _) = nav_mission_to(target);
+        core.submit_mission(mission).unwrap();
+    }
+    let sent = core.begin_tick(&robots);
+    core.finish_tick();
+    assert_eq!(sent.dispatches.len(), 1, "one sets off: {sent:?}");
+}
+
+/// A robot waiting to set off along its link for `B`, and one at `B` whose work
+/// drives back along that link, wait for each other: the one with a route gives
+/// way.
+#[test]
+fn a_robot_waiting_to_set_off_and_one_waiting_for_it_are_a_ring_that_gives_way() {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 20.0, 0.0),
+            node("W", 10.0, 6.0),
+        ],
+        &[
+            two_way("AB", "A", "B"),
+            two_way("BC", "B", "C"),
+            two_way("BW", "B", "W"),
+        ]
+        .concat(),
+    );
+    let mut core = core_on_line(&graph, Vec::new());
+    let (setting_off, facing) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mission, back) = nav_mission_to("A");
+    core.submit_mission(mission).unwrap();
+    hold_release(&mut core, facing, back, vec!["B".into(), "A".into()], 0);
+    core.confirm_dispatch(back, facing);
+    let (mission, _) = nav_mission_to("C");
+    core.submit_mission(mission).unwrap();
+    let mut robots = [
+        handed_over(input(setting_off, 5.0, 0.0, true), CONTRACT_VERSION, &[]),
+        releasing_at(facing, (10.0, 0.0), 1, back),
+    ];
+    robots[1].release = Some(ReleaseHeld::dispatched(0));
+    robots[1].run_state = RobotRunState::Navigating;
+    let asked = (0..4).any(|_| {
+        let d = core.begin_tick(&robots);
+        core.finish_tick();
+        assert!(
+            d.dispatches.iter().all(|sent| sent.robot_id != setting_off),
+            "not sent onto B while the other stands there: {d:?}"
+        );
+        cancels(&d, facing)
+    });
+    assert!(asked, "the robot at B gives way");
+    assert_eq!(core.yield_cancels[&back].node, "W");
 }
