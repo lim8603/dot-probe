@@ -225,11 +225,13 @@ impl FleetCore {
         }
     }
 
-    /// Whether a restored mission ended, or a robot reports being on it (the
-    /// mission, a task of it executing or done, or how a task of it ended). A bound
-    /// mission counts only its own robot's report; an unbound one any robot's. With
-    /// nothing of a bound mission out, its robot has nothing to report of it: that
-    /// the robot is heard is enough.
+    /// Whether a restored mission ended, or a robot reports being on it: on a task of
+    /// it, or how one ended. A bound mission counts only its own robot's report; an
+    /// unbound one any robot's.
+    ///
+    /// The mission alone, or a leg finished earlier, says nothing of a task that is
+    /// out (see [`Self::watch_lost_work`]) and counts only with none out. Of a bound
+    /// mission its robot then has nothing to report: that it is heard is enough.
     fn settled_or_reclaimed(
         &self,
         mission: MissionId,
@@ -243,26 +245,28 @@ impl FleetCore {
         else {
             return true;
         };
-        let nothing_out = robot.is_some() && Self::between_tries(live);
+        let nothing_out = Self::between_tries(live);
         let ended = |event: &RobotTaskEvent| {
             matches!(
                 event,
                 RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
             ) && self.mission_of_task(event.task_id()) == Some(mission)
+                && self
+                    .find_task(event.task_id())
+                    .is_some_and(|t| !t.state().is_terminal())
                 && !self.is_stale_failure(event)
         };
         inputs
             .iter()
             .filter(|i| robot.is_none_or(|r| r == i.robot_id))
             .any(|input| {
-                (nothing_out && input.heard)
-                    || input.reported_mission == Some(mission.as_uuid())
+                let of_it = |task: &Uuid| self.mission_of_task(*task) == Some(mission);
+                input.reported_task.iter().any(of_it)
                     || input.task_events.iter().any(ended)
-                    || input
-                        .reported_task
-                        .iter()
-                        .chain(&input.reported_completed)
-                        .any(|task| self.mission_of_task(*task) == Some(mission))
+                    || nothing_out
+                        && (robot.is_some() && input.heard
+                            || input.reported_mission == Some(mission.as_uuid())
+                            || input.reported_completed.iter().any(of_it))
             })
     }
 

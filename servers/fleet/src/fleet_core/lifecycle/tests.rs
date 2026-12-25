@@ -10,8 +10,8 @@ use super::super::tests::{
     on_boot, on_its_way, order_state, parts_of, pinned, pinned_steps_order, push_core, refusal,
     released_over, releasing, report, restarted_while_driving, rf_loader, routes_judged, sensing,
     sent_to, set_wall, square_zone, standing, steps_order, stop_sent, task_mismatch,
-    through_the_ledger, tick_n, transport_past_the_pickup, two_way, with_serial, with_upstream,
-    world_without_a, x_of,
+    through_the_ledger, tick_n, transport_order, transport_past_the_pickup, two_way, with_serial,
+    with_upstream, world_without_a, x_of,
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
@@ -2544,6 +2544,86 @@ fn a_payloads_drive_let_go_before_a_restart_goes_out_again_to_the_robot_that_car
             assert_eq!(to, [carrier], "{case}");
         }
     }
+}
+
+/// Robot and fleet went down together. The robot still knows the mission and the leg it
+/// finished, not the one it was on: that says nothing of the drive that was out, which
+/// would stand as sent for good. A person sees to the payload.
+#[test]
+fn a_drive_a_robot_forgot_in_the_restart_is_not_claimed_by_its_mission() {
+    let (before, _host, carrier, delivery) = transport_past_the_pickup();
+    let mut back = full_fidelity(carrier, 15.0);
+    back.reported_mission = Some(before.missions()[0].id().as_uuid());
+    back.reported_completed = before.missions()[0]
+        .dag()
+        .tasks()
+        .iter()
+        .map(|t| t.id().as_uuid())
+        .filter(|t| *t != delivery)
+        .collect();
+    // A late copy of the news that the leg before ended says no more.
+    back.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: carrier,
+        task_id: back.reported_completed[0],
+    }];
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&back)));
+    tick_n(&mut core, 20, &[back]);
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
+/// How a robot's task ended while no fleet ran says whose the work is, as its being on it
+/// would: a payload's failed drive is held with the robot that carries it.
+#[test]
+fn a_payloads_drive_that_failed_while_no_fleet_ran_is_held() {
+    let (before, _host, carrier, delivery) = transport_past_the_pickup();
+    let back = full_fidelity(carrier, 15.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&back)));
+    let mut failed = back.clone();
+    failed.task_events = vec![RobotTaskEvent::TaskFailed {
+        robot_id: carrier,
+        task_id: delivery,
+        attempt: core.find_task_mut(delivery).unwrap().attempt(),
+        error: "MOTOR".to_owned(),
+        door: None,
+        handshake: None,
+    }];
+    core.begin_tick(&[failed]);
+    core.finish_tick();
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
+/// The next leg of a mission follows the robot that finished the last one, though the
+/// fleet that sent it is gone and the robot names no mission.
+#[test]
+fn the_leg_after_one_finished_unheard_goes_to_the_robot_that_finished_it() {
+    let robot = Uuid::new_v4();
+    let mut before = core_with_world();
+    let host = crate::host_queue::QueuedHost::new("order-sim", HostSystem::Simulator);
+    before.set_host(Box::new(host));
+    before.submit_order(transport_order(), "MES-LEG").unwrap();
+    let first = before.begin_tick(&[full_fidelity(robot, 0.0)]).dispatches[0].task_uuid;
+    before.confirm_dispatch(first, robot);
+    before.finish_tick();
+
+    let stands = full_fidelity(robot, 10.0);
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&stands)));
+    let mut done = stands.clone();
+    done.task_events = vec![RobotTaskEvent::TaskCompleted {
+        robot_id: robot,
+        task_id: first,
+    }];
+    let other = input(Uuid::new_v4(), 10.0, 0.0, true);
+    let to: Vec<Uuid> = core
+        .begin_tick(&[other, done])
+        .dispatches
+        .iter()
+        .map(|d| d.robot_id)
+        .collect();
+    assert_eq!(to, [robot]);
 }
 
 /// An answer that comes on the very tick the claim window closes is still in time.

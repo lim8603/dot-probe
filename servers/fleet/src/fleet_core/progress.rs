@@ -823,6 +823,15 @@ impl FleetCore {
         taken
     }
 
+    /// Binds the mission of `task`, which `robot` says ended just now, to `robot` where
+    /// it is bound to none, as after a restart: its next leg, or its payload, is that
+    /// robot's.
+    fn bind_by_its_word(&mut self, task: Uuid, robot: Uuid) {
+        if let Some(mission) = self.mission_of_task(task) {
+            self.mission_robot.entry(mission).or_insert(robot);
+        }
+    }
+
     /// Whether `event` is a late copy for a task the fleet ended and holds no
     /// more — a charge cycle, park, wait or rejoin move that finished or was let
     /// go, a move sent again under a new id, a retired mission's step — and is
@@ -914,6 +923,7 @@ impl FleetCore {
                 self.task_robot.remove(task_id);
                 self.end_route(robot_uuid, *task_id);
                 if moved {
+                    self.bind_by_its_word(*task_id, robot_uuid);
                     if was.is_some_and(|state| state != TaskState::InProgress) {
                         self.note_task_started(*task_id, robot_uuid);
                     }
@@ -924,6 +934,7 @@ impl FleetCore {
                 if self.failure_taken_already(*task_id, robot_uuid) {
                     return;
                 }
+                self.bind_by_its_word(*task_id, robot_uuid);
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.fail();
                 }
