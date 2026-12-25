@@ -818,6 +818,10 @@ const HANDSHAKE_STOP_FALLBACK_MS: u64 = 15 * 60_000;
 /// judges this, not the robot; it clears on its own once the robot's reported
 /// position is back within the tolerance (the robot is the authority on where
 /// it is). A `Warning`: the robot is sound, only unusable to the fleet.
+///
+/// It stands too, `variant` `not_localized`, on a robot that has not been localized
+/// for the drive-stall limit: the fleet cannot tell where on the network it is, its
+/// work waits, and no protocol makes the robot say so with an alarm of its own.
 const OFF_GRAPH_CODE: &str = "off_graph";
 
 /// A robot standing on a link, off any node, that can set off for no node
@@ -2162,6 +2166,8 @@ pub struct FleetCore {
     /// Robots standing on a link they can leave by no way without turning this
     /// tick, held out of assignment. See [`STRANDED_ON_LINK_CODE`].
     stranded: HashSet<Uuid>,
+    /// Since when (sim ms) each robot heard has not been localized.
+    not_localized_since: HashMap<Uuid, u64>,
     /// Robots off the network the fleet brings back onto it this tick, or once
     /// [`REJOIN_AFTER_AUTO_MS`] has passed: no stranded or off-graph alarm
     /// stands for them while it does. See ADR-107.

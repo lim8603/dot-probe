@@ -285,3 +285,68 @@ async fn a_robot_gone_silent_on_its_way_keeps_its_place_past_the_window() {
     assert!((first.standing().0 - FAR.0).abs() < 0.3, "it drove on");
     restarted_past_the_window(&mut bench, &other, "C").await;
 }
+
+/// How soon a robot that does not find its pose is named: the drive-stall limit and what
+/// the messages take.
+const NAMED_WITHIN: Duration = Duration::from_secs(35);
+
+/// Lets the time an order may stand still in pass, and more. An alarm about the robot,
+/// which says that it does not know where it is, stands soon and to the end.
+async fn is_named_for_its_pose(bench: &mut Bench, robot: Uuid) {
+    let named = |b: &Bench| {
+        let run = b.run.as_ref().expect("a fleet runs");
+        let mut alarms = run.fleet.active_alarms();
+        alarms.any(|a| a.source == robot.to_string() && a.message.contains("not localized"))
+    };
+    bench.until(NAMED_WITHIN, "it is named", named).await;
+    bench.pass(Duration::from_secs(100)).await;
+    assert!(named(bench));
+}
+
+/// Work bound to a robot that lost its pose waits, and an alarm says for what: before the
+/// robot set off, and between the two drives of a payload. The robot reports no error.
+#[tokio::test(start_paused = true)]
+async fn work_that_waits_for_a_vda_robot_to_be_localized_is_not_silent() {
+    for under_way in [false, true] {
+        let log = Log::new();
+        let robot = before_the_crossing(FAR, &log);
+        let still = VdaRobot::new(&VdaSpec::new("VDA-01", (FAR.0 - 40.0, FAR.1)), &log);
+        let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(robot.clone()), Arc::new(still)];
+        let mut bench = Bench::new(crossing(FAR), robots, log);
+        bench.start_fleet().await;
+        bench.pass(Duration::from_secs(5)).await;
+        if under_way {
+            let order = HostOrder::new("T-1", "X", "C", "box");
+            bench.submit(order.pinned_to(Some("VDA-02".to_owned())));
+            let drives = |_: &Bench| robot.events().driving;
+            bench
+                .until(PATIENCE, "it drives to the payload", drives)
+                .await;
+        }
+        robot.lose_position();
+        bench.pass(Duration::from_secs(2)).await;
+        if !under_way {
+            sent_over_the_crossing(&mut bench);
+        }
+        is_named_for_its_pose(&mut bench, robot.id()).await;
+        assert!(!robot.events().driving);
+    }
+}
+
+/// The same for one of our robots that starts up and does not find its pose.
+#[tokio::test(start_paused = true)]
+async fn work_that_waits_for_one_of_ours_to_be_localized_is_not_silent() {
+    let log = Log::new();
+    let robot = ours_on_the_crossing(&log);
+    let other = before_the_crossing(FAR, &log);
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(robot.clone()), Arc::new(other)];
+    let mut bench = Bench::new(crossing(FAR), robots, log);
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(5)).await;
+    robot.power_cut();
+    bench.pass(Duration::from_secs(1)).await;
+    robot.power_on_off_the_map();
+    bench.pass(Duration::from_secs(1)).await;
+    bench.submit(HostOrder::moving("O-1", "A").pinned_to(Some("OUR-01".to_owned())));
+    is_named_for_its_pose(&mut bench, robot.id()).await;
+}

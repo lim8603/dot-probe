@@ -37,6 +37,7 @@ impl FleetCore {
             claim_window_ms: DEFAULT_CLAIM_WINDOW_MS,
             off_graph: HashSet::new(),
             stranded: HashSet::new(),
+            not_localized_since: HashMap::new(),
             off_graph_default_m: DEFAULT_OFF_GRAPH_TOLERANCE_M,
             off_graph_factor: DEFAULT_OFF_GRAPH_SIZE_FACTOR,
             park_moves: HashMap::new(),

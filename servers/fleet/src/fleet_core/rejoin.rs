@@ -4,8 +4,9 @@
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, DispatchIntent,
     FleetCore, HashSet, Kinematics, OFF_GRAPH_CODE, ParkMove, REJOIN_AFTER_AUTO_MS,
-    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, RobotAnnounce, RobotInput, RobotRunState,
-    RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid, alarm_params,
+    REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReportedAlarm, RobotAnnounce, RobotInput,
+    RobotRunState, RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid,
+    alarm_params,
 };
 
 /// Where a robot off the network is brought back onto it. See ADR-107.
@@ -35,10 +36,12 @@ impl FleetCore {
     /// Judge each localized robot's distance from the route network and raise or
     /// clear the `Control`-origin [`off_graph`](OFF_GRAPH_CODE) alarm. A robot off
     /// the graph is held out of assignment: a route planned from there would cut
-    /// straight across the site to the nearest node. A robot that has not
-    /// localized is not judged; it is nowhere yet (ADR-034 `PositionUnknown`).
+    /// straight across the site to the nearest node. A robot that is not localized
+    /// is nowhere yet (ADR-034 `PositionUnknown`), and counts as off the graph once
+    /// that has lasted (see [`Self::long_not_localized`]).
     pub(super) fn detect_off_graph(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
+        self.note_not_localized(inputs);
         let verdicts: Vec<(Uuid, Option<OffGraphText>)> = inputs
             .iter()
             .map(|input| {
@@ -69,7 +72,10 @@ impl FleetCore {
                         )
                     })
                 });
-                (input.robot_id, detail)
+                (
+                    input.robot_id,
+                    detail.or_else(|| self.long_not_localized(input)),
+                )
             })
             .collect();
         self.off_graph.clear();
@@ -102,6 +108,46 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
+    }
+
+    /// Keeps since when each robot heard has not been localized.
+    fn note_not_localized(&mut self, inputs: &[RobotInput]) {
+        let now_ms = self.clock.sim_time_ms();
+        let lost: HashSet<Uuid> = inputs
+            .iter()
+            .filter(|i| i.heard && !i.silent && !i.localized)
+            .map(|i| i.robot_id)
+            .collect();
+        self.not_localized_since
+            .retain(|robot, _| lost.contains(robot));
+        for robot in lost {
+            self.not_localized_since.entry(robot).or_insert(now_ms);
+        }
+    }
+
+    /// The verdict on `input`'s robot where it has not been localized for the
+    /// drive-stall limit; until then it may be starting up or finding a lost pose again.
+    /// Left out while it is faulted or raises an alarm that refuses work, which names
+    /// what stops it, as in [`Self::watch_drive_stalls`]; one not heard is named by the
+    /// comms alarm.
+    fn long_not_localized(&self, input: &RobotInput) -> Option<OffGraphText> {
+        let since = self.not_localized_since.get(&input.robot_id)?;
+        let named = !input.reported_fault.is_clear()
+            || input
+                .reported_alarms
+                .iter()
+                .any(ReportedAlarm::refuses_work);
+        let lasted = self.clock.sim_time_ms().saturating_sub(*since);
+        if named || lasted < self.drive_stall_timeout_ms {
+            return None;
+        }
+        let limit = (self.drive_stall_timeout_ms / 1000).to_string();
+        Some((
+            format!(
+                "the robot is not localized and has not been for over {limit} s: the fleet cannot tell where it is, so its work waits and it is given none — localize it again, or check what keeps it from finding its pose"
+            ),
+            alarm_params([("variant", "not_localized".to_owned()), ("limit_s", limit)]),
+        ))
     }
 
     /// Raise or clear [`STRANDED_ON_LINK_CODE`] on each localized robot, on the

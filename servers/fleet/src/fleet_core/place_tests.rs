@@ -7,12 +7,12 @@ use probe_fleet_interface::ReleaseHeld;
 use super::dispatch::Unsent;
 use super::restart_state::LAST_PLACE;
 use super::tests::{
-    charge_input, core_with_world, handed_over, input, sent_to, standing_across,
+    charge_input, core_with_world, handed_over, input, off_graph_alarm, sent_to, standing_across,
     through_the_ledger, wait_core,
 };
 use super::{
-    CONTRACT_VERSION, FIELD_STOP_PUSH_AFTER_MS, FleetCore, Interrupt, NodeWait, RobotInput,
-    RouteRelease, TaskBinding, TaskSpec, Uuid, WaitKind,
+    CONTRACT_VERSION, FIELD_STOP_PUSH_AFTER_MS, FleetCore, Interrupt, NodeWait, RobotFaultState,
+    RobotInput, RouteRelease, TaskBinding, TaskSpec, Uuid, WaitKind,
 };
 
 /// A robot that is heard, says the origin and that it is not localized, and stood at
@@ -169,6 +169,47 @@ fn a_drive_of_a_lost_robot_waits_until_it_is_localized() {
     let (sent, unsent) = core.try_plan_route(robot, spec, &[input(robot, 10.0, 0.0, true)]);
     assert!(unsent.is_none(), "{unsent:?}");
     assert_eq!(sent.route, ["M", "B"]);
+}
+
+/// A robot that stays not localized is named for it once the drive-stall limit has
+/// passed, and the others go round it from then. One that names what stops it itself, or
+/// is not heard, has that alarm; one that finds its pose has none.
+#[test]
+fn a_robot_long_not_localized_is_named_for_it() {
+    let robot = Uuid::new_v4();
+    let was = Some((10.0, 0.0));
+    let after = |robot: &RobotInput, ms: u64| {
+        let mut core = core_with_world();
+        core.set_drive_stall_timeout_ms(5_000);
+        core.begin_tick(std::slice::from_ref(robot));
+        core.clock.advance(ms).unwrap();
+        core.begin_tick(std::slice::from_ref(robot));
+        core
+    };
+    let variant = |core: &FleetCore| {
+        off_graph_alarm(core, robot).map(|alarm| alarm.params["variant"].clone())
+    };
+    let robot_lost = lost(robot, was);
+    assert_eq!(
+        variant(&after(&robot_lost, 4_000)),
+        None,
+        "it may find it yet"
+    );
+    let mut core = after(&robot_lost, 5_000);
+    assert_eq!(variant(&core).as_deref(), Some("not_localized"));
+    assert!(core.off_graph.contains(&robot));
+    core.begin_tick(&[input(robot, 10.0, 0.0, true)]);
+    assert_eq!(variant(&core), None, "it found it");
+
+    let mut says_why = robot_lost.clone();
+    says_why.reported_fault = RobotFaultState::Fault;
+    assert_eq!(variant(&after(&says_why, 5_000)), None);
+    let mut silent = robot_lost.clone();
+    silent.silent = true;
+    assert_eq!(variant(&after(&silent, 5_000)), None);
+    let mut unheard = robot_lost;
+    unheard.heard = false;
+    assert_eq!(variant(&after(&unheard, 5_000)), None);
 }
 
 /// A robot on a route it was let drive to `M` of, `A` to `B`.
