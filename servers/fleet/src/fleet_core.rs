@@ -1392,6 +1392,12 @@ struct ParkMove {
     /// off the ends held then as well. A robot moved out of the way may have
     /// had its place chosen past such an end, and keeps to its own nodes.
     keeps_off_ends: bool,
+    /// Whether the robot moves to give way to robots it faced (see
+    /// [`FleetCore::give_way`]), whatever work it let go for it. It is called to
+    /// nothing else until it has: stopped at the end of its release, it may still
+    /// stand in their way. A move sent again under another id is still one.
+    #[serde(default)]
+    aside: bool,
 }
 
 /// Where a robot that gives way moves: a wait node, reached keeping off the
@@ -2485,9 +2491,6 @@ pub struct FleetCore {
     /// sets off from the wait node. Offered while it moves, it would go back to
     /// the robot where it faced the other, and the two would face again.
     giving_way: HashMap<Uuid, Uuid>,
-    /// Robots on a move to give way, of whatever work they let go, each with
-    /// the move's task. See [`FleetCore::gave_way_in_vain`].
-    aside_moves: HashMap<Uuid, Uuid>,
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,

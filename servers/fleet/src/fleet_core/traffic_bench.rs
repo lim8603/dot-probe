@@ -832,6 +832,7 @@ impl Scene {
                     node,
                     accepted: false,
                     keeps_off_ends: false,
+                    aside: false,
                 };
                 core.wait_moves.insert(bot.id, wait);
                 task
@@ -3599,6 +3600,7 @@ fn a_robot_held_by_one_moving_aside_round_a_ring_is_sent_round() {
             node: "W".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     for (waiting, node, holder) in [(robot, "E2", aside), (aside, "E1", robot)] {
@@ -3865,6 +3867,7 @@ fn a_ring_of_moves_to_wait_nodes_is_sent_round() {
                 node: to.to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         let place = (x * STEP, y * STEP);
@@ -4280,6 +4283,7 @@ fn a_move_to_a_wait_node_facing_a_laden_robot_with_no_way_round_gives_way() {
             node: "G".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let a_at = (0.0, 0.0);
@@ -4330,6 +4334,7 @@ fn a_move_to_a_wait_node_facing_a_laden_robot_with_no_way_round_gives_way() {
     let aside = &core.wait_moves[&a];
     assert_ne!(aside.task, moving, "the move goes out again under a new id");
     assert_eq!(aside.node, "W1", "to the wait node it gives way at");
+    assert!(aside.aside, "it is called to nothing else on the way");
     assert!(
         core.reroutes
             .get(&aside.task)
@@ -4363,6 +4368,7 @@ fn a_late_copy_of_a_cancel_leaves_the_move_sent_round_alone() {
                 node: to.to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         let place = (x * STEP, y * STEP);
@@ -4465,6 +4471,7 @@ fn an_undelivered_stop_of_an_ended_move_keeps_the_course_change() {
                 node: "Ta".to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         core.take_route(
@@ -4906,9 +4913,9 @@ fn where_one_gave_way_in_vain_another_of_the_ring_is_asked() {
             node: "X".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: true,
         },
     );
-    core.aside_moves.insert(a, aside);
     core.take_route(
         a,
         aside,
@@ -5027,6 +5034,7 @@ fn a_move_to_give_way_held_where_it_was_asked_is_not_sent_again() {
             node: "G".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let a_at = (0.0, 0.0);

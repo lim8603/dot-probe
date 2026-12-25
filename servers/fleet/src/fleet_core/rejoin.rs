@@ -430,6 +430,7 @@ impl FleetCore {
                     node: to.node,
                     accepted: false,
                     keeps_off_ends: false,
+                    aside: false,
                 };
                 self.rejoin_moves.insert(robot, rejoin.clone());
                 out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));

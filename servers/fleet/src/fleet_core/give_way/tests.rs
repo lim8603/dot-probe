@@ -680,6 +680,7 @@ fn a_lost_give_way_move_is_sent_again() {
     sent.extend(tick(&mut core, std::slice::from_ref(&back)).dispatches);
     let again = core.wait_moves[&robot].task;
     assert_ne!(again, aside, "sent again under a new id");
+    assert!(core.wait_moves[&robot].aside, "still giving way");
     assert!(
         sent.iter()
             .any(|d| d.robot_id == robot && d.task_uuid == again),

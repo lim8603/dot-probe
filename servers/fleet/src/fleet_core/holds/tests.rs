@@ -443,6 +443,7 @@ fn a_route_planned_anew_for_an_own_move_is_not_kept_for_the_next_restart() {
             node: "B".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     core.take_unheard_route(
@@ -1608,6 +1609,7 @@ fn a_move_driven_with_no_route_held_is_sent_again() {
             node: "B".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let driving = RobotInput {

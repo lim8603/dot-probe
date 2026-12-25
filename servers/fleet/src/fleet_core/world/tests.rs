@@ -2576,6 +2576,7 @@ fn a_robot_paused_on_a_curve_is_let_go_past_the_stretch_beside_a_robot() {
                 node: "E".to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         let route = ["S0", "S", "E"].map(str::to_owned).to_vec();

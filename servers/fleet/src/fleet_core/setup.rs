@@ -122,7 +122,6 @@ impl FleetCore {
             reroute_cancels: HashMap::new(),
             yield_cancels: HashMap::new(),
             giving_way: HashMap::new(),
-            aside_moves: HashMap::new(),
             no_way_round: HashSet::new(),
             stopped_since: HashMap::new(),
             stuck_behind_stopped: HashMap::new(),

@@ -367,6 +367,7 @@ fn a_robot_called_back_stops_at_the_end_of_its_release() {
             node: "N0".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let route: Vec<String> = (0..7).rev().map(|i| format!("N{i}")).collect();

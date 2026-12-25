@@ -207,6 +207,7 @@ impl OwnMoveCrossed {
             node: "N".to_owned(),
             accepted: false,
             keeps_off_ends: false,
+            aside: false,
         };
         match kind {
             "park" => drop(core.park_moves.insert(robot, to_n)),
@@ -300,6 +301,7 @@ fn a_rejoin_keeps_its_node_until_its_answer() {
         node: "M".to_owned(),
         accepted: false,
         keeps_off_ends: false,
+        aside: false,
     };
     core.rejoin_moves.insert(robot, to_m);
     let mover = handed_over(input(robot, 10.0, 3.0, false), CONTRACT_VERSION, &[]);

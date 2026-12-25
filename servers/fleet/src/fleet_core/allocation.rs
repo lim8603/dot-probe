@@ -262,12 +262,13 @@ impl FleetCore {
     /// than by asking the scheduler: allocation may keep state, and a robot
     /// called back may still be passed over for another when it stops.
     ///
-    /// A robot that needs charging, sent aside or to wait because no charger
-    /// was free, is called back as well once one is free for it: a wait move
-    /// keeps a robot from its charge cycle until it ends, and the nearest node
-    /// that clears another robot's way can be minutes off while its battery
+    /// A robot that needs charging, idle and moved out of the way or sent to wait
+    /// because no charger was free, is called back as well once one is free for it:
+    /// a wait move keeps a robot from its charge cycle until it ends, and the nearest
+    /// node that clears another robot's way can be minutes off while its battery
     /// runs down. Its charge trip moves it out of the way as the wait move
-    /// would. See ADR-085.
+    /// would. One that gives way is not: it goes to charge once it has (see
+    /// [`Self::callable_from_wait`]). See ADR-085.
     ///
     /// A robot that drives by releases is not stopped where it is: its release
     /// is grown no further, and its move is cancelled once it stands at the end
@@ -521,8 +522,9 @@ impl FleetCore {
     /// letting a charging robot go for work judge by this, so neither counts
     /// on a robot the other would not call. See ADR-095.
     fn callable_from_wait(&self, robot: Uuid, inputs: &[RobotInput]) -> bool {
-        self.wait_moves.get(&robot).is_some_and(|w| w.accepted)
-            && !self.giving_way.contains_key(&robot)
+        self.wait_moves
+            .get(&robot)
+            .is_some_and(|w| w.accepted && !w.aside)
             && inputs
                 .iter()
                 .find(|i| i.robot_id == robot)

@@ -835,6 +835,7 @@ fn a_robot_that_cannot_be_called_back_does_not_keep_a_charging_robot_on_its_char
                 node: "A".to_owned(),
                 accepted,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         let (mission, _) = nav_mission_to("M");
@@ -1874,6 +1875,7 @@ fn a_robot_that_needs_charging_is_called_back_from_its_wait_move() {
             node: "B".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let d = core.begin_tick(&[charge_input(robot, 100.0, 0.0, false, 0.2, vec![])]);
@@ -1889,6 +1891,71 @@ fn a_robot_that_needs_charging_is_called_back_from_its_wait_move() {
         !core.charge_assignments.contains_key(&robot),
         "once its move ends"
     );
+}
+
+/// A robot that gave way off its charge trip is not called back while it moves aside,
+/// though a charger is free for it and work is left: stopped at the end of its release,
+/// it may still stand in the way it moves out of. It is not after its move was sent
+/// round robots, lost and sent again, or read back by a restart either. Once the move
+/// has ended it goes to charge.
+#[test]
+fn a_robot_giving_way_is_called_back_only_once_it_has() {
+    let cancelled = |robot, task_id| RobotTaskEvent::TaskFailed {
+        robot_id: robot,
+        task_id,
+        error: probe_fleet_interface::CANCELLED.to_owned(),
+        handshake: None,
+        door: None,
+        attempt: 0,
+    };
+    let robot = Uuid::new_v4();
+    let mut core = trip_core();
+    let says = |events| [charge_input(robot, 100.0, 0.0, false, 0.2, events)];
+    let mut low = says(vec![]);
+    low[0].available = true;
+    tick(&mut core, &low);
+    let trip = core.charge_assignments[&robot].nav_task;
+    core.confirm_dispatch(trip, robot);
+    let give_way = super::super::GiveWay {
+        node: "B".to_owned(),
+        off: BTreeSet::new(),
+    };
+    core.yield_cancels.insert(trip, give_way);
+    tick(&mut core, &says(vec![cancelled(robot, trip)]));
+    core.submit_mission(nav_mission_to("A").0).unwrap();
+
+    let moving = |core: &mut FleetCore, how: &str| {
+        let aside = core.wait_moves[&robot].task;
+        core.confirm_dispatch(aside, robot);
+        let mut driving = says(vec![]);
+        driving[0].reported_task = Some(aside);
+        driving[0].reported_executing = Some(aside);
+        let d = tick(core, &driving);
+        assert!(!stop_sent(&d, robot, aside), "{how}: {:?}", d.interrupts);
+        assert!(core.calling_back.is_empty(), "{how}");
+        aside
+    };
+    let aside = moving(&mut core, "on its way");
+    core.reroute_cancels.insert(aside, BTreeSet::new());
+    tick(&mut core, &says(vec![cancelled(robot, aside)]));
+    assert_ne!(core.wait_moves[&robot].task, aside, "sent round");
+    let round = moving(&mut core, "sent round");
+    let kept = through_the_ledger(&core, &[]);
+    let mut core = trip_core();
+    core.submit_mission(nav_mission_to("A").0).unwrap();
+    core.restore(kept);
+    assert_eq!(moving(&mut core, "after a restart"), round);
+
+    let done = RobotTaskEvent::TaskCompleted {
+        robot_id: robot,
+        task_id: round,
+    };
+    let mut there = says(vec![done]);
+    there[0].available = true;
+    there[0].position = (400.0, 0.0);
+    tick(&mut core, &there);
+    assert!(!core.wait_moves.contains_key(&robot));
+    assert!(core.charge_assignments.contains_key(&robot), "to charge");
 }
 
 /// A robot heard without its charge for [`SOC_UNKNOWN_AFTER_MS`] stands
@@ -4663,6 +4730,7 @@ fn a_robot_waiting_out_a_failed_charge_is_not_called_back_to_charge() {
                 node: "A".to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
         let now = core.clock.sim_time_ms();

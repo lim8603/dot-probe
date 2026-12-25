@@ -367,6 +367,7 @@ fn each_tick_the_drive_shadow_reads_where_the_robots_are() {
             node: "N6".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let route: Vec<String> = (0..7).map(|i| format!("N{i}")).collect();

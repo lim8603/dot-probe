@@ -63,6 +63,7 @@ impl FleetCore {
                         node,
                         accepted: false,
                         keeps_off_ends: false,
+                        aside: false,
                     };
                     self.park_moves.insert(input.robot_id, park.clone());
                     resend.push((input.robot_id, park));
@@ -369,6 +370,7 @@ impl FleetCore {
             node,
             accepted: false,
             keeps_off_ends: true,
+            aside: false,
         }
     }
 
