@@ -1768,7 +1768,8 @@ export default function LayoutCanvas({
       // ring. A robot with an alarm is drawn over the others, by grade.
       const discZ = ROBOT_DISC_Z + (alarm ? alarm.rank * 3 : 0);
       const markZ = discZ + 1;
-      // How far the robot reaches from its centre, half the ring's line included. No name comes nearer.
+      // How far the robot reaches from its centre, half the ring's line included, in half pixels. No name
+      // comes nearer.
       const reach = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + ALARM_RING_LINE / 2 : fullDisc / 2;
       const outline = Math.ceil(reach * k * 2) / 2;
       layer.reaches.set(feature, outline);
