@@ -1977,7 +1977,8 @@ impl FleetCore {
     /// One heard again and not localized keeps it until it is: it may have
     /// driven on, and stands somewhere on that way. One whose answer to the task is
     /// still out, or never came, keeps it until that is settled
-    /// ([`Self::settle_unanswered`]): what it reports may be from before.
+    /// ([`Self::settle_unanswered`]): what it reports may be from before. One that may be on
+    /// the task and not say so keeps it as well ([`Self::may_drive_unsaid`]).
     ///
     /// A way a restart read back is kept for a robot not heard since, however long that
     /// takes, as it would be with no restart, until people take the robot off the roster
@@ -2010,6 +2011,7 @@ impl FleetCore {
                         || input.said_on() == Some(way.task)
                         || input.place_now().is_none()
                         || self.sent_unanswered(way.task) == Some(*robot)
+                        || self.may_drive_unsaid(way.task, self.may_work_unsaid(input))
                 }
                 None => self.unheard_since_restart.contains_key(robot),
             }
@@ -2050,14 +2052,16 @@ impl FleetCore {
     /// The way it was let drive is kept (see [`UnheardWay`]) unless the robot is heard and
     /// last said it is on no such task. Not heard, it may not know that the task ended. Last
     /// heard on it, by a report or by its answer that it takes it, however lately, it may
-    /// have gone out of reach since. With its answer still to come it may have set off. A
-    /// robot that drives by no release was let drive the whole route.
+    /// have gone out of reach since. With its answer still to come it may have set off, and
+    /// it may be on the task and not say so ([`Self::may_drive_unsaid`]). A robot that
+    /// drives by no release was let drive the whole route.
     pub(super) fn clear_route(&mut self, robot_id: Uuid) {
         if let (Some(route), Some(head)) =
             (self.routes.get(&robot_id), self.route_heads.get(&robot_id))
             && (self.unheard.contains(&robot_id)
                 || self.said_on.get(&robot_id) == Some(&head.task)
-                || self.sent_unanswered(head.task) == Some(robot_id))
+                || self.sent_unanswered(head.task) == Some(robot_id)
+                || self.may_drive_unsaid(head.task, self.drove_unsaid(robot_id)))
         {
             let last = route.len().saturating_sub(1);
             let release = self.releases.get(&robot_id);

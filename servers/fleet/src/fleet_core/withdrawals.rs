@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HeldOutcome, Interrupt,
-    InterruptIntent, Mission, MissionId, PayloadPlace, RobotInput, RobotTaskEvent, TaskId,
+    InterruptIntent, Mission, MissionId, PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId,
     TaskState, capability, stands_still,
 };
 use crate::place_check::PlaceMotion;
@@ -24,6 +24,14 @@ use crate::place_check::PlaceMotion;
 pub(super) struct Withdrawn {
     /// Why, which is what the order ends for.
     cause: EndReason,
+    /// The mission ends by itself and its order by what its other missions come to; not
+    /// the order with it.
+    #[serde(default)]
+    alone: bool,
+    /// The upstream has withdrawn the order since: carried out with this, and not to be
+    /// again.
+    #[serde(default)]
+    upstream_too: bool,
     /// The tasks a robot may still have.
     out: BTreeMap<Uuid, Out>,
     /// A robot that may have had a task left the roster and never said what became of it:
@@ -48,6 +56,15 @@ struct Out {
     without_since_ms: Option<u64>,
 }
 
+/// A robot that drives, or did just now, with no word of any work the fleet has for it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct UnsaidDrive {
+    /// Since when (sim ms).
+    since: u64,
+    /// When (sim ms) it was last heard to drive so.
+    last: u64,
+}
+
 /// What a robot is heard to say of a task taken away from it.
 enum Heard {
     /// Nothing that settles it.
@@ -67,11 +84,59 @@ impl FleetCore {
     /// already stays as it is.
     ///
     /// [`Self::settle_withdrawals`] ends them once every robot has said what became of its
-    /// task.
+    /// task, their order with them.
     pub(super) fn wait_for_robots(
         &mut self,
         missions: &[MissionId],
         cause: EndReason,
+    ) -> Option<Vec<InterruptIntent>> {
+        self.wait_for(missions, cause, false)
+    }
+
+    /// Takes `mission` away for `cause` and leaves its order to its other missions: it waits
+    /// for its robot as in [`Self::wait_for_robots`], or ends at once where no robot may
+    /// have any of it. Returns the cancels to deliver.
+    pub(super) fn take_away_alone(
+        &mut self,
+        mission: MissionId,
+        cause: EndReason,
+    ) -> Vec<InterruptIntent> {
+        if let Some(waits) = self.wait_for(&[mission], cause, true) {
+            return waits;
+        }
+        self.end_at_once(mission, cause)
+    }
+
+    fn end_at_once(&mut self, mission: MissionId, cause: EndReason) -> Vec<InterruptIntent> {
+        self.note_ending(mission, cause);
+        let pairs = self.withdraw_mission(mission).unwrap_or_default();
+        pairs.into_iter().map(|(r, t)| cancel(r, t)).collect()
+    }
+
+    /// The upstream withdrew the order of `missions`: those that wait for their robots
+    /// already carry that out as well.
+    pub(super) fn note_withdrawn_upstream(&mut self, missions: &[MissionId]) {
+        for mission in missions {
+            if let Some(withdrawn) = self.withdrawn.get_mut(mission) {
+                withdrawn.upstream_too = true;
+            }
+        }
+    }
+
+    /// Has the cancels of `mission`, taken away with nowhere to deliver them from, go out
+    /// as the next tick settles it.
+    pub(super) fn tell_as_it_settles(&mut self, mission: MissionId) {
+        let out = self.withdrawn.get_mut(&mission);
+        for out in out.into_iter().flat_map(|w| w.out.values_mut()) {
+            out.told_ms = None;
+        }
+    }
+
+    fn wait_for(
+        &mut self,
+        missions: &[MissionId],
+        cause: EndReason,
+        alone: bool,
     ) -> Option<Vec<InterruptIntent>> {
         let mut live = self.live_of(missions);
         live.retain(|m| !self.held.contains_key(m));
@@ -86,10 +151,13 @@ impl FleetCore {
             }
             let mut withdrawn = Withdrawn {
                 cause,
+                alone,
+                upstream_too: false,
                 out: BTreeMap::new(),
                 unsaid: false,
             };
             let bound = self.mission_robot.get(&mission).copied();
+            let mut routes = Vec::new();
             for (task, robot, started) in self.stop_tasks_out(mission) {
                 // A robot that tells its own work is bound to no task after a restart
                 // before it is heard; the mission names it.
@@ -97,7 +165,7 @@ impl FleetCore {
                     withdrawn.unsaid = true;
                     continue;
                 };
-                self.end_route(robot, task);
+                routes.push((robot, task));
                 if self.read_back.contains_key(&task) {
                     self.await_word_of(robot);
                 }
@@ -115,8 +183,66 @@ impl FleetCore {
             }
             tracing::info!(%mission, ?cause, out = withdrawn.out.len(), "work taken away: its order waits for the robot's word");
             self.withdrawn.insert(mission, withdrawn);
+            // Only now: the way each may drive is kept by the work it may still have.
+            for (robot, task) in routes {
+                self.end_route(robot, task);
+            }
         }
         Some(interrupts)
+    }
+
+    /// Whether `input`'s robot may be doing work it leaves out: it moves, and names none
+    /// the fleet has for it. What it does not say is then no word that it is off the work;
+    /// it is once the robot stands.
+    ///
+    /// Every judgement that takes work from a robot for its silence asks this first, so
+    /// none hands the work on, ends its order or lets its way go while another waits.
+    pub(super) fn may_work_unsaid(&self, input: &RobotInput) -> bool {
+        let moves = !stands_still(input) || input.placing.motion != PlaceMotion::Stands;
+        let of_the_fleets = |task| self.reported_task_variant(input.robot_id, task).is_none();
+        moves && !input.said_on().is_some_and(of_the_fleets)
+    }
+
+    /// Notes which robots of `inputs` drive with no word of any work of the fleet's (see
+    /// [`Self::may_work_unsaid`]). One that stops is noted until it has stood for the window
+    /// that takes lost work for lost.
+    pub(super) fn note_unsaid_drives(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        for input in inputs.iter().filter(|i| i.heard && !i.silent) {
+            let robot = input.robot_id;
+            if self.may_work_unsaid(input) {
+                let since = self.unsaid_drives.get(&robot).map_or(now, |d| d.since);
+                let drive = UnsaidDrive { since, last: now };
+                self.unsaid_drives.insert(robot, drive);
+            } else if input.said_on().is_some() {
+                self.unsaid_drives.remove(&robot);
+            }
+        }
+        let window = self.lost_work_window_ms;
+        self.unsaid_drives
+            .retain(|_, drive| now.saturating_sub(drive.last) < window);
+    }
+
+    /// Whether `robot` drives with no word of its work, or has not stood since for the
+    /// window that takes lost work for lost.
+    pub(super) fn drove_unsaid(&self, robot: Uuid) -> bool {
+        self.unsaid_drives.contains_key(&robot)
+    }
+
+    /// Whether `robot` has driven with no word of its work for longer than any drive is
+    /// left unsaid by a slip: for the watch on a robot that moves on its own, it has none.
+    /// Else one that never stands would keep its work, and no person would hear of it.
+    pub(super) fn drives_unsaid_for_long(&self, robot: Uuid) -> bool {
+        let drive = self.unsaid_drives.get(&robot);
+        drive.is_some_and(|d| d.last.saturating_sub(d.since) >= self.lost_work_window_ms)
+    }
+
+    /// Whether a robot heard may still drive the way it was let drive for `task`, though it
+    /// does not name the task: an order waits for its word of it, or the robot `moves` with
+    /// no word of its work and the task is out with it or was called off.
+    pub(super) fn may_drive_unsaid(&self, task: Uuid, moves: bool) -> bool {
+        let undone = |t: &Task| Self::is_out(t) || t.state() == TaskState::Cancelled;
+        self.is_withdrawn_out(task) || moves && self.find_task(task).is_some_and(undone)
     }
 
     /// Those of `missions` that have not ended.
@@ -333,8 +459,9 @@ impl FleetCore {
     /// A robot heard without it and with no word of how it ended is taken not to have it
     /// after the window that takes lost work for lost ([`Self::watch_lost_work`]), or at
     /// once where it says it runs in another boot than it took the task in. Not while it
-    /// moves: it may well do the work and not say so. The window counts from where it
-    /// stands, a robot told to stand for that ([`Self::watch_uncommanded`]) too.
+    /// may be doing the work and not say so ([`Self::may_work_unsaid`]). The window counts
+    /// from where it stands, a robot told to stand for that
+    /// ([`Self::watch_uncommanded`]) too.
     fn hear_of(&self, task: Uuid, out: &mut Out, inputs: &[RobotInput]) -> Heard {
         let now = self.clock.sim_time_ms();
         let for_ms = |since: u64| now.saturating_sub(since);
@@ -353,8 +480,7 @@ impl FleetCore {
             out.without_since_ms = None;
             return Heard::OnIt;
         }
-        let moves = !stands_still(input) || input.placing.motion != PlaceMotion::Stands;
-        if input.settling || moves {
+        if input.settling || self.may_work_unsaid(input) {
             out.without_since_ms = None;
             return Heard::Nothing;
         }
@@ -372,15 +498,16 @@ impl FleetCore {
     }
 
     /// Ends `mission`, taken away and with no robot any more, for the cause it was taken
-    /// away for. A cause of the whole order ends the order, once no robot may have any of
-    /// it.
+    /// away for. One taken away with its order ends the order, once no robot may have any
+    /// of it. Held instead, it ends as withdrawn where the upstream asked for that
+    /// meanwhile, so nothing asks it again to end the hold.
     fn end_withdrawn(&mut self, mission: MissionId) -> Vec<InterruptIntent> {
-        let Some(cause) = self.withdrawn.get(&mission).map(|w| w.cause) else {
+        let Some(&Withdrawn { cause, alone, .. }) = self.withdrawn.get(&mission) else {
             return Vec::new();
         };
-        if cause == EndReason::OperatorCancel {
-            let unsaid = self.withdrawn.remove(&mission).is_some_and(|w| w.unsaid);
-            return self.end_cancelled_by_person(mission, unsaid);
+        if alone {
+            let withdrawn = self.withdrawn.remove(&mission);
+            return withdrawn.map_or_else(Vec::new, |w| self.end_alone(mission, &w));
         }
         let Some(record) = self.orders.record_of_mission(mission) else {
             return Vec::new();
@@ -390,43 +517,49 @@ impl FleetCore {
         if missions.iter().any(|m| self.may_be_had(*m)) {
             return Vec::new();
         }
-        let mut unsaid = false;
+        let (mut unsaid, mut upstream_too) = (false, false);
         for mission in &missions {
-            unsaid |= self.withdrawn.remove(mission).is_some_and(|w| w.unsaid);
+            if let Some(withdrawn) = self.withdrawn.remove(mission) {
+                unsaid |= withdrawn.unsaid;
+                upstream_too |= withdrawn.upstream_too;
+            }
         }
         let place = unsaid.then_some(PayloadPlace::Unknown);
-        if cause == EndReason::DeadlineExceeded {
-            let held = self.hold_order(&missions, cause, HeldOutcome::DeadlineExceeded);
-            return held.unwrap_or_else(|| self.end_overdue(order, &external_id, missions, place));
+        let overdue = cause == EndReason::DeadlineExceeded;
+        let outcome = if overdue && !upstream_too {
+            HeldOutcome::DeadlineExceeded
+        } else {
+            let stage = self.stage_of(&missions);
+            HeldOutcome::Cancelled { stage }
+        };
+        if let Some(held) = self.hold_order(&missions, cause, outcome) {
+            held
+        } else if overdue {
+            self.end_overdue(order, &external_id, missions, place)
+        } else {
+            self.end_cancelled(order, &external_id, missions, cause, place)
         }
-        let stage = self.stage_of(&missions);
-        let held = self.hold_order(&missions, cause, HeldOutcome::Cancelled { stage });
-        held.unwrap_or_else(|| self.end_cancelled(order, &external_id, missions, cause, place))
     }
 
-    /// Ends `mission`, which a person cancelled and no robot has any more: held if its
-    /// robot may carry the payload by now, cancelled otherwise. `unsaid` = its robot left
-    /// without a word of it.
-    fn end_cancelled_by_person(
-        &mut self,
-        mission: MissionId,
-        unsaid: bool,
-    ) -> Vec<InterruptIntent> {
+    /// Ends `mission`, which was `withdrawn` without its order and which no robot has any
+    /// more: held if its robot may carry the payload by now, cancelled otherwise.
+    fn end_alone(&mut self, mission: MissionId, withdrawn: &Withdrawn) -> Vec<InterruptIntent> {
+        let cause = withdrawn.cause;
         let stage = self.stage_of(&[mission]);
-        let outcome = HeldOutcome::Cancelled { stage };
-        if let Some(pairs) = self.try_hold(mission, EndReason::OperatorCancel, outcome) {
+        if let Some(pairs) = self.try_hold(mission, cause, HeldOutcome::Cancelled { stage }) {
             return pairs.into_iter().map(|(r, t)| cancel(r, t)).collect();
         }
-        if unsaid && let Some(record) = self.orders.record_of_mission(mission) {
+        if withdrawn.unsaid
+            && let Some(record) = self.orders.record_of_mission(mission)
+        {
             let ending = Ending {
-                reason: Some(EndReason::OperatorCancel),
+                reason: Some(cause),
                 place: PayloadPlace::Unknown,
                 equipment: None,
             };
             self.endings.entry(record.order().id()).or_insert(ending);
         }
-        let _ = self.withdraw_mission(mission);
-        Vec::new()
+        self.end_at_once(mission, cause)
     }
 
     /// Whether a robot took any of `missions`.
@@ -456,6 +589,15 @@ impl FleetCore {
             }
         }
     }
+}
+
+/// The `(robot, task)` pairs of the cancels among `interrupts`.
+pub(super) fn cancels_of(interrupts: Vec<InterruptIntent>) -> Vec<(Uuid, Uuid)> {
+    let pair = |i: InterruptIntent| match i.interrupt {
+        Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+        _ => None,
+    };
+    interrupts.into_iter().filter_map(pair).collect()
 }
 
 fn cancel(robot_id: Uuid, task_id: Uuid) -> InterruptIntent {

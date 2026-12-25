@@ -1283,7 +1283,8 @@ impl FleetCore {
     /// charger's protocol to its end, so it has the longest pass of it; one on
     /// the drive there, or on neither task, answers at once. A margin covers a
     /// slow link and an answer still on its way, so a robot heard on neither
-    /// task is not let go before the event that ends the cycle with its reason.
+    /// task is not let go before the event that ends the cycle with its reason. Nor is one
+    /// that may be on its way to the charger and not say so ([`Self::may_work_unsaid`]).
     ///
     /// The charger is released, and both tasks count as ended: the cycle may
     /// have been stopped on its way, with the drive the task to stop. A robot
@@ -1304,6 +1305,7 @@ impl FleetCore {
             0
         };
         if self.clock.sim_time_ms().saturating_sub(since) <= protocol_ms + HANDSHAKE_STOP_MARGIN_MS
+            || !input.silent && self.may_work_unsaid(input)
         {
             return;
         }

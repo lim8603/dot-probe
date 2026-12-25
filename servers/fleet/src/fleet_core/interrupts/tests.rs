@@ -422,7 +422,7 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
             let on_it = RobotInput {
                 reported_task: Some(task),
                 reported_executing: Some(task),
-                ..waiting
+                ..waiting.clone()
             };
             let heard = tick(&mut core, std::slice::from_ref(&on_it));
             assert!(stop_sent(&heard, robot, task), "{answered}: {heard:?}");
@@ -433,8 +433,9 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
         let mut off_it = idle.clone();
         off_it.task_events = cancelled_by_robot(robot, task).task_events;
         tick(&mut core, std::slice::from_ref(&off_it));
-        assert!(!has_a_way(&core, robot), "{answered}: it is off it");
         assert_eq!(order_state(&core, "MES-W"), OrderState::Cancelled);
+        tick(&mut core, std::slice::from_ref(&waiting));
+        assert!(!has_a_way(&core, robot), "{answered}: it is off it");
         let (next, next_task) = nav_mission_to("M");
         core.submit_mission(next).unwrap();
         let sent = tick(&mut core, &[idle]).dispatches;

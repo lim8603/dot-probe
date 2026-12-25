@@ -181,6 +181,7 @@ impl FleetCore {
             unequipped: HashSet::new(),
             unannounced_pio: HashSet::new(),
             lost_work: HashMap::new(),
+            unsaid_drives: HashMap::new(),
             lost_moves: HashMap::new(),
             routeless_moves: HashMap::new(),
             handovers: HandoverTracker::default(),

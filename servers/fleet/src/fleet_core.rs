@@ -465,6 +465,13 @@ struct UnheardWay {
     sent: RouteSent,
 }
 
+impl UnheardWay {
+    /// The nodes the robot was let drive to, in order.
+    fn driven(&self) -> &[String] {
+        self.route.get(..=self.until).unwrap_or(&self.route)
+    }
+}
+
 /// Work decided for a robot and not sent, for want of the ledger's record of it.
 #[derive(Debug)]
 struct HeldForLedger {
@@ -1392,7 +1399,8 @@ pub struct SwapBlockers {
     pub missions: Vec<Uuid>,
     /// Robots in a fleet-managed charge cycle, sorted.
     pub charging: Vec<Uuid>,
-    /// Robots being moved onto the new route network before the swap, sorted.
+    /// Robots being moved onto the new route network before the swap, and those that may be
+    /// driving a way it does not draw the same with no word from them, sorted.
     pub parking: Vec<Uuid>,
 }
 
@@ -2714,6 +2722,9 @@ pub struct FleetCore {
     /// Missions whose robot reports none of their work, with the sim time that
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
+    /// The robots that drive with no word of their work, or did lately. See
+    /// [`note_unsaid_drives`](Self::note_unsaid_drives).
+    unsaid_drives: HashMap<Uuid, withdrawals::UnsaidDrive>,
     /// Robots that took a move of the fleet's own and report none of it, with
     /// that move's id and the sim time that was first seen: each move gets a
     /// claim window of its own. See [`watch_lost_moves`](Self::watch_lost_moves).
