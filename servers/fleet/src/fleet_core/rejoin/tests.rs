@@ -1,13 +1,17 @@
 use super::super::tests::{
-    facing_back, handed_over, input, nav_mission_to, rejoin_core, rejoins_to, through_the_ledger,
-    tick,
+    facing_back, handed_over, input, link, nav_mission_to, node, rejoin_core, rejoins_to,
+    square_zone, through_the_ledger, tick,
 };
 use super::super::{
     CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, REJOIN_AFTER_AUTO_MS,
-    RobotInput, RobotRunState, Uuid,
+    RobotInput, RobotRunState, RouteGraph, Uuid,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::ReleaseHeld;
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::{Polygon, Zone};
 
 /// A robot turned back to automatic is moved only once it has been on
 /// automatic [`REJOIN_AFTER_AUTO_MS`], counted afresh each time.
@@ -253,4 +257,157 @@ fn a_rejoin_asked_for_its_route_holds_its_node_meanwhile() {
             core.confirm_dispatch(sent.task_uuid, sent.robot_id);
         }
     }
+}
+
+/// A one-way line `D`-`C` and one `A`-`B`, with zone `Z` over `B` and `C`: a
+/// robot 0.6 m short of `B`, outside the zone, to be brought back onto it, and
+/// another standing at `other_at` on the line.
+fn rejoin_into_a_zone(other_at: f64) -> (FleetCore, [RobotInput; 2]) {
+    rejoin_into(square_zone("Z", 9.7, 18.0), other_at)
+}
+
+/// [`rejoin_into_a_zone`] with `zone` over the two nodes.
+fn rejoin_into(zone: Zone, other_at: f64) -> (FleetCore, [RobotInput; 2]) {
+    let nodes = vec![
+        node("A", 0.0, 0.0),
+        node("B", 10.0, 0.0),
+        node("C", 16.0, 0.0),
+        node("D", 26.0, 0.0),
+    ];
+    let links = [link("AB", "A", "B"), link("DC", "D", "C")];
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links);
+    let core = FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, vec![zone]);
+    let robots = [
+        facing_back(Uuid::new_v4(), (9.4, 0.0), CONTRACT_VERSION),
+        handed_over(
+            input(Uuid::new_v4(), other_at, 0.0, true),
+            CONTRACT_VERSION,
+            &[],
+        ),
+    ];
+    (core, robots)
+}
+
+/// A robot is not brought back onto a node in a zone another robot stands in.
+#[test]
+fn a_rejoin_is_not_sent_into_a_zone_another_robot_stands_in() {
+    let (mut core, robots) = rejoin_into_a_zone(16.0);
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    assert_eq!(rejoins_to(&sent, robots[0].robot_id), 0, "{sent:?}");
+}
+
+/// A zone a rejoin under way drives into takes no other robot.
+#[test]
+fn no_robot_is_let_into_the_zone_a_rejoin_drives_into() {
+    let (mut core, mut robots) = rejoin_into_a_zone(26.0);
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    let task = sent
+        .dispatches
+        .iter()
+        .find(|d| d.spec.rejoin)
+        .expect("the rejoin is sent")
+        .task_uuid;
+    core.confirm_dispatch(task, robots[0].robot_id);
+    robots[0].available = false;
+    robots[0].run_state = RobotRunState::Navigating;
+    robots[0].reported_task = Some(task);
+    robots[0].reported_executing = Some(task);
+    robots[0].route_next = Some(0);
+    robots[0].release = Some(ReleaseHeld::dispatched(0));
+    robots[0].drive.speed = 0.2;
+    let (mission, _) = nav_mission_to("C");
+    core.submit_mission(mission).expect("a mission");
+    let other = robots[1].robot_id;
+    for round in 0..4 {
+        let d = tick(&mut core, &robots);
+        for sent in &d.dispatches {
+            core.confirm_dispatch(sent.task_uuid, sent.robot_id);
+            if sent.robot_id == other {
+                robots[1].available = false;
+                robots[1].run_state = RobotRunState::Navigating;
+                robots[1].reported_task = Some(sent.task_uuid);
+                robots[1].reported_executing = Some(sent.task_uuid);
+                robots[1].route_next = Some(1);
+                robots[1].release = Some(ReleaseHeld::dispatched(
+                    sent.spec.released_until.unwrap_or_default(),
+                ));
+            }
+        }
+        assert!(
+            core.releases.get(&other).is_none_or(|r| r.until == 0),
+            "round {round}: let into the zone the rejoin drives into: {d:?}"
+        );
+    }
+}
+
+/// A rejoin whose answer does not come keeps the zone it was sent into: the
+/// robot may be driving there.
+#[test]
+fn a_rejoin_with_no_answer_keeps_the_zone_it_was_sent_into() {
+    let (mut core, robots) = rejoin_into_a_zone(26.0);
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    let rejoin = sent
+        .dispatches
+        .iter()
+        .find(|d| d.spec.rejoin)
+        .expect("the rejoin is sent");
+    core.dispatch_unanswered(rejoin.task_uuid, robots[0].robot_id);
+    assert!(!core.may_send_own_move(robots[0].robot_id, rejoin.task_uuid, &robots));
+    let zones = ["Z".to_owned()];
+    let kept = core.zones_kept_from(&robots[1], &zones, &robots);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].standing, [robots[0].robot_id]);
+}
+
+/// Two robots by two nodes of one zone are not both brought back into it in one
+/// tick.
+#[test]
+fn two_rejoins_into_one_zone_are_not_sent_in_one_tick() {
+    let zone = Zone {
+        polygon: Polygon::new(vec![[9.7, -5.0], [18.0, -5.0], [18.0, 0.3], [9.7, 0.3]]),
+        ..square_zone("Z", 0.0, 0.0)
+    };
+    let (mut core, mut robots) = rejoin_into(zone, 0.0);
+    // Off `C`, facing it, a zone edge away.
+    robots[1] = facing_back(robots[1].robot_id, (15.4, 0.6), CONTRACT_VERSION);
+    robots[1].theta = -std::f64::consts::FRAC_PI_4;
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    let both = robots.iter().map(|r| rejoins_to(&sent, r.robot_id));
+    assert_eq!(both.sum::<usize>(), 1, "{sent:?}");
+}
+
+/// A rejoin called off while its robot is not heard from keeps the zone it was
+/// sent into: the robot may not have heard it end, and drives on into it.
+#[test]
+fn a_rejoin_called_off_unheard_keeps_the_zone_it_was_sent_into() {
+    let (mut core, mut robots) = rejoin_into_a_zone(26.0);
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    let rejoin = sent
+        .dispatches
+        .iter()
+        .find(|d| d.spec.rejoin)
+        .expect("the rejoin is sent");
+    let robot = robots[0].robot_id;
+    core.confirm_dispatch(rejoin.task_uuid, robot);
+    robots[0].silent = true;
+    core.keep_unheard_ways(&robots);
+    core.withdraw_rejoin(robot, rejoin.task_uuid);
+    let kept = core.zones_kept_from(&robots[1], &["Z".to_owned()], &robots);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].standing, [robot]);
 }

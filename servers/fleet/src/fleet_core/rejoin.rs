@@ -197,10 +197,10 @@ impl FleetCore {
     /// refused rejoins of robots that can set off again and the rejoins of
     /// robots no longer on automatic or in service, and finds the robots the
     /// fleet brings back onto the network (see [`Self::rejoin_to`]). One whose
-    /// node another robot holds, or one beside it, is not: it waits under the
-    /// alarm until the node is free, for its route's one node is where it goes,
-    /// not where it stands, and no release would hold it short of it. See
-    /// ADR-107.
+    /// node another robot holds, or one beside it, or whose way to the node
+    /// enters a zone kept from it, is not: it waits under the alarm until the way
+    /// is free, for its route's one node is where it goes, not where it stands,
+    /// and no release would hold it short of it. See ADR-107.
     ///
     /// A silent robot's key is not counted on automatic: its last report says
     /// nothing of what a person did meanwhile, and one turned to manual and
@@ -250,11 +250,7 @@ impl FleetCore {
             .filter_map(|i| Some((i.robot_id, self.rejoin_to(i, &busy)?.node)))
             .collect();
         for (robot, node) in candidates {
-            if self
-                .holds_of_others(robot, inputs)
-                .holders_of(&node, robot)
-                .is_empty()
-            {
+            if self.rejoin_way_free(robot, &node, inputs, &BTreeSet::new()) {
                 rejoining.insert(robot);
             }
         }
@@ -332,12 +328,12 @@ impl FleetCore {
     /// while a swap is reserved, the fleet stops or a hand-over is awaited, nor
     /// for a robot `given` work this tick. See ADR-107.
     ///
-    /// Each goes out only while its node, and the nodes beside it, are free of
-    /// other robots as this tick's traffic and work left them, and of the
-    /// rejoins sent before it this tick: its release reaches the node at once,
-    /// so nothing would hold it short of a robot there. One not yet taken
-    /// whose node is held is withdrawn, and judged again next tick, where it
-    /// waits under the alarm.
+    /// Each goes out only while its node, the nodes beside it and the zones on
+    /// its way there are free of other robots as this tick's traffic and work
+    /// left them, and of the rejoins sent before it this tick: its release
+    /// reaches the node at once, so nothing would hold it short of a robot there.
+    /// One not yet taken whose way is held is withdrawn, and judged again next
+    /// tick, where it waits under the alarm.
     pub(super) fn send_rejoins(
         &mut self,
         inputs: &[RobotInput],
@@ -356,8 +352,8 @@ impl FleetCore {
         let mut claimed = BTreeSet::new();
         let mut out = Vec::new();
         for (robot, rejoin) in send {
-            if !self.rejoin_node_free(robot, &rejoin.node, inputs, &claimed) {
-                tracing::info!(%robot, node = %rejoin.node, "a rejoin not yet taken is withdrawn: another robot holds its node");
+            if !self.rejoin_way_free(robot, &rejoin.node, inputs, &claimed) {
+                tracing::info!(%robot, node = %rejoin.node, "a rejoin not yet taken is withdrawn: another robot holds its node or a zone on the way there");
                 self.withdraw_rejoin(robot, rejoin.task);
                 continue;
             }
@@ -382,7 +378,7 @@ impl FleetCore {
                 else {
                     continue;
                 };
-                if !self.rejoin_node_free(robot, &to.node, inputs, &claimed) {
+                if !self.rejoin_way_free(robot, &to.node, inputs, &claimed) {
                     continue;
                 }
                 tracing::info!(%robot, node = %to.node, distance_m = to.distance, off_axis_deg = to.off_axis.to_degrees(), "bringing a robot off the network back onto its nearest node");
@@ -428,21 +424,34 @@ impl FleetCore {
         })
     }
 
-    /// Whether `node`, where `robot` is to be brought back onto the network,
-    /// is free: no other robot holds it or a node beside it, and it is not
-    /// `claimed` by a rejoin sent this tick.
-    fn rejoin_node_free(
+    /// Whether `robot`'s way to `node`, where it is to be brought back onto the
+    /// network, is free: no other robot holds the node or a node beside it, it is
+    /// not `claimed` by a rejoin sent this tick, and traffic keeps the robot out
+    /// of no zone it enters on the way.
+    fn rejoin_way_free(
         &mut self,
         robot: Uuid,
         node: &str,
         inputs: &[RobotInput],
         claimed: &BTreeSet<String>,
     ) -> bool {
-        !claimed.contains(node)
-            && self
+        if claimed.contains(node)
+            || !self
                 .holds_of_others(robot, inputs)
                 .holders_of(node, robot)
                 .is_empty()
+        {
+            return false;
+        }
+        let (Some(world), Some(input)) = (
+            self.world.as_ref(),
+            inputs.iter().find(|i| i.robot_id == robot),
+        ) else {
+            return true;
+        };
+        let current = world.zones_of(input.position.0, input.position.1);
+        let zones = world.zones_on_way_in(&[node.to_owned()], 0, input.position, &current);
+        self.zones_kept_from(input, &zones, inputs).is_empty()
     }
 
     /// Forgets `robot`'s rejoin, driven as `task`, and notes the task ended:

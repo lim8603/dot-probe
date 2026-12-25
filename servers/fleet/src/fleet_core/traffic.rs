@@ -299,12 +299,11 @@ impl FleetCore {
             let mut may_enter = world.zones_along(&reach, &current);
             if let Some(entry) = self
                 .unheld_entry(input, world)
-                .and_then(|entry| world.graph.get_node(&entry))
+                .or_else(|| self.unheard_entry(input))
             {
-                let way = [[x, y], [entry.position.x, entry.position.y]];
-                for zone in world.zones_meeting(&way) {
-                    if !current.contains(&zone.id.as_str()) && !may_enter.contains(&zone.id) {
-                        may_enter.push(zone.id.clone());
+                for zone in world.zones_on_way_in(&[entry], 0, (x, y), &current) {
+                    if !may_enter.contains(&zone) {
+                        may_enter.push(zone);
                     }
                 }
             }
@@ -888,6 +887,81 @@ impl FleetCore {
             .filter(|rejoin| input.reported_executing == Some(rejoin.task))
             .map(|rejoin| rejoin.node.clone())
             .or_else(|| world.nearest_node_id(x, y).map(str::to_owned))
+    }
+
+    /// The node `input`'s robot, not heard from when its task ended, may still
+    /// drive straight to: the first of the way kept for it (see [`UnheardWay`]),
+    /// unless it said it drives to a later one.
+    fn unheard_entry(&self, input: &RobotInput) -> Option<String> {
+        if self.routes.contains_key(&input.robot_id) {
+            return None;
+        }
+        let way = self.unheard_ways.get(&input.robot_id)?;
+        let past_first = said_next_for(input, way.task).is_some_and(|next| next > 0);
+        way.route.first().filter(|_| !past_first).cloned()
+    }
+
+    /// The zones among `zones` that `input`'s robot may not be sent into now, each
+    /// with the other robots standing in it or let into it as traffic, work and
+    /// moves of this tick left them; empty where traffic lets it into all of them.
+    pub(super) fn zones_kept_from(
+        &mut self,
+        input: &RobotInput,
+        zones: &[String],
+        inputs: &[RobotInput],
+    ) -> Vec<ZoneWait> {
+        if zones.is_empty() {
+            return Vec::new();
+        }
+        let (progress, holds) = self.progress_and_holds(inputs);
+        let Some((mut occupancy, turns, _)) = self.traffic_requests(inputs, &progress, &holds)
+        else {
+            return Vec::new();
+        };
+        // A robot that does not drive by releases holds a zone it was let into
+        // by no release: its last grant says so while the zone is still ahead.
+        for turn in &turns {
+            let TrafficTurn::Hop(robot, ahead) = turn else {
+                continue;
+            };
+            let let_in = self.last_grant.get(robot).into_iter().flatten();
+            occupancy.extend(let_in.filter(|zone| ahead.contains(zone)).map(|zone| {
+                ZoneOccupancy {
+                    zone_id: zone.clone(),
+                    robot_id: *robot,
+                }
+            }));
+        }
+        let robot = input.robot_id;
+        occupancy.retain(|o| o.robot_id != robot);
+        if self
+            .arbitrate_bundle(&occupancy, &mut Vec::new(), robot, zones)
+            .is_some()
+        {
+            return Vec::new();
+        }
+        let waits = |zone: &String| {
+            let mut standing: Vec<Uuid> = occupancy
+                .iter()
+                .filter(|o| o.zone_id == *zone)
+                .map(|o| o.robot_id)
+                .collect();
+            standing.sort_unstable();
+            standing.dedup();
+            ZoneWait {
+                zone: zone.clone(),
+                standing,
+                granted: Vec::new(),
+            }
+        };
+        let kept: Vec<ZoneWait> = zones.iter().map(waits).collect();
+        // Refused for none of the robots there, it waits for all it asked for.
+        if kept.iter().all(|wait| wait.standing.is_empty()) {
+            return kept;
+        }
+        kept.into_iter()
+            .filter(|wait| !wait.standing.is_empty())
+            .collect()
     }
 
     /// The links `input`'s robot may yet drive that the fleet reads from no
