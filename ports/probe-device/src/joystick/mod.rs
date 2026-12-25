@@ -5,7 +5,7 @@
 //!
 //! Sources: USB HID gamepads, industrial wired pendants, serial joysticks.
 //!
-//! A joystick is polled on a dedicated RT thread (`JoystickThread`, 10 ms)
+//! A joystick is polled on a dedicated thread (`JoystickThread`, 10 ms)
 //! rather than a tokio task — manual driving is latency-sensitive. See
 //! [`JoystickPort`] for the read contract, [`JoystickState`] for the raw
 //! snapshot, and [`StubJoystick`] for the test driver.

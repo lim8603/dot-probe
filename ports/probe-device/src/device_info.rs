@@ -14,8 +14,8 @@
 //! `PowerStatePort`, `IdentificationPort`, ...). `DeviceInfo` is
 //! orthogonal: every Port — Layer 1 behavioural or device-category
 //! read/command — inherits `DeviceInfo` to expose common metadata to
-//! infrastructure (`DeviceManager`, `SensorUpdateTask`) without
-//! requiring knowledge of the specific category.
+//! infrastructure (`DeviceManager`) without requiring knowledge of the
+//! specific category.
 //!
 //! See ADR-006 (Robot Port Architecture), ADR-012 (2-Layer Device),
 //! ADR-013 (slot module pattern).
