@@ -1391,11 +1391,11 @@ impl FleetCore {
             .collect()
     }
 
-    /// The nodes `input`'s robot stands at or is let drive to: the node it is
-    /// at, and for a robot that drives by releases, its route on from its last
-    /// node to the end of its release. Off every node with no route, the ends of
-    /// the links it is on, either of which it may set off for, but those another
-    /// robot of `inputs` stands at.
+    /// The nodes `input`'s robot holds now, as [`Self::node_holds`] has them: one
+    /// answer for what others are kept from and what they are sent round. Off
+    /// every node with no route and no way it may still drive, not those of the
+    /// ends of the links it is on that another robot of `inputs` stands at: it
+    /// may set off for either.
     pub(super) fn nodes_held_ahead(
         &self,
         input: &RobotInput,
@@ -1404,34 +1404,29 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return BTreeSet::new();
         };
-        let mut held: BTreeSet<String> = input
-            .place()
-            .and_then(|(x, y)| world.node_at(x, y))
-            .map(str::to_owned)
-            .into_iter()
-            .collect();
-        let route = self.routes.get(&input.robot_id);
-        if held.is_empty()
-            && route.is_none()
-            && let Some(spot) = self.spot_of(input, world)
-        {
-            let under = links_under(world, &spot);
-            held.extend(under.into_iter().flat_map(|(from, to)| [from, to]));
+        let robot = input.robot_id;
+        let progress = self.routes.contains_key(&robot).then(|| {
+            let unsaid = RouteProgress::Unsaid { approaching: true };
+            let said = self.said_next(input);
+            (robot, said.map_or(unsaid, RouteProgress::Next))
+        });
+        let holds = self.node_holds(
+            std::slice::from_ref(input),
+            &progress.into_iter().collect::<HashMap<_, _>>(),
+        );
+        let mut held: BTreeSet<String> = holds.nodes.into_keys().collect();
+        let only_on_a_link = !self.routes.contains_key(&robot)
+            && !self.unheard_ways.contains_key(&robot)
+            && !self.drives_unheld_release(input)
+            && self
+                .spot_of(input, world)
+                .is_some_and(|spot| spot.node.is_none());
+        if only_on_a_link {
             for (x, y) in inputs.iter().filter_map(RobotInput::place) {
                 if let Some(at) = world.node_at(x, y) {
                     held.remove(at);
                 }
             }
-        }
-        let release = self
-            .releases
-            .get(&input.robot_id)
-            .filter(|_| drives_by_release(input));
-        if let (Some(route), Some(release)) = (route, release) {
-            let from = self
-                .said_next(input)
-                .map_or(0, |next| next.saturating_sub(1));
-            held.extend(route.iter().take(release.until + 1).skip(from).cloned());
         }
         held
     }

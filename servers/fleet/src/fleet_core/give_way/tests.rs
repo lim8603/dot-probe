@@ -1,11 +1,14 @@
 use super::super::tests::{
-    RefusingCharger, back_without, core_with_world, crossing, full_fidelity, input, link,
-    nav_mission_to, node, push_core, refusal, square_zone, tick, two_way,
+    RefusingCharger, back_without, core_on_line, core_with_world, crossing, full_fidelity,
+    hold_release, input, link, nav_mission_to, node, push_core, refusal, releasing, square_zone,
+    tick, two_way,
 };
 use super::super::{
     BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, GiveWayTo, HashSet,
-    Interrupt, NodeWait, RobotInput, RouteGraph, Uuid, WaitKind, ZoneWait,
+    Interrupt, NodeWait, RobotFaultState, RobotInput, RouteGraph, STOPPED_AFTER_MS, Uuid, WaitKind,
+    ZoneWait, node_constraint,
 };
+use crate::place_check::PlaceMotion;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::{Capabilities, capability};
 use probe_host_interface::{HostRejectionReason, HostSystem};
@@ -703,4 +706,141 @@ fn a_lost_give_way_move_is_sent_again() {
             .any(|d| d.robot_id == robot && d.task_uuid == work),
         "{resumed:?}"
     );
+}
+
+/// A line `P`, `E`, `G` driven both ways, with a way round `E` by `O`. Off `E`
+/// lie `F`, the contact node of a dock, and `S`. `behind`, at `P`, is on its way over
+/// `E` to `G` and let on no further yet.
+fn before_a_dock(behind: Uuid) -> (FleetCore, RobotInput, Uuid) {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("P", 0.0, 0.0),
+            node("E", 10.0, 0.0),
+            node("G", 20.0, 0.0),
+            node("O", 10.0, -10.0),
+            node("S", 16.0, 10.0),
+            RouteNode {
+                constraints: vec![node_constraint::DOCK.to_owned()],
+                ..node("F", 10.0, 10.0)
+            },
+        ],
+        &[
+            two_way("PE", "P", "E"),
+            two_way("EG", "E", "G"),
+            two_way("EF", "E", "F"),
+            two_way("ES", "E", "S"),
+            two_way("PO", "P", "O"),
+            two_way("OG", "O", "G"),
+        ]
+        .concat(),
+    );
+    let mut core = core_on_line(&graph, Vec::new());
+    let (mission, work) = nav_mission_to("G");
+    core.submit_mission(mission).unwrap();
+    let way = ["P", "E", "G"].map(str::to_owned).to_vec();
+    hold_release(&mut core, behind, work, way, 0);
+    core.confirm_dispatch(work, behind);
+    (core, releasing(behind, 0.0, 1, work), work)
+}
+
+/// Whether `core` cancels `work` to send its robot round, up to `ms` after it first hears
+/// `robots`, which stay as they are.
+fn sent_round_within(core: &mut FleetCore, robots: &[RobotInput], work: Uuid, ms: u64) -> bool {
+    let cancel = Interrupt::CancelTask { task_id: work };
+    let until = core.clock.sim_time_ms() + ms;
+    loop {
+        core.read_spots(robots);
+        core.detect_off_network(robots);
+        core.traffic(robots);
+        let sent = core.clear_the_way(robots);
+        if sent.iter().any(|i| i.interrupt == cancel) {
+            return true;
+        }
+        if core.clock.sim_time_ms() >= until {
+            return false;
+        }
+        core.clock.advance(1_000).unwrap();
+    }
+}
+
+/// A robot that has stopped is gone round by all it holds, wherever it stands itself: the
+/// entry node of the dock it stands in with its work, and a node it says it is at and is
+/// not believed at.
+#[test]
+fn a_stopped_robot_is_gone_round_by_every_node_it_holds() {
+    let (behind, stopped) = (Uuid::new_v4(), Uuid::new_v4());
+    for in_a_dock in [true, false] {
+        let (mut core, waits, work) = before_a_dock(behind);
+        let (mission, task) = nav_mission_to("F");
+        core.submit_mission(mission).unwrap();
+        core.confirm_dispatch(task, stopped);
+        let mut robot = RobotInput {
+            position: (16.0, 10.0),
+            reported_fault: RobotFaultState::EmergencyStop,
+            ..releasing(stopped, 10.0, 2, task)
+        };
+        if in_a_dock {
+            let way = ["E", "F"].map(str::to_owned).to_vec();
+            hold_release(&mut core, stopped, task, way, 1);
+            robot.position = (10.0, 10.0);
+        } else {
+            (robot.reported_executing, robot.route_next) = (None, None);
+            (robot.localized, robot.last_place) = (false, Some(robot.position));
+            robot.position = (10.0, 0.0);
+            robot.placing.unsure = Some(robot.position);
+        }
+        // It has stopped by when the other comes up to it.
+        core.stopped_since.insert(stopped, core.clock.sim_time_ms());
+        core.clock.advance(STOPPED_AFTER_MS).unwrap();
+        let round = sent_round_within(&mut core, &[waits, robot], work, 5_000);
+        let wait = core.node_waits.get(&behind).map(|w| w.kind.clone());
+        assert_eq!(wait, Some(WaitKind::Lane), "in a dock: {in_a_dock}");
+        assert!(round, "in a dock: {in_a_dock}: {:?}", core.no_way_round);
+    }
+}
+
+/// So is a robot with nothing to do that is not believed where it says it is, though it
+/// has not stopped: it holds that node as well.
+#[test]
+fn a_robot_that_is_not_believed_is_gone_round_where_it_says_it_is() {
+    let (behind, idle) = (Uuid::new_v4(), Uuid::new_v4());
+    let (mut core, waits, work) = before_a_dock(behind);
+    let mut robot = input(idle, 10.0, 0.0, true);
+    (robot.localized, robot.last_place) = (false, Some((16.0, 10.0)));
+    robot.placing.unsure = Some((10.0, 0.0));
+    assert!(sent_round_within(&mut core, &[waits, robot], work, 2_000));
+}
+
+/// A robot that is lost and says that it drives and not how fast is taken to have stopped
+/// once it has been lost for the drive-stall limit: it is let no further, whatever it does.
+/// One whose place is known, or that says its speed, drives.
+#[test]
+fn a_robot_long_lost_that_says_it_drives_is_gone_round() {
+    const LIMIT_MS: u64 = 30_000;
+    let (behind, ahead) = (Uuid::new_v4(), Uuid::new_v4());
+    for fault in [RobotFaultState::None, RobotFaultState::Fault] {
+        for (lost, says_speed, within_ms, round) in [
+            (true, false, LIMIT_MS + STOPPED_AFTER_MS + 1_000, true),
+            (true, false, LIMIT_MS + STOPPED_AFTER_MS - 1_000, false),
+            (true, true, 3 * LIMIT_MS, false),
+            (false, false, 3 * LIMIT_MS, false),
+        ] {
+            let (mut core, waits, work) = before_a_dock(behind);
+            core.set_drive_stall_timeout_ms(LIMIT_MS);
+            let (mission, task) = nav_mission_to("F");
+            core.submit_mission(mission).unwrap();
+            core.confirm_dispatch(task, ahead);
+            let way = ["E", "F"].map(str::to_owned).to_vec();
+            hold_release(&mut core, ahead, task, way, 1);
+            let mut robot = releasing(ahead, 10.0, 1, task);
+            (robot.localized, robot.last_place) = (!lost, Some(robot.position));
+            robot.reported_fault = fault;
+            robot.drive.speed = 3.0;
+            if !says_speed {
+                robot.placing.motion = PlaceMotion::MovesUnsaid;
+            }
+            let sent = sent_round_within(&mut core, &[waits, robot], work, within_ms);
+            assert_eq!(sent, round, "{fault:?} {lost} {says_speed} {within_ms}");
+        }
+    }
 }
