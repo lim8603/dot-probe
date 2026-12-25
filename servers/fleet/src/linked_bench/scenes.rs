@@ -163,8 +163,8 @@ async fn an_order_is_done_by_its_robot_wherever_in_a_tick_the_fleet_is_cut_off()
         );
         let orders = bench.ledger.under_way(&[near.id()]);
         assert!(
-            orders[0].robots.is_empty(),
-            "{place:?}: nothing written says who has it: {}",
+            !orders[0].text.contains(&near.id().to_string()),
+            "{place:?}: the order is not written as anyone's: {}",
             orders[0].text
         );
         bench.pass(GONE).await;

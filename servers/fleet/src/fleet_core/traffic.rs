@@ -1431,7 +1431,6 @@ impl FleetCore {
     pub(super) fn drives_unheld_release(&self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
         !self.routes.contains_key(&robot)
-            && !self.unheard_ways.contains_key(&robot)
             && input.reported_executing.is_some_and(|task| {
                 self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
             })

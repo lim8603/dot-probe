@@ -103,9 +103,9 @@ pub struct FleetPersistSnapshot {
 /// One thing the fleet decided about a robot that the robot cannot say back
 /// after a restart, as `ledger.fleet_state` holds it: its own moves, the work
 /// it holds for a robot it did not hear answer, the cancels whose answer it
-/// awaits, the way it let a robot not heard from drive, a door left open, what
-/// it remembers of the robot's last charges. A robot has at most one row of
-/// each kind. See ADR-051.
+/// awaits, the way it let the robot drive, a door left open, what it remembers
+/// of the robot's last charges. A robot has at most one row of each kind. See
+/// ADR-051.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FleetStateRow {
     /// The robot it is about.
