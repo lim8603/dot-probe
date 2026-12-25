@@ -2,11 +2,13 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#472 갱신)** — A1 – A4 · B1 – B5 · C1a · C1c · **E Done(#472 · E 드릴 장면 1 – 5 PASS)** · 남음 = C1b · C2 · D · 순서 = 📨 칸 |
+| 상태 | **In Progress (#472 갱신)** — A1 – A4 · B1 – B5 · C1a · C1c · **E Done(#472 · E 드릴 장면 1 – 5 PASS)** · 남음 = S1 · S2 · S3 · 순서 = 📨 칸 |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 로봇 · conduit 계약 · robot-sim = Pulse · 콘솔 레이어 = Lux · 검증 = Sage |
 | 근거 | 점검 = [network_link_loss_audit.md](../../03_design_artifacts/design_notes/network_link_loss_audit.md)(위험 11 · 몫) · 결정 = [ADR-110](../../03_design_artifacts/adrs/ADR-110.md) · 세션 로그 #458(메인) · #459(Pulse) |
 | 연결 | 리뷰 2026-11-17 001 R1(`f5425e7b` = 점검 위험 5 해소) · TASK-213 S0(`fleet_link_lost` 로봇 쪽 링크 알람) · ADR-103(release 창 · 안전 = 로봇 스캐너) · ADR-093 C 갈래(단절 주입) |
+
+> **#634 번호 다시 매김** — 옛 C1b = **S1** · 옛 C2 = **S2** · 옛 D = **S3**. 끝난 조각(A1 – A4 · B1 – B5 · C1a · C1c · E)은 옛 이름 그대로다.
 
 ## 1. 왜
 
@@ -29,8 +31,10 @@
     - 설계(#460): 「쥔 것」 = 작업 · 미션 · 충전 · 주차 · 대기 이동 · 복귀 이동(`busy_robots`) · 경로 · `unheard_ways`(A1) · `unanswered`(A2). 끊긴 시각 = 코어가 로봇별로 적음(틱 시뮬 시각 · 들리면 지움). T 넘고 쥔 것 있음 = Danger(같은 코드 · 등급 상승 전이 · 문구에 T 분) · 쥔 것 없음(빈손으로 꺼짐 = 밤에 끈 로봇) = Warning 그대로 · 쥔 것을 사람이 풀면 Warning 으로 내려감 · 다시 들려 안정되면 지금처럼 자동 해제. T = 끊김 설정(`StoredComms` 에 `danger_after_mins` · serde 기본 5 · 범위 1 – 60) · REST `/config/comms` 응답 · 갱신에 칸 추가(갱신은 생략 가능 = 옛 콘솔 호환) · 런타임이 틱마다 코어에 넣음(주행 정체 한도와 같은 길) · 콘솔 칸 = Lux(🖌 · 생성물은 메인).
 - **B 로봇(Pulse)**: B1 위험 4 로봇 링크 알람 → B2 위험 3 + ADR-110 D1(계약 판 하나) → B3 위험 6 묵은 프레임 → B4 위험 7 카운터 publish → B5 위험 11 + ADR-110 D3 robot-sim 신호장 · 조용한 끊김 주입.
 - **C 신호강도(메인)**: ADR-110 D4 최신값 · 약전계 알람 · 끊김 사건 → D5 10 분 분석 · 저장 · REST.
-  - **C1a Done `0a714119` (#460)** — 포트 `LinkSample` · conduit `link_from_pb` · 스냅숏 보고마다 덮어씀 · `RobotLive.link` · 생성물. **C1c Done `139ffa23`** — 보고 간격 ≥ 3 s = 끊김 사건(시작 · 길이 · 마지막 · 다시 들은 위치 · 직전 표본) · Actor → 채널 → ledger `link_drops`(0017) · 틱 밖. **C1b 남음** = 약전계 알람(매체별 문턱 · N 초 · 히스테리시스) + 링크 설정(문턱 · 끊김 간격). **C2 남음** = D5 10 분 분석 · 히스토그램 표 · 보존 정리(`link_drops` 포함 90 일) · REST(→ Lux D 지도 레이어).
-- **D 콘솔(Lux)**: 신호 지도 레이어 · 음영 구역 목록.
+  - **C1a Done `0a714119` (#460)** — 포트 `LinkSample` · conduit `link_from_pb` · 스냅숏 보고마다 덮어씀 · `RobotLive.link` · 생성물. **C1c Done `139ffa23`** — 보고 간격 ≥ 3 s = 끊김 사건(시작 · 길이 · 마지막 · 다시 들은 위치 · 직전 표본) · Actor → 채널 → ledger `link_drops`(0017) · 틱 밖.
+  - **S1 남음** = 약전계 알람(매체별 문턱 · N 초 · 히스테리시스) + 링크 설정(문턱 · 끊김 간격).
+  - **S2 남음** = D5 10 분 분석 · 히스토그램 표 · 보존 정리(`link_drops` 포함 90 일) · REST(→ Lux S3 지도 레이어).
+- **S3 콘솔(Lux)**: 신호 지도 레이어 · 음영 구역 목록.
 - **E 드릴**: robot-sim 주입으로 끊김 장면(이동 중 · 작업 중 · 간헐) 끝에서 끝. **Done (#472)** — `link_loss_drill.py` 장면 1 – 5 · across PASS(23:20 – 23:37 · 드릴 집 W1 · W2 · 관제 고침 `d47c4f58` · `d6261292` · `a9ad4052` · `21072496` · 로봇 고침 `0945f9d4` · `e9df2156`).
 
 ## 4. 확인 (끝났다고 말할 조건)

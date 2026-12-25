@@ -266,6 +266,69 @@ describe('alarmSentence', () => {
     }
   });
 
+  it('names the robots standing idle on the chargers a robot waits for, and only when there are any', () => {
+    const params = { battery: '14', waiting_s: '95', charger: 'CH-3' };
+    const move = { ko: '다른 곳으로 옮기십시오', en: 'move them elsewhere', zh: '请将其移到别处' } as const;
+    for (const [lng, words] of Object.entries(move)) {
+      for (const variant of ['no_free_charger', 'handed', 'moving_aside', 'new']) {
+        const said = (extra: Record<string, string>) =>
+          alarmSentence(tOf(lng), 'robot_charge_waiting', { ...params, variant, ...extra }, 'server words')!;
+        const held = said({ holders: 'AMR-04, AMR-05' });
+        expect(held, `${lng} ${variant}`).toContain('AMR-04, AMR-05');
+        expect(held, `${lng} ${variant}`).toContain(words);
+        for (const plain of [said({}), said({ holders: '' })]) {
+          expect(plain, `${lng} ${variant}`).not.toBe('server words');
+          expect(plain, `${lng} ${variant}`).not.toContain(words);
+          expect(plain, `${lng} ${variant}`).not.toContain('{{');
+        }
+      }
+    }
+  });
+
+  it('says why the route of a robot was changed on its way, each cause with what it names', () => {
+    const causes: Record<string, Record<string, string>> = {
+      robots: { holders: 'AMR-04, AMR-05' },
+      stopped: { holders: 'AMR-04' },
+      link: { from: 'N-1', to: 'N-2' },
+      zone: { zone: 'Z-7', from: 'N-1', to: 'N-2' },
+      door: { door: 'DOOR-1' },
+      gives_way: { holders: 'AMR-04', node: 'W-3' },
+    };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = Object.entries(causes).map(([variant, values]) => {
+        const text = alarmSentence(tOf(lng), 'robot_route_changed', { variant, ...values }, 'server words')!;
+        expect(text, `${lng} ${variant}`).not.toBe('server words');
+        for (const value of Object.values(values)) expect(text, `${lng} ${variant}`).toContain(value);
+        return text;
+      });
+      // A cause the console does not know yet reads as the change alone.
+      const unknown = alarmSentence(tOf(lng), 'robot_route_changed', { variant: 'new' }, 'server words')!;
+      expect(unknown).not.toBe('server words');
+      expect(new Set([...said, unknown]).size).toBe(7);
+    }
+  });
+
+  it('says a robot drove on into a zone switched on, apart from one over a link switched off', () => {
+    const link = { from: 'N-1', to: 'N-2' };
+    const said = { ko: ['켜진 구역', '꺼진 경로'], en: ['switched on', 'switched-off'], zh: ['已开启', '已关闭'] } as const;
+    for (const [lng, [on, off]] of Object.entries(said)) {
+      const words = (extra: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'robot_passed_switched_off', { ...link, ...extra }, 'server words')!;
+      const zone = words({ variant: 'zone', zone: 'Z-7' });
+      expect(zone, lng).toContain('Z-7');
+      expect(zone, lng).toContain(on);
+      expect(zone, lng).not.toContain(off);
+      expect(words({}), lng).toContain(off);
+    }
+  });
+
+  it('names each robot of a list the fleet wrote by its id, and leaves the others as written', () => {
+    const [known, unknown] = ['33333333-3333-4333-8333-333333333333', '55555555-5555-4555-8555-555555555555'];
+    const named = (id: string) => (id === known ? 'AMR-07' : null);
+    const params = { variant: 'robots', holders: `AMR-04, ${known}, ${unknown}` };
+    expect(alarmSentence(tOf('en'), 'robot_route_changed', params, 'x', named)).toContain('AMR-04, AMR-07, 55555555 ');
+  });
+
   it('names the robot a charger was handed over to, not its id', () => {
     const taker = '33333333-3333-4333-8333-333333333333';
     const params = { charger: 'CH-2', to_robot: taker };

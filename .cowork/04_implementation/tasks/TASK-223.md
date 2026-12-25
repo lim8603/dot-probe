@@ -26,9 +26,10 @@
 | S0 | ADR(새 ADR 또는 ADR-085 보강) — 판정 규칙: 양쪽 다 적었는데 다르면 제외 · 한쪽이라도 비면 묻지 않음(게이트가 「충전 규격 미입력」 경고 · `charger_drivable` 의 「말하지 않으면 묻지 않는다」와 같음) · 관제가 명령하는 충전기에도 적용 · 기존 `connector_type` · `supported_voltage_v` 거취 · 기존 `battery` 문자열 백필 여부 | 메인 · Master 승인 | ADR |
 | S1 | 기준정보 — `robot_models` 충전 규격 칸(마이그레이션 = 그때의 다음 번호 · 지금 0105) · 충전기 타입 규격 칸 · 제안 목록 | 메인 | 통합 시험 |
 | S2 | 계약 — world 충전기에 충전 규격(선택 칸) · `RobotConfig` 에 모델의 충전 규격(선택 칸 · proto 추가 필드) | 메인 | 왕복 시험 |
-| S3 | 관제 — `charger_fits` 에 규격 판정 · `robot_charge_held_unfit` 변형 `interface`(지금 문구는 「컨택터를 장착하라」로 잘못 안내) · **충전기 0 대일 때 알람이 서지 않는 빈틈**(`unfit_for_chargers` `!steps.is_empty()` — 배터리 교체식 솔루션과 가르는 판단 함께) | 메인 | 관제 시험 · 변이 |
+| S3 | 관제 — `charger_fits` 에 규격 판정 · `robot_charge_held_unfit` 변형 `interface`(지금 문구는 「컨택터를 장착하라」로 잘못 안내) | 메인 | 관제 시험 · 변이 |
 | S4 | 승격 게이트 — 「배정된 모델마다 맞는 충전기 1 대 이상」(ADR-075 목록) | 메인 | 게이트 시험 |
 | S5 | 화면 — 로봇 모델 폼 충전 규격 칸 · 충전기 타입 카드 「충전 가능 모델」 계산 목록 · 알람 변형 문구 셋 | 메인(Lux) · 디자인 요청 | vitest · e2e |
+| S6 | 관제 — **충전기 0 대일 때 알람이 서지 않는 빈틈**(`unfit_for_chargers` `!steps.is_empty()` — 배터리 교체식 솔루션과 가르는 판단 함께) | 메인 | 관제 시험 |
 
 ## 4. 정해진 것
 

@@ -1437,7 +1437,9 @@ impl FleetCore {
         if end <= release.until {
             return None;
         }
-        holds.take_route(route, release.until + 1, end, step.robot, &world.lanes);
+        // From where it was let on to before: the link it grows onto is its own from now
+        // too, against the robots judged after it this tick that would be let beside it.
+        holds.take_route(route, release.until, end, step.robot, &world.lanes);
         // What it is let on is its own from now, for the drive shadow of the
         // robots judged after it this tick as for the next.
         let grown = (release.until + 1..=end).filter_map(|i| whole_link(&world.graph, route, i));

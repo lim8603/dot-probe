@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#291)** — 잔여 주인 = T2 콘솔(회신 32 는 #222 에 반입됐다) TASK-214 B1 · T4 실 서비스 드릴 TASK-211 S5(선행 TASK-197 A3) 〔닫기 전: **In Progress (#221)** — T0 · T1 · T3(a~e) Done · 구조 = [ADR-080](../../03_design_artifacts/adrs/ADR-080.md) · 남은 것 = T2 콘솔(디자인 요청 32 회신 뒤) · T4 실 서비스 드릴(chrony · w32time 실기 · 시계 ±1 시간)〕 |
+| 상태 | **Done (#291)** — 잔여 주인 = T2 콘솔(회신 32 는 #222 에 반입됐다) TASK-214 B1 · T4 실 서비스 드릴 TASK-211 S5(선행 TASK-197 S3) 〔닫기 전: **In Progress (#221)** — T0 · T1 · T3(a~e) Done · 구조 = [ADR-080](../../03_design_artifacts/adrs/ADR-080.md) · 남은 것 = T2 콘솔(디자인 요청 32 회신 뒤) · T4 실 서비스 드릴(chrony · w32time 실기 · 시계 ±1 시간)〕 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-006 |

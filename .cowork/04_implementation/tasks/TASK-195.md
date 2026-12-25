@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#291)** — 잔여 주인 = P7 `ethercrab` 어댑터 · 실기 드릴 · P8 꼬리(sudo 없는 추적 · 주행 부하 측정) B96 · 로봇 모델 파일 전달 TASK-197 A4 〔닫기 전: **In Progress — P1~P6 Done**(P1~P4 #221 · 리뷰 REQ-007 · P5 · P6 #240 ~ #249 · TPM = 장비마다 측정으로 판단 #249 Master) · **P7 장비 없이 되는 데까지 Done**(#250) · **남은 것 = P7 `ethercrab` 어댑터 + 실기 드릴**(트리거 = EtherCAT 장비 도착) · **P8 인증 자동화 · P9 설치 때 적용**(실물 PC · Pulse)〕 |
+| 상태 | **Done (#291)** — 잔여 주인 = P7 `ethercrab` 어댑터 · 실기 드릴 · P8 꼬리(sudo 없는 추적 · 주행 부하 측정) B96 · 로봇 모델 파일 전달 TASK-197 S4 〔닫기 전: **In Progress — P1~P6 Done**(P1~P4 #221 · 리뷰 REQ-007 · P5 · P6 #240 ~ #249 · TPM = 장비마다 측정으로 판단 #249 Master) · **P7 장비 없이 되는 데까지 Done**(#250) · **남은 것 = P7 `ethercrab` 어댑터 + 실기 드릴**(트리거 = EtherCAT 장비 도착) · **P8 인증 자동화 · P9 설치 때 적용**(실물 PC · Pulse)〕 |
 | 담당 | Forge + Sage |
 | Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |
@@ -74,4 +74,4 @@
   - **P9c 결정 (#282 Master)** — 「메모리를 재는 것은 에이전트이고, 관리 프로그램과 Solution 이 그 자원 정보를 가져간다 → 경고에 따른 조치와 보여 주기는 **가져간 주체마다** 정한다. 보여 주는 것보다 위험을 감지해 문제가 생기지 않게 하는 것이 먼저다.」 → 중앙 판정 · 공통 화면은 두지 않는다. 에이전트의 몫 = 같은 값을 두 축에 주는 것: 위(Solution) = `HostIndicators` `swap_in_use_ratio` · `memory_pressure`(#280) · 아래(관리 프로그램) = `HostHealth` `swap_in_use_percent` · `memory_pressure_percent`(#282 · 하위 축 관례대로 백분율 · 없음 = 모름). 각 주체의 조치: 주행 서버 = Pulse(자기 보호 — 일 받기 거절 · 부하 줄이기 · 자기 알람) · 관제 = 지금 메모리 · 디스크 경고 로그(`servers/fleet/src/managed.rs` `push_host_health`) · Solution = 자기 몫을 정할 때. 문턱 출발점 = `probe-system` 권장 표.
   - **P9 RT PC 확인 드릴 Done(Pulse · 2026-10-10 20:08)** — `oom.rs` 셋을 root · `systemd-run --scope -p MemoryMax=500M -p MemorySwapMax=0 -p OOMPolicy=continue` 아래에서 = 3 통과(기록 RT PC `~/rt-cert/2026-10-10-p9-oom-2.log`). 커널 기록: 보호 없음 = holder(310 MB) 먼저 · 보호 = hog 만 · holder 생존. **〔발견〕 실시간 커널은 첫 희생자의 메모리가 풀리기 전 1.4 ms 만에 두 번째를 죽인다**(보호 없는 쪽에서 holder 뒤 hog 도) — 첫 실행은 드릴이 「에이전트가 먼저 거둔 것」(이름순)을 첫 희생자로 읽어 실패 → `ae4a9bbb` 로 판정을 「첫 죽음부터 1 s 사이에 죽은 것」으로. 보호 대상(−900)은 다른 후보가 있는 한 남는다 — 같은 상한 안에 부가 프로그램이 둘 이상이면 한 번의 압박에 여럿이 정리될 수 있다.
   - **주행 서버 릴리즈 매니페스트(Pulse · Master 「권고대로」)** — `servers/robot/probe-manifest.json`: `probe-robot` · `robot-serve` · 인자 = 로봇 모델 `/etc/probe/robot/model.toml`(패키지 밖 — 로봇마다 다른 데이터라 업데이트 · 되돌리기가 건드리지 않게) · `peer_port` 21101 · `memory_protected: true`. 시험 = 에이전트 `the_drive_server_manifest_is_protected_and_names_the_robot_model`(파일이 없으면 주행 서버가 기동을 거부한다는 한 줄 · 실제로 경로를 밝히고 종료 1) · 주행 서버 `the_release_manifest_matches_the_default_package_and_port`(기본 패키지 이름 · 하위 축 포트와 대조). 이 템플릿을 릴리즈 압축 뿌리에 넣는 패키지 빌드는 아직 없다.
-  - **로봇 모델 파일 `/etc/probe/robot/model.toml` 을 누가 놓는가 — 결정 (#282 Master 「권고대로」)** — 정본은 Solution 기준정보 · 전달은 에이전트의 파일 보내기(TASK-197 A4) · 그것이 서기 전까지는 첫 설치 절차에서 손으로 놓는다. 그 전에는 매니페스트대로 설치하면 파일이 없을 때 주행 서버가 기동을 거부한다.
+  - **로봇 모델 파일 `/etc/probe/robot/model.toml` 을 누가 놓는가 — 결정 (#282 Master 「권고대로」)** — 정본은 Solution 기준정보 · 전달은 에이전트의 파일 보내기(TASK-197 S4) · 그것이 서기 전까지는 첫 설치 절차에서 손으로 놓는다. 그 전에는 매니페스트대로 설치하면 파일이 없을 때 주행 서버가 기동을 거부한다.

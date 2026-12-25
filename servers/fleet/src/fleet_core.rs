@@ -979,6 +979,15 @@ pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 /// person who switched it; it stands as no alarm. See ADR-068.
 pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 
+/// A robot let its drive go because the fleet changed its route on the way.
+/// `variant` says why: `robots` stand in its way, or have `stopped` there
+/// (`holders`), a `link` ahead was switched off (`from`, `to`), a `zone`
+/// switched on closes it (`zone` too), a `door` would not open (`door`), or it
+/// `gives_way` to `holders` at `node`. Noted on the timeline once the robot
+/// answers, so a change that never reached it leaves nothing; it stands as no
+/// alarm. See ADR-103.
+pub const ROUTE_CHANGED_CODE: &str = "robot_route_changed";
+
 /// A robot's `SoC` fell off the charger faster than any battery drains: by
 /// [`SOC_JUMP`] within [`SOC_JUMP_WINDOW_MS`], as a battery swap, a correction
 /// of its battery management or a reset of its state makes. Its drain reading
@@ -2083,6 +2092,10 @@ struct CourseChange {
     /// only it going undelivered undoes the change. Cleared once the task's try
     /// ends (see [`FleetCore::settle_course_change`]).
     by: Option<Uuid>,
+    /// Why the cancel changes the robot's route, as [`ROUTE_CHANGED_CODE`] is
+    /// noted with once the robot answers it; `None` for a change that is none
+    /// of its route.
+    why: Option<BTreeMap<String, String>>,
 }
 
 /// A robot held this tick and the robots in its way that may be idle: by

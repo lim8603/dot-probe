@@ -2,11 +2,11 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#396) — S0 Done · P1 · P2 모음 · P3 돌아가기 · #381 TC-07 시각 변형 · #382 TC-14 – TC-19 · 「T0 설계」 · #384 TC-20 – TC-24 · #390 TC-25 · #396 TC-26 – TC-29 · TC-19 · TC-21 · TC-25 변형 · 관측 · 지금 TC-32 까지** · S1 그림 Done(#629) · 남음 = S2 알람의 케이스 번호 · S3 판정 기준 — Master 「CASE 별로 문서로 관리 · 새 CASE 추가」 · 「케이스 = 공통 정책의 사례」(#373 §1A) |
+| 상태 | **In Progress (#396) — S0 Done · P1 · P2 모음 · P3 돌아가기 · #381 TC-07 시각 변형 · #382 TC-14 – TC-19 · 「T0 설계」 · #384 TC-20 – TC-24 · #390 TC-25 · #396 TC-26 – TC-29 · TC-19 · TC-21 · TC-25 변형 · 관측 · 지금 TC-33 까지** · S1 그림 Done(#629) · 남음 = S2 알람의 케이스 번호 · S3 판정 기준 — Master 「CASE 별로 문서로 관리 · 새 CASE 추가」 · 「케이스 = 공통 정책의 사례」(#373 §1A) |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Sage · 그림 = 아티팩트 |
 | 선례 | 아티팩트 「교차로 맞물림과 양보」(https://claude.ai/artifact/1pmZWJsRDQCWGdHejrdUME · 10/28) |
-| 연결 | TASK-237 빠른 교통 시험대(케이스 = 장면) · MS-015 T0(알람에 케이스 번호) · T5(레이아웃 처방 → 승격 게이트) |
+| 연결 | TASK-237 빠른 교통 시험대(케이스 = 장면) · MS-015 T0(알람에 케이스 번호) · TASK-134 S17(레이아웃 처방 → 승격 게이트) |
 
 ## 1. 목적
 
@@ -92,7 +92,7 @@ TASK-237 시험대에 케이스를 장면으로 올려 정리 전후가 같은 �
 
 **번호 · 이름 (#375 Master 확정 — 한자어 명사구 · 영문 코드는 초안 그대로)** — 번호는 처음 본 순서 · 영문 코드 = `snake_case` · 한 케이스 = 한 모양(밀기 라이브록은 길막과 갈라 셈).
 
-번호를 누르면 그림이 열린다 — 21 개는 케이스 카드([TC.html](../../../docs/policies/TC.html)) · 11 개는 이미 같은 장면을 그린 정책 페이지(TP). 카드의 제목은 처음 보는 사람의 말이고, 아래 이름은 카드 안에 작게 남긴다. 새 케이스를 더하면 `docs/policies/kit/cases.js` 에 카드도 더한다.
+번호를 누르면 그림이 열린다 — 22 개는 케이스 카드([TC.html](../../../docs/policies/TC.html)) · 11 개는 이미 같은 장면을 그린 정책 페이지(TP). 카드의 제목은 처음 보는 사람의 말이고, 아래 이름은 카드 안에 작게 남긴다. 새 케이스를 더하면 `docs/policies/kit/cases.js` 에 카드도 더한다.
 
 | 번호 | 이름 | 영문 코드 | 정책 | 한 줄 정의 |
 |---|---|---|---|---|
@@ -128,6 +128,7 @@ TASK-237 시험대에 케이스를 장면으로 올려 정리 전후가 같은 �
 | [TC-30](../../../docs/policies/TC.html#tc-30) | 보호 필드 안 쉬는 로봇 | `an_idle_robot_ahead_of_a_robot_stopped_on_its_field_is_moved_out_of_it` | P3 | 길을 가던 로봇이 보호 필드에 걸려 섰는데 필드 안(앞)에 선 것이 쉬는 로봇이라 필드가 영영 비지 않음 — 그 로봇은 경로 밖이라 노드 · 구역 대기가 없어 밀기가 판정되지 않음(⑱-36 · small_conveyor_top-011 · 꺾는 노드 너머 대기소의 007 · 1.91 m · 판 끝까지 562 s · 뒤 세 대). 계기는 로봇 세트 뒤집힘(Pulse 고침)이나 사람 · 위치 오차 같은 다른 계기에도 같은 정지. 처방(#396 · ADR-097 Am.1) = **P3 밀기를 보호 정지로 넓힘** — 길을 가는 로봇이 보호 필드 위반(VDA5050 `fieldViolation` · 우리 로봇은 conduit 가 SW · HW 보호 알람에서 만듦)을 10 s 이어 보고하면, 진행 방향 띠(다음 경로 노드 쪽 · 몸 폭 + 필드 옆 여유 · 10 m) 안 **가장 가까운 로봇이 쉬는 로봇일 때만** 띠 밖 대기 노드로 밈 · 가장 가까운 로봇이 일하는 중이면 기다림 · 시험 둘 + conduit 하나 · 변이 V1 – V6 잡힘 · 주행 확인 = ⑱-38 |
 | [TC-31](../../../docs/policies/TC.html#tc-31) | 구역 대기와 노드 대기가 섞인 고리 | `a_ring_of_a_zone_wait_and_a_node_wait_gives_way` · `a_ring_of_three_with_a_zone_wait_in_it_gives_way` · `where_one_gave_way_in_vain_another_of_the_ring_is_asked` | P3 · T0 | 한 대는 한 대 전용 구역을, 그 구역 안의 로봇은 첫 로봇이 선 노드를 기다림 — 양보 판정이 노드 대기만 「돌아갈 길 없음」으로 세어 고리를 조용히 건너뜀(#600 · Pulse 의 우선순위 드릴에서 10 분 · 취소로만 풀림) → 구역 대기도 센다 · 비킬 길이 그 구역에 들면 뒤로 미룬다 · 헛되이 비킨 로봇만 빼고 다시 묻는다 |
 | [TC-32](../../../docs/policies/TP-02.html) | 나란히 찬 충전기 앞 통로 | `a_robot_drives_by_a_row_of_occupied_chargers` · `a_robot_leaves_its_charger_past_a_row_of_occupied_ones` · `a_robot_drives_through_a_row_of_nodes_it_may_not_stop_on` · `zones_over_a_row_of_occupied_chargers_are_taken_as_one` · 보고 2026-12-24 004(#608) = `a_way_out_past_a_row_asks_for_every_zone_it_enters` · `a_way_out_past_the_window_asks_for_every_zone_it_enters` · `a_robot_held_past_a_mixed_row_stands_on_none_of_it` · `a_row_ending_inside_a_zone_is_not_entered_while_the_way_out_is_held` · `a_robot_that_would_not_set_off_keeps_no_zone_from_another` · `a_robot_waits_short_of_a_row_for_one_leaving_its_end`(보고 005) | D2 · D3 · D8 | 충전 중인 로봇은 진입 노드를 「지나갈 수 있지만 설 수 없는 노드」로 두는데, 그런 노드가 창 길이(셋) 이상 이어지면 창의 끝이 선 자리까지 되돌아와 허가가 0 이 됨(#603 · Pulse 의 100 대 판 분석 · 120 초 넘는 대기 24 건 중 23 건 · 최장 798 초 이상 · 100e 에도 있음) → 창을 다음으로 설 수 있는 노드까지 늘리고 모두 비었을 때만 내준다 · 고치기 전 코드에서 셋부터 멈춤 확인 · 100 대 판 = 120 초 넘는 대기 29(100f) → 1(100g) → 0(100h `4b01e3dee`) · 셋 이상 찬 줄을 지나감 0 → 22 → 30 번 · merge `c0c84208c`(#608) |
+| [TC-33](../../../docs/policies/TC.html#tc-33) | 링크 위에 선 로봇과 그 옆 노드의 로봇 | `two_let_on_in_one_tick_do_not_meet_beside_a_link` · `a_robot_beside_the_link_of_one_stopped_on_it_gives_way` · `a_robot_one_was_stopped_for_is_asked_only_where_its_course_may_change` | P1 · P3 | 같은 틱에 한 대는 링크로, 다른 한 대는 그 링크 옆(밖으로 부푼 곡선이 가까이 지나는) 노드로 허가됨 → 앞 로봇은 옆 로봇의 몸 때문에 링크 위에서 그림자에 서고, 옆 로봇은 앞 로봇이 쥔 합류 노드를 기다림 · 링크 위에서는 아무 데도 보낼 수 없어 아무에게도 비키기를 묻지 않음(#633 · 시드 지도 무작위 주행 50 대 510 번에 2 · 200 대 16 번에 2) → ① 허가가 늘면 새 링크도 그 틱부터 쥔다(예방 · ADR-103 D4) ② 이미 섰으면 옆 로봇이 비킨다(해소 · D5) · 고치기 전 두 장면 실패 확인 · `e218bb099` · `44d9d6774` |
 
 **재현 시험 (#377)** — TASK-237 시험대 `fleet_core::traffic_bench::<영문 코드>` · TC-01 – TC-08 · TC-13 통과 · TC-12 정체(`#[ignore]` · 풀리면 걷는다 → #401 T3 양보로 풀림 · `#[ignore]` 걷음) ·
 TC-09 – TC-11 = 시험대 S1b(전체 틱 모드) · 끄면 깨지는 규칙 = [TASK-237.md](TASK-237.md) §4. **#379** = TC-09 두 장면(배정 뒤에 앞 로봇이 선 변형 = 통과 · 앞 로봇이 가는 중에 배정된 변형 = 정체 `#[ignore]` · 돌아갈 길이 있는데 배정 때만 돌아감 → P3 합격 장면) · TC-10 통과(대기 노드로 감 · 제자리 현장에선 밀기) · TC-11 통과(제자리 현장 · 늦게 나타난 쉬는 로봇 · 밀기 순서 변이에서 깨짐).
@@ -219,6 +220,6 @@ TC-07 유지 · 변이 일곱 그대로 제 장면을 깸(통로 쥠을 끄면 T
 ## 4. 조각
 
 - **S0** — 칸 확정 · 이름 정규화(Master) · 그림 서식(노드 번호 · 링크 · 로봇 모양) · 원본 자리(문서 / 데이터 파일)
-- **S1** ✅(#629) — 케이스 32 개 모두 그림으로 이어짐(카드 21 · 정책 페이지 11) · 시험 이름 연결 · 저장소에만 둠(claude.ai 게시는 Master 결정)
+- **S1** ✅(#629) — 케이스 33 개 모두 그림으로 이어짐(카드 22 · 정책 페이지 11) · 시험 이름 연결 · 저장소에만 둠(claude.ai 게시는 Master 결정)
 - **S2** — 케이스 번호를 정체 · 교착 알람에 싣기(T0 와 함께) · 주행 보고서가 케이스별 빈도를 세기 · **보호 정지 × 교통 고리가 생긴 자리(노드 · 링크)별 횟수**도 함께 센다 — 그 자리는 맵을 고칠 자리다(ADR-105 안전망 · Master #438 「현장에서는 이런 상황 자체가 발생하지 않게 맵을 꾸민다」)
-- **S3** — 「정책으로 풀지 · 레이아웃으로 풀지」 판정 기준(MS-015 T5)과 레이아웃 처방 칸 연결
+- **S3** — 「정책으로 풀지 · 레이아웃으로 풀지」 판정 기준(TASK-134 S17)과 레이아웃 처방 칸 연결

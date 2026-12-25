@@ -1,3 +1,4 @@
+use super::super::tests::noted;
 use super::super::tests::{
     alarm_on, cleared, on_boot, stall_core, stall_ticks, ticks_in_limit, with_serial, x_of,
 };
@@ -18,6 +19,7 @@ use super::super::{
     InterruptIntent, NodeHolds, NodeWait, Overrides, ParkMove, Phase, RobotInput, RouteGraph,
     RouteRelease, TickDecision, TickTimes, Uuid, WaitKind, WorkDone, ZoneTaxonomy,
 };
+use super::super::{ROUTE_CHANGED_CODE, alarm_params};
 use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
@@ -2577,6 +2579,16 @@ fn a_zone_switched_on_ahead_of_a_robot_sends_its_work_round_it() {
             sent.map(|d| d.spec.route)
         });
         assert_eq!(again.expect("goes out again"), ["B", "M", "P", "C"]);
+        let because = [
+            ("variant", "zone"),
+            ("from", "B"),
+            ("to", "C"),
+            ("zone", "Z"),
+        ];
+        assert_eq!(
+            noted(&core, ROUTE_CHANGED_CODE, robot),
+            [alarm_params(because.map(|(k, v)| (k, v.to_owned())))]
+        );
     }
 }
 
