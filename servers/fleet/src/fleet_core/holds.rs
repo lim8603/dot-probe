@@ -86,7 +86,7 @@ impl FleetCore {
             return None;
         }
 
-        let unanswered = self.count_unanswered_as_sent(idx);
+        self.count_unanswered_as_sent(idx);
         let in_flight: Vec<TaskId> = self.missions[idx]
             .dag()
             .tasks()
@@ -114,10 +114,7 @@ impl FleetCore {
                 Some((robot, task))
             })
             .collect();
-        // With its answer still to come, nothing says the robot does not drive the way.
-        if !unanswered {
-            self.clear_route(robot);
-        }
+        self.clear_route(robot);
 
         self.held.insert(
             mission_id,
@@ -138,8 +135,8 @@ impl FleetCore {
     }
 
     /// Moves on the tasks of the mission at `idx` whose answers are still to come as if
-    /// their robot had taken them, and says whether there were any.
-    fn count_unanswered_as_sent(&mut self, idx: usize) -> bool {
+    /// their robot had taken them.
+    fn count_unanswered_as_sent(&mut self, idx: usize) {
         let tasks = self.missions[idx].dag().tasks().iter();
         let unanswered: Vec<TaskId> = tasks
             .filter(|t| t.state() == TaskState::Pending)
@@ -153,7 +150,6 @@ impl FleetCore {
                 let _ = task.dispatch();
             }
         }
-        !unanswered.is_empty()
     }
 
     /// Tell the upstream an order is held, where the site asks for it.

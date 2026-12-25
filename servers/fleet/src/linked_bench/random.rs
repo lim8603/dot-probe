@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Cut, Log, Site};
+use super::{Bench, CLAIM_WINDOW, Cut, Log, Site};
 use crate::clock;
 use crate::fleet_core::tests::{link, node};
 
@@ -54,7 +54,7 @@ const SETTLES: Duration = Duration::from_mins(10);
 const PERSON_COMES: Duration = Duration::from_secs(20);
 /// How long nothing moves before it is taken to stand for good: longer than anything the
 /// fleet waits for.
-const STANDS_FOR_GOOD: Duration = Duration::from_mins(2);
+const STANDS_FOR_GOOD: Duration = CLAIM_WINDOW.saturating_add(Duration::from_mins(1));
 /// How lately an alarm about an order that does not end must have stood: a drive called
 /// off and sent out again takes its alarm down for a while.
 const LATELY: Duration = Duration::from_secs(45);

@@ -80,9 +80,13 @@ const TICK: Duration = Duration::from_millis(DEFAULT_TICK_DT_MS);
 /// at a fixed pace. What two sides do in the same instant goes either way: looking as a
 /// tick reads what they saw or sends them work, a run would not repeat.
 const OFF_THE_TICK: Duration = Duration::from_millis(7);
+/// The window a restarted fleet waits for its robots in.
+const CLAIM_WINDOW: Duration = Duration::from_millis(DEFAULT_CLAIM_WINDOW_MS);
+/// Past that window, and short of [`STANDS_STILL`].
+const PAST_THE_WINDOW: Duration = CLAIM_WINDOW.saturating_add(Duration::from_secs(15));
 /// How long an order may stand still with no alarm about it. Longer than the window
 /// restored work waits for its robot in, which is a wait of its own.
-const STANDS_STILL: Duration = Duration::from_secs(90);
+const STANDS_STILL: Duration = CLAIM_WINDOW.saturating_add(Duration::from_secs(30));
 
 /// How long into a tick a run is cut off that is to go while it waits for an answer. All
 /// before that wait takes no time on a paused clock, and the wait is a little longer than

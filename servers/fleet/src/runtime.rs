@@ -643,7 +643,8 @@ impl RobotActor {
     /// Hands the tick the answers come in for the dispatches this Actor sent.
     /// A dispatch that went unanswered puts the link in doubt before the tick
     /// hears of it, so the core holds the work until the robot is heard steadily
-    /// (see [`RobotSession::doubt_link`]).
+    /// (see [`RobotSession::doubt_link`]). An acceptance is published before the tick hears
+    /// of it too: a tick after that would else read an older report as made since.
     fn take_answers(&mut self) {
         let mut waiting = Vec::new();
         for mut dispatch in std::mem::take(&mut self.sent) {
@@ -652,7 +653,10 @@ impl RobotActor {
                 continue;
             };
             let answer = match self.session.take_dispatch_answer(&dispatch.spec, answer) {
-                Ok(ack) => Some(ack),
+                Ok(ack) => {
+                    self.publish_report();
+                    Some(ack)
+                }
                 Err(e) => {
                     tracing::warn!(
                         robot = %self.session.robot_id(), task = %dispatch.spec.task_id, error = %e,
@@ -1641,12 +1645,17 @@ impl FleetRuntime {
     /// `hash` is the caller's content hash of this roster. Passing the same one
     /// twice is a no-op, which is what makes re-syncing cheap enough to trigger
     /// broadly; `None` (what `InitFleet` sends) always applies.
+    ///
+    /// A robot that leaves the roster of the solution in service was taken off by people:
+    /// what is held for it while it is not heard is let go. A roster withdrawn as its
+    /// solution stops says nothing of where the robots are.
     pub fn apply_robot_roster(
         &mut self,
         owner: &str,
         roster: Vec<RobotDeclaration>,
         hash: Option<&str>,
     ) -> RosterOutcome {
+        let in_service = self.stop.is_none() && self.serving.as_deref() == Some(owner);
         let previous = self.rosters.entry(owner.to_owned()).or_default();
         if let Some(hash) = hash
             && previous.hash.as_deref() == Some(hash)
@@ -1702,11 +1711,13 @@ impl FleetRuntime {
             next_names.insert(id, declaration.serial_number);
             next.insert(id, capabilities);
         }
-        outcome.removed = previous
+        let left: Vec<Uuid> = previous
             .declarations
             .keys()
             .filter(|id| !next.contains_key(*id))
-            .count();
+            .copied()
+            .collect();
+        outcome.removed = left.len();
         Self::take_names(&mut self.declared_names, &mut self.handles, &next_names);
         previous.declarations = next;
         previous.names = next_names;
@@ -1726,6 +1737,7 @@ impl FleetRuntime {
 
         self.roster_heard = true;
         self.rebuild_declared();
+        self.tell_taken_off(if in_service { left } else { Vec::new() });
         self.rebuild_settings();
         for handle in &mut self.handles {
             if let Some(name) = self.declared_names.get(&handle.robot_id) {
@@ -1743,6 +1755,22 @@ impl FleetRuntime {
 
         outcome.deferred = self.active_mission_count();
         outcome
+    }
+
+    /// Tells the core which robots the rosters name now, and of those of `robots` none
+    /// names that people took them off.
+    fn tell_taken_off(&mut self, robots: Vec<Uuid>) {
+        for robot in self.declared_capabilities.keys() {
+            self.core.robot_on_roster(*robot);
+        }
+        for robot in robots {
+            if self.declared_capabilities.contains_key(&robot) {
+                continue;
+            }
+            let handle = self.handles.iter().find(|h| h.robot_id == robot);
+            let reports = handle.map_or(0, |h| h.latest_report().snapshot.handover.heard_count);
+            self.core.robot_taken_off(robot, reports);
+        }
     }
 
     /// Records the names a roster gives, by robot id. A name is one robot's: a
@@ -2875,7 +2903,8 @@ impl FleetRuntime {
     }
 
     /// Serve `owner`: the starting solution's world and master data are in
-    /// place, so orders are taken and held work runs.
+    /// place, so orders are taken and held work runs. A robot its roster does not name, as
+    /// one taken off while the fleet was down, is not waited for if it is not heard.
     ///
     /// # Errors
     /// While a stop is draining.
@@ -2884,6 +2913,10 @@ impl FleetRuntime {
         self.stop = None;
         self.serving = Some(owner.to_owned());
         self.core.set_payload_facts(self.payload_facts());
+        if self.roster_heard {
+            let held_for = self.core.robots_held_for().collect();
+            self.tell_taken_off(held_for);
+        }
         self.core.resume_service();
         self.end_handover();
         Ok(())
@@ -3805,6 +3838,7 @@ impl FleetRuntime {
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
                     reported_executing: report.snapshot.reported_executing,
+                    answered: report.snapshot.answered,
                     route_next: report
                         .snapshot
                         .route_next
@@ -4153,10 +4187,9 @@ impl FleetRuntime {
                         accepted += 1;
                     }
                 }
-                // The Actor ended without answering: the work is offered again.
+                // The Actor ended without answering: the dispatch may have gone out.
                 Ok(Err(_)) => {
-                    self.core
-                        .dispatch_not_taken(intent.task_uuid, intent.robot_id);
+                    self.take_answer(intent.task_uuid, intent.robot_id, None);
                 }
                 Err(_) => {
                     self.awaited.insert(
@@ -4197,9 +4230,9 @@ impl FleetRuntime {
                     }
                     self.answered_reports.append(&mut waiting.reports);
                 }
-                // The Actor ended without answering: the work is offered again.
+                // The Actor ended without answering: the dispatch may have gone out.
                 Err(oneshot::error::TryRecvError::Closed) => {
-                    self.core.dispatch_not_taken(task, waiting.robot_id);
+                    self.take_answer(task, waiting.robot_id, None);
                     self.answered_reports.append(&mut waiting.reports);
                 }
                 Err(oneshot::error::TryRecvError::Empty) => {
@@ -4968,6 +5001,7 @@ mod tests {
             task_events: Vec::new(),
             reported_task: None,
             reported_executing: None,
+            answered: None,
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
             release: None,
@@ -5079,6 +5113,7 @@ mod tests {
             task_events: Vec::new(),
             reported_task: None,
             reported_executing: None,
+            answered: None,
             route_next: None,
             drive: crate::drive_shadow::DriveNow::default(),
             release: None,
@@ -5599,6 +5634,58 @@ mod tests {
         let declared = declare("R-1", id, &[capability::NAVIGATION]);
         assert_eq!(placed(declared), Some((4.0, 2.0)));
         assert_eq!(placed(Vec::new()), None);
+    }
+
+    /// The way a restart read back of a robot not heard since is kept for it until people
+    /// take it off the roster of the solution in service, before or after that starts. A
+    /// solution that stops takes its roster along, and that says nothing of the robot.
+    #[tokio::test]
+    async fn a_way_read_back_goes_once_its_robot_is_taken_off_the_roster() {
+        let id = Uuid::new_v4();
+        let read_back = || {
+            let mut rt = runtime();
+            let way = serde_json::json!({"task": Uuid::new_v4(), "route": ["A", "B"], "until": 1});
+            rt.restore(crate::persist::FleetPersistSnapshot {
+                fleet_state: vec![crate::persist::FleetStateRow {
+                    robot_id: id,
+                    kind: "unheard_way".to_owned(),
+                    body: way,
+                }],
+                ..crate::persist::FleetPersistSnapshot::default()
+            });
+            let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+            rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-1"));
+            rt
+        };
+        // The robot's Actor has not run: the test leaves it no time to.
+        let kept = |rt: &mut FleetRuntime| {
+            let inputs = rt.robot_states();
+            assert!(!inputs[0].heard);
+            rt.core.begin_tick(&inputs);
+            rt.settle_stop();
+            rt.core.robots_held_for().count() == 1
+        };
+        let named = || declare("R-1", id, &[capability::NAVIGATION]);
+
+        let mut rt = read_back();
+        rt.apply_robot_roster("sol-1", named(), None);
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        assert!(kept(&mut rt), "the roster names it");
+        rt.stop_for_solution("sol-1", false).await;
+        assert!(kept(&mut rt));
+        assert!(rt.declared_capabilities.is_empty(), "the roster is gone");
+        assert!(kept(&mut rt), "with its solution");
+        rt.apply_robot_roster("sol-1", named(), None);
+        rt.begin_service("sol-1").expect("sol-1 starts again");
+        assert!(kept(&mut rt));
+        rt.apply_robot_roster("sol-1", Vec::new(), None);
+        assert!(!kept(&mut rt), "taken off");
+
+        let mut rt = read_back();
+        rt.apply_robot_roster("sol-1", declare("R-2", Uuid::new_v4(), &[]), None);
+        assert!(kept(&mut rt), "no solution is in service");
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        assert!(!kept(&mut rt), "taken off while the fleet was down");
     }
 
     /// The same hash twice does nothing — that is what lets master-data saves
@@ -6529,6 +6616,63 @@ mod tests {
         // Answers still held would keep the actors waiting out their receipts.
         busy_sent.lock().unwrap().clear();
         sent.lock().unwrap().clear();
+        runtime.shutdown().await;
+    }
+
+    /// A tick that has a robot's answer has it from the robot's report too, whenever the
+    /// Actor next polls: read without it, the report would say the robot is off the work.
+    #[tokio::test]
+    async fn an_answer_the_tick_has_is_in_the_robots_report() {
+        let (port, robot, sent, state) = HeldAnswerPort::reporting();
+        state.send(state_report(robot, None, None, vec![])).unwrap();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tick_until(&mut runtime, "no work reached the robot", |_, _| {
+            !sent.lock().unwrap().is_empty()
+        })
+        .await;
+        let (task, answer) = sent.lock().unwrap().remove(0);
+        answer
+            .send(Ok(probe_fleet_interface::AdapterAck::Accepted))
+            .unwrap();
+        while !runtime.awaited.is_empty() {
+            tokio::time::sleep(ANSWER_CHECK_EVERY).await;
+            runtime.tick().await;
+        }
+        assert_eq!(runtime.robot_states()[0].answered, Some(task));
+        runtime.shutdown().await;
+    }
+
+    /// A robot's Actor ends with an answer still to come. The dispatch may have reached the
+    /// robot: its work goes to no other.
+    #[tokio::test]
+    async fn work_whose_actor_ended_before_its_answer_goes_to_no_other_robot() {
+        let (port, robot, sent, state) = HeldAnswerPort::reporting();
+        state.send(state_report(robot, None, None, vec![])).unwrap();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        runtime.submit_mission(nav_mission()).unwrap();
+        tick_until(&mut runtime, "no work reached the robot", |_, _| {
+            !sent.lock().unwrap().is_empty()
+        })
+        .await;
+        let (other_port, other, other_sent, other_state) = HeldAnswerPort::reporting();
+        other_state
+            .send(state_report(other, None, None, vec![]))
+            .unwrap();
+        runtime.register_robot(RobotSession::new(Box::new(other_port)));
+        runtime.handles[0].join.abort();
+        tick_until(&mut runtime, "no other robot is free", |rt, _| {
+            let inputs = rt.robot_states();
+            let free = inputs.iter().any(|i| i.robot_id == other && i.available);
+            free && rt.awaited.is_empty()
+        })
+        .await;
+        for _ in 0..5 {
+            runtime.tick().await;
+        }
+        assert!(other_sent.lock().unwrap().is_empty());
         runtime.shutdown().await;
     }
 

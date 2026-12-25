@@ -103,8 +103,9 @@ const ON_LINK_HEADING_TOLERANCE_RAD: f64 = 5.0 * std::f64::consts::PI / 180.0;
 /// node that stands on the new route network. See [`FleetCore::set_park_limit_m`].
 pub const DEFAULT_PARK_LIMIT_M: f64 = 10.0;
 
-/// How long (sim time) a restored mission waits for its robot to reclaim it.
-/// See [`FleetCore::set_claim_window_ms`].
+/// How long (sim time) a restored mission waits for its robot to reclaim it, and how long
+/// a robot not heard since a restart keeps a way or work held for it before an alarm names
+/// it. See [`FleetCore::set_claim_window_ms`].
 pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 60_000;
 
 /// The Fleet's topological view of the site: the route graph (snap a robot pose
@@ -443,11 +444,12 @@ impl RouteRelease {
 }
 
 /// The way a robot may be driving with no route held for it: the route, the task it is
-/// for and the furthest index let go. Its task ended while it was not heard, or while
-/// it last said it was on it, and it may not have heard it end and drives on to the end
-/// of what it was let drive; or the fleet was restarted, and what the robot was let
-/// drive is read back before the robot is heard. Node holds keep that way until the
-/// robot is heard and no longer runs the task. See ADR-103.
+/// for and the furthest index let go. Its task ended while it was not heard, while
+/// it last said it was on it, or before it said whether it took it, and it may not have
+/// heard it end and drives on to the end of what it was let drive; or the fleet was
+/// restarted, and what the robot was let drive is read back before the robot is heard.
+/// Node holds keep that way until the robot is heard and no longer runs the task. See
+/// ADR-103.
 ///
 /// The try and what the route was sent with name it: a restart takes it back for the
 /// robot that still drives it. A row written without them names no try of an order's
@@ -1495,6 +1497,9 @@ pub struct RobotInput {
     /// robot's task and is not cleared by a report of "nothing", so it cannot
     /// tell a robot that came back without its work. See ADR-088.
     pub reported_executing: Option<Uuid>,
+    /// The task the robot answered it takes, while no report it made after that answer is
+    /// in. Read with the report by [`said_on`](Self::said_on).
+    pub answered: Option<Uuid>,
     /// How far along the route of [`reported_executing`](Self::reported_executing)
     /// the robot says it has got: the index of the route node it drives to next.
     /// `None` when it does not say. See ADR-051.
@@ -1643,6 +1648,16 @@ impl RobotInput {
     #[must_use]
     pub fn place_now(&self) -> Option<(f64, f64)> {
         self.localized.then_some(self.position)
+    }
+
+    /// The task the robot last said it is on: the one it answered it takes, until a report
+    /// it made after that answer is in, else the one its latest report names.
+    ///
+    /// Whether a robot is off a task is read from here. A report from before its answer
+    /// names no task either, and the robot may have set off since.
+    #[must_use]
+    pub fn said_on(&self) -> Option<Uuid> {
+        self.answered.or(self.reported_executing)
     }
 
     /// The index of the last route node the robot says it holds a release up to,
@@ -2365,16 +2380,21 @@ pub struct FleetCore {
     releases: HashMap<Uuid, RouteRelease>,
     /// The robots not heard from as the latest tick began.
     unheard: HashSet<Uuid>,
-    /// The task each robot's latest report named as executing as the latest tick began.
-    reported_on: HashMap<Uuid, Uuid>,
-    /// The way each robot was let drive of a route that ended while it was not
-    /// heard or still on the route's task, held until it is heard and no longer
-    /// runs that task.
+    /// The task each robot last said it is on ([`RobotInput::said_on`]): as the latest tick
+    /// began, or in an answer that has come since.
+    said_on: HashMap<Uuid, Uuid>,
+    /// The way each robot was let drive of a route that ended with no word from it that it
+    /// is off the route's task: it was not heard, was still on it, or had yet to answer
+    /// for it. Held until it is heard and says so (see [`Self::keep_unheard_ways`]).
     unheard_ways: HashMap<Uuid, UnheardWay>,
-    /// The [`unheard_ways`](Self::unheard_ways) a restart read back whose
-    /// robot has not been heard since, each with the sim time (ms) past which
-    /// the way is let go; `None` until the hand-over is in.
-    unheard_restored: HashMap<Uuid, Option<u64>>,
+    /// The robots not heard since a restart read back a way or [`unanswered`](Self::unanswered)
+    /// work of theirs, each with the sim time (ms) it has been waited for since; `None`
+    /// until the hand-over is in.
+    unheard_since_restart: HashMap<Uuid, Option<u64>>,
+    /// The robots people took off the roster, each with the count of the reports it had made
+    /// by then. Unheard since, a robot holds no way and no work any more (see
+    /// [`Self::robot_taken_off`]).
+    taken_off: HashMap<Uuid, u64>,
     /// Where each robot is known to stand, for the next run of the fleet to read
     /// back (see [`FleetCore::keep_places`]).
     places_kept: HashMap<Uuid, (f64, f64)>,
@@ -2405,11 +2425,6 @@ pub struct FleetCore {
     /// hold. 0 for work a restart read back: any steady report of the robot
     /// postdates that dispatch.
     unanswered_marks: HashMap<Uuid, u64>,
-    /// The [`unanswered`](Self::unanswered) work a restart read back, each
-    /// with the sim time (ms) past which its robot, not heard since, is taken
-    /// for gone and the work offered again; `None` until the hand-over is in.
-    /// A robot is not listed until it connects again.
-    unanswered_restored: HashMap<Uuid, Option<u64>>,
     /// Where each robot is on the network this tick, for the drive shadow:
     /// empty until the world's link stretch table is in. See ADR-103.
     robot_places: HashMap<Uuid, crate::drive_shadow::RobotPlaces>,

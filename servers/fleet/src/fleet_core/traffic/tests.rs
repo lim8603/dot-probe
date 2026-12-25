@@ -247,8 +247,9 @@ fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
 }
 
 /// Across a restart the way is kept while the robot has not been heard
-/// again, registered or not, held once it is heard still on the task, and
-/// let go once the claim window after the hand-over passes without it.
+/// again, registered or not and however long that takes, and held once it is
+/// heard still on the task. It is let go for a robot people took off the
+/// roster, unless that is heard after all.
 #[test]
 fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
     let (mut before, robot, mut at) = unheard_way_scene();
@@ -276,7 +277,7 @@ fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
     core.clock.advance(1_000).unwrap();
     core.keep_unheard_ways(&[]);
     core.keep_unheard_ways(std::slice::from_ref(&at));
-    assert!(!holds_n4(&mut core, &at), "restarted: not heard in time");
+    assert!(holds_n4(&mut core, &at), "restarted: heard past the window");
 
     let mut core = restarted();
     let registered = RobotInput {
@@ -284,6 +285,20 @@ fn a_way_kept_across_a_restart_waits_for_its_robot_to_be_heard() {
         reported_executing: None,
         ..at.clone()
     };
+    core.robot_taken_off(robot, 0);
+    core.keep_unheard_ways(std::slice::from_ref(&registered));
+    assert!(!holds_n4(&mut core, &registered), "taken off, not heard");
+
+    let mut core = restarted();
+    core.robot_taken_off(robot, 0);
+    let mut heard = at.clone();
+    heard.handover.heard_count = 1;
+    core.keep_unheard_ways(std::slice::from_ref(&heard));
+    heard.silent = true;
+    core.keep_unheard_ways(std::slice::from_ref(&heard));
+    assert!(holds_n4(&mut core, &heard), "taken off, and heard since");
+
+    let mut core = restarted();
     core.keep_unheard_ways(std::slice::from_ref(&registered));
     core.keep_unheard_ways(std::slice::from_ref(&at));
     assert!(

@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Cut, Log, Site};
+use super::{Bench, Cut, Log, PAST_THE_WINDOW, SOLUTION, Site};
 use crate::clock;
 use crate::fleet_core::tests::{link, node, two_way};
 
@@ -478,7 +478,7 @@ async fn an_order_given_up_unheard_waits_for_its_robot_while_a_person_pauses_it(
     blocked.pause_by_hand(true);
     bench.pass(GONE).await;
     bench.start_fleet().await;
-    bench.pass(Duration::from_secs(80)).await;
+    bench.pass(PAST_THE_WINDOW).await;
     assert!(stands_at(&blocked, (-4.0, 0.0)), "{:?}", blocked.standing());
     blocked.pause_by_hand(false);
     bench
@@ -490,10 +490,11 @@ async fn an_order_given_up_unheard_waits_for_its_robot_while_a_person_pauses_it(
 }
 
 /// The fleet hears that a robot gave its first drive up and is cut off as the drive is to
-/// go out again. That robot is out of reach of the next run: nothing is aboard it, so
-/// another robot does the order.
+/// go out again. That robot is out of reach of the next run, which cannot tell that the
+/// drive did not go out: it waits for the robot, until people take that off the roster.
+/// Nothing is aboard it, so another robot does the order then.
 #[tokio::test(start_paused = true)]
-async fn a_first_drive_given_up_before_a_restart_waits_for_no_robot() {
+async fn a_first_drive_given_up_before_a_restart_goes_to_another_once_its_robot_is_taken_off() {
     let (mut bench, blocked, other) = given_up_unheard().await;
     bench.cut_fleet_at(Cut::Written).await;
     assert!(
@@ -507,6 +508,10 @@ async fn a_first_drive_given_up_before_a_restart_waits_for_no_robot() {
     blocked.lose_reach();
     bench.pass(GONE).await;
     bench.start_fleet().await;
+    bench.pass(PAST_THE_WINDOW).await;
+    assert!(!bench.is_completed("A-1"), "it waits for its robot");
+    let roster = vec![other.declaration()];
+    bench.fleet().apply_robot_roster(SOLUTION, roster, None);
     bench
         .until(PATIENCE, "both orders are done", |b| {
             b.is_completed("A-1") && b.is_completed("B-1")
