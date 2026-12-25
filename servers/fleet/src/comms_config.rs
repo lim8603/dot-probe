@@ -1,7 +1,7 @@
 //! How long a robot may stay silent before the fleet takes it as offline, how
 //! long one may stay silent holding work before its alarm turns Danger, and how
-//! long the fleet waits for a robot to claim what it holds for it (the claim
-//! window, first of all after a restart).
+//! long a restarted fleet waits for a robot it has not heard (the restart claim
+//! window).
 //!
 //! An administrator changes them from the console while the fleet runs, and the
 //! robot Actors and the tick loop read them on their next pass, so a change
@@ -11,7 +11,7 @@
 //!
 //! The claim window alone may also be set by the host (`FLEET_RECOVERY_CLAIM_S`):
 //! that is what a run starts with, and a value saved from the console replaces
-//! it.
+//! it for the waits after a restart.
 //!
 //! The value is persisted in the fleet's own database, which a redundant pair
 //! replicates, so the fleet that takes over judges by the same value.
@@ -91,7 +91,7 @@ pub fn check_secs(secs: u64) -> Result<(), OutOfRange> {
     }
 }
 
-/// The claim window of a run whose host and administrator set none. See
+/// The restart claim window of a run whose host and administrator set none. See
 /// [`FleetCore::set_claim_window_ms`](crate::fleet_core::FleetCore::set_claim_window_ms).
 pub const DEFAULT_RESTART_CLAIM: Duration =
     Duration::from_millis(crate::fleet_core::DEFAULT_CLAIM_WINDOW_MS);

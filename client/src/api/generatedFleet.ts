@@ -1004,8 +1004,8 @@ export interface components {
         /**
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
          *     a robot may stay silent before it reads as offline, and how long one may stay
-         *     silent holding work before its alarm turns Danger, and how long the fleet
-         *     waits for a robot to claim what it holds for it, with the accepted ranges.
+         *     silent holding work before its alarm turns Danger, and how long a restarted
+         *     fleet waits for a robot it has not heard, with the accepted ranges.
          */
         CommsSettings: {
             /**
@@ -1069,14 +1069,12 @@ export interface components {
             offline_after_secs: number;
             /**
              * Format: int64
-             * @description The claim window in seconds. After a restart, the fleet waits this long
-             *     from the solution's hand-over for a robot it has not heard: restored work
-             *     the robot does not report then fails or is held for a person, the fleet's
-             *     own moves for it are let go, and a way or work still held for it raises
-             *     its `robot_comms_lost` alarm. At any time, a robot that reports being on
-             *     none of its work or move is given this long before the fleet ends the
-             *     work or sends the move again. Outside the accepted range only when the
-             *     host set it so (`FLEET_RECOVERY_CLAIM_S`).
+             * @description The restart claim window in seconds. After a restart, the fleet waits
+             *     this long from the solution's hand-over for a robot it has not heard:
+             *     restored work the robot does not report then fails or is held for a
+             *     person, the fleet's own moves for it are let go, and a way or work still
+             *     held for it raises its `robot_comms_lost` alarm. Outside the accepted
+             *     range only when the host set it so (`FLEET_RECOVERY_CLAIM_S`).
              */
             restart_claim_secs: number;
         };
@@ -1095,9 +1093,9 @@ export interface components {
             offline_after_secs: number;
             /**
              * Format: int64
-             * @description New claim window in seconds, within the range the `GET` reports; waits
-             *     already running go by it. A value given here also replaces the one the
-             *     host set, at later starts too. Left out, the window stays as it is.
+             * @description New restart claim window in seconds, within the range the `GET` reports;
+             *     waits already running go by it. A value given here also replaces the one
+             *     the host set, at later starts too. Left out, the window stays as it is.
              */
             restart_claim_secs?: number | null;
         };
