@@ -4709,3 +4709,75 @@ fn a_charge_let_go_for_a_trip_takes_its_robots_late_reports_as_ended() {
         .count();
     assert_eq!(completed, 0);
 }
+
+/// `robot` stands on the dock, and the charge sent it there is not answered yet, or is.
+/// Returns the charge's task.
+fn charge_sent(core: &mut FleetCore, robot: Uuid, answered: bool) -> Uuid {
+    let sent = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+    let nav = sent.dispatches[0].task_uuid;
+    core.confirm_dispatch(nav, robot);
+    let mut arrived = charge_input(robot, 20.0, 0.0, true, 0.2, vec![]);
+    arrived.reported_completed = vec![nav];
+    let charge = core.begin_tick(&[arrived]).dispatches[0].task_uuid;
+    if answered {
+        core.confirm_dispatch(charge, robot);
+    }
+    charge
+}
+
+/// A robot may list its charge as finished before its answer to it is read. The charge
+/// is recorded all the same, and settles what an earlier one left standing.
+#[test]
+fn a_charge_done_before_its_answer_is_recorded_as_done() {
+    for answered in [true, false] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let charge = charge_sent(&mut core, robot, answered);
+        let charger = ChargerId("dock".to_owned());
+        core.note_failed_charge(robot, &charger, "path_failed");
+        let mut done = charge_input(robot, 20.0, 0.0, true, 0.6, vec![]);
+        done.reported_completed = vec![charge];
+        core.begin_tick(&[done]);
+        core.finish_tick();
+        core.confirm_dispatch(charge, robot);
+
+        assert!(!core.charge_assignments.contains_key(&robot));
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+        let completed = event_names(&core).contains(&"ChargingCompleted");
+        assert!(completed, "answered first: {answered}");
+        let left = standing(&core, CHARGE_FAILED_CODE, robot);
+        assert!(left.is_none(), "answered first: {answered}: {left:?}");
+    }
+}
+
+/// A charge that ends short before its answer is read is noted as one that ends short
+/// after it: the same alarm, for the same reason, and the same wait.
+#[test]
+fn a_charge_ended_short_before_its_answer_stands_the_same_alarm() {
+    let ends = [
+        (probe_fleet_interface::CHARGE_STOPPED, CHARGE_STOPPED_CODE),
+        ("handshake", CHARGE_FAILED_CODE),
+    ];
+    for (error, code) in ends {
+        let alarm = |answered| {
+            let mut core = charge_core();
+            let robot = Uuid::new_v4();
+            let charge = charge_sent(&mut core, robot, answered);
+            let failed = RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: robot,
+                task_id: charge,
+                error: error.to_owned(),
+                handshake: None,
+                attempt: 0,
+            };
+            core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![failed])]);
+            core.finish_tick();
+            core.confirm_dispatch(charge, robot);
+            assert!(!core.charge_assignments.contains_key(&robot));
+            let alarm = standing(&core, code, robot).expect("raised");
+            alarm.params.clone()
+        };
+        assert_eq!(alarm(false), alarm(true), "{error}");
+    }
+}

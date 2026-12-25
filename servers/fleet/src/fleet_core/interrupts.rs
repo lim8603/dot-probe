@@ -103,6 +103,10 @@ impl FleetCore {
         let mut interrupts = Vec::new();
         for task in task_uuids {
             let Some(robot) = self.task_robot.remove(&task) else {
+                // The way it was sent on stays held: until its answer or its report is
+                // in, nothing says the robot does not drive it.
+                let sent = self.sent_unanswered(task);
+                interrupts.extend(sent.map(|robot| (robot, task)));
                 continue;
             };
             // Drop the cancelled robot's route / pause / grant state so the next
@@ -114,6 +118,13 @@ impl FleetCore {
             }
         }
         Ok(interrupts)
+    }
+
+    /// The robot `task` was sent to that has not said whether it took it, and so may
+    /// have it.
+    pub(super) fn sent_unanswered(&self, task: Uuid) -> Option<Uuid> {
+        let awaited = self.awaited_answers.get(&task);
+        awaited.or_else(|| self.unanswered.get(&task)).copied()
     }
 
     /// Whether the fleet's move `task` may be sent to `robot` now: it reports
@@ -440,14 +451,28 @@ impl FleetCore {
     /// with the route taken for it, until the robot is heard (see
     /// [`Self::settle_unanswered`]). No answer is no word either way: the
     /// dispatch may have reached the robot with only its answer lost, and work
-    /// given to another would then run twice. Anything but a pending mission
-    /// task — a charge, a park or wait move, one already settled — is not taken,
-    /// as before: those are sent again by what made them.
+    /// given to another would then run twice. Work called off since is held all the
+    /// same, for the way its robot may drive.
+    ///
+    /// A move of the fleet's own is sent again by what made it, and keeps its way until
+    /// then: let go, the next tick's traffic would let another robot onto it.
+    ///
+    /// Work the robot's report has under way already was taken, as
+    /// [`Self::settle_unanswered`] judges it: its route is the one the robot drives,
+    /// and let go, it would keep no other robot off that way.
     pub fn dispatch_unanswered(&mut self, task_uuid: Uuid, robot_id: Uuid) {
-        if self
+        if self.reported_at_work(task_uuid, robot_id) {
+            self.confirm_dispatch(task_uuid, robot_id);
+            return;
+        }
+        if self.own_move_awaits_acceptance(robot_id, task_uuid) {
+            tracing::debug!(task = %task_uuid, robot = %robot_id, "no answer to a move of the fleet's own: its way is held and it is sent again");
+            return;
+        }
+        let may_have_it = self
             .find_task(task_uuid)
-            .is_none_or(|task| task.state() != TaskState::Pending)
-        {
+            .is_some_and(|task| matches!(task.state(), TaskState::Pending | TaskState::Cancelled));
+        if !may_have_it {
             self.dispatch_not_taken(task_uuid, robot_id);
             return;
         }

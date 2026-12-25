@@ -8056,3 +8056,19 @@ my_state 참조 세션 로그에서 이관(최근 세 세션만 본문):
 ### project_state 현재 작업 스트림 #600 (원문)
 
 - **#600** — #597 인계(밤샘 자율 진행) → TASK-215 S2 · S3 · S13(ADR-114 D6 · Sage 보고 12-24 001 · 002) · Lux #598 · #602 주문 목록과 정책 폼 · Pulse 드릴 = 가짜 충전 알람 0 · 우선순위 모두 맞음 · 관제 교착 1 발견 → 고침 TC-31. merge `e4d074101`. 세션 로그 = session_2026-12-24_001.md
+
+## #627 하베스트 이관분
+
+### project_state 활성 Task 칸 — #627 앞 판 (원문)
+
+
+### project_state 상태 칸 — #627 앞 판 (원문)
+
+〔앞 판〕 **Green — #595(2026-12-23)**: develop `3abd5655a` · 게이트 = Windows 서버(fmt · clippy 둘 0 · Solution 839 · agent 198 · 관제 1,631 · `probe-system` 48 · 드릴 단위 시험 283 · 실패 0) · WSL 전체(clippy 셋 0 · Solution 839 · agent 202 · 관제 1,631 · workspace 5,745 · tsc · eslint 0 · vitest 1,006 · 실패 0) @`fd830a577`. · 열린 리뷰 = 없음 〔앞 판〕 **Green — #592(2026-12-22)**: develop `2a94ce7a6` = Windows 서버(fmt · clippy 둘 0 · Solution 816 · agent 196 · 관제 1,586 · `probe-system` 48 · 실패 0) · WSL 전체(Solution 816 · agent 200 · 관제 1,586 · workspace 5,670 · tsc · eslint 0 · vitest 997 · 실패 0) @`2e281da88` · 열린 리뷰 = 없음 〔앞 판〕 **Green — #586(2026-12-21 22:43)**: develop `38ecfaad` = Windows 서버 게이트(fmt · clippy 둘 0 · agent 196 · fleet 1,569 · `probe-system` 48 · 실패 0) · WSL 전체(Solution 811 · agent 200 · fleet 1,569 · workspace 5,652 · tsc · eslint 0 · vitest 982 · 실패 0) · 열린 리뷰 = 없음(004 처리) 〔앞 판〕 **Green — #580(2026-12-20 13:19)**: Windows Rust 게이트(S4 `832e52d0` · fmt · clippy 셋 0 · Solution 810 · agent 196 · fleet 1,517 · workspace 5,576 · 실패 0) · WSL 전체(develop S5 뒤 · Solution 811 · agent 200 · fleet 1,520 · workspace 5,595 · tsc · eslint 0 · vitest 981 · wasm · 실패 0) · r8 30/30 × 2 · Lux e2e 86 · 열린 리뷰 = 없음(001 – 003 처리) · develop 푸시 `f6c355a6` 〔앞 판〕 **Green — #570(2026-12-19 08:2x)**: Windows 서버 게이트 = fmt · clippy 둘 0 · Solution 810/0 · 관제 1,510/0 · 에이전트 195/0(07:2x) · Lux 클라이언트 tsc · eslint 0 · vitest 952/0 · e2e 23/0 · 드릴 3 차 11/11(07:43 – 08:02) · **WSL 전체 게이트 = 아직(#563 뒤)** · 열린 리뷰 = REQ-204 · 205 · 〔지난 판〕 **Green — #565(2026-12-18 21:1x)**: 12 월 CI 분 = 0 → 로컬 게이트 · develop `12b2bf7a` 이후 = 작업 공간 clippy `-D warnings` 0 · Solution 788/0(`--no-fail-fast` 두 번 · merge 뒤 첫 실행 흔들림 1 = 이름 미확인) · 순서 무작위 1,000 판 10/0 · 로봇 크레이트 Windows clippy 0 · Pulse RT PC 로봇 스위트 1,619/0 · 콘솔 tsc · eslint 0 · vitest 939/0 · Lux e2e 27/0 · 드릴 D1 – D11 PASS(메인 PC 열 장면 20:29 – 20:46 · D2 RT PC 17:53) · **WSL 전체 게이트 = 오늘 안 돌림(#563 `f3394a92` 뒤 코드 변경 = Solution 카운터 · 로봇 안전 · 콘솔 · 드릴)** · 열린 리뷰 = 없음 · 열린 결함 = TASK-207 S25(관제가 행을 덮어씀 · 빨간 시험 브랜치)
+
+### project_state 한 줄 상태 — #627 앞 판 (원문)
+
+
+### project_state 다음 시작점 — #627 앞 판 (원문)
+
+〔앞 판〕 〔#621 · 12-25〕 **▶ 다음 시작점 = ① `forge/first-load` 의 e2e 결과(Lux) → develop** ② 드릴 h2 가 찾은 주문 유실의 고침 → 게이트 → 드릴 h3 → 독립 리뷰(범위 `dda67e69e..forge/vda5050`) → develop ③ TASK-267 S0 측정 창 ④ TASK-269 → 268. 순서와 스크립트 = session_2026-12-25_007.md 「인계」. Master 의 답을 기다리는 물음 하나 = 오토로 돌린 뒤 시작 조작이 있는가. 〔앞 판〕 〔#619 · 12-25〕 **▶ 다음 시작점 = ① `forge/vda5050` `35af8fb2c` 의 게이트와 확인할 드릴**(순서 = session_2026-12-25_005.md 「인계」) → **독립 리뷰**(범위 `dda67e69e..` 전체 · 볼 것 = TASK-142 §6 「남긴 것」) → develop 과 합침 → S6 **② TASK-266 의 그리기 조건**(Master 물음 3) → 합침 · `forge/first-load` 는 e2e 뒤 합침 **③** README → 안 만든 계획 한 장을 Master 가 훑음 → TASK-256 S2. **Master 에게 물을 것 셋** = session_2026-12-25_005.md 「아침에 물을 것」. `target/` 128 GB 는 지침의 두 배를 넘어 지울 차례.

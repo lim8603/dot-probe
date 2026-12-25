@@ -1016,6 +1016,18 @@ impl FleetCore {
             .find(|input| input.robot_id == robot_id && drives_by_release(input))
             .zip(self.world.as_ref())
             .map(|(input, world)| world.first_release(input, &spec, waypoints, &holds));
+        // Sent again on the same route, the robot may hold the release of an earlier
+        // send, which another robot's holds since do not take back.
+        let held = self.releases.get(&robot_id).cloned();
+        let release = release.map(|new| {
+            held.filter(|held| {
+                held.task == new.task
+                    && held.attempt == new.attempt
+                    && held.route_hash == new.route_hash
+                    && held.until > new.until
+            })
+            .unwrap_or(new)
+        });
         spec.released_until = release
             .as_ref()
             .map(|r| u32::try_from(r.until).unwrap_or(u32::MAX));
@@ -1058,6 +1070,10 @@ impl FleetCore {
     /// moves and binds the task by itself (see [`Self::reconcile_mission_progress`]).
     /// The route sent is noted then too, while the task is that robot's on the try
     /// the route was planned for: the report does not say it.
+    ///
+    /// Work called off before the answer came is not taken up. Its robot was told to
+    /// stop, and is told again while it reports the work (see
+    /// [`Self::judge_reported_task`]).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
         self.refusals.remove(&task_uuid);
         if let Some(boot) = self.robot_boot.get(&robot_id) {
@@ -1096,19 +1112,24 @@ impl FleetCore {
             .filter(|head| head.task == task_uuid)
             .and_then(|head| {
                 let route = self.routes.get(&robot_id).filter(|r| !r.is_empty())?;
-                Some((route.clone(), head.sent.clone(), head.attempt))
+                Some((route.clone(), head.sent.clone()))
             });
-        let bound = self.task_robot.get(&task_uuid) == Some(&robot_id);
+        let at_work = self.reported_at_work(task_uuid, robot_id);
+        let called_off = self.is_called_off(task_uuid);
+        if called_off {
+            self.dispatch_not_taken(task_uuid, robot_id);
+        }
         let Some(task) = self.find_task_mut(task_uuid) else {
             return;
         };
-        let assigned = task.assign().is_ok();
+        // Failed work goes out again as pending. An answer that finds it failed came
+        // too late, and would bring back what the fleet has ended.
+        let assigned = !called_off && task.state() == TaskState::Pending && task.assign().is_ok();
         if assigned {
             let _ = task.dispatch();
         }
-        let at_work = bound && task.state() == TaskState::InProgress;
-        if let Some((route, sent, attempt)) = planned
-            && (assigned || at_work && attempt == task.attempt())
+        if let Some((route, sent)) = planned
+            && (assigned || at_work)
         {
             task.record_sent_route(route, sent);
         }
@@ -1125,6 +1146,29 @@ impl FleetCore {
                 self.mission_robot.entry(mission_id).or_insert(robot_id);
             }
         }
+    }
+
+    /// Whether the fleet called `task` off, by itself or with its mission: one that never
+    /// went out, or whose answer is still to come, stays pending in a mission that ended.
+    pub(super) fn is_called_off(&self, task: Uuid) -> bool {
+        let id = TaskId::from_uuid(task);
+        self.missions.iter().any(|mission| {
+            mission.dag().task(id).is_some_and(|task| {
+                task.state() == TaskState::Cancelled || mission.state().is_terminal()
+            })
+        })
+    }
+
+    /// Whether `robot`'s own report, read before its answer to the dispatch of
+    /// `task`, has it at work on it: the task is bound to it and under way, on the
+    /// try the route held for the robot was planned for.
+    pub(super) fn reported_at_work(&self, task: Uuid, robot: Uuid) -> bool {
+        self.task_robot.get(&task) == Some(&robot)
+            && self.find_task(task).is_some_and(|found| {
+                let head = self.route_heads.get(&robot).filter(|h| h.task == task);
+                found.state() == TaskState::InProgress
+                    && head.is_none_or(|head| head.attempt == found.attempt())
+            })
     }
 
     /// The dispatch of a pending task, typed against the world in force: its
