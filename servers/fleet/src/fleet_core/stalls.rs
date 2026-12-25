@@ -191,6 +191,13 @@ impl FleetCore {
             .is_some_and(|ring| ring.contains(&b))
     }
 
+    /// Whether `input`'s robot says it is at the charge of its charge cycle.
+    fn at_its_charge(&self, input: &RobotInput) -> bool {
+        self.charge_assignments
+            .get(&input.robot_id)
+            .is_some_and(|cycle| input.reported_executing == Some(cycle.charge_task))
+    }
+
     /// Raise [`DRIVE_STALLED_CODE`] on each robot that holds a move and has made
     /// no progress for the limit, and lower it once the robot moves again or
     /// stops being watched. See ADR-085.
@@ -198,7 +205,8 @@ impl FleetCore {
     /// Watched = the fleet holds a route for the robot, or a move it holds back
     /// while the robot's first leg is held. Left out while the robot
     /// works at a place (it stands there by design, and its own step limits
-    /// watch the handshake), is faulted or raises an alarm that refuses work
+    /// watch the handshake), charges (it has no way to drive, and the charge's
+    /// own watch tells one that does not rise), is faulted or raises an alarm that refuses work
     /// (that alarm already names the stop), or is silent (the comms alarm
     /// does). Progress = its position moves by more than [`STALL_MOVE_M`] or its
     /// heading by more than [`STALL_TURN_RAD`].
@@ -234,6 +242,7 @@ impl FleetCore {
                 || self.drives_unheld_release(input)
                 || self.waits_to_set_off(robot))
                 && input.run_state != RobotRunState::Working
+                && !self.at_its_charge(input)
                 && !input.silent
                 && input.reported_fault == RobotFaultState::None
                 && !input
