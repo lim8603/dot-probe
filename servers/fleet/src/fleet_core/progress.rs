@@ -359,9 +359,11 @@ impl FleetCore {
                     .flat_map(|cycle| [cycle.nav_task, cycle.charge_task]),
             )
             .collect();
-        let bound = &self.task_robot;
-        self.task_boot
-            .retain(|task, _| bound.contains_key(task) || own.contains(task));
+        let mut boots = std::mem::take(&mut self.task_boot);
+        boots.retain(|task, _| {
+            self.task_robot.contains_key(task) || own.contains(task) || self.is_withdrawn_out(*task)
+        });
+        self.task_boot = boots;
         lost.sort_unstable_by_key(|(mission, _, _)| mission.as_uuid());
         for (mission, robot, tasks) in lost {
             self.lost_work.remove(&mission);
@@ -728,7 +730,9 @@ impl FleetCore {
             // The try ended, as on a `TaskCompleted` event: a course change its
             // cancel made stands.
             self.settle_course_change(robot_id, task_uuid);
-            if self.take_late_ending(robot_id, task_uuid, None) {
+            if self.withdrawn_task_done(robot_id, task_uuid)
+                || self.take_late_ending(robot_id, task_uuid, None)
+            {
                 changed = true;
                 continue;
             }
@@ -837,7 +841,7 @@ impl FleetCore {
     /// Binds the mission of `task`, which `robot` says ended just now, to `robot` where
     /// it is bound to none, as after a restart: its next leg, or its payload, is that
     /// robot's.
-    fn bind_by_its_word(&mut self, task: Uuid, robot: Uuid) {
+    pub(super) fn bind_by_its_word(&mut self, task: Uuid, robot: Uuid) {
         if let Some(mission) = self.mission_of_task(task) {
             self.mission_robot.entry(mission).or_insert(robot);
         }
@@ -1032,7 +1036,7 @@ impl FleetCore {
 
     /// Notes that `robot` started task `task_uuid`, as a robot's task event
     /// would: for a robot whose progress the fleet reads off its state report.
-    fn note_task_started(&mut self, task_uuid: Uuid, robot: Uuid) {
+    pub(super) fn note_task_started(&mut self, task_uuid: Uuid, robot: Uuid) {
         let envelope = self.envelope();
         self.append(ProbeEvent::TaskStarted {
             envelope,

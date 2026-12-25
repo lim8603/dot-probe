@@ -49,15 +49,13 @@ async fn a_robot_just_out_of_reach_keeps_its_way_when_its_order_is_withdrawn() {
         first.lose_reach();
         bench.pass(Duration::from_secs(2)).await;
         bench.withdraw("O-1");
-        bench
-            .until(PATIENCE, "the withdrawal is carried out", |b| {
-                b.state_of("O-1") == Some(HostOrderState::Cancelled)
-            })
-            .await;
+        bench.pass(Duration::from_secs(1)).await;
         if restarts {
             bench.cut_fleet();
             bench.start_fleet().await;
         }
+        let waits = bench.state_of("O-1");
+        assert_eq!(waits, Some(HostOrderState::Processing), "it may do it yet");
         let out_for = Some(Duration::from_secs(30));
         crosses_behind(&mut bench, &first, &other, out_for).await;
     }
@@ -275,12 +273,10 @@ async fn a_robot_that_only_answered_keeps_its_way_when_its_order_is_withdrawn() 
         bench.pass(Duration::from_secs(1)).await;
         if !withdrawn_first {
             bench.withdraw("O-1");
+            bench.pass(Duration::from_secs(1)).await;
         }
-        bench
-            .until(PATIENCE, "the withdrawal is carried out", |b| {
-                b.state_of("O-1") == Some(HostOrderState::Cancelled)
-            })
-            .await;
+        let waits = bench.state_of("O-1");
+        assert_eq!(waits, Some(HostOrderState::Processing), "it may do it yet");
         let heard = first.heard().expect("it was heard before");
         assert!(heard.executing_task.is_empty(), "never heard on it");
         bench.submit(HostOrder::moving("O-2", "C").pinned_to(Some("VDA-02".to_owned())));
@@ -392,7 +388,7 @@ async fn a_robot_taken_off_the_roster_unheard_lets_its_way_go() {
 
 /// What a robot was sent in the tick the fleet was cut off in stays with it past the window
 /// too: no other robot is given it, and an alarm names the robot it waits for. That robot
-/// does it once it is heard, or stops it if the order was withdrawn meanwhile.
+/// has done it by the time it is heard, whether the order was withdrawn meanwhile or not.
 #[tokio::test(start_paused = true)]
 async fn a_drive_with_no_answer_stays_with_its_robot_past_the_window() {
     for withdrawn in [false, true] {
@@ -420,13 +416,10 @@ async fn a_drive_with_no_answer_stays_with_its_robot_past_the_window() {
         let way = |b: &Bench| b.ledger.fleet_state(near.id(), "unheard_way").is_some();
         if withdrawn {
             bench.withdraw("O-1");
-            bench
-                .until(PATIENCE, "the withdrawal is carried out", |b| {
-                    b.state_of("O-1") == Some(HostOrderState::Cancelled)
-                })
-                .await;
         }
         bench.pass(PAST_THE_WINDOW).await;
+        let open = bench.state_of("O-1");
+        assert_eq!(open, Some(HostOrderState::Processing), "it may do it yet");
         assert!(way(&bench), "its way is kept");
         assert!(is_named_unheard(&bench, near.id()));
         assert!(by.events().order_id.is_empty(), "no other is given it");
@@ -440,7 +433,7 @@ async fn a_drive_with_no_answer_stays_with_its_robot_past_the_window() {
                 b.is_completed("O-2")
             })
             .await;
-        assert_eq!(bench.is_completed("O-1"), !withdrawn);
+        assert!(bench.is_completed("O-1"), "{withdrawn}");
         assert!(!is_named_unheard(&bench, near.id()));
         assert!(by.events().order_id.is_empty(), "one robot does it");
     }

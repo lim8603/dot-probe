@@ -1432,6 +1432,7 @@ impl FleetCore {
             self.confirm_dispatch(task_uuid, robot_id);
             return;
         }
+        self.let_go_withdrawn(robot_id, task_uuid);
         if self
             .rejoin_moves
             .get(&robot_id)

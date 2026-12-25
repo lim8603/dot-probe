@@ -684,11 +684,13 @@ impl FleetCore {
     }
 
     /// Whether the fleet has work out with `robot`: a task it accepted that
-    /// has not ended. Such a robot is not free, whatever its last report says:
+    /// has not ended, or one taken away that it may still have. Such a robot is
+    /// not free, whatever its last report says:
     /// a report a frame behind the acceptance still reads idle, and work
     /// decided for it then would take over the route it drives.
     pub(super) fn has_work_out(&self, robot: Uuid) -> bool {
         self.task_robot.values().any(|bound| *bound == robot)
+            || self.robots_withdrawn_from().any(|had| had == robot)
     }
 
     /// What `input`'s robot can do as work asks for it: what it may use now,

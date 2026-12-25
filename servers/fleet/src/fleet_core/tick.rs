@@ -188,17 +188,18 @@ impl FleetCore {
         self.intake_orders(inputs);
         // Withdrawals follow immediately: an order can arrive and be cancelled
         // in the same tick, and the interrupts ride out with this tick's.
-        let cancel_interrupts = self.intake_cancellations();
+        let mut order_interrupts = self.intake_cancellations();
         // Orders whose payload outstayed its exposure limit end here too — the
         // clock advanced above, so the check reads this tick's time. Their
         // interrupts ride out with the withdrawals'.
-        let deadline_interrupts = self.expire_overdue_orders();
+        order_interrupts.extend(self.expire_overdue_orders());
         lap.end(Phase::CoreOrders);
 
         let lap = Lap::start(self.tick_times.as_ref());
         self.apply_task_events(inputs);
         self.fail_tripped_robots_work(inputs);
-        let stop_interrupts = self.end_updates_on_stop();
+        let mut stop_interrupts = self.end_updates_on_stop();
+        stop_interrupts.extend(self.settle_withdrawals(inputs));
         self.learn_load_of_holds(inputs);
         let resumed = self.watch_holds(inputs);
         self.signal_order_holds();
@@ -217,8 +218,7 @@ impl FleetCore {
         interrupts.extend(self.release_ended_pauses());
         self.keep_standing_pauses(inputs, &mut interrupts);
         interrupts.extend(report_stops);
-        interrupts.extend(cancel_interrupts);
-        interrupts.extend(deadline_interrupts);
+        interrupts.extend(order_interrupts);
         interrupts.extend(stop_interrupts);
 
         // Energy policy: advance in-flight charge cycles and start new ones for
@@ -288,8 +288,10 @@ impl FleetCore {
         let mut failing: Vec<(MissionId, EndReason)> = Vec::new();
         let mut arrived: Vec<MissionId> = Vec::new();
         for i in 0..self.missions.len() {
-            if self.missions[i].state() != MissionState::Running
-                || self.held.contains_key(&self.missions[i].id())
+            let mission = &self.missions[i];
+            if mission.state() != MissionState::Running
+                || self.held.contains_key(&mission.id())
+                || self.withdrawn.contains_key(&mission.id()) && !Self::is_done(mission)
             {
                 continue;
             }
@@ -301,6 +303,7 @@ impl FleetCore {
                 if self.missions[i].complete().is_ok() {
                     completed += 1;
                     let mission_id = self.missions[i].id();
+                    self.withdrawn.remove(&mission_id);
                     self.mission_successes
                         .extend(self.mission_robot.get(&mission_id));
                     let event = ProbeEvent::MissionCompleted {

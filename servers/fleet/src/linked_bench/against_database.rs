@@ -32,9 +32,10 @@ const WRITES: Duration = Duration::from_secs(20);
 const PREFIX: &str = "t-linked-bench-";
 const HOST: &str = "mes";
 
-/// What was handed to the ledger by three fleet runs, each cut off with something in it
+/// What was handed to the ledger by several fleet runs, each cut off with something in it
 /// that only the ledger keeps: work done and under way, a payload left aboard, an order
-/// and a withdrawal no tick took up, a dispatch awaiting its answer, a payload held.
+/// and a withdrawal no tick took up, a dispatch awaiting its answer, a payload held, work
+/// taken away from a robot not heard.
 /// Returns that, and the robots of it.
 async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     let id = |name: &str| format!("{PREFIX}{}-{name}", Uuid::new_v4().simple());
@@ -98,6 +99,11 @@ async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     let last = bench.orders.keys().find(|order| order.ends_with("next"));
     let last = last.expect("handed in").clone();
     bench.withdraw(&last);
+    bench.cut_fleet();
+
+    other.lose_reach();
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(2)).await;
     bench.cut_fleet();
     let robots = vec![carrier.id(), other.id()];
     (bench.ledger.tape.take().expect("the tape"), robots)
@@ -178,6 +184,10 @@ fn shown(
         ),
         ("holds", json!(format!("{:?}", holds.holds))),
         ("redirects", json!(format!("{:?}", holds.redirects))),
+        (
+            "withdrawn",
+            sorted(holds.withdrawn.iter().map(|(m, w)| (m.as_uuid(), w))),
+        ),
         ("endings", json!(holds.endings)),
         ("received", json!(format!("{:?}", holds.received))),
         (
@@ -225,7 +235,7 @@ async fn a_restart_reads_from_the_bench_ledger_what_it_reads_from_the_database()
         let runtime = runtime.enable_all().start_paused(true).build();
         runtime.expect("a runtime").block_on(taped())
     });
-    let (tape, robots) = bench.await.expect("three fleet runs");
+    let (tape, robots) = bench.await.expect("the fleet runs");
     let ledger = Ledger::connect(&url).await.expect("the test database");
     clean(&ledger, &robots).await;
 
@@ -310,6 +320,8 @@ impl FleetPersistSnapshot {
         self.holds.retain(|m, _| missions.contains(&m.as_uuid()));
         self.redirects
             .retain(|m, _| missions.contains(&m.as_uuid()));
+        self.withdrawn
+            .retain(|(m, _)| missions.contains(&m.as_uuid()));
         self.endings.retain(|(order, _)| ours.contains_key(order));
         self.received
             .retain(|(_, order)| order.order_id.is_some_and(|id| ours.contains_key(&id)));
