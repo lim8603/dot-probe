@@ -234,8 +234,9 @@ fn row_of(core: &FleetCore, robot: Uuid) -> Option<(f64, f64)> {
     Some((at("x"), at("y")))
 }
 
-/// Where a robot with no route stands is kept for the next run, as it was first read while
-/// its reports only waver, and anew once it has moved. On a route its way is kept instead.
+/// Where a robot stands is kept for the next run, as it was first read while its reports
+/// only waver, and anew once it has moved. While it drives a route its way is kept
+/// instead, and no place it has left; stood still or gone silent on it, its place too.
 #[test]
 fn a_robots_place_is_kept_for_the_next_run_and_does_not_waver() {
     let robot = Uuid::new_v4();
@@ -258,10 +259,20 @@ fn a_robots_place_is_kept_for_the_next_run_and_does_not_waver() {
 
     let route = ["M", "B"].map(str::to_owned).to_vec();
     core.take_route(robot, Uuid::new_v4(), route, (10.2, 0.0));
-    core.keep_places(&[input(robot, 14.0, 0.0, false)]);
-    assert_eq!(row_of(&core, robot), None);
-    core.clear_route(robot);
-    assert_eq!(row_of(&core, robot), Some((14.0, 0.0)));
+    let mut on_its_way = input(robot, 14.0, 0.0, false);
+    on_its_way.drive.speed = 1.0;
+    core.keep_places(std::slice::from_ref(&on_its_way));
+    assert_eq!(row_of(&core, robot), None, "it drives");
+    for x in [15.0, 15.02, 14.97] {
+        core.keep_places(&[input(robot, x, 0.0, false)]);
+        assert_eq!(row_of(&core, robot), Some((15.0, 0.0)), "it stands at {x}");
+    }
+    on_its_way.position = (16.0, 0.0);
+    core.keep_places(std::slice::from_ref(&on_its_way));
+    assert_eq!(row_of(&core, robot), None, "it drives on");
+    on_its_way.silent = true;
+    core.keep_places(std::slice::from_ref(&on_its_way));
+    assert_eq!(row_of(&core, robot), Some((16.0, 0.0)), "it went silent");
 }
 
 /// The next run knows the place, past the window it waits for its robots in, and hands it

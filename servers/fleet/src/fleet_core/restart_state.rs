@@ -15,6 +15,7 @@ use probe_fleet_interface::EquipmentStep;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::traffic::stands_still;
 use super::{
     ChargeAssignment, ChargeStage, ChargeWait, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore,
     GiveWay, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState, TripWatch, UnheardWay,
@@ -40,12 +41,13 @@ struct Unanswered {
 /// restart keeps for it until it is heard.
 pub(super) const UNHEARD_WAY: &str = "unheard_way";
 
-/// The kind of row holding where a robot with no way to drive stands ([`LastPlace`]).
+/// The kind of row holding where a robot stands ([`LastPlace`]).
 pub(super) const LAST_PLACE: &str = "last_place";
 
 /// Where a robot last said it stood while localized (m): a restarted fleet keeps the
-/// place for it until it is heard to say where it is. One on a way is kept that way
-/// instead ([`UNHEARD_WAY`]).
+/// place for it until it is heard to say where it is. One that drives a way is kept
+/// that way instead ([`UNHEARD_WAY`]); one that stands on it, or went silent on it, is
+/// kept both, and its place alone once the way is let go.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct LastPlace {
     x: f64,
@@ -277,9 +279,7 @@ impl FleetCore {
         let places = self
             .places_kept
             .iter()
-            .filter(|(robot, _)| {
-                !self.routes.contains_key(robot) && !self.unheard_ways.contains_key(robot)
-            })
+            .filter(|(robot, _)| !self.driving_on.contains(robot))
             .filter_map(|(robot, &(x, y))| row(*robot, LAST_PLACE, &LastPlace { x, y }));
         let charges = self
             .charge_memories()
@@ -297,13 +297,20 @@ impl FleetCore {
         rows
     }
 
-    /// Notes where each robot in `inputs` is known to stand ([`RobotInput::place`]).
+    /// Notes where each robot in `inputs` is known to stand ([`RobotInput::place`]), and
+    /// which of them drive a way.
     ///
     /// The place is kept as it was first read until the robot has moved off it by more
     /// than [`NODE_AT_SLACK_M`]: a robot that stands still says a little else in each
     /// report, and its row would be written anew every tick. That much off, a robot
     /// that stopped where it arrived still reads as at its node.
     pub(super) fn keep_places(&mut self, inputs: &[RobotInput]) {
+        self.driving_on = inputs
+            .iter()
+            .filter(|i| !i.silent && !stands_still(i))
+            .map(|i| i.robot_id)
+            .filter(|r| self.routes.contains_key(r) || self.unheard_ways.contains_key(r))
+            .collect();
         for input in inputs {
             let Some((x, y)) = input.place() else {
                 continue;

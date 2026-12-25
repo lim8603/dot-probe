@@ -306,6 +306,7 @@ fn a_restart_keeps_the_way_each_robot_was_sent_on() {
     };
     let not_localized = RobotInput {
         localized: false,
+        last_place: off.place(),
         ..off.clone()
     };
     core.keep_unheard_ways(std::slice::from_ref(&not_localized));

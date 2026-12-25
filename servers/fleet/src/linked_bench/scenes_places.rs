@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use probe_host_interface::HostOrder;
+use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::vda::{VdaRobot, VdaSpec};
@@ -193,4 +194,94 @@ async fn a_restarted_fleet_keeps_the_place_of_a_robot_that_starts_up() {
     assert!(!heard_localized(&first), "it is still looking for its pose");
     kept_off_the_crossing(&mut bench, &other, Duration::from_secs(30)).await;
     assert!(heard_localized(&first));
+}
+
+/// The first robot is out of reach from before the restart and the window for it has
+/// passed. No other is let onto the crossing it stands on, or drove onto unheard.
+async fn restarted_past_the_window(bench: &mut Bench, other: &VdaRobot, to: &str) {
+    // The work of the robot that does not come back is given up, or held.
+    bench.may_give_up = true;
+    bench.cut_fleet();
+    bench.pass(GONE).await;
+    bench.start_fleet().await;
+    bench.pass(PAST_THE_WINDOW).await;
+    let way = |b: &Bench, robot: Uuid| b.ledger.fleet_state(robot, "unheard_way").is_some();
+    let first = bench.robots[0].id();
+    assert!(!way(bench, first), "its way is let go");
+    bench.submit(HostOrder::moving("O-2", to).pinned_to(Some("VDA-02".to_owned())));
+    kept_off_the_crossing(bench, other, PAST_THE_WINDOW).await;
+}
+
+/// A robot held on the crossing with the rest of its way ahead is not heard again after a
+/// restart. Its way is let go once the window has passed, and its place is not. While it
+/// stands its place is not written anew.
+#[tokio::test(start_paused = true)]
+async fn a_robot_standing_on_its_way_keeps_its_place_past_the_window() {
+    let log = Log::new();
+    let first = VdaRobot::new(&VdaSpec::new("VDA-01", (FAR.0 - 40.0, FAR.1)), &log);
+    let other = before_the_crossing(FAR, &log);
+    // Where the first drives to. Not localized, it is moved nowhere.
+    let ahead = VdaRobot::new(&VdaSpec::new("VDA-03", (FAR.0, FAR.1 + 10.0)), &log);
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![
+        Arc::new(first.clone()),
+        Arc::new(other.clone()),
+        Arc::new(ahead.clone()),
+    ];
+    let mut site = crossing(FAR);
+    // Driven both ways, the link on would be held from its other end, and the crossing
+    // with it.
+    site.links.retain(|link| link.from != "C");
+    let mut bench = Bench::new(site, robots, log);
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(5)).await;
+    ahead.lose_position();
+    bench.pass(Duration::from_secs(2)).await;
+    bench.submit(HostOrder::moving("O-1", "C").pinned_to(Some("VDA-01".to_owned())));
+    let place = |b: &Bench| {
+        let row = b.ledger.fleet_state(first.id(), "last_place");
+        row.map(str::to_owned)
+    };
+    bench
+        .until(PATIENCE, "it is under way", |_| {
+            first.standing().0 > FAR.0 - 20.0
+        })
+        .await;
+    assert_eq!(place(&bench), None, "its way is kept while it drives");
+    bench
+        .until(PATIENCE, "it stands on the crossing", |_| {
+            !first.events().driving && (first.standing().0 - FAR.0).abs() < 0.3
+        })
+        .await;
+    bench.pass(Duration::from_secs(1)).await;
+    let stands = place(&bench);
+    assert!(stands.is_some(), "its place is kept");
+    for _ in 0..25 {
+        bench.tick().await;
+        assert_eq!(place(&bench), stands);
+    }
+    first.lose_reach();
+    restarted_past_the_window(&mut bench, &other, "A").await;
+}
+
+/// A robot drives onto the crossing out of reach. It is known to stand short of it, on the
+/// link that leads there, and is not heard again after a restart.
+#[tokio::test(start_paused = true)]
+async fn a_robot_gone_silent_on_its_way_keeps_its_place_past_the_window() {
+    let log = Log::new();
+    let first = VdaRobot::new(&VdaSpec::new("VDA-01", (FAR.0 - 40.0, FAR.1)), &log);
+    let other = before_the_crossing(FAR, &log);
+    let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(first.clone()), Arc::new(other.clone())];
+    let mut bench = Bench::new(crossing(FAR), robots, log);
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(5)).await;
+    bench.submit(HostOrder::moving("O-1", "X").pinned_to(Some("VDA-01".to_owned())));
+    bench
+        .until(PATIENCE, "it is under way", |_| {
+            first.standing().0 > FAR.0 - 20.0
+        })
+        .await;
+    first.lose_reach();
+    bench.pass(Duration::from_secs(15)).await;
+    assert!((first.standing().0 - FAR.0).abs() < 0.3, "it drove on");
+    restarted_past_the_window(&mut bench, &other, "C").await;
 }

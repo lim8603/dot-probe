@@ -1880,8 +1880,8 @@ impl FleetCore {
     /// the way kept for each robot heard again that no longer runs the task the
     /// way was for (see [`UnheardWay`]). A robot heard again still on that task
     /// is told to stop it ([`Self::judge_reported_task`]) and keeps the way
-    /// until it says it has. One heard again that has not said where it stands
-    /// since a restart keeps it until it does: it stands somewhere on that way.
+    /// until it says it has. One heard again and not localized keeps it until it
+    /// is: it may have driven on, and stands somewhere on that way.
     /// A way a restart read back is kept for a robot not heard since until the
     /// claim window after the hand-over has passed.
     pub(super) fn keep_unheard_ways(&mut self, inputs: &[RobotInput]) {
@@ -1898,7 +1898,7 @@ impl FleetCore {
                     restored.remove(robot);
                     input.silent
                         || input.reported_executing == Some(way.task)
-                        || input.place().is_none()
+                        || input.place_now().is_none()
                 }
                 None => restored
                     .get(robot)

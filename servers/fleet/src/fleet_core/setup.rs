@@ -93,6 +93,7 @@ impl FleetCore {
             unheard_ways: HashMap::new(),
             unheard_restored: HashMap::new(),
             places_kept: HashMap::new(),
+            driving_on: HashSet::new(),
             own_moves_restored: HashMap::new(),
             read_back: HashMap::new(),
             unanswered: HashMap::new(),

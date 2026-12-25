@@ -2345,6 +2345,9 @@ pub struct FleetCore {
     /// Where each robot is known to stand, for the next run of the fleet to read
     /// back (see [`FleetCore::keep_places`]).
     places_kept: HashMap<Uuid, (f64, f64)>,
+    /// The robots heard driving a way as the latest tick began: the way is kept for the
+    /// next run, and no place, which would be behind them by the time it is read.
+    driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see
     /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
     /// since, each with the sim time (ms) past which the moves are let go;
