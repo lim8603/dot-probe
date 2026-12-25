@@ -13,7 +13,9 @@
 //! - On every connection the robot announces itself, then says its state.
 //! - Off its broker no state waits. What is sent before the drop is noticed is lost;
 //!   answers and endings made after it go out first on the next connection.
-//! - A drop is told to the link, which takes the next handover whole.
+//! - A drop is told to the link, which takes the next handover whole. The robot
+//!   notices at once that a fleet is gone, and that it is in a dead spot only once the
+//!   connection's keep-alive ran out.
 //! - A link off for three seconds raises its alarm, which the first state after says.
 //! - What must outlive the program reaches the disk a step after it was handed over.
 //! - A cancel ends the task once the robot has slowed to a stand.
@@ -59,6 +61,8 @@ const STARTS_UP: Duration = Duration::from_secs(10);
 const FETCHES: Duration = Duration::from_millis(500);
 /// How long its link is off before the robot raises the alarm of it.
 const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
+/// How long a connection that fell silent still passes for one: two keep-alive periods.
+const SILENCE_NOTICED: Duration = Duration::from_secs(10);
 
 /// What a scene sets of its robot.
 pub(super) struct OurSpec {
@@ -108,6 +112,8 @@ pub(super) struct Body {
     seat: Option<Seat>,
     /// Since when it has no fleet, and whether it noticed; `None` with one.
     off: Option<(Instant, bool)>,
+    /// In a dead spot: nothing gets to or from it, whatever fleet there is.
+    out_of_reach: bool,
     /// Answers and endings made off the broker, for the next connection.
     waiting: Vec<Message>,
     /// The last state that got to a fleet.
@@ -167,6 +173,7 @@ impl OurRobot {
             dials_at: None,
             seat: None,
             off: Some((clock::now(), true)),
+            out_of_reach: false,
             waiting: Vec::new(),
             heard: None,
             log: Arc::clone(log),
@@ -194,9 +201,31 @@ impl OurRobot {
         assert!(body.on.is_none(), "its power is on");
         body.note("has its power back");
         body.start(STARTS_UP);
-        if body.seat.is_some() {
+        if body.seat.is_some() && !body.out_of_reach {
             body.connect(false);
         }
+    }
+
+    /// Drives into a dead spot: nothing more gets to or from it, and what is on its way is
+    /// lost.
+    pub(super) fn lose_reach(&self) {
+        let mut body = self.body();
+        assert!(!body.out_of_reach, "it is out of reach");
+        body.note("is out of reach");
+        body.out_of_reach = true;
+        body.dials_at = None;
+        body.lose_messages();
+        body.off.get_or_insert((clock::now(), false));
+    }
+
+    /// Is in reach again, and connects anew.
+    pub(super) fn regain_reach(&self) {
+        let mut body = self.body();
+        assert!(body.out_of_reach, "it is in reach");
+        body.note("is in reach again");
+        body.lose_messages();
+        body.out_of_reach = false;
+        body.dials_at = body.seat.is_some().then(clock::now);
     }
 
     /// What it would say of itself now, sent or not. Its power is on.
@@ -252,6 +281,7 @@ impl BenchRobot for OurRobot {
         let (reports, streams) = RobotReports::open(self.id);
         body.seat = Some(Seat { reports, layouts });
         match body.dials {
+            _ if body.out_of_reach => {}
             Dials::BeforeThePort => {
                 body.waiting.clear();
                 if body.on.is_some() {
@@ -273,7 +303,7 @@ impl BenchRobot for OurRobot {
         body.wire.close();
         body.seat = None;
         body.dials_at = None;
-        body.off = Some((clock::now(), false));
+        body.off.get_or_insert((clock::now(), false));
     }
 
     fn standing(&self) -> (f64, f64) {
@@ -324,7 +354,16 @@ impl Body {
         }
     }
 
+    /// Drops all that is on its way, either way.
+    fn lose_messages(&mut self) {
+        self.wire.take_all_up();
+        self.wire.take_all_down();
+    }
+
     fn step(&mut self) {
+        if self.out_of_reach {
+            self.lose_messages();
+        }
         for message in self.wire.take_up() {
             self.fleet_hears(&message);
         }
@@ -334,7 +373,9 @@ impl Body {
         on.kept
             .clone_from(self.disk.as_ref().expect("just written"));
         self.start_up();
-        if let Some((_, noticed @ false)) = &mut self.off {
+        if let Some((since, noticed @ false)) = &mut self.off
+            && (!self.out_of_reach || clock::since(*since) >= SILENCE_NOTICED)
+        {
             *noticed = true;
             self.on().link.connection_lost();
         }
@@ -650,7 +691,8 @@ impl Body {
 
     /// Takes in the layouts that arrived, from the fleet run that serves them now.
     fn receive_layouts(&mut self) {
-        let layouts = self.seat.as_ref().map(|seat| Arc::clone(&seat.layouts));
+        let seat = self.seat.as_ref().filter(|_| !self.out_of_reach);
+        let layouts = seat.map(|seat| Arc::clone(&seat.layouts));
         let on = self.on();
         for (at, bundle) in std::mem::take(&mut on.fetching) {
             if clock::now() < at {
