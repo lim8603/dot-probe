@@ -117,6 +117,22 @@ fn a_robot_on_what_was_switched_off_is_in_the_way_as_before() {
     }
 }
 
+/// The way a robot was let drive is where the fleet knows it to be, whatever of it was
+/// switched off since: heard there again, it is believed as before.
+#[test]
+fn a_robot_is_known_by_its_way_with_a_link_of_it_switched_off() {
+    let (mut core, [_, b], inputs) = crossing(-6.0, false);
+    tick(&mut core, &inputs);
+    let before = core.known_of(b);
+    assert!(!before.way.is_empty() && !before.way_untold);
+    for off in [("link", "B"), ("node", "B1")] {
+        core.set_overrides(Overrides::from_wire([(off.0, off.1, false)]));
+        let known = core.known_of(b);
+        assert_eq!(known.way, before.way, "{off:?}");
+        assert!(!known.way_untold, "{off:?}");
+    }
+}
+
 /// Work taken away from a robot the shadow paused does not set it off into the body it was
 /// paused for: it is resumed once it says it is off the work, or that body has gone. One
 /// paused partway through a turn on a node is let finish it, or it would never answer.

@@ -458,13 +458,14 @@ impl FleetCore {
             .map(std::vec::Vec::as_slice)
     }
 
-    /// Whether the world in force holds all of `way`: every node, and a link for each hop.
+    /// Whether the world in force holds all of `way`, switched on or not: every node, and a
+    /// link for each hop.
     fn draws(&self, way: &[String]) -> bool {
         let Some(world) = &self.world else {
             return way.is_empty();
         };
         let mut hops = way.windows(2);
-        world.knows(way) && hops.all(|hop| world.graph.shape(&hop[0], &hop[1]).is_some())
+        world.knows(way) && hops.all(|hop| world.drawn().shape(&hop[0], &hop[1]).is_some())
     }
 
     /// The floor under `way`, its nodes and the links between them; empty with no world.
@@ -473,11 +474,11 @@ impl FleetCore {
         let Some(world) = &self.world else {
             return Vec::new();
         };
-        let nodes = way.iter().filter_map(|id| world.graph.get_node(id));
+        let nodes = way.iter().filter_map(|id| world.drawn().get_node(id));
         let nodes = nodes.map(|n| (n.position.x, n.position.y));
         let mut floor: Vec<Stretch> = nodes.map(|at| (at, at)).collect();
         for hop in way.windows(2) {
-            let shape = world.graph.shape(&hop[0], &hop[1]);
+            let shape = world.drawn().shape(&hop[0], &hop[1]);
             let points = shape.iter().flat_map(|shape| shape.points.windows(2));
             floor.extend(points.map(|p| ((p[0][0], p[0][1]), (p[1][0], p[1][1]))));
         }
