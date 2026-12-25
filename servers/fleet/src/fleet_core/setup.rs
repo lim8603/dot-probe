@@ -385,9 +385,7 @@ impl FleetCore {
 
 /// The system clock in Unix ms; 0 for a clock set before the epoch.
 fn system_wall_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    u64::try_from(crate::clock::wall_ms()).unwrap_or(0)
 }
 
 /// The live-order guard for `robots` when the site sets none: twice the fleet, and

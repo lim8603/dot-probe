@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::clock;
 use crate::health::{HealthGrade, RobotHealthSnapshot};
 use crate::robot_handover::HandoverInput;
 
@@ -379,7 +380,7 @@ impl RobotSnapshot {
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it
         // clears stale ones), once the brief ones are let go.
-        let now = Instant::now();
+        let now = clock::now();
         for door in &state.doors_left_open {
             if !self.door_reports.iter().any(|(held, _)| held == door) {
                 self.door_reports.push((door.clone(), now));

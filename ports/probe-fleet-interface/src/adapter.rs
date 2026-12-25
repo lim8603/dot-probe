@@ -39,15 +39,17 @@ enum Receipt<T> {
 }
 
 impl<T> Receipt<T> {
-    fn try_take(&mut self, no_reply: fn() -> AdapterError) -> Option<Result<T, AdapterError>> {
+    fn try_take(
+        &mut self,
+        now: Instant,
+        no_reply: fn() -> AdapterError,
+    ) -> Option<Result<T, AdapterError>> {
         let answer = match self {
             Self::In(answer) => answer.take(),
             Self::Due { answer, deadline } => match answer.try_recv() {
                 Ok(answer) => Some(answer),
                 Err(mpsc::TryRecvError::Disconnected) => Some(Err(no_reply())),
-                Err(mpsc::TryRecvError::Empty) if Instant::now() >= *deadline => {
-                    Some(Err(no_reply()))
-                }
+                Err(mpsc::TryRecvError::Empty) if now >= *deadline => Some(Err(no_reply())),
                 Err(mpsc::TryRecvError::Empty) => None,
             },
             Self::Spent => None,
@@ -91,7 +93,14 @@ impl DispatchReceipt {
     /// the answer is [`AdapterError::NotConnected`]. A receipt yields one answer;
     /// later calls return `None`.
     pub fn try_take(&mut self) -> Option<Result<AdapterAck, AdapterError>> {
-        self.0.try_take(no_dispatch_reply)
+        self.try_take_at(Instant::now())
+    }
+
+    /// Takes the answer as [`try_take`](Self::try_take) does, holding the
+    /// deadline against `now`: a caller on a clock of its own judges the wait by
+    /// that clock.
+    pub fn try_take_at(&mut self, now: Instant) -> Option<Result<AdapterAck, AdapterError>> {
+        self.0.try_take(now, no_dispatch_reply)
     }
 
     /// Waits for the answer, up to the deadline.
@@ -125,7 +134,7 @@ impl CountersReceipt {
     /// Takes the answer once it is in, without waiting, as
     /// [`DispatchReceipt::try_take`] does.
     pub fn try_take(&mut self) -> Option<Result<CountersAnswer, AdapterError>> {
-        self.0.try_take(no_counters_reply)
+        self.0.try_take(Instant::now(), no_counters_reply)
     }
 
     /// Waits for the answer, up to the deadline.

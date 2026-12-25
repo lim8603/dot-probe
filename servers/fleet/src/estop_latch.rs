@@ -139,7 +139,7 @@ impl EstopLatch {
         if !self.is_unread() {
             return None;
         }
-        lock(&self.unread_since).map(|since| since.elapsed())
+        lock(&self.unread_since).map(crate::clock::since)
     }
 
     /// Whether an engage or release is not in the fleet database because its
@@ -152,7 +152,7 @@ impl EstopLatch {
     /// Marks a stored latch as still to be read. Called before the fleet starts
     /// work, so its first tick already holds.
     pub fn await_stored(&self) {
-        lock(&self.unread_since).get_or_insert_with(Instant::now);
+        lock(&self.unread_since).get_or_insert_with(crate::clock::now);
         self.read.store(false, Ordering::Release);
     }
 

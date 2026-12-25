@@ -133,6 +133,8 @@ insecure-plaintext = ["probe-tls/insecure-plaintext"]
 test-support = []
 
 [dev-dependencies]
+# `test-util`: the fleet runs on a paused clock in its own tests.
+tokio = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }

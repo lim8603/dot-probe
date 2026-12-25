@@ -47,6 +47,7 @@ use probe_fleet_interface::{
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
 use crate::bundle_shelf::BundleShelf;
+use crate::clock;
 use crate::comms_config::CommsConfig;
 use crate::estop_latch::{EstopLatch, LatchCause};
 use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
@@ -360,7 +361,7 @@ impl RobotActorHandle {
         let mut report = self.report_rx.borrow().clone();
         let quiet = report
             .heard_at
-            .is_some_and(|heard| heard.elapsed() >= self.comms.offline_after());
+            .is_some_and(|heard| clock::since(heard) >= self.comms.offline_after());
         if report.snapshot.reported && (self.join.is_finished() || quiet) {
             report.snapshot.silent = true;
             report.snapshot.settling = false;
@@ -646,7 +647,7 @@ impl RobotActor {
     fn take_answers(&mut self) {
         let mut waiting = Vec::new();
         for mut dispatch in std::mem::take(&mut self.sent) {
-            let Some(answer) = dispatch.receipt.try_take() else {
+            let Some(answer) = dispatch.receipt.try_take_at(clock::now()) else {
                 waiting.push(dispatch);
                 continue;
             };
@@ -718,7 +719,7 @@ impl RobotActor {
         self.session.advance(self.poll_dt_ms);
         let events = self.session.reconcile();
         self.session
-            .judge_silence(Instant::now(), self.comms.offline_after());
+            .judge_silence(clock::now(), self.comms.offline_after());
         let robot_id = self.session.robot_id();
 
         // Fast Path: emit on the rising edge into emergency stop so we don't
@@ -752,9 +753,9 @@ impl RobotActor {
             && !stopped
             && self
                 .latch_sent
-                .is_none_or(|at| at.elapsed() >= LATCH_RESEND_EVERY)
+                .is_none_or(|at| clock::since(at) >= LATCH_RESEND_EVERY)
         {
-            self.latch_sent = Some(Instant::now());
+            self.latch_sent = Some(clock::now());
             self.latch_stopping = true;
             tracing::warn!(
                 robot = %robot_id,
@@ -2478,7 +2479,7 @@ impl FleetRuntime {
             .into_iter()
             .map(|robot| (robot, false))
             .collect();
-        let now = Instant::now();
+        let now = clock::now();
         let syncs = &mut self.settings_syncs;
         for handle in &self.handles {
             let report = handle.latest_report();
@@ -2578,7 +2579,7 @@ impl FleetRuntime {
             &robots,
             at_once,
             take_limit,
-            Instant::now(),
+            clock::now(),
         );
         self.core.set_layouts_ready(self.layout_plan.swap_ready);
     }
@@ -2605,7 +2606,7 @@ impl FleetRuntime {
         if let Some(current) = self.core.layout().cloned() {
             let reserved = self.core.reserved_layout().cloned();
             let notices = self.bundles.notices();
-            let now = Instant::now();
+            let now = clock::now();
             for robot in self.robot_layouts() {
                 let next = reserved
                     .as_ref()
@@ -2900,7 +2901,7 @@ impl FleetRuntime {
     pub fn await_handover(&mut self, deadline: Duration, boot_world: Option<WorldInstall>) {
         self.core.await_handover();
         self.handover = Some(HandoverWait {
-            since: std::time::Instant::now(),
+            since: clock::now(),
             deadline,
             boot_world,
             overdue: false,
@@ -2958,7 +2959,7 @@ impl FleetRuntime {
             && wait.overdue
         {
             tracing::info!(
-                waited_s = wait.since.elapsed().as_secs(),
+                waited_s = clock::since(wait.since).as_secs(),
                 "the handover came in after its deadline"
             );
             self.core
@@ -2976,7 +2977,7 @@ impl FleetRuntime {
         let Some(wait) = &mut self.handover else {
             return;
         };
-        if wait.overdue || wait.since.elapsed() < wait.deadline {
+        if wait.overdue || clock::since(wait.since) < wait.deadline {
             return;
         }
         let secs = wait.deadline.as_secs();
@@ -3987,7 +3988,7 @@ impl FleetRuntime {
         self.send_signals(&decision.signals, &signals_held);
         let held_long = self
             .dispatch_held_since
-            .is_some_and(|since| since.elapsed() >= self.dispatch_hold_grace);
+            .is_some_and(|since| clock::since(since) >= self.dispatch_hold_grace);
         self.ledger_stalled = ledger_down || held_long;
         self.core.judge_ledger(self.ledger_stalled);
         self.core
@@ -4150,7 +4151,7 @@ impl FleetRuntime {
                         intent.task_uuid,
                         AwaitedAnswer {
                             robot_id: intent.robot_id,
-                            sent_at: Instant::now(),
+                            sent_at: clock::now(),
                             answer,
                             reports: Vec::new(),
                             overdue: false,
@@ -4190,7 +4191,7 @@ impl FleetRuntime {
                     self.answered_reports.append(&mut waiting.reports);
                 }
                 Err(oneshot::error::TryRecvError::Empty) => {
-                    if !waiting.overdue && waiting.sent_at.elapsed() >= ANSWER_WAIT_LIMIT {
+                    if !waiting.overdue && clock::since(waiting.sent_at) >= ANSWER_WAIT_LIMIT {
                         waiting.overdue = true;
                         tracing::warn!(
                             %task, robot = %waiting.robot_id,
@@ -4380,7 +4381,7 @@ impl FleetRuntime {
         if !holding {
             self.dispatch_held_since = None;
         } else if self.dispatch_held_since.is_none() {
-            self.dispatch_held_since = Some(Instant::now());
+            self.dispatch_held_since = Some(clock::now());
         }
         if holding != self.dispatch_held {
             if holding {

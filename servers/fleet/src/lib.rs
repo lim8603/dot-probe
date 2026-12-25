@@ -25,6 +25,7 @@
 #[cfg(feature = "serve")]
 pub mod bundle_files;
 pub mod bundle_shelf;
+mod clock;
 pub mod clock_tolerance_config;
 pub mod comms_config;
 #[cfg(feature = "serve")]
