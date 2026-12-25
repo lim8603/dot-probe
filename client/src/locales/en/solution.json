@@ -1336,7 +1336,7 @@
         "serial": "Serial number",
         "state": "State",
         "maxUsage": "Max usage count",
-        "maxUsageHelp": "Empty = unlimited"
+        "maxUsageHelp": "Empty = unlimited — recorded only for now; reaching it raises no alert"
       },
       "validation": {
         "serialRequired": "This field is required",
@@ -3194,7 +3194,7 @@
         "sections": {
           "s1": {
             "title": "Types and units",
-            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage history, last location and last robot are updated and viewed in Operations."
+            "body": "Only types with unit tracking enabled register units. On the same site RFID carriers are tracked while pallets run on type alone. Usage count, last location and last robot are not filled in automatically yet. The location in the list does not change when a payload is moved."
           },
           "s2": {
             "title": "Adding units",
