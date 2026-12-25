@@ -553,6 +553,23 @@ impl FleetCore {
         )
     }
 
+    /// Puts `task` back to go out again, as `robot` answered that it let this try go. Its
+    /// answer is its claim to work a restart brought back: the mission stays bound to it
+    /// and waits for it, however long something else keeps it standing.
+    pub(super) fn goes_again(&mut self, robot: Uuid, task: Uuid) {
+        if let Some(task) = self.find_task_mut(task) {
+            task.go_again();
+        }
+        self.task_robot.remove(&task);
+        let Some(mission) = self.mission_of_task(task) else {
+            return;
+        };
+        self.mission_robot.entry(mission).or_insert(robot);
+        if let Some(unclaimed) = &mut self.unclaimed {
+            unclaimed.missions.remove(&mission);
+        }
+    }
+
     /// Takes `event`, a robot's answer to the cancel that takes its drive back
     /// (see [`Self::take_back_behind_idle`]), and says whether it did: the task
     /// goes out again, its mission bound to no robot. The robot stopped short of
@@ -572,10 +589,7 @@ impl FleetCore {
         tracing::info!(robot = %input.robot_id, task = %task_id, "the robot let its drive go to be offered again");
         self.take_backs.remove(task_id);
         self.forget_cancels(*task_id);
-        if let Some(task) = self.find_task_mut(*task_id) {
-            task.go_again();
-        }
-        self.task_robot.remove(task_id);
+        self.goes_again(input.robot_id, *task_id);
         if let Some(mission) = self.mission_of_task(*task_id) {
             self.mission_robot.remove(&mission);
         }
@@ -655,10 +669,7 @@ impl FleetCore {
             self.reroutes.insert(*task_id, off);
         }
         self.forget_cancels(*task_id);
-        if let Some(task) = self.find_task_mut(*task_id) {
-            task.go_again();
-        }
-        self.task_robot.remove(task_id);
+        self.goes_again(input.robot_id, *task_id);
         self.end_route(input.robot_id, *task_id);
         true
     }
