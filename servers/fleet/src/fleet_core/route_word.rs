@@ -290,7 +290,7 @@ impl FleetCore {
                     robot,
                     task,
                     answer.nodes.clone(),
-                    input.position,
+                    input.place(),
                     held.attempt,
                     sent.clone(),
                 );

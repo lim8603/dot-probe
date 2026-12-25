@@ -87,6 +87,8 @@ struct Body {
     said: Option<(Events, Instant)>,
     /// Since when it is out of reach of any fleet, and whether the broker noticed.
     out_of_reach: Option<(Instant, bool)>,
+    /// It leaves its position out of what it says.
+    position_lost: bool,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -124,6 +126,7 @@ impl VdaRobot {
                 headers: 0,
                 said: None,
                 out_of_reach: None,
+                position_lost: false,
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -138,6 +141,13 @@ impl VdaRobot {
     /// The last state a fleet got from it; null before the first.
     pub(super) fn heard(&self) -> Value {
         self.body().heard.clone()
+    }
+
+    /// Loses its place on the map: it goes on saying all but its position.
+    pub(super) fn lose_position(&self) {
+        let mut body = self.body();
+        body.note("no longer knows where it is");
+        body.position_lost = true;
     }
 
     /// A person at the robot pauses it, or ends the pause.
@@ -355,7 +365,11 @@ impl Body {
         let _ = self.robot.take_state_wanted();
         let header = self.header();
         let events = self.robot.events();
-        let state = json!(self.robot.state(header, events.clone()));
+        let mut state = json!(self.robot.state(header, events.clone()));
+        if self.position_lost {
+            let fields = state.as_object_mut().expect("a state is an object");
+            fields.remove("mobileRobotPosition");
+        }
         if self.said.as_ref().is_none_or(|(last, _)| *last != events) {
             let ahead: Vec<&str> = events
                 .node_states

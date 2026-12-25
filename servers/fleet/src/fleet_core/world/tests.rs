@@ -1,3 +1,4 @@
+use super::super::tests::noted;
 use super::super::tests::{
     alarm_on, announcing, announcing_drive, any_robot, beside_the_link, charge_input,
     comms_lost_alarm, core_at_dock, core_at_dock_with, core_at_port, core_on_line,
@@ -25,6 +26,7 @@ use super::super::{
     TransferDirection, Uuid, WorldContext, ZoneTaxonomy, node_constraint,
 };
 use super::super::{DOOR_LEFT_OPEN_CODE, DoorNotLeftOpen, HandshakeCause, MissionState, ParkMove};
+use super::super::{ROUTE_CHANGED_CODE, alarm_params};
 use probe_charger::{ChargerStatus, StubCharger};
 use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
@@ -2215,6 +2217,11 @@ fn a_task_failed_in_front_of_a_door_goes_out_again_round_it() {
     core.begin_tick(&[failed_at_the_door(&robot, task, 10.0, Before)]);
     core.finish_tick();
     assert_eq!(core.missions()[0].state(), MissionState::Running);
+    let because = [("variant", "door"), ("door", "DOOR-1")];
+    assert_eq!(
+        noted(&core, ROUTE_CHANGED_CODE, robot.robot_id),
+        [alarm_params(because.map(|(k, v)| (k, v.to_owned())))]
+    );
 
     let mut standing = robot.clone();
     standing.position = (10.0, 0.0);

@@ -1,3 +1,4 @@
+use super::super::tests::noted;
 use super::super::tests::{
     alarm_on, beside_the_link, cancels, detour_core, driving_to_c, held_for_update, held_transport,
     hold_ticks, laden_core, link, order_alarm_on, released, run_dispatches, takes_new_work,
@@ -29,6 +30,7 @@ use super::super::{
     TaskState, UpdateOutcome,
 };
 use super::super::{HoldError, PayloadPlace, Settlement};
+use super::super::{ROUTE_CHANGED_CODE, alarm_params};
 use crate::mission::{Mission, MissionSpec};
 use crate::readiness::ANNOUNCE_GRACE_MS;
 use crate::task::{Task, TaskDag};
@@ -1727,6 +1729,7 @@ fn own_moves_a_restart_read_back_for_robots_not_heard_are_let_go_after_the_claim
     assert!(
         core.fleet_state_rows()
             .iter()
+            .filter(|row| row.kind == super::super::restart_state::OWN_MOVE)
             .all(|row| row.robot_id != charging && row.robot_id != waiting),
         "nor are they written back"
     );
@@ -3629,10 +3632,17 @@ fn a_link_switched_off_ahead_sends_the_work_round_it() {
     assert!(route.contains(&"P".to_owned()), "{route:?}");
     assert!(
         !core
-            .take_events()
+            .event_log()
+            .events()
             .iter()
             .any(|e| matches!(e, ProbeEvent::TaskFailed { .. })),
         "a cancel to keep off a switched-off link is no failure"
+    );
+    let because = [("variant", "link"), ("from", "B"), ("to", "C")];
+    assert_eq!(
+        noted(&core, ROUTE_CHANGED_CODE, robot),
+        [alarm_params(because.map(|(k, v)| (k, v.to_owned())))],
+        "noted once, as the robot let its drive go"
     );
 }
 

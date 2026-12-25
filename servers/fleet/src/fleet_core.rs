@@ -590,8 +590,7 @@ struct Lanes {
 #[derive(Debug, Clone, Copy)]
 struct DriveWatch {
     task: Option<Uuid>,
-    x: f64,
-    y: f64,
+    at: Option<(f64, f64)>,
     theta: f64,
     since_ms: u64,
 }
@@ -603,9 +602,10 @@ struct RouteHead {
     /// The task the route was planned for: a robot's word on how far it has got
     /// counts only for that task, not for one it reports a frame late.
     task: Uuid,
-    /// Where the robot stood when given the route. A robot that does not say how
-    /// far it has got drives from here straight to the route's first node.
-    from: [f64; 2],
+    /// Where the robot stood when given the route, or where it first said it did
+    /// after it. A robot that does not say how far it has got drives from here
+    /// straight to the route's first node.
+    from: Option<[f64; 2]>,
     /// Whether the robot has been seen past the route's first node: at it, or
     /// off the straight way to it by more than [`APPROACH_SLACK_M`]. Once seen, it
     /// stays so for the route.
@@ -818,6 +818,10 @@ const HANDSHAKE_STOP_FALLBACK_MS: u64 = 15 * 60_000;
 /// judges this, not the robot; it clears on its own once the robot's reported
 /// position is back within the tolerance (the robot is the authority on where
 /// it is). A `Warning`: the robot is sound, only unusable to the fleet.
+///
+/// It stands too, `variant` `not_localized`, on a robot that has not been localized
+/// for the drive-stall limit: the fleet cannot tell where on the network it is, its
+/// work waits, and no protocol makes the robot say so with an alarm of its own.
 const OFF_GRAPH_CODE: &str = "off_graph";
 
 /// A robot standing on a link, off any node, that can set off for no node
@@ -974,6 +978,15 @@ pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 /// (see [`FleetCore::steer_off_switched`]). Noted on the timeline for the
 /// person who switched it; it stands as no alarm. See ADR-068.
 pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
+
+/// A robot let its drive go because the fleet changed its route on the way.
+/// `variant` says why: `robots` stand in its way, or have `stopped` there
+/// (`holders`), a `link` ahead was switched off (`from`, `to`), a `zone`
+/// switched on closes it (`zone` too), a `door` would not open (`door`), or it
+/// `gives_way` to `holders` at `node`. Noted on the timeline once the robot
+/// answers, so a change that never reached it leaves nothing; it stands as no
+/// alarm. See ADR-103.
+pub const ROUTE_CHANGED_CODE: &str = "robot_route_changed";
 
 /// A robot's `SoC` fell off the charger faster than any battery drains: by
 /// [`SOC_JUMP`] within [`SOC_JUMP_WINDOW_MS`], as a battery swap, a correction
@@ -1437,14 +1450,17 @@ pub struct RobotInput {
     /// Whether the latest report says it. While it does not, the last one said
     /// stands and [`SOC_UNKNOWN_CODE`] counts.
     pub battery_said: bool,
-    /// The robot's latest 2D position (metres) — used to snap to a route node
-    /// and to compute zone occupancy for per-hop traffic.
+    /// The 2D position (metres) in the robot's latest report, which means nothing
+    /// while the robot is not [`localized`](Self::localized). Read
+    /// [`place`](Self::place) or [`place_now`](Self::place_now) instead.
     pub position: (f64, f64),
-    /// Whether `position` means anything yet (`agvPosition.localized`).
-    /// A robot that has never localized is not standing at the origin; it is
-    /// nowhere the fleet can route from, which is why order admission checks it
-    /// (ADR-034 `PositionUnknown`).
+    /// Whether `position` means anything now (`agvPosition.localized`).
+    /// A robot that is not localized is nowhere the fleet can route from, which is
+    /// why order admission checks it (ADR-034 `PositionUnknown`).
     pub localized: bool,
+    /// Where the robot stood by its last localized report, or by what a restart
+    /// read back of it; `None` for one that never said. Read [`place`](Self::place).
+    pub last_place: Option<(f64, f64)>,
     /// Whether the robot reports holding still on a Pause. A restarted fleet
     /// reads it to take back the traffic holds it no longer remembers, so a
     /// later grant resumes the robot.
@@ -1596,6 +1612,27 @@ impl RouteAnswer {
 }
 
 impl RobotInput {
+    /// Where the fleet knows the robot to stand: where it last said it did while
+    /// localized. `None` for one that never did, which stands nowhere the fleet
+    /// knows, least of all at the origin.
+    ///
+    /// Whatever is kept from other robots for where this one stands is read from
+    /// here. A robot that lost its pose, starts up or is not heard has not moved for
+    /// that, and letting its place go would send another robot into it. See ADR-103.
+    #[must_use]
+    pub fn place(&self) -> Option<(f64, f64)> {
+        self.place_now().or(self.last_place)
+    }
+
+    /// Where the robot says it stands now; `None` while it is not localized.
+    ///
+    /// Whatever sets the robot itself off is read from here: a move from a place it
+    /// is no longer sure of could lead anywhere. See ADR-103.
+    #[must_use]
+    pub fn place_now(&self) -> Option<(f64, f64)> {
+        self.localized.then_some(self.position)
+    }
+
     /// The index of the last route node the robot says it holds a release up to,
     /// whatever distance it holds past it; `None` when it does not say. See
     /// ADR-103.
@@ -1929,9 +1966,9 @@ struct DrainReading {
     /// Sim time (ms) and `SoC` the reading began at.
     at: u64,
     from: f64,
-    /// Sim time (ms) and position the robot was last heard at.
+    /// Sim time (ms) the robot was last heard at and where it then stood.
     last_ms: u64,
-    last_xy: (f64, f64),
+    last_xy: Option<(f64, f64)>,
     /// The fleet's arrival mark of the report that was
     /// ([`HandoverInput::heard_wall_ms`](crate::robot_handover::HandoverInput::heard_wall_ms)).
     last_heard: Option<i64>,
@@ -2055,6 +2092,10 @@ struct CourseChange {
     /// only it going undelivered undoes the change. Cleared once the task's try
     /// ends (see [`FleetCore::settle_course_change`]).
     by: Option<Uuid>,
+    /// Why the cancel changes the robot's route, as [`ROUTE_CHANGED_CODE`] is
+    /// noted with once the robot answers it; `None` for a change that is none
+    /// of its route.
+    why: Option<BTreeMap<String, String>>,
 }
 
 /// A robot held this tick and the robots in its way that may be idle: by
@@ -2138,6 +2179,8 @@ pub struct FleetCore {
     /// Robots standing on a link they can leave by no way without turning this
     /// tick, held out of assignment. See [`STRANDED_ON_LINK_CODE`].
     stranded: HashSet<Uuid>,
+    /// Since when (sim ms) each robot heard has not been localized.
+    not_localized_since: HashMap<Uuid, u64>,
     /// Robots off the network the fleet brings back onto it this tick, or once
     /// [`REJOIN_AFTER_AUTO_MS`] has passed: no stranded or off-graph alarm
     /// stands for them while it does. See ADR-107.
@@ -2318,6 +2361,12 @@ pub struct FleetCore {
     /// robot has not been heard since, each with the sim time (ms) past which
     /// the way is let go; `None` until the hand-over is in.
     unheard_restored: HashMap<Uuid, Option<u64>>,
+    /// Where each robot is known to stand, for the next run of the fleet to read
+    /// back (see [`FleetCore::keep_places`]).
+    places_kept: HashMap<Uuid, (f64, f64)>,
+    /// The robots heard driving a way as the latest tick began: the way is kept for the
+    /// next run, and no place, which would be behind them by the time it is read.
+    driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see
     /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
     /// since, each with the sim time (ms) past which the moves are let go;
@@ -2802,6 +2851,9 @@ mod views;
 mod wait_rings;
 
 pub use congestion::BusyWeights;
+
+#[cfg(test)]
+mod place_tests;
 
 #[cfg(test)]
 mod traffic_bench;

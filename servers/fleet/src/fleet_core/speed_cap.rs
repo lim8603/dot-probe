@@ -678,7 +678,7 @@ impl FleetCore {
             return None;
         }
         let (from, to) = (&route[next - 1], &route[next]);
-        let (x, y) = holder.position;
+        let (x, y) = holder.place_now()?;
         let at = standing_on(&world.graph, &(from.clone(), to.clone()), x, y)?.from_m;
         if at > world.graph.node_arrival_radius() {
             return None;
@@ -705,7 +705,7 @@ impl FleetCore {
     ) -> Option<(f64, f64)> {
         let (route, next) = self.route_now(holder)?;
         let (from, to) = (&route[next - 1], &route[next]);
-        let (x, y) = holder.position;
+        let (x, y) = holder.place_now()?;
         let at = standing_on(&world.graph, &(from.clone(), to.clone()), x, y)?.from_m;
         let last = self
             .releases

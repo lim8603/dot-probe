@@ -200,10 +200,20 @@ impl OurRobot {
 
     /// Its power comes back: a new boot, with what the disk held.
     pub(super) fn power_on(&self) {
+        self.boot(STARTS_UP);
+    }
+
+    /// Its power comes back where its map shows nothing it knows: it goes on looking for
+    /// its first pose.
+    pub(super) fn power_on_off_the_map(&self) {
+        self.boot(Duration::from_hours(24));
+    }
+
+    fn boot(&self, takes: Duration) {
         let mut body = self.body();
         assert!(body.on.is_none(), "its power is on");
         body.note("has its power back");
-        body.start(STARTS_UP);
+        body.start(takes);
         if body.seat.is_some() && !body.out_of_reach {
             body.connect(false);
         }
@@ -487,8 +497,14 @@ impl Body {
     fn frame(&self, alarms: &ActiveAlarms) -> pb::RobotState {
         let on = self.on.as_ref().expect("its power is on");
         let alarms = self.standing_alarms(alarms);
+        // Its odometry starts at the origin, until its first pose is found.
+        let pose = if on.duty.localized {
+            self.pose
+        } else {
+            Pose::ORIGIN
+        };
         let seen = Observed {
-            pose: self.pose,
+            pose,
             velocity: RobotVelocity {
                 vx: self.speed,
                 ..RobotVelocity::ZERO

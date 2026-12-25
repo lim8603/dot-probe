@@ -314,7 +314,6 @@ impl Play {
         };
         let mut bench = Bench::new(site, robots, log);
         bench.chargers.extend(chargers);
-        bench.tells_places = true;
         Self {
             out_of_reach: vec![false; serials.len()],
             by_hand,

@@ -28,8 +28,8 @@ enum Routed {
     /// Every route runs through idle robots with no wait node to go to, these.
     BehindIdle(TaskSpec, Vec<Uuid>),
     /// Its robot may not be sent now: it stands off every node with the way to the
-    /// node it would drive to first held (see [`FleetCore::first_leg_held`]), or
-    /// has not announced its boot (see [`may_be_sent`]).
+    /// node it would drive to first held (see [`FleetCore::first_leg_held`]), has
+    /// not announced its boot (see [`may_be_sent`]), or is not localized.
     NotYet(TaskSpec),
 }
 
@@ -146,7 +146,6 @@ impl FleetCore {
             } else {
                 self.plan_from(input, task_uuid, &target)
             };
-            let (x, y) = input.position;
             // Its route index points into a route the fleet does not know, so
             // only standing at the last node counts as the end.
             let at_end = |route: &[String]| {
@@ -154,7 +153,8 @@ impl FleetCore {
                     && self
                         .world
                         .as_ref()
-                        .and_then(|world| world.node_at(x, y))
+                        .zip(input.place())
+                        .and_then(|(world, (x, y))| world.node_at(x, y))
                         .is_some_and(|at| route.last().is_some_and(|end| end == at))
             };
             let sent_again = !kept && drives_by_release(input);
@@ -187,12 +187,12 @@ impl FleetCore {
                             robot_id,
                             task_uuid,
                             route,
-                            input.position,
+                            input.place(),
                             attempt,
                             sent,
                         );
                     } else {
-                        self.take_unheard_route(robot_id, task_uuid, route, input.position);
+                        self.take_unheard_route(robot_id, task_uuid, route, input.place());
                     }
                     self.take_back_pause(input);
                 }
@@ -252,20 +252,22 @@ impl FleetCore {
     }
 
     /// Takes the Pause `input`'s robot reports holding, as its route is taken
-    /// back, as one of traffic's: kept while a zone lies ahead, so a later
-    /// grant resumes it, and let go at once where none does.
+    /// back, as one of traffic's: kept while a zone lies ahead, or may as the
+    /// robot never said where it stands, so a later grant resumes it, and let go
+    /// at once where none does.
     pub(super) fn take_back_pause(&mut self, input: &RobotInput) {
         if !input.paused {
             return;
         }
         let robot_id = input.robot_id;
-        let (x, y) = input.position;
         let progress = self.route_progress(input);
         let zone_ahead = match (self.world.as_ref(), self.routes.get(&robot_id)) {
             (Some(world), Some(route)) => progress.is_some_and(|progress| {
-                !world
-                    .next_hop_zones(route, x, y, &world.zones_of(x, y), progress)
-                    .is_empty()
+                input.place().is_none_or(|(x, y)| {
+                    !world
+                        .next_hop_zones(route, x, y, &world.zones_of(x, y), progress)
+                        .is_empty()
+                })
             }),
             _ => false,
         };
@@ -889,9 +891,9 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 return Routed::Planned(spec);
             };
-            if !may_be_sent(input) {
+            let Some(from) = input.place_now().filter(|_| may_be_sent(input)) else {
                 return Routed::NotYet(spec);
-            }
+            };
             let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
@@ -911,7 +913,7 @@ impl FleetCore {
             let joined = link_from.filter(|_| joins_links(input));
             self.keep_round_doors(world, spec.task_id, &mut req);
             let toward = world.lane_links_toward(&self.standing_nodes(robot_id, inputs));
-            Some((req, toward, input.position, joined))
+            Some((req, toward, from, joined))
         };
         let Some((req, toward, from, joined)) = req else {
             return Routed::Planned(spec);
@@ -1053,7 +1055,7 @@ impl FleetCore {
             .iter()
             .find(|input| input.robot_id == robot_id && drives_by_release(input))
             .zip(self.world.as_ref())
-            .map(|(input, world)| world.first_release(input, &spec, waypoints, &holds));
+            .map(|(input, world)| world.first_release(input, from, &spec, waypoints, &holds));
         // Sent again on the same route, the robot may hold the release of an earlier
         // send, which another robot's holds since do not take back.
         let held = self.releases.get(&robot_id).cloned();

@@ -3764,6 +3764,17 @@ impl FleetRuntime {
         }
     }
 
+    /// Where the robot of `snapshot` is known to stand: where its reports last said it
+    /// did while localized, or before a restart if they have not. A robot no roster
+    /// names any more is not kept its place of before the restart: people took it off.
+    pub(crate) fn place_of(&self, snapshot: &RobotSnapshot) -> Option<(f64, f64)> {
+        let robot = snapshot.robot_id;
+        let named = !self.roster_heard || self.declared_capabilities.contains_key(&robot);
+        snapshot
+            .last_place
+            .or_else(|| self.core.place_kept(robot).filter(|_| named))
+    }
+
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
     /// task events — the shape [`FleetCore::begin_tick`] needs minus the per-tick
     /// event drain. The tick fills `task_events` in afterward; the console order
@@ -3789,6 +3800,7 @@ impl FleetRuntime {
                         && !report.snapshot.charge_old,
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
+                    last_place: self.place_of(&report.snapshot),
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
@@ -4937,6 +4949,7 @@ mod tests {
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
             position: (14.0, 30.0),
             localized: true,
+            last_place: None,
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
@@ -5047,6 +5060,7 @@ mod tests {
             battery_said: true,
             position: (14.0, 30.0),
             localized: true,
+            last_place: None,
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
@@ -5544,6 +5558,33 @@ mod tests {
                 .has(capability::LOAD_HANDLING)
         );
         assert!(runtime.handles[0].capabilities.has(capability::NAVIGATION));
+    }
+
+    /// The place a restart read back of a robot not heard since is kept for it while a
+    /// roster names the robot, and not once people took it off.
+    #[tokio::test]
+    async fn a_place_read_back_goes_with_the_robots_declaration() {
+        let mut runtime = runtime();
+        let id = Uuid::new_v4();
+        runtime.restore(crate::persist::FleetPersistSnapshot {
+            fleet_state: vec![crate::persist::FleetStateRow {
+                robot_id: id,
+                kind: "last_place".to_owned(),
+                body: serde_json::json!({"x": 4.0, "y": 2.0}),
+            }],
+            ..crate::persist::FleetPersistSnapshot::default()
+        });
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-1"));
+        let mut placed = |roster: Vec<RobotDeclaration>| {
+            runtime.apply_robot_roster("sol-1", roster, None);
+            let robot = &runtime.robot_states()[0];
+            assert!(!robot.heard);
+            robot.place()
+        };
+        let declared = declare("R-1", id, &[capability::NAVIGATION]);
+        assert_eq!(placed(declared), Some((4.0, 2.0)));
+        assert_eq!(placed(Vec::new()), None);
     }
 
     /// The same hash twice does nothing — that is what lets master-data saves

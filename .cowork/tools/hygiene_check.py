@@ -36,6 +36,13 @@ RECORDS = (
     "/templates/",
     "design_briefs_retired.md",
 )
+# 남은 일의 항목을 늘어놓는 문서 — H11 이 `NNN-N` 꼴 번호를 잰다.
+ITEM_DOCUMENTS = (
+    posixpath.join(IMPL, "remaining_work.md"),
+    posixpath.join(IMPL, "execution_plan.md"),
+    posixpath.join(IMPL, "task_registry.md"),
+    STATE,
+)
 # 상태 문서 활성 표의 한 칸 · 「다음 시작점」 한 문단이 이보다 길면 지난 서사가 쌓인 것이다.
 CELL_LIMIT = 700
 PARAGRAPH_LIMIT = 2500
@@ -336,8 +343,21 @@ def check_slice_names(rows):
     글자(S1b · S5a)나 하이픈(T1b-1)을 붙이면 「앞 조각에 딸린 일」처럼 읽혀 순서와 몫이 흐려진다
     (Master #545 「S5a, S5b 등 만들지 말고 S5, S6 처럼」 · 「이미 지나간것도 고쳐놓고」). 모든 Task 문서의
     조각 표 첫 칸을 잰다. 옛 이름은 문서 머리의 대응 한 줄에만 남는다.
+
+    남은 일 목록 · 계획서 · 원장 · 상태 문서가 `216-3` 꼴의 번호를 새로 만드는 것도 같은 어긋남이다
+    (#634) — 항목은 `TASK-216 S6` 으로 적는다. 앞 세 자리가 원장의 Task 인 것만 세므로 날짜 · 규격
+    번호는 걸리지 않고, 리뷰 지적 번호(`RV-103-01`)와 요청 번호는 앞말로 거른다.
     """
     out = []
+    item = re.compile(r"(?<![0-9.])(?<!RV-)(?<!REQ-)([0-9]{3})-([0-9]{1,2})(?![0-9-])")
+    for path in ITEM_DOCUMENTS:
+        if not os.path.exists(path):
+            continue
+        for number, line in enumerate(read(path).split("\n"), 1):
+            for m in item.finditer(line):
+                if f"TASK-{m.group(1)}" in rows:
+                    where = posixpath.relpath(path, COWORK)
+                    out.append(("E", "H11", f"{where}:{number} {m.group(0)} — 항목은 `TASK-{m.group(1)} S…`(Task 문서의 단계)"))
     pattern = re.compile(r"^\|\s*\**\s*([STP]\d+[a-z](?:-\d+)?|[STP]\d+-\d+)\b")
     for path in sorted(glob.glob(".cowork/04_implementation/tasks/TASK-*.md")):
         name = posixpath.basename(path.replace("\\", "/"))

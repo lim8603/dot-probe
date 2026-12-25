@@ -41,7 +41,6 @@ use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{RouteGraph, RouteLink, RouteNode};
-use serde_json::json;
 use uuid::Uuid;
 
 use crate::clock;
@@ -50,7 +49,6 @@ use crate::fleet_core::{
 };
 use crate::host_queue::QueuedHost;
 use crate::payload_hold::Settlement;
-use crate::persist::FleetStateRow;
 use crate::runtime::{FleetRuntime, WorldInstall};
 use crate::session::RobotSession;
 use crate::site_policy::AppliedPolicy;
@@ -67,6 +65,7 @@ mod random;
 mod robot;
 mod scenes;
 mod scenes_ours;
+mod scenes_places;
 mod vda;
 mod wire;
 mod witness;
@@ -177,9 +176,6 @@ struct Bench {
     /// By unfinished order: all that shows it move, and since when it is the same with no
     /// alarm about it.
     unmoved: HashMap<String, (String, Instant)>,
-    /// A fleet run is told where each robot stands that the ledger has no way of. See
-    /// [`Self::stood_places`].
-    tells_places: bool,
     /// The fleet may give work up: fail it, or hold it for a person.
     may_give_up: bool,
     /// Moves the robots, whether a fleet runs or not.
@@ -223,7 +219,6 @@ impl Bench {
             withdrawn: BTreeSet::new(),
             settled: BTreeSet::new(),
             unmoved: HashMap::new(),
-            tells_places: false,
             may_give_up: false,
             legs,
         }
@@ -245,12 +240,7 @@ impl Bench {
         self.ledger.connect(&host);
         fleet.set_host(Box::new(host.clone()));
         fleet.set_claim_window_ms(DEFAULT_CLAIM_WINDOW_MS);
-        let mut kept = self.ledger.read_back();
-        if self.tells_places {
-            let places = self.stood_places(&kept.fleet_state);
-            kept.fleet_state.extend(places);
-        }
-        fleet.restore(kept);
+        fleet.restore(self.ledger.read_back());
         fleet.retire_on_commit();
         self.run = Some(Run { fleet, host });
         self.tick().await;
@@ -283,49 +273,6 @@ impl Bench {
         self.fleet().apply_policy(policy);
         self.tick().await;
         self.fleet().begin_service(SOLUTION).expect("serves");
-    }
-
-    /// The place of each robot that `known` holds no way of, as a way of the node it
-    /// stands at or the link it stands on.
-    ///
-    // FIXME: the ledger keeps no place of a robot that stands with no way, so a fleet
-    // started anew lets others drive into it until it is heard - have the random runs not
-    // set `tells_places`. This stands in for that row, for them to show what else breaks.
-    fn stood_places(&self, known: &[FleetStateRow]) -> Vec<FleetStateRow> {
-        let has_way = |robot: Uuid| {
-            let mut rows = known.iter();
-            rows.any(|row| row.robot_id == robot && row.kind == "unheard_way")
-        };
-        let place = |id: &str| {
-            let mut nodes = self.site.nodes.iter();
-            let node = nodes.find(|node| node.id == id).expect("a node");
-            (node.position.x, node.position.y)
-        };
-        let far = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
-        let robots = self.robots.iter().filter(|robot| !has_way(robot.id()));
-        robots
-            .filter_map(|robot| {
-                let at = robot.standing();
-                // How much longer the way over the robot is than the link itself.
-                let aside = |link: &&RouteLink| {
-                    let (from, to) = (place(&link.from), place(&link.to));
-                    far(from, at) + far(at, to) - far(from, to)
-                };
-                let mut links: Vec<&RouteLink> = self.site.links.iter().collect();
-                links.sort_by(|a, b| aside(a).total_cmp(&aside(b)));
-                let on = links.first()?;
-                let mut route = vec![on.from.clone(), on.to.clone()];
-                if let Some(end) = route.iter().find(|end| far(place(end), at) < 0.3) {
-                    route = vec![end.clone()];
-                }
-                let until = route.len() - 1;
-                Some(FleetStateRow {
-                    robot_id: robot.id(),
-                    kind: "unheard_way".to_owned(),
-                    body: json!({"task": Uuid::new_v4(), "route": route, "until": until}),
-                })
-            })
-            .collect()
     }
 
     /// Cuts the fleet run off as a power cut would: nobody is told, and what was on its

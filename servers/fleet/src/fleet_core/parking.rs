@@ -133,13 +133,10 @@ impl FleetCore {
     /// with no handshake under way. See ADR-094. So is a node a move may not end
     /// on, and one inside a zone routes keep out of.
     fn park_node_for(&self, input: &RobotInput) -> Option<String> {
-        if !input.localized {
-            return None;
-        }
+        let (x, y) = input.place_now()?;
         let next = &self.reserved_world.as_ref()?.world.graph;
         let world = self.world.as_ref()?;
         let current = &world.graph;
-        let (x, y) = input.position;
         let tolerance = self.off_graph_tolerance(input);
         if next.distance_to_network(x, y)? <= tolerance {
             return None;
@@ -329,11 +326,11 @@ impl FleetCore {
         waiting: Uuid,
         inputs: &[RobotInput],
     ) -> Vec<String> {
-        let (x, y) = input.position;
         self.world
             .as_ref()
             .zip(inputs.iter().find(|i| i.robot_id == waiting))
             .and_then(|(world, waiting)| {
+                let (x, y) = input.place()?;
                 let place = world.node_at(x, y)?;
                 let (from, _) = world.start_toward(waiting, place)?;
                 world
@@ -527,8 +524,9 @@ impl FleetCore {
         // The nodes other robots keep, as `keeps` judges it, each found once.
         let kept: HashSet<&str> = inputs
             .iter()
-            .filter(|other| other.robot_id != input.robot_id && other.localized)
-            .filter_map(|other| world.nearest_node_id(other.position.0, other.position.1))
+            .filter(|other| other.robot_id != input.robot_id)
+            .filter_map(RobotInput::place)
+            .filter_map(|(x, y)| world.nearest_node_id(x, y))
             .collect();
         let taken = |id: &str| {
             kept.contains(id)
@@ -745,8 +743,8 @@ impl FleetCore {
 
     /// Whether `input`'s robot stands on a plain node it may be left at.
     fn rests(&self, input: &RobotInput) -> bool {
-        let (x, y) = input.position;
-        self.world.as_ref().is_some_and(|world| {
+        let world = self.world.as_ref().zip(input.place_now());
+        world.is_some_and(|(world, (x, y))| {
             world
                 .node_at(x, y)
                 .and_then(|at| world.graph.get_node(at))
@@ -759,7 +757,9 @@ impl FleetCore {
     /// Whether a held robot would have `input`'s robot moved aside, to whatever
     /// node its way leaves (see [`Self::push_idle_blockers`]).
     fn may_be_moved_aside(&self, input: &RobotInput, inputs: &[RobotInput]) -> bool {
-        let (x, y) = input.position;
+        let Some((x, y)) = input.place_now() else {
+            return false;
+        };
         self.site.give_way_to == GiveWayTo::FreeNode
             && self
                 .aside_place(input, inputs, &BTreeSet::new(), |world, n| {
@@ -792,11 +792,11 @@ impl FleetCore {
         busy: &HashSet<Uuid>,
     ) -> Option<Uuid> {
         let world = self.world.as_ref()?;
+        let from = input.place_now()?;
         let mut standing: Vec<(f64, Uuid, String)> = inputs
             .iter()
             .filter(|other| {
                 other.robot_id != input.robot_id
-                    && other.localized
                     && other.model_id != input.model_id
                     && Self::park_candidate(other, busy)
                     && !given.contains(&other.robot_id)
@@ -804,7 +804,8 @@ impl FleetCore {
                     && !self.laden.contains(&other.robot_id)
             })
             .filter_map(|other| {
-                let at = world.node_at(other.position.0, other.position.1)?;
+                let (x, y) = other.place_now()?;
+                let at = world.node_at(x, y)?;
                 let node = world.graph.get_node(at)?;
                 let waits_there = world
                     .wait_nodes
@@ -812,8 +813,7 @@ impl FleetCore {
                     .is_ok()
                     && world.wait_tier(node, input.model_id.as_deref()).is_some();
                 waits_there.then(|| {
-                    let away = (node.position.x - input.position.0)
-                        .hypot(node.position.y - input.position.1);
+                    let away = (node.position.x - from.0).hypot(node.position.y - from.1);
                     (away, other.robot_id, at.to_owned())
                 })
             })
@@ -842,15 +842,11 @@ impl FleetCore {
 
     /// Whether `input`'s robot stands on a wait node its model may wait on.
     fn on_a_wait_node(&self, input: &RobotInput) -> bool {
-        let Some(world) = self.world.as_ref() else {
+        let Some((world, (x, y))) = self.world.as_ref().zip(input.place_now()) else {
             return false;
         };
-        if !input.localized {
-            return false;
-        }
         // Standing on a node is having reached it, and a robot has reached only
         // the node it stands at.
-        let (x, y) = input.position;
         world
             .node_at(x, y)
             .filter(|at| {
@@ -993,7 +989,7 @@ impl FleetCore {
         sorted.sort_unstable_by_key(|i| i.robot_id);
         for input in sorted {
             let robot = input.robot_id;
-            let at = world.node_at(input.position.0, input.position.1);
+            let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
             let nowhere = self.unpushed.contains(&robot)
                 || (self.wait_retry.contains_key(&robot)
                     && !self.may_step_aside.contains(&robot)
@@ -1002,7 +998,7 @@ impl FleetCore {
                     .stood_in_the_way
                     .get(&robot)
                     .is_some_and(|node| at == Some(node.as_str()));
-            if !nowhere || !input.localized || !Self::park_candidate(input, &busy) {
+            if !nowhere || !Self::park_candidate(input, &busy) {
                 continue;
             }
             let Some(at) = at else {
@@ -1039,7 +1035,8 @@ impl FleetCore {
                 .filter(|i| Self::park_candidate(i, &busy))
                 .filter(|i| {
                     self.stood_in_the_way.get(&i.robot_id).is_some_and(|node| {
-                        world.node_at(i.position.0, i.position.1) == Some(node.as_str())
+                        i.place()
+                            .is_some_and(|(x, y)| world.node_at(x, y) == Some(node.as_str()))
                     })
                 })
                 .map(|i| i.robot_id)
@@ -1100,7 +1097,8 @@ impl FleetCore {
                 let at = inputs
                     .iter()
                     .find(|i| i.robot_id == *holder)
-                    .and_then(|i| world?.node_at(i.position.0, i.position.1));
+                    .and_then(RobotInput::place)
+                    .and_then(|(x, y)| world?.node_at(x, y));
                 if let Some(at) = at {
                     self.stood_in_the_way.insert(*holder, at.to_owned());
                 }

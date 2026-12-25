@@ -290,7 +290,7 @@ impl FleetCore {
     /// its work, not a charger, and the count starts when the work ends.
     ///
     /// It names, as `holders`, the robots with nothing to do that stand on the
-    /// chargers it could charge at: they found nowhere to go (see
+    /// chargers it could charge at: they found nowhere to go, or stay (see
     /// [`Self::send_charged_to_wait`]), and this is the one alarm of it.
     fn charge_waiting_alarm(
         &mut self,
@@ -368,8 +368,7 @@ impl FleetCore {
             holders.sort_unstable();
             let holders = holders.join(", ");
             message = format!(
-                "{message}; {holders} stand on chargers with nothing to do and nowhere to go \
-                 — move them or free a place for them"
+                "{message}; {holders} stand on chargers with nothing to do — move them off"
             );
             params.insert("holders".to_owned(), holders);
         }
@@ -572,7 +571,7 @@ impl FleetCore {
                 at: now,
                 from: input.battery,
                 last_ms: now,
-                last_xy: input.position,
+                last_xy: input.place(),
                 last_heard: input.handover.heard_wall_ms,
                 moving_ms: 0,
             };
@@ -593,8 +592,10 @@ impl FleetCore {
             let heard = input.handover.heard_wall_ms;
             if heard.is_none() || heard != reading.last_heard {
                 let step_ms = now.saturating_sub(reading.last_ms);
-                let moved = (input.position.0 - reading.last_xy.0)
-                    .hypot(input.position.1 - reading.last_xy.1);
+                let moved = input
+                    .place()
+                    .zip(reading.last_xy)
+                    .map_or(0.0, |(now, last)| (now.0 - last.0).hypot(now.1 - last.1));
                 #[allow(
                     clippy::cast_precision_loss,
                     reason = "a step between reports is seconds of ms, far inside f64's exact range"
@@ -604,7 +605,7 @@ impl FleetCore {
                     reading.moving_ms += step_ms;
                 }
                 reading.last_ms = now;
-                reading.last_xy = input.position;
+                reading.last_xy = input.place();
                 reading.last_heard = heard;
             }
             let elapsed = now.saturating_sub(reading.at);

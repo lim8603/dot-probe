@@ -196,10 +196,9 @@ impl FleetCore {
     /// [`Self::charger_stands`] as [`Self::stands_on`] judges it, the node the
     /// robot stands at read once for all of them.
     pub(super) fn on_a_charger(&self, input: &RobotInput) -> bool {
-        if !input.localized {
+        let Some((x, y)) = input.place_now() else {
             return false;
-        }
-        let (x, y) = input.position;
+        };
         let world = self.world.as_ref();
         let at = world.and_then(|w| w.node_at(x, y));
         self.charger_stands
@@ -516,11 +515,11 @@ impl FleetCore {
         };
         let waits = cycle.stage == ChargeStage::Docking
             && input.reported_executing != Some(cycle.charge_task);
-        if !waits || !input.localized {
+        let Some(at) = input.place_now().filter(|_| waits) else {
             return false;
-        }
-        let (x, y) = *cycle.docked_at.get_or_insert(input.position);
-        let left = (input.position.0 - x).hypot(input.position.1 - y) > LEFT_CHARGER_M;
+        };
+        let (x, y) = *cycle.docked_at.get_or_insert(at);
+        let left = (at.0 - x).hypot(at.1 - y) > LEFT_CHARGER_M;
         if left {
             tracing::info!(robot = %input.robot_id, charger = %cycle.charger, "the robot is no longer at the charger it was to charge at: the charger is let go, and the robot sent again");
         }
@@ -556,7 +555,7 @@ impl FleetCore {
             dock_xy,
             step,
             releasing_since_ms: None,
-            docked_at: in_place.then_some(input.position),
+            docked_at: input.place_now().filter(|_| in_place),
             charging_from: None,
             for_work: false,
             rise_from: None,
@@ -619,10 +618,9 @@ impl FleetCore {
     /// charging where it stands, leaving a charger — since driving is skipped on
     /// it. A robot that does not know where it is stands nowhere.
     pub(super) fn stands_on(&self, input: &RobotInput, node: Option<&str>, xy: (f64, f64)) -> bool {
-        if !input.localized {
+        let Some((x, y)) = input.place_now() else {
             return false;
-        }
-        let (x, y) = input.position;
+        };
         match (node, self.world.as_ref()) {
             (Some(node), Some(world)) => world.reached(node, x, y),
             _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
@@ -632,12 +630,12 @@ impl FleetCore {
     /// Whether `input`'s robot keeps a place from other robots: `node` is the
     /// node nearest it, or without a world it is within [`CHARGER_STAND_M`] of
     /// `xy`. Wider than [`stands_on`](Self::stands_on) on purpose: a robot on
-    /// its way onto or off a place still holds it.
+    /// its way onto or off a place still holds it, and so does one that no longer
+    /// knows where it is.
     fn keeps(&self, input: &RobotInput, node: Option<&str>, xy: (f64, f64)) -> bool {
-        if !input.localized {
+        let Some((x, y)) = input.place() else {
             return false;
-        }
-        let (x, y) = input.position;
+        };
         match (node, self.world.as_ref()) {
             (Some(node), Some(world)) => world.nearest_node_id(x, y) == Some(node),
             _ => (x - xy.0).hypot(y - xy.1) <= CHARGER_STAND_M,
@@ -741,8 +739,9 @@ impl FleetCore {
         let kept: HashSet<&str> = self.world.as_ref().map_or_else(HashSet::new, |world| {
             inputs
                 .iter()
-                .filter(|other| other.robot_id != input.robot_id && other.localized)
-                .filter_map(|other| world.nearest_node_id(other.position.0, other.position.1))
+                .filter(|other| other.robot_id != input.robot_id)
+                .filter_map(RobotInput::place)
+                .filter_map(|(x, y)| world.nearest_node_id(x, y))
                 .collect()
         });
         let charging_at: HashSet<String> = self
@@ -816,7 +815,7 @@ impl FleetCore {
         // but those its last charge ended at, the search goes on to the first
         // one that can be gone to, or the robot would try the near ones in turn
         // and never that one.
-        let (x, y) = input.position;
+        let (x, y) = input.place_now()?;
         let line = |xy: (f64, f64)| (xy.0 - x).hypot(xy.1 - y);
         free.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| line(a.4).total_cmp(&line(b.4))));
         let mut soonest: Vec<f64> = Vec::with_capacity(CHARGERS_ROUTED);
@@ -874,7 +873,7 @@ impl FleetCore {
         };
         let travel = world.travel(&Reach::of(input));
         let first = world.graph.get_node(&ahead[0])?;
-        let (x, y) = input.position;
+        let (x, y) = input.place()?;
         let lead = (first.position.x - x).hypot(first.position.y - y);
         let on = world.graph.time_along(ahead, &travel)?;
         Some(lead / travel.cruise_mps + on)
@@ -1046,9 +1045,11 @@ impl FleetCore {
         {
             return Vec::new();
         }
+        let Some((x, y)) = taker.place_now() else {
+            return Vec::new();
+        };
         self.handover_checked.insert(taker.robot_id, now);
         let pace = self.trip_pace(taker);
-        let (x, y) = taker.position;
         let mut givers: Vec<(Uuid, ChargerId, String, f64)> = self
             .charge_assignments
             .iter()

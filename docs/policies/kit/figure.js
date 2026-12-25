@@ -9,9 +9,9 @@
 var PK = (function () {
   var uid = 0, redraws = [];
 
-  /* Korean unless the reader chose English; the choice is kept where storage works. */
-  var lang = "ko";
-  try { if (location.hash === "#en" || localStorage.getItem("pk-lang") === "en") lang = "en"; } catch (e) { }
+  /* English unless the reader chose Korean; the choice is kept where storage works. */
+  var lang = "en";
+  try { if (location.hash === "#ko" || localStorage.getItem("pk-lang") === "ko") lang = "ko"; } catch (e) { }
 
   /* Picks the string for the current language. Call it at draw time, not once at load. */
   function t(ko, en) { return lang === "en" ? en : ko; }

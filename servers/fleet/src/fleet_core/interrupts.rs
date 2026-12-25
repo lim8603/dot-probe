@@ -2,11 +2,11 @@
 //! moves, course changes and reroutes.
 
 use super::{
-    BTreeSet, CapabilityId, ChargeCommand, ClosedHop, CourseChange, EndReason, FleetCore, GiveWay,
-    HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
-    ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent,
-    RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState,
-    Uuid, WaitedFor, alarm_params, drives_by_release, stopping_way_by,
+    BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, CourseChange, EndReason, FleetCore,
+    GiveWay, HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
+    ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, ROUTE_CHANGED_CODE, RobotInput,
+    RobotTaskEvent, RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task,
+    TaskId, TaskState, Uuid, WaitedFor, alarm_params, drives_by_release, stopping_way_by,
 };
 
 impl FleetCore {
@@ -170,8 +170,8 @@ impl FleetCore {
         if release.until + 1 >= route.len() {
             return None;
         }
-        let (x, y) = input.position;
-        Some(world.node_at(x, y) == route.get(release.until).map(String::as_str))
+        let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
+        Some(at.is_some_and(|at| at == route[release.until]))
     }
 
     /// Whether the fleet may change `input`'s robot's course of its own accord
@@ -188,8 +188,8 @@ impl FleetCore {
         let Some(change) = self.changed_at.get(&input.robot_id) else {
             return true;
         };
-        let (x, y) = input.position;
-        let here = self.world.as_ref().and_then(|world| world.node_at(x, y));
+        let world = self.world.as_ref().zip(input.place());
+        let here = world.and_then(|(world, (x, y))| world.node_at(x, y));
         if here.is_some_and(|here| here != change.node) {
             return true;
         }
@@ -211,7 +211,15 @@ impl FleetCore {
             event,
             RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
         ) {
-            self.settle_course_change(input.robot_id, event.task_id());
+            let why = self.settle_course_change(input.robot_id, event.task_id());
+            // One that ended its work before the cancel reached it drove the
+            // route it had.
+            if let Some(why) = why
+                && matches!(event, RobotTaskEvent::TaskFailed { error, .. }
+                    if error == probe_fleet_interface::CANCELLED)
+            {
+                self.note_route_changed(input.robot_id, why);
+            }
         }
         self.is_stale_failure(event)
             || self.take_late_event(input.robot_id, event)
@@ -225,15 +233,58 @@ impl FleetCore {
 
     /// Settles the course change of `robot` that `task`'s cancel made, now
     /// that the robot reports the task's try ended: the change stands, and no
-    /// cancel of the task that goes undelivered later undoes it.
-    pub(super) fn settle_course_change(&mut self, robot: Uuid, task: Uuid) {
-        if let Some(change) = self
+    /// cancel of the task that goes undelivered later undoes it. Returns why the
+    /// cancel was to change the robot's route, the first time it is answered.
+    pub(super) fn settle_course_change(
+        &mut self,
+        robot: Uuid,
+        task: Uuid,
+    ) -> Option<BTreeMap<String, String>> {
+        let change = self
             .changed_at
             .get_mut(&robot)
-            .filter(|change| change.by == Some(task))
-        {
-            change.by = None;
+            .filter(|change| change.by == Some(task))?;
+        change.by = None;
+        change.why.take()
+    }
+
+    /// Notes on the timeline that `robot`'s route was changed on its way, `why`
+    /// being the values [`ROUTE_CHANGED_CODE`] is worded with.
+    pub(super) fn note_route_changed(&mut self, robot: Uuid, why: BTreeMap<String, String>) {
+        self.note_event(
+            &robot.to_string(),
+            ROUTE_CHANGED_CODE,
+            "Caution",
+            "the robot was sent on by another route".to_owned(),
+            why,
+        );
+    }
+
+    /// [`Self::note_course_change`] by the cancel of `task`, which changes the
+    /// robot's route because of `why` (see [`ROUTE_CHANGED_CODE`]).
+    pub(super) fn change_route(
+        &mut self,
+        input: &RobotInput,
+        task: Uuid,
+        why: BTreeMap<String, String>,
+    ) {
+        self.note_course_change(input, Some(task));
+        if let Some(change) = self.changed_at.get_mut(&input.robot_id) {
+            change.why = Some(why);
         }
+    }
+
+    /// The robots of `robots` as people read them, by the serial of each that
+    /// has one.
+    pub(super) fn names_of(robots: &[Uuid], inputs: &[RobotInput]) -> String {
+        let name = |robot: &Uuid| {
+            inputs
+                .iter()
+                .find(|i| i.robot_id == *robot)
+                .and_then(|i| i.serial_number.clone())
+                .unwrap_or_else(|| robot.to_string())
+        };
+        robots.iter().map(name).collect::<Vec<_>>().join(", ")
     }
 
     /// Records that the fleet changes `input`'s robot's course now, at the
@@ -243,8 +294,8 @@ impl FleetCore {
     /// is a robot that would have stood for good, and their count is what
     /// holding changes back at a node costs.
     pub(super) fn note_course_change(&mut self, input: &RobotInput, by: Option<Uuid>) {
-        let (x, y) = input.position;
-        let Some(node) = self.world.as_ref().and_then(|world| {
+        let world = self.world.as_ref().zip(input.place());
+        let Some(node) = world.and_then(|(world, (x, y))| {
             world
                 .node_at(x, y)
                 .or_else(|| world.nearest_node_id(x, y))
@@ -270,6 +321,7 @@ impl FleetCore {
                 since: now,
                 theta: input.theta,
                 by,
+                why: None,
             },
         );
     }
@@ -286,8 +338,8 @@ impl FleetCore {
                 .iter()
                 .find(|i| i.robot_id == *robot)
                 .is_some_and(|input| {
-                    let (x, y) = input.position;
-                    world.node_at(x, y).is_none_or(|here| here == change.node)
+                    let here = input.place().and_then(|(x, y)| world.node_at(x, y));
+                    here.is_none_or(|here| here == change.node)
                 })
         });
     }
@@ -867,7 +919,14 @@ impl FleetCore {
             }
             tracing::warn!(%robot, %task, off = ?keep_off, "robots stand in a robot's way with no way on: its task is sent round them");
             self.reroute_cancels.insert(task, keep_off);
-            self.note_course_change(input, Some(task));
+            let holders = self.holders_of_wait(robot);
+            let stopped = holders.iter().any(|holder| self.has_stopped(*holder));
+            let variant = if stopped { "stopped" } else { "robots" };
+            let why = alarm_params([
+                ("variant", variant.to_owned()),
+                ("holders", Self::names_of(&holders, inputs)),
+            ]);
+            self.change_route(input, task, why);
             cancels.push(InterruptIntent {
                 robot_id: robot,
                 interrupt: Interrupt::CancelTask { task_id: task },
@@ -883,7 +942,8 @@ impl FleetCore {
         let world = self.world.as_ref();
         inputs
             .iter()
-            .filter_map(|i| world?.node_at(i.position.0, i.position.1))
+            .filter_map(RobotInput::place)
+            .filter_map(|(x, y)| world?.node_at(x, y))
             .map(str::to_owned)
             .collect()
     }
@@ -1095,7 +1155,11 @@ impl FleetCore {
                 continue;
             }
             tracing::warn!(%robot, %task, %from, %to, ?zone, "a link ahead of a robot was switched off, or closed by a zone switched on: its move is cancelled to keep off it");
-            self.note_course_change(input, Some(task));
+            let variant = if zone.is_some() { "zone" } else { "link" };
+            let mut why =
+                alarm_params([("variant", variant.to_owned()), ("from", from), ("to", to)]);
+            why.extend(zone.map(|zone| ("zone".to_owned(), zone)));
+            self.change_route(input, task, why);
             cancels.push(InterruptIntent {
                 robot_id: robot,
                 interrupt: Interrupt::CancelTask { task_id: task },
@@ -1151,12 +1215,13 @@ impl FleetCore {
         let route = self.routes.get(&input.robot_id)?;
         let head = self.route_heads.get(&input.robot_id)?;
         let first = usize::from(head.sent.starts_on_link);
+        let at = input.place()?;
         let (end, zone) = (next.max(1)..route.len()).find_map(|i| {
             if !world.drives(&route[i - 1], &route[i]) {
                 return Some((i, None));
             }
             let zone = world
-                .keeps_off_hop(route, first, input.position, i)
+                .keeps_off_hop(route, first, at, i)
                 .filter(|_| i > first)?;
             Some((i, Some(zone.to_owned())))
         })?;
@@ -1167,7 +1232,7 @@ impl FleetCore {
             on_it,
             zone,
         };
-        let (x, y) = input.position;
+        let (x, y) = at;
         if world.node_at(x, y) == Some(route[start].as_str()) {
             return Some(hop(0.0, false));
         }

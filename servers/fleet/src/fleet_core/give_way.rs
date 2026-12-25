@@ -5,7 +5,8 @@ use super::{
     BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet,
     HeldBy, HeldInTheWay, Interrupt, InterruptIntent, LadenYield, NODE_AT_SLACK_M, ParkMove, Reach,
     ReportedAlarm, RobotInput, RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS,
-    TaskState, Uuid, WaitKind, WorldContext, YieldRank, body_reach, stands_in, stands_still,
+    TaskState, Uuid, WaitKind, WorldContext, YieldRank, alarm_params, body_reach, stands_in,
+    stands_still,
 };
 
 /// How far ahead (m) of a robot stopped on its protective field a robot is
@@ -107,7 +108,8 @@ impl FleetCore {
             let standing = self
                 .world
                 .as_ref()
-                .and_then(|w| w.node_at(input.position.0, input.position.1))
+                .zip(input.place())
+                .and_then(|(w, (x, y))| w.node_at(x, y))
                 .map(str::to_owned);
             let clears = |world: &WorldContext, n: &RouteNode| {
                 let at = (n.position.x, n.position.y);
@@ -235,7 +237,6 @@ impl FleetCore {
                 continue;
             };
             if now.saturating_sub(*since) < FIELD_STOP_PUSH_AFTER_MS
-                || !input.localized
                 || !self.routes.contains_key(&input.robot_id)
             {
                 continue;
@@ -245,10 +246,10 @@ impl FleetCore {
             };
             let nearest = inputs
                 .iter()
-                .filter(|other| other.robot_id != input.robot_id && other.localized)
+                .filter(|other| other.robot_id != input.robot_id)
                 .filter_map(|other| {
                     field
-                        .ahead(other.position, body_reach(other))
+                        .ahead(other.place()?, body_reach(other))
                         .map(|along| (along, other))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -270,7 +271,7 @@ impl FleetCore {
     /// link to the next node of its route runs where the robot is, as its
     /// fields reach the way it drives there, along a curve too, and as it may
     /// drive backwards; else toward that node, or the way it faces when it
-    /// says no next node or stands on it.
+    /// says no next node or stands on it. `None` while it is not localized.
     ///
     /// `None` until the robot reports the task its route is for: its next
     /// node is an index into the route of the task it reports, and read into
@@ -281,7 +282,7 @@ impl FleetCore {
         if input.reported_executing != Some(head.task) {
             return None;
         }
-        let from = input.position;
+        let from = input.place_now()?;
         let route = self.routes.get(&input.robot_id);
         let said_next = self.said_next(input);
         let along_link = said_next
@@ -558,10 +559,9 @@ impl FleetCore {
             if self.at_port_work(input) {
                 return None;
             }
-            let (x, y) = input.position;
             // Beside the link it is held short of, a robot stands in the way off
             // a node too: on a link with no route, as one left there by a cancel.
-            let at = world.node_at(x, y);
+            let at = input.place().and_then(|(x, y)| world.node_at(x, y));
             let beside = matches!(wait.kind, WaitKind::Shadow(_));
             // One waiting to set off along a link holds the nodes at its ends.
             let setting_off = at.is_none() && self.waits_to_set_off(*holder);
@@ -633,7 +633,9 @@ impl FleetCore {
     /// In a ring a protective field closes (see [`Self::find_wait_rings`]),
     /// the one asked is the robot traffic holds inside the field, whatever way
     /// round there is: the robot stopped on its field drives on only once that
-    /// one has gone. See ADR-105.
+    /// one has gone. So it is in a ring with a robot the drive shadow stopped on a
+    /// link: the one it was stopped for is asked (see [`Self::only_these_free`]).
+    /// See ADR-105.
     pub(super) fn give_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let moves = &self.wait_moves;
         self.giving_way.retain(|robot, _| moves.contains_key(robot));
@@ -648,16 +650,9 @@ impl FleetCore {
         self.yields_undelivered
             .retain(|robot, _| waiting.contains_key(robot));
         for ring in rings {
-            // The robots traffic holds inside the field of a robot stopped on it:
-            // only they can free it, and no way round frees the stopped one.
-            let fielded: Vec<Uuid> = ring
-                .iter()
-                .filter_map(|robot| self.field_waits.get(robot))
-                .filter(|near| ring.contains(near))
-                .copied()
-                .collect();
+            let only = self.only_these_free(&ring, inputs);
             let stopped = ring.iter().any(|robot| self.has_stopped(*robot));
-            if fielded.is_empty() || stopped {
+            if only.is_empty() || stopped {
                 if !ring
                     .iter()
                     .all(|robot| self.no_way_round.contains(robot) || self.has_stopped(*robot))
@@ -684,7 +679,7 @@ impl FleetCore {
             // standing while another could free it.
             let mut ranked: Vec<(u32, YieldRank, Uuid)> = ring
                 .iter()
-                .filter(|robot| fielded.is_empty() || fielded.contains(robot))
+                .filter(|robot| only.is_empty() || only.contains(robot))
                 .filter(|robot| !self.gave_way_in_vain(**robot, inputs))
                 .filter_map(|robot| {
                     let task = self.route_heads.get(robot)?.task;
@@ -720,12 +715,13 @@ impl FleetCore {
                     off,
                 } = asked;
                 let robot = input.robot_id;
-                if fielded.is_empty() {
+                if only.is_empty() {
                     tracing::warn!(%robot, %task, %node, ?ring, "robots face each other with no way round: one gives way off the others' ways");
                 } else {
-                    tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field of the robot it waits for: it gives way off the others' ways");
+                    tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field, or on the way, of a robot stopped for it: it gives way off the others' ways");
                 }
-                self.note_course_change(input, Some(task));
+                let why = Self::why_gives_way(robot, &node, &ring, inputs);
+                self.change_route(input, task, why);
                 self.yield_cancels.insert(task, GiveWay { node, off });
                 cancels.push(InterruptIntent {
                     robot_id: robot,
@@ -740,6 +736,60 @@ impl FleetCore {
         }
         self.rings_with_no_way_aside = stood;
         cancels
+    }
+
+    /// The robots of `ring` that alone can free it: those traffic holds inside the
+    /// field of one stopped on it, and those the drive shadow stopped one on a link
+    /// for. The stopped one is sent nowhere from there, and it drives on only once
+    /// they have gone. None where no robot of the ring is stopped so.
+    ///
+    /// One the shadow stopped a robot for is asked as a robot sent round is: once it
+    /// has waited as long as the site says, where its course may change (see
+    /// [`Self::where_course_changes`]). Two stopped for each other are both on links,
+    /// where neither can be sent off, and stand for a person.
+    fn only_these_free(&self, ring: &[Uuid], inputs: &[RobotInput]) -> Vec<Uuid> {
+        let now = self.clock.sim_time_ms();
+        let may_be_asked = |robot: &Uuid| {
+            let waited = self
+                .node_wait_since
+                .get(robot)
+                .map_or(0, |(_, since)| now.saturating_sub(*since));
+            let head = self.route_heads.get(robot);
+            let input = inputs.iter().find(|input| input.robot_id == *robot);
+            waited >= self.site.reroute_after_ms
+                && !self.shadow_paused.contains_key(robot)
+                && head.zip(input).is_some_and(|(head, input)| {
+                    self.may_change_course(input, true)
+                        && self.where_course_changes(input, head.task) == Some(true)
+                })
+        };
+        let in_field = ring.iter().filter_map(|robot| self.field_waits.get(robot));
+        let on_the_way = ring
+            .iter()
+            .filter_map(|robot| self.shadow_paused.get(robot))
+            .flatten()
+            .filter(|near| may_be_asked(near));
+        in_field
+            .chain(on_the_way)
+            .filter(|near| ring.contains(near))
+            .copied()
+            .collect()
+    }
+
+    /// Why `robot` gives way at `node`: to the others of `ring`, as
+    /// [`ROUTE_CHANGED_CODE`](super::ROUTE_CHANGED_CODE) is worded.
+    fn why_gives_way(
+        robot: Uuid,
+        node: &str,
+        ring: &[Uuid],
+        inputs: &[RobotInput],
+    ) -> BTreeMap<String, String> {
+        let others: Vec<Uuid> = ring.iter().copied().filter(|r| *r != robot).collect();
+        alarm_params([
+            ("variant", "gives_way".to_owned()),
+            ("node", node.to_owned()),
+            ("holders", Self::names_of(&others, inputs)),
+        ])
     }
 
     /// The first of `ranked` with a place to give way to that its move would set
@@ -807,7 +857,9 @@ impl FleetCore {
         ) else {
             return false;
         };
-        world.node_at(input.position.0, input.position.1) == Some(change.node.as_str())
+        input
+            .place()
+            .is_some_and(|(x, y)| world.node_at(x, y) == Some(change.node.as_str()))
     }
 
     /// The way `input`'s robot would drive to `node` keeping off `off`.
@@ -842,10 +894,9 @@ impl FleetCore {
         inputs: &[RobotInput],
         ring: &[Uuid],
     ) -> bool {
-        let Some(world) = self.world.as_ref() else {
+        let Some((world, (x, y))) = self.world.as_ref().zip(input.place()) else {
             return false;
         };
-        let (x, y) = input.position;
         let window = world.release_window(route, 0);
         let ahead = world
             .route_entries(route, x, y, &world.zones_of(x, y), 0, window)
@@ -858,11 +909,8 @@ impl FleetCore {
             inputs
                 .iter()
                 .filter(|other| in_ring(&other.robot_id))
-                .any(|other| {
-                    world
-                        .zones_of(other.position.0, other.position.1)
-                        .contains(&zone)
-                })
+                .filter_map(RobotInput::place)
+                .any(|(x, y)| world.zones_of(x, y).contains(&zone))
         };
         let let_into = |zone: &str| {
             self.traffic_waits
@@ -927,7 +975,8 @@ impl FleetCore {
         let at = self
             .world
             .as_ref()
-            .and_then(|w| w.node_at(input.position.0, input.position.1))
+            .zip(input.place())
+            .and_then(|(w, (x, y))| w.node_at(x, y))
             .map(str::to_owned);
         let clear = |world: &WorldContext, n: &RouteNode| {
             at.as_deref() != Some(n.id.as_str())
