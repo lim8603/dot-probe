@@ -143,7 +143,7 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         let part = Lap::start(self.tick_times.as_ref());
         self.keep_unheard_ways(inputs);
-        self.settle_restored_own_moves(inputs);
+        self.settle_own_moves_unheard(inputs);
         self.settle_unanswered(inputs);
         // Handovers are answered even while the clock is paused: a robot that
         // connects then still learns the fleet's state, and why it is given no

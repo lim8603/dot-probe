@@ -1740,6 +1740,50 @@ fn own_moves_a_restart_read_back_for_robots_not_heard_are_let_go_after_the_claim
     );
 }
 
+/// A robot of which nothing is heard any more, on a move of the fleet's own or on its way to
+/// charge, holds a world swap and a stop for as long as it is on the roster. Taken off, it is
+/// waited for no longer, and its charger is free for another.
+#[test]
+fn own_moves_of_a_robot_taken_off_the_roster_unheard_are_let_go() {
+    for listed_still in [true, false] {
+        let (charging, moved) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(charging, 0.0, 0.0, true, 0.2, vec![])]);
+        assert!(core.charge_assignments.contains_key(&charging));
+        let to_b = |task| ParkMove {
+            task,
+            node: "B".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+            aside: false,
+        };
+        core.wait_moves.insert(moved, to_b(Uuid::new_v4()));
+        core.begin_stop(false);
+        let quiet = |robot| RobotInput {
+            silent: true,
+            ..input(robot, 0.0, 0.0, false)
+        };
+        let robots = [quiet(charging), quiet(moved)];
+        // A robot taken off may still have its channel, or none any more.
+        let inputs = if listed_still { &robots[..] } else { &[] };
+        core.begin_tick(&robots);
+        core.finish_tick();
+        assert_eq!(core.swap_blockers().charging, [charging]);
+        assert_eq!(core.swap_blockers().parking, [moved]);
+
+        core.robot_taken_off(charging, 0);
+        core.robot_taken_off(moved, 0);
+        for _ in 0..2 {
+            core.begin_tick(inputs);
+            core.finish_tick();
+        }
+        assert!(core.swap_blockers().is_empty(), "{listed_still}");
+        assert!(core.stop_drained(), "{listed_still}");
+        assert!(core.charge_assignments.is_empty(), "{listed_still}");
+        assert!(core.unheard_ways.is_empty(), "{listed_still}");
+    }
+}
+
 /// A robot told to let its work go to give way, answering only after the
 /// fleet restarted, is giving way: its answer is not the work failing,
 /// and it is moved to the wait node it was to give way at.
