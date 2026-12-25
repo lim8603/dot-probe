@@ -172,6 +172,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         task_events,
         reported_task: snapshot.current_task,
         reported_executing: snapshot.reported_executing,
+        answered: snapshot.answered,
         route_next: snapshot.route_next.and_then(|n| usize::try_from(n).ok()),
         drive: DriveNow::of(snapshot.velocity, snapshot.drive_limits.as_ref()),
         release: snapshot.release,

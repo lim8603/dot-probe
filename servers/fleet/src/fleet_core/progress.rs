@@ -30,7 +30,10 @@ impl FleetCore {
                     continue;
                 }
                 if let RobotTaskEvent::TaskFailed {
-                    task_id, handshake, ..
+                    task_id,
+                    error,
+                    handshake,
+                    ..
                 } = event
                 {
                     // Only a failure the task can take now is evidence of this run. A
@@ -53,7 +56,12 @@ impl FleetCore {
                     }) {
                         self.failed_unstarted.insert(*task_id);
                     }
-                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop {
+                    // The robot's own word counts whatever its state says by now: the
+                    // stop may have been released before the ending was heard, and one
+                    // an alarm called for reads as a fault.
+                    let cause = if input.reported_fault == RobotFaultState::EmergencyStop
+                        || error == probe_fleet_interface::EMERGENCY_STOP
+                    {
                         EndReason::EmergencyStop
                     } else {
                         EndReason::TaskFailed
@@ -250,7 +258,7 @@ impl FleetCore {
     ///
     /// The session's memory stands for the robot's word only where the robot
     /// cannot say it holds nothing. A robot whose state is full fidelity, heard
-    /// saying it runs no such task, has none: it may have rebooted without it,
+    /// saying it runs no such task since it took it, has none: it may have rebooted without it,
     /// or been cancelled off a task it no longer held, and either way no ending
     /// of the task will come to clear the memory. Left standing, the memory
     /// would tell the robot to stop work it does not have, raise
@@ -260,7 +268,7 @@ impl FleetCore {
         let task = input.reported_task?;
         (!input.silent
             && input.capabilities.has(capability::FULL_FIDELITY_STATE)
-            && input.reported_executing != Some(task)
+            && input.said_on() != Some(task)
             && self.reported_task_variant(input.robot_id, task).is_some())
         .then_some(task)
     }

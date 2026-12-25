@@ -2019,6 +2019,99 @@ async fn a_task_reaches_a_robot_only_once_the_ledger_holds_it() {
     rt.shutdown().await;
 }
 
+/// A tick as the server's loop does one: what it ends with goes to the ledger
+/// after it. Returns how many dispatches robots took.
+async fn whole_tick(rt: &mut FleetRuntime, outbox: &mut ledger_outbox::OutboxHandle) -> usize {
+    let sent = rt.tick_gated(Some(outbox)).await.dispatched;
+    let offer = rt.ledger_offer(|stamps| outbox.wants(stamps));
+    outbox.offer_stamped(offer);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    sent
+}
+
+/// An order the ledger has held since before it went away says nothing of the
+/// robot that takes it later: its work waits all the same, one tick waiting for
+/// the ledger and no more. Once the ledger answers the work goes out, and the
+/// ledger has which robot may have it by then (ADR-077).
+#[tokio::test]
+async fn work_of_an_order_held_long_before_waits_for_a_ledger_that_is_away() {
+    use probe_fleet_server::runtime::DISPATCH_COMMIT_WAIT;
+    use probe_host_interface::HostOrder;
+
+    let Some((url, pool)) = ledger().await else {
+        return;
+    };
+    let options = PgConnectOptions::from_str(&url).unwrap();
+    let proxy = Proxy::start((options.get_host().to_owned(), options.get_port())).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(Duration::from_millis(500))
+        .connect_lazy_with(options.host("127.0.0.1").port(proxy.addr.port()));
+
+    let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port, mut outbox) = ledger_outbox::spawn(&Ledger::from_pool(proxied), host.clone());
+    let mut rt = runtime(true);
+    rt.set_host(Box::new(port));
+    for _ in 0..5 {
+        whole_tick(&mut rt, &mut outbox).await;
+    }
+    // The one robot is on the first while the second waits.
+    let (first, second) = (external_id(PREFIX), external_id(PREFIX));
+    host.submit(HostOrder::moving(&first, "B"));
+    host.submit(HostOrder::moving(&second, "A"));
+    let mut sent = 0;
+    while sent == 0 || !outbox.keeps_up() {
+        sent += whole_tick(&mut rt, &mut outbox).await;
+    }
+    assert_eq!(sent, 1);
+    proxy.cut();
+    drop(rt.take_events());
+
+    let done = |rt: &mut FleetRuntime| {
+        let events = rt.take_events();
+        let mut kinds = events.iter().map(|e| serde_json::to_value(e).unwrap());
+        kinds.any(|e| e["type"] == "MissionCompleted")
+    };
+    let mut took = Vec::new();
+    let mut after = 0;
+    while after < 10 {
+        let began = std::time::Instant::now();
+        let sent = whole_tick(&mut rt, &mut outbox).await;
+        took.push(began.elapsed());
+        assert_eq!(sent, 0, "nothing says which robot has the second");
+        after += usize::from(after > 0 || done(&mut rt));
+        assert!(took.len() < 200, "the first is never done");
+    }
+    let waited = took.iter().filter(|t| **t >= DISPATCH_COMMIT_WAIT).count();
+    assert_eq!(waited, 1, "one tick waits for the ledger: {took:?}");
+
+    proxy.restore();
+    let mut sent = 0;
+    for _ in 0..200 {
+        // What the tick ends with would say the robot answered: the ledger is read before.
+        sent = rt.tick_gated(Some(&mut outbox)).await.dispatched;
+        if sent > 0 {
+            break;
+        }
+        let offer = rt.ledger_offer(|stamps| outbox.wants(stamps));
+        outbox.offer_stamped(offer);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(sent, 1, "the second goes out once the ledger answers");
+    let recorded: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM ledger.orders o \
+             JOIN ledger.fleet_state s ON s.kind = 'unanswered' \
+             WHERE o.external_id = $1 \
+               AND o.missions::text LIKE '%' || (s.body->'tasks'->>0) || '%')",
+    )
+    .bind(&second)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(recorded, "the ledger says a robot may have it");
+    rt.shutdown().await;
+}
+
 /// A ledger that has fallen behind is waited on once, not on every tick: the
 /// task stays held back while the ticks after keep their period (ADR-077
 /// Amendment 2).

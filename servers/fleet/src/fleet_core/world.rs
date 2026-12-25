@@ -1407,6 +1407,21 @@ impl WorldContext {
             .map(|(_, place)| place)
     }
 
+    /// The rest of the link a robot at `spot`, off every node, stands on that ends at
+    /// `node`: the way it drives there. `None` for a robot on no such link.
+    pub(super) fn link_onto(&self, spot: &Spot, node: &str) -> Option<Place> {
+        let links = self.links_of(spot);
+        let on = links
+            .iter()
+            .filter(|by| by.enabled && by.gap <= ON_LINK_M && by.link.1 == node)
+            .min_by(|a, b| a.gap.total_cmp(&b.gap))?;
+        Some(Place {
+            to_m: self.graph.shape(&on.link.0, &on.link.1)?.length,
+            from_m: on.along,
+            link: on.link.clone(),
+        })
+    }
+
     /// How far off a link a robot standing off every node is on it for
     /// traffic holds: the graph's default arrival radius and
     /// [`NODE_AT_SLACK_M`] more, one width for every link. It is not the

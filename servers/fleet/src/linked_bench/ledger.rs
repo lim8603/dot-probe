@@ -1,21 +1,23 @@
 //! The order ledger in memory: what the last commit wrote, as the text the
 //! database would hold it in, and nothing a fleet run had not handed over.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use probe_host_interface::{HostEndReason, HostOrder, OrderStatusReport};
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{Notify, broadcast};
+use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::fleet_core::{LedgerOffer, OrderLedgerRow};
+use crate::fleet_core::{LedgerOffer, OrderLedgerRow, SENT_RECORDS};
 use crate::host_queue::{Published, QueuedHost};
 use crate::order::{OrderSource, OrderState};
 use crate::persist::{FleetPersistSnapshot, FleetStateRow, StoredOrder};
-use crate::runtime::DispatchGate;
+use crate::runtime::{DispatchGate, Unwritten};
 
+#[derive(PartialEq)]
 struct Row {
     order_id: Uuid,
     external_id: String,
@@ -70,9 +72,25 @@ pub(super) enum Taped {
     Gone(Box<FleetPersistSnapshot>),
 }
 
+/// What a fleet run handed over and the ledger has yet to write.
+struct Handed {
+    at: Instant,
+    /// When the tick that handed it over began.
+    tick: std::time::Instant,
+    reports: Vec<OrderStatusReport>,
+    offer: LedgerOffer,
+}
+
 /// See the module.
 #[derive(Default)]
-pub(super) struct MemoryLedger {
+pub(crate) struct MemoryLedger {
+    /// How long after it is handed something the ledger holds it. What it does not hold yet
+    /// goes with the run that handed it over.
+    pub(crate) lag: Duration,
+    /// Not written yet, the first handed over first.
+    waiting: VecDeque<Handed>,
+    /// When the tick under way began, where a bench says.
+    pub(super) tick: Option<std::time::Instant>,
     /// All it was handed, from when a test asks for it on.
     pub(super) tape: Option<Vec<Taped>>,
     /// Every order ever handed over, the first first. A finished one stays.
@@ -83,8 +101,8 @@ pub(super) struct MemoryLedger {
     finished: Vec<Uuid>,
     /// What the run connected tells the upstream, written with the next commit.
     reports: Option<broadcast::Receiver<Published>>,
-    /// Every status written, the first first.
-    statuses: Vec<OrderStatusReport>,
+    /// Every status written, the first first, each with when the tick that said it began.
+    statuses: Vec<(std::time::Instant, OrderStatusReport)>,
     /// By withdrawal asked for: its order, and how many statuses stood before it.
     withdrawals: Vec<(Uuid, usize)>,
     /// The robots the last change written leaves with a payload aboard.
@@ -110,6 +128,7 @@ impl MemoryLedger {
     /// The run connected is gone, and what it had not written with it.
     pub(super) fn disconnect(&mut self) {
         self.reports = None;
+        self.waiting.clear();
         self.cut_once_written = None;
         if self.tape.is_some() {
             let holds = Box::new(self.read_back());
@@ -159,17 +178,19 @@ impl MemoryLedger {
         Arc::clone(self.cut_once_written.insert(Arc::default()))
     }
 
-    /// The last status written of `external_id`: what the upstream has heard of it,
-    /// whichever run said so.
-    pub(super) fn status_of(&self, external_id: &str) -> Option<&OrderStatusReport> {
+    /// The last status written of `external_id`, with when the tick that said it began:
+    /// what the upstream has heard of it, whichever run said so.
+    pub(super) fn status_of(
+        &self,
+        external_id: &str,
+    ) -> Option<&(std::time::Instant, OrderStatusReport)> {
         let mut last = self.statuses.iter().rev();
-        last.find(|status| status.external_id == external_id)
+        last.find(|(_, status)| status.external_id == external_id)
     }
 
-    /// Writes `offer` whole with what the upstream was told, as one transaction of the
-    /// ledger's does. Orders that waiting raised go to the event history alone, which no
-    /// restart reads.
-    pub(super) fn commit(&mut self, offer: LedgerOffer) {
+    /// Takes `offer` with what the upstream was told since the last one, to hold it once
+    /// [`Self::lag`] has passed.
+    pub(crate) fn hand_over(&mut self, offer: LedgerOffer) {
         let mut reports = Vec::new();
         while let Some(said) = &mut self.reports {
             match said.try_recv() {
@@ -178,11 +199,43 @@ impl MemoryLedger {
                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,
             }
         }
+        let at = Instant::now();
+        let tick = self.tick.unwrap_or_else(crate::clock::now);
+        self.waiting.push_back(Handed {
+            at,
+            tick,
+            reports,
+            offer,
+        });
+        self.write_due();
+    }
+
+    /// Writes what was handed over [`Self::lag`] ago or longer.
+    fn write_due(&mut self) {
+        while let Some(first) = self.waiting.front()
+            && first.at.elapsed() >= self.lag
+        {
+            let first = self.waiting.pop_front().expect("the first");
+            self.commit(first);
+        }
+    }
+
+    /// Writes an offer whole with the reports made since the one before, as one
+    /// transaction of the ledger's does. Orders that waiting raised go to the event history
+    /// alone, which no restart reads.
+    fn commit(&mut self, handed: Handed) {
+        let Handed {
+            tick,
+            reports,
+            offer,
+            ..
+        } = handed;
         self.note(|| Taped::Committed {
             reports: reports.clone(),
             offer: offer.clone(),
         });
-        self.statuses.append(&mut reports);
+        let said = reports.into_iter().map(|report| (tick, report));
+        self.statuses.extend(said);
         for mark in offer.payload_marks {
             if mark.aboard {
                 self.laden.insert(mark.robot);
@@ -205,10 +258,7 @@ impl MemoryLedger {
             }
         }
         if let Some(state) = offer.fleet_state {
-            self.fleet_state = state
-                .into_iter()
-                .map(|row| (row.robot_id, row.kind, row.body.to_string()))
-                .collect();
+            self.fleet_state = state.iter().map(text_of).collect();
         }
     }
 
@@ -262,7 +312,7 @@ impl MemoryLedger {
         let asked = asked.any(|(order, before)| {
             let mut since = self.statuses[*before..].iter();
             *order == row.order_id
-                && !since.any(|status| {
+                && !since.any(|(_, status)| {
                     status.order_id == *order
                         && status.end_reason == Some(HostEndReason::UpstreamCancel)
                 })
@@ -329,6 +379,11 @@ impl MemoryLedger {
     }
 }
 
+/// `row` as the ledger holds it.
+fn text_of(row: &FleetStateRow) -> (Uuid, String, String) {
+    (row.robot_id, row.kind.clone(), row.body.to_string())
+}
+
 fn read(text: &str) -> serde_json::Value {
     serde_json::from_str(text).expect("the ledger holds JSON")
 }
@@ -348,15 +403,47 @@ pub(super) fn tasks_of(missions: &serde_json::Value) -> Vec<Uuid> {
 
 impl DispatchGate for MemoryLedger {
     fn keeps_up(&self) -> bool {
-        true
+        self.waiting.is_empty()
     }
 
-    async fn settle(&mut self, offer: LedgerOffer, _: Duration) -> HashSet<Uuid> {
-        self.commit(offer);
-        if let Some(cut) = &self.cut_once_written {
+    async fn settle(&mut self, offer: LedgerOffer, within: Duration) -> Unwritten {
+        let asked: Vec<Row> = offer.rows.iter().map(Row::of).collect();
+        let records = offer.fleet_state.iter().flatten().map(text_of);
+        let records: Vec<_> = records
+            .filter(|(_, kind, _)| SENT_RECORDS.contains(&kind.as_str()))
+            .collect();
+        self.hand_over(offer);
+        if let Some(last) = self.waiting.back() {
+            let written = last.at + self.lag;
+            tokio::time::sleep_until(written.min(Instant::now() + within)).await;
+            self.write_due();
+        }
+        // Held is what no change still on its way takes back, were it only for a moment.
+        let changes_order = |row: &Row| {
+            let mut handed = self.waiting.iter().flat_map(|handed| &handed.offer.rows);
+            handed.any(|other| other.order_id == row.order_id && Row::of(other) != *row)
+        };
+        let changes_record = |record: &(Uuid, String, String)| {
+            let handed = self.waiting.iter();
+            let mut handed = handed.filter_map(|handed| handed.offer.fleet_state.as_ref());
+            handed.any(|rows| rows.iter().all(|row| text_of(row) != *record))
+        };
+        let orders = asked
+            .iter()
+            .filter(|row| !self.rows.contains(row) || changes_order(row));
+        let robots = records
+            .iter()
+            .filter(|row| !self.fleet_state.contains(row) || changes_record(row));
+        let unwritten = Unwritten {
+            orders: orders.map(|row| row.order_id).collect(),
+            robots: robots.map(|(robot, ..)| *robot).collect(),
+        };
+        if let Some(cut) = &self.cut_once_written
+            && unwritten == Unwritten::default()
+        {
             cut.notify_one();
             std::future::pending::<()>().await;
         }
-        HashSet::new()
+        unwritten
     }
 }

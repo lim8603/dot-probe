@@ -7,12 +7,13 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
     ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt, InterruptIntent,
-    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, PlaceEstimates,
-    PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
-    ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
-    SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
-    TransferDirection, Unworkable, Uuid, WorldContext, alarm_params, awaits_boot_announce,
-    drives_by_release, joins_links, may_be_sent, stands_still,
+    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, Place,
+    PlaceEstimates, PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS,
+    REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal,
+    RobotInput, RobotView, SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState,
+    TaskView, TransferDirection, Unworkable, Uuid, WorldContext, alarm_params,
+    awaits_boot_announce, drives_by_release, hold_let_on, joins_links, may_be_sent, stands_still,
+    whole_link,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
@@ -1064,13 +1065,37 @@ impl FleetCore {
             );
         }
         // A robot that drives by releases is let go at first only as far as no
-        // zone stops it: traffic has not judged the zones ahead yet. See ADR-103.
+        // zone stops it: traffic has not judged the zones ahead yet. What it is let
+        // drive is its own from now, for the drive shadow of the robots sent off
+        // after it this tick. See ADR-103.
         let holds = self.holds_of_others(robot_id, inputs);
         let release = inputs
             .iter()
             .find(|input| input.robot_id == robot_id && drives_by_release(input))
             .zip(self.world.as_ref())
-            .map(|(input, world)| world.first_release(input, from, &spec, waypoints, &holds));
+            .map(|(input, world)| {
+                let shadows = self.shadows();
+                let release = world.first_release(input, from, &spec, waypoints, &holds, shadows);
+                let first = usize::from(spec.starts_on_link);
+                let let_on: Vec<Place> = self
+                    .way_onto(input, waypoints, first)
+                    .into_iter()
+                    .chain(
+                        (first + 1..=release.until)
+                            .filter_map(|i| whole_link(&world.graph, waypoints, i)),
+                    )
+                    .collect();
+                (release, let_on)
+            });
+        let release = release.map(|(release, let_on)| {
+            hold_let_on(
+                &mut self.robot_places,
+                &mut self.shadow_held,
+                robot_id,
+                let_on.into_iter(),
+            );
+            release
+        });
         // Sent again on the same route, the robot may hold the release of an earlier
         // send, which another robot's holds since do not take back.
         let held = self.releases.get(&robot_id).cloned();
@@ -1128,8 +1153,11 @@ impl FleetCore {
     ///
     /// Work called off before the answer came is not taken up. Its robot was told to
     /// stop, and is told again while it reports the work (see
-    /// [`Self::judge_reported_task`]).
+    /// [`Self::judge_reported_task`]). It keeps the way it was sent until it says it is
+    /// off it (see [`Self::clear_route`]).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        self.awaited_answers.remove(&task_uuid);
+        self.said_on.insert(robot_id, task_uuid);
         self.refusals.remove(&task_uuid);
         if let Some(boot) = self.robot_boot.get(&robot_id) {
             self.task_boot.insert(task_uuid, boot.clone());
@@ -1158,6 +1186,9 @@ impl FleetCore {
                 return;
             }
         }
+        if self.is_own_task(robot_id, task_uuid) {
+            return;
+        }
         // The route held for the robot, where it was planned for this task: kept
         // on the task, a restart takes back the very route the robot drives, and
         // the robot's word on how far it has got reads the same nodes.
@@ -1171,8 +1202,8 @@ impl FleetCore {
             });
         let at_work = self.reported_at_work(task_uuid, robot_id);
         let called_off = self.is_called_off(task_uuid);
-        if called_off {
-            self.dispatch_not_taken(task_uuid, robot_id);
+        if called_off || self.find_task(task_uuid).is_none() {
+            self.end_route(robot_id, task_uuid);
         }
         let Some(task) = self.find_task_mut(task_uuid) else {
             return;
@@ -1352,19 +1383,30 @@ impl FleetCore {
         Ok(None)
     }
 
-    /// Notes that the dispatch of `task_uuid` this tick decided for `robot_id`
-    /// did not reach it, or was refused: the route and release the decision
-    /// took for it are let go while still that task's. They stand for a robot
-    /// only once it has taken the work; kept, they would hold nodes no robot
-    /// drives to, or stand in for the route of work the robot is running. The
-    /// task stays as it was and is offered again.
+    /// Notes that `robot_id` does not have the work `task_uuid` decided for it: the dispatch
+    /// did not go out, the robot refused it, or was heard since without it. The route and
+    /// release the decision took for it are let go while still that task's, and so is the
+    /// way kept for the robot meanwhile, unless the robot last said it is on that task: it
+    /// is then this dispatch it does not have, and an earlier one it drives. They stand for
+    /// a robot only once it has taken the work; kept, they would hold nodes no robot
+    /// drives to, or stand in for the route of work the robot is running. The task stays as
+    /// it was and is offered again.
     pub fn dispatch_not_taken(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        self.awaited_answers.remove(&task_uuid);
         if self
             .route_heads
             .get(&robot_id)
             .is_some_and(|head| head.task == task_uuid)
         {
             self.clear_route(robot_id);
+        }
+        if self.said_on.get(&robot_id) != Some(&task_uuid)
+            && self
+                .unheard_ways
+                .get(&robot_id)
+                .is_some_and(|way| way.task == task_uuid)
+        {
+            self.unheard_ways.remove(&robot_id);
         }
     }
 

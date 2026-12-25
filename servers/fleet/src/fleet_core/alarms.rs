@@ -374,22 +374,29 @@ impl FleetCore {
     /// A robot whose last report said it took a system reset is restarting: its
     /// Warning says so. It still stands, since the restart may fail, and work
     /// held past the danger threshold still turns it Danger.
+    ///
+    /// A robot not heard since the fleet was restarted is named too, once the claim window
+    /// has passed, if a way or work is held for it: nothing else says who keeps others off
+    /// them. One that only stands where it last did, as one switched off, is not.
     pub(super) fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
         let code = AlarmCode::new(COMMS_LOST_CODE);
+        let lost: HashSet<Uuid> = inputs
+            .iter()
+            .filter(|i| i.silent || !i.heard && self.held_for_unheard(i.robot_id, now_ms))
+            .map(|i| i.robot_id)
+            .collect();
         self.silent_since.retain(|robot, _| {
-            inputs
-                .iter()
-                .any(|i| i.robot_id == *robot && (i.silent || i.settling))
+            lost.contains(robot) || inputs.iter().any(|i| i.robot_id == *robot && i.settling)
         });
-        let busy = if inputs.iter().any(|i| i.silent) {
-            self.busy_robots()
-        } else {
+        let busy = if lost.is_empty() {
             HashSet::new()
+        } else {
+            self.busy_robots()
         };
         for input in inputs {
             let source = input.robot_id.to_string();
-            let transition = if input.silent {
+            let transition = if lost.contains(&input.robot_id) {
                 let since = *self.silent_since.entry(input.robot_id).or_insert(now_ms);
                 let alarm = if now_ms.saturating_sub(since) >= self.comms_danger_after_ms
                     && self.holds_while_silent(input.robot_id, &busy)
@@ -446,8 +453,15 @@ impl FleetCore {
     fn holds_while_silent(&self, robot: Uuid, busy: &HashSet<Uuid>) -> bool {
         busy.contains(&robot)
             || self.routes.contains_key(&robot)
-            || self.unheard_ways.contains_key(&robot)
-            || self.unanswered.values().any(|r| *r == robot)
+            || self.robots_held_for().any(|held| held == robot)
+    }
+
+    /// Whether a way or work a restart read back is held for `robot`, not heard since, with
+    /// the claim window over at `now`.
+    fn held_for_unheard(&self, robot: Uuid, now: u64) -> bool {
+        let since = self.unheard_since_restart.get(&robot).copied().flatten();
+        since.is_some_and(|since| now.saturating_sub(since) >= self.claim_window_ms)
+            && self.robots_held_for().any(|held| held == robot)
     }
 
     /// Judges each robot by what it announced and reports against what the

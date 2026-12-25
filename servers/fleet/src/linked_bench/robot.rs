@@ -219,6 +219,16 @@ impl OurRobot {
         }
     }
 
+    /// Its answer to a dispatch gets through to the fleet, and it is out of reach before
+    /// the state it led to is.
+    pub(super) fn lose_reach_once_answered(&self) {
+        let sent = self.body().wire.take_all_up();
+        let answer = sent.into_iter().find(|message| message.leaf == "ack");
+        let answer = answer.expect("an answer on its way");
+        self.body().fleet_hears(&answer);
+        self.lose_reach();
+    }
+
     /// What it would say of itself now, sent or not. Its power is on.
     pub(super) fn says(&self) -> pb::RobotState {
         self.body().frame(&ActiveAlarms::NONE)

@@ -1692,6 +1692,7 @@ fn own_moves_a_restart_read_back_for_robots_not_heard_are_let_go_after_the_claim
                 node: "B".to_owned(),
                 accepted: true,
                 keeps_off_ends: false,
+                aside: false,
             },
         );
     }

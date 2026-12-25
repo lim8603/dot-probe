@@ -18,7 +18,8 @@ use uuid::Uuid;
 use super::traffic::stands_still;
 use super::{
     ChargeAssignment, ChargeStage, ChargeWait, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore,
-    GiveWay, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState, TripWatch, UnheardWay,
+    GiveWay, HeldForLedger, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState, TripWatch,
+    UnheardWay,
 };
 use crate::persist::FleetStateRow;
 use crate::task::RouteSent;
@@ -40,6 +41,11 @@ struct Unanswered {
 /// The kind of row holding the way a robot may be driving ([`UnheardWay`]): what a
 /// restart keeps for it until it is heard.
 pub(super) const UNHEARD_WAY: &str = "unheard_way";
+
+/// The kinds of row that together say what a robot sent work may have and where it may be
+/// driving. Work of an order goes out only once the ledger holds those of its robot: they
+/// are all that keeps the next run from giving the work to another. See ADR-077.
+pub const SENT_RECORDS: [&str; 2] = [UNANSWERED, UNHEARD_WAY];
 
 /// The kind of row holding where a robot stands ([`LastPlace`]).
 pub(super) const LAST_PLACE: &str = "last_place";
@@ -258,7 +264,10 @@ impl FleetCore {
             .into_iter()
             .filter_map(|(robot, moves)| row(robot, OWN_MOVE, &moves));
         let mut unanswered: HashMap<Uuid, Unanswered> = HashMap::new();
-        for (task, robot) in self.unanswered.iter().chain(&self.awaited_answers) {
+        let held = &self.held_for_ledger;
+        let held = held.iter().map(|(robot, held)| (&held.task, robot));
+        let sent = self.unanswered.iter().chain(&self.awaited_answers);
+        for (task, robot) in sent.chain(held) {
             unanswered.entry(*robot).or_default().tasks.insert(*task);
         }
         let unanswered = unanswered
@@ -339,22 +348,42 @@ impl FleetCore {
     /// fleet ends, the robot's answer in or not.
     fn ways_driven(&self) -> HashMap<Uuid, UnheardWay> {
         let mut ways = self.unheard_ways.clone();
-        for (robot, route) in &self.routes {
-            let (Some(head), Some(until)) =
-                (self.route_heads.get(robot), route.len().checked_sub(1))
-            else {
-                continue;
-            };
-            let way = UnheardWay {
-                task: head.task,
-                route: route.clone(),
-                until,
-                attempt: head.attempt,
-                sent: head.sent.clone(),
-            };
-            ways.insert(*robot, way);
-        }
+        let held = self.held_for_ledger.iter();
+        ways.extend(held.filter_map(|(robot, held)| Some((*robot, held.way.clone()?))));
+        let routed = self.routes.keys();
+        ways.extend(routed.filter_map(|robot| Some((*robot, self.whole_way(*robot)?))));
         ways
+    }
+
+    /// The whole of the route held for `robot`, as the way it may be driving.
+    fn whole_way(&self, robot: Uuid) -> Option<UnheardWay> {
+        let route = self.routes.get(&robot)?;
+        let head = self.route_heads.get(&robot)?;
+        Some(UnheardWay {
+            task: head.task,
+            route: route.clone(),
+            until: route.len().checked_sub(1)?,
+            attempt: head.attempt,
+            sent: head.sent.clone(),
+        })
+    }
+
+    /// Notes that the dispatch of `task` this tick decided for `robot` waits for the ledger
+    /// to hold that the robot may have it. The work is offered again as any that did not go
+    /// out ([`Self::dispatch_not_taken`]), and what the ledger was handed of it stands
+    /// until [`Self::forget_held_for_ledger`]: taken back at once, it would be handed over
+    /// anew each tick, and a ledger a tick behind would never have it in time.
+    pub fn hold_for_ledger(&mut self, task: Uuid, robot: Uuid) {
+        let way = self.whole_way(robot).filter(|way| way.task == task);
+        self.held_for_ledger
+            .insert(robot, HeldForLedger { task, way });
+        self.dispatch_not_taken(task, robot);
+    }
+
+    /// Lets go of what stood for work [held for the ledger](Self::hold_for_ledger): the tick
+    /// has decided anew, or no more work goes out.
+    pub fn forget_held_for_ledger(&mut self) {
+        self.held_for_ledger.clear();
     }
 
     /// The doors left open whose alarm stands, by the robot that left each.
@@ -531,10 +560,8 @@ impl FleetCore {
                         if !self.unheard_ways.contains_key(&robot)
                             && !self.routes.contains_key(&robot)
                         {
-                            let deadline =
-                                (!self.awaiting_handover).then(|| self.claim_deadline_ms());
                             self.unheard_ways.insert(robot, way);
-                            self.unheard_restored.insert(robot, deadline);
+                            self.await_word_of(robot);
                         }
                     }
                     Err(e) => tracing::warn!(%robot, "fleet state: unheard way unreadable: {e}"),
@@ -570,10 +597,8 @@ impl FleetCore {
     /// Hold again for `robot` the work it may have taken with its answer
     /// lost, while the work has still not gone out, or the move of the fleet's
     /// own has not been taken. The first steady report of the robot settles it,
-    /// as any comes after the dispatch; a robot not heard within the claim window
-    /// after the hand-over is taken for gone.
+    /// as any comes after the dispatch.
     fn restore_unanswered(&mut self, robot: Uuid, held: Unanswered) {
-        let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
         for task in held.tasks {
             let pending = self
                 .find_task(task)
@@ -584,8 +609,16 @@ impl FleetCore {
             }
             self.unanswered.insert(task, robot);
             self.unanswered_marks.insert(task, 0);
-            self.unanswered_restored.insert(task, deadline);
+            self.await_word_of(robot);
         }
+    }
+
+    /// Holds what was read back of `robot` for as long as it is not heard. An alarm names it
+    /// for that once the claim window after the hand-over has passed (see
+    /// [`Self::detect_comms_lost`]).
+    fn await_word_of(&mut self, robot: Uuid) {
+        let since = (!self.awaiting_handover).then(|| self.clock.sim_time_ms());
+        self.unheard_since_restart.entry(robot).or_insert(since);
     }
 
     /// Raise again the alarm of each door `robot` left open, and note its

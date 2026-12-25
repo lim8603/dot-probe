@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Cut, Log, Site};
+use super::{Bench, CLAIM_WINDOW, Cut, Log, Site};
 use crate::clock;
 use crate::fleet_core::tests::{link, node};
 
@@ -33,6 +33,10 @@ use crate::fleet_core::tests::{link, node};
 const ONE_SEED: &str = "LINKED_BENCH_SEED";
 /// The variable that says which seeds the many runs are of, as `<first>+<how many>`.
 const SEEDS: &str = "LINKED_BENCH_SEEDS";
+
+/// The variable that says how long after it is handed something the ledger holds it, ms, in
+/// the many runs and the one.
+const LAG_MS: &str = "LINKED_BENCH_LAG_MS";
 
 /// Nodes of the floor along each axis, and how far apart they are, m.
 const COLUMNS: u32 = 4;
@@ -54,10 +58,16 @@ const SETTLES: Duration = Duration::from_mins(10);
 const PERSON_COMES: Duration = Duration::from_secs(20);
 /// How long nothing moves before it is taken to stand for good: longer than anything the
 /// fleet waits for.
-const STANDS_FOR_GOOD: Duration = Duration::from_mins(2);
+const STANDS_FOR_GOOD: Duration = CLAIM_WINDOW.saturating_add(Duration::from_mins(1));
 /// How lately an alarm about an order that does not end must have stood: a drive called
 /// off and sent out again takes its alarm down for a while.
 const LATELY: Duration = Duration::from_secs(45);
+
+/// How late the ledger writes in a run the environment asks for.
+fn lag() -> Duration {
+    let ms = std::env::var(LAG_MS).map_or(0, |ms| ms.parse().expect("a number"));
+    Duration::from_millis(ms)
+}
 
 struct Dice(u64);
 
@@ -604,17 +614,21 @@ fn without_ids(text: &str) -> String {
 
 /// Plays the run of `seed`, on a clock of its own. Returns how its orders stand at the
 /// end and all that was said and done.
-fn play(seed: u64) -> (Ends, String) {
+fn play(seed: u64, lag: Duration) -> (Ends, String) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .start_paused(true)
         .build()
         .expect("a runtime");
-    runtime.block_on(async { Play::new(&mut Dice(seed)).run().await })
+    runtime.block_on(async {
+        let mut play = Play::new(&mut Dice(seed));
+        play.bench.ledger.lag = lag;
+        play.run().await
+    })
 }
 
 /// Plays every run of `seeds` and fails with the seeds of those that broke a rule.
-fn play_all(seeds: Range<u64>) {
+fn play_all(seeds: Range<u64>, lag: Duration) {
     // Half the cores: the machine is shared.
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let workers = (cores / 2).max(1) as u64;
@@ -624,7 +638,7 @@ fn play_all(seeds: Range<u64>) {
                 let mine = seeds.clone().filter(move |seed| seed % workers == worker);
                 scope.spawn(move || {
                     mine.map(|seed| {
-                        let played = std::panic::catch_unwind(|| play(seed).0);
+                        let played = std::panic::catch_unwind(|| play(seed, lag).0);
                         (seed, played.map_err(|why| first_line(&*why)))
                     })
                     .collect::<Vec<_>>()
@@ -673,13 +687,22 @@ fn first_line(why: &(dyn std::any::Any + Send)) -> String {
 
 #[test]
 fn whatever_comes_together_the_work_ends_or_somebody_is_told() {
-    play_all(0..12);
+    play_all(0..12, Duration::ZERO);
+}
+
+/// Each time the fleet is cut off, what it handed the ledger last is lost with it.
+#[test]
+fn whatever_comes_together_the_work_ends_with_a_ledger_that_writes_late() {
+    play_all(1_002..1_014, Duration::from_millis(700));
 }
 
 #[test]
 fn a_seed_is_one_run() {
     for seed in [2, 4] {
-        let (one, other) = (without_ids(&play(seed).1), without_ids(&play(seed).1));
+        let (one, other) = (
+            without_ids(&play(seed, lag()).1),
+            without_ids(&play(seed, lag()).1),
+        );
         let mut lines = one.lines().zip(other.lines());
         let differ = lines.find(|(a, b)| a != b);
         assert!(differ.is_none(), "seed {seed} went two ways: {differ:#?}");
@@ -695,13 +718,13 @@ fn whatever_comes_together_over_many_more_runs() {
         let number = |text: &str| text.parse::<u64>().expect("a number");
         (number(first), number(count))
     });
-    play_all(first..first + count);
+    play_all(first..first + count, lag());
 }
 
 #[test]
 #[ignore = "one run, of the seed the environment names"]
 fn one_seed() {
     let seed = std::env::var(ONE_SEED).expect("a seed");
-    let (ends, lines) = play(seed.parse().expect("a number"));
+    let (ends, lines) = play(seed.parse().expect("a number"), lag());
     println!("{lines}\n{ends:?}");
 }

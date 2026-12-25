@@ -22,6 +22,7 @@ use crate::ids::MissionId;
 use crate::ledger::{Ledger, Withdrawal};
 use crate::order_manager::OrderRecord;
 use crate::persist::FleetPersistSnapshot;
+use crate::runtime::Unwritten;
 use crate::{ledger_outbox, ledger_restore};
 
 const PATIENCE: Duration = Duration::from_mins(4);
@@ -255,7 +256,7 @@ async fn a_restart_reads_from_the_bench_ledger_what_it_reads_from_the_database()
                     host.report_status(report).expect("the writer listens");
                 }
                 let unwritten = outbox.settle_stamped(offer, WRITES).await;
-                assert!(unwritten.is_empty(), "not written: {unwritten:?}");
+                assert_eq!(unwritten, Unwritten::default(), "not written");
             }
             Taped::Gone(bench_holds) => {
                 let (host, outbox) = run.take().expect("a run is connected");

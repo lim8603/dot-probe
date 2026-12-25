@@ -314,6 +314,9 @@ message RobotState {
   // battery management is first read: the fleet reads that as not known, neither
   // full nor empty (ADR-114).
   optional double battery = 16;
+  // Whether the robot knows where it stands. Absent reads as not localized: the
+  // fleet then takes nothing from x and y, which may be the origin of a frame
+  // without a pose.
   optional bool localized = 17;
   LayoutSlot layout_active = 18;  // the layout switched on
   LayoutSlot layout_ready = 19;   // received and verified, not switched on yet

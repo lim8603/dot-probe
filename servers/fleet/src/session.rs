@@ -74,6 +74,9 @@ pub struct RobotSession {
     last_heard: Option<Instant>,
     /// The adapter dropped its state sender: no report will ever come again.
     link_closed: bool,
+    /// Whether the reports that came by the time of the answer in
+    /// [`RobotSnapshot::answered`] are all folded in: one that comes after is later.
+    answer_is_last: bool,
     /// Gone silent and not yet heard steadily since. See [`Self::judge_silence`].
     unsteady: bool,
     /// The report the current steady run of reports began with, while `unsteady`.
@@ -136,6 +139,7 @@ impl RobotSession {
             serial_number: None,
             last_heard: None,
             link_closed: false,
+            answer_is_last: false,
             unsteady: false,
             steady_from: None,
             link: LinkMarks::default(),
@@ -259,10 +263,19 @@ impl RobotSession {
     /// only a task that ended otherwise as a `TaskFailed` event; the state lands in
     /// the snapshot ([`RobotSnapshot::current_task`],
     /// [`RobotSnapshot::reported_completed`]) and the core applies it each tick.
+    ///
+    /// A robot sends its answer to a dispatch ahead of the state that answer led to, but the
+    /// two are taken in apart: a report drained by the first call after the answer may have
+    /// waited here since before it. One drained by a later call was made after it, and
+    /// speaks for the robot in its place ([`RobotSnapshot::answered`]).
     pub fn reconcile(&mut self) -> Vec<RobotTaskEvent> {
+        let answer_was_last = std::mem::replace(&mut self.answer_is_last, true);
         loop {
             match self.state_rx.try_recv() {
                 Ok(state) => {
+                    if answer_was_last {
+                        self.snapshot.answered = None;
+                    }
                     self.note_link_drop(&state);
                     self.snapshot.apply_state(&state);
                     self.take_completions(&state.completed_tasks);
@@ -318,6 +331,7 @@ impl RobotSession {
                 }
                 RobotTaskEvent::TaskCompleted { task_id, .. } => {
                     self.snapshot.current_task = None;
+                    self.end_answered(*task_id);
                     self.remember_ended(*task_id);
                 }
                 RobotTaskEvent::TaskFailed {
@@ -325,6 +339,7 @@ impl RobotSession {
                 } if self.is_earlier_attempt(*task_id, *attempt) => {}
                 RobotTaskEvent::TaskFailed { task_id, error, .. } => {
                     self.snapshot.current_task = None;
+                    self.end_answered(*task_id);
                     self.remember_ended(*task_id);
                     let by_fleet = self.ended_by_fleet == Some(*task_id);
                     if by_fleet {
@@ -462,6 +477,8 @@ impl RobotSession {
         if ack.is_accepted() {
             if !ended_meanwhile {
                 self.snapshot.current_task = Some(spec.task_id);
+                self.snapshot.answered = Some(spec.task_id);
+                self.answer_is_last = false;
                 self.ended.retain(|t| *t != spec.task_id);
             }
             self.attempts.retain(|(t, _)| *t != spec.task_id);
@@ -505,6 +522,13 @@ impl RobotSession {
             if self.attempts.iter().any(|(t, _)| t == task) && !self.ended.contains(task) {
                 self.remember_ended(*task);
             }
+        }
+    }
+
+    /// The robot said `task` ended: its answer that it takes it no longer says it is on it.
+    fn end_answered(&mut self, task: Uuid) {
+        if self.snapshot.answered == Some(task) {
+            self.snapshot.answered = None;
         }
     }
 
@@ -654,6 +678,52 @@ mod tests {
             event_rx: Mutex::new(Some(event_rx)),
         };
         (RobotSession::new(Box::new(port)), event_tx, state_tx)
+    }
+
+    /// The robot's answer that it takes a task is its last word until a report it made after
+    /// it is in. One that had come by then, and waited to be folded in, is from before.
+    /// The end of the task is a later word, and a refusal says it is on nothing.
+    #[test]
+    fn an_answer_is_the_robots_word_until_a_later_report() {
+        let (mut session, events, states) = session();
+        let robot_id = session.robot_id();
+        let idle = || {
+            let idle = probe_fleet_interface::RobotRunState::Idle;
+            RobotStateUpdated::new(robot_id, 0.0, 0.0, 0.0, idle)
+        };
+        let task = Uuid::new_v4();
+        states.send(idle()).unwrap();
+        session.reconcile();
+        states.send(idle()).unwrap();
+        assert!(session.dispatch(&TaskSpec::new(task, "navigate")).unwrap());
+        assert_eq!(session.snapshot().answered, Some(task));
+        session.reconcile();
+        assert_eq!(session.snapshot().answered, Some(task), "from before");
+        session.reconcile();
+        assert_eq!(session.snapshot().answered, Some(task), "nothing since");
+        states.send(idle()).unwrap();
+        session.reconcile();
+        assert_eq!(session.snapshot().answered, None);
+
+        assert!(session.dispatch(&TaskSpec::new(task, "navigate")).unwrap());
+        let failed = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id,
+            task_id: task,
+            error: "cancelled".into(),
+            handshake: None,
+            attempt: 0,
+        };
+        events.send(failed).unwrap();
+        session.reconcile();
+        assert_eq!(session.snapshot().answered, None, "it ended");
+
+        let refused = AdapterAck::Rejected {
+            reason: "busy".into(),
+        };
+        let spec = TaskSpec::new(Uuid::new_v4(), "navigate");
+        session.take_dispatch_answer(&spec, Ok(refused)).unwrap();
+        assert_eq!(session.snapshot().answered, None);
     }
 
     /// A copy of the report that ended an earlier task, landing while the robot

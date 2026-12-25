@@ -14,6 +14,17 @@ use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::{RouteLink, RouteNode, Zone};
 
+/// A way aside that sets off too close to the way a robot of the ring was let on is
+/// held where it stands, as one onto a node that robot holds is.
+#[test]
+fn a_way_aside_across_the_way_another_of_the_ring_was_let_on_is_held() {
+    let (mut core, [a, b], inputs) = crossing(-6.0, false);
+    tick(&mut core, &inputs);
+    let way = ["A0", "A1"].map(str::to_owned);
+    assert!(core.way_out_held_by(a, &way, &inputs, &[a, b]));
+    assert!(!core.way_out_held_by(a, &way, &inputs, &[a, Uuid::new_v4()]));
+}
+
 /// A robot standing with no route on a link across the way a robot asks
 /// for holds it short of it, and stands in its way: the way round keeps
 /// off the node past that link. One held short of a node another stands
@@ -669,6 +680,7 @@ fn a_lost_give_way_move_is_sent_again() {
     sent.extend(tick(&mut core, std::slice::from_ref(&back)).dispatches);
     let again = core.wait_moves[&robot].task;
     assert_ne!(again, aside, "sent again under a new id");
+    assert!(core.wait_moves[&robot].aside, "still giving way");
     assert!(
         sent.iter()
             .any(|d| d.robot_id == robot && d.task_uuid == again),

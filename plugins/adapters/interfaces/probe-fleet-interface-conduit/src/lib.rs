@@ -316,9 +316,9 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
         .battery
         .filter(|soc| soc.is_finite())
         .map(|soc| soc.clamp(0.0, 1.0));
-    if let Some(localized) = msg.localized {
-        state.localized = localized;
-    }
+    // Not the constructor's asserted pose either: a frame that leaves its pose out
+    // reads as the origin, a real place on the floor.
+    state.localized = msg.localized.unwrap_or(false);
     state.self_check = msg.self_check.as_ref().map(self_check_from_pb);
     state.drive_limits = msg.drive_limits.as_ref().map(drive_limits_from_pb);
     state.field_stand_reach_m = msg.field_stand_reach_mm.map(|mm| f64::from(mm) / 1000.0);
@@ -1476,8 +1476,10 @@ impl Live {
             held_route: self.says_route().then(|| pb::HeldRouteReport {
                 route: self.held_route().map(|taken| taken.route.clone()),
             }),
-            // A frame that names no mode reads as Unknown, out of work.
+            // A frame that names no mode reads as Unknown, out of work, and one that
+            // does not say it is localized as not.
             mode: pb::OperatingMode::Automatic.into(),
+            localized: Some(true),
             ..Default::default()
         }
     }
@@ -1973,8 +1975,7 @@ impl MqttConduitRobot {
 
         let reactor = Arc::new(self.reactor(client.clone()));
         // Report the initial state so the fleet registers this robot. An idle robot
-        // maps to a localized, available report (`from_pb_state` maps an empty
-        // `executing_task` to a localized idle report); the scheduler only allocates to
+        // reports itself localized and available; the scheduler only allocates to
         // robots it has heard from, so without this the robot would sit unheard and
         // never be given a task. A robot seeded mid-flight announces its frontier
         // instead, so a fleet that restarted under it recovers the binding from this
@@ -2907,6 +2908,24 @@ mod tracer {
         assert_eq!(read(Some(f64::NAN)), None);
         assert_eq!(read(Some(0.85)), Some(0.85));
         assert_eq!(read(Some(1.2)), Some(1.0));
+    }
+
+    /// A robot that does not say whether it is localized is not known to be: the
+    /// pose of its frame may be the origin an absent one reads as, which is a real
+    /// place on the floor.
+    #[test]
+    fn a_robot_that_does_not_say_it_is_localized_reads_as_not() {
+        let read = |localized| {
+            from_pb_state(&pb::RobotState {
+                robot_id: Uuid::new_v4().to_string(),
+                localized,
+                ..Default::default()
+            })
+            .localized
+        };
+        assert!(!read(None), "not said");
+        assert!(!read(Some(false)));
+        assert!(read(Some(true)));
     }
 
     /// Each slot's own sensor reaches the fleet as it reads, a slot it cannot

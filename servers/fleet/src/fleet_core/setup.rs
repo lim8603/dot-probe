@@ -91,9 +91,10 @@ impl FleetCore {
             turn_wait_next: 0,
             releases: HashMap::new(),
             unheard: HashSet::new(),
-            reported_on: HashMap::new(),
+            said_on: HashMap::new(),
             unheard_ways: HashMap::new(),
-            unheard_restored: HashMap::new(),
+            unheard_since_restart: HashMap::new(),
+            taken_off: HashMap::new(),
             places_kept: HashMap::new(),
             driving_on: HashSet::new(),
             own_moves_restored: HashMap::new(),
@@ -101,7 +102,6 @@ impl FleetCore {
             unanswered: HashMap::new(),
             unanswered_doubted: HashSet::new(),
             unanswered_marks: HashMap::new(),
-            unanswered_restored: HashMap::new(),
             robot_places: HashMap::new(),
             spots: HashMap::new(),
             shadow_held: HashMap::new(),
@@ -122,7 +122,6 @@ impl FleetCore {
             reroute_cancels: HashMap::new(),
             yield_cancels: HashMap::new(),
             giving_way: HashMap::new(),
-            aside_moves: HashMap::new(),
             no_way_round: HashSet::new(),
             stopped_since: HashMap::new(),
             stuck_behind_stopped: HashMap::new(),
@@ -155,6 +154,8 @@ impl FleetCore {
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
             first_legs: HashMap::new(),
+            set_off_asks: HashMap::new(),
+            set_off_grants: HashMap::new(),
             node_waits_before: HashMap::new(),
             traffic_rings: HashMap::new(),
             field_waits: HashMap::new(),
@@ -187,6 +188,7 @@ impl FleetCore {
             payload_marks: Vec::new(),
             priority_raises: Vec::new(),
             awaited_answers: HashMap::new(),
+            held_for_ledger: HashMap::new(),
             confirmed_empty: HashSet::new(),
             readiness: HashMap::new(),
             clock_tolerance: ClockTolerance::default(),
@@ -284,7 +286,8 @@ impl FleetCore {
     }
 
     /// How long (sim time) a restored mission waits for its robot to reclaim it
-    /// before it fails. Takes effect at the next [`restore`](Self::restore).
+    /// before it fails. Takes effect at the next [`restore`](Self::restore), but for the
+    /// alarm about a robot not heard since a restart, which goes by the window as it is.
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
         self.claim_window_ms = window_ms;
     }

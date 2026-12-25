@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, Site};
+use super::{Bench, Log, PAST_THE_WINDOW, Site};
 use crate::clock;
 use crate::fleet_core::tests::{node, two_way};
 
@@ -18,9 +18,6 @@ use crate::fleet_core::tests::{node, two_way};
 const PATIENCE: Duration = Duration::from_mins(4);
 /// How long the fleet is gone at a restart.
 const GONE: Duration = Duration::from_secs(2);
-/// Past the window a restarted fleet waits for its robots in, and short of the time an
-/// order may stand still in.
-const PAST_THE_WINDOW: Duration = Duration::from_secs(75);
 
 /// Where the crossing lies in the scenes with a robot on it: far from the origin.
 const FAR: (f64, f64) = (500.0, 500.0);
@@ -174,6 +171,11 @@ async fn a_restarted_fleet_keeps_the_place_of_a_robot_it_does_not_hear() {
     }
     sent_over_the_crossing(&mut bench);
     kept_off_the_crossing(&mut bench, &other, PAST_THE_WINDOW).await;
+    let standing = first.id().to_string();
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let mut alarms = run.fleet.active_alarms();
+    let named = alarms.find(|a| a.source == standing);
+    assert!(named.is_none(), "a robot left switched off: {named:?}");
 }
 
 /// The same with one of our robots, whose power was off meanwhile: heard again before it
@@ -198,7 +200,8 @@ async fn a_restarted_fleet_keeps_the_place_of_a_robot_that_starts_up() {
 }
 
 /// The first robot is out of reach from before the restart and the window for it has
-/// passed. No other is let onto the crossing it stands on, or drove onto unheard.
+/// passed. No other is let onto the crossing it stands on, or drove onto unheard, by its
+/// place or by its way.
 async fn restarted_past_the_window(bench: &mut Bench, other: &VdaRobot, to: &str) {
     // The work of the robot that does not come back is given up, or held.
     bench.may_give_up = true;
@@ -206,16 +209,17 @@ async fn restarted_past_the_window(bench: &mut Bench, other: &VdaRobot, to: &str
     bench.pass(GONE).await;
     bench.start_fleet().await;
     bench.pass(PAST_THE_WINDOW).await;
-    let way = |b: &Bench, robot: Uuid| b.ledger.fleet_state(robot, "unheard_way").is_some();
     let first = bench.robots[0].id();
-    assert!(!way(bench, first), "its way is let go");
+    for kind in ["unheard_way", "last_place"] {
+        assert!(bench.ledger.fleet_state(first, kind).is_some(), "{kind}");
+    }
     bench.submit(HostOrder::moving("O-2", to).pinned_to(Some("VDA-02".to_owned())));
     kept_off_the_crossing(bench, other, PAST_THE_WINDOW).await;
 }
 
 /// A robot held on the crossing with the rest of its way ahead is not heard again after a
-/// restart. Its way is let go once the window has passed, and its place is not. While it
-/// stands its place is not written anew.
+/// restart. Its way and its place are kept past the window. While it stands its place is
+/// not written anew.
 #[tokio::test(start_paused = true)]
 async fn a_robot_standing_on_its_way_keeps_its_place_past_the_window() {
     let log = Log::new();
