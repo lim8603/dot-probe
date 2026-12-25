@@ -4,7 +4,7 @@
 | --- | --- |
 | 요청자 | Forge #516 |
 | 종류 | **설계 확인 리뷰** — 코드 변경 없음 · 이 호스트에서 빌드 · 시험을 돌리지 않는다(300b 측정 창 ≈ 21:00 KST 까지) |
-| 범위 | `.cowork/03_design_artifacts/adrs/ADR-111_Rewind_Plays_Recent_Hours_From_Memory.md` 의 §결정(D0 – D7) · §경계 상황 · §시험(E1 – E7) · §검토한 대안 · §구현 분해 — review 2026-11-30 004 의 처리 절이 말한 대로 R1 – R7 이 풀렸는지, 개정이 새로 만든 결함이 있는지. 대조할 코드 = REQ-154 와 같음 + 녹화기의 봉인 · 조각 이름(`servers/fleet/src/recorder.rs`) · `read_closed_window` 예산(`servers/fleet/src/replay.rs`) · 보관 설정 저장(`servers/fleet/src/fleet_settings.rs` · `retention_config.rs`) |
+| 범위 | `.cowork/03_design_artifacts/adrs/ADR-111.md` 의 §결정(D0 – D7) · §경계 상황 · §시험(E1 – E7) · §검토한 대안 · §구현 분해 — review 2026-11-30 004 의 처리 절이 말한 대로 R1 – R7 이 풀렸는지, 개정이 새로 만든 결함이 있는지. 대조할 코드 = REQ-154 와 같음 + 녹화기의 봉인 · 조각 이름(`servers/fleet/src/recorder.rs`) · `read_closed_window` 예산(`servers/fleet/src/replay.rs`) · 보관 설정 저장(`servers/fleet/src/fleet_settings.rs` · `retention_config.rs`) |
 | 렌즈 | ① 봉인 조각 사본이 「같은 답」을 구조로 보장하는가(봉인 순간 · `.part` 크래시 · 조각 기록을 쓰는 순서) ② 실행별 키 · sim 시각 id 가 포트 불변식(실행 안 sim 단조) · 이전 실행 · 같은 sim ms 의 여러 메시지와 맞는가 ③ 정리와 읽기의 경쟁(기록 먼저 지움 · 읽은 수 대조) ④ 전용 Redis 의 OOM · 재시작 · 닿지 않음 ⑤ 설정 활성/예약 · 파일 보관 하한 · 대기 관제 ⑥ 더 단순하게 할 곳 |
 | 배경 | 첫 판(틱에서 Redis 에 따로 발행 · 벽시계로 실행 가르기 · 공용 Redis)을 004 가 R1 – R7 로 짚었다 → 004 의 「더 단순한 구현 순서」 제안대로 봉인 조각의 메모리 사본 · 전용 `redis-rewind` 로 다시 씀. 열린 조각(≤ 5 분)은 두 방식 모두 지금 꼬리. Master 결정 = 메모리 최대 24 시간 · 메모리 설치는 사용자 몫 · 압축 항상 |
 | 기준점 | `cdbd2dde` — develop · ADR-111 개정 판 |
