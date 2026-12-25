@@ -1527,9 +1527,13 @@ impl FleetCore {
             // decided on was recorded when it told the robot to stop; one the
             // charger decided on (it reported done) is recorded here.
             RobotTaskEvent::TaskFailed { .. } | RobotTaskEvent::TaskCompleted { .. } => {
+                // The robot may be done before its answer to the charge is read.
                 if matches!(event, RobotTaskEvent::TaskCompleted { .. })
                     && task_id == assignment.charge_task
-                    && assignment.stage == ChargeStage::Charging
+                    && matches!(
+                        assignment.stage,
+                        ChargeStage::Docking | ChargeStage::Charging
+                    )
                 {
                     self.charged_in_full(robot_id, &charger);
                 }
