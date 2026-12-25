@@ -3,8 +3,8 @@
 //! robot's own for them from then.
 
 use super::tests::{
-    core_on_line, crossing, handed_over, hold_release, input, link, nav_mission_to, node,
-    release_grew, releasing, sent_to, square_zone, standing, standing_across, tick,
+    core_on_line, crossing, crossing_with, handed_over, hold_release, input, link, nav_mission_to,
+    node, release_grew, releasing, sent_to, square_zone, standing, standing_across, tick, two_way,
 };
 use super::{
     CONTRACT_VERSION, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, FleetCore, Interrupt,
@@ -13,6 +13,7 @@ use super::{
 };
 use probe_charger::StubCharger;
 use probe_fleet_interface::capability;
+use probe_world::{RouteLink, RouteNode};
 
 /// What `robot` was let drive up to with the work `decision` sent it.
 fn first_let_on(decision: &TickDecision, robot: Uuid) -> Option<u32> {
@@ -474,4 +475,230 @@ fn a_robot_is_stopped_for_a_body_on_its_way_wherever_it_stands() {
         assert!(sent_to(&d, b, &Interrupt::Pause), "{route:?}: {d:?}");
         assert_eq!(core.node_waits[&b].holders, [a], "{route:?}");
     }
+}
+
+/// A robot told to stand for another keeps the way it was let on from it until it has
+/// come to a stand: in the tick it is told, for as long as it slows, and for good where it
+/// went out of reach with no word that it holds the pause.
+#[test]
+fn a_robot_told_to_stand_keeps_its_way_until_it_stands() {
+    for (speed, silent, paused, goes) in [
+        (1.0, false, false, false),
+        (1.0, false, true, false),
+        (1.0, true, false, false),
+        (0.0, true, false, false),
+        (0.0, true, true, true),
+        (0.0, false, false, true),
+    ] {
+        let case = format!("speed {speed}, silent {silent}, paused {paused}");
+        let (mut core, [a, b], mut inputs) = standing_across(-2.4);
+        inputs[0] = idle_like(&inputs[0], a, (9.4, 0.0));
+        core.submit_mission(nav_mission_to("A1").0).unwrap();
+        let told = tick(&mut core, &inputs);
+        assert!(sent_to(&told, b, &Interrupt::Pause), "{case}");
+        assert!(told.dispatches.is_empty(), "{case}: as it is told");
+        inputs[1].drive.speed = speed;
+        inputs[1].silent = silent;
+        inputs[1].paused = paused;
+        let d = tick(&mut core, &inputs);
+        assert_eq!(d.dispatches.len(), usize::from(goes), "{case}: {d:?}");
+    }
+}
+
+/// A robot on a link is not sent up to one that stands ahead of it on that link; one that
+/// stands behind it does not keep it, so of two on one link the first ahead goes.
+#[test]
+fn a_robot_on_a_link_is_sent_on_past_none_ahead_of_it_on_that_link() {
+    for (other_x, goes) in [(9.0, false), (2.0, true)] {
+        let (mut core, [a, b], inputs) = crossing(-6.0, true);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        let mut other = idle_like(&inputs[1], b, (other_x, 0.0));
+        other.available = false;
+        let robots = [idle_like(&inputs[0], a, (4.0, 0.0)), other];
+        core.submit_mission(nav_mission_to("A1").0).unwrap();
+        let d = tick(&mut core, &robots);
+        assert_eq!(d.dispatches.len(), usize::from(goes), "other at {other_x}");
+        if !goes {
+            tick(&mut core, &robots);
+            assert_eq!(core.node_waits[&a].holders, [b]);
+        }
+    }
+}
+
+/// A node `C` close beside the link `A0` → `A1` of the crossing and off both its ends, with
+/// a way on from it.
+fn node_beside() -> (Vec<RouteNode>, Vec<RouteLink>) {
+    (
+        vec![node("C", 5.0, 0.9), node("C+", 5.0, 9.0)],
+        vec![link("CC", "C", "C+")],
+    )
+}
+
+/// The crossing with [`node_beside`],
+/// a robot standing out of service at its centre, and `a` idle at `at`.
+fn beside_the_way(at: (f64, f64)) -> (FleetCore, [RobotInput; 2]) {
+    let (nodes, links) = node_beside();
+    let (mut core, [a, b], inputs) = crossing_with(-6.0, true, nodes, links);
+    core.clear_route(a);
+    core.wait_moves.remove(&a);
+    let mut beside = idle_like(&inputs[1], b, (5.0, 0.9));
+    beside.available = false;
+    (core, [idle_like(&inputs[0], a, at), beside])
+}
+
+/// A robot standing at a node beside a link keeps one on that link from being sent past
+/// it, as it does one let on from a node, until it has gone.
+#[test]
+fn a_robot_on_a_link_is_not_sent_past_one_at_a_node_beside_it() {
+    let (mut core, mut robots) = beside_the_way((2.0, 0.0));
+    core.submit_mission(nav_mission_to("A1").0).unwrap();
+    let d = tick(&mut core, &robots);
+    assert!(d.dispatches.is_empty(), "{d:?}");
+    robots[1].position = (5.0, 9.0);
+    assert_eq!(tick(&mut core, &robots).dispatches.len(), 1);
+}
+
+/// `robot` speaking another contract, let drive no less than its whole route.
+fn of_another_contract(mut robot: RobotInput) -> RobotInput {
+    let announce = robot.handover.announce.as_mut().expect("announced");
+    announce.contract_version = CONTRACT_VERSION - 1;
+    robot
+}
+
+/// Whether the first of `robots` is sent to `target` now.
+fn sent_whole(core: &mut FleetCore, robots: &[RobotInput], target: &str) -> bool {
+    let mut spec = TaskSpec::new(Uuid::new_v4(), "navigate");
+    spec.target = Some(TaskBinding::node(target.to_owned()));
+    tick(core, robots);
+    core.plan_and_attach_route(robots[0].robot_id, spec, robots)
+        .is_some()
+}
+
+/// A robot sent along its whole route is stopped by nothing on it, so it goes only with
+/// nobody at a node beside a link of it, on a link of it or coming the other way along a lane
+/// of it. One stopped on a link to a node
+/// of it, clear of that node, does not keep it: two so stopped would keep each other for
+/// good.
+#[test]
+fn a_robot_sent_along_its_whole_route_is_judged_for_all_that_stands_on_it() {
+    let (mut core, mut robots) = beside_the_way((0.0, 0.0));
+    robots[0] = of_another_contract(robots[0].clone());
+    assert!(!sent_whole(&mut core, &robots, "A1"), "beside its way");
+    robots[1].position = (5.0, 9.0);
+    assert!(sent_whole(&mut core, &robots, "A1"), "nobody there");
+
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 20.0, 0.0),
+            node("D", 10.0, 8.0),
+        ],
+        &[
+            link("AB", "A", "B"),
+            link("BC", "B", "C"),
+            link("DB", "D", "B"),
+        ],
+    );
+    let (_, _, like) = crossing(-6.0, true);
+    for (at, goes) in [
+        ((10.0, 5.0), true),
+        ((10.0, 0.6), false),
+        ((14.0, 0.0), false),
+    ] {
+        let mut core = core_on_line(&graph, Vec::new());
+        let me = of_another_contract(idle_like(&like[1], Uuid::new_v4(), (5.0, 0.0)));
+        let mut other = of_another_contract(idle_like(&like[1], Uuid::new_v4(), at));
+        other.available = false;
+        assert_eq!(sent_whole(&mut core, &[me, other], "C"), goes, "{at:?}");
+    }
+
+    // The lane `N0` to `N3`: one let on into it from the other end comes to meet it
+    // off its route, one standing there does not.
+    let graph = RouteGraph::from_nodes_and_links(
+        (0..4)
+            .map(|i| node(&format!("N{i}"), 5.0 * f64::from(i), 0.0))
+            .collect(),
+        &["01", "12", "23"]
+            .map(|ends| {
+                let (from, to) = ends.split_at(1);
+                two_way(ends, &format!("N{from}"), &format!("N{to}"))
+            })
+            .concat(),
+    );
+    for (drives, goes) in [(true, false), (false, true)] {
+        let mut core = core_on_line(&graph, Vec::new());
+        let me = of_another_contract(idle_like(&like[1], Uuid::new_v4(), (0.0, 0.0)));
+        let mut other = idle_like(&like[1], Uuid::new_v4(), (15.0, 0.0));
+        other.available = false;
+        if drives {
+            let (robot, task) = (other.robot_id, Uuid::new_v4());
+            let way = ["N3", "N2", "N1"].map(str::to_owned).to_vec();
+            hold_release(&mut core, robot, task, way, 0);
+            (other.reported_executing, other.route_next) = (Some(task), Some(1));
+        }
+        assert_eq!(sent_whole(&mut core, &[me, other], "N1"), goes, "{drives}");
+    }
+}
+
+/// A robot paused for one on a link still holds the node it stands at, and one that says it
+/// is at the node while that is not believed may stand there: neither is driven into.
+#[test]
+fn a_robot_on_a_link_is_not_sent_onto_a_node_one_paused_for_it_or_in_doubt_stands_at() {
+    for in_doubt in [false, true] {
+        let (mut core, [a, b], inputs) = crossing(-6.0, true);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        let mut other = idle_like(&inputs[1], b, (20.0, 0.0));
+        other.available = false;
+        if in_doubt {
+            other.position = (10.0, -6.0);
+            other.placing.unsure = Some((20.0, 0.0));
+        }
+        let robots = [idle_like(&inputs[0], a, (4.0, 0.0)), other];
+        tick(&mut core, &robots);
+        if !in_doubt {
+            core.shadow_paused.insert(b, vec![a]);
+        }
+        // Along the link to its end, which `b` stands at or may.
+        let way = ["A1".to_owned()];
+        let held = core.first_leg_held(&robots[0], &way, 0, &robots);
+        let holders = held.and_then(|leg| leg.node).map(|wait| wait.holders);
+        assert_eq!(holders, Some(vec![b]), "in doubt {in_doubt}");
+    }
+}
+
+/// A robot whose place is not known at all, that does not say how far along it is, or
+/// whose work was taken away while it drives on, stops for a body on its way as any other
+/// does, and stands under the stall alarm. One already past that body does not stop.
+#[test]
+fn a_robot_is_stopped_for_a_body_on_its_way_whatever_it_leaves_unsaid() {
+    for case in ["no place", "no index", "taken away"] {
+        let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+        match case {
+            "no place" => inputs[1].localized = false,
+            "no index" => inputs[1].route_next = None,
+            _ => {
+                let task = core.wait_moves.remove(&b).expect("a move").task;
+                core.note_ended_tasks([task]);
+                core.said_on.insert(b, task);
+                core.clear_route(b);
+            }
+        }
+        let d = tick(&mut core, &inputs);
+        assert!(sent_to(&d, b, &Interrupt::Pause), "{case}: {d:?}");
+        assert_eq!(core.node_waits[&b].holders, [a], "{case}");
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        for _ in 0..past_the_stall_limit(&mut core) {
+            let d = tick(&mut core, &inputs);
+            assert!(!sent_to(&d, b, &Interrupt::Resume), "{case}");
+        }
+        let alarm = standing(&core, DRIVE_STALLED_CODE, b).expect("it stands under an alarm");
+        assert_eq!(alarm.params["variant"], "traffic_shadow", "{case}");
+    }
+    let (mut core, [_, b], mut inputs) = standing_across(4.0);
+    inputs[1].route_next = None;
+    assert!(!sent_to(&tick(&mut core, &inputs), b, &Interrupt::Pause));
 }

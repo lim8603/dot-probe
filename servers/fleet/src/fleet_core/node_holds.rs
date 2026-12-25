@@ -2,8 +2,8 @@
 //! release may reach along its route.
 
 use super::{
-    Arc, BTreeMap, BTreeSet, Cow, DoorSpan, Held, Lanes, LinkKey, LinkShape, NodeHolds,
-    ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, RouteSent,
+    Arc, BTreeMap, BTreeSet, Cow, DoorSpan, HashSet, Held, Lanes, LinkKey, LinkShape, NodeHolds,
+    Place, ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, RouteSent,
     Shadows, Spot, TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext,
     ZONE_BOX_SLACK_M, Zone, ZoneBox, ZoneOccupancy, distance, door_spans, keep_out_of_doors,
     node_constraint, robot_outline, stopping_way,
@@ -64,14 +64,14 @@ impl WorldContext {
     ) -> Vec<String> {
         let nodes: Vec<&RouteNode> = route
             .iter()
-            .filter_map(|id| self.graph.get_node(id))
+            .filter_map(|id| self.drawn().get_node(id))
             .collect();
         let point = |n: &RouteNode| [n.position.x, n.position.y];
         let here = [x, y];
         // A pair of route nodes the graph holds no link for is driven straight.
         let leg = |i: usize| {
             let (from, to) = (nodes.get(i)?, nodes.get(i + 1)?);
-            Some(self.graph.shape(&from.id, &to.id).map_or_else(
+            Some(self.drawn().shape(&from.id, &to.id).map_or_else(
                 || {
                     Cow::Owned(LinkShape {
                         points: vec![point(from), point(to)],
@@ -253,9 +253,9 @@ impl WorldContext {
             .collect()
     }
 
-    /// Whether the graph holds every node of `route`.
+    /// Whether the network holds every node of `route`, switched on or not.
     pub(super) fn knows(&self, route: &[String]) -> bool {
-        route.iter().all(|id| self.graph.get_node(id).is_some())
+        route.iter().all(|id| self.drawn().get_node(id).is_some())
     }
 
     /// [`Self::route_entries`] of a route the graph holds every node of
@@ -279,14 +279,14 @@ impl WorldContext {
             {
                 return Some(node);
             }
-            let node = self.graph.get_node(route.get(i)?)?;
+            let node = self.drawn().get_node(route.get(i)?)?;
             last.set(Some((i, node)));
             Some(node)
         };
         let point = |n: &RouteNode| [n.position.x, n.position.y];
         let leg = |i: usize| -> Option<Cow<'_, LinkShape>> {
             let (from, to) = (node(i)?, node(i + 1)?);
-            Some(self.graph.shape(&from.id, &to.id).map_or_else(
+            Some(self.drawn().shape(&from.id, &to.id).map_or_else(
                 || {
                     Cow::Owned(LinkShape {
                         points: vec![point(from), point(to)],
@@ -359,13 +359,13 @@ impl WorldContext {
     /// it does not enter them. A node on a zone's edge can read as outside, so
     /// the node where a route first touches a zone is no way out of it.
     pub(super) fn clear_of(&self, route: &[String], i: usize, ids: &[String]) -> bool {
-        let Some(node) = self.graph.get_node(&route[i]) else {
+        let Some(node) = self.drawn().get_node(&route[i]) else {
             return false;
         };
         if self.any_contains(ids, [node.position.x, node.position.y]) {
             return false;
         }
-        let Some(to) = route.get(i + 1).and_then(|id| self.graph.get_node(id)) else {
+        let Some(to) = route.get(i + 1).and_then(|id| self.drawn().get_node(id)) else {
             return true;
         };
         let straight = [
@@ -373,7 +373,7 @@ impl WorldContext {
             [to.position.x, to.position.y],
         ];
         let way: &[[f64; 2]] = self
-            .graph
+            .drawn()
             .shape(&node.id, &to.id)
             .map_or(&straight, |shape| &shape.points);
         !self
@@ -419,7 +419,7 @@ impl WorldContext {
             while back > floor
                 && back < last
                 && self
-                    .graph
+                    .drawn()
                     .get_node(&route[back])
                     .is_some_and(|n| n.has_constraint(node_constraint::NO_STOP))
             {
@@ -621,7 +621,7 @@ impl WorldContext {
         for _ in 0..depth {
             let mut next = Vec::new();
             for from in &frontier {
-                for link in self.graph.links().iter().filter(|l| l.from == *from) {
+                for link in self.drawn().links().iter().filter(|l| l.from == *from) {
                     let key = (link.from.clone(), link.to.clone());
                     if !links.contains(&key) {
                         links.push(key);
@@ -642,12 +642,13 @@ impl WorldContext {
     pub(super) fn zones_along(&self, links: &[LinkKey], current: &[&str]) -> Vec<String> {
         let mut zones: Vec<String> = Vec::new();
         for (from, to) in links {
-            let (Some(a), Some(b)) = (self.graph.get_node(from), self.graph.get_node(to)) else {
+            let (Some(a), Some(b)) = (self.drawn().get_node(from), self.drawn().get_node(to))
+            else {
                 continue;
             };
             let straight = [[a.position.x, a.position.y], [b.position.x, b.position.y]];
             let way: &[[f64; 2]] = self
-                .graph
+                .drawn()
                 .shape(from, to)
                 .map_or(&straight, |shape| &shape.points);
             for zone in self.zones_meeting(way) {
@@ -684,8 +685,8 @@ impl WorldContext {
     /// The length (m) of the way from `from` to `to`: along the link's shape,
     /// else straight; 0 between nodes the graph does not hold.
     pub(super) fn hop_m(&self, from: &str, to: &str) -> f64 {
-        self.graph.shape(from, to).map_or_else(
-            || match (self.graph.get_node(from), self.graph.get_node(to)) {
+        self.drawn().shape(from, to).map_or_else(
+            || match (self.drawn().get_node(from), self.drawn().get_node(to)) {
                 (Some(a), Some(b)) => {
                     (a.position.x - b.position.x).hypot(a.position.y - b.position.y)
                 }
@@ -818,6 +819,31 @@ impl NodeHolds {
         }
     }
 
+    /// Lets go what the robots `gone` hold.
+    pub(super) fn without(&mut self, gone: &HashSet<Uuid>) {
+        let stays = |robot: &Uuid| !gone.contains(robot);
+        for holders in self.nodes.values_mut().chain(self.kept_clear.values_mut()) {
+            holders.retain(stays);
+        }
+        for holders in self.beside.values_mut() {
+            holders.retain(|(robot, _)| stays(robot));
+        }
+        for holders in self.beside_links.values_mut() {
+            holders.retain(|(robot, _)| stays(robot));
+        }
+        for holders in self.lanes.values_mut() {
+            holders.retain(|(robot, _)| stays(robot));
+        }
+    }
+
+    /// Lets go the lanes held both ways, by robots that stand with no way on to read: what
+    /// is left holds a lane for a robot that drives it.
+    pub(super) fn only_lanes_driven(&mut self) {
+        for holders in self.lanes.values_mut() {
+            holders.retain(|(_, way)| way.is_some());
+        }
+    }
+
     /// The robots other than `robot` that hold `node` against it: on it, or
     /// beside it where the two would interfere.
     pub(super) fn holders_of(&self, node: &str, robot: Uuid) -> Vec<Uuid> {
@@ -898,6 +924,19 @@ impl NodeHolds {
         holders
     }
 
+    /// The robots other than `robot` that hold the node at the end of the link of `place`,
+    /// or a node off that link the way over `place` reaches (see [`Self::across_link`]).
+    pub(super) fn on_link(&self, place: &Place, robot: Uuid) -> Vec<Uuid> {
+        let (from, to) = &place.link;
+        let mut holders = self.holders_of(to, robot);
+        for other in self.across_link(from, to, robot, (place.from_m, place.to_m)) {
+            if !holders.contains(&other) {
+                holders.push(other);
+            }
+        }
+        holders
+    }
+
     /// `robot` holds `lane` its way (`Some(true)` = the lane's own way), or
     /// both ways with `None`.
     fn take_lane(&mut self, lane: usize, robot: Uuid, way: Option<bool>) {
@@ -908,17 +947,10 @@ impl NodeHolds {
     }
 
     /// Takes for `robot`, standing at `spot` off every node, both ends of each
-    /// enabled link it is on, within [`WorldContext::on_link_m`], and the
-    /// lanes of those links both ways: stopped there or still stopping, it may
-    /// yet drive to either end.
+    /// link it is on ([`WorldContext::links_under`]) and the lanes of those links
+    /// both ways: stopped there or still stopping, it may yet drive to either end.
     pub(super) fn take_links_under(&mut self, spot: &Spot, robot: Uuid, world: &WorldContext) {
-        let reach = world.on_link_m();
-        for by in world
-            .links_of(spot)
-            .iter()
-            .filter(|by| by.enabled && by.gap <= reach)
-        {
-            let (from, to) = &by.link;
+        for (from, to) in &world.links_under(spot) {
             self.take(from, robot);
             self.take(to, robot);
             self.take_link(from, to, robot);

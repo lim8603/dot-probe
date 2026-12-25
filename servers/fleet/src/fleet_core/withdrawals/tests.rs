@@ -1261,3 +1261,22 @@ fn a_swap_keeps_the_way_of_a_robot_that_did_not_answer_its_dispatch() {
     sent.hears(&on(robot, task));
     assert_eq!(sent.core.route_of(robot), Some(&route[..]));
 }
+
+/// A robot traffic holds is told that its work is called off before it is let go: let go
+/// first, it would set off on that work.
+#[test]
+fn a_robot_held_by_traffic_is_told_to_stop_its_work_before_it_is_let_go() {
+    let mut sent = sent(By::Upstream);
+    let (robot, task) = (sent.robot, sent.task);
+    sent.core.paused.insert(robot);
+    sent.host.cancel(ORDER);
+    let held = RobotInput {
+        paused: true,
+        ..on(robot, task)
+    };
+    let told = sent.hears(&held);
+    let place = |kind: &Interrupt| told.interrupts.iter().position(|i| &i.interrupt == kind);
+    let stop = place(&Interrupt::CancelTask { task_id: task }).expect("told to stop");
+    let go = place(&Interrupt::Resume).expect("let go");
+    assert!(stop < go, "{:?}", told.interrupts);
+}

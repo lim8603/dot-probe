@@ -1082,7 +1082,7 @@ impl FleetCore {
                     .into_iter()
                     .chain(
                         (first + 1..=release.until)
-                            .filter_map(|i| whole_link(&world.graph, waypoints, i)),
+                            .filter_map(|i| whole_link(world.drawn(), waypoints, i)),
                     )
                     .collect();
                 (release, let_on)

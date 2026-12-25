@@ -81,8 +81,8 @@ fn an_idle_robot_is_not_moved_onto_the_waiting_robots_way() {
     assert_eq!(moves_sent(&d, idle), ["W3"], "W1 lies on the way to W2");
 }
 
-/// A robot paused for a body on its way is resumed once its route ends, as
-/// one paused for a zone is.
+/// A robot paused for a body on its way is resumed once its route has ended and it says
+/// it is off the work, as one paused for a zone is.
 #[test]
 fn a_robot_paused_for_a_body_is_resumed_once_its_route_ends() {
     let (mut core, [_, b], mut inputs) = standing_across(-1.5);
@@ -93,8 +93,9 @@ fn a_robot_paused_for_a_body_is_resumed_once_its_route_ends() {
     let ended = core.wait_moves.remove(&b).expect("its move");
     core.note_ended_tasks([ended.task]);
     core.clear_route(b);
-    assert!(!core.shadow_paused.contains_key(&b));
     inputs[1].paused = true;
+    inputs[1].reported_task = None;
+    inputs[1].reported_executing = None;
     let d = core.begin_tick(&inputs);
     assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
 }

@@ -3602,10 +3602,10 @@ fn a_missing_capability_alarm_stands_through_a_world_swap() {
     assert!(!core.world_reserved(), "swapped");
 }
 
-/// Whether the graph holds every node of a robot's route is judged as the
-/// route is stored, new or in place of another, and again when the live
-/// layer switches one of its nodes off or on and when the world is
-/// replaced or exchanged for a reserved one; it goes with the route.
+/// Whether the network holds every node of a robot's route is judged as the
+/// route is stored, new or in place of another, and again when the world is
+/// replaced or exchanged for a reserved one; it goes with the route. One of
+/// its nodes switched off is on the network still.
 /// Traffic asks for the zone ahead of a route the graph knows and for none
 /// ahead of one it does not, as a pass over the route's nodes has it.
 #[test]
@@ -3648,11 +3648,12 @@ fn whether_the_graph_knows_a_route_is_judged_at_each_way_in() {
     assert!(judged(&core), "and one the graph knows again");
 
     core.set_overrides(Overrides::from_wire([("node", "N8", false)]));
-    assert!(!judged(&core), "a node of it switched off");
-    assert_eq!(asked(&core), None);
-    core.set_overrides(Overrides::from_wire([("node", "N8", true)]));
-    assert!(judged(&core), "and on again");
-    assert_eq!(asked(&core), ahead);
+    assert!(judged(&core), "a node of it switched off");
+    assert_eq!(
+        asked(&core),
+        ahead,
+        "the zones on its way are where they were"
+    );
 
     core.set_world(line_graph(8, None), zones.clone());
     assert!(!judged(&core), "a world without its last nodes");

@@ -1,4 +1,8 @@
-use super::super::tests::{core_with_world, input};
+use super::super::Overrides;
+use super::super::tests::{
+    core_with_world, crossing, crossing_with, input, link, node, release_grew, sent_to,
+    standing_across, tick,
+};
 use super::*;
 
 /// A robot the shadow pauses is recorded waiting on the link it drives next
@@ -29,4 +33,147 @@ fn a_shadow_wait_reads_the_next_link_only_for_the_routes_own_task() {
         "{:?}",
         core.node_waits.get(&robot)
     );
+}
+
+/// Switching something of the site off or on leaves the link stretch table in: with none,
+/// nothing keeps robots from being let across each other while another is worked out.
+#[test]
+fn the_link_stretch_table_outlasts_a_change_of_what_is_switched_on() {
+    let (mut core, _, inputs) = crossing(-6.0, false);
+    tick(&mut core, &inputs);
+    let elsewhere = Uuid::new_v4().to_string();
+    core.set_overrides(Overrides::from_wire([("robot", elsewhere.as_str(), false)]));
+    let world = core.world.as_ref().expect("a world");
+    assert!(world.shadow.ready());
+    assert!(!world.shadow.spans().is_empty());
+}
+
+/// With no link stretch table in, a robot the shadow paused stays paused and named: nothing
+/// says that its way is clear.
+#[test]
+fn a_robot_stays_paused_while_no_link_stretch_table_is_in() {
+    let (mut core, [a, b], mut inputs) = standing_across(-1.5);
+    assert!(sent_to(&tick(&mut core, &inputs), b, &Interrupt::Pause));
+    inputs[1].paused = true;
+    inputs[1].drive.speed = 0.0;
+    core.world.as_mut().expect("a world").shadow = crate::drive_shadow::ShadowTable::default();
+    let d = tick(&mut core, &inputs);
+    assert!(!core.world.as_ref().expect("a world").shadow.ready());
+    assert!(!sent_to(&d, b, &Interrupt::Resume), "{d:?}");
+    assert_eq!(core.node_waits[&b].holders, [a]);
+}
+
+/// A robot keeps its body and its way from the others on a link switched off under it, on
+/// one whose end was, and at a node that was: it is there all the same.
+#[test]
+fn a_robot_on_what_was_switched_off_is_in_the_way_as_before() {
+    let grows = |core: &mut FleetCore, inputs: &[RobotInput], a, off: Option<(&str, &str)>| {
+        if let Some((kind, id)) = off {
+            core.set_overrides(Overrides::from_wire([(kind, id, false)]));
+        }
+        release_grew(&tick(core, inputs), a)
+    };
+    for off in [None, Some(("link", "B")), Some(("node", "B1"))] {
+        let (mut core, [a, _], inputs) = crossing(-6.0, false);
+        assert!(
+            !grows(&mut core, &inputs, a, off),
+            "one drives on it: {off:?}"
+        );
+        let (mut core, [a, _], inputs) = crossing(-1.0, true);
+        assert!(
+            !grows(&mut core, &inputs, a, off),
+            "one stands on it: {off:?}"
+        );
+        // It may drive to either end of the link yet.
+        let holds = core.holds_of_others(a, &inputs);
+        for end in ["B0", "B1"] {
+            assert_eq!(holds.holders_of(end, a), [inputs[1].robot_id], "{off:?}");
+        }
+        let (mut core, [a, b], mut inputs) = crossing(-6.0, false);
+        inputs[1].silent = true;
+        core.unheard.insert(b);
+        core.clear_route(b);
+        core.wait_moves.remove(&b);
+        assert!(
+            !grows(&mut core, &inputs, a, off),
+            "one not heard may drive on it: {off:?}"
+        );
+    }
+    let beside = [node("C", 5.0, 0.9), node("C+", 5.0, 9.0)];
+    for off in [None, Some(("node", "C"))] {
+        let (mut core, [a, _], mut inputs) =
+            crossing_with(-6.0, true, beside.to_vec(), vec![link("CC", "C", "C+")]);
+        inputs[1].position = (5.0, 0.9);
+        assert!(
+            !grows(&mut core, &inputs, a, off),
+            "one stands at it: {off:?}"
+        );
+        // It is at that node, not on the links there.
+        let holds = core.holds_of_others(a, &inputs);
+        assert_eq!(holds.holders_of("C", a), [inputs[1].robot_id], "{off:?}");
+        assert!(holds.holders_of("C+", a).is_empty(), "{off:?}");
+        inputs[1].position = (5.0, 9.0);
+        assert!(grows(&mut core, &inputs, a, off), "nobody there: {off:?}");
+    }
+}
+
+/// Work taken away from a robot the shadow paused does not set it off into the body it was
+/// paused for: it is resumed once it says it is off the work, or that body has gone. One
+/// paused partway through a turn on a node is let finish it, or it would never answer.
+#[test]
+fn a_robot_whose_work_is_taken_away_stays_paused_for_the_body_ahead() {
+    let called_off = |b_y: f64, a_y: f64, theta: f64| {
+        let (mut core, [_, b], mut inputs) = standing_across(b_y);
+        inputs[0].position = (10.0, a_y);
+        inputs[1].theta = theta;
+        let told = tick(&mut core, &inputs);
+        assert!(sent_to(&told, b, &Interrupt::Pause));
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        let ended = core.wait_moves.remove(&b).expect("its move").task;
+        core.note_ended_tasks([ended]);
+        core.clear_route(b);
+        (core, b, inputs)
+    };
+    let along = std::f64::consts::FRAC_PI_2;
+    for leaves in ["the work", "the body"] {
+        let (mut core, b, mut inputs) = called_off(-1.5, 0.0, along);
+        for _ in 0..10 {
+            let d = tick(&mut core, &inputs);
+            assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+        }
+        if leaves == "the work" {
+            inputs[1].reported_task = None;
+            inputs[1].reported_executing = None;
+        } else {
+            inputs[0].position = (16.0, 0.0);
+        }
+        let d = tick(&mut core, &inputs);
+        assert!(sent_to(&d, b, &Interrupt::Resume), "{leaves}: {d:?}");
+    }
+    for (theta, resumed) in [(along, false), (0.0, true)] {
+        let (mut core, b, inputs) = called_off(-10.0, -8.9, theta);
+        let d = tick(&mut core, &inputs);
+        assert_eq!(
+            sent_to(&d, b, &Interrupt::Resume),
+            resumed,
+            "{theta}: {d:?}"
+        );
+
+        // A cancel out on a route still held is answered the same way.
+        let (mut core, [_, b], mut inputs) = standing_across(-10.0);
+        inputs[0].position = (10.0, -8.9);
+        inputs[1].theta = theta;
+        assert!(sent_to(&tick(&mut core, &inputs), b, &Interrupt::Pause));
+        inputs[1].paused = true;
+        inputs[1].drive.speed = 0.0;
+        let task = core.wait_moves[&b].task;
+        core.reroute_cancels.insert(task, BTreeSet::new());
+        let d = tick(&mut core, &inputs);
+        assert_eq!(
+            sent_to(&d, b, &Interrupt::Resume),
+            resumed,
+            "{theta}: {d:?}"
+        );
+    }
 }
