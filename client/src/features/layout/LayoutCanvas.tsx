@@ -44,6 +44,7 @@ import OverviewMap from 'ol/control/OverviewMap';
 import Overlay, { type Positioning } from 'ol/Overlay';
 import { unByKey } from 'ol/Observable';
 import { Circle as CircleStyle, Fill, Icon, RegularShape, Stroke, Style, Text } from 'ol/style';
+import { DEVICE_PIXEL_RATIO } from 'ol/has';
 import { checkedFonts, measureTextHeight, measureTextWidth } from 'ol/render/canvas';
 import type { Extent } from 'ol/extent';
 import 'ol/ol.css';
@@ -63,10 +64,10 @@ import { nodeMarkerScale, robotMarkerScale } from './markerScale';
 import {
   ALARM_RING_GAP,
   ALARM_RING_LINE,
-  ALARM_TILE_PX,
   alarmMarkOf,
   alarmRingsSvg,
-  alarmTileSrc,
+  alarmTagOf,
+  forgetAlarmTags,
   type AlarmMark,
   type AlarmRings,
 } from './alarmMark';
@@ -712,42 +713,31 @@ const ROBOT_DISC_Z = 10;
  * robot, its own included, so a name that touched it would never be drawn.
  */
 const ROBOT_NAME_GAP = 2;
-/** Side padding of the alarm tag's name plate, px. */
-const ALARM_TAG_PAD = 4;
 
 /**
- * Name tag of a robot with an alarm: a glyph tile and the name, above the disc where the usual names
- * do not go, its lower edge `clear` px over the robot's centre. Tile and name share one style, so they
- * are kept or dropped together.
+ * Name tag of a robot with an alarm, above the disc where the usual names do not go, its lower edge `clear`
+ * px over the robot's centre.
  */
 function alarmTag(theme: Theme, mark: AlarmMark, name: string, clear: number, zIndex: number, keep: boolean): Style {
   const tone = theme.palette[mark.tone];
-  const canvas = theme.palette.probe.mapCanvas;
-  const ground = mark.filled ? tone.main : canvas;
-  const ink = mark.filled ? tone.contrastText : tone.main;
-  const plate = measureTextWidth(SMALL_LABEL_FONT, name) + 2 * ALARM_TAG_PAD;
-  // As tall as the plate: the line, its padding and its outline.
-  const tile = Math.round(measureTextHeight(SMALL_LABEL_FONT)) + 3;
-  const lift = clear + tile / 2;
-  const declutterMode = keep ? ('none' as const) : ('declutter' as const);
+  const tag = alarmTagOf({
+    name,
+    tone: mark.tone,
+    ink: mark.filled ? tone.contrastText : tone.main,
+    ground: mark.filled ? tone.main : theme.palette.probe.mapCanvas,
+    edge: tone.main,
+    font: SMALL_LABEL_FONT,
+    textWidth: measureTextWidth(SMALL_LABEL_FONT, name),
+    textHeight: measureTextHeight(SMALL_LABEL_FONT),
+    pixelRatio: DEVICE_PIXEL_RATIO,
+  });
   return new Style({
     zIndex,
     image: new Icon({
-      src: alarmTileSrc(mark.tone, ink, ground, tone.main),
-      scale: tile / ALARM_TILE_PX / 2,
-      displacement: [-plate / 2, lift],
-      declutterMode,
-    }),
-    text: new Text({
-      text: name,
-      font: SMALL_LABEL_FONT,
-      fill: new Fill({ color: ink }),
-      backgroundFill: new Fill({ color: ground }),
-      backgroundStroke: new Stroke({ color: tone.main, width: 1 }),
-      padding: [1, ALARM_TAG_PAD, 1, ALARM_TAG_PAD],
-      offsetX: tile / 2,
-      offsetY: -lift,
-      declutterMode,
+      img: tag.image,
+      scale: 1 / DEVICE_PIXEL_RATIO,
+      displacement: [tag.shift, clear + tag.height / 2],
+      declutterMode: keep ? 'none' : 'declutter',
     }),
   });
 }
@@ -1714,6 +1704,7 @@ export default function LayoutCanvas({
     // A name is measured for its plate, so a font that arrives late asks for new ones.
     const forget = () => {
       drawn = new WeakMap();
+      forgetAlarmTags();
     };
     checkedFonts.on('propertychange', forget);
     layer.setStyle((feature, resolution) => {

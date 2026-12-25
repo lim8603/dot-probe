@@ -81,34 +81,110 @@ export function alarmRingsSvg({ tone, radius, cornered, filled, doubled }: Alarm
   );
 }
 
-/** Side of the square tile that carries the tag's glyph, px. */
-export const ALARM_TILE_PX = 16;
+/** The 16 px grid the tag's glyphs are drawn on. */
+const GLYPH_GRID = 16;
 
-/** A triangle for yellow grades and an octagon for red ones, on a 16 grid, so the tone reads without colour. */
-const TILE_GLYPHS: Record<AlarmMark['tone'], string> = {
+/** A triangle for yellow grades and an octagon for red ones, so the tone reads without colour. */
+export const ALARM_GLYPHS: Record<AlarmMark['tone'], string> = {
   warning: 'M8 2.6 14 13H2Z',
   error: 'M5.7 2.5h4.6l3.2 3.2v4.6l-3.2 3.2H5.7L2.5 10.3V5.7Z',
 };
 
-const tileSrcs = new Map<string, string>();
+/** Side padding of the tag's name plate, px. */
+const TAG_PAD = 4;
+/** Tags kept before all are dropped: every robot of a large site in both themes. */
+const TAGS_KEPT = 1_000;
+
+export interface AlarmTagLook {
+  name: string;
+  tone: AlarmMark['tone'];
+  /** Colour of the glyph and the name. */
+  ink: string;
+  ground: string;
+  edge: string;
+  font: string;
+  /** Size of the name in `font`, px. */
+  textWidth: number;
+  textHeight: number;
+  /** Canvas pixels to a CSS px, the map's own, so that the tag is drawn dot for dot. */
+  pixelRatio: number;
+}
+
+export interface AlarmTag {
+  image: HTMLCanvasElement;
+  /** Height in CSS px. */
+  height: number;
+  /** How far right of the robot the image's middle stands, CSS px. */
+  shift: number;
+}
+
+const tags = new Map<string, AlarmTag>();
+
+/** Drops every kept tag, for when a font has arrived and the names measure and look otherwise. */
+export function forgetAlarmTags(): void {
+  tags.clear();
+}
 
 /**
- * The tag's glyph tile, rasterised at 2×. `ink` draws the glyph and `ground` the tile, and the
- * exclamation mark is cut out of the glyph in the tile's colour.
+ * Name tag of a robot with an alarm: a glyph tile and the name on a plate, as one picture, kept.
+ *
+ * As text on the map a tag is laid out anew for every robot on every frame, even one that then finds no
+ * room, and most find none where every robot has an alarm.
  */
-export function alarmTileSrc(tone: AlarmMark['tone'], ink: string, ground: string, edge: string): string {
-  const key = `${tone}|${ink}|${ground}|${edge}`;
-  const cached = tileSrcs.get(key);
-  if (cached) return cached;
-  const px = ALARM_TILE_PX;
+export function alarmTagOf(look: AlarmTagLook): AlarmTag {
+  const key = Object.values(look).join('|');
+  const kept = tags.get(key);
+  if (kept) return kept;
+  if (tags.size >= TAGS_KEPT) tags.clear();
+
+  const { name, tone, ink, ground, edge, font, textWidth, textHeight, pixelRatio } = look;
+  // As tall as the plate: the line, a pixel of padding above and below, and the outline.
+  const tile = Math.round(textHeight) + 3;
+  const plate = { width: textWidth + 2 * TAG_PAD, height: textHeight + 2 };
+  const image = document.createElement('canvas');
+  // Half an outline more on every side.
+  image.width = Math.ceil((tile + plate.width + 1) * pixelRatio);
+  image.height = Math.ceil((tile + 1) * pixelRatio);
+  // What a test reads the name from: it is no text of the map's any more.
+  image.dataset.name = name;
+  const context = image.getContext('2d')!;
+  context.scale(pixelRatio, pixelRatio);
+  context.translate(0.5, 0.5);
+
+  context.save();
+  context.scale(tile / GLYPH_GRID, tile / GLYPH_GRID);
+  context.fillStyle = ground;
+  context.strokeStyle = edge;
+  context.fillRect(0.5, 0.5, GLYPH_GRID - 1, GLYPH_GRID - 1);
+  context.strokeRect(0.5, 0.5, GLYPH_GRID - 1, GLYPH_GRID - 1);
+  context.fillStyle = ink;
+  context.fill(new Path2D(ALARM_GLYPHS[tone]));
+  // The exclamation mark is cut out of the glyph in the tile's colour.
   const [top, bottom, dot] = tone === 'warning' ? [6, 9.4, 11.3] : [4.8, 8.8, 11];
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${px * 2}" height="${px * 2}" viewBox="0 0 ${px} ${px}">` +
-    `<rect x="0.5" y="0.5" width="${px - 1}" height="${px - 1}" fill="${ground}" stroke="${edge}"/>` +
-    `<path d="${TILE_GLYPHS[tone]}" fill="${ink}"/>` +
-    `<path d="M8 ${top}V${bottom}" stroke="${ground}" stroke-width="1.5"/>` +
-    `<circle cx="8" cy="${dot}" r="0.85" fill="${ground}"/></svg>`;
-  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  tileSrcs.set(key, src);
-  return src;
+  context.strokeStyle = ground;
+  context.lineWidth = 1.5;
+  context.stroke(new Path2D(`M8 ${top}V${bottom}`));
+  context.fillStyle = ground;
+  context.beginPath();
+  context.arc(8, dot, 0.85, 0, 2 * Math.PI);
+  context.fill();
+  context.restore();
+
+  const plateTop = (tile - plate.height) / 2;
+  context.fillStyle = ground;
+  context.strokeStyle = edge;
+  context.lineWidth = 1;
+  context.fillRect(tile, plateTop, plate.width, plate.height);
+  context.strokeRect(tile, plateTop, plate.width, plate.height);
+  context.font = font;
+  context.fillStyle = ink;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(name, tile + plate.width / 2, tile / 2);
+
+  // Tile and plate stand centred on the robot; rounding up to whole pixels adds a little on the right.
+  const shift = (image.width / pixelRatio - (tile + plate.width + 1)) / 2;
+  const tag = { image, height: tile, shift };
+  tags.set(key, tag);
+  return tag;
 }

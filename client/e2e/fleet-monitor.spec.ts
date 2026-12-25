@@ -1964,7 +1964,12 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
         getText(): { getText(): string; getOffsetY(): number } | null;
         getStroke(): { getColor(): Color; getLineDash(): number[] | null } | null;
         getFill(): { getColor(): Color } | null;
-        getImage(): { getSrc?(): string | undefined; getRotation(): number } | null;
+        getImage(): {
+          getSrc?(): string | undefined;
+          getRotation(): number;
+          getDisplacement(): number[];
+          getImage(ratio: number): HTMLElement | null;
+        } | null;
       }
       interface Source {
         getFeatures(): Array<{ get(key: string): unknown }>;
@@ -1979,11 +1984,13 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
       const feature = hook?.[from].getFeatures().find((f) => f.get('featureId') === key);
       const layer = hook?.map.getLayers().getArray().find((l) => l.getSource?.() === hook[from]);
       if (!feature || !layer?.getStyleFunction) return null;
+      // An alarm's tag is a picture, which carries the name it shows.
+      const tagOf = (style: DrawnStyle) => style.getImage()?.getImage(1)?.dataset?.name;
       return [layer.getStyleFunction()(feature, res)].flat().map((style) => ({
         z: style.getZIndex() ?? 0,
-        text: style.getText()?.getText() ?? null,
+        text: style.getText()?.getText() ?? tagOf(style) ?? null,
         // How far above the robot the text stands, px.
-        lift: -(style.getText()?.getOffsetY() ?? 0),
+        lift: tagOf(style) ? style.getImage()!.getDisplacement()[1] : -(style.getText()?.getOffsetY() ?? 0),
         stroke: String(style.getStroke()?.getColor() ?? ''),
         dashed: Boolean(style.getStroke()?.getLineDash()?.length),
         patterned: style.getFill()?.getColor() instanceof CanvasPattern,

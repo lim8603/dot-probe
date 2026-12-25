@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { alarmGradeMark } from '../fleet/robotStatus';
 import { alarmGradeRank } from '../fleet/fleetSlice';
-import { alarmMarkOf, alarmRingsSvg, alarmTileSrc } from './alarmMark';
+import { ALARM_GLYPHS, alarmMarkOf, alarmRingsSvg } from './alarmMark';
 
 const GRADES = ['Caution', 'Warning', 'Danger', 'Emergency', 'Critical'];
 
@@ -29,9 +29,8 @@ describe('alarmMarkOf', () => {
   });
 });
 
-describe('alarmTileSrc', () => {
+describe('ALARM_GLYPHS', () => {
   it('tells the two tones apart by shape, not by colour alone', () => {
-    const [a, b] = (['warning', 'error'] as const).map((tone) => alarmTileSrc(tone, '#000', '#fff', '#000'));
-    expect(a).not.toBe(b);
+    expect(ALARM_GLYPHS.warning).not.toBe(ALARM_GLYPHS.error);
   });
 });
