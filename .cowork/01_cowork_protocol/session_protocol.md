@@ -468,7 +468,7 @@ AI가 이전 합의나 읽은 근거를 재현하지 못하는 등 실제 맥락
 - 대화 중 확정된 설계 결정이 발생하면 표현 방식과 관계없이 ADR 승격 필요성을 확인한다. 표현의 단순 언급이나 가설은 결정이 아니다.
 - `제약`, `비용`, `확장성`, `보안`, `운영 영향` 중 하나라도 장기적이고 되돌리기 어렵거나 두 축 이상이 함께 얽히면 ADR 파일을 생성한다
 - 위 기준에 못 미치는 소규모 결정은 ADR 대신 관련 기준 본문 또는 세션 로그에 기록한다. 결정이 불명확할 때만 확인한다.
-- 파일명: `.cowork/03_design_artifacts/adrs/ADR-NNN_[결정_요약].md`
+- 파일명: `.cowork/03_design_artifacts/adrs/ADR-NNN.md` — 번호만 쓴다. 제목은 파일 첫 줄과 `adr_registry.md` 에 둔다
 - 기존 ADR 파일을 스캔하여 다음 번호를 자동 채번한다
 - ADR 양식(`03_design_artifacts/templates/adr_template.md`)을 기반으로 핵심 내용을 채운다
 
@@ -654,7 +654,7 @@ AI는 현재 작업의 완료·게이트 판정에 필요한 정보가 빠졌을
 
 #### AI 자동 동작 (기술스택)
 
-1. **ADR 승격 판단**: §3 기준에 해당하는 기술 선택/변경일 때만 `adrs/ADR-NNN_tech_[영역]_[기술명].md` 생성
+1. **ADR 승격 판단**: §3 기준에 해당하는 기술 선택/변경일 때만 `adrs/ADR-NNN.md` 생성
    - 여러 기술을 한 번에 결정하면 하나의 ADR에 묶을 수 있다
    - Context, Decision Drivers, Considered Options, Decision, Consequences 포함
 

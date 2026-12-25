@@ -5,7 +5,7 @@
 | 상태 | **In Progress (#384) — S1 · S2 Done `8dd637f9` · S3 Done `9ac61338` · S4 Done `25e19032`** — Master 「제안대로 진행하자」 · 「시작」 · 「진행」 |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Lux + Sage |
-| 결정 | [ADR-104](../../03_design_artifacts/adrs/ADR-104_A_Robot_Done_With_Its_Work_Goes_To_The_Nearest_Wait_Node_Its_Model_May_Use.md) · ADR-095 · ADR-097 |
+| 결정 | [ADR-104](../../03_design_artifacts/adrs/ADR-104.md) · ADR-095 · ADR-097 |
 | 연결 | TASK-236(TC-07 · TC-09 · TC-10 · TC-11) · TASK-237 시험대(가상 로봇도 이 동작) · TASK-220 시드 · 디자인 요청 43 |
 
 ## 1. 목적

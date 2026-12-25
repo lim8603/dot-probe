@@ -7,7 +7,7 @@
 | Milestone | MS-005 |
 | Intent | INT-003 |
 | 의존 | TASK-212 S1(피크 — 주문이 밀려야 순서가 보인다) · 쓰는 곳 = TASK-210 S3(100 대 측정) |
-| 근거 | #245 범위 결정(`tasks/TASK-199.md` §S11 · Q9 · F5) · #291 Master 결정 ⑤(「권고대로」) · [ADR-093](../../03_design_artifacts/adrs/ADR-093_Site_Simulation_Stands_In_For_A_Field_Pilot.md) D3 A(피크 물동량) · 이웃 = 이월 B89(재스케줄링) · B93(충전 관리 완성) |
+| 근거 | #245 범위 결정(`tasks/TASK-199.md` §S11 · Q9 · F5) · #291 Master 결정 ⑤(「권고대로」) · [ADR-093](../../03_design_artifacts/adrs/ADR-093.md) D3 A(피크 물동량) · 이웃 = 이월 B89(재스케줄링) · B93(충전 관리 완성) |
 
 
 > **#545 번호 다시 매김 — 끝난 조각까지(Master 「이미 지나간것도 고쳐놓고」)** — 옛 S4a = **S12** · 옛 S4b = **S13**. 커밋 메시지 · 세션 로그 · 리뷰 · 요청서는 옛 이름 그대로다(기록).

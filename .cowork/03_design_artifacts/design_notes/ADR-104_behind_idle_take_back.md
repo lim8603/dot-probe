@@ -2,7 +2,7 @@
 
 - 상태: **승인 · 구현(#467)** — Master 「그래, E 드릴 쪽도 진행하자」 · 결정 = ADR-104 #467 개정 · 구현에서 더한 것 = 막은 로봇을 「비킬 칸 없음」으로 남기는 `stood_in_the_way`(§3 R3 의 전제를 지키는 장치)
 - 계기: Pulse #469 E 드릴(`deploy/drills/link_loss_drill.py`) 장면 5 · 2 · 1 FAIL(세션 로그 `session_2026-11-21_003.md` 「스택 창」 · 메인 #467)
-- 관련: [ADR-104](../adrs/ADR-104_A_Robot_Done_With_Its_Work_Goes_To_The_Nearest_Wait_Node_Its_Model_May_Use.md) #406 · #408 개정 · [ADR-106](../adrs/ADR-106_A_Robot_Changes_Course_At_A_Node_Once.md) D2 · D3 · ADR-097(밀기) · ADR-103 D9(돌아가기)
+- 관련: [ADR-104](../adrs/ADR-104.md) #406 · #408 개정 · [ADR-106](../adrs/ADR-106.md) D2 · D3 · ADR-097(밀기) · ADR-103 D9(돌아가기)
 
 ## 1. 무엇이 일어났나
 

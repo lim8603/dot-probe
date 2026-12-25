@@ -9,7 +9,7 @@
 
 - 관제 판정 코드 = `servers/fleet/src/fleet_core.rs`(줄 번호는 develop `1a2ccf75` 기준) · `servers/fleet/src/site_policy.rs` · `servers/fleet/src/estop_latch.rs`.
 - 교통 케이스 = [TASK-236](../../04_implementation/tasks/TASK-236.md) §3A(TC-01 – TC-30) · 시험대 `servers/fleet/src/fleet_core/traffic_bench.rs`.
-- 결정 = [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D5(양보) · D8(통로 · 도크 진입 노드) · D9(돌아가기) · D10(대기 고리 · 밀기 · 정체 알람) · ADR-097(쉬는 로봇 밀기) · ADR-104(일 끝 대기 노드 · 거둬 다시 배정 = [설계 메모](ADR-104_behind_idle_take_back.md)) · ADR-095(충전 뒤) · ADR-085(충전 알람) · ADR-035 · ADR-051(짐 · 재시작) · ADR-102(문) · ADR-105(간섭 노드) · ADR-106(같은 노드에서 한 번만 바꿈) · ADR-107(재합류).
+- 결정 = [ADR-103](../adrs/ADR-103.md) D5(양보) · D8(통로 · 도크 진입 노드) · D9(돌아가기) · D10(대기 고리 · 밀기 · 정체 알람) · ADR-097(쉬는 로봇 밀기) · ADR-104(일 끝 대기 노드 · 거둬 다시 배정 = [설계 메모](ADR-104_behind_idle_take_back.md)) · ADR-095(충전 뒤) · ADR-085(충전 알람) · ADR-035 · ADR-051(짐 · 재시작) · ADR-102(문) · ADR-105(간섭 노드) · ADR-106(같은 노드에서 한 번만 바꿈) · ADR-107(재합류).
 - 도메인 원칙 = [`domain_principles.md`](../domain_principles.md) P1(오더 유실 금지) · P16(무언정지 금지) · P17(한 대가 라인을 세우지 않음) · P19(안전 최우선).
 - 기계 검사 = 승격 게이트 `servers/solution/src/entities/gate_catalog.rs` · `gate_checks.rs` · 시드 검사 `servers/solution/src/seed/overlay.rs` `LAYOUT_CHECKS`(14 개).
 - 오늘 바뀐 것 = 현장 옵션 `traffic.give_way_to`(기본 `free_node` · `site_policy.rs:104`) — 양보 · 밀기가 빈 대기 노드가 없으면 일반 노드로 물러난다(ADR-103 D5 #470 보강). **아래 표는 `free_node` 를 켠 뒤에도 남는 것을 센다.** `wait_node` 로 끈 현장에서만 남는 것은 분류 칸에 「옵션」으로 적는다.

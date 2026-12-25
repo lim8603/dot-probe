@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **결정 (#367)** — Q1 · Q1b · Q1c · Q2 · Q3 · Q4 · 주행 그림자(§8) 모두 Master 결정 → [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) Accepted(#367 Master 「승인」) · 마일스톤 [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md). §4 · §5 는 #233 당시의 초안이고 정본 순서는 ADR-103 D7 · MS-015 다. 〔#233 원문〕 보류 — 교통은 리스크 처리가 아니라 관제 정책 논의다 |
+| 상태 | **결정 (#367)** — Q1 · Q1b · Q1c · Q2 · Q3 · Q4 · 주행 그림자(§8) 모두 Master 결정 → [ADR-103](../adrs/ADR-103.md) Accepted(#367 Master 「승인」) · 마일스톤 [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md). §4 · §5 는 #233 당시의 초안이고 정본 순서는 ADR-103 D7 · MS-015 다. 〔#233 원문〕 보류 — 교통은 리스크 처리가 아니라 관제 정책 논의다 |
 | 담당 | Forge + Sage |
 | 유래 | RSK-013(per-hop 교통 게이팅의 head-on 데드락) · Master #233 「RSK-013 부터 처리」 |
 | 관련 | TASK-134(고급 교통) · TASK-135(이동 중 재계획) · TASK-199 S1(인터럽트 전달) · S6(재시작 뒤 경로) · S11(우선순위) · ADR-015 · ADR-072 · ADR-075 D7 · B15 · B89 |

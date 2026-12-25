@@ -8,7 +8,7 @@
 | --- | --- |
 | ID | `PROP-002` |
 | 제안자 | AI (Opus 5.5, 데스크톱 논의 세션 · 세션 로그 없음) — Master 검토용 |
-| 대상 파일 | `servers/solution/` (테스트 · 풀 설정 · 쿼리), `03_design_artifacts/adrs/ADR-003_EventLog_Storage_Pipeline.md`(근거 문구), `.github/workflows/`(도구 게이트), 신규 `deny.toml` |
+| 대상 파일 | `servers/solution/` (테스트 · 풀 설정 · 쿼리), `03_design_artifacts/adrs/ADR-003.md`(근거 문구), `.github/workflows/`(도구 게이트), 신규 `deny.toml` |
 | 상태 | **Partially Approved (#218)** — D1 · D2 · D3 승인 · D4 tracer 뒤 결정 · D5 는 D4 와 함께 · D6 은 D3 와 함께 검토 · **#219: D2 · D3 Done · D1 = A안(Master #219) · D6 = 이중화 때 Fleet 만 권고 · #220: D1 Done** |
 | 제안일 | 2026-09-25 |
 | 처리일 | 2026-09-26 |

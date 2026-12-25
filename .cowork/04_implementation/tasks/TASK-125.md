@@ -51,7 +51,7 @@ core/probe-robot/src/
 core/probe-tests/src/
 └── safety_bms_integration.rs     (+ "저품질 BMS thermal ladder" 시나리오 1)
 .cowork/03_design_artifacts/adrs/
-└── ADR-005_Safety_Speed_Limit_ISO3691-4.md   (+ Amendment #3 섹션 + Driver contract 서브섹션)
+└── ADR-005.md   (+ Amendment #3 섹션 + Driver contract 서브섹션)
 ```
 
 ### `SafetyMonitor` API 확장
@@ -244,7 +244,7 @@ Validation (5):
 
 - `core/probe-robot/src/safety.rs` — `ThermalBand` + 4 field + 2 메서드 + bump 1줄. 약 +80~120 LOC + 테스트 +150~200 LOC
 - `core/probe-tests/src/safety_bms_integration.rs` — +~80 LOC (1 시나리오)
-- `.cowork/03_design_artifacts/adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` — +~100 LOC (Amendment #3 섹션)
+- `.cowork/03_design_artifacts/adrs/ADR-005.md` — +~100 LOC (Amendment #3 섹션)
 - 문서 sync 6~8건
 
 ---

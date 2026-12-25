@@ -1,6 +1,6 @@
 # TASK-213 S0 — 가상 로봇 원인 주입 계약 (#352 · ADR-101)
 
-> 근거 = [ADR-101](../adrs/ADR-101_Simulation_Has_Three_Axes_And_A_Cause_Belongs_Where_It_Physically_Is.md) D1 · D5 · D6 ·
+> 근거 = [ADR-101](../adrs/ADR-101.md) D1 · D5 · D6 ·
 > ADR-093 D2 · D3 B · ADR-070 결정 16 · order-sim 입구 선례(`servers/order-sim/src/http.rs`). 범위 = **로봇 몸 안의 원인**만(세계의 원인 = TASK-164).
 
 ## 1. 입구

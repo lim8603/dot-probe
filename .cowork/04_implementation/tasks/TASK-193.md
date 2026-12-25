@@ -2,12 +2,12 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#291)** — 잔여 주인 = M5 · R5 드릴 TASK-211 S2 · R15 「B 만 새 버전」 TASK-211 S6 · R9 배포 문서 · R17 이중화 설명서 B113(〔L〕) · R6 콘솔 TASK-214 B5 〔닫기 전: **In Progress (#231)** — §22 N1~N4 · 콘솔 L11(#252) · e2e G2 정합 + 라이브 메인 관제 필수(#253 · ADR-082 D10) Done(M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔〕 |
+| 상태 | **Done (#291)** — 잔여 주인 = M5 · R5 드릴 TASK-211 S2 · R15 「B 만 새 버전」 TASK-211 S6 · R9 배포 문서 · R17 이중화 설명서 B113(〔L〕) · R6 콘솔 TASK-214 B5 〔닫기 전: **In Progress (#231)** — §22 N1~N4 · 콘솔 L11(#252) · e2e G2 정합 + 라이브 메인 관제 필수(#253 · ADR-082 D10) Done(M5 남음) · 결정 모두 확정([ADR-081](../../03_design_artifacts/adrs/ADR-081.md) #227 개정) · R0~R4 · R7 · R8 · R12 · R16 · R10a · R11a · R10b-1 · R10b-2 · R11b · **R11c** Done · R15 ◐ · 다음 = B90(관제 짝 여럿) → R9 배포 문서 → R17 설명서 · R5 드릴 · R6 콘솔〕 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-003 |
 | 유래 | #218 Master 「재시작 자체를 별도 기능으로 분리하고 본격적으로 대비」 · 「재시작/시작 구분 없이 부팅 시퀀스 · 종료 시퀀스로 기능을 나누면 그대로 쓰인다」 · 「현장은 관제를 메인 · 백업으로 이중 설치한다 — 물리 호스트가 바뀌는 재시작에도 대응」 · 직전 결정 「Fleet 재시작 뒤 `InitFleet` 재전송 적용」은 이 Task 의 R3 으로 흡수 |
-| 관련 | [ADR-081](../../03_design_artifacts/adrs/ADR-081_Fleet_Boot_Shutdown_And_Active_Standby.md)(부팅 · 종료 · 이중화) · [ADR-077](../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md)(원장 = 복구 원천) · ADR-051(재시작 되찾기) · ADR-039 Am.4(월드 예약) · PROP-003(정지 순서 · Fleet 생존 관측) · TASK-169(예외 대기) |
+| 관련 | [ADR-081](../../03_design_artifacts/adrs/ADR-081.md)(부팅 · 종료 · 이중화) · [ADR-077](../../03_design_artifacts/adrs/ADR-077.md)(원장 = 복구 원천) · ADR-051(재시작 되찾기) · ADR-039 Am.4(월드 예약) · PROP-003(정지 순서 · Fleet 생존 관측) · TASK-169(예외 대기) |
 
 ## 1. 원칙
 

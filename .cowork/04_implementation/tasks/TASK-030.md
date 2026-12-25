@@ -36,7 +36,7 @@ TraversalGrid(2D 비용 맵) 위에서 시작점→목표점의 최적 경로를
 - `core/probe-robot/src/astar.rs` (신규)
 - `core/probe-robot/src/lib.rs` (수정 — 모듈 등록 + re-export)
 - `docs/algorithms/cost-aware-astar.md` (신규 — 알고리즘 상세 문서)
-- `adrs/ADR-007_Path_Planning_Algorithm_Selection.md` (신규)
+- `adrs/ADR-007.md` (신규)
 
 ## 테스트
 
@@ -87,7 +87,7 @@ TraversalGrid(2D 비용 맵) 위에서 시작점→목표점의 최적 경로를
 ### 산출물
 
 - `core/probe-robot/src/traversal.rs` (수정 — window_radius, recenter, center, rasterize 분리)
-- `adrs/ADR-008_Global_Local_Costmap_Separation.md` (신규)
+- `adrs/ADR-008.md` (신규)
 
 ### 테스트
 

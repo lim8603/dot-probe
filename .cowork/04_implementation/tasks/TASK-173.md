@@ -8,7 +8,7 @@
 | Intent | INT-004 · INT-005 |
 | 선행 | 없음 (ADR-062 Accepted #182) |
 | 후행 | ADR-060 Slice 2(포트 소유 — `Port.equip_id` = 배치 id) → ADR-061 통신(배치에 산다) |
-| ADR | [ADR-062](../../03_design_artifacts/adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md) · 설계 노트 [design_decisions_equipment_identity.md](../../03_design_artifacts/design_notes/design_decisions_equipment_identity.md) |
+| ADR | [ADR-062](../../03_design_artifacts/adrs/ADR-062.md) · 설계 노트 [design_decisions_equipment_identity.md](../../03_design_artifacts/design_notes/design_decisions_equipment_identity.md) |
 
 ---
 

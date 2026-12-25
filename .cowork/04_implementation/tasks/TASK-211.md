@@ -7,7 +7,7 @@
 | Milestone | MS-006 |
 | Intent | INT-002 · INT-003 |
 | 의존 | TASK-210 S1(가상 로봇 2 대가 관제에 붙음) · TASK-212(주문 패턴 · G) · TASK-213(B 원인 주입) |
-| 근거 | [ADR-093](../../03_design_artifacts/adrs/ADR-093_Site_Simulation_Stands_In_For_A_Field_Pilot.md) D3 · D4 · D6 · D8 · ADR-075(`replay · benchmark · contract` = 지금 `skipped`) · TASK-193 드릴(`deploy/drills/`) · `client/e2e/` |
+| 근거 | [ADR-093](../../03_design_artifacts/adrs/ADR-093.md) D3 · D4 · D6 · D8 · ADR-075(`replay · benchmark · contract` = 지금 `skipped`) · TASK-193 드릴(`deploy/drills/`) · `client/e2e/` |
 
 ## 1. 목표
 

@@ -20,7 +20,7 @@
 | Task 의 상태 · 끝난 스텝 · 남은 일 | `task_registry.md` 의 **상태 칸**(끝에 `남음 = …`) | Task 문서 머리의 `\| 상태 \|` 줄은 **같은 문장을 그대로** 옮긴다(H3) · `project_state.md` 활성 표는 줄여 적고 원장과 다른 사실을 적지 않는다 |
 | Task 가 어느 마일스톤에 속하는가 · 마일스톤별 Task 수 | `task_registry.md` 의 「관련 Milestone」 칸 | 마일스톤 목록 · 문서의 Task 묶음은 계획 시점의 것이다 · 수는 도구가 센다(H9) |
 | Task 의 설계 · 스텝 표 · 경위 | `tasks/TASK-NNN.md` | 원장 비고 칸은 한두 줄 요약과 포인터 |
-| 설계 결정 | `adrs/ADR-NNN_제목.md` · 못 미치는 결정은 기준 본문(`domain_model.md` 등) | `design_notes/` 의 노트는 근거일 뿐이다 — 머리에 정본을 적는다(H6) |
+| 설계 결정 | `adrs/ADR-NNN.md` · 못 미치는 결정은 기준 본문(`domain_model.md` 등) | `design_notes/` 의 노트는 근거일 뿐이다 — 머리에 정본을 적는다(H6) |
 | 지금 무엇을 · 다음에 무엇을 | `project_state.md` §다음 시작점 | `my_state.md` 는 가리키기만 한다 |
 | 지난 경위 | 세션 로그 · `state_archive.md` | 상태 문서에는 최근 3 세션만(R1) |
 

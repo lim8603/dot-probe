@@ -7,7 +7,7 @@
 | Milestone | MS-007 |
 | Intent | INT-005 |
 | 의존 | 디자인 회신 = 모두 반입(`design/design-context.md` §📋 열린 것) · 앞쪽 = TASK-211 S3 의 선행 |
-| 근거 | #291 Master 결정 ④(「권고대로」) — 회신은 왔는데 잔여가 각 Task 에 흩어져 아무도 착수하지 않았다(31 · 32 는 #222 반입 뒤 문서에 「회신 대기」로 남음 · #290 In Progress 실사). [ADR-093](../../03_design_artifacts/adrs/ADR-093_Site_Simulation_Stands_In_For_A_Field_Pilot.md) D3 E = 운영자 대본이 **콘솔만으로** 끝난다 |
+| 근거 | #291 Master 결정 ④(「권고대로」) — 회신은 왔는데 잔여가 각 Task 에 흩어져 아무도 착수하지 않았다(31 · 32 는 #222 반입 뒤 문서에 「회신 대기」로 남음 · #290 In Progress 실사). [ADR-093](../../03_design_artifacts/adrs/ADR-093.md) D3 E = 운영자 대본이 **콘솔만으로** 끝난다 |
 
 ## 1. 목표
 

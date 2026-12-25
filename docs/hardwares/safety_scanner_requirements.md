@@ -88,6 +88,6 @@
 
 ## 관련
 
-- 결정 — [ADR-079](../../.cowork/03_design_artifacts/adrs/ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md)(알람 등급 · 필드 세트) · ADR-090(부팅 자가 검증) · ADR-099(필드 크기 · 저크) · ADR-108(필드 세트 확인 시간)
+- 결정 — [ADR-079](../../.cowork/03_design_artifacts/adrs/ADR-079.md)(알람 등급 · 필드 세트) · ADR-090(부팅 자가 검증) · ADR-099(필드 크기 · 저크) · ADR-108(필드 세트 확인 시간)
 - 코드 — `ports/probe-device/src/protective_stop/` · `core/probe-robot/src/field_set.rs` · `field_sizing.rs` · `field_outline.rs` · `core/probe-runtime/src/process.rs`(`attach_safety_scanner` · `DEVICE_STALE_MS`) · 가상 구현 `plugins/devices/scanners/probe-device-safety-scanner-virtual` · 모델 예 `servers/robot/models/virtual_safety_fields.toml`
 - 조사 — [representative_devices_survey.md](representative_devices_survey.md) §1.1(안전 스캐너) · §3.4(안전 컨트롤러) · TASK-249

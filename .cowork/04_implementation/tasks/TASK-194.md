@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#291)** — 잔여 주인 = T2 콘솔(회신 32 는 #222 에 반입됐다) TASK-214 B1 · T4 실 서비스 드릴 TASK-211 S5(선행 TASK-197 A3) 〔닫기 전: **In Progress (#221)** — T0 · T1 · T3(a~e) Done · 구조 = [ADR-080](../../03_design_artifacts/adrs/ADR-080_Solution_Is_The_Time_Source_For_Its_Hosts.md) · 남은 것 = T2 콘솔(디자인 요청 32 회신 뒤) · T4 실 서비스 드릴(chrony · w32time 실기 · 시계 ±1 시간)〕 |
+| 상태 | **Done (#291)** — 잔여 주인 = T2 콘솔(회신 32 는 #222 에 반입됐다) TASK-214 B1 · T4 실 서비스 드릴 TASK-211 S5(선행 TASK-197 A3) 〔닫기 전: **In Progress (#221)** — T0 · T1 · T3(a~e) Done · 구조 = [ADR-080](../../03_design_artifacts/adrs/ADR-080.md) · 남은 것 = T2 콘솔(디자인 요청 32 회신 뒤) · T4 실 서비스 드릴(chrony · w32time 실기 · 시계 ±1 시간)〕 |
 | 담당 | Forge + Sage |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-002 · INT-006 |
@@ -93,7 +93,7 @@ flowchart LR
 | T0 ✅ #218 | **시계 점프 안전성 수정** — `394d60bc` 녹화 번호 · 단조 회전 · 보존 가드(녹화 · 이력) · `96b498a4` 에이전트 수신 순번 · `b4d0edf4` JWT leeway 명시 + 시계 차 로그 · 컨벤션 「시간」 절. 남은 것: 기한 앵커(TASK-193 R1 과 함께) · Redis 보존(slew 기본으로 대응) · 표시 오차(클라) — §3-b 의 높음 · 중간(녹화 정렬 · 보존 · 회전 · 이력 prune · 에이전트 정렬 · JWT 시계 차 검출) · 기한 앵커는 TASK-193 R1 과 함께 · 코딩 컨벤션 규칙 | 수정마다 시계를 흉내 낸 테스트(옛 코드 실패 확인) |
 | T1 ✅ #221 | 재기 — `ca1c3278` 에이전트 `ReadClock`(도착 · 응답 두 시각) · Solution 이 1 분마다 모든 승인 에이전트를 읽는다(보낸 시각 + 단조 경과 = 받은 시각이라 Solution 시계가 도중에 뛰어도 값이 휘지 않는다 · 세 번 중 왕복이 가장 짧은 것) · `host_clock_readings`(호스트마다 최신 한 행 · 수준 ok/warn/error · 수준이 바뀐 시각) · 설정 `clock.warn_ms` 1000 · `clock.error_ms` 5000 · `GET /host-clocks` · 수준이 바뀔 때 로그(경고 · 오류 · 복귀). 답하지 않는 호스트는 마지막 행을 남긴다(값을 지어내지 않는다 · `measured_at` 이 나이를 말한다). **미룬 것 둘** — 관제 ↔ 로봇 VDA5050 머리 시각(관제가 아직 그 시각을 읽지 않는다 · 첫 실어댑터 B2 때) · 기록 보정(타임라인이 오차를 쓰는 것 · 소비자가 생길 때) | 단위 · 통합 |
 | T2 | 콘솔 — 노드별 오차 표 · 「전체 동기화」(디자인 요청) | tsc · eslint · vitest · e2e |
-| T3 | 맞추기 — [ADR-080](../../03_design_artifacts/adrs/ADR-080_Solution_Is_The_Time_Source_For_Its_Hosts.md)(#221): 솔루션 호스트만 기준을 따르거나 스스로 기준 · 솔루션 호스트가 NTP 서버 · 거느린 호스트는 OS 시간 서비스 기준 = 솔루션 호스트 · 보정은 OS 서비스가 한다 | 아래 |
+| T3 | 맞추기 — [ADR-080](../../03_design_artifacts/adrs/ADR-080.md)(#221): 솔루션 호스트만 기준을 따르거나 스스로 기준 · 솔루션 호스트가 NTP 서버 · 거느린 호스트는 OS 시간 서비스 기준 = 솔루션 호스트 · 보정은 OS 서비스가 한다 | 아래 |
 | T12 ✅ #221 | 설정 — `869a15d3` 솔루션 `clock.source`(`ntp` · `self`) · `clock.ntp_servers`(주소 8 개까지) · 호스트별 `clock_management`(`solution` 기본 · `site_it` = 재기만 · `PUT /host-clocks/{id}/management`). 솔루션 호스트 판별 = 등록 절차(ADR-047 Am.2 · `7eaf6cbd`)가 같은 PC 를 알려 준다(`sw_instances.solution_host` · 서버당 하나) | 단위 · 통합 |
 | T10 ✅ #221 | 에이전트 — `d1611b20` `timesvc`: 역할(서비스 = 상위 목록 또는 자기 시계 · 따름 = 솔루션 호스트) → chrony 드롭인 / w32time 설정 · 즉시 재동기화 · 상태 읽기. `w32tm` 은 실패해도 0 을 돌려주고 항목 이름이 OS 언어로 바뀌므로 성공 판정 = 뒤이은 상태 읽기 · 상태는 줄 위치로 읽는다. OS 백엔드는 에이전트 실행 파일만 넘긴다(테스트는 이 PC 시계 설정을 못 건드린다). 모든 명령은 등록된 서버에게만(헤더 `probe-server-id`). `1594f3dd` 기준은 하나 — 배포판의 `pool` · `server` · `peer` · `sourcedir` 를 주석 처리 · RHEL 은 `include` · Windows 고정밀 값 · 솔루션 호스트 UDP 123 규칙 | 단위(설정 · 해석 6) · 통합(기록 백엔드) · 실 서비스 = T4 |
 | T11 ✅ #221 | Solution — `d1611b20` `time_roles`: 1 분 주기에 원하는 역할이 바뀌었거나 지난번 실패면 다시 보낸다 · 루프백으로만 알려진 솔루션 호스트는 따를 수 없다고 이유를 남긴다 · `POST /host-clocks/sync { instance_ids }`(비면 전체 · 솔루션 호스트 먼저 · 결과 = `clock_sync_runs/results`) · `GET /host-clocks/sync/latest`. 「옮긴 폭 · step 여부」는 OS 서비스가 말하지 않아 남기지 않는다 — 대신 재동기화 뒤 서비스가 말하는 오차(chrony) | 통합(격리 DB · 실 에이전트 둘) |

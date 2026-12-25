@@ -434,7 +434,7 @@ OrgCombo 를 뺀 곳은 두 곳이다 — **조직**(자기 자신을 거를 콤
 
 > **성격:** 작업 요청. **새 화면 1장 + 기존 화면 3장 수정.** Master 검수: 편집기 「통신」 탭(#180 회신)이 잘 됐지만 **세로
 > 사이드 탭에 담기엔 내용이 많다** → 넓은 페이지로 승격하고 여러 솔루션이 참조하게. 논의 끝에 소유 계층까지 확정했다
-> ([ADR-063](../.cowork/03_design_artifacts/adrs/ADR-063_Protocol_Is_Organization_Owned_Master_Data.md) · 대응표 =
+> ([ADR-063](../.cowork/03_design_artifacts/adrs/ADR-063.md) · 대응표 =
 > `design_decisions_direct_comm_profile.md` §#183 정련). **#180 통신 탭 회신의 격자·단계 표·타임아웃 표현은 그대로 살린다** —
 > 사는 자리가 바뀔 뿐이다.
 
@@ -5360,7 +5360,7 @@ D. 잠금이 켜진 상태에서 배치 탭의 「놓기」는 허용하는가(�
 ## 🎨 새 요청 — **배경 에디터** 신설: 벡터 편집 · 원점/스케일/회전 보정 · 새 버전 발행 (2026-09-05 #187, ADR-064 / TASK-175)
 
 > **성격:** 작업 요청(신규 화면). 마스터 요청 ⑦(*"레이아웃 에디터에 상응하는 배경 저작 화면이 필요하다"*)의 답이다.
-> 범위는 Master 가 정했다(#187): **벡터 편집 + 원점 · 스케일 · 회전 보정(보간) + 타일 재생성**. 규칙은 [ADR-064](../.cowork/03_design_artifacts/adrs/ADR-064_Background_Authoring_Publishes_A_New_Version.md)(Proposed).
+> 범위는 Master 가 정했다(#187): **벡터 편집 + 원점 · 스케일 · 회전 보정(보간) + 타일 재생성**. 규칙은 [ADR-064](../.cowork/03_design_artifacts/adrs/ADR-064.md)(Proposed).
 
 ### 📥 수신 (2026-09-05 #187, 구현) — 디자인 회신 8파일
 

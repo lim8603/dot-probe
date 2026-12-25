@@ -8,7 +8,7 @@
 | Intent | INT-004 · INT-005 |
 | 선행 | ADR-060 Slice 2(`Port.equip_id`) Done (#183) · ADR-063 Accepted (#183) · 시안 회신 반입 (#185) |
 | 후행 | 실행 구동(`PIO_TIMEOUT` 실 발행 · conduit 결선) — ADR-061 §범위 밖 |
-| ADR | [ADR-063](../../03_design_artifacts/adrs/ADR-063_Protocol_Is_Organization_Owned_Master_Data.md) · [ADR-061](../../03_design_artifacts/adrs/ADR-061_Direct_Communication_Profile_Model.md) · 설계 노트 [design_decisions_direct_comm_profile.md](../../03_design_artifacts/design_notes/design_decisions_direct_comm_profile.md) |
+| ADR | [ADR-063](../../03_design_artifacts/adrs/ADR-063.md) · [ADR-061](../../03_design_artifacts/adrs/ADR-061.md) · 설계 노트 [design_decisions_direct_comm_profile.md](../../03_design_artifacts/design_notes/design_decisions_direct_comm_profile.md) |
 | 시안 | `design/ProtocolMasterDetail.dc.html` 외 (#185 수신) · `design/design-context.md` §🎨 규약 기준정보 |
 
 ---

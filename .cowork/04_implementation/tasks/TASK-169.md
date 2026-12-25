@@ -2,7 +2,7 @@
 
 > **문서 역할:** Instance (상세 Task 문서). registry 본문은 요약 + 이 문서 포인터.
 > **#150 신설 — Master 현장 지식에서 도래.** 설계는 이미 끝나 있다
-> ([ADR-035](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md), Accepted #125) —
+> ([ADR-035](../../03_design_artifacts/adrs/ADR-035.md), Accepted #125) —
 > 이 Task 는 그 ADR 의 **구현 분해 1~2 + #150 이 더한 R3(할당 게이트)와 해소 경로**다.
 
 | 항목 | 내용 |

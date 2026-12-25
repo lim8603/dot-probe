@@ -305,7 +305,7 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 - `.cowork/04_implementation/tasks/TASK-103.md` — 이 문서 (Phase I ✅ + 실제 산출물)
 - `.cowork/04_implementation/task_registry.md` — TASK-103 상태 Review + 비고 갱신
 - `.cowork/04_implementation/milestones/MS-004_Robot_Control_Enrichment.md` — Phase 5 TASK-103 Review, 누적 테스트 갱신
-- `.cowork/03_design_artifacts/adrs/ADR-005_Safety_Speed_Limit_ISO3691-4.md` — Amendment 2026-04-18 (post-TASK-103) 2차 amendment
+- `.cowork/03_design_artifacts/adrs/ADR-005.md` — Amendment 2026-04-18 (post-TASK-103) 2차 amendment
 - `.cowork/06_evolution/project_state.md` + `members/lim8603/workspace/my_state.md` — 세션 결과 동기화
 - `.cowork/members/lim8603/workspace/session_logs/session_2026-04-18_009.md` — #037 세션 로그 신규
 

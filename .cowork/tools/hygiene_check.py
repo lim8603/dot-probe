@@ -204,11 +204,11 @@ def check_adrs():
         listed[m.group(1)] = plain(row[3]) if len(row) > 3 else ""
     bodies = {}
     for name in sorted(os.listdir(ADRS)):
-        m = re.match(r"(ADR-\d{3})_.*\.md$", name)
+        m = re.match(r"(ADR-\d{3})\.md$", name)
         if m:
             bodies[m.group(1)] = name
         elif name != ".gitkeep":
-            out.append(("E", "H7", f"adrs/{name} — `ADR-NNN_제목.md` 가 아니다"))
+            out.append(("E", "H7", f"adrs/{name} — `ADR-NNN.md` 가 아니다"))
     for adr in sorted(set(listed) - set(bodies)):
         out.append(("E", "H7", f"{adr} — 목록에는 있는데 본문 파일이 없다"))
     for adr in sorted(set(bodies) - set(listed)):

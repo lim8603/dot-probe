@@ -4,9 +4,9 @@
 
 > **역할**: Instance (설계 결정 노트) · **상태**: **Slice 2 Done (#183)** — `Port.equip_id`(probe-world) · 오버레이 검증(같은 오버레이의 설비 배치 id, 매달린 소유 422) · 편집기 포트 패널 「소유 설비」 select(배치 목록 + 포트 개수 · 「없음(물리만)」 · 미지정 안내문) · 노드 포트 배지 **붉은 링**(미소유 포트 있음) · 로케일 3 · probe-world 57 · solution 114 · vitest 248 · e2e 11. 후속 조각 = 「맵에서 집기」 · 선택 시 소속 점선 프레임(시안 §2·§3). 〔이전〕 선행 해소 (#182) — TASK-173 S2 뒤 착수. D1·D2 승인 완료
 > (D1 = 설비 한정 · D2 = 선택 + 검증 규칙). `equip_id` 가 가리킬 신원 = **같은 오버레이의 설비 배치 id**(ADR-062 결정 3 ·
-> 개체는 배치의 `equipment_id` 를 통해 도달). 선행 = [ADR-062](../adrs/ADR-062_Equipment_Is_Type_Instance_Placement.md).
-> **상위**: [ADR-060](../adrs/ADR-060_Task_Target_Is_A_Structured_Binding.md) Slice 2 ·
-> [ADR-061](../adrs/ADR-061_Direct_Communication_Profile_Model.md) 의 전제
+> 개체는 배치의 `equipment_id` 를 통해 도달). 선행 = [ADR-062](../adrs/ADR-062.md).
+> **상위**: [ADR-060](../adrs/ADR-060.md) Slice 2 ·
+> [ADR-061](../adrs/ADR-061.md) 의 전제
 
 ---
 

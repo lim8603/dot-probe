@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-005 |
-| ADR | [ADR-072](../../03_design_artifacts/adrs/ADR-072_A_Link_Has_One_Direction.md) · ADR-067(동결 월드팩) · ADR-068(운영 오버라이드) |
+| ADR | [ADR-072](../../03_design_artifacts/adrs/ADR-072.md) · ADR-067(동결 월드팩) · ADR-068(운영 오버라이드) |
 | 후행 | 디자인 4차 M16(링크 카드 · 반대 방향 링크 쌍의 맵 표현 = 질문 B) |
 
 ## 구조

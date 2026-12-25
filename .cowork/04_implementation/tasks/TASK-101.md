@@ -192,7 +192,7 @@ core/probe-device/src/bms/
 - `core/probe-device/src/bms/stub.rs` (신규)
 - `core/probe-device/src/lib.rs` (수정 — `pub mod bms;` + re-export)
 - `core/probe-device/src/error.rs` (수정 — BMS variant 추가)
-- `.cowork/03_design_artifacts/adrs/ADR-013_Plugin_Architecture_Directory_Layout.md` (수정 — Amendment 2026-04-18)
+- `.cowork/03_design_artifacts/adrs/ADR-013.md` (수정 — Amendment 2026-04-18)
 - `.cowork/04_implementation/milestones/MS-004_Robot_Control_Enrichment.md` (수정 — TASK-101 Done 표시)
 
 ---

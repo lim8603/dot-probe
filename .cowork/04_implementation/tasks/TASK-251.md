@@ -5,7 +5,7 @@
 | 상태 | **In Progress (#472 갱신)** — A1 – A4 · B1 – B5 · C1a · C1c · **E Done(#472 · E 드릴 장면 1 – 5 PASS)** · 남음 = C1b · C2 · D · 순서 = 📨 칸 |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 로봇 · conduit 계약 · robot-sim = Pulse · 콘솔 레이어 = Lux · 검증 = Sage |
-| 근거 | 점검 = [network_link_loss_audit.md](../../03_design_artifacts/design_notes/network_link_loss_audit.md)(위험 11 · 몫) · 결정 = [ADR-110](../../03_design_artifacts/adrs/ADR-110_Robots_Report_Their_Link_And_The_Fleet_Maps_Dead_Spots.md) · 세션 로그 #458(메인) · #459(Pulse) |
+| 근거 | 점검 = [network_link_loss_audit.md](../../03_design_artifacts/design_notes/network_link_loss_audit.md)(위험 11 · 몫) · 결정 = [ADR-110](../../03_design_artifacts/adrs/ADR-110.md) · 세션 로그 #458(메인) · #459(Pulse) |
 | 연결 | 리뷰 2026-11-17 001 R1(`f5425e7b` = 점검 위험 5 해소) · TASK-213 S0(`fleet_link_lost` 로봇 쪽 링크 알람) · ADR-103(release 창 · 안전 = 로봇 스캐너) · ADR-093 C 갈래(단절 주입) |
 
 ## 1. 왜

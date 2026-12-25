@@ -1,7 +1,7 @@
 # Real-time target PC scripts
 
 Everything that changes or measures a real-time target PC (Linux + PREEMPT_RT,
-[ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md))
+[ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078.md))
 lives here. The step-by-step guide with the measured results of each platform is
 [`rt_target_pc_guide.md`](../../.cowork/04_implementation/rt_target_pc_guide.md).
 

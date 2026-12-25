@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#291)** — 잔여 주인 = 짐 기억 원장 행 보존 정리 B39 · 짐 어긋남 알람 → 팝업 TASK-214 B0 〔닫기 전: **In Progress (#279)** — S1 – S5 · 화면 Done(#275 · #277 · #279) · 남음 = 짐 기억 원장 행 보존 정리(이월 — 주문 보존 정리와 함께) · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)(정본)〕 |
+| 상태 | **Done (#291)** — 잔여 주인 = 짐 기억 원장 행 보존 정리 B39 · 짐 어긋남 알람 → 팝업 TASK-214 B0 〔닫기 전: **In Progress (#279)** — S1 – S5 · 화면 Done(#275 · #277 · #279) · 남음 = 짐 기억 원장 행 보존 정리(이월 — 주문 보존 정리와 함께) · 결정 = [ADR-035 Amendment 2](../../03_design_artifacts/adrs/ADR-035.md)(정본)〕 |
 | 담당 | Forge + Sage · 로봇 쪽 검토 = Pulse |
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-007 |

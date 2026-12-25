@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) |
 | Intent | INT-005 |
-| 선행 | [ADR-064](../../03_design_artifacts/adrs/ADR-064_Background_Authoring_Publishes_A_New_Version.md) Accepted · 0045 배경 버전 핀 Done (#187) · 디자인 시안(`design/design-context.md` §🎨 배경 에디터) |
+| 선행 | [ADR-064](../../03_design_artifacts/adrs/ADR-064.md) Accepted · 0045 배경 버전 핀 Done (#187) · 디자인 시안(`design/design-context.md` §🎨 배경 에디터) |
 | 후행 | 래스터 벡터화 · 원본 곡선 보존 · 버전 diff (ADR-064 후속 후보) |
 | ADR | ADR-064 · ADR-028(발행 단위) · ADR-023(OpenLayers) |
 | 유래 | 디자인 1차 수정 회신 마스터 요청 ⑦ + Master 범위 결정(#187: 벡터 편집 + 원점·스케일·회전 보정(보간) + 타일 재생성) |

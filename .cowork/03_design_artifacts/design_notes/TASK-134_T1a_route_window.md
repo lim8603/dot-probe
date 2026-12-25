@@ -3,7 +3,7 @@
 | 항목 | 값 |
 |---|---|
 | 상태 | **진행 (#367)** — 1단계 계약 배선 `768a7327` · 2단계 관제 창 계산 · 로봇 쪽 = Pulse ⑳ · 남음 = VDA5050 매퍼 · `ACCEPTED_CONTRACTS` 4..=4 로 닫고 Pause 경로 걷기 · 실제 스택 확인 |
-| 근거 | [ADR-103](../adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) D2 · D3 ① · [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md) T12 |
+| 근거 | [ADR-103](../adrs/ADR-103.md) D2 · D3 ① · [MS-015](../../04_implementation/milestones/MS-015_Traffic_Policy.md) T12 |
 
 ## 1. 지금 있는 것 (실사)
 

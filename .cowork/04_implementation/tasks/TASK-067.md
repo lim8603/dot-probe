@@ -72,7 +72,7 @@ OTA 키/JWT(gitignored `storages/local-stack/`) → Solution→Fleet→order-sim
   로 잡았다가 **21xxx/27xxx** 로 재하향. 새 기본값 = Fleet gRPC **21061** · order-sim **21071/21081/21091** ·
   Solution agent **27420**·fleet-signal **27421** · agent discovery **27411**·control **27412**(바이너리 상수 자체 ·
   env 오버라이드 아님). WS 8081·Solution HTTP 8080 은 이미 범위 밖. 실 스택 4건 verify-by-running 관통(conduit
-  디스패치·conduit 알람·기본 주문 왕복 MissionCompleted·세 모드 모두 크래시 소멸). 상세 = [ADR-057](../../03_design_artifacts/adrs/ADR-057_Service_Ports_Below_Ephemeral_Range.md).
+  디스패치·conduit 알람·기본 주문 왕복 MissionCompleted·세 모드 모두 크래시 소멸). 상세 = [ADR-057](../../03_design_artifacts/adrs/ADR-057.md).
 - **F2 — agent/fleet-signal 표면 mTLS 강제** — **Done (#173).** 실사가 함정을 드러냈다: Solution 의 세 표면
   (HTTP API 8080·agent 27420·fleet-signal 27421)이 **같은 전역 `server_transport()`=`PROBE_TLS_CLIENT_CA`** 를
   읽어, 전역으로 켜면 **브라우저 bearer API(8080)까지 mTLS** 가 되어 콘솔이 깨진다. **Master 결정 = 전용 env
@@ -81,11 +81,11 @@ OTA 키/JWT(gitignored `storages/local-stack/`) → Solution→Fleet→order-sim
   강제하고, HTTP API 는 전역 env(미설정)라 bearer 유지. `run-local-stack` 이 mTLS 모드에서 자동 주입. **verify-by-running**:
   기동 배너 = agent/signal `mutual=true`(client_ca_env=AGENT)·HTTP API `mutual=false`(CLIENT_CA). 런타임(openssl):
   27420 에 **인증서 없이 = `tlsv13 alert certificate required` 거절** · 인증서 제시 = 핸드셰이크 성공 · 8080 certless 수용.
-  probe-tls 테스트 통과·clippy/fmt 0. 상세 = [ADR-041](../../03_design_artifacts/adrs/ADR-041_Transport_Security_And_Service_Identity.md).
+  probe-tls 테스트 통과·clippy/fmt 0. 상세 = [ADR-041](../../03_design_artifacts/adrs/ADR-041.md).
 
 ## 슬라이스 B — conduit MQTT 로봇 실배선 + 브로커 배치 (Master 결정, #164)
 
-Master 결정(AskUserQuestion): 브로커 배치 = **Fleet 내장(rumqttd)** ([ADR-053](../../03_design_artifacts/adrs/ADR-053_Conduit_MQTT_Broker_Placement.md)). 착수 실사: fleet-serve 는 인프로세스 `StubAdapter` 만 물고, conduit 어댑터는 크레이트 tracer 에만 있었다(어느 서버도 안 문다).
+Master 결정(AskUserQuestion): 브로커 배치 = **Fleet 내장(rumqttd)** ([ADR-053](../../03_design_artifacts/adrs/ADR-053.md)). 착수 실사: fleet-serve 는 인프로세스 `StubAdapter` 만 물고, conduit 어댑터는 크레이트 tracer 에만 있었다(어느 서버도 안 문다).
 
 ### 배선
 
@@ -137,7 +137,7 @@ AlarmManager reconcile → FleetUpdate.alarms → Fleet WS → 콘솔 알람 탭
   verify-by-running: `-Conduit` = navigate 디스패치 MQTT 왕복 · `-Alarm` = E-stop 알람이 Fleet `alarms[]`
   까지(origin Robot·E-stop 로봇은 배정 제외라 디스패치 없음 = 정상). README·주석 동반. **이 슬라이스가 F1 을
   드러내 ADR-057 전역 포트 이전을 낳았다**(위 §발견 F1).
-- ~~**mTLS 로 conduit 로봇**~~ **Done (#173)** — conduit 크레이트는 `connect_mtls`/`serve_mtls` + tracer(성공·익명거부, #163)를 이미 가졌고, gap 은 **실 경로 배선**이었다. fleet 임베디드 브로커가 `PROBE_TLS_*` 있으면 `rumqttd::TlsConfig::Rustls`(capath=client CA=클라 인증서 요구)로 뜨고 · `wire_conduit_robots` 가 fleet 자체 어댑터를 `connect_mtls`(client_material) 로 · `conduit-robot` bin 이 `serve_mtls`(probe-tls 정규 dep 추가, 라이브러리는 여전히 rustls 타입만) · `run-local-stack -Conduit` 가 **mTLS 기본**(`-Plaintext` 는 cert-free). **verify-by-running 양쪽**: `-Conduit` = 브로커 `[mTLS]`·robot "mTLS to broker"·디스패치 관통(fleet.err 0) · `-Conduit -Plaintext` = 평문·디스패치 관통. 상세 = [ADR-053](../../03_design_artifacts/adrs/ADR-053_Conduit_MQTT_Broker_Placement.md).
+- ~~**mTLS 로 conduit 로봇**~~ **Done (#173)** — conduit 크레이트는 `connect_mtls`/`serve_mtls` + tracer(성공·익명거부, #163)를 이미 가졌고, gap 은 **실 경로 배선**이었다. fleet 임베디드 브로커가 `PROBE_TLS_*` 있으면 `rumqttd::TlsConfig::Rustls`(capath=client CA=클라 인증서 요구)로 뜨고 · `wire_conduit_robots` 가 fleet 자체 어댑터를 `connect_mtls`(client_material) 로 · `conduit-robot` bin 이 `serve_mtls`(probe-tls 정규 dep 추가, 라이브러리는 여전히 rustls 타입만) · `run-local-stack -Conduit` 가 **mTLS 기본**(`-Plaintext` 는 cert-free). **verify-by-running 양쪽**: `-Conduit` = 브로커 `[mTLS]`·robot "mTLS to broker"·디스패치 관통(fleet.err 0) · `-Conduit -Plaintext` = 평문·디스패치 관통. 상세 = [ADR-053](../../03_design_artifacts/adrs/ADR-053.md).
 - **콘솔 정적 산출물/사설 CA 신뢰**(지금은 vite dev).
 
 ## 잔여 / 다음

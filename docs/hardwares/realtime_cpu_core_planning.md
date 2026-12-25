@@ -2,7 +2,7 @@
 
 > **이 문서가 답하는 질문** — 주행 서버(Linux + PREEMPT_RT)를 올릴 로봇 PC 에서 *"어느 코어에 무엇을 돌리고, 몇 개를 실시간용으로 떼어 내며, 그러려면 CPU 가 몇 코어여야 하는가."*
 >
-> **근거.** 결정 = [ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md) Amendment 1(2026-10-03) · 실측 = [실시간 타겟 PC 구축 가이드](../../.cowork/04_implementation/rt_target_pc_guide.md) · 적용 스크립트 = [`deploy/rt-target/`](../../deploy/rt-target/README.md).
+> **근거.** 결정 = [ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078.md) Amendment 1(2026-10-03) · 실측 = [실시간 타겟 PC 구축 가이드](../../.cowork/04_implementation/rt_target_pc_guide.md) · 적용 스크립트 = [`deploy/rt-target/`](../../deploy/rt-target/README.md).
 >
 > ⚠ **확정과 잠정을 구분해서 읽는다.** 코어 역할 · 선택 규칙 · 측정 절차는 결정되었다. 코어 개수별 배정과 최소 CPU 요구사항은 **실제 주행 서버 스레드와 알고리즘 부하를 재기 전까지 잠정**이다(§9). §7 의 시판 CPU 구성은 대표 제품 기준의 조사 결과이므로, 도입할 때는 제조사 사양서와 실물 토폴로지로 다시 확인한다.
 

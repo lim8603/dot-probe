@@ -105,5 +105,5 @@ probe/
 ## 처리 결과
 
 - **2026-06-15 (#061) Approved** — Master "권고대로 다 승인". D1~D6 전량 권고안 채택.
-- 후속: `ADR-016_Probe_Variant_Hexagonal_Architecture.md` 신설 (상태 Proposed — 얇은 슬라이스 검증 후 Accepted).
+- 후속: `ADR-016.md` 신설 (상태 Proposed — 얇은 슬라이스 검증 후 Accepted).
 - 다음 액션: robot hexagon 얇은 수직 슬라이스 구현 (Part C) → 룰북 컴파일 검증 → ADR-016 Accepted + ADR-001/004/006/013 hard reset.

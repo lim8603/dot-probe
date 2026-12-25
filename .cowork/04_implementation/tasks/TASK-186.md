@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux |
 | Milestone | MS-008 · MS-006(주소 소비처) |
 | Intent | INT-003 · INT-007 |
-| ADR | [ADR-073](../../03_design_artifacts/adrs/ADR-073_Simulation_And_Live_Differ_Only_By_Address.md) · ADR-070 Amendment 2 · ADR-069 · ADR-039 |
+| ADR | [ADR-073](../../03_design_artifacts/adrs/ADR-073.md) · ADR-070 Amendment 2 · ADR-069 · ADR-039 |
 | 후행 | MS-006 단계 C — 시뮬레이터가 로봇마다 포트를 연다 · **성능 실측 = 되돌림 트리거**(ADR-073 결정 5) |
 
 ## 실사 (#201)

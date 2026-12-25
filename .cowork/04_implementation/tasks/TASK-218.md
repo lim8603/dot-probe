@@ -7,7 +7,7 @@
 | Milestone | MS-005 · MS-008 |
 | Intent | INT-003 · INT-007 |
 | 의존 | ADR-035 ⑧ · 구현 분해 6 · TASK-219 와 S0 을 함께(어느 슬롯에 어느 개체) |
-| 근거 | [ADR-035](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md) ⑧(신원 = 별개 · 선택 축 · 교차 규칙) · Amendment 1(「보류 — 트리거 = 신원 추적 현장」 → #291 Master 가 풀었다) |
+| 근거 | [ADR-035](../../03_design_artifacts/adrs/ADR-035.md) ⑧(신원 = 별개 · 선택 축 · 교차 규칙) · Amendment 1(「보류 — 트리거 = 신원 추적 현장」 → #291 Master 가 풀었다) |
 
 ## 1. 목표
 

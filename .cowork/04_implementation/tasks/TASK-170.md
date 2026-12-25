@@ -7,7 +7,7 @@
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
 | 선행 | TASK-066 ④ (종결) |
-| ADR | [ADR-051](../../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) (Proposed) |
+| ADR | [ADR-051](../../03_design_artifacts/adrs/ADR-051.md) (Proposed) |
 | 설계 노트 | [design_decisions_fleet_restart_recovery.md](../../03_design_artifacts/design_notes/design_decisions_fleet_restart_recovery.md) |
 
 ---
@@ -111,5 +111,5 @@ TASK-066 ④ 착수 실사가 ④="플릿 재시작 생존"임을 드러냈다. 
 
 ## 참조
 
-- [ADR-051](../../03_design_artifacts/adrs/ADR-051_Fleet_Restart_Recovery.md) · [ADR-039](../../03_design_artifacts/adrs/ADR-039_Fleet_Data_Reconciliation.md) · [ADR-038]
+- [ADR-051](../../03_design_artifacts/adrs/ADR-051.md) · [ADR-039](../../03_design_artifacts/adrs/ADR-039.md) · [ADR-038]
 - 코드 앵커: `fleet_core.rs:384-442,413,421,2247` (`confirm_dispatch`·`reconcile_binding`) · `runtime.rs:280-312,802-820,866` · `session.rs:101-143` · `snapshot.rs:22,90,130` · `serve.rs:782,1042` · `ports/probe-fleet-interface/src/state.rs:145`

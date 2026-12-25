@@ -6,7 +6,7 @@
 | 담당 | Forge + Sage |
 | Milestone | 미배정(MS-002 후속) |
 | Intent | INT-003 |
-| 유래 | [ADR-078](../../03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md) Accepted(#218 · Master 「가장 큰 결정」) |
+| 유래 | [ADR-078](../../03_design_artifacts/adrs/ADR-078.md) Accepted(#218 · Master 「가장 큰 결정」) |
 
 ## 슬라이스
 

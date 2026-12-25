@@ -190,4 +190,4 @@ Master 가 「관제 서버는 TimescaleDB 를 쓸 예정이니, SQLite 를 걷�
 
 - **Master 결정 (#217) — 모두 승인.** #217 개정 D1′ · D2′ · D3′ · D4′ · D7′ · D8 + 결정 요청 셋(채택 · DB 없으면 제어 계속 · 접수 거절 · 원장 보존 90일 현장 설정). 원문 D5 · D6 은 그대로.
 - Master 확인: 「RDB 는 원장(행)이 적히고 상태(컬럼)가 변경되는 형태, Redis 에는 상태가 변경될 때마다 이벤트로 간다」 — 맞다, 여기에 RDB 이벤트 행(`order_events`)이 같은 트랜잭션으로 더해진다(재발행 · 감사의 원천).
-- 기록 = [ADR-077](../../../03_design_artifacts/adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) · ADR-003 Am.2 · ADR-051 D1 기본값 확정 · ADR-056 저장 매체 포인터. 구현 = TASK-169 S0.
+- 기록 = [ADR-077](../../../03_design_artifacts/adrs/ADR-077.md) · ADR-003 Am.2 · ADR-051 D1 기본값 확정 · ADR-056 저장 매체 포인터. 구현 = TASK-169 S0.

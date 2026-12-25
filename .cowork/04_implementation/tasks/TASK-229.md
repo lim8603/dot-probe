@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#317)** — 등재 · P8(설비 외곽 · 면제 단위)은 내부 결정으로 먼저 할 수 있음 · P6 · P9 = 50 대 시드 측정 뒤 Master 결정 · **`wait_models` 는 그대로 둔다(#597 · [ADR-114](../../03_design_artifacts/adrs/ADR-114_What_The_Open_Fields_Mean_Before_Going_Public.md) D5)** — S3 가 다른 꼴을 정하면 새 칸을 더한다 |
+| 상태 | **Planned (#317)** — 등재 · P8(설비 외곽 · 면제 단위)은 내부 결정으로 먼저 할 수 있음 · P6 · P9 = 50 대 시드 측정 뒤 Master 결정 · **`wait_models` 는 그대로 둔다(#597 · [ADR-114](../../03_design_artifacts/adrs/ADR-114.md) D5)** — S3 가 다른 꼴을 정하면 새 칸을 더한다 |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-006 · MS-007 |
 | Intent | INT-002 · INT-004 |

@@ -6,7 +6,7 @@
 | 단계 | Build |
 | Intent | INT-004 |
 | 유래 | RSK-013 · Master #233 「리스크가 아니라 관제 정책 논의 · MS 하나가 될 수 있다」 · #365 보류 해제 · #367 Q1 – Q4 결정 |
-| 결정 | [ADR-103](../../03_design_artifacts/adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md) · 논의 자료 = [TASK-134_design.md](../../03_design_artifacts/design_notes/TASK-134_design.md) §6 · §8 |
+| 결정 | [ADR-103](../../03_design_artifacts/adrs/ADR-103.md) · 논의 자료 = [TASK-134_design.md](../../03_design_artifacts/design_notes/TASK-134_design.md) §6 · §8 |
 | Task | TASK-134(T0 · T12 · T1b · T14 · T3 · T10 · T5 · T6 – T9) · TASK-135(T4 우회) · TASK-236(케이스 카탈로그) · TASK-237(빠른 교통 시험대) |
 | 이웃 | MS-016 관제 계획 고도화(시간 기반 경로 비용 · 예상 완료 시간 배정) — 교통 밖 |
 

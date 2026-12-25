@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux |
 | Milestone | MS-007 (Solution Client) · S5 는 MS-006 |
 | Intent | INT-001 · INT-002 |
-| 선행 | [ADR-075](../../03_design_artifacts/adrs/ADR-075_Promotion_Gate_Is_A_Check_List.md) Accepted (#209) · 실사 표(세션 로그 #209) |
+| 선행 | [ADR-075](../../03_design_artifacts/adrs/ADR-075.md) Accepted (#209) · 실사 표(세션 로그 #209) |
 | 후행 | TASK-134(회피 · 밀기) · MS-006 엔진 · TASK-163/164(가상 로봇 속성 — 회전 반경 · 적재 풋프린트가 같은 재료) |
 | ADR | ADR-075 · ADR-020(개정) · ADR-072 · ADR-074 |
 | 유래 | #141 신설(가짜 초록불 셋) → Master #141 「논의 후 결정」 → #209 논의(현장 목록 열여덟) |

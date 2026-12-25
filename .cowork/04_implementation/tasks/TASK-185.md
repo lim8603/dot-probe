@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux |
 | Milestone | MS-007 |
 | Intent | INT-005 |
-| ADR | [ADR-066](../../03_design_artifacts/adrs/ADR-066_Cell_Array_Declares_Robot_Slots_And_Type_Ports.md) 결정 4 · 5 · 9 · ADR-069(타입 교체) |
+| ADR | [ADR-066](../../03_design_artifacts/adrs/ADR-066.md) 결정 4 · 5 · 9 · ADR-069(타입 교체) |
 | 선행 | TASK-184(같은 세션 · 마이그레이션 번호 다음) |
 | 후행 | 디자인 4차 M12 · M13(설비 속성 재설계 — 이 TASK 는 계약과 **빼는 몫**만) |
 

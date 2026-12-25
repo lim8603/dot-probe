@@ -7,7 +7,7 @@
 | Milestone | MS-005 + MS-008 |
 | Intent | INT-002 · INT-006 · INT-007 |
 | 선행 | ADR-052 Phase 0 심 (#162) · ADR-051 D2 (재시작 복구) |
-| ADR | [ADR-052](../../03_design_artifacts/adrs/ADR-052_Conduit_Native_Robot_Protocol.md) (Proposed) |
+| ADR | [ADR-052](../../03_design_artifacts/adrs/ADR-052.md) (Proposed) |
 | 설계 노트 | [design_decisions_conduit_native_protocol.md](../../03_design_artifacts/design_notes/design_decisions_conduit_native_protocol.md) §8 Phase 1 |
 
 ---

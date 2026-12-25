@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#311)** · **두 칸의 거취는 #597 에 확정**([ADR-114](../../03_design_artifacts/adrs/ADR-114_What_The_Open_Fields_Mean_Before_Going_Public.md) D5) = 선택 칸 · 표시용 |
+| 상태 | **Planned (#311)** · **두 칸의 거취는 #597 에 확정**([ADR-114](../../03_design_artifacts/adrs/ADR-114.md) D5) = 선택 칸 · 표시용 |
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-005 · MS-007 |
 | Intent | INT-002 · INT-006 |

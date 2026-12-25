@@ -7,7 +7,7 @@
 | Milestone | MS-006 · MS-008(order-sim = TASK-066 · 158 의 자리) |
 | Intent | INT-002 · INT-007 |
 | 의존 | 없음(지금 `servers/order-sim` 위) · 쓰는 곳 = TASK-210 S3 · TASK-211 S1 · S4 · TASK-055 |
-| 근거 | 컨셉 OSIM-001 – 005(지금 001 · 002 · 005 됨 · 003 피크 · 004 물동량 변화 없음) · [ADR-093](../../03_design_artifacts/adrs/ADR-093_Site_Simulation_Stands_In_For_A_Field_Pilot.md) D3 A · G · ADR-034(큐에 넣음 = 수용) · ADR-043 |
+| 근거 | 컨셉 OSIM-001 – 005(지금 001 · 002 · 005 됨 · 003 피크 · 004 물동량 변화 없음) · [ADR-093](../../03_design_artifacts/adrs/ADR-093.md) D3 A · G · ADR-034(큐에 넣음 = 수용) · ADR-043 |
 
 ## 1. 목표
 

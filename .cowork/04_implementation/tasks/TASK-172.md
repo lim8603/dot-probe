@@ -7,7 +7,7 @@
 | Milestone | MS-008 |
 | Intent | INT-002 · INT-007 |
 | 선행 | #169 타임라인 축 기동(접속 시드) · Live Rewind 녹화(`recorder.rs`/`replay.rs`) |
-| ADR | [ADR-056](../../03_design_artifacts/adrs/ADR-056_Ops_History_Daily_Index.md) (Accepted #169) — 원천=SQLite 이벤트 인덱스·달력일·30일 |
+| ADR | [ADR-056](../../03_design_artifacts/adrs/ADR-056.md) (Accepted #169) — 원천=SQLite 이벤트 인덱스·달력일·30일 |
 
 ---
 
@@ -36,7 +36,7 @@ Live Rewind 가 이미 읽는 그 녹화 이력을 재사용한다.
 
 ## 슬라이스
 
-- **S0 — 설계 (ADR). ✅ Done (#169, [ADR-056](../../03_design_artifacts/adrs/ADR-056_Ops_History_Daily_Index.md)).**
+- **S0 — 설계 (ADR). ✅ Done (#169, [ADR-056](../../03_design_artifacts/adrs/ADR-056.md)).**
   원천 = **SQLite 이벤트 인덱스**(recorder 두 싱크 mcap+SQLite, 이벤트만) · 경계 = 달력일(서버 로컬 TZ·`wall_time_ms`) ·
   카운트+목록 한 인덱스 · 보존 30일 프루닝 · 녹화 결속(FleetPersist blob 과 분리·자기 파일). 실사: mcap 은
   재생 최적화(하루 집계=프레임 해제 비쌈)·Redis 옵션 유일원천 불가·FleetPersist 는 단일행 blob 질의 불가.

@@ -76,5 +76,5 @@ BMS 가 내는 알람 코드 · 보호 플래그는 공급사마다 다르다. �
 
 ## 관련
 
-- 결정 — [ADR-079](../../.cowork/03_design_artifacts/adrs/ADR-079_Robot_State_Is_State_Control_Plus_Alarm_Control.md)(알람 등급 · 해제) · TASK-206(부팅 자가 검증 — BMS 는 진단 명령 없이 상태 보고로) · TASK-207(로봇 누적 데이터 — 사이클 수 · SoH)
+- 결정 — [ADR-079](../../.cowork/03_design_artifacts/adrs/ADR-079.md)(알람 등급 · 해제) · TASK-206(부팅 자가 검증 — BMS 는 진단 명령 없이 상태 보고로) · TASK-207(로봇 누적 데이터 — 사이클 수 · SoH)
 - 코드 — `ports/probe-device/src/bms/types.rs` · `core/probe-robot/src/mapping.rs` · `core/probe-runtime/src/process.rs`(`DEVICE_STALE_MS`)

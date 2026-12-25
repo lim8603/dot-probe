@@ -85,4 +85,4 @@ order-sim **56** 그린(신규 tally 1) · workspace check · clippy/fmt 0.
 - ⚠ **solution DB 왕복 + 실 3프로세스 InitFleet 전달 미실시**(도커 미기동) → **TASK-067** 게이트(④-c/④-d 와 같은 자리).
 - **order-sim 대조 뷰**(`orderSimTypes.ts` union + `Tally` + 라벨 ko/en/zh + 분포 행)에 `deadline_exceeded` 추가 → **프론트 뷰 슬라이스**(현재는 백엔드 tracer라 화면 미반영).
 - **실패 보고 페이로드 위치**(D2) → **TASK-169**(ADR-035 증거 사다리).
-- ~~**`OrderFailed→Alarm`**(B20) → **③-b**~~ **✅ ③-b Done (#159, [ADR-050](../adrs/ADR-050_Order_Alarms_Are_Events.md))** — 오더 알람=이벤트(`AlarmRaised`), 기한 초과=Danger·실패=Warning, 관제 알람 칩 표시. AlarmManager·상시 활성 패널은 로봇 fault 축 B20 으로.
+- ~~**`OrderFailed→Alarm`**(B20) → **③-b**~~ **✅ ③-b Done (#159, [ADR-050](../adrs/ADR-050.md))** — 오더 알람=이벤트(`AlarmRaised`), 기한 초과=Danger·실패=Warning, 관제 알람 칩 표시. AlarmManager·상시 활성 패널은 로봇 fault 축 B20 으로.

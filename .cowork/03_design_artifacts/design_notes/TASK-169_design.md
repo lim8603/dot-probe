@@ -1,6 +1,6 @@
 # TASK-169 설계 — 예외 대기 · 짐 위치 · 사람 종결 (PROP-007 구현)
 
-> **문서 역할:** TASK-169 의 작업 설계 파일(#217). 근거 = [PROP-007](../../members/lim8603/proposals/PROP-007_payload_exception_resolution.md) · [ADR-035](../adrs/ADR-035_Payload_Presence_Determination.md) · [TASK-169](../../04_implementation/tasks/TASK-169.md).
+> **문서 역할:** TASK-169 의 작업 설계 파일(#217). 근거 = [PROP-007](../../members/lim8603/proposals/PROP-007_payload_exception_resolution.md) · [ADR-035](../adrs/ADR-035.md) · [TASK-169](../../04_implementation/tasks/TASK-169.md).
 > 코드 사실은 HEAD `5a779487` 실사(#217)다. 줄 번호는 그 시점 기준이다.
 > **Master 확정(#217)**: Q1 ⓐ · Q2 · Q3 재판단안 전부 동의 — 아래 본문에 반영했다.
 
@@ -240,7 +240,7 @@ ADR-035 는 **Amendment 1**(PROP-007 흐름 편입 · 최저 등급 축 = 재개
 
 | S | 무엇 | 게이트 |
 |---|---|---|
-| **S0** | **오더를 잃지 않는다(F11) = [ADR-077](../adrs/ADR-077_Fleet_Order_Ledger_Never_Loses_An_Order.md) 구현** — 관제 TimescaleDB `ledger`(`orders` · `order_events`) · 적고 나서 수락 · 「바뀐 주문 집합」 원장 작업자 · outbox(커밋된 이벤트만 Redis · 상위 · 재발행) · 재시작 재적재 + 현재 상태 재보고 · 끝난 주문 메모리 퇴장(B82) · DB 없으면 접수 거절 · `history` 이관 · Redis 시간 trim · 키 유지. 세부 조각은 착수 때 | 재시작 드릴에서 진행 · 대기 · 끝난 주문이 모두 보고 · 조회된다 · DB 끊김 중 접수 거절 · 복귀 뒤 미발행 재발행 |
+| **S0** | **오더를 잃지 않는다(F11) = [ADR-077](../adrs/ADR-077.md) 구현** — 관제 TimescaleDB `ledger`(`orders` · `order_events`) · 적고 나서 수락 · 「바뀐 주문 집합」 원장 작업자 · outbox(커밋된 이벤트만 Redis · 상위 · 재발행) · 재시작 재적재 + 현재 상태 재보고 · 끝난 주문 메모리 퇴장(B82) · DB 없으면 접수 거절 · `history` 이관 · Redis 시간 trim · 키 유지. 세부 조각은 착수 때 | 재시작 드릴에서 진행 · 대기 · 끝난 주문이 모두 보고 · 조회된다 · DB 끊김 중 접수 거절 · 복귀 뒤 미발행 재발행 |
 | **S1** ✅ `ad74f681` · `54c8c036` (#218) | Fleet 판단 + 예외 대기 + 잠금 — 미션이 끝나는 한 곳 · `EndReason` · 할당 · 충전 · 교체 전 이동 제외 · 곁가지 F5(충전이 결속 무시) · `Dispatched` 에서 온 실패가 조용히 버려지는 구멍(실사 10번) 확인 · 영속 스냅샷에 실림 | TASK-169 DoD 음성 둘 · 회수 예외 |
 | **S2** ✅ #218 | 상위 보고 두 칸 — proto `OrderStatus.payload_location` · `end_reason` · 포트 `OrderStatusReport` · Fleet 매핑(모르는 상태 폴백 점검) · order-sim 소비 · 원장 `end_reason` · `payload_location` 열 채움. 콘솔 `OrderLive` 표시는 S5 로 | 완료 · 자동종결 · 사람 종결 보고에 위치와 사유 |
 | **S3** ✅ `0db3bdc7` (#218) · `policy_json` 첫 소비 ✅ #221 | 재개 — 원인 해소 감시 · 최저 등급 판정 · breaker 초기화 · E-stop · 운영자 취소는 breaker 에 세지 않음(F3) · `policy_json` 첫 소비 | 비상정지 → 해제 → 재개 → 완료 e2e |

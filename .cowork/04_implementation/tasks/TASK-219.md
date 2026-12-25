@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Planned (#291)** — 이월 B26 재논의 5 · Master 「요구가 많아 반드시 해야 하는 항목」 · **계약 칸은 #597 에 확정**([ADR-114](../../03_design_artifacts/adrs/ADR-114_What_The_Open_Fields_Mean_Before_Going_Public.md) D3) |
+| 상태 | **Planned (#291)** — 이월 B26 재논의 5 · Master 「요구가 많아 반드시 해야 하는 항목」 · **계약 칸은 #597 에 확정**([ADR-114](../../03_design_artifacts/adrs/ADR-114.md) D3) |
 | 담당 | Forge + Lux + Sage · 로봇 쪽 = Pulse |
 | Milestone | MS-005 |
 | Intent | INT-003 |

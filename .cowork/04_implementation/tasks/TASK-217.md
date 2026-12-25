@@ -7,7 +7,7 @@
 | Milestone | MS-005 |
 | Intent | INT-003 |
 | 의존 | TASK-216 N5(가상 PIO 시뮬레이션 경로 — L2 를 시뮬레이터에서 시험) · TASK-205(로봇 `load` 칸) · TASK-199 N4(핸드셰이크 실행 · 보고) |
-| 근거 | [ADR-035](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md) ② · ⑤ · ⑥ · Amendment 1(「배선은 후속」) · #291 Master 「권고대로」 |
+| 근거 | [ADR-035](../../03_design_artifacts/adrs/ADR-035.md) ② · ⑤ · ⑥ · Amendment 1(「배선은 후속」) · #291 Master 「권고대로」 |
 
 ## 1. 목표
 

@@ -21,7 +21,7 @@
 
 **결정은 ADR 에, 실측은 구축 가이드에, 이 폴더는 그 둘을 하드웨어 선택의 눈으로 정리한 것이다.**
 
-- 결정 = [ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md)(주행 서버의 주 타겟 = Linux + PREEMPT_RT) Amendment 1 — 플랫폼 인증 · 코어 선택 규칙 · 로봇 메모리 정책.
+- 결정 = [ADR-078](../../.cowork/03_design_artifacts/adrs/ADR-078.md)(주행 서버의 주 타겟 = Linux + PREEMPT_RT) Amendment 1 — 플랫폼 인증 · 코어 선택 규칙 · 로봇 메모리 정책.
 - 실측 = [실시간 타겟 PC 구축 가이드](../../.cowork/04_implementation/rt_target_pc_guide.md) — 플랫폼마다 무엇을 어떻게 쟀고 어떤 값이 나왔는가.
 - 적용 스크립트 = [`deploy/rt-target/`](../../deploy/rt-target/README.md).
 

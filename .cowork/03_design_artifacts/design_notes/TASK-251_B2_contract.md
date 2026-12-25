@@ -1,7 +1,7 @@
 # TASK-251 B2 — conduit 계약 판 6 모양 (위험 3 + ADR-110 D1) · 초안
 
 > Pulse #459 · 2026-11-18 · 상태 = **메인 동의(#458)** — 한 군데 고침: 재전송 · 실패 · 접속 변경은 차분이 아니라 부팅 이후 누적값(`uint64`) · 관제가 차를 계산(빠지는 프레임이 바로 약전계 구간이라 차분이면 음영 지역의 재전송이 적게 잡힌다) = ADR-110 Am.1. 코드는 200t 측정 창 뒤 · 순서 B1 → B2.
-> 근거 = [network_link_loss_audit.md](network_link_loss_audit.md) 위험 3 · [ADR-110](../adrs/ADR-110_Robots_Report_Their_Link_And_The_Fleet_Maps_Dead_Spots.md) D1 · [TASK-251](../../04_implementation/tasks/TASK-251.md) §2 「계약 판은 한 번만」.
+> 근거 = [network_link_loss_audit.md](network_link_loss_audit.md) 위험 3 · [ADR-110](../adrs/ADR-110.md) D1 · [TASK-251](../../04_implementation/tasks/TASK-251.md) §2 「계약 판은 한 번만」.
 
 ## 1. 판
 

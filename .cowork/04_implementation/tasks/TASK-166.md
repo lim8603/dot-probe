@@ -168,10 +168,10 @@ ADR-048 §⑥ 의 표를 #148 에서 코드로 재확인했다. **4건이고, 3�
 
 | | 자리 | 무엇이 틀렸나 | 결과 |
 |---|---|---|---|
-| **ⓐ** | [mapper.rs:215](../../../plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/mapper.rs#L215) `if paused { return Idle }` | **모드를 보지 않고** 반환 | 수동으로 세운 로봇이 원장에 `Idle` 로 선다 |
-| **ⓑ** | [mapper.rs:227](../../../plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/mapper.rs#L227) `Service \| TeachIn => Fault` | 정비 모드를 고장으로 | 로스터가 「오류」라 말한다 — **ISO 어휘 위반** |
+| **ⓐ** | mapper.rs:215 `if paused { return Idle }` | **모드를 보지 않고** 반환 | 수동으로 세운 로봇이 원장에 `Idle` 로 선다 |
+| **ⓑ** | mapper.rs:227 `Service \| TeachIn => Fault` | 정비 모드를 고장으로 | 로스터가 「오류」라 말한다 — **ISO 어휘 위반** |
 | **ⓒ** | [snapshot.rs:78](../../../servers/fleet/src/snapshot.rs#L78) `grade_for` | `ManualControl` → `Nominal` | **수동 로봇에 작업이 할당된다** — §1 「다」가 이 무게를 설명한다 |
-| **ⓓ** | [mapper.rs:162](../../../plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/mapper.rs#L162) `EmergencyStop => (Automatic, false)` | 나가는 방향도 접힘 | **비상정지가 「자동·정상」으로 나간다** |
+| **ⓓ** | mapper.rs:162 `EmergencyStop => (Automatic, false)` | 나가는 방향도 접힘 | **비상정지가 「자동·정상」으로 나간다** |
 
 들어오는 쪽에서 `Automatic` 은 **활동으로 접혀 모드가 소실**된다(`driving` 여부만 남는다).
 즉 *"이 로봇은 자동인가"* 를 물을 필드가 원장에 **아예 없다.**
@@ -573,7 +573,7 @@ graph TD
 클래스**이고, 능력 상수 `payload_presence_detection`(`ports/…/types.rs:67`)은 이미 있는데 그
 능력이 보고할 **상태의 통로**가 없다.
 
-**이미 결정돼 있다 — 미착수다.** [ADR-035](../../03_design_artifacts/adrs/ADR-035_Payload_Presence_Determination.md)
+**이미 결정돼 있다 — 미착수다.** [ADR-035](../../03_design_artifacts/adrs/ADR-035.md)
 가 Accepted 이고 R2 를 3값(`Present`/`Absent`/**`Unknown`**) + 증거 사다리 L1→L2→L3 로 세워
 놨다. 승인 3번의 **`CancelKind` 에 `Unknown` 추가**도 아직이다(`order.rs:143` 은 2값이고,
 `order-sim/src/lib.rs:414` 는 `InFlight` 를 *"운반 중"* 이라 적는다 — ADR-035 가 오독이라

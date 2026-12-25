@@ -6,7 +6,7 @@
 | 담당 | Forge + Lux + Sage |
 | Milestone | MS-007 · MS-005 |
 | Intent | INT-005 |
-| 유래 | Master #213 「한국어 하드코딩도 다국어로」 → TASK-190 에서 동작 변경 몫을 떼어 냄 · [ADR-076](../../03_design_artifacts/adrs/ADR-076_Servers_Send_Message_Codes_Screens_Translate.md) |
+| 유래 | Master #213 「한국어 하드코딩도 다국어로」 → TASK-190 에서 동작 변경 몫을 떼어 냄 · [ADR-076](../../03_design_artifacts/adrs/ADR-076.md) |
 
 ## 대상 (#213 실측 · 테스트 제외 약 110줄)
 

@@ -19,7 +19,7 @@
 
 교통 정책(ADR-103)의 구현이다. 관제가 로봇에게 길을 내주는 방식을 창 갱신 · 노드와 링크 자원의 배타 · 교차로 · 주행 그림자 ·
 양보 · 링크 회피로 세운다. 마일스톤 = [MS-015](../milestones/MS-015_Traffic_Policy.md) ·
-결정 = [ADR-103](../../03_design_artifacts/adrs/ADR-103_Traffic_Holds_Nodes_And_Links_Released_In_A_Window.md).
+결정 = [ADR-103](../../03_design_artifacts/adrs/ADR-103.md).
 
 ## 2. 설계 문서
 

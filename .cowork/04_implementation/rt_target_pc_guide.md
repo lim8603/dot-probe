@@ -1,6 +1,6 @@
 # 실시간 타겟 PC 구축 가이드 (RT Target PC Guide)
 
-> **목표: 주행 서버의 주 타겟(Linux + PREEMPT_RT · [ADR-078](../03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md))이 되는 실물 PC 를, 이 문서만으로 같은 상태로 다시 꾸민다.** (TASK-195 P5 · 2026-10-03 신설)
+> **목표: 주행 서버의 주 타겟(Linux + PREEMPT_RT · [ADR-078](../03_design_artifacts/adrs/ADR-078.md))이 되는 실물 PC 를, 이 문서만으로 같은 상태로 다시 꾸민다.** (TASK-195 P5 · 2026-10-03 신설)
 >
 > Windows 개발 머신의 재현 절차는 [`dev_environment_guide.md`](dev_environment_guide.md) 에 있다. 이 문서는 그 머신에서 원격으로 붙어 쓰는 **실시간 타겟 PC 한 대**를 다룬다. 이 PC 의 역할은 셋이다 — ① PREEMPT_RT 커널 위에서 주행 서버를 빌드 · 실행 · 디버깅 ② 지연 게이트(ADR-078 ④ · TASK-195 P6)를 재는 자리 ③ x86-64 기준선(ADR-078 R2).
 >
@@ -557,7 +557,7 @@ export CARGO_TARGET_DIR=/data/build/target
 
 ## 관련 문서
 
-- [ADR-078](../03_design_artifacts/adrs/ADR-078_Robot_Drive_Server_Targets_Linux_PREEMPT_RT.md) — 주 타겟 · 실시간 규율 · 이 PC 를 마련한 결정(R6)
+- [ADR-078](../03_design_artifacts/adrs/ADR-078.md) — 주 타겟 · 실시간 규율 · 이 PC 를 마련한 결정(R6)
 - [TASK-195](tasks/TASK-195.md) — P5(이 문서) · P6(지연 드릴)
 - [`dev_environment_guide.md`](dev_environment_guide.md) — Windows 개발 머신
 - `deploy/README.md` §Execution tier — Docker 안의 Linux 빌드 · 드릴(비 RT 커널)
