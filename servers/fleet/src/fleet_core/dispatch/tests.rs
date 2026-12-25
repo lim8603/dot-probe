@@ -1070,3 +1070,64 @@ fn a_late_answer_leaves_the_route_of_other_work_alone() {
         assert_eq!(core.task_robot.get(&task).copied(), holder, "{case}");
     }
 }
+
+/// No answer ever comes, and the robot's reports say it drives the work: the fleet
+/// takes it as taken and holds its route at every tick, for traffic to keep others off
+/// it, and the ledger holds it too.
+#[test]
+fn work_reported_and_never_answered_keeps_its_route_to_the_end() {
+    let mut core = core_with_world();
+    let host = with_upstream(&mut core, "MES-LOST");
+    let robot = Uuid::new_v4();
+    let (task, route) = at_work_unanswered(&mut core, robot, 0.0);
+    core.dispatch_unanswered(task, robot);
+    core.finish_tick();
+    for x in [0.0, 3.0, 6.0] {
+        assert_eq!(core.route_of(robot), Some(route.as_slice()), "at {x}");
+        let decision = core.begin_tick(&[driving(robot, x, task)]);
+        assert_eq!(core.route_of(robot), Some(route.as_slice()), "at {x}");
+        assert!(decision.interrupts.is_empty(), "{decision:?}");
+        assert!(decision.dispatches.is_empty(), "{decision:?}");
+        core.finish_tick();
+    }
+    assert_eq!(core.find_task(task).unwrap().route(), route);
+
+    // The transport's next leg is that robot's, sent as it lists the first as done.
+    let mut done = input(robot, 10.0, 0.0, true);
+    done.reported_completed = vec![task];
+    let next = core.begin_tick(&[done]).dispatches;
+    assert_eq!(next.len(), 1, "{next:?}");
+    let next = next[0].task_uuid;
+    core.confirm_dispatch(next, robot);
+    core.finish_tick();
+    let mut done = input(robot, 20.0, 0.0, true);
+    done.reported_completed = vec![task, next];
+    core.begin_tick(&[done]);
+    core.finish_tick();
+    let told = host.status_of("MES-LOST").expect("a report");
+    assert_eq!(told.state, HostOrderState::Completed);
+}
+
+/// Work ended as failed while its answer was on the way stays ended: brought back, it
+/// would keep its mission from ending and bind a robot the fleet took it from.
+#[test]
+fn a_late_answer_does_not_bring_failed_work_back() {
+    let mut core = core_with_world();
+    let host = with_upstream(&mut core, "MES-TRIPPED");
+    let robot = Uuid::new_v4();
+    let (task, _) = at_work_unanswered(&mut core, robot, 0.0);
+    core.finish_tick();
+    let tripped = RobotInput {
+        tripped: true,
+        ..driving(robot, 0.0, task)
+    };
+    core.begin_tick(std::slice::from_ref(&tripped));
+    assert_eq!(core.find_task(task).unwrap().state(), TaskState::Failed);
+    core.confirm_dispatch(task, robot);
+    let ended = core.find_task(task).unwrap();
+    assert_eq!((ended.state(), ended.attempt()), (TaskState::Failed, 1));
+    assert_eq!(core.task_robot.get(&task), None);
+    core.finish_tick();
+    let told = host.status_of("MES-TRIPPED").expect("a report");
+    assert_eq!(told.state, HostOrderState::Failed);
+}
