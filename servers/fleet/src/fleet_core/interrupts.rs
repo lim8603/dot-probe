@@ -434,6 +434,13 @@ impl FleetCore {
         }
     }
 
+    /// Lets go the fleet's own moves nothing will ever be heard of: of a robot people took
+    /// off the roster, and of one that did not come back after a restart.
+    pub(super) fn settle_own_moves_unheard(&mut self, inputs: &[RobotInput]) {
+        self.let_go_moves_of_robots_gone(inputs);
+        self.settle_restored_own_moves(inputs);
+    }
+
     /// Lets go the fleet's own moves a restart read back (a charge cycle, a
     /// move before a swap, to a wait node or back onto the network, and the
     /// work held while it gives way or is called back) of each robot not
@@ -445,7 +452,7 @@ impl FleetCore {
     /// any other. Its orders are not touched here: the restored work of a
     /// robot that never reclaims it ends as unclaimed and is reported (see
     /// [`Self::settle_unclaimed_work`]). See ADR-051.
-    pub(super) fn settle_restored_own_moves(&mut self, inputs: &[RobotInput]) {
+    fn settle_restored_own_moves(&mut self, inputs: &[RobotInput]) {
         if self.own_moves_restored.is_empty() {
             return;
         }
@@ -465,6 +472,25 @@ impl FleetCore {
         gone.sort_unstable();
         for robot in gone {
             tracing::warn!(%robot, "a robot not heard since the restart did not come back within the claim window: the fleet's own moves for it are let go");
+            self.let_own_moves_go(robot);
+        }
+    }
+
+    /// Lets go the fleet's own moves of each robot people took off the roster that is not
+    /// heard any more (see [`Self::is_gone`]): it will never say that one ended, and a stop,
+    /// a world swap and the next robot for its charger would wait for that for good.
+    fn let_go_moves_of_robots_gone(&mut self, inputs: &[RobotInput]) {
+        let input_of = |robot: Uuid| inputs.iter().find(|i| i.robot_id == robot);
+        let mut gone: Vec<Uuid> = self
+            .taken_off
+            .keys()
+            .copied()
+            .filter(|&r| self.holds_own_move(r) || self.charge_assignments.contains_key(&r))
+            .filter(|&robot| self.is_gone(robot, input_of(robot)))
+            .collect();
+        gone.sort_unstable();
+        for robot in gone {
+            tracing::warn!(%robot, "a robot taken off the roster is not heard any more: the fleet's own moves for it are let go");
             self.let_own_moves_go(robot);
         }
     }
