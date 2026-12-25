@@ -9,7 +9,7 @@ use probe_world::{Polygon, Pose, RouteLink, RouteNode, Zone};
 use crate::mission::{Mission, MissionSpec};
 use crate::task::{Task, TaskDag};
 
-pub(super) fn node(id: &str, x: f64, y: f64) -> RouteNode {
+pub(crate) fn node(id: &str, x: f64, y: f64) -> RouteNode {
     RouteNode {
         enabled: true,
         id: id.to_string(),
@@ -22,7 +22,7 @@ pub(super) fn node(id: &str, x: f64, y: f64) -> RouteNode {
     }
 }
 
-pub(super) fn link(id: &str, from: &str, to: &str) -> RouteLink {
+pub(crate) fn link(id: &str, from: &str, to: &str) -> RouteLink {
     RouteLink {
         trajectory: None,
         enabled: true,
@@ -36,7 +36,7 @@ pub(super) fn link(id: &str, from: &str, to: &str) -> RouteLink {
 }
 
 /// A two-way corridor = two one-way links (ADR-072).
-pub(super) fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
+pub(crate) fn two_way(id: &str, a: &str, b: &str) -> [RouteLink; 2] {
     [link(id, a, b), link(&format!("{id}~r"), b, a)]
 }
 

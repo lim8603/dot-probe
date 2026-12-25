@@ -10,6 +10,7 @@ use probe_fleet_interface::{
 };
 use uuid::Uuid;
 
+use crate::clock;
 use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
@@ -265,7 +266,7 @@ impl RobotSession {
                     self.note_link_drop(&state);
                     self.snapshot.apply_state(&state);
                     self.take_completions(&state.completed_tasks);
-                    self.snapshot.handover.heard_wall_ms = Some(wall_clock_ms());
+                    self.snapshot.handover.heard_wall_ms = Some(clock::wall_ms());
                     self.snapshot.handover.heard_utc_offset_s = Some(local_utc_offset_s());
                     self.snapshot.handover.heard_count += 1;
                     if state.battery.is_some() {
@@ -277,7 +278,7 @@ impl RobotSession {
                     {
                         self.snapshot.current_task = None;
                     }
-                    let now = Instant::now();
+                    let now = clock::now();
                     self.last_heard = Some(now);
                     if self.unsteady && self.steady_from.is_none() {
                         self.steady_from = Some(now);
@@ -290,7 +291,7 @@ impl RobotSession {
                 }
             }
         }
-        self.snapshot.expire_brief_alarms(Instant::now());
+        self.snapshot.expire_brief_alarms(clock::now());
 
         if let Some(announce_rx) = &self.announce_rx {
             while let Ok(announce) = announce_rx.try_recv() {
@@ -361,14 +362,14 @@ impl RobotSession {
         let Some(heard) = self.last_heard else {
             return;
         };
-        let gap = heard.elapsed();
+        let gap = clock::since(heard);
         if gap < LINK_DROP_GAP {
             return;
         }
         let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
         self.link_drops.push(LinkDrop {
             robot_id: self.snapshot.robot_id,
-            started_wall_ms: wall_clock_ms().saturating_sub(gap_ms),
+            started_wall_ms: clock::wall_ms().saturating_sub(gap_ms),
             duration: gap,
             from: (self.snapshot.x, self.snapshot.y),
             to: (state.x, state.y),
@@ -567,16 +568,13 @@ impl RobotSession {
 }
 
 /// The fleet's monotonic clock, ms from this process's first reading of it.
+///
+/// The first reading is the system's own: a test on a paused clock may be the
+/// first to read, and what it stored would hold for every other test.
 fn monotonic_ms() -> u64 {
     static FIRST: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    u64::try_from(FIRST.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-/// The fleet's wall clock, Unix ms. Before 1970 reads as 0.
-fn wall_clock_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    let first = *FIRST.get_or_init(Instant::now);
+    u64::try_from(clock::since(first).as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The fleet host's local offset from UTC now, seconds east. Read per frame, so

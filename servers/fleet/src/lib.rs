@@ -25,6 +25,7 @@
 #[cfg(feature = "serve")]
 pub mod bundle_files;
 pub mod bundle_shelf;
+mod clock;
 pub mod clock_tolerance_config;
 pub mod comms_config;
 #[cfg(feature = "serve")]
@@ -59,6 +60,8 @@ pub mod ledger_retention;
 pub mod ledger_stream;
 pub mod link_drops;
 pub mod link_grid;
+#[cfg(test)]
+mod linked_bench;
 #[cfg(feature = "serve")]
 pub mod managed;
 pub mod message_codes;

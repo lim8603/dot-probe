@@ -1,0 +1,451 @@
+//! A VDA 5050 robot on the bench: the virtual robot, the fleet's own side of the
+//! protocol, and a port in place of the broker seat between them.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::handover::{InitRobot, RobotAnnounce, SyncRobot};
+use probe_fleet_interface::{
+    AdapterAck, AdapterError, Capabilities, DispatchReceipt, FleetInterfacePort, Interrupt,
+    RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
+};
+use probe_fleet_interface_vda5050::link::{Now, Out, RobotLink};
+use probe_vda_robot::catalogue::factsheet;
+use probe_vda_robot::message::{Events, Header, timestamp};
+use probe_vda_robot::robot::Robot;
+use probe_vda_robot::roster::Roster;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::wire::{BenchRobot, STEP, Wire};
+use super::{Log, MAP};
+use crate::bundle_shelf::BundleShelf;
+use crate::clock;
+use crate::node_pairs::Footprint;
+use crate::runtime::RobotDeclaration;
+
+/// How often the fleet's side looks for what is due, as its broker seat does.
+const LINK_TICK: Duration = Duration::from_millis(200);
+
+/// What a scene sets of its robot.
+pub(super) struct VdaSpec {
+    pub(super) serial: &'static str,
+    /// Where it stands at the start, m.
+    pub(super) at: (f64, f64),
+    /// How long a message takes, either way.
+    pub(super) lag: Duration,
+    /// The most nodes its factsheet says it takes in an order and lists in a state.
+    pub(super) most_nodes: Option<usize>,
+}
+
+/// See the module. Clones are the same robot.
+#[derive(Clone)]
+pub(super) struct VdaRobot {
+    id: Uuid,
+    serial: &'static str,
+    body: Arc<Mutex<Body>>,
+}
+
+struct Message {
+    topic: &'static str,
+    payload: Vec<u8>,
+}
+
+struct Body {
+    robot: Robot,
+    most_nodes: Option<usize>,
+    wire: Wire<Message>,
+    seat: Option<Seat>,
+    headers: u32,
+    /// The last state sent to the fleet run connected, and when.
+    said: Option<(Events, Instant)>,
+    /// The last state that got to a fleet.
+    heard: Value,
+    log: Arc<Log>,
+}
+
+/// The fleet's side of the connection, one for each fleet run.
+struct Seat {
+    link: RobotLink,
+    ticked: Instant,
+    state: Sender<RobotStateUpdated>,
+    event: Sender<RobotTaskEvent>,
+    announce: Sender<RobotAnnounce>,
+}
+
+impl VdaRobot {
+    pub(super) fn new(spec: &VdaSpec, log: &Arc<Log>) -> Self {
+        let id = Uuid::new_v4();
+        let (serial, (x, y)) = (spec.serial, spec.at);
+        let roster = format!(
+            "[fleet]\nbroker = \"none:0\"\n[[robots]]\nid = \"{id}\"\n\
+             serial_number = \"{serial}\"\nstart = {{ x = {x:.3}, y = {y:.3}, map = \"{MAP}\" }}\n\
+             maps = [{{ id = \"{MAP}\", version = \"1\" }}]\n\
+             maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n"
+        );
+        let mut roster = Roster::parse(&roster, std::path::Path::new(".")).expect("a roster");
+        Self {
+            id,
+            serial,
+            body: Arc::new(Mutex::new(Body {
+                robot: Robot::new(roster.robots.remove(0)),
+                most_nodes: spec.most_nodes,
+                wire: Wire::new(spec.lag),
+                seat: None,
+                headers: 0,
+                said: None,
+                heard: Value::Null,
+                log: Arc::clone(log),
+            })),
+        }
+    }
+
+    /// What the robot would say of its work now, sent or not.
+    pub(super) fn events(&self) -> Events {
+        self.body().robot.events()
+    }
+
+    /// The last state a fleet got from it; null before the first.
+    pub(super) fn heard(&self) -> Value {
+        self.body().heard.clone()
+    }
+
+    fn body(&self) -> MutexGuard<'_, Body> {
+        self.body.lock().expect("no step of the robot panicked")
+    }
+}
+
+impl BenchRobot for VdaRobot {
+    fn id(&self) -> Uuid {
+        self.id
+    }
+
+    fn declaration(&self) -> RobotDeclaration {
+        RobotDeclaration {
+            serial_number: self.serial.to_owned(),
+            robot_id: self.id,
+            capabilities: caps(&[capability::VDA5050, capability::NAVIGATION]),
+            longer_side_m: Some(1.0),
+            deviation: None,
+            drive: crate::drive_settings::ModelDrive::default(),
+            model_id: None,
+            footprint: Some(Footprint {
+                length_m: 1.0,
+                width_m: 0.8,
+                field_side_margin_m: 0.3,
+                field_front_margin_m: 0.3,
+            }),
+        }
+    }
+
+    fn step(&self) {
+        let mut body = self.body();
+        body.robot.tick(STEP.as_secs_f64());
+        if body.seat.is_none() {
+            return;
+        }
+        body.speak();
+        for message in body.wire.take_up() {
+            body.fleet_hears(&message);
+        }
+        for message in body.wire.take_down() {
+            body.robot_hears(&message);
+        }
+        body.tick_link();
+    }
+
+    fn open(&self, layouts: Arc<BundleShelf>) -> Box<dyn FleetInterfacePort> {
+        let (state, state_rx) = mpsc::channel();
+        let (event, event_rx) = mpsc::channel();
+        let (announce, announce_rx) = mpsc::channel();
+        let by_hash =
+            Arc::new(move |hash: &str| layouts.get(probe_world::BUNDLE_KIND_LAYOUT, hash));
+        let mut body = self.body();
+        let seat = body.wire.open();
+        // It connects anew, and says all there is to say.
+        body.said = None;
+        body.seat = Some(Seat {
+            link: RobotLink::new(self.id, self.serial, by_hash),
+            ticked: clock::now(),
+            state,
+            event,
+            announce,
+        });
+        Box::new(VdaPort {
+            owner: Uuid::new_v4(),
+            robot: self.id,
+            body: Arc::clone(&self.body),
+            seat,
+            capabilities: caps(&[capability::NAVIGATION]),
+            state_rx: Mutex::new(Some(state_rx)),
+            event_rx: Mutex::new(Some(event_rx)),
+            announce_rx: Mutex::new(Some(announce_rx)),
+        })
+    }
+
+    fn close(&self) {
+        let mut body = self.body();
+        body.wire.close();
+        body.seat = None;
+    }
+
+    fn standing(&self) -> (f64, f64) {
+        let mut body = self.body();
+        let header = body.header();
+        let events = body.robot.events();
+        let at = body.robot.state(header, events).mobile_robot_position;
+        (at.x, at.y)
+    }
+}
+
+fn caps(ids: &[&str]) -> Capabilities {
+    let mut caps = Capabilities::new();
+    for id in ids {
+        caps.add(*id);
+    }
+    caps
+}
+
+impl Body {
+    fn header(&mut self) -> Header {
+        self.headers += 1;
+        let robot = self.robot.config();
+        let at = chrono::DateTime::from_timestamp_millis(clock::wall_ms()).expect("a date");
+        Header {
+            header_id: self.headers,
+            // The clock the fleet reads: another would stand as a clock alarm.
+            timestamp: timestamp(at),
+            version: "3.0.1".to_owned(),
+            manufacturer: robot.manufacturer.clone(),
+            serial_number: robot.serial_number.clone(),
+        }
+    }
+
+    fn send(&mut self, topic: &'static str, message: &Value) {
+        let payload = message.to_string().into_bytes();
+        self.wire.send_up(Message { topic, payload });
+    }
+
+    /// The robot says what it has to, when the virtual robot's own link would.
+    fn speak(&mut self) {
+        let Some((last, at)) = &self.said else {
+            let mut online = json!(self.header());
+            online["connectionState"] = json!("ONLINE");
+            self.send("connection", &online);
+            self.say_facts();
+            self.say_state();
+            return;
+        };
+        let silent_s = clock::since(*at).as_secs_f64();
+        let changed = *last != self.robot.events();
+        if self.robot.take_factsheet_wanted() {
+            self.say_facts();
+        }
+        let shortest = self.robot.config().minimum_state_interval_s;
+        let interval = self.robot.config().state_interval_s.max(shortest);
+        if silent_s >= interval
+            || silent_s >= shortest && (changed || self.robot.take_state_wanted())
+        {
+            self.say_state();
+        }
+    }
+
+    fn say_facts(&mut self) {
+        let header = self.header();
+        let mut sheet = factsheet(&header, self.robot.config());
+        if let Some(most) = self.most_nodes {
+            let limits = &mut sheet["protocolLimits"]["maximumArrayLengths"];
+            limits["order.nodes"] = json!(most);
+            limits["state.nodeStates"] = json!(most);
+        }
+        self.send("factsheet", &sheet);
+    }
+
+    fn say_state(&mut self) {
+        // Whatever asked for a state, this one answers it.
+        let _ = self.robot.take_state_wanted();
+        let header = self.header();
+        let events = self.robot.events();
+        let state = json!(self.robot.state(header, events.clone()));
+        if self.said.as_ref().is_none_or(|(last, _)| *last != events) {
+            let ahead: Vec<&str> = events
+                .node_states
+                .iter()
+                .map(|n| n.node_id.as_str())
+                .collect();
+            let asked: Vec<String> = events
+                .instant_action_states
+                .iter()
+                .map(|a| format!("{} {:?}", a.action_id, a.action_status))
+                .collect();
+            self.note(&format!(
+                "says: at {} of `{}`, ahead {ahead:?}, driving {}, paused {}, asked {asked:?}",
+                events.last_node_id, events.order_id, events.driving, events.paused
+            ));
+        }
+        self.send("state", &state);
+        self.said = Some((events, clock::now()));
+    }
+
+    fn fleet_hears(&mut self, message: &Message) {
+        if message.topic == "state" {
+            self.heard = serde_json::from_slice(&message.payload).expect("a state");
+        }
+        self.at_link(|link, now| ((), link.hear(message.topic, &message.payload, now)));
+    }
+
+    fn robot_hears(&mut self, message: &Message) {
+        let text: Value = serde_json::from_slice(&message.payload).expect("a message");
+        if message.topic == "order" {
+            let nodes = text["nodes"].as_array().expect("nodes");
+            let way: Vec<String> = nodes
+                .iter()
+                .map(|n| {
+                    let ahead = if n["released"] == json!(true) {
+                        ""
+                    } else {
+                        "?"
+                    };
+                    format!("{}{ahead}", n["nodeId"].as_str().unwrap_or_default())
+                })
+                .collect();
+            self.note(&format!(
+                "gets order {} update {}: {way:?}",
+                text["orderId"], text["orderUpdateId"]
+            ));
+            self.robot.on_order(&message.payload);
+        } else {
+            for action in text["actions"].as_array().into_iter().flatten() {
+                self.note(&format!(
+                    "is asked {} {}",
+                    action["actionType"], action["actionId"]
+                ));
+            }
+            self.robot.on_instant_actions(&message.payload);
+        }
+    }
+
+    fn tick_link(&mut self) {
+        let Some(seat) = &mut self.seat else { return };
+        if clock::since(seat.ticked) >= LINK_TICK {
+            seat.ticked = clock::now();
+            self.at_link(|link, now| ((), link.tick(now)));
+        }
+    }
+
+    /// Lets `act` work on the fleet's side and passes on what comes out; `None`
+    /// with no fleet run connected.
+    fn at_link<T>(&mut self, act: impl FnOnce(&mut RobotLink, Now) -> (T, Vec<Out>)) -> Option<T> {
+        let seat = self.seat.as_mut()?;
+        let now = Now {
+            at: clock::now(),
+            wall_ms: clock::wall_ms(),
+        };
+        let (result, out) = act(&mut seat.link, now);
+        for item in out {
+            // A failed send is a run being let go: nobody is left to tell.
+            match item {
+                Out::Order(payload) => self.wire.send_down(Message {
+                    topic: "order",
+                    payload,
+                }),
+                Out::Instant(payload) => self.wire.send_down(Message {
+                    topic: "instantActions",
+                    payload,
+                }),
+                Out::State(state) => drop(seat.state.send(*state)),
+                Out::Event(event) => {
+                    self.log.note(&format!("the adapter reports {event:?}"));
+                    drop(seat.event.send(event));
+                }
+                Out::Announce(announce) => drop(seat.announce.send(*announce)),
+            }
+        }
+        Some(result)
+    }
+
+    fn note(&self, what: &str) {
+        let serial = &self.robot.config().serial_number;
+        self.log.note(&format!("{serial} {what}"));
+    }
+}
+
+/// The fleet's port to the robot, good for the fleet run it was opened for.
+struct VdaPort {
+    owner: Uuid,
+    robot: Uuid,
+    body: Arc<Mutex<Body>>,
+    seat: u64,
+    capabilities: Capabilities,
+    state_rx: Mutex<Option<Receiver<RobotStateUpdated>>>,
+    event_rx: Mutex<Option<Receiver<RobotTaskEvent>>>,
+    announce_rx: Mutex<Option<Receiver<RobotAnnounce>>>,
+}
+
+impl VdaPort {
+    fn at_link<T>(
+        &self,
+        act: impl FnOnce(&mut RobotLink, Now) -> (T, Vec<Out>),
+    ) -> Result<T, AdapterError> {
+        let mut body = self.body.lock().expect("no step of the robot panicked");
+        let result = if body.wire.serves(self.seat) {
+            body.at_link(act)
+        } else {
+            None
+        };
+        result.ok_or_else(|| AdapterError::NotConnected("the fleet run is over".to_owned()))
+    }
+}
+
+fn take_once<T>(slot: &Mutex<Option<T>>) -> T {
+    let mut slot = slot.lock().expect("the slot");
+    slot.take().expect("subscribed once")
+}
+
+impl FleetInterfacePort for VdaPort {
+    fn adapter_id(&self) -> Uuid {
+        self.owner
+    }
+
+    fn robot_id(&self) -> Uuid {
+        self.robot
+    }
+
+    fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    fn dispatch(&mut self, task: &TaskSpec) -> Result<AdapterAck, AdapterError> {
+        self.send_dispatch(task).wait()
+    }
+
+    fn send_dispatch(&mut self, task: &TaskSpec) -> DispatchReceipt {
+        self.at_link(|link, now| link.dispatch(task, now))
+            .unwrap_or_else(|e| DispatchReceipt::answered(Err(e)))
+    }
+
+    fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
+        self.at_link(|link, now| link.interrupt(interrupt, now))
+    }
+
+    fn subscribe_state(&self) -> Receiver<RobotStateUpdated> {
+        take_once(&self.state_rx)
+    }
+
+    fn subscribe_events(&self) -> Receiver<RobotTaskEvent> {
+        take_once(&self.event_rx)
+    }
+
+    fn subscribe_announce(&self) -> Option<Receiver<RobotAnnounce>> {
+        Some(take_once(&self.announce_rx))
+    }
+
+    fn init(&mut self, init: &InitRobot) -> Result<AdapterAck, AdapterError> {
+        self.at_link(|link, now| (AdapterAck::Accepted, link.init(init, now)))
+    }
+
+    fn sync(&mut self, sync: &SyncRobot) -> Result<AdapterAck, AdapterError> {
+        self.at_link(|link, now| (AdapterAck::Accepted, link.sync(sync, now)))
+    }
+}

@@ -864,17 +864,24 @@ fn a_drop_overdue_after_its_pick_is_held_where_the_payload_may_be_aboard() {
     core.settle_payload(robot, true).expect("no work under way");
     assert_held(&mut core, busy(None), "a person said a payload is aboard");
 
-    let between = pinned_step("MOVE", Move, "M");
-    let (mut core, _host) = left_with_the_drop(robot, None, false, Some(between));
-    let decision = core.begin_tick(&[sensing(robot, 0.0, None)]);
-    assert_eq!(decision.dispatches.len(), 1);
-    let drive = &decision.dispatches[0];
-    assert_eq!(drive.spec.external_id.as_deref(), Some("MOVE"));
-    core.confirm_dispatch(drive.task_uuid, robot);
-    core.finish_tick();
-    let mut moving = busy(None);
-    moving.reported_task = Some(drive.task_uuid);
-    assert_held(&mut core, moving, "the robot was sent on other work");
+    for reported_first in [false, true] {
+        let between = pinned_step("MOVE", Move, "M");
+        let (mut core, _host) = left_with_the_drop(robot, None, false, Some(between));
+        let decision = core.begin_tick(&[sensing(robot, 0.0, None)]);
+        assert_eq!(decision.dispatches.len(), 1);
+        let drive = &decision.dispatches[0];
+        assert_eq!(drive.spec.external_id.as_deref(), Some("MOVE"));
+        let mut moving = busy(None);
+        moving.reported_task = Some(drive.task_uuid);
+        if reported_first {
+            core.finish_tick();
+            core.begin_tick(std::slice::from_ref(&moving));
+        }
+        core.confirm_dispatch(drive.task_uuid, robot);
+        core.finish_tick();
+        let case = format!("sent on other work, reported first: {reported_first}");
+        assert_held(&mut core, moving, &case);
+    }
 }
 
 /// The upstream may withdraw a pick because the payload was put on the robot by hand:
