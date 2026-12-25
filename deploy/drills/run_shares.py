@@ -20,7 +20,8 @@ median length of the stand. Where the frames carry the fleet's flow cap, it give
 the share of moving time spent under one.
 
 Also lists the junction zones (taxonomy route) the standing stalled robots were
-in or nearest to, and where each ring of waiting robots stood.
+in or nearest to, and where each ring of waiting robots stood. Ends with the
+traffic waits by case and by place (see traffic_cases.py).
 
 usage: run_shares.py <dump> <overlay.json>
 """
@@ -33,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fleet_frames_from_redis import entries  # noqa: E402
+from traffic_cases import Counter as TrafficCases  # noqa: E402
 
 MOVE_V = 0.05
 TURNED_RAD = 0.35
@@ -66,12 +68,16 @@ def zone_at(x, y):
 
 
 frames = []
+traffic = TrafficCases()
 with open(dump, "rb") as fh:
     for _sid, fields in entries(fh):
         f = {text(k): v for k, v in fields.items()}
+        if text(f.get("kind")) == "AlarmRaised":
+            traffic.event(json.loads(text(f["payload"])))
         if text(f.get("kind")) != "Frame":
             continue
         frames.append(json.loads(text(f["payload"])))
+        traffic.frame(frames[-1])
 frames.sort(key=lambda fr: fr["wall_time_ms"])
 print(f"frames {len(frames)}  span {(frames[-1]['wall_time_ms'] - frames[0]['wall_time_ms']) / 1000:.0f} s  "
       f"robots {len(frames[0]['robots'])}")
@@ -166,3 +172,5 @@ for (raised, holders), rows in list(ring_seen.items())[:12]:
     span = (rows[-1][0] - rows[0][0]) / 1000.0
     print(f"  raised_at {raised} seen {span:5.1f} s  {first[1]} at ({first[2]:.1f}, {first[3]:.1f}) "
           f"near {first[4]} ({first[5]} m) holders {holders}")
+sys.stdout.reconfigure(encoding="utf-8")
+print(traffic.report())

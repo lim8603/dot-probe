@@ -799,6 +799,7 @@ impl Scene {
         }
         outcome.note_restarts(&bots);
         outcome.note_changes(&core, &bots);
+        outcome.note_cases(&core, &bots);
         outcome
     }
 
@@ -980,6 +981,12 @@ struct Outcome {
     /// Why the fleet changed routes on the way, and who was in the way each
     /// time, as it noted them; whole-tick runs only.
     changes: Vec<(String, String)>,
+    /// The case named on each of [`Self::changes`] that names one; whole-tick
+    /// runs only.
+    changed_cases: Vec<String>,
+    /// The case of each robot left under way that the fleet names one for;
+    /// whole-tick runs only.
+    cases: BTreeMap<&'static str, &'static str>,
     /// The caps and lifts the fleet sent each robot it capped to a speed at
     /// some tick.
     cap_words: BTreeMap<&'static str, u32>,
@@ -1042,6 +1049,27 @@ impl Outcome {
                 )),
                 _ => None,
             })
+            .collect();
+    }
+
+    /// Takes the cases `core` named into [`Self::changed_cases`] and, for the
+    /// robots of `bots` still under way, [`Self::cases`].
+    fn note_cases(&mut self, core: &FleetCore, bots: &[Bot]) {
+        self.changed_cases = core
+            .event_log()
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                ProbeEvent::AlarmRaised {
+                    alarm_code, params, ..
+                } if alarm_code == ROUTE_CHANGED_CODE => params.get("case").cloned(),
+                _ => None,
+            })
+            .collect();
+        self.cases = bots
+            .iter()
+            .filter(|bot| bot.drive.is_some())
+            .filter_map(|bot| Some((bot.name, core.traffic_case(bot.id)?)))
             .collect();
     }
 
@@ -1682,6 +1710,7 @@ fn facing_no_way_round() {
                 [("gives_way".to_owned(), other.to_owned())],
                 "{outcome:#?}"
             );
+            assert_eq!(outcome.changed_cases, ["TC-12"], "{outcome:#?}");
         }
     }
 }
@@ -1734,6 +1763,11 @@ fn facing_no_way_round_nor_aside() {
                 "{outcome:#?}"
             );
         }
+        assert_eq!(
+            outcome.cases,
+            BTreeMap::from([("A", "TC-12"), ("B", "TC-12")]),
+            "{outcome:#?}"
+        );
     }
 }
 
@@ -2204,6 +2238,23 @@ fn wait_at(id: &str, x: f64, y: f64) -> RouteNode {
         wait_models: Vec::new(),
         ..at(id, x, y)
     }
+}
+
+/// TC-10 on a site that steps aside to wait nodes only, with none: the idle
+/// robot on the one-way line stays, and the one sent past it waits.
+#[test]
+fn an_idle_blocker_with_nowhere_to_go_is_named() {
+    let (nodes, links) = one_way_line("M", 4, 0.0, false);
+    let outcome = Scene::new(nodes, &links, Vec::new())
+        .aside_to_wait_nodes_only()
+        .idle("B", "M2")
+        .sent("A", &["M0", "M1", "M2", "M3"])
+        .run_whole(false);
+    assert_eq!(
+        outcome.cases,
+        BTreeMap::from([("A", "TC-10")]),
+        "{outcome:#?}"
+    );
 }
 
 /// TC-10: a robot finishes its work at `M2` on a one-way line while another
@@ -3630,7 +3681,9 @@ fn ring_scene(nodes: Vec<RouteNode>, links: &[RouteLink]) -> Scene {
 fn waiting_ring() {
     for round in [&["a"][..], &["a", "b", "c"][..]] {
         let (nodes, links) = ring_of_three(round);
-        assert_whole_clear(&ring_scene(nodes, &links));
+        assert_whole_clear(&ring_scene(nodes.clone(), &links));
+        let outcome = ring_scene(nodes, &links).run_whole(false);
+        assert_eq!(outcome.changed_cases, ["TC-14"], "{outcome:#?}");
     }
     let (nodes, links) = ring_of_three(&[]);
     let outcome = ring_scene(nodes, &links).run_whole(false);
@@ -3642,6 +3695,34 @@ fn waiting_ring() {
                 .is_some_and(|at| at.ends_with("in a ring of A,B,C")),
             "{bot} stands in the ring: {outcome:#?}"
         );
+        assert_eq!(outcome.cases.get(bot), Some(&"TC-14"), "{outcome:#?}");
+    }
+}
+
+/// TC-25: the ring of [`ring_of_three`] made of moves to wait nodes. Sent
+/// round or left standing for want of a way round, it is named for the moves,
+/// not as the ring of robots at work is.
+#[test]
+fn a_ring_of_moves_to_wait_nodes_is_named_for_the_moves() {
+    for (round, stands) in [(&["a"][..], false), (&[][..], true)] {
+        let (mut nodes, links) = ring_of_three(round);
+        for node in nodes.iter_mut().filter(|n| n.id.starts_with('T')) {
+            node.service_point = true;
+        }
+        let scene = Scene::new(nodes, &links, Vec::new())
+            .sent_to_wait("A", &["a", "b", "Ta"])
+            .sent_to_wait("B", &["b", "c", "Tb"])
+            .sent_to_wait("C", &["c", "a", "Tc"]);
+        let outcome = scene.run_whole(false);
+        if stands {
+            assert_eq!(
+                outcome.cases,
+                BTreeMap::from([("A", "TC-25"), ("B", "TC-25"), ("C", "TC-25")]),
+                "{outcome:#?}"
+            );
+        } else {
+            assert_eq!(outcome.changed_cases, ["TC-25"], "{outcome:#?}");
+        }
     }
 }
 
@@ -4594,7 +4675,28 @@ fn a_ring_of_a_zone_wait_and_a_node_wait_gives_way() {
             BTreeMap::from([("B", 1)]),
             "B alone gives way, once: {outcome:#?}"
         );
+        assert_eq!(outcome.changed_cases, ["TC-31"], "{outcome:#?}");
     }
+}
+
+/// TC-31 left standing: the ring of
+/// [`a_ring_of_a_zone_wait_and_a_node_wait_gives_way`] with both robots laden
+/// on a site where a laden robot never gives way.
+#[test]
+fn a_ring_of_a_zone_wait_and_a_node_wait_none_gives_way_in_is_named() {
+    let (nodes, links, zones) = zone_off_a_lane_end();
+    let outcome = Scene::new(nodes, &links, zones)
+        .sent("A", &["N3", "CH", "X"])
+        .sent("B", &["N1", "N3", "G"])
+        .laden("A")
+        .laden("B")
+        .laden_holding()
+        .run_whole(false);
+    assert_eq!(
+        outcome.cases,
+        BTreeMap::from([("A", "TC-31"), ("B", "TC-31")]),
+        "{outcome:#?}"
+    );
 }
 
 /// [`zone_off_a_lane_end`] with two wait nodes for the robot at `N3`: `W1`, the
@@ -4886,6 +4988,7 @@ fn a_ring_none_can_give_way_in_raises_its_stall_alarm_at_once() {
     assert!(core.give_way(&inputs).is_empty(), "nowhere to give way to");
     core.watch_drive_stalls(&inputs, &[]);
     for robot in [a, b] {
+        assert_eq!(core.traffic_case(robot), Some("TC-12"));
         let alarm = core
             .active_alarms()
             .find(|alarm| {
@@ -4901,6 +5004,8 @@ fn a_ring_none_can_give_way_in_raises_its_stall_alarm_at_once() {
             alarm.params.get("give_way").map(String::as_str),
             Some("none")
         );
+        assert_eq!(alarm.params["case"], "TC-12");
+        assert_eq!(alarm.params["nodes"], "E1, E2");
     }
 }
 

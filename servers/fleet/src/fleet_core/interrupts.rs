@@ -922,10 +922,11 @@ impl FleetCore {
             let holders = self.holders_of_wait(robot);
             let stopped = holders.iter().any(|holder| self.has_stopped(*holder));
             let variant = if stopped { "stopped" } else { "robots" };
-            let why = alarm_params([
+            let mut why = alarm_params([
                 ("variant", variant.to_owned()),
                 ("holders", Self::names_of(&holders, inputs)),
             ]);
+            self.add_wait_values(robot, &mut why);
             self.change_route(input, task, why);
             cancels.push(InterruptIntent {
                 robot_id: robot,

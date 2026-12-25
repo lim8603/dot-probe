@@ -160,6 +160,7 @@ impl FleetCore {
             field_waits: HashMap::new(),
             unpushed: HashSet::new(),
             field_stopped_since: HashMap::new(),
+            field_held_unmovable: HashMap::new(),
             drive_stall_timeout_ms: DEFAULT_DRIVE_STALL_TIMEOUT_MS,
             comms_danger_after_ms: u64::try_from(
                 crate::comms_config::DEFAULT_DANGER_AFTER.as_millis(),

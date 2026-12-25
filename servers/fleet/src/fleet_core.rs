@@ -991,9 +991,11 @@ pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 /// `variant` says why: `robots` stand in its way, or have `stopped` there
 /// (`holders`), a `link` ahead was switched off (`from`, `to`), a `zone`
 /// switched on closes it (`zone` too), a `door` would not open (`door`), or it
-/// `gives_way` to `holders` at `node`. Noted on the timeline once the robot
-/// answers, so a change that never reached it leaves nothing; it stands as no
-/// alarm. See ADR-103.
+/// `gives_way` to `holders` at `node`. A change that ends a wait on traffic
+/// also says where the wait was (`nodes`, `link`, `zones`) and, where it can
+/// be told, the traffic case it was the shape of (`case`). Noted on the
+/// timeline once the robot answers, so a change that never reached it leaves
+/// nothing; it stands as no alarm. See ADR-103.
 pub const ROUTE_CHANGED_CODE: &str = "robot_route_changed";
 
 /// A robot's `SoC` fell off the charger faster than any battery drains: by
@@ -1067,7 +1069,9 @@ pub const DEFAULT_SW_UPDATE_TIMEOUT_MS: u64 =
     crate::sw_update_config::DEFAULT_TIMEOUT_MINS * 60 * 1000;
 
 /// Alarm code standing on a robot that holds a move and has made no progress
-/// for the drive-stall limit: a stop nothing else names. See ADR-085.
+/// for the drive-stall limit: a stop nothing else names. Over a wait on traffic
+/// it says where (`nodes`, `link`, `zones`) and, where it can be told, the
+/// traffic case the wait is the shape of (`case`). See ADR-085.
 pub const DRIVE_STALLED_CODE: &str = "robot_drive_stalled";
 
 /// Alarm code standing, as a warning, on each of two robots the drive shadow
@@ -2605,6 +2609,9 @@ pub struct FleetCore {
     /// Since when (sim ms) each robot has reported a protective field
     /// breached, without a break.
     field_stopped_since: HashMap<Uuid, u64>,
+    /// The robots stopped on their fields last tick behind an idle robot that
+    /// no wait node cleared them of, each with the link it drives.
+    field_held_unmovable: HashMap<Uuid, Option<(String, String)>>,
     /// How long (sim ms) a robot holding a move may make no progress before
     /// [`DRIVE_STALLED_CODE`] stands.
     drive_stall_timeout_ms: u64,
@@ -2857,6 +2864,7 @@ mod route_word;
 mod speed_cap;
 mod sw_update;
 mod tick;
+mod traffic_case;
 mod views;
 mod wait_rings;
 

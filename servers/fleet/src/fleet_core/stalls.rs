@@ -417,7 +417,7 @@ impl FleetCore {
             robot.to_string(),
             now_ms,
         )
-        .with_params(params)
+        .with_params(self.with_stall_values(robot, params))
         .with_recovery(AlarmRecovery::Auto)
         .with_origin(AlarmOrigin::Control)
     }
@@ -430,7 +430,7 @@ impl FleetCore {
     /// [`Self::plan_route_round_idle`]); one with no way round waits until one
     /// of them takes work or a wait node frees. The stall alarm says so, and
     /// names them for a person where neither comes. See ADR-104.
-    fn held_by_unmovable(&self, robot: Uuid) -> bool {
+    pub(super) fn held_by_unmovable(&self, robot: Uuid) -> bool {
         let unmovable = |holders: &[Uuid]| {
             !holders.is_empty() && holders.iter().all(|h| self.unpushed.contains(h))
         };
