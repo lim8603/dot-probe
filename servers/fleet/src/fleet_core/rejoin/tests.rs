@@ -203,7 +203,9 @@ fn rejoin_restored_from_an_older_row(robot: Uuid) -> (FleetCore, RobotInput, Uui
     for row in &mut snapshot.fleet_state {
         if let Some(body) = row.body.as_object_mut() {
             kept_the_route |= body.contains_key("route");
-            body.remove("route_sent");
+            for name in ["route_sent", "sent", "attempt"] {
+                body.remove(name);
+            }
         }
     }
     assert!(kept_the_route, "the row keeps the rejoin's node");

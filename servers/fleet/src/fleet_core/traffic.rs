@@ -1878,12 +1878,13 @@ impl FleetCore {
         })
     }
 
-    /// Notes which robots are not heard from as the tick begins, and lets go
-    /// the way kept for each robot heard again that no longer runs the task the
-    /// way was for (see [`UnheardWay`]). A robot heard again still on that task
-    /// is told to stop it ([`Self::judge_reported_task`]) and keeps the way
-    /// until it says it has. One heard again and not localized keeps it until it
-    /// is: it may have driven on, and stands somewhere on that way.
+    /// Notes which robots are not heard from as the tick begins and which task
+    /// each last said it runs, and lets go the way kept for each robot heard
+    /// again that no longer runs the task the way was for (see [`UnheardWay`]).
+    /// A robot heard again still on that task is told to stop it
+    /// ([`Self::judge_reported_task`]) and keeps the way until it says it has.
+    /// One heard again and not localized keeps it until it is: it may have
+    /// driven on, and stands somewhere on that way.
     /// A way a restart read back is kept for a robot not heard since until the
     /// claim window after the hand-over has passed.
     pub(super) fn keep_unheard_ways(&mut self, inputs: &[RobotInput]) {
@@ -1892,6 +1893,10 @@ impl FleetCore {
             .iter()
             .filter(|i| i.silent)
             .map(|i| i.robot_id)
+            .collect();
+        self.reported_on = inputs
+            .iter()
+            .filter_map(|i| Some((i.robot_id, i.reported_executing?)))
             .collect();
         let restored = &mut self.unheard_restored;
         self.unheard_ways.retain(|robot, way| {
@@ -1913,16 +1918,23 @@ impl FleetCore {
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     ///
     /// A robot not heard from keeps the way it was let drive (see
-    /// [`UnheardWay`]): the end of its task may not have reached it.
+    /// [`UnheardWay`]): the end of its task may not have reached it. So does one
+    /// whose latest report has it on that task, however lately it came: it may
+    /// have gone out of reach since, and until it says it is off the task nothing
+    /// tells that it does not drive on.
     pub(super) fn clear_route(&mut self, robot_id: Uuid) {
-        if self.unheard.contains(&robot_id)
-            && let (Some(route), Some(release)) =
-                (self.routes.get(&robot_id), self.releases.get(&robot_id))
+        if let (Some(route), Some(release)) =
+            (self.routes.get(&robot_id), self.releases.get(&robot_id))
+            && (self.unheard.contains(&robot_id)
+                || self.reported_on.get(&robot_id) == Some(&release.task))
         {
+            let head = self.route_heads.get(&robot_id);
             let way = UnheardWay {
                 task: release.task,
                 route: route.clone(),
                 until: release.until.min(route.len().saturating_sub(1)),
+                attempt: release.attempt,
+                sent: head.map(|head| head.sent.clone()).unwrap_or_default(),
             };
             self.unheard_ways.insert(robot_id, way);
         }

@@ -3989,13 +3989,10 @@ impl FleetRuntime {
         let ledger_down = ledger.as_deref().is_some_and(DispatchGate::ledger_down);
         let lap = Lap::start(self.tick_times.as_ref());
         // A readiness signal waits for the ledger as a dispatch does.
-        let tasks: Vec<Uuid> = decision
-            .dispatches
-            .iter()
-            .map(|intent| intent.task_uuid)
-            .chain(decision.signals.iter().map(|signal| signal.hold_ticket))
-            .collect();
-        let mut held = self.held_back(ledger, &tasks).await;
+        let signals = decision.signals.iter().map(|signal| signal.hold_ticket);
+        let mut held = self
+            .held_back(ledger, &decision.dispatches, signals.collect())
+            .await;
         let signals_held = held.split_off(decision.dispatches.len());
         lap.end(Phase::LedgerHold);
         self.send_signals(&decision.signals, &signals_held);
@@ -4021,6 +4018,8 @@ impl FleetRuntime {
         let sent = self.send_decided(&decision.dispatches, held, latched, &answered, &mut wedged);
         let lap = Lap::start(self.tick_times.as_ref());
         dispatched += self.await_answers(sent).await;
+        // What the tick's end writes has the dispatches still unanswered.
+        self.tell_awaited_answers();
         lap.end(Phase::Answers);
 
         let missions_completed = self.core.finish_tick();
@@ -4350,10 +4349,18 @@ impl FleetRuntime {
         }
     }
 
-    /// Which of `tasks`, the work a tick dispatches and the update holds it
-    /// signals, wait for a later tick because `ledger` does not hold their
-    /// order yet. Tasks of no order never wait, and a tick with none but those
-    /// does not wait on the ledger at all.
+    /// Which of the work a tick dispatches, `dispatches`, and then of the update
+    /// holds it signals, `signals`, wait for a later tick because `ledger` does
+    /// not hold their order yet. Tasks of no order never wait, and a tick with
+    /// none but those does not wait on the ledger at all.
+    ///
+    /// The ledger is handed each dispatch as work its robot may have, before it
+    /// goes out: from the moment it is sent until the tick's end is written, a
+    /// fleet that ends leaves nothing else that says so, and the next would give
+    /// the work to another robot. One that then does not go out is off the ledger
+    /// with the tick's end, and read back meanwhile, it is offered again once its
+    /// robot is heard without it. A move of the fleet's own is handed over too,
+    /// for the next run to know it, and not waited for.
     ///
     /// A ledger that did not commit in time is given no second wait until it
     /// has caught up: waiting on every tick would stretch the tick period for
@@ -4362,24 +4369,31 @@ impl FleetRuntime {
     async fn held_back<G: DispatchGate>(
         &mut self,
         ledger: Option<&mut G>,
-        tasks: &[Uuid],
+        dispatches: &[crate::fleet_core::DispatchIntent],
+        signals: Vec<Uuid>,
     ) -> Vec<bool> {
+        let tasks = dispatches.iter().map(|intent| intent.task_uuid);
         let orders: Vec<Option<Uuid>> = tasks
-            .iter()
-            .map(|task| self.core.order_of_task(*task))
+            .chain(signals)
+            .map(|task| self.core.order_of_task(task))
             .collect();
+        let waits = orders.iter().any(Option::is_some);
         let unwritten = match ledger {
-            Some(ledger) if orders.iter().any(Option::is_some) => {
+            Some(ledger) if waits || !dispatches.is_empty() => {
                 if ledger.keeps_up() {
                     self.commit_wait = CommitWait::Open;
                 }
                 let within = match self.commit_wait {
-                    CommitWait::Open => DISPATCH_COMMIT_WAIT,
-                    CommitWait::Spent => Duration::ZERO,
+                    CommitWait::Open if waits => DISPATCH_COMMIT_WAIT,
+                    CommitWait::Open | CommitWait::Spent => Duration::ZERO,
                 };
+                let going = dispatches.iter().map(|i| (i.task_uuid, i.robot_id));
+                let sent = self.awaited.iter().map(|(task, w)| (*task, w.robot_id));
+                self.core.set_awaited_answers(going.chain(sent).collect());
                 let offer = self.ledger_offer(|stamps| ledger.wants(stamps));
+                self.tell_awaited_answers();
                 let unwritten = ledger.settle(offer, within).await;
-                if !unwritten.is_empty() {
+                if waits && !unwritten.is_empty() {
                     self.commit_wait = CommitWait::Spent;
                 }
                 unwritten
@@ -6878,7 +6892,7 @@ mod tests {
         rt.tick_gated(Some(&mut gate)).await;
         assert_eq!(gate.budgets, [DISPATCH_COMMIT_WAIT], "the first tick waits");
 
-        rt.held_back(Some(&mut gate), &[]).await;
+        rt.held_back(Some(&mut gate), &[], Vec::new()).await;
         rt.tick_gated(Some(&mut gate)).await;
         assert_eq!(
             gate.budgets,

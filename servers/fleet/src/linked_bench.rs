@@ -66,6 +66,7 @@ mod robot;
 mod scenes;
 mod scenes_ours;
 mod scenes_places;
+mod scenes_unanswered;
 mod vda;
 mod wire;
 mod witness;

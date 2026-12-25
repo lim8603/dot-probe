@@ -349,6 +349,8 @@ impl FleetCore {
                 task: head.task,
                 route: route.clone(),
                 until,
+                attempt: head.attempt,
+                sent: head.sent.clone(),
             };
             ways.insert(*robot, way);
         }
