@@ -29,9 +29,9 @@ export interface WorldSwapBandProps {
  * withdrawing is decided there too; the solution page, where the swap starts, has no second entry.
  * Robot chips select that robot.
  *
- * The fleet names the robots it moves and those it has no word from in one list. An offline one ends
- * the wait only once it is heard or a person takes it off the roster, so it is marked apart and the
- * band says what to do about it.
+ * The fleet goes on waiting for a robot it charges or moves when it no longer hears it. An offline one
+ * ends the wait only once it is heard or a person takes it off the roster, so it is marked apart and
+ * the band says what to do about it.
  */
 export default function WorldSwapBand({
   status,
@@ -46,15 +46,16 @@ export default function WorldSwapBand({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const robotWait = (kind: 'charging' | 'moving', id: string) => ({
+    kind: robotOffline(id) ? ('offline' as const) : kind,
+    id,
+    label: robotName(id) ?? short(id),
+    robot: true,
+  });
   const waits = [
     ...status.blocking_missions.map((id) => ({ kind: 'mission' as const, id, label: short(id), robot: false })),
-    ...status.charging_robots.map((id) => ({ kind: 'charging' as const, id, label: robotName(id) ?? short(id), robot: true })),
-    ...status.parking_robots.map((id) => ({
-      kind: robotOffline(id) ? ('offline' as const) : ('moving' as const),
-      id,
-      label: robotName(id) ?? short(id),
-      robot: true,
-    })),
+    ...status.charging_robots.map((id) => robotWait('charging', id)),
+    ...status.parking_robots.map((id) => robotWait('moving', id)),
   ];
   const hashes = [status.current_hash, status.reserved_hash].map((h) => (h ? short(h) : '—')).join(' → ');
 

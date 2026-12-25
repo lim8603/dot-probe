@@ -209,7 +209,7 @@ export interface OrderDialogProps {
   onClose: () => void;
   /**
    * Roster used to pick targets, in the roster's own vocabulary (serial, mode, status). Always the
-   * live one, during rewind too: an order goes out now, under the serials robots have now.
+   * live one: an order goes out now, under the serials robots have now.
    */
   robots: Robot[];
   /** Live solution id; the location list (zones, equipment) comes from its overlay. */

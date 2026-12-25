@@ -40,6 +40,8 @@ import {
   rewindAdvanced,
   rewindEventMarksToggled,
   rewindExited,
+  isRewinding,
+  mergedFeed,
   rewindFrame,
   rewindLoadFailed,
   rewindLoadStarted,
@@ -115,7 +117,6 @@ import {
   timelineBaseFrom,
   fetchTimelineThroughput,
   fetchTimelineList,
-  newestFirst,
   opsRowToEvent,
   recordedWallMs,
 } from './fleetOpsHistory';
@@ -128,7 +129,7 @@ import { robotTopAlarm, topAlarmGrades } from './robotStatus';
 import { payloadMark, robotPayload, settleRobotPayload } from './payloadMemory';
 import { speedCapMark } from './speedCap';
 import { fetchRobotDriveLimits } from './driveLimitsLive';
-import { robotFromLive, type ConnectionStatus, type OrderLive, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
+import { robotFromLive, type ConnectionStatus, type FleetUpdate, type OrderLive, type Pose, type Robot, type TimelineThroughput } from './fleetTypes';
 import { fs } from '../../theme/tokens';
 import { CRASH_LOOP_STATE, useCrashLoops } from './crashLoops';
 import { useFleetSilence } from './fleetSilence';
@@ -204,6 +205,15 @@ const sameLiveZones = (a: LiveZoneShape[], b: LiveZoneShape[]) =>
     );
   });
 
+/** What rewind shows of a moment it has no frame of. */
+const NO_RECORD: Pick<FleetUpdate, 'zones' | 'chargers' | 'missions' | 'orders' | 'alarms'> = {
+  zones: [],
+  chargers: [],
+  missions: [],
+  orders: [],
+  alarms: [],
+};
+
 const CONN_DOT: Record<ConnectionStatus, string> = {
   connected: 'success.main',
   connecting: 'warning.main',
@@ -243,7 +253,10 @@ export default function FleetView() {
   const rewind = useAppSelector((s) => s.fleet.rewind);
   const shownLiveId = useAppSelector((s) => s.fleet.shownLiveId);
   const awaitingFirstFrame = useAppSelector((s) => s.fleet.awaitingFirstFrame);
-  // Display source during rewind; null when live (the fanout as is).
+  // Whether the screen shows the past. What is drawn and what may be acted on both follow this, never
+  // whether there is a frame: rewind has none while a window is on its way or nothing was recorded.
+  const inRewind = useAppSelector(isRewinding);
+  // Display source during rewind; null when live (the fanout as is) or when there is none to show.
   const frame = useAppSelector(rewindFrame);
 
   // `/fleet?robot=<id>` selects that robot; master data's "operations" deep link lands here.
@@ -280,6 +293,8 @@ export default function FleetView() {
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
   // The rewind bar's gear opens the retention settings dialog (ADR-056).
   const [retentionOpen, setRetentionOpen] = useState(false);
+  // The initial pose being placed on the map, `anchor` once its position is clicked.
+  const [seeding, setSeeding] = useState<{ robotId: string; label: string; anchor: Pose | null } | null>(null);
 
   // WS subscription: one socket, to the picked floor's fleet (ADR-082). Picking another floor closes
   // the previous socket, drops what that fleet sent and connects to the new one; with no live
@@ -360,20 +375,22 @@ export default function FleetView() {
     );
   }, [frame, selectedRobotId, rewindTrail]);
 
-  const displayRobots = frame ? rewindRobots : robots;
-  const displayZones = frame ? frame.update.zones : liveZones;
-  const displayChargers = frame ? frame.update.chargers : liveChargers;
-  const displayMissions = frame ? frame.update.missions : missions;
+  // With no frame to show, the past is empty: the live values under a past clock would be false.
+  const past = frame?.update ?? NO_RECORD;
+  const displayRobots = inRewind ? rewindRobots : robots;
+  const displayZones = inRewind ? past.zones : liveZones;
+  const displayChargers = inRewind ? past.chargers : liveChargers;
+  const displayMissions = inRewind ? past.missions : missions;
   // During rewind orders also come from that moment's frame.
-  const displayOrders = frame ? frame.update.orders : orders;
+  const displayOrders = inRewind ? past.orders : orders;
   // Standing active alarms, the source of the alarm tab's "active" filter.
-  const displayAlarms = frame ? frame.update.alarms : liveAlarms;
+  const displayAlarms = inRewind ? past.alarms : liveAlarms;
 
   // Rewind feed: events up to the playhead, newest first. The rest becomes the number in the
   // "not happened yet" (hidden-ahead) banner.
   const rewindPast = useMemo(
-    () => (frame ? rewind.events.filter((e) => (recordedWallMs(e) ?? -Infinity) <= rewind.playheadMs) : null),
-    [frame, rewind.events, rewind.playheadMs],
+    () => (inRewind ? rewind.events.filter((e) => (recordedWallMs(e) ?? -Infinity) <= rewind.playheadMs) : null),
+    [inRewind, rewind.events, rewind.playheadMs],
   );
   // This run's wall clock minus its sim clock, to the second so the list is not re-sorted per frame.
   const liveWallOffsetMs =
@@ -389,9 +406,7 @@ export default function FleetView() {
     () =>
       rewindPast
         ? [...rewindPast.slice(-TIMELINE_LIMIT)].reverse()
-        : opsMore.older.length === 0
-          ? timeline
-          : newestFirst([...timeline, ...opsMore.older], liveWallOffsetMs),
+        : mergedFeed(timeline, opsMore.older, liveWallOffsetMs),
     [rewindPast, timeline, opsMore.older, liveWallOffsetMs],
   );
   const hiddenAhead = rewindPast ? rewind.events.length - rewindPast.length : 0;
@@ -412,7 +427,7 @@ export default function FleetView() {
   );
 
   /** Playhead label: the playhead is a wall-clock moment, read in local time. */
-  const playClock = frame ? localClockFrom(rewind.playheadMs, wallTimeMs ?? rewind.windowEndMs) : null;
+  const playClock = inRewind ? localClockFrom(rewind.playheadMs, wallTimeMs ?? rewind.windowEndMs) : null;
 
   // Of a redundant pair, the fleet the socket reached; before it opens, the floor's main.
   const reachedUrl = useAppSelector((s) => s.fleet.fleetWsUrl);
@@ -428,7 +443,7 @@ export default function FleetView() {
     wallNowRef.current = wallTimeMs;
   }, [wallTimeMs]);
   const [liveTrack, setLiveTrack] = useState<LiveTrack | null>(null);
-  const readsLiveTrack = liveReady && !frame;
+  const readsLiveTrack = liveReady && !inRewind;
   useEffect(() => {
     if (!readsLiveTrack) return undefined;
     const left = new AbortController();
@@ -472,7 +487,7 @@ export default function FleetView() {
   // The marks the bar draws: the fleet's buckets with the live events since the read added, or, when
   // the fleet gave none, the events the screen holds folded on the same grid. Until the recording
   // has been read the grid is the fallback track's, moved once a minute.
-  const markEvents = frame ? rewind.events : timeline;
+  const markEvents = inRewind ? rewind.events : timeline;
   const fallbackNowMs = wallTimeMs === null ? null : Math.floor(wallTimeMs / 60_000) * 60_000;
   const trackMarks = useMemo<MarkTrack | null>(() => {
     const grid = track ?? (fallbackNowMs === null ? null : markGrid(fallbackNowMs, LIVE_TRACK_FALLBACK_MS));
@@ -639,6 +654,11 @@ export default function FleetView() {
         if (current()) dispatch(opsMoreFailed(err instanceof Error ? err.message : String(err)));
       });
   }, [opsBase, dispatch, shownLiveId]);
+  // A page on its way would bring back what was just cleared.
+  const clearFeed = useCallback(() => {
+    opsReadRef.current += 1;
+    dispatch(timelineCleared());
+  }, [dispatch]);
   // With no live solution the pages clear; a floor switch clears them in the slice. Each floor then
   // pulls its first page once, to get a cursor and fill the gap between the recent buffer and the
   // server.
@@ -671,6 +691,8 @@ export default function FleetView() {
       const token = currentFleetToken();
       if (!token) return;
       const gen = visitGenRef.current;
+      // Placing a pose is an act on the live fleet: it ends here rather than wait behind the past.
+      setSeeding(null);
       dispatch(rewindLoadStarted());
       fetchRewindManifest(rewindUrl, token)
         .then((manifest) => {
@@ -701,6 +723,9 @@ export default function FleetView() {
    * finds the run recording then and seeks in it). A repeat
    * request for the same start is filtered by key, so a recording gap (a paused stretch) returning
    * empty responses does not cause endless refetching.
+   *
+   * Each request owns its record here: one still on its way when rewind ends lands on nothing, so its
+   * failure is not told over the live screen and its window is not taken for the next entry's.
    */
   const windowFetchRef = useRef<{ key: number; inFlight: boolean }>({ key: -1, inFlight: false });
   useEffect(() => {
@@ -731,17 +756,18 @@ export default function FleetView() {
     if (windowFetchRef.current.key === key) return;
     const token = currentFleetToken();
     if (!token) return;
-    windowFetchRef.current = { key, inFlight: true };
+    const request = { key, inFlight: true };
+    windowFetchRef.current = request;
     const gen = visitGenRef.current;
+    const current = () => windowFetchRef.current === request && visitGenRef.current === gen;
     fetchRewindWindowAtWall(rewindUrl, token, at, rewindSpanSecs.current)
       .then((window) => {
-        windowFetchRef.current.inFlight = false;
-        if (visitGenRef.current === gen) dispatch(rewindWindowLoaded(window));
+        request.inFlight = false;
+        if (current()) dispatch(rewindWindowLoaded(window));
       })
       .catch((error: unknown) => {
-        windowFetchRef.current.inFlight = false;
-        if (visitGenRef.current !== gen) return;
-        dispatch(rewindLoadFailed(rewindErrorOf(error)));
+        request.inFlight = false;
+        if (current()) dispatch(rewindLoadFailed(rewindErrorOf(error)));
       });
   }, [rewind, rewindUrl, dispatch]);
 
@@ -758,8 +784,8 @@ export default function FleetView() {
   // Map markers: only robots with a displayed pose (source !== 'unknown' narrows to 'live' | 'seed').
   // Held missions are current state, not recorded for rewind: live only. Their robots are locked,
   // which the roster, the popup and the map all read from this one map.
-  const liveHeld = frame || !live ? null : held;
-  const liveUnreadable = frame || !live ? null : unreadable;
+  const liveHeld = inRewind || !live ? null : held;
+  const liveUnreadable = inRewind || !live ? null : unreadable;
   // Crash loops stand on the Solution server now, whatever floor is shown; rewind does not record them.
   const crashLoops = useCrashLoops();
   const navigate = useNavigate();
@@ -819,28 +845,34 @@ export default function FleetView() {
     [displayAlarms, selectedRobot],
   );
   const selectedRobotUuid = selectedRobot?.robotId ?? null;
+  // Every act a person takes on the live fleet from this screen goes out with this token. Its button is
+  // disabled during rewind; a dialog opened just before rewind began is refused here.
+  const commandToken = useCallback((): string => {
+    if (inRewind) throw new Error(t('rewind.actBlocked'));
+    const token = currentFleetToken();
+    if (!token) throw new Error(t('fleetSettings.noSession'));
+    return token;
+  }, [inRewind, t]);
   // The answer comes back on the next frame, which carries the settled memory.
   const settlePayload = useCallback(
     async (aboard: boolean) => {
-      const token = currentFleetToken();
-      if (!token || !selectedRobotUuid) throw new Error('no session');
-      return settleRobotPayload(selectedRobotUuid, aboard, token);
+      if (!selectedRobotUuid) throw new Error('no session');
+      return settleRobotPayload(selectedRobotUuid, aboard, commandToken());
     },
-    [selectedRobotUuid],
+    [selectedRobotUuid, commandToken],
   );
   const selectedRobotSerial = selectedRobot?.serialNumber ?? selectedRobotUuid?.slice(0, 8) ?? '';
   // The alarm clears on a later frame; the toast says what the fleet answered.
   const releaseSelectedBreaker = useCallback(async () => {
-    const token = currentFleetToken();
-    if (!token || !selectedRobotUuid) throw new Error('no session');
-    const result = await releaseBreaker(selectedRobotUuid, token);
+    if (!selectedRobotUuid) throw new Error('no session');
+    const result = await releaseBreaker(selectedRobotUuid, commandToken());
     dispatch(
       notificationEnqueued(
         t(`breaker.result.${result}`, { robot: selectedRobotSerial }),
         result === 'released' ? 'success' : result === 'unrecorded' ? 'warning' : 'info',
       ),
     );
-  }, [selectedRobotUuid, selectedRobotSerial, dispatch, t]);
+  }, [selectedRobotUuid, selectedRobotSerial, commandToken, dispatch, t]);
   const loadDriveLimits = useCallback(
     async (signal: AbortSignal) => {
       const token = currentFleetToken();
@@ -936,11 +968,10 @@ export default function FleetView() {
   const doorZones = useStableValue(doorZonesNow, sameLiveZones);
 
   // A person saw a door closed on site; the alarm going from the next frame says it took.
-  const confirmDoor = useCallback(async (doorId: string) => {
-    const token = currentFleetToken();
-    if (!token) throw new Error('no session');
-    return confirmDoorClosed(doorId, token);
-  }, []);
+  const confirmDoor = useCallback(
+    async (doorId: string) => confirmDoorClosed(doorId, commandToken()),
+    [commandToken],
+  );
 
   const visibleEvents = useMemo(
     () => filterTimeline(displayTimeline, feedFilter, statusFilter),
@@ -956,13 +987,15 @@ export default function FleetView() {
   // It also reads the `display*` values during rewind, so the strip shows that moment's values for
   // free, because there is a single display source.
   const opsPanelCollapsed = useAppSelector((s) => s.ui.opsPanelCollapsed);
+  // Of a moment with no record nothing is known, which is not zero: the counts are dashes, the strip away.
+  const known = !inRewind || frame !== null;
   const kpi = useMemo(
-    () => computeFleetKpi(displayRobots, displayZones, displayChargers),
-    [displayRobots, displayZones, displayChargers],
+    () => (known ? computeFleetKpi(displayRobots, displayZones, displayChargers) : null),
+    [known, displayRobots, displayZones, displayChargers],
   );
   // The alarms' "now" is the latest frame when live and the playhead during rewind.
   // The strips read sim time; in rewind that is the shown frame's own.
-  const stripNowMs = frame ? frame.t : simTimeMs;
+  const stripNowMs = inRewind ? (frame?.t ?? null) : simTimeMs;
   // Standing critical alarms take the strip; the frame's list is the playhead's during rewind.
   const standingCritical = useMemo(() => stripAlarms(displayAlarms), [displayAlarms]);
   const stripTimeOf = useCallback(
@@ -992,7 +1025,6 @@ export default function FleetView() {
   // not typed as a number because radians or degrees would have to be converted mentally while
   // looking at the map, and a second click rather than a drag keeps the wiring simple since it does
   // not collide with OpenLayers' pan gesture.
-  const [seeding, setSeeding] = useState<{ robotId: string; label: string; anchor: Pose | null } | null>(null);
   // Navigation mode: the map rides on one robot, picked from its popup or menu. It holds while that
   // robot stays the selected one; picking anything else ends it. A drag of the map pauses it.
   const [follow, setFollow] = useState<{ robotId: string; headingUp: boolean; paused: boolean } | null>(null);
@@ -1002,13 +1034,13 @@ export default function FleetView() {
   const startSeeding = useCallback(
     (robotId: string) => {
       const robot = displayRobots.find((r) => r.robotId === robotId);
-      if (!robot) return;
+      if (!robot || inRewind) return;
       setSeedError(null);
       setFollow(null);
       dispatch(robotSelected(robotId));
       setSeeding({ robotId, label: robotLabel(robot), anchor: null });
     },
-    [displayRobots, dispatch],
+    [displayRobots, inRewind, dispatch],
   );
 
   const cancelSeeding = useCallback(() => setSeeding(null), []);
@@ -1034,7 +1066,7 @@ export default function FleetView() {
 
   const handleSeedPoint = useCallback(
     (x: number, y: number) => {
-      if (!seeding) return;
+      if (!seeding || inRewind) return;
       if (!seeding.anchor) {
         setSeeding({ ...seeding, anchor: { x, y, theta: 0 } });
         return;
@@ -1052,14 +1084,14 @@ export default function FleetView() {
       dispatch(seedPoseSet({ robotId: seeding.robotId, pose }));
       void persistSeed(seeding.robotId, pose);
     },
-    [seeding, dispatch, persistSeed],
+    [seeding, inRewind, dispatch, persistSeed],
   );
 
   const handleClearSeed = useCallback(() => {
-    if (!selectedRobot) return;
+    if (!selectedRobot || inRewind) return;
     dispatch(seedPoseCleared({ robotId: selectedRobot.robotId }));
     void persistSeed(selectedRobot.robotId, null);
-  }, [dispatch, persistSeed, selectedRobot]);
+  }, [dispatch, persistSeed, selectedRobot, inRewind]);
 
   const activeFollow = follow !== null && selectedRobot?.robotId === follow.robotId ? follow : null;
   // The map takes the width while following (a robot's screen is 1280 px wide); the person's own
@@ -1144,37 +1176,30 @@ export default function FleetView() {
   // lands): the row must leave the moment the act lands, not up to 15 s later.
   const resumeHeld = useCallback(
     async (missionId: string) => {
-      const token = currentFleetToken();
-      if (!token) throw new Error('no session');
-      await resumeHeldMission(missionId, token);
+      await resumeHeldMission(missionId, commandToken());
       refreshOpsSoon();
     },
-    [refreshOpsSoon],
+    [commandToken, refreshOpsSoon],
   );
   const settleHeld = useCallback(
     async (missionId: string, outcome: SettleOutcome, place: string | null) => {
-      const token = currentFleetToken();
-      if (!token) throw new Error('no session');
-      await settleHeldMission(missionId, outcome, place, token);
+      await settleHeldMission(missionId, outcome, place, commandToken());
       refreshOpsSoon();
     },
-    [refreshOpsSoon],
+    [commandToken, refreshOpsSoon],
   );
   const redirectHeld = useCallback(
     async (missionId: string, place: string) => {
-      const token = currentFleetToken();
-      if (!token) throw new Error('no session');
-      await redirectHeldMission(missionId, place, token);
+      await redirectHeldMission(missionId, place, commandToken());
       refreshOpsSoon();
     },
-    [refreshOpsSoon],
+    [commandToken, refreshOpsSoon],
   );
   // A 404 means the order is no longer unreadable (a fleet that reads it took it back), so there is
   // nothing left to settle: the list is read again and the row leaves, as after a settle.
   const settleUnreadable = useCallback(
     async (orderId: string, outcome: SettleOutcome, place: string | null) => {
-      const token = currentFleetToken();
-      if (!token) throw new Error('no session');
+      const token = commandToken();
       try {
         await settleUnreadableOrder(orderId, outcome, place, token);
       } catch (err) {
@@ -1182,15 +1207,13 @@ export default function FleetView() {
       }
       refreshOpsSoon();
     },
-    [refreshOpsSoon],
+    [commandToken, refreshOpsSoon],
   );
   // The row takes its new level from the next frame, which says who set it too.
   const canChangePriority = usePermission('fleet:changePriority');
   const changePriority = useCallback(
     async (order: OrderLive, priority: PriorityLevel) => {
-      const token = currentFleetToken();
-      if (!token) throw new Error(t('fleetSettings.noSession'));
-      const result = await changeOrderPriority(order.order_id, priority, token);
+      const result = await changeOrderPriority(order.order_id, priority, commandToken());
       dispatch(
         notificationEnqueued(
           t(`orderList.result.${result}`, { order: order.external_id, level: t(`orderList.level.${priority}`) }),
@@ -1198,20 +1221,16 @@ export default function FleetView() {
         ),
       );
     },
-    [dispatch, t],
+    [commandToken, dispatch, t],
   );
   const withdrawSwap = useCallback(async () => {
-    const token = currentFleetToken();
-    if (!token) throw new Error('no session');
-    await withdrawWorld(token);
+    await withdrawWorld(commandToken());
     refreshOpsSoon();
-  }, [refreshOpsSoon]);
+  }, [commandToken, refreshOpsSoon]);
   const releaseEstop = useCallback(async () => {
-    const token = currentFleetToken();
-    if (!token) throw new Error('no session');
-    await releaseFleetEstop(token);
+    await releaseFleetEstop(commandToken());
     refreshOpsSoon();
-  }, [refreshOpsSoon]);
+  }, [commandToken, refreshOpsSoon]);
   // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
   const openHeld = useCallback(() => {
     dispatch(feedFilterChanged('order'));
@@ -1228,24 +1247,27 @@ export default function FleetView() {
     dispatch(statusFilterToggled('active'));
     if (opsPanelCollapsed) dispatch(opsPanelCollapseToggled());
   }, [dispatch, opsPanelCollapsed]);
+  // Where the live fleet stands, whatever moment the screen shows; the lines that say it are hidden
+  // during rewind.
+  //
   // The fleet server itself is stopping (not a solution): it refuses new orders, so the console says so
   // before anyone meets the 503.
-  const fleetStopping = Boolean(live) && !frame && connectionStatus === 'connected' && runPhase === 'stopping';
+  const fleetStopping = Boolean(live) && connectionStatus === 'connected' && runPhase === 'stopping';
   // The fleet answers but takes no orders: it waits for its solution's handover, or it is the standby
   // of a redundant pair. Neither shows in the socket, so the phase is read from `/status`. A standby
   // opens no socket at all, so the line does not wait for one: no socket plus a standby phase is how
   // a standby looks, not a lost connection.
-  const fleetNotTaking = !live || frame ? null : notTakingOf(runPhase);
+  const fleetNotTaking = live ? notTakingOf(runPhase) : null;
   // The fleet's database is not taking writes: new orders are refused until it answers again.
-  const fleetLedgerStalled = Boolean(live) && !frame && connectionStatus === 'connected' && ledgerStalled;
+  const fleetLedgerStalled = Boolean(live) && connectionStatus === 'connected' && ledgerStalled;
   // Order events the event stream has not taken for a while. A stalled ledger is the larger matter
   // and stands alone.
   const fleetStreamBehind =
-    Boolean(live) && !frame && connectionStatus === 'connected' && !fleetLedgerStalled ? streamBehind : null;
+    Boolean(live) && connectionStatus === 'connected' && !fleetLedgerStalled ? streamBehind : null;
   // No live stream: nothing on screen is current, so an order would be sent blind.
-  const fleetDisconnected = Boolean(live) && !frame && connectionStatus !== 'connected';
+  const fleetDisconnected = Boolean(live) && connectionStatus !== 'connected';
   // The fleet holds its emergency stop: nothing is assigned or resumed until an administrator releases it.
-  const fleetEstopLatched = Boolean(live) && !frame && connectionStatus === 'connected' && estopLatched;
+  const fleetEstopLatched = Boolean(live) && connectionStatus === 'connected' && estopLatched;
   // The fleet reports serving another solution: whatever it sends is not this floor's, so map, panel
   // and counts are covered instead of shown mixed. Rewind is covered too; its recording is that fleet's.
   const servingId = ops?.serving;
@@ -1274,11 +1296,11 @@ export default function FleetView() {
     }
     if (silentS !== null) return { dot: 'error.main', text: t('live.fleetSilent', { s: silentS }) };
     if (elsewhere) return { dot: 'warning.main', text: t('live.servingOtherShort') };
-    if (fleetStopping) return { dot: 'warning.main', text: t('live.stopping') };
-    if (fleetNotTaking) return { dot: 'warning.main', text: t(`live.${fleetNotTaking}`) };
+    if (fleetStopping && !inRewind) return { dot: 'warning.main', text: t('live.stopping') };
+    if (fleetNotTaking && !inRewind) return { dot: 'warning.main', text: t(`live.${fleetNotTaking}`) };
     if (connectionStatus === 'connected') return null;
     return { dot: CONN_DOT[connectionStatus], text: t(`connection.${connectionStatus}`, { ns: 'common' }) };
-  }, [switching, consoleKey, consoleError, silentS, elsewhere, fleetStopping, fleetNotTaking, connectionStatus, liveName, t]);
+  }, [switching, consoleKey, consoleError, silentS, elsewhere, fleetStopping, fleetNotTaking, inRewind, connectionStatus, liveName, t]);
   // A floor's count in the floor list: the visible floor's from its socket frames, the others' from
   // their fleets' `/status`; null shows nothing.
   const visibleLiveAlarms =
@@ -1377,13 +1399,13 @@ export default function FleetView() {
                   color="text.secondary"
                   noWrap
                   title={connection.text}
-                  data-fleet-stopping={fleetStopping || undefined}
+                  data-fleet-stopping={(fleetStopping && !inRewind) || undefined}
                 >
                   {connection.text}
                 </Typography>
               </Stack>
             )}
-            {!elsewhere && (
+            {!elsewhere && kpi && (
               <KpiStrip
                 kpi={kpi}
                 throughput={live ? throughput : null}
@@ -1407,8 +1429,8 @@ export default function FleetView() {
        * Standing fleet-wide holds sit above the map, where the operator is looking; a band under the
        * map is missed. Feedback for an act just taken (seed error, order notice) stays below.
        */}
-      {fleetEstopLatched && <EstopLatchBand onRelease={releaseEstop} />}
-      {fleetLedgerStalled && (
+      {!inRewind && fleetEstopLatched && <EstopLatchBand onRelease={releaseEstop} />}
+      {!inRewind && fleetLedgerStalled && (
         <Alert
           data-ledger-stalled
           severity="error"
@@ -1418,7 +1440,7 @@ export default function FleetView() {
           {t('live.ledgerStalled')}
         </Alert>
       )}
-      {fleetStreamBehind && (
+      {!inRewind && fleetStreamBehind && (
         <Alert
           data-stream-behind
           severity="warning"
@@ -1434,7 +1456,7 @@ export default function FleetView() {
       <Stack direction="row" spacing={1.5} useFlexGap sx={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <Paper variant="outlined" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
           {/* Live only: a reservation is current state, not recorded for rewind. */}
-          {!frame && live && world?.reserved && (
+          {!inRewind && live && world?.reserved && (
             <WorldSwapBand
               status={world}
               robotName={stripRobotName}
@@ -1458,24 +1480,26 @@ export default function FleetView() {
             selectedRobotPayload={selectedRobotPayload}
             onSettlePayload={live ? settlePayload : undefined}
             onReleaseBreaker={live ? releaseSelectedBreaker : undefined}
-            breakerBlockedReason={frame ? t('breaker.rewindBlocked') : undefined}
+            breakerBlockedReason={inRewind ? t('breaker.rewindBlocked') : undefined}
             // The fleet holds only the latest report: a rewind frame has no limits to ask for.
-            loadDriveLimits={live && !frame ? loadDriveLimits : undefined}
-            payloadBlockedReason={frame ? t('payload.rewindBlocked') : undefined}
+            loadDriveLimits={live && !inRewind ? loadDriveLimits : undefined}
+            payloadBlockedReason={inRewind ? t('payload.rewindBlocked') : undefined}
             onOpenOrders={openOrders}
             zoneStates={zoneStates}
             equipmentStates={equipmentStates}
             liveZones={doorZones}
             zones={displayZones}
             // A door is confirmed closed now, not at a moment of the past.
-            onConfirmDoorClosed={live && !frame ? confirmDoor : undefined}
+            onConfirmDoorClosed={live && !inRewind ? confirmDoor : undefined}
             doorRequest={doorRequest}
             robotRequest={robotRequest}
             nowMs={stripNowMs}
             onSelectRobot={handleSelectRobot}
             robotName={robotName}
             seeding={
-              seeding ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' } : null
+              seeding && !inRewind
+                ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' }
+                : null
             }
             onSeedPoint={handleSeedPoint}
             onSeedCancel={cancelSeeding}
@@ -1493,7 +1517,12 @@ export default function FleetView() {
             onFollowResume={resumeFollow}
           />
           {/* Live Rewind: the bar is always shown, the past overlay only during rewind. */}
-          {frame && playClock && <RewindModeOverlay clockText={playClock} />}
+          {playClock && (
+            <RewindModeOverlay
+              clockText={playClock}
+              missing={frame ? null : rewind.error ? 'failed' : rewind.loading ? 'loading' : 'noRecord'}
+            />
+          )}
           {live && (
             <RewindBar
               mode={rewind.mode}
@@ -1503,7 +1532,7 @@ export default function FleetView() {
               windowEndMs={rewind.windowEndMs}
               liveNowMs={wallTimeMs}
               trackLengthMs={track?.lengthMs ?? null}
-              spans={frame ? rewind.spans : (track?.spans ?? [])}
+              spans={inRewind ? rewind.spans : (track?.spans ?? [])}
               atSpanEnd={rewind.atSpanEnd}
               connected={connectionStatus === 'connected'}
               robotName={stripRobotName}
@@ -1556,16 +1585,17 @@ export default function FleetView() {
             onChangePriority={canChangePriority ? changePriority : undefined}
             activeAlarms={displayAlarms}
             nowMs={stripNowMs}
-            unreadAlarms={unreadAlarms}
-            onLoadMore={frame ? undefined : loadMoreOps}
-            moreAvailable={!frame && !opsMore.exhausted}
+            // The badge and what clears it are about now, which the panel does not show during rewind.
+            unreadAlarms={inRewind ? 0 : unreadAlarms}
+            onLoadMore={inRewind ? undefined : loadMoreOps}
+            moreAvailable={!inRewind && !opsMore.exhausted}
             moreLoading={opsMore.loading}
             moreError={opsMore.error}
             selectedRobotId={selectedRobotId}
             onSelectRobot={handleSelectRobot}
             onSelectDoor={handleSelectDoor}
             onAcknowledge={() => dispatch(alarmsAcknowledged())}
-            onClear={() => dispatch(timelineCleared())}
+            onClear={inRewind ? undefined : clearFeed}
             onAddOrder={() => setOrderOpen(true)}
             addOrderBlocked={
               // No floor, no fleet to order from; the button also must not be live for the moment
@@ -1576,6 +1606,8 @@ export default function FleetView() {
                   : t(livesLoading ? 'live.unreadNoOrders' : 'live.none')
                 : elsewhere
                 ? t('live.servingOtherNoOrders')
+                : inRewind
+                ? t('rewind.noOrders')
                 : fleetNotTaking
                   ? t(`live.${fleetNotTaking}NoOrders`)
                   : fleetDisconnected
@@ -1586,7 +1618,7 @@ export default function FleetView() {
                         ? t('live.ledgerStalledNoOrders')
                         : null
             }
-            countsKnown={Boolean(frame) || connectionStatus === 'connected'}
+            countsKnown={inRewind ? known : connectionStatus === 'connected'}
             rewindAt={playClock}
             hiddenAhead={hiddenAhead}
             toWall={toWall}
@@ -1597,7 +1629,7 @@ export default function FleetView() {
             unreadable={liveUnreadable}
             onSettleUnreadable={settleUnreadable}
             solutionId={live?.id ?? null}
-            crashLoops={frame ? undefined : crashLoops}
+            crashLoops={inRewind ? undefined : crashLoops}
             onOpenCrashLoop={openCrashLoop}
           />
         </Paper>
@@ -1670,7 +1702,7 @@ export default function FleetView() {
         </Alert>
       )}
       <OrderDialog
-        open={orderOpen}
+        open={orderOpen && !inRewind}
         onClose={() => setOrderOpen(false)}
         robots={robots}
         solutionId={live?.id ?? null}

@@ -149,7 +149,8 @@ export interface OperationsPanelProps {
   /** An alarm row about a door picks the door on the map, where its popup clears it (ADR-102). */
   onSelectDoor?: (doorId: string) => void;
   onAcknowledge: () => void;
-  onClear: () => void;
+  /** Empties the feed; absent during rewind, whose feed is the recording's. */
+  onClear?: () => void;
   /**
    * "Add order": the primary action of the all and order tabs opens the order dialog. Without it
    * that button stays disabled.
@@ -458,7 +459,7 @@ export default function OperationsPanel({
       disabled: (isRoster ? robots : (listedOrders ?? events)).length === 0,
     });
     // The roster and the orders are current state the server resends every tick, not something to clear.
-    if (!isRoster && !listedOrders) {
+    if (!isRoster && !listedOrders && onClear) {
       items.push({
         key: 'clearFeed',
         onClick: () => { onClear(); closeMenu(); },

@@ -376,7 +376,7 @@ describe('alarmSentence', () => {
     for (const [lng, words] of Object.entries(release)) {
       const t = tOf(lng);
       const at = (grade: string, variant: string) =>
-        standingAlarmSentence(t, { code: 'robot_position_implausible', params: { ...params, variant }, message: 'server words', grade })!;
+        standingAlarmSentence(t, { code: 'robot_position_implausible', params: { ...params, variant }, message: 'server words', grade }, () => null)!;
       const passing = ['jumped', 'moved', 'speed_disagrees'].map((variant) => at('Warning', variant));
       expect(new Set(passing).size, lng).toBe(3);
       for (const text of passing) {

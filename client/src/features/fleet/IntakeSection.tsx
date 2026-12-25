@@ -50,12 +50,15 @@ export default function IntakeSection({
   intake,
   robotId,
   alarms,
+  robotName,
   onOpenAlarms,
 }: {
   intake: IntakeLive;
   robotId: string;
   /** Standing alarms, where an alarm reason is looked up by its code. */
   alarms: readonly AlarmLive[];
+  /** Names a robot an alarm's sentence speaks of by id. */
+  robotName: (robotId: string) => string | null;
   /** Opens the alarm lane's active list; without it an alarm reason is not a link. */
   onOpenAlarms?: () => void;
 }) {
@@ -101,6 +104,7 @@ export default function IntakeSection({
               version={row.item === 'contract' ? intake.contract_version : null}
               why={!view.nothingJudged}
               alarm={stepAlarm(alarms, robotId, row.alarmCode)}
+              robotName={robotName}
               onOpenAlarms={onOpenAlarms}
             />
           ))}
@@ -140,6 +144,7 @@ function IntakeLine({
   version,
   why,
   alarm,
+  robotName,
   onOpenAlarms,
 }: {
   row: IntakeRow;
@@ -148,6 +153,7 @@ function IntakeLine({
   /** Whether a row not judged names the input it lacks; off when no item is judged yet. */
   why: boolean;
   alarm: AlarmLive | null;
+  robotName: (robotId: string) => string | null;
   onOpenAlarms?: () => void;
 }) {
   const { t } = useTranslation('fleet');
@@ -222,7 +228,7 @@ function IntakeLine({
           >
             <Typography sx={{ fontSize: fs.help, fontWeight: 600, lineHeight: 1.4, color: ink }}>
               {alarm
-                ? standingAlarmSentence(t, alarm)
+                ? standingAlarmSentence(t, alarm, robotName)
                 : alarmSentence(t, row.alarmCode, {}, null)}
             </Typography>
             <Typography sx={{ fontSize: fs.help, fontFamily: fontFamily.mono, color: 'text.secondary' }}>
