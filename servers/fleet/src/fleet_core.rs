@@ -2726,6 +2726,9 @@ pub struct FleetCore {
     unworkable_chargers: BTreeSet<String>,
     /// Work a robot refused, by task. See [`refuse_dispatch`](Self::refuse_dispatch).
     refusals: BTreeMap<Uuid, Refusal>,
+    /// The work this tick offered to the robot that refused it lately, each with the robot:
+    /// decided for it, and not to go out yet. See [`FleetCore::waits_out_refusal`].
+    offered_refused: HashMap<Uuid, Uuid>,
     /// Robots [`DISPATCH_REFUSED_CODE`] stands for.
     refusing: BTreeSet<Uuid>,
     /// Picks and drops held back last tick because their robot lacks the PIO

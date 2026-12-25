@@ -283,6 +283,7 @@ impl FleetCore {
                 match unsent {
                     None => {}
                     Some(Unsent::NotYet) if wait.aside => return None,
+                    Some(Unsent::Refused) => return None,
                     Some(_) => {
                         // Kept, the move would keep the robot from work that sets off
                         // the other way, and from a node it can reach.
