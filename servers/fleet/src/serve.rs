@@ -1104,6 +1104,7 @@ pub(crate) fn build_update(
                 .with_readiness(runtime.readiness_of(snapshot.robot_id))
                 .with_fleet_holds(
                     runtime.breaker_tripped(snapshot.robot_id),
+                    runtime.is_stopped_uncommanded(snapshot.robot_id),
                     runtime.own_move_of(snapshot.robot_id),
                 )
                 .with_payload_aboard(runtime.remembers_payload(snapshot.robot_id))

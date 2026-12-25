@@ -7,10 +7,12 @@
 //! is heard on another mode than automatic, or a person releases it. The stop is let go
 //! with the alarm. A robot that does not say its mode says neither.
 
+use super::traffic::{said_next_for, said_speed};
 use super::{
-    BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, RobotInput, Uuid,
-    alarm_params, stands_still,
+    BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, RobotInput,
+    STANDING_MPS, Uuid, alarm_params, stands_still,
 };
+use crate::drive_shadow::ON_LINK_M;
 use crate::place_check::PlaceMotion;
 
 /// How long a robot whose last order ended, or whose key just came to automatic, may
@@ -37,17 +39,42 @@ const MOVES_UNSAID_FOR_MS: u64 = 10_000;
 /// anew: a place that drifts over hours is no move.
 const STANDS_AFTER_MS: u64 = 60_000;
 
+/// How far (m) the place of a robot that stood goes at once before that is its localizer
+/// setting it right rather than a robot that creeps: past the step a robot is read to move
+/// by, made between two reports of one that goes slower than it says it stands.
+const SET_RIGHT_M: f64 = 0.2;
+
 /// The watch on one robot with no order of the fleet's.
 #[derive(Debug, Clone)]
 pub(super) struct Uncommanded {
     /// Since when (sim ms) it has none.
     since: u64,
-    /// Where it stood.
-    from: (f64, f64),
-    /// When (sim ms) it was first and last seen to move from there.
-    moved: Option<(u64, u64)>,
+    /// How long (sim ms) from then it takes to drive out the link it was on, while it names
+    /// the work it was told to stop (see [`FleetCore::drives_out_ms`]).
+    drives_out: u64,
+    /// Where it stood, and where it was last seen (m); `None` while its place does not tell.
+    seen: Option<Seen>,
+    /// How it has moved since.
+    moves: Option<Moves>,
     /// Found moving on its own.
     pub(super) stray: Option<Stray>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Seen {
+    from: (f64, f64),
+    at: (f64, f64),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Moves {
+    /// How long (sim ms) it has gone on for, and how far (m) by its speed.
+    for_ms: u64,
+    far: f64,
+    /// When (sim ms) it was last seen to.
+    last: u64,
+    /// It has not stood since then.
+    goes_on: bool,
 }
 
 /// A robot found moving with no order of the fleet's.
@@ -64,34 +91,107 @@ pub(super) struct Stray {
     told: Option<u64>,
 }
 
+impl Stray {
+    /// One found by an earlier fleet run, as it was kept.
+    pub(super) fn kept(
+        variant: &'static str,
+        task: Option<Uuid>,
+        params: BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            variant,
+            task,
+            params,
+            told: None,
+        }
+    }
+}
+
 impl Uncommanded {
-    fn new(at: (f64, f64), now: u64) -> Self {
+    fn new(now: u64, drives_out: u64) -> Self {
         Self {
             since: now,
-            from: at,
-            moved: None,
+            drives_out,
+            seen: None,
+            moves: None,
             stray: None,
         }
     }
 
+    /// Measures the robot, which is at `at`, from there.
+    fn starts_from(&mut self, at: Option<(f64, f64)>) {
+        self.seen = at.map(|at| Seen { from: at, at });
+        self.moves = None;
+    }
+
     /// Takes in that the robot is at `at` and moves so, or stands. Returns how far (m) it
     /// has come from where it stood, once that is a move of its own.
+    ///
+    /// A move goes on: a place that jumps once and stays was set right, and what the robot
+    /// is measured from goes with it. One that creeps stands between its steps too, by all
+    /// that is told of it, and is known by how small they are.
     fn sees(&mut self, at: (f64, f64), motion: PlaceMotion, now: u64) -> Option<f64> {
+        let Some(seen) = &mut self.seen else {
+            self.starts_from(Some(at));
+            return None;
+        };
+        let was = std::mem::replace(&mut seen.at, at);
         let long = match motion {
             PlaceMotion::Stands => {
-                let last = self.moved.map_or(self.since, |(_, last)| last);
-                if self.moved.is_none() || now.saturating_sub(last) >= STANDS_AFTER_MS {
-                    (self.from, self.moved) = (at, None);
+                let lately = |m: &&mut Moves| now.saturating_sub(m.last) < STANDS_AFTER_MS;
+                match self.moves.as_mut().filter(lately) {
+                    Some(moves) => moves.goes_on = false,
+                    None => self.starts_from(Some(at)),
                 }
                 return None;
             }
             PlaceMotion::Moves => MOVES_FOR_MS,
             PlaceMotion::MovesUnsaid => MOVES_UNSAID_FOR_MS,
         };
-        let first = self.moved.map_or(now, |(first, _)| first);
-        self.moved = Some((first, now));
-        let far = (at.0 - self.from.0).hypot(at.1 - self.from.1);
-        (far >= MOVED_M && now.saturating_sub(first) >= long).then_some(far)
+        let step = (at.0 - was.0, at.1 - was.1);
+        let moves = self.moves.get_or_insert(Moves::from(now));
+        if moves.goes_on || step.0.hypot(step.1) < SET_RIGHT_M {
+            moves.for_ms += now.saturating_sub(moves.last);
+        } else {
+            seen.from = (seen.from.0 + step.0, seen.from.1 + step.1);
+        }
+        (moves.last, moves.goes_on) = (now, true);
+        let far = (at.0 - seen.from.0).hypot(at.1 - seen.from.1);
+        (far >= MOVED_M && moves.for_ms >= long).then_some(far)
+    }
+
+    /// Takes in that the robot, whose place does not tell, says it drives at `mps`, or that
+    /// it drives and not how fast, `mps` being the most it can. Returns how far (m) it has
+    /// come by that, once it is a move of its own.
+    fn hears(&mut self, mps: f64, motion: PlaceMotion, now: u64) -> Option<f64> {
+        if self.seen.is_some() || mps < STANDING_MPS {
+            self.starts_from(None);
+            return None;
+        }
+        let moves = self.moves.get_or_insert(Moves::from(now));
+        let ms = now.saturating_sub(moves.last);
+        moves.for_ms += ms;
+        #[allow(clippy::cast_precision_loss, reason = "a tick of a few hundred ms")]
+        let seconds = ms as f64 / 1_000.0;
+        moves.far += mps * seconds;
+        moves.last = now;
+        let long = if motion == PlaceMotion::MovesUnsaid {
+            MOVES_UNSAID_FOR_MS
+        } else {
+            MOVES_FOR_MS
+        };
+        (moves.far >= MOVED_M && moves.for_ms >= long).then_some(moves.far)
+    }
+}
+
+impl Moves {
+    const fn from(now: u64) -> Self {
+        Self {
+            for_ms: 0,
+            far: 0.0,
+            last: now,
+            goes_on: false,
+        }
     }
 }
 
@@ -131,10 +231,22 @@ impl FleetCore {
     /// Whether `robot` was found moving with no order of the fleet's, and no person has it
     /// yet (see the module): one may be at it, so it is given nothing, and the fleet does not
     /// let it go by itself.
-    pub(super) fn is_stray(&self, robot: Uuid) -> bool {
+    #[must_use]
+    pub fn is_stray(&self, robot: Uuid) -> bool {
         self.uncommanded
             .get(&robot)
             .is_some_and(|watch| watch.stray.is_some())
+    }
+
+    /// Takes back that `robot` was found moving with no order before the fleet was started
+    /// anew, unless this run found it out itself. It stands since, or is told again to.
+    pub(super) fn restore_stray(&mut self, robot: Uuid, stray: Stray) {
+        let now = self.clock.sim_time_ms();
+        let watch = self
+            .uncommanded
+            .entry(robot)
+            .or_insert_with(|| Uncommanded::new(now, 0));
+        watch.stray.get_or_insert(stray);
     }
 
     /// A person has seen to `robot`, which was found moving with no order: it is let go and
@@ -160,8 +272,8 @@ impl FleetCore {
     /// again at [`HOLD_RESEND_EVERY_MS`] for as long as it moves. One that takes the Pause
     /// and drives on keeps its alarm, and its place and the link it is on from others.
     ///
-    /// A robot whose place is not known now, or that is not heard steadily, says nothing of
-    /// a move.
+    /// A robot whose place is not known now is judged by its own word alone. One that is
+    /// not heard steadily says nothing of a move.
     pub(super) fn watch_uncommanded(
         &mut self,
         input: &RobotInput,
@@ -181,23 +293,33 @@ impl FleetCore {
         if !self.is_stray(robot) {
             let steady = input.heard && !input.silent && !input.settling;
             let watched = steady && !self.awaiting_handover && !self.has_order(input);
-            let Some(at) = input.place_now().filter(|_| watched) else {
+            if !watched {
                 self.uncommanded.remove(&robot);
                 return None;
-            };
+            }
+            let at = input.place_now();
+            let known = self.uncommanded.get(&robot).map(|watch| watch.drives_out);
+            let drives_out = known.unwrap_or_else(|| {
+                let task = executing.and_then(|task| self.drives_out_ms(input, task));
+                task.unwrap_or(0)
+            });
             let grace = executing.map_or(GRACE_MS, |task| {
-                self.stop_grace_ms(robot, task).max(STOPPING_GRACE_MS)
+                let stops = self.stop_grace_ms(robot, task);
+                stops.max(STOPPING_GRACE_MS).max(drives_out)
             });
             let watch = self
                 .uncommanded
                 .entry(robot)
-                .or_insert_with(|| Uncommanded::new(at, now));
+                .or_insert_with(|| Uncommanded::new(now, drives_out));
             if now.saturating_sub(watch.since) < grace {
-                watch.from = at;
+                watch.starts_from(at);
                 return None;
             }
-            let far = watch.sees(at, input.placing.motion, now)?;
-            let from = watch.from;
+            let far = match at {
+                Some(at) => watch.sees(at, input.placing.motion, now),
+                None => watch.hears(input.drive.speed.abs(), input.placing.motion, now),
+            }?;
+            let from = watch.seen.map(|seen| seen.from).or(input.place());
             let stray = self.stray(robot, executing, from, far);
             tracing::warn!(%robot, variant = stray.variant, far_m = far, "a robot on automatic moves with no order of the fleet's: it is told to stand");
             self.uncommanded.get_mut(&robot)?.stray = Some(stray);
@@ -215,8 +337,41 @@ impl FleetCore {
         })
     }
 
+    /// How long (sim ms) `input`'s robot, told to stop `task`, takes to the end of the link
+    /// it is on, and to stand there: a make that stops on no link drives it out. `None`
+    /// where it does not say which link that is, or how fast it goes.
+    fn drives_out_ms(&self, input: &RobotInput, task: Uuid) -> Option<u64> {
+        let robot = input.robot_id;
+        let its = self.route_heads.get(&robot).map(|head| head.task) == Some(task);
+        let route = self.routes.get(&robot).filter(|_| its).or_else(|| {
+            let kept = self.unheard_ways.get(&robot);
+            kept.filter(|way| way.task == task).map(|way| &way.route)
+        })?;
+        let next = said_next_for(input, task)?;
+        let from = route.get(next.checked_sub(1)?)?;
+        let shape = self.world.as_ref()?.graph.shape(from, route.get(next)?)?;
+        let (x, y) = input.place_now()?;
+        let (off, along) = shape.place(x, y);
+        let mps = said_speed(input).filter(|mps| *mps >= STANDING_MPS)?;
+        let seconds = (off <= ON_LINK_M).then_some((shape.length - along).max(0.0) / mps)?;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the way along one link, at no slower than a robot stands"
+        )]
+        let ms = (seconds * 1_000.0) as u64;
+        Some(ms + GRACE_MS)
+    }
+
     /// What the alarm says of `robot`, which came `far` m from `from`.
-    fn stray(&self, robot: Uuid, executing: Option<Uuid>, from: (f64, f64), far: f64) -> Stray {
+    fn stray(
+        &self,
+        robot: Uuid,
+        executing: Option<Uuid>,
+        from: Option<(f64, f64)>,
+        far: f64,
+    ) -> Stray {
+        let place = |(x, y): (f64, f64)| format!("{x:.1}, {y:.1}");
         let variant = match executing.map(|task| self.reported_task_variant(robot, task)) {
             None => "no_task",
             Some(Some(variant @ ("unknown" | "taken"))) => variant,
@@ -231,7 +386,7 @@ impl FleetCore {
             variant,
             task: executing,
             params: alarm_params([
-                ("from", format!("{:.1}, {:.1}", from.0, from.1)),
+                ("from", from.map_or_else(|| "-".to_owned(), place)),
                 ("moved_m", format!("{far:.1}")),
                 ("mode", "Automatic".to_owned()),
                 ("mode_since_ms", since.to_string()),

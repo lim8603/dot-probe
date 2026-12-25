@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::clock;
 use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
-use crate::place_check::{Known, PlaceCheck, Said};
+use crate::place_check::{Known, PlaceCheck, Said, Stretch};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
 
@@ -214,11 +214,19 @@ impl RobotSession {
     /// The robot was on `known` when the fleet last knew (see [`PlaceCheck::was_on`]).
     pub fn was_on(&mut self, known: Known, new_place_after: Duration) {
         let stood = known.place;
+        if let Some(doubt) = &known.doubt {
+            self.snapshot.doubt_place(doubt.clone());
+        }
         let taken = self.place_check.was_on(known, new_place_after);
         // Held at its own word until now, it is held there from now on.
         if taken && self.snapshot.placing.unsure.is_some() {
             self.snapshot.last_place = stood;
         }
+    }
+
+    /// The robot is let drive `way` from now on (see [`PlaceCheck::is_let_drive`]).
+    pub fn is_let_drive(&mut self, way: Vec<Stretch>) {
+        self.place_check.is_let_drive(way);
     }
 
     /// A person has seen to where the robot says it is (see
@@ -305,10 +313,7 @@ impl RobotSession {
                         self.snapshot.answered = None;
                     }
                     self.note_link_drop(&state);
-                    let announced = self.snapshot.handover.announce.as_ref();
-                    let hardware = announced.and_then(|announce| announce.hardware);
-                    let top_mps = hardware.and_then(|limits| limits.axes().speed_mps);
-                    let said = Said::of(&state, top_mps);
+                    let said = Said::of(&state, self.snapshot.announced_top_mps());
                     let placing = self.place_check.take(&said, clock::now());
                     self.snapshot.apply_checked(&state, placing);
                     self.take_completions(&state.completed_tasks);

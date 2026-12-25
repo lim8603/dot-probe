@@ -98,7 +98,8 @@ impl FleetCore {
     /// A robot gone silent, or no longer localized, is placed where it last said
     /// it stood: losing word of it is no word that it moved, and dropping its
     /// body would read the way it stands on as clear. One that never said has no
-    /// body. See ADR-103.
+    /// body. One that says a place the fleet does not believe has a body there as
+    /// well: it may stand at either. See ADR-103.
     pub(super) fn place_robots(
         &mut self,
         inputs: &[RobotInput],
@@ -107,11 +108,6 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         let mut placed = HashMap::new();
         if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "a latency of a few hundred ms is exact in f64"
-            )]
-            let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
             for input in inputs {
                 let robot = input.robot_id;
                 let route = self.routes.get(&robot);
@@ -148,7 +144,7 @@ impl FleetCore {
                     }),
                     _ => None,
                 };
-                let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
+                let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s());
                 let mut here = RobotPlaces::default();
                 if let Some(spot) = &spot {
                     here = places(
@@ -166,6 +162,11 @@ impl FleetCore {
                             .collect();
                     }
                 }
+                here.body
+                    .extend(input.placing.unsure.and_then(|at| world.standing_at(at)));
+                if input.place_now().is_none() {
+                    here.shadow.clone_from(&here.let_on);
+                }
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
                 here.may_reach = self
                     .may_reach(input, world)
@@ -179,8 +180,6 @@ impl FleetCore {
                         })
                     })
                     .chain(onto_first)
-                    // It may stand where it says it does and is not believed.
-                    .chain(input.placing.unsure.and_then(|at| world.standing_at(at)))
                     .collect();
                 // A robot let on that does not say how far along it is keeps
                 // its release from the route's start, as node holds read it:
@@ -247,12 +246,15 @@ impl FleetCore {
     /// or come off the network, is in its way all the same; read from these
     /// holds, it is found on the way as the holds would have found it then.
     /// One gone silent, or no longer localized, stands where it last said it did,
-    /// as node holds read it.
+    /// as node holds read it, and one that is not believed where it says it does too.
     fn standing_at_nodes(&self, world: &WorldContext, inputs: &[RobotInput]) -> NodeHolds {
         let mut standing = NodeHolds::of(world, inputs);
         for input in inputs {
             let spot = self.spot_of(input, world);
-            if let Some(node) = spot.as_ref().and_then(|spot| spot.node.as_deref()) {
+            let node = spot.as_ref().and_then(|spot| spot.node.as_deref());
+            let unsure = input.placing.unsure;
+            let said = unsure.and_then(|(x, y)| world.node_at(x, y));
+            for node in node.into_iter().chain(said) {
                 standing.take(node, input.robot_id);
             }
         }
@@ -487,12 +489,16 @@ pub(super) fn stopping_way(speed: f64) -> f64 {
 /// How far (m) a robot at `speed` (m/s) runs on before it stands, braking by
 /// `decel` (m/s²) once a word [`RELEASE_LATENCY_MS`] late reaches it.
 pub(super) fn stopping_way_by(speed: f64, decel: f64) -> f64 {
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a latency of a few hundred ms is exact in f64"
-    )]
-    let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
-    speed * speed / (2.0 * decel) + speed * late_s
+    speed * speed / (2.0 * decel) + speed * late_s()
+}
+
+/// [`RELEASE_LATENCY_MS`] in seconds.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a latency of a few hundred ms is exact in f64"
+)]
+fn late_s() -> f64 {
+    RELEASE_LATENCY_MS as f64 / 1_000.0
 }
 
 #[cfg(test)]

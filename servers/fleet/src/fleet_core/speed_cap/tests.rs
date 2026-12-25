@@ -11,6 +11,7 @@ use super::super::tests::{crossing, handed_over, input, link, node};
 use super::super::{AlarmGrade, DEFAULT_TICK_DT_MS, ParkMove, RouteRelease, TickDecision};
 use super::*;
 use crate::drive_shadow::DriveNow;
+use crate::place_check::PlaceMotion;
 use crate::site_policy::SitePolicy;
 use crate::tick_times::Phase;
 
@@ -815,6 +816,21 @@ fn a_robot_driving_over_the_cap_it_holds_is_alarmed_until_it_connects_anew() {
     let d = heard_tick(&mut core, &mut inputs);
     assert_eq!(unheeded(&core, behind), None);
     assert_eq!(caps(&d, behind), [(3, Some(cap))]);
+}
+
+/// A robot that moves and does not say how fast is taken to drive at the most it can, for
+/// the way it needs to stop in. That is not its word, and no alarm says that it is over its
+/// cap.
+#[test]
+fn a_robot_that_does_not_say_its_speed_is_not_alarmed_for_it() {
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.2);
+    heard_tick(&mut core, &mut inputs);
+    inputs[1].speed_cap = Some(holding(1, Some(following_cap(0.2))));
+    inputs[1].placing.motion = PlaceMotion::MovesUnsaid;
+    for _ in 0..5_000 / DEFAULT_TICK_DT_MS {
+        heard_tick(&mut core, &mut inputs);
+        assert_eq!(unheeded(&core, behind), None);
+    }
 }
 
 /// A robot slowing onto the cap it holds at its deceleration is not alarmed,

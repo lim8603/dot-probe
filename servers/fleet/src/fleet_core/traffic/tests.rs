@@ -247,6 +247,89 @@ fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
     assert!(!holds_n4(&mut core, &off), "off the task as it ends");
 }
 
+/// A robot that is not believed where it says it is drives what it was let and is let no
+/// further, until it is believed again.
+#[test]
+fn a_robot_in_doubt_is_let_no_further_on_its_way() {
+    let (mut core, robot, mut at) = unheard_way_scene();
+    (at.position, at.route_next) = ((14.0, 0.0), Some(4));
+    let let_on = |core: &mut FleetCore, at: &RobotInput| {
+        let inputs = std::slice::from_ref(at);
+        core.read_spots(inputs);
+        core.gate_traffic(inputs);
+        core.releases[&robot].until
+    };
+    at.localized = false;
+    at.last_place = Some(at.position);
+    at.placing.unsure = Some((40.0, 0.0));
+    for _ in 0..5 {
+        assert_eq!(let_on(&mut core, &at), 4);
+    }
+    at.localized = true;
+    at.placing.unsure = None;
+    assert_eq!(let_on(&mut core, &at), 6, "believed again");
+}
+
+/// Nor does it take a zone ahead, which it would keep from others for as long as it is in
+/// doubt.
+#[test]
+fn a_robot_in_doubt_asks_for_no_zone() {
+    let nodes = (0..10).map(|i| node(&format!("N{i}"), f64::from(i), 0.0));
+    let links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+        .collect();
+    let graph = RouteGraph::from_nodes_and_links(nodes.collect(), &links);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, robot, task, line_route(10), 1);
+    let mut at = releasing(robot, 0.5, 1, task);
+    at.localized = false;
+    at.last_place = Some(at.position);
+    at.placing.unsure = Some((0.5, 30.0));
+    for unsure in [true, false] {
+        if !unsure {
+            at.localized = true;
+            at.placing.unsure = None;
+        }
+        core.gate_traffic(std::slice::from_ref(&at));
+        assert_eq!(core.last_grant.contains_key(&robot), !unsure);
+    }
+}
+
+/// A robot heard off its task without saying where it is may stand anywhere on the way it
+/// was let drive, whichever way its task ends: its answer to the dispatch never in, the way
+/// goes only once it says where it is, or that it did not take the task.
+#[test]
+fn a_robot_that_does_not_say_where_it_is_keeps_the_way_its_task_ended_on() {
+    for (unanswered, refuses) in [(false, false), (true, false), (true, true)] {
+        let (mut core, robot, mut at) = unheard_way_scene();
+        let task = at.reported_executing.expect("its task");
+        (at.reported_task, at.reported_executing) = (None, None);
+        (at.route_next, at.release) = (None, None);
+        at.localized = false;
+        at.last_place = Some(at.position);
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        if unanswered {
+            core.unanswered.insert(task, robot);
+            core.unanswered_doubted.insert(task);
+            core.settle_unanswered(std::slice::from_ref(&at));
+            assert!(core.unanswered.is_empty(), "heard without it");
+        } else {
+            core.clear_route(robot);
+        }
+        assert!(holds_n4(&mut core, &at), "unanswered: {unanswered}");
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        assert!(holds_n4(&mut core, &at), "unanswered: {unanswered}");
+        if refuses {
+            core.refuse_dispatch(task, robot, "busy");
+            assert!(!holds_n4(&mut core, &at), "it did not take the task");
+        }
+        at.localized = true;
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        assert!(!holds_n4(&mut core, &at), "it says where it is");
+    }
+}
+
 /// Across a restart the way is kept while the robot has not been heard
 /// again, registered or not and however long that takes, and held once it is
 /// heard still on the task. It is let go for a robot people took off the
@@ -2310,6 +2393,7 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
     let turn = |robot: Uuid, zones: &[&str]| {
         TrafficTurn::Release(ReleaseStep {
             robot,
+            unsure: false,
             held: Vec::new(),
             window: 3,
             row: false,

@@ -11,13 +11,13 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::RobotStateUpdated;
+use probe_fleet_interface::{RobotRunState, RobotStateUpdated};
 
 use crate::fleet_core::STANDING_MPS;
 
 /// The top speed (m/s) of a robot that has not said its own: past what vehicles that
 /// share a floor with people drive.
-const UNSAID_TOP_MPS: f64 = 3.0;
+pub const UNSAID_TOP_MPS: f64 = 3.0;
 
 /// How much farther (m) than its top speed allows a place may lie: a localizer corrects
 /// itself by some tenths of a metre, and a report waits its turn on either side.
@@ -34,7 +34,7 @@ pub const SETTLES: Duration = Duration::from_secs(3);
 pub const NEW_PLACE_AFTER: Duration = Duration::from_mins(1);
 
 /// How long a robot with no task is unheard before it is to hold a place it has come to
-/// meanwhile: nothing the fleet gave it took it there.
+/// meanwhile, off the way it was let drive: nothing the fleet gave it took it there.
 const LONG_UNHEARD: Duration = Duration::from_secs(10);
 
 /// How far (m) apart the places of a robot that stands may lie meanwhile: past the
@@ -99,13 +99,15 @@ pub struct PlaceDoubt {
 /// Whether a robot moves, by its places and its speed together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlaceMotion {
-    /// Its place stays. One that says it drives all the same spins its wheels or says a
-    /// speed that is not its own.
+    /// Its place stays, or does not tell and it says how fast it goes, which is then all
+    /// there is to go by, or that it does not drive. One that says it drives while its
+    /// place stays spins its wheels or says a speed that is not its own.
     #[default]
     Stands,
     /// Its place goes on, and it says it drives.
     Moves,
-    /// Its place goes on, and it says no speed or that it stands.
+    /// Its place goes on, and it says no speed or that it stands. Or its place does not
+    /// tell, and it says that it drives and not how fast.
     MovesUnsaid,
 }
 
@@ -116,10 +118,15 @@ pub struct Said<'a> {
     pub at: Option<(f64, f64)>,
     /// How fast it says it goes (m/s); `None` where it leaves that out.
     pub speed: Option<f64>,
+    /// It says that it drives, whatever its speed.
+    pub drives: bool,
     /// When it made the report, by its own clock (Unix ms).
     pub made_ms: Option<i64>,
     /// The boot it runs.
     pub boot: Option<&'a str>,
+    /// How often it may have booted since without a word of it (see
+    /// [`HandoverReport::untold_boots`](probe_fleet_interface::HandoverReport::untold_boots)).
+    pub untold_boots: u32,
     /// It is on a task.
     pub at_work: bool,
     /// Its key is on automatic.
@@ -135,8 +142,10 @@ impl<'a> Said<'a> {
         Self {
             at: state.localized.then_some((state.x, state.y)),
             speed: (!state.velocity_unsaid).then(|| state.velocity.abs()),
+            drives: state.run_state == RobotRunState::Navigating,
             made_ms: state.handover.wall_clock_ms,
             boot: state.handover.boot_id.as_deref(),
+            untold_boots: state.handover.untold_boots,
             at_work: state.executing_task.is_some(),
             automatic: state.mode.is_automatic(),
             top_mps,
@@ -186,13 +195,15 @@ struct Trying {
 /// A stretch of floor from one point to another (m).
 pub type Stretch = ((f64, f64), (f64, f64));
 
-/// Where the fleet knows a robot to have been before it has this run's word for it.
+/// Where the fleet knows a robot to have been, before it has the robot's word for it.
 #[derive(Debug, Clone, Default)]
 pub struct Known {
     /// Where it stood (m).
     pub place: Option<(f64, f64)>,
     /// The way it was let drive, which it may have come to the end of since.
     pub way: Vec<Stretch>,
+    /// What a person was to see to before it is believed again.
+    pub doubt: Option<PlaceDoubt>,
 }
 
 impl Known {
@@ -218,16 +229,27 @@ struct Step {
 }
 
 /// The check of one robot's places. See the module.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each holds of the robot or not, apart from the others"
+)]
 #[derive(Debug, Default)]
 pub struct PlaceCheck {
     /// Whether the robot's first place is checked as well.
     checks_first: bool,
     believed: Option<Fix>,
-    /// Where the fleet knows the robot to have been before it was last believed.
+    /// Where the fleet knows the robot to have been, while it starts and is not believed
+    /// yet.
     known: Known,
+    /// The way the fleet has let it drive.
+    way: Vec<Stretch>,
     /// How long a robot is heard before a place that is not there is believed.
     new_place_after: Duration,
     boot: Option<String>,
+    /// How often it may have booted unsaid; `None` before its first report.
+    untold_boots: Option<u32>,
+    /// It said that it booted, rather than that it may have.
+    booted: bool,
     /// When this boot of the robot was first heard.
     first_heard: Option<Instant>,
     /// It has said where it is since it booted.
@@ -253,15 +275,22 @@ impl PlaceCheck {
     /// The robot was on `known` when the fleet last knew, and is heard for `new_place_after`
     /// before it is believed elsewhere. Said again once more is known, as when the ledger is
     /// reached late: a robot that still waits is measured anew, and one believed by then has
-    /// this run's own word for where it is. Returns whether it was taken.
-    pub fn was_on(&mut self, known: Known, new_place_after: Duration) -> bool {
+    /// this run's own word for where it is. That a person is to see to it holds for either.
+    /// Returns whether the place was taken.
+    pub fn was_on(&mut self, mut known: Known, new_place_after: Duration) -> bool {
         self.new_place_after = new_place_after;
+        self.doubt = known.doubt.take().or_else(|| self.doubt.take());
         if self.believed.is_some() || known.is_empty() {
             return false;
         }
         self.known = known;
         self.placed = false;
         true
+    }
+
+    /// The robot is let drive `way` from now on, or no way.
+    pub fn is_let_drive(&mut self, way: Vec<Stretch>) {
+        self.way = way;
     }
 
     /// A person has seen to the robot: its place is taken again once it holds.
@@ -276,20 +305,17 @@ impl PlaceCheck {
 
     /// Takes in what a report `said` that came at `now`.
     pub fn take(&mut self, said: &Said<'_>, now: Instant) -> Placing {
+        let untold = self.untold_boots.replace(said.untold_boots);
         if let Some(boot) = said.boot
             && self.boot.as_deref() != Some(boot)
         {
-            // One that booted is where it was, unless people moved it the while.
             if self.boot.is_some() {
-                self.known = Known {
-                    place: self.believed.map(|b| b.at),
-                    way: Vec::new(),
-                };
-                self.first_heard = None;
-                self.placed = false;
-                self.trying = None;
+                self.starts_anew();
+                self.booted = true;
             }
             self.boot = Some(boot.to_owned());
+        } else if untold.is_some_and(|before| before != said.untold_boots) {
+            self.starts_anew();
         }
         self.first_heard.get_or_insert(now);
         let Some(at) = said.at else {
@@ -299,7 +325,7 @@ impl PlaceCheck {
                 trying.since = now;
             }
             let unsure = self.trying.map(|trying| trying.last.at);
-            return self.placing(unsure, PlaceMotion::Stands, now);
+            return self.placing(unsure, unplaced(said), now);
         };
         let fix = Fix {
             at,
@@ -312,7 +338,7 @@ impl PlaceCheck {
             self.motion(said, &fix)
         } else {
             self.step = None;
-            PlaceMotion::Stands
+            unplaced(said)
         };
         if believed && self.distrusts() {
             self.try_at(&fix, false);
@@ -323,11 +349,28 @@ impl PlaceCheck {
             self.known = Known::default();
             self.trying = None;
             self.lost = false;
+            self.booted = false;
         }
         Placing {
             settling: !believed,
             ..self.placing((!believed).then_some(at), motion, now)
         }
+    }
+
+    /// The robot booted, or may have. It is where it was or on the way it was let drive,
+    /// unless people moved it the while. Where the fleet knew it to be stands until it is
+    /// believed, however often it boots.
+    fn starts_anew(&mut self) {
+        if let Some(last) = self.believed {
+            self.known = Known {
+                place: Some(last.at),
+                way: self.way.clone(),
+                doubt: None,
+            };
+        }
+        self.first_heard = None;
+        self.placed = false;
+        self.trying = None;
     }
 
     fn placing(
@@ -361,11 +404,15 @@ impl PlaceCheck {
         };
         let known = self.known.nearest(fix.at);
         let where_known = known.is_some_and(|(far, _)| far <= MARGIN_M);
-        let booted = self.boot.is_some() && self.believed.is_some();
         if !std::mem::replace(&mut self.placed, true) {
             // One heard first on a task drives its way: to wait for it to hold still would
-            // stop it, and its next reports are checked as any others.
-            if where_known || !self.checks_first || said.at_work && !booted {
+            // stop it, and its next reports are checked as any others. So does one that may
+            // not have booted, on a way the fleet does not know.
+            let drives_on = || match &self.believed {
+                None => true,
+                Some(from) => !self.booted && self.known.way.is_empty() && in_reach(from),
+            };
+            if where_known || !self.checks_first || said.at_work && drives_on() {
                 return true;
             }
             if let Some((_, from)) = known {
@@ -382,7 +429,16 @@ impl PlaceCheck {
         });
         if !in_reach(&last) {
             let doubted = self.trying.is_some_and(|trying| trying.doubted);
-            if where_known || doubted && self.believed.as_ref().is_some_and(in_reach) {
+            // One place that did not add up is over once the robot is back: where it was
+            // believed, or on a task as far on as it can have driven since. One that booted
+            // or lost its place meanwhile has no such way back.
+            let back = |from: &Fix| {
+                apart(from.at, fix.at) <= MARGIN_M
+                    || (said.at_work || from.at_work) && in_reach(from)
+            };
+            let starts_or_lost = self.lost || !self.known.is_empty();
+            if where_known || doubted && !starts_or_lost && self.believed.as_ref().is_some_and(back)
+            {
                 return true;
             }
             // One that starts finds itself: that it says another place then is no jump.
@@ -395,7 +451,8 @@ impl PlaceCheck {
         let Some(trying) = &mut self.trying else {
             let astray = !last.at_work
                 && last.until(fix) >= LONG_UNHEARD
-                && apart(last.at, fix.at) > MARGIN_M;
+                && apart(last.at, fix.at) > MARGIN_M
+                && !on(&self.way, fix.at);
             if (self.lost || astray) && !said.at_work {
                 self.try_at(fix, false);
                 return false;
@@ -487,8 +544,24 @@ impl PlaceCheck {
     }
 }
 
+/// Whether a robot moves whose place does not tell: its own word is all there is. One that
+/// says neither that it drives nor how fast stands, or what waits for it to would wait for
+/// as long as it is lost.
+const fn unplaced(said: &Said<'_>) -> PlaceMotion {
+    if said.speed.is_none() && said.drives {
+        PlaceMotion::MovesUnsaid
+    } else {
+        PlaceMotion::Stands
+    }
+}
+
 fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// Whether `at` lies on `way`.
+fn on(way: &[Stretch], at: (f64, f64)) -> bool {
+    way.iter().any(|(a, b)| off(at, *a, *b) <= MARGIN_M)
 }
 
 /// How far (m) `at` lies off the straight stretch from `a` to `b`.

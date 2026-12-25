@@ -1477,10 +1477,12 @@ export interface components {
              * @description Reason codes, in the words the handover and a robot's own refusals use;
              *     empty where none holds. First at most one of the robot's state:
              *     `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
-             *     `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
-             *     findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
+             *     `emergency_stop`, `fault`, `alarm:<code>` or `not_localized`, which a robot
+             *     that is not believed where it says it is gives as well. Then each of the
+             *     fleet's findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
              *     `payload_mismatch`. Then what the fleet itself holds it to:
-             *     `circuit_breaker`, and `fleet_move:park`, `fleet_move:wait` or
+             *     `circuit_breaker`, `uncommanded` while it is stopped for having moved with no
+             *     order, until a person has it, and `fleet_move:park`, `fleet_move:wait` or
              *     `fleet_move:rejoin`. A task the robot holds is no reason.
              */
             refused: string[];
