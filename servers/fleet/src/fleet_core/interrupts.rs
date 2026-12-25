@@ -127,14 +127,20 @@ impl FleetCore {
         awaited.or_else(|| self.unanswered.get(&task)).copied()
     }
 
-    /// Whether the fleet's move `task` may be sent to `robot` now: it reports
-    /// no other task. A robot still driving another refuses a second drive, and
-    /// a move of the fleet's own it refuses is given up for good.
-    pub(super) fn free_for_own_move(robot: Uuid, task: Uuid, inputs: &[RobotInput]) -> bool {
-        inputs
-            .iter()
-            .find(|i| i.robot_id == robot)
-            .is_none_or(|i| i.reported_executing.is_none_or(|running| running == task))
+    /// Whether the fleet's move `task` may be sent to `robot` now: the robot has
+    /// answered for it if it went out before, and reports no other task. A robot
+    /// still driving another refuses a second drive, and a move of the fleet's own
+    /// it refuses is given up for good.
+    ///
+    /// A robot yet to answer may be on the way it was sent. Planned again from where
+    /// it has come to, the move would be let go anew behind the robots that wait for
+    /// it, and they onto the way it drives.
+    pub(super) fn may_send_own_move(&self, robot: Uuid, task: Uuid, inputs: &[RobotInput]) -> bool {
+        self.sent_unanswered(task).is_none()
+            && inputs
+                .iter()
+                .find(|i| i.robot_id == robot)
+                .is_none_or(|i| i.reported_executing.is_none_or(|running| running == task))
     }
 
     /// `robot`'s park move or wait move driven as `task`, if it is one.
@@ -454,8 +460,8 @@ impl FleetCore {
     /// given to another would then run twice. Work called off since is held all the
     /// same, for the way its robot may drive.
     ///
-    /// A move of the fleet's own is sent again by what made it, and keeps its way until
-    /// then: let go, the next tick's traffic would let another robot onto it.
+    /// A move of the fleet's own is held the same way, and sent again by what made it
+    /// once its robot is heard without it.
     ///
     /// Work the robot's report has under way already was taken, as
     /// [`Self::settle_unanswered`] judges it: its route is the one the robot drives,
@@ -465,13 +471,10 @@ impl FleetCore {
             self.confirm_dispatch(task_uuid, robot_id);
             return;
         }
-        if self.own_move_awaits_acceptance(robot_id, task_uuid) {
-            tracing::debug!(task = %task_uuid, robot = %robot_id, "no answer to a move of the fleet's own: its way is held and it is sent again");
-            return;
-        }
-        let may_have_it = self
-            .find_task(task_uuid)
-            .is_some_and(|task| matches!(task.state(), TaskState::Pending | TaskState::Cancelled));
+        let may_have_it = self.own_move_awaits_acceptance(robot_id, task_uuid)
+            || self.find_task(task_uuid).is_some_and(|task| {
+                matches!(task.state(), TaskState::Pending | TaskState::Cancelled)
+            });
         if !may_have_it {
             self.dispatch_not_taken(task_uuid, robot_id);
             return;

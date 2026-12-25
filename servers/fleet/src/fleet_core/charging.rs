@@ -256,27 +256,16 @@ impl FleetCore {
                         interrupts.extend(stops);
                         continue;
                     }
-                    // (Re)emit the nav-to-dock dispatch until the robot accepts.
-                    let (spec, unrouted) = self.charge_nav_spec(&assignment, robot_id, inputs);
-                    if let Some(why) = unrouted {
-                        self.end_charge_cycle(robot_id);
-                        self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
-                        continue;
-                    }
-                    dispatches.push(DispatchIntent {
-                        robot_id,
-                        task_uuid: assignment.nav_task,
-                        spec,
-                    });
+                    dispatches.extend(self.send_charge_drive(robot_id, &assignment, inputs));
                 }
-                ChargeStage::Docking => {
-                    // (Re)emit the charge dispatch until the robot accepts.
-                    dispatches.push(DispatchIntent {
-                        robot_id,
-                        task_uuid: assignment.charge_task,
-                        spec: self.charge_task_spec(&assignment),
-                    });
-                }
+                // Emitted until the robot accepts, but not while its answer is out, as
+                // the drive is.
+                ChargeStage::Docking if self.sent_unanswered(assignment.charge_task).is_some() => {}
+                ChargeStage::Docking => dispatches.push(DispatchIntent {
+                    robot_id,
+                    task_uuid: assignment.charge_task,
+                    spec: self.charge_task_spec(&assignment),
+                }),
                 ChargeStage::Charging => {
                     let now_ms = self.clock.sim_time_ms();
                     match assignment.charging_from {
@@ -1378,6 +1367,32 @@ impl FleetCore {
             spec = spec.with_equipment(step.clone());
         }
         self.try_plan_route(robot_id, spec, inputs)
+    }
+
+    /// The drive of `robot_id`'s charge cycle to its charger, emitted until the
+    /// robot accepts it: none while its answer is out (see
+    /// [`Self::may_send_own_move`]), and none where no route reaches the charger,
+    /// which ends the cycle.
+    fn send_charge_drive(
+        &mut self,
+        robot_id: Uuid,
+        assignment: &ChargeAssignment,
+        inputs: &[RobotInput],
+    ) -> Option<DispatchIntent> {
+        if self.sent_unanswered(assignment.nav_task).is_some() {
+            return None;
+        }
+        let (spec, unrouted) = self.charge_nav_spec(assignment, robot_id, inputs);
+        if let Some(why) = unrouted {
+            self.end_charge_cycle(robot_id);
+            self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
+            return None;
+        }
+        Some(DispatchIntent {
+            robot_id,
+            task_uuid: assignment.nav_task,
+            spec,
+        })
     }
 
     /// Ends a charge cycle whose drive to `charger` no route reaches before

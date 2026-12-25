@@ -427,6 +427,7 @@ impl FleetCore {
     /// restores into a running fleet.
     pub(super) fn restore_fleet_state(&mut self, rows: Vec<FleetStateRow>) {
         let mut cancels = Vec::new();
+        let mut unanswered = Vec::new();
         for row in rows {
             let robot = row.robot_id;
             match row.kind.as_str() {
@@ -434,8 +435,9 @@ impl FleetCore {
                     Ok(moves) => self.restore_own_moves(robot, moves),
                     Err(e) => tracing::warn!(%robot, "fleet state: own moves unreadable: {e}"),
                 },
+                // Read once every own move is back, as the cancels are.
                 UNANSWERED => match serde_json::from_value::<Unanswered>(row.body) {
-                    Ok(held) => self.restore_unanswered(robot, held),
+                    Ok(held) => unanswered.push((robot, held)),
                     Err(e) => tracing::warn!(%robot, "fleet state: held work unreadable: {e}"),
                 },
                 // Read once every own move is back: a cancel out on one is
@@ -466,6 +468,9 @@ impl FleetCore {
                 kind => tracing::warn!(%robot, kind, "fleet state: unknown kind passed over"),
             }
         }
+        for (robot, held) in unanswered {
+            self.restore_unanswered(robot, held);
+        }
         for (robot, marks) in cancels {
             self.restore_cancel_marks(robot, marks);
         }
@@ -473,17 +478,18 @@ impl FleetCore {
     }
 
     /// Hold again for `robot` the work it may have taken with its answer
-    /// lost, while the work has still not gone out. The first steady report
-    /// of the robot settles it, as any comes after the dispatch; a robot not
-    /// heard within the claim window after the hand-over is taken for gone.
+    /// lost, while the work has still not gone out, or the move of the fleet's
+    /// own has not been taken. The first steady report of the robot settles it,
+    /// as any comes after the dispatch; a robot not heard within the claim window
+    /// after the hand-over is taken for gone.
     fn restore_unanswered(&mut self, robot: Uuid, held: Unanswered) {
         let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
         for task in held.tasks {
-            if self.unanswered.contains_key(&task)
-                || self
-                    .find_task(task)
-                    .is_none_or(|t| t.state() != TaskState::Pending)
-            {
+            let pending = self
+                .find_task(task)
+                .is_some_and(|t| t.state() == TaskState::Pending)
+                || self.own_move_awaits_acceptance(robot, task);
+            if self.unanswered.contains_key(&task) || !pending {
                 continue;
             }
             self.unanswered.insert(task, robot);

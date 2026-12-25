@@ -33,7 +33,8 @@ impl FleetCore {
     /// stays. One farther off drives, on the current world, to the nearest node
     /// that stands on the new network, when that route is within the park limit;
     /// the swap waits for it. A robot beyond the limit is left for the off-graph
-    /// check after the swap. Moves not yet accepted are re-emitted.
+    /// check after the swap. A move the robot answered for and did not take is
+    /// re-emitted.
     pub(super) fn park_for_swap(&mut self, inputs: &[RobotInput]) -> Vec<DispatchIntent> {
         self.park_moves.retain(|robot, _| {
             inputs
@@ -45,7 +46,7 @@ impl FleetCore {
             .park_moves
             .iter()
             .filter(|(robot, park)| {
-                !park.accepted && Self::free_for_own_move(**robot, park.task, inputs)
+                !park.accepted && self.may_send_own_move(**robot, park.task, inputs)
             })
             .map(|(robot, park)| (*robot, park.clone()))
             .collect();
@@ -191,9 +192,10 @@ impl FleetCore {
 
     /// Sends each robot that stands on a charger with no work, and no cycle of
     /// the fleet's, to the nearest free wait node, when the site says so
-    /// (ADR-095). Moves not yet accepted are re-emitted. A robot with no free
-    /// wait node stays where it is and is tried again next tick; a layout short
-    /// of wait nodes is the promotion gate's to point out, not an alarm's.
+    /// (ADR-095). A move the robot answered for and did not take is re-emitted. A
+    /// robot with no free wait node stays where it is and is tried again next
+    /// tick; a layout short of wait nodes is the promotion gate's to point out,
+    /// not an alarm's.
     ///
     /// None starts while a swap is reserved, the fleet stops or a hand-over is
     /// awaited, as with charge cycles, nor for a robot `given` work this tick.
@@ -212,7 +214,7 @@ impl FleetCore {
             .wait_moves
             .iter()
             .filter(|(robot, wait)| {
-                !wait.accepted && Self::free_for_own_move(**robot, wait.task, inputs)
+                !wait.accepted && self.may_send_own_move(**robot, wait.task, inputs)
             })
             .map(|(robot, wait)| (*robot, wait.clone()))
             .collect();
