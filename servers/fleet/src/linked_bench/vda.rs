@@ -35,6 +35,8 @@ pub(super) struct VdaSpec {
     pub(super) at: (f64, f64),
     /// How long a message takes, either way.
     pub(super) lag: Duration,
+    /// The most nodes its factsheet says it takes in an order and lists in a state.
+    pub(super) most_nodes: Option<usize>,
 }
 
 /// See the module. Clones are the same robot.
@@ -52,11 +54,14 @@ struct Message {
 
 struct Body {
     robot: Robot,
+    most_nodes: Option<usize>,
     wire: Wire<Message>,
     seat: Option<Seat>,
     headers: u32,
     /// The last state sent to the fleet run connected, and when.
     said: Option<(Events, Instant)>,
+    /// The last state that got to a fleet.
+    heard: Value,
     log: Arc<Log>,
 }
 
@@ -85,10 +90,12 @@ impl VdaRobot {
             serial,
             body: Arc::new(Mutex::new(Body {
                 robot: Robot::new(roster.robots.remove(0)),
+                most_nodes: spec.most_nodes,
                 wire: Wire::new(spec.lag),
                 seat: None,
                 headers: 0,
                 said: None,
+                heard: Value::Null,
                 log: Arc::clone(log),
             })),
         }
@@ -97,6 +104,11 @@ impl VdaRobot {
     /// What the robot would say of its work now, sent or not.
     pub(super) fn events(&self) -> Events {
         self.body().robot.events()
+    }
+
+    /// The last state a fleet got from it; null before the first.
+    pub(super) fn heard(&self) -> Value {
+        self.body().heard.clone()
     }
 
     fn body(&self) -> MutexGuard<'_, Body> {
@@ -241,7 +253,12 @@ impl Body {
 
     fn say_facts(&mut self) {
         let header = self.header();
-        let sheet = factsheet(&header, self.robot.config());
+        let mut sheet = factsheet(&header, self.robot.config());
+        if let Some(most) = self.most_nodes {
+            let limits = &mut sheet["protocolLimits"]["maximumArrayLengths"];
+            limits["order.nodes"] = json!(most);
+            limits["state.nodeStates"] = json!(most);
+        }
         self.send("factsheet", &sheet);
     }
 
@@ -272,6 +289,9 @@ impl Body {
     }
 
     fn fleet_hears(&mut self, message: &Message) {
+        if message.topic == "state" {
+            self.heard = serde_json::from_slice(&message.payload).expect("a state");
+        }
         self.at_link(|link, now| ((), link.hear(message.topic, &message.payload, now)));
     }
 

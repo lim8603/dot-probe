@@ -15,7 +15,7 @@
 //! the test with all that was said and done until then:
 //!
 //! - Work ends in no failure and no hold: nothing a scene does here explains one.
-//! - An order not finished moves on, or an alarm stands.
+//! - An order not finished moves on, or an alarm about it or its robot stands.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -46,7 +46,7 @@ const MAP: &str = "floor";
 /// The solution that hands over.
 const SOLUTION: &str = "line";
 const TICK: Duration = Duration::from_millis(DEFAULT_TICK_DT_MS);
-/// How long an order may stand still with no alarm. Longer than the window
+/// How long an order may stand still with no alarm about it. Longer than the window
 /// restored work waits for its robot in, which is a wait of its own.
 const STANDS_STILL: Duration = Duration::from_secs(90);
 
@@ -290,25 +290,36 @@ impl Bench {
             ));
         }
 
-        let quiet = run.fleet.active_alarms().next().is_none();
         let now = clock::now();
         let mut unmoved = HashMap::new();
-        for (order, row) in self.ledger.under_way() {
-            let mut shows = row;
-            for robot in &self.robots {
-                if shows.contains(&robot.id().to_string()) {
-                    let (x, y) = robot.standing();
-                    shows = format!("{shows}\n{x:.2} {y:.2}");
-                }
+        let robots: Vec<Uuid> = self.robots.iter().map(|robot| robot.id()).collect();
+        for order in self.ledger.under_way(&robots) {
+            let mut shows = order.text;
+            let mut about = vec![order.external_id.to_owned(), order.order_id.to_string()];
+            for robot in self
+                .robots
+                .iter()
+                .filter(|r| order.robots.contains(&r.id()))
+            {
+                let (x, y) = robot.standing();
+                shows = format!("{shows}\n{x:.2} {y:.2}");
+                about.push(robot.id().to_string());
             }
-            let same = self.unmoved.remove(order).filter(|(was, _)| *was == shows);
+            let same = self.unmoved.remove(order.external_id);
+            let same = same.filter(|(was, _)| *was == shows);
             let since = same.map_or(now, |(_, since)| since);
-            if quiet && now.duration_since(since) >= STANDS_STILL {
+            let mut alarms = run.fleet.active_alarms();
+            if now.duration_since(since) >= STANDS_STILL
+                && !alarms.any(|a| {
+                    about.contains(&a.source) || a.params.values().any(|v| about.contains(v))
+                })
+            {
                 self.fail(&format!(
-                    "{order} has stood still for {STANDS_STILL:?} with no alarm"
+                    "{} has stood still for {STANDS_STILL:?} with no alarm about it",
+                    order.external_id
                 ));
             }
-            unmoved.insert(order.to_owned(), (shows, since));
+            unmoved.insert(order.external_id.to_owned(), (shows, since));
         }
         self.unmoved = unmoved;
     }

@@ -35,6 +35,18 @@ impl Row {
     }
 }
 
+/// An unfinished order as the ledger holds it.
+pub(super) struct UnderWay<'a> {
+    pub(super) external_id: &'a str,
+    pub(super) order_id: Uuid,
+    /// All its row says.
+    pub(super) text: String,
+    /// The robots it has to do with: those its row binds it to, and those the fleet
+    /// decided something about one of its tasks for, as work held for a robot not
+    /// heard to answer is bound to none in the row.
+    pub(super) robots: Vec<Uuid>,
+}
+
 /// See the module.
 #[derive(Default)]
 pub(super) struct MemoryLedger {
@@ -90,7 +102,6 @@ impl MemoryLedger {
 
     /// What the next fleet run restores from.
     pub(super) fn read_back(&self) -> FleetPersistSnapshot {
-        let read = |text: &str| serde_json::from_str(text).expect("the ledger holds JSON");
         let stored = self.unfinished().map(|row| StoredOrder {
             order_id: row.order_id,
             source: row.source,
@@ -123,17 +134,48 @@ impl MemoryLedger {
         self.rows.iter().filter(|row| !row.state.is_terminal())
     }
 
-    /// Each unfinished order by its upstream id, with all its row says.
-    pub(super) fn under_way(&self) -> impl Iterator<Item = (&str, String)> {
-        self.unfinished().map(|row| {
-            let text = [&*row.record, &*row.missions, &*row.bindings].join("\n");
-            (row.external_id.as_str(), text)
-        })
+    /// The unfinished orders among those `robots`.
+    pub(super) fn under_way(&self, robots: &[Uuid]) -> Vec<UnderWay<'_>> {
+        let robots_of = |row: &'_ Row| {
+            let tasks: Vec<String> = tasks_of(&read(&row.missions))
+                .iter()
+                .map(Uuid::to_string)
+                .collect();
+            let held = |robot: &Uuid| {
+                let mut state = self.fleet_state.iter().filter(|(id, ..)| id == robot);
+                state.any(|(.., body)| tasks.iter().any(|task| body.contains(task)))
+            };
+            let named = |robot: &Uuid| row.bindings.contains(&robot.to_string());
+            robots
+                .iter()
+                .copied()
+                .filter(|robot| named(robot) || held(robot))
+                .collect()
+        };
+        self.unfinished()
+            .map(|row| UnderWay {
+                external_id: &row.external_id,
+                order_id: row.order_id,
+                text: [&*row.record, &*row.missions, &*row.bindings].join("\n"),
+                robots: robots_of(row),
+            })
+            .collect()
+    }
+
+    /// What the fleet decided about `robot` of `kind`, as text.
+    pub(super) fn fleet_state(&self, robot: Uuid, kind: &str) -> Option<&str> {
+        let mut rows = self.fleet_state.iter();
+        rows.find(|(id, k, _)| *id == robot && k == kind)
+            .map(|(.., body)| body.as_str())
     }
 
     pub(super) fn holds(&self, external_id: &str) -> bool {
         self.rows.iter().any(|row| row.external_id == external_id)
     }
+}
+
+fn read(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).expect("the ledger holds JSON")
 }
 
 /// The tasks in an order's `missions`, read where the ledger's own query does.
