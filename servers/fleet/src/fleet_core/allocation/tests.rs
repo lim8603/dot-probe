@@ -1,7 +1,7 @@
 use super::super::tests::{
-    RefusingCharger, core_on_line, core_with_service_points, core_with_world, declare_pallet,
-    input, laden_core, line_world, loader, node, order_state, pinned_steps_order, run_dispatches,
-    run_sensed_order, sensing, standing, through_the_ledger, two_way, with_serial,
+    RefusingCharger, cancelled_by_robot, core_on_line, core_with_service_points, core_with_world,
+    declare_pallet, input, laden_core, line_world, loader, node, order_state, pinned_steps_order,
+    run_dispatches, run_sensed_order, sensing, standing, through_the_ledger, two_way, with_serial,
 };
 use super::super::{
     AlarmGrade, CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, DEFAULT_TICK_DT_MS, HostOrderState,
@@ -797,8 +797,14 @@ fn left_with_the_drop(
     core.begin_tick(std::slice::from_ref(&reads));
     core.finish_tick();
     core.clock.advance(28_000).unwrap();
-    core.begin_tick(&[reads]);
+    core.begin_tick(std::slice::from_ref(&reads));
     core.finish_tick();
+    if let Some(drive) = reads.reported_task.take() {
+        assert_eq!(order_state(&core, "PICK"), OrderState::Processing);
+        reads.task_events = cancelled_by_robot(robot, drive).task_events;
+        core.begin_tick(&[reads]);
+        core.finish_tick();
+    }
     assert_eq!(order_state(&core, "PICK"), OrderState::DeadlineExceeded);
     assert!(!order_state(&core, "DROP").is_terminal());
     assert!(core.held().is_empty(), "{:?}", core.held());
@@ -1095,8 +1101,9 @@ fn why_an_order_began_to_fail_is_kept_across_a_restart() {
     let mut core = core_with_service_points();
     core.set_host(Box::new(host.clone()));
     core.restore(through_the_ledger(&before, &[]));
-    core.cancel_mission(left.as_uuid()).expect("cancelled");
-    core.begin_tick(&[at(r2, 20.0, "AMR-2", vec![])]);
+    let told = core.cancel_mission(left.as_uuid()).expect("cancelled");
+    let let_go = cancelled_by_robot(r2, told[0].1).task_events;
+    core.begin_tick(&[at(r2, 20.0, "AMR-2", let_go)]);
     core.finish_tick();
     let report = host.status_of("SW-2").expect("a report");
     assert!(

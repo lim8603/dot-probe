@@ -39,6 +39,7 @@ impl FleetCore {
             named,
             holds,
             redirects,
+            withdrawn,
             endings,
             received,
             withdrawals,
@@ -116,9 +117,10 @@ impl FleetCore {
             self.held.insert(mission, hold);
         }
         self.redirects.extend(redirects);
+        self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()
-            .filter(|m| !self.held.contains_key(m))
+            .filter(|m| !self.held.contains_key(m) && !self.withdrawn.contains_key(m))
             .collect();
         let held: HashSet<Uuid> = self
             .orders
@@ -393,6 +395,7 @@ impl FleetCore {
             .filter(|m| {
                 !m.state().is_terminal()
                     && !self.held.contains_key(&m.id())
+                    && !self.withdrawn.contains_key(&m.id())
                     && (immediate || !Self::under_way(m) || Self::awaits_hold(m))
                     && !Self::stands_for_update(m)
             })
@@ -764,7 +767,8 @@ impl FleetCore {
         .and_then(WorldContext::layout_bundle)
     }
 
-    /// What still runs on the current world.
+    /// What still runs on the current world. Work taken away is not among it: the way its
+    /// robot may still drive is kept from the others, and nothing more of it goes out.
     #[must_use]
     pub fn swap_blockers(&self) -> SwapBlockers {
         let mut missions: Vec<Uuid> = self
@@ -773,6 +777,7 @@ impl FleetCore {
             .filter(|m| {
                 Self::under_way(m)
                     && !self.held.contains_key(&m.id())
+                    && !self.withdrawn.contains_key(&m.id())
                     && !self.waits_on_the_reserved_world(m)
                     && (!self.stopping || !Self::awaits_hold(m))
             })
@@ -924,7 +929,7 @@ impl FleetCore {
     }
 
     /// Whether `task` is out at a robot.
-    fn is_out(task: &Task) -> bool {
+    pub(super) fn is_out(task: &Task) -> bool {
         matches!(
             task.state(),
             TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
@@ -945,7 +950,7 @@ impl FleetCore {
         let lost: Vec<(Uuid, String)> = self
             .missions
             .iter()
-            .filter(|m| !m.state().is_terminal())
+            .filter(|m| !m.state().is_terminal() && !self.withdrawn.contains_key(&m.id()))
             .filter_map(|m| {
                 // A hold cancels the leg it stopped; a resume runs it again.
                 let held = self.held.contains_key(&m.id());

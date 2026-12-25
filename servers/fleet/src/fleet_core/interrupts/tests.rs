@@ -409,7 +409,7 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
         }
         core.finish_tick();
         let took_nothing_up = |core: &FleetCore| {
-            assert_eq!(core.find_task(task).unwrap().state(), TaskState::Pending);
+            assert_eq!(core.find_task(task).unwrap().state(), TaskState::Cancelled);
             assert!(core.task_robot.is_empty(), "{answered}");
             assert!(core.mission_robot.is_empty(), "{answered}");
         };
@@ -428,9 +428,13 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
             assert!(stop_sent(&heard, robot, task), "{answered}: {heard:?}");
             took_nothing_up(&core);
             assert!(has_a_way(&core, robot), "{answered}: until it is off it");
+            assert_eq!(order_state(&core, "MES-W"), OrderState::Processing);
         }
-        tick(&mut core, std::slice::from_ref(&idle));
+        let mut off_it = idle.clone();
+        off_it.task_events = cancelled_by_robot(robot, task).task_events;
+        tick(&mut core, std::slice::from_ref(&off_it));
         assert!(!has_a_way(&core, robot), "{answered}: it is off it");
+        assert_eq!(order_state(&core, "MES-W"), OrderState::Cancelled);
         let (next, next_task) = nav_mission_to("M");
         core.submit_mission(next).unwrap();
         let sent = tick(&mut core, &[idle]).dispatches;

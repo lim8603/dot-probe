@@ -417,7 +417,10 @@ impl FleetCore {
     pub(super) fn gather_task_views(&self) -> Vec<TaskView> {
         let mut views = Vec::new();
         for mission in &self.missions {
-            if mission.state() != MissionState::Running || self.held.contains_key(&mission.id()) {
+            if mission.state() != MissionState::Running
+                || self.held.contains_key(&mission.id())
+                || self.withdrawn.contains_key(&mission.id())
+            {
                 continue;
             }
             let completed: HashSet<TaskId> = mission

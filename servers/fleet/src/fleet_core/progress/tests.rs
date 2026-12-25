@@ -1,7 +1,7 @@
 use super::super::tests::{
-    alarm_on, announcing, core_on_line, core_with_world, facing_back, full_fidelity, input,
-    line_graph, line_route, nav_mission_to, on_boot, rejoin_core, task_mismatch, tick,
-    with_upstream,
+    alarm_on, announcing, cancelled_by_robot, core_on_line, core_with_world, facing_back,
+    full_fidelity, input, line_graph, line_route, nav_mission_to, on_boot, rejoin_core,
+    task_mismatch, tick, with_upstream,
 };
 use super::super::{
     BTreeSet, CONTRACT_VERSION, CancelKind, FleetCore, Interrupt, OrderState, ParkMove, ProbeEvent,
@@ -72,7 +72,7 @@ fn a_mission_carried_to_its_end_names_its_robot_once() {
 }
 
 /// A withdrawn order whose robot keeps driving is not withdrawn — the
-/// cancel must reach the robot as an interrupt.
+/// cancel must reach the robot as an interrupt, and the robot say it let go.
 #[test]
 fn cancelling_a_running_order_interrupts_its_robot() {
     let mut core = core_with_world();
@@ -86,16 +86,19 @@ fn cancelling_a_running_order_interrupts_its_robot() {
     host.cancel("MES-C2");
     let decision = core.begin_tick(&[input(robot, 0.0, 0.0, false)]);
 
-    assert_eq!(
-        core.orders()[0].order().cancellation(),
-        Some(CancelKind::InFlight)
-    );
+    assert_eq!(core.orders()[0].order().state(), OrderState::Processing);
     assert_eq!(decision.interrupts.len(), 1);
     assert_eq!(decision.interrupts[0].robot_id, robot);
     assert!(matches!(
         decision.interrupts[0].interrupt,
         Interrupt::CancelTask { task_id } if task_id == task
     ));
+    core.finish_tick();
+    core.begin_tick(&[cancelled_by_robot(robot, task)]);
+    assert_eq!(
+        core.orders()[0].order().cancellation(),
+        Some(CancelKind::InFlight)
+    );
     // In a transport the payload's location is what matters — the event must
     // say which robot the cancelled order's load is on, so the operator does not
     // have to go looking.

@@ -146,6 +146,7 @@ impl FleetCore {
             resets_seen: std::collections::VecDeque::new(),
             failed_unstarted: HashSet::new(),
             endings: HashMap::new(),
+            withdrawn: BTreeMap::new(),
             site: SitePolicy::default(),
             stop_waits_on_held: false,
             sw_updates: BTreeMap::new(),

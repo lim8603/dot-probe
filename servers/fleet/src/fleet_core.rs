@@ -2604,6 +2604,9 @@ pub struct FleetCore {
     /// Why each order is ending and where its payload is, noted where its
     /// mission ends and read when the order's final report goes out.
     endings: HashMap<OrderId, Ending>,
+    /// The missions taken away that wait for their robots to say what became of them. See
+    /// [`withdrawals`].
+    withdrawn: BTreeMap<MissionId, withdrawals::Withdrawn>,
     /// The site's payload-hold options (`InitFleet.policy_json`).
     site: SitePolicy,
     /// A graceful stop under [`HeldOnStop::Wait`] is under way: it has not
@@ -2911,6 +2914,7 @@ mod tick;
 mod traffic_case;
 mod views;
 mod wait_rings;
+mod withdrawals;
 
 pub use congestion::BusyWeights;
 

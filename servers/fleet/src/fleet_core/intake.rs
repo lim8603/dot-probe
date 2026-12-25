@@ -2,12 +2,11 @@
 //! rejecting or expiring them.
 
 use super::{
-    CancelKind, EndReason, Ending, FleetAlarmText, FleetCore, HashSet, HeldOutcome, HostOrder,
-    HostOrderState, Interrupt, InterruptIntent, Mission, MissionId, Order, OrderId, OrderIntent,
-    OrderRecord, OrderSource, OrderSpec, OrderStatusReport, OrderStep, PayloadPlace, PortMap,
-    ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind, TemplateError,
-    UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability, order_alarm,
-    plan_missions,
+    EndReason, Ending, FleetAlarmText, FleetCore, HashSet, HeldOutcome, HostOrder, HostOrderState,
+    Interrupt, InterruptIntent, Mission, MissionId, Order, OrderId, OrderIntent, OrderRecord,
+    OrderSource, OrderSpec, OrderStatusReport, OrderStep, PayloadPlace, PortMap, ProbeEvent,
+    ProcessOutcome, RejectionReason, RobotInput, StepKind, TemplateError, UNREADABLE_ORDERS_CODE,
+    Uuid, WorldContext, alarm_params, capability, order_alarm, plan_missions,
 };
 use std::cmp::Reverse;
 
@@ -710,7 +709,7 @@ impl FleetCore {
     /// the payload, and cancel the rest of its work; the order stays open until
     /// the held missions resume or are settled. `None` when nothing was held:
     /// the caller ends the order as before.
-    fn hold_order(
+    pub(super) fn hold_order(
         &mut self,
         missions: &[MissionId],
         cause: EndReason,
@@ -742,8 +741,10 @@ impl FleetCore {
         Some(interrupts)
     }
 
-    /// Withdraw a live order: cancel it (in flight or before start), cancel its
-    /// missions and tell the upstream. Returns the interrupts to deliver.
+    /// Withdraw a live order: held if its robot may carry the payload, waiting for its
+    /// robots while any may have some of it ([`Self::wait_for_robots`]), and ended
+    /// otherwise. Returns the interrupts to deliver. One that waits already stays as it
+    /// is.
     pub(super) fn withdraw_order(
         &mut self,
         order_id: OrderId,
@@ -778,6 +779,9 @@ impl FleetCore {
             }
             return interrupts;
         }
+        if self.all_withdrawn(&missions) {
+            return Vec::new();
+        }
         // Already held: the upstream no longer wants the work, so the order ends
         // as withdrawn and where the payload went is the upstream's to handle.
         let settled: Vec<PayloadPlace> = missions
@@ -786,17 +790,34 @@ impl FleetCore {
             .map(|hold| hold.place)
             .collect();
         if settled.is_empty() {
-            let stage = if missions.iter().any(|m| self.mission_robot.contains_key(m)) {
-                CancelKind::InFlight
-            } else {
-                CancelKind::BeforeStart
-            };
+            let stage = self.stage_of(&missions);
             if let Some(interrupts) =
                 self.hold_order(&missions, cause, HeldOutcome::Cancelled { stage })
             {
                 return interrupts;
             }
+            // A stop waits for no robot's word: its robots leave with the solution.
+            if cause != EndReason::SolutionStop
+                && let Some(interrupts) = self.wait_for_robots(&missions, cause)
+            {
+                return interrupts;
+            }
         }
+        let place = settled.into_iter().next();
+        self.end_cancelled(order_id, external_id, missions, cause, place)
+    }
+
+    /// End an order as cancelled for `cause`, its missions with it, and tell the upstream,
+    /// with its payload at `place`, or where the missions' progress says when none is
+    /// given. Returns the interrupts to deliver.
+    pub(super) fn end_cancelled(
+        &mut self,
+        order_id: OrderId,
+        external_id: &str,
+        missions: Vec<MissionId>,
+        cause: EndReason,
+        place: Option<PayloadPlace>,
+    ) -> Vec<InterruptIntent> {
         let mut interrupts = Vec::new();
         // Only the fleet knows whether a robot took the work: `mission_robot`
         // holds the binding from the first dispatch onward. The order's own
@@ -806,11 +827,7 @@ impl FleetCore {
             .iter()
             .find_map(|m| self.mission_robot.get(m))
             .copied();
-        let kind = if carrier.is_some() {
-            CancelKind::InFlight
-        } else {
-            CancelKind::BeforeStart
-        };
+        let kind = self.stage_of(&missions);
         if self.orders.cancel(order_id, kind).is_err() {
             return Vec::new();
         }
@@ -826,10 +843,7 @@ impl FleetCore {
         // legs that existed when the withdrawal landed, which is what the
         // upstream needs to reconcile what it had already been told.
         let mission_uuids = missions.iter().map(MissionId::as_uuid).collect();
-        let place = settled
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| self.order_place(&missions));
+        let place = place.unwrap_or_else(|| self.order_place(&missions));
 
         // Planned-but-undispatched missions must go too, or the order is
         // withdrawn while its work is still queued. The order is already
@@ -866,7 +880,9 @@ impl FleetCore {
 
     /// Expire the live orders whose payload outstayed its exposure limit,
     /// returning the interrupts the I/O layer must deliver — an overdue order
-    /// whose robots keep driving is not withdrawn.
+    /// whose robots keep driving is not withdrawn. One a robot may have some of waits for
+    /// that robot's word first, as a withdrawn one does, its deadline alarm standing
+    /// meanwhile (`signal_order_holds`).
     ///
     /// The shape mirrors [`intake_cancellations`](Self::intake_cancellations):
     /// the trigger differs (the clock, not an upstream request) and the terminal
@@ -891,6 +907,7 @@ impl FleetCore {
             if missions
                 .iter()
                 .any(|m| self.held.contains_key(m) || self.redirects.contains_key(m))
+                || self.all_withdrawn(&missions)
             {
                 continue;
             }
@@ -903,16 +920,10 @@ impl FleetCore {
                 interrupts.extend(held);
                 continue;
             }
-            if self.orders.expire(order_id).is_err() {
+            if let Some(waits) = self.wait_for_robots(&missions, EndReason::DeadlineExceeded) {
+                interrupts.extend(waits);
                 continue;
             }
-            let place = self.order_place(&missions);
-            let event = ProbeEvent::OrderFailed {
-                envelope: self.envelope(),
-                order_id: order_id.to_string(),
-                error: "deadline exceeded".to_string(),
-            };
-            self.append(event);
             self.note_order_event(
                 order_id,
                 order_alarm::DEADLINE_CODE,
@@ -920,37 +931,62 @@ impl FleetCore {
                 format!("Order {external_id} passed its payload exposure deadline"),
                 alarm_params([("order", external_id.clone())]),
             );
-
-            // Planned-but-undispatched and in-flight missions both go: the order
-            // is already terminal, so those missions resolving cannot re-resolve
-            // it (`note_mission_finished` skips terminal orders).
-            for mission_id in missions {
-                self.note_pick_given_up(mission_id);
-                match self.withdraw_mission(mission_id) {
-                    Ok(pairs) => {
-                        interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
-                            InterruptIntent {
-                                robot_id,
-                                interrupt: Interrupt::CancelTask { task_id },
-                            }
-                        }));
-                    }
-                    Err(e) => tracing::warn!("mission cancel for overdue {external_id}: {e}"),
-                }
-            }
-            self.endings.remove(&order_id);
-            self.report_ended(
-                &external_id,
-                order_id,
-                HostOrderState::DeadlineExceeded,
-                Some("deadline exceeded".to_string()),
-                Some(Ending {
-                    reason: Some(EndReason::DeadlineExceeded),
-                    place,
-                    equipment: None,
-                }),
-            );
+            interrupts.extend(self.end_overdue(order_id, &external_id, missions, None));
         }
+        interrupts
+    }
+
+    /// End an order as overdue, its missions with it, and tell the upstream, with its
+    /// payload at `place`, or where the missions' progress says when none is given.
+    /// Returns the interrupts to deliver. The deadline alarm is the caller's.
+    pub(super) fn end_overdue(
+        &mut self,
+        order_id: OrderId,
+        external_id: &str,
+        missions: Vec<MissionId>,
+        place: Option<PayloadPlace>,
+    ) -> Vec<InterruptIntent> {
+        let mut interrupts = Vec::new();
+        if self.orders.expire(order_id).is_err() {
+            return interrupts;
+        }
+        let place = place.unwrap_or_else(|| self.order_place(&missions));
+        let event = ProbeEvent::OrderFailed {
+            envelope: self.envelope(),
+            order_id: order_id.to_string(),
+            error: "deadline exceeded".to_string(),
+        };
+        self.append(event);
+
+        // Planned-but-undispatched and in-flight missions both go: the order
+        // is already terminal, so those missions resolving cannot re-resolve
+        // it (`note_mission_finished` skips terminal orders).
+        for mission_id in missions {
+            self.note_pick_given_up(mission_id);
+            match self.withdraw_mission(mission_id) {
+                Ok(pairs) => {
+                    interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
+                        InterruptIntent {
+                            robot_id,
+                            interrupt: Interrupt::CancelTask { task_id },
+                        }
+                    }));
+                }
+                Err(e) => tracing::warn!("mission cancel for overdue {external_id}: {e}"),
+            }
+        }
+        self.endings.remove(&order_id);
+        self.report_ended(
+            external_id,
+            order_id,
+            HostOrderState::DeadlineExceeded,
+            Some("deadline exceeded".to_string()),
+            Some(Ending {
+                reason: Some(EndReason::DeadlineExceeded),
+                place,
+                equipment: None,
+            }),
+        );
         interrupts
     }
 

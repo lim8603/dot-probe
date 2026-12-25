@@ -594,15 +594,16 @@ impl FleetCore {
         self.assert_charge_commands();
     }
 
-    /// Hold again for `robot` the work it may have taken with its answer
-    /// lost, while the work has still not gone out, or the move of the fleet's
-    /// own has not been taken. The first steady report of the robot settles it,
-    /// as any comes after the dispatch.
+    /// Hold again for `robot` the work it may have taken with its answer lost: while the work
+    /// has still not gone out, waits for that robot's word since it was taken away, or is a
+    /// move of the fleet's own that has not been taken. The first steady report of the robot
+    /// settles it, as any comes after the dispatch.
     fn restore_unanswered(&mut self, robot: Uuid, held: Unanswered) {
         for task in held.tasks {
             let pending = self
                 .find_task(task)
                 .is_some_and(|t| t.state() == TaskState::Pending)
+                || self.is_withdrawn_out(task)
                 || self.own_move_awaits_acceptance(robot, task);
             if self.unanswered.contains_key(&task) || !pending {
                 continue;
@@ -616,7 +617,7 @@ impl FleetCore {
     /// Holds what was read back of `robot` for as long as it is not heard. An alarm names it
     /// for that once the claim window after the hand-over has passed (see
     /// [`Self::detect_comms_lost`]).
-    fn await_word_of(&mut self, robot: Uuid) {
+    pub(super) fn await_word_of(&mut self, robot: Uuid) {
         let since = (!self.awaiting_handover).then(|| self.clock.sim_time_ms());
         self.unheard_since_restart.entry(robot).or_insert(since);
     }
