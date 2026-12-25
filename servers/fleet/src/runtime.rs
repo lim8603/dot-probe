@@ -863,8 +863,10 @@ pub enum ReleaseBreakerError {
     /// This fleet holds no robot with that id.
     #[error("no such robot")]
     UnknownRobot,
-    /// The robot's breaker has not tripped: there is nothing to release.
-    #[error("the robot's circuit breaker has not tripped")]
+    /// Nothing a person releases holds the robot: its breaker has not tripped, its place
+    /// is not in doubt until a person has seen to it, and it was not stopped for moving
+    /// with no order.
+    #[error("nothing holds the robot that a person releases")]
     NotTripped,
 }
 
@@ -2831,8 +2833,8 @@ impl FleetRuntime {
     ///
     /// # Errors
     /// [`ReleaseBreakerError::UnknownRobot`] for a robot this fleet does not
-    /// hold, and [`ReleaseBreakerError::NotTripped`] for one whose breaker holds
-    /// nothing back.
+    /// hold, and [`ReleaseBreakerError::NotTripped`] for one that none of
+    /// these holds back.
     pub async fn release_breaker(&mut self, robot: Uuid) -> Result<u32, ReleaseBreakerError> {
         let mut handles = self.handles.iter();
         let handle = handles.find(|h| h.robot_id == robot);

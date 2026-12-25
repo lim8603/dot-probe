@@ -1024,13 +1024,13 @@ pub struct DoorClosed {
     pub door: String,
 }
 
-/// Answer to `POST /robots/{id}/breaker/release`: the robot whose tripped
-/// circuit breaker a person released.
+/// Answer to `POST /robots/{id}/breaker/release`: the robot a person let go.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct BreakerReleased {
     /// The robot.
     pub robot_id: Uuid,
-    /// The failures in a row it had when released.
+    /// The failures in a row it had when released: fewer than trip the breaker
+    /// where something else held it.
     pub failures: u32,
 }
 

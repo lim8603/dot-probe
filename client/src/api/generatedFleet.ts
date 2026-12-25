@@ -490,10 +490,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /robots/{id}/breaker/release` — a person who has seen to why a robot
-         *     kept failing its work releases its tripped circuit breaker: it is offered
-         *     work again and its `robot_circuit_breaker_tripped` alarm clears. Any access
-         *     token.
+         * `POST /robots/{id}/breaker/release` — a person who has seen to the robot lets
+         *     it go from whichever of these holds it: a tripped circuit breaker
+         *     (`robot_circuit_breaker_tripped`), a place that is not believed until a person
+         *     has seen to it (`robot_position_implausible` at `Danger`), a stop for moving
+         *     with no order (`robot_task_mismatch` with `moved_m`). It is offered work again
+         *     and the alarm clears. A robot that still reports work that is not its own
+         *     stays stopped until it no longer does. Any access token.
          */
         post: operations["release_breaker_doc"];
         delete?: never;
@@ -794,14 +797,12 @@ export interface components {
             /** @description Quarantine was on. */
             on: boolean;
         };
-        /**
-         * @description Answer to `POST /robots/{id}/breaker/release`: the robot whose tripped
-         *     circuit breaker a person released.
-         */
+        /** @description Answer to `POST /robots/{id}/breaker/release`: the robot a person let go. */
         BreakerReleased: {
             /**
              * Format: int32
-             * @description The failures in a row it had when released.
+             * @description The failures in a row it had when released: fewer than trip the breaker
+             *     where something else held it.
              */
             failures: number;
             /**
@@ -4274,7 +4275,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The robot's circuit breaker has not tripped */
+            /** @description Nothing a person releases holds the robot: no tripped breaker, no place in doubt until a person has seen to it, no stop for moving with no order */
             409: {
                 headers: {
                     [name: string]: unknown;
