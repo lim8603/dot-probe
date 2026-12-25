@@ -58,6 +58,11 @@ async fn a_robot_drives_on_through_a_fleet_restart() {
             robot.events().last_node_id == "N3"
         })
         .await;
+    let (_, row) = bench.ledger.under_way().next().expect("a row");
+    assert!(
+        row.contains(r#""route":["N0","N1""#),
+        "the ledger holds the way the robot was sent: {row}"
+    );
     bench.cut_fleet();
     bench.pass(GONE).await;
     assert!(!bench.is_completed("O-1"));

@@ -1053,6 +1053,11 @@ impl FleetCore {
 
     /// Confirm a dispatched task was accepted: move it `Pending → Assigned →
     /// Dispatched` and record which robot is executing it (for hard cancel).
+    ///
+    /// The robot's report that it runs the task can be read before its answer, and
+    /// moves and binds the task by itself (see [`Self::reconcile_mission_progress`]).
+    /// The route sent is noted then too, while the task is that robot's on the try
+    /// the route was planned for: the report does not say it.
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
         self.refusals.remove(&task_uuid);
         if let Some(boot) = self.robot_boot.get(&robot_id) {
@@ -1089,18 +1094,29 @@ impl FleetCore {
             .route_heads
             .get(&robot_id)
             .filter(|head| head.task == task_uuid)
-            .and_then(|head| Some((self.routes.get(&robot_id)?.clone(), head.sent.clone())));
-        if let Some(task) = self.find_task_mut(task_uuid)
-            && task.assign().is_ok()
-        {
+            .and_then(|head| {
+                let route = self.routes.get(&robot_id).filter(|r| !r.is_empty())?;
+                Some((route.clone(), head.sent.clone(), head.attempt))
+            });
+        let bound = self.task_robot.get(&task_uuid) == Some(&robot_id);
+        let Some(task) = self.find_task_mut(task_uuid) else {
+            return;
+        };
+        let assigned = task.assign().is_ok();
+        if assigned {
             let _ = task.dispatch();
-            if let Some((route, sent)) = planned.filter(|(route, _)| !route.is_empty()) {
-                task.record_sent_route(route, sent);
-            }
+        }
+        let at_work = bound && task.state() == TaskState::InProgress;
+        if let Some((route, sent, attempt)) = planned
+            && (assigned || at_work && attempt == task.attempt())
+        {
+            task.record_sent_route(route, sent);
+        }
+        let robots = &self.mission_robot;
+        self.never_picked_up
+            .retain(|drop| robots.get(drop) != Some(&robot_id));
+        if assigned {
             self.task_robot.insert(task_uuid, robot_id);
-            let robots = &self.mission_robot;
-            self.never_picked_up
-                .retain(|drop| robots.get(drop) != Some(&robot_id));
             // First accepted dispatch binds the mission to this robot; later
             // legs follow it (`or_insert` — the binding never moves mid-mission).
             // The entry may already be set if the order pinned a robot at intake;

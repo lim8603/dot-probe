@@ -1,15 +1,15 @@
 use super::super::tests::{
     alarm_on, core_at_dock, core_with_detour, core_with_ports, core_with_world, dispatched_route,
-    event_names, facing_back, handed_over, input, labelled_port, loader, nav_mission_to, node,
-    refusal, rejoin_core, rejoins_to, square_zone, steps_order, task_spec, tick, two_way,
-    with_serial, with_upstream,
+    driving, event_names, facing_back, handed_over, input, labelled_port, loader, nav_mission_to,
+    node, refusal, rejoin_core, rejoins_to, square_zone, steps_order, task_spec,
+    through_the_ledger, tick, two_way, with_serial, with_upstream,
 };
 use super::super::{
     CONTRACT_VERSION, CancelKind, DEFAULT_MAX_LIVE_ORDERS, DEFAULT_TICK_DT_MS,
     DISPATCH_REFUSED_CODE, FleetCore, HostOrderState, MissionState, OrderState, Overrides,
     ParkMove, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
-    REJOIN_AFTER_AUTO_MS, RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding, TickDecision,
-    Uuid,
+    REJOIN_AFTER_AUTO_MS, RobotInput, RouteGraph, STRANDED_ON_LINK_CODE, TaskBinding, TaskState,
+    TickDecision, Uuid,
 };
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
@@ -983,4 +983,90 @@ fn a_rejoin_not_taken_is_not_sent_again_onto_a_held_node() {
     let held = tick(&mut core, &robots);
     assert_eq!(rejoins_to(&held, robot), 0, "{held:?}");
     assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+}
+
+/// The robot at `x` is sent on work and says it drives it before its answer to the
+/// dispatch is in: the two travel apart. Returns the task and the route it was sent.
+fn at_work_unanswered(core: &mut FleetCore, robot: Uuid, x: f64) -> (Uuid, Vec<String>) {
+    let mut sent = core.begin_tick(&[input(robot, x, 0.0, true)]).dispatches;
+    core.finish_tick();
+    let sent = sent.remove(0);
+    core.begin_tick(&[driving(robot, x, sent.task_uuid)]);
+    let state = core.find_task(sent.task_uuid).unwrap().state();
+    assert_eq!(state, TaskState::InProgress);
+    (sent.task_uuid, sent.spec.route)
+}
+
+/// The route goes with the work into the ledger all the same, and a restart takes it
+/// back rather than call the drive off.
+#[test]
+fn work_reported_before_its_answer_keeps_the_route_it_was_sent() {
+    let mut core = core_with_world();
+    let _host = with_upstream(&mut core, "MES-LATE");
+    let robot = Uuid::new_v4();
+    let (task, route) = at_work_unanswered(&mut core, robot, 0.0);
+    core.confirm_dispatch(task, robot);
+    core.finish_tick();
+    assert_eq!(core.find_task(task).unwrap().route(), route);
+
+    let at_work = driving(robot, 0.0, task);
+    let mut after = core_with_world();
+    after.restore(through_the_ledger(&core, std::slice::from_ref(&at_work)));
+    after.begin_tick(&[at_work]);
+    assert_eq!(after.route_of(robot), Some(route.as_slice()));
+}
+
+/// Work sent again by another way keeps the way of the try under way, not the first's.
+#[test]
+fn work_sent_again_and_reported_before_its_answer_keeps_the_route_of_that_try() {
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    let robot = Uuid::new_v4();
+    let (_, first) = at_work_unanswered(&mut core, robot, 0.0);
+    core.find_task_mut(task)
+        .unwrap()
+        .record_route(first.clone());
+    core.clear_route(robot);
+    core.task_robot.remove(&task);
+    core.find_task_mut(task).unwrap().go_again();
+
+    let (_, second) = at_work_unanswered(&mut core, robot, 10.0);
+    assert_ne!(first, second);
+    core.confirm_dispatch(task, robot);
+    assert_eq!(core.find_task(task).unwrap().route(), second);
+}
+
+/// An answer that comes late says nothing of work that ended, that another robot has,
+/// or that is on another try than the route held is for.
+#[test]
+fn a_late_answer_leaves_the_route_of_other_work_alone() {
+    let robot = Uuid::new_v4();
+    for case in ["done", "cancelled", "another robot's", "on its next try"] {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("B");
+        core.submit_mission(mission).unwrap();
+        at_work_unanswered(&mut core, robot, 0.0);
+        let kept = vec!["M".to_owned(), "B".to_owned()];
+        let held = core.find_task_mut(task).unwrap();
+        held.record_route(kept.clone());
+        match case {
+            "done" => held.reconcile_state(TaskState::Completed),
+            "cancelled" => held.reconcile_state(TaskState::Cancelled),
+            "on its next try" => {
+                held.go_again();
+                held.reconcile_state(TaskState::InProgress);
+            }
+            _ => {
+                core.task_robot.insert(task, Uuid::new_v4());
+            }
+        }
+        let state = core.find_task(task).unwrap().state();
+        let holder = core.task_robot.get(&task).copied();
+        core.confirm_dispatch(task, robot);
+        let after = core.find_task(task).unwrap();
+        assert_eq!(after.route(), kept, "{case}");
+        assert_eq!(after.state(), state, "{case}");
+        assert_eq!(core.task_robot.get(&task).copied(), holder, "{case}");
+    }
 }
