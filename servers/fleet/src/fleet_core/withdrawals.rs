@@ -574,21 +574,25 @@ impl FleetCore {
     /// no robot is at any more, their payload where it is by now. A payload its robot took
     /// on in a pick it did not finish is remembered aboard, as one it finished taking on is.
     /// Returns the interrupts to deliver.
+    ///
+    /// Every hold is asked after, withdrawn or not: the upstream may withdraw one in the very
+    /// tick its robot is first heard off the step, with how that ended still to come.
     pub(super) fn end_withdrawn_holds(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
-        if !self.held.values().any(|hold| hold.withdrawn) {
-            return Vec::new();
-        }
         let mut held = std::mem::take(&mut self.held);
         let mut over: HashSet<MissionId> = HashSet::new();
-        for (mission, hold) in held.iter_mut().filter(|(_, hold)| hold.withdrawn) {
+        for (mission, hold) in &mut held {
             let heard = self.hear_of_held(*mission, hold.robot, inputs);
             let still = matches!(heard, Heard::Nothing | Heard::OnIt);
             let word_to_come = std::mem::replace(&mut hold.word_to_come, still);
-            if !still && (matches!(heard, Heard::NeverMore) || !word_to_come) {
+            let settled = matches!(heard, Heard::NeverMore) || !word_to_come;
+            if hold.withdrawn && !still && settled {
                 over.insert(*mission);
             }
         }
         self.held = held;
+        if over.is_empty() {
+            return Vec::new();
+        }
         // The last received first, as `settle_withdrawals` ends them.
         let orders: Vec<(OrderId, String, Vec<MissionId>)> = self
             .orders
@@ -636,9 +640,18 @@ impl FleetCore {
         if self.may_be_had(mission) {
             return Heard::OnIt;
         }
-        // Held for no robot, as an order put aside before any took it.
+        let of_it = |task| self.mission_of_task(task) == Some(mission);
+        // Held for no robot, as an order put aside before any was known to take it: one may
+        // have, its answer lost.
         if robot.is_nil() {
-            return Heard::WithoutIt;
+            let has_it = |i: &RobotInput| {
+                i.said_on().is_some_and(of_it) && !self.never_says(i.robot_id, Some(i))
+            };
+            return if inputs.iter().any(has_it) {
+                Heard::OnIt
+            } else {
+                Heard::WithoutIt
+            };
         }
         let input = inputs.iter().find(|i| i.robot_id == robot);
         if self.never_says(robot, input) {
@@ -647,7 +660,6 @@ impl FleetCore {
         let Some(input) = input.filter(|i| i.heard && !i.silent && !i.settling) else {
             return Heard::Nothing;
         };
-        let of_it = |task| self.mission_of_task(task) == Some(mission);
         if input.said_on().is_some_and(of_it) {
             Heard::OnIt
         } else if self.may_work_unsaid(input) {

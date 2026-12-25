@@ -162,7 +162,7 @@ pub struct Hold {
     /// with it move the payload.
     #[serde(default)]
     pub withdrawn: bool,
-    /// The robot was on the work, or not heard, when last asked for that. How its step
+    /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
     pub word_to_come: bool,
