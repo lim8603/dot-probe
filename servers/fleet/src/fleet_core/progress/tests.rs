@@ -8,6 +8,7 @@ use super::super::{
     REJOIN_AFTER_AUTO_MS, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid,
 };
 use crate::mission::{Mission, MissionSpec};
+use crate::place_check::PlaceMotion;
 use crate::task::{Task, TaskDag};
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
@@ -600,6 +601,39 @@ fn the_restart_window_leaves_a_move_a_heard_robot_came_back_without() {
         core.watch_lost_moves(std::slice::from_ref(&back));
         assert_ne!(core.wait_moves[&robot].task, task, "{restart_window_ms}");
     }
+}
+
+/// A robot that drives on with no word of the fleet's move has not lost it, however long
+/// that takes. The window counts from where it stands.
+#[test]
+fn a_move_is_not_taken_for_lost_while_its_robot_drives() {
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+    core.wait_moves.insert(
+        robot,
+        ParkMove {
+            task,
+            node: "B".to_owned(),
+            accepted: true,
+            keeps_off_ends: false,
+            aside: false,
+        },
+    );
+    let mut says = full_fidelity(robot, 0.0);
+    says.placing.motion = PlaceMotion::MovesUnsaid;
+    for _ in 0..5 {
+        core.watch_lost_moves(std::slice::from_ref(&says));
+        core.clock.advance(900).unwrap();
+    }
+    says.placing.motion = PlaceMotion::Stands;
+    core.watch_lost_moves(std::slice::from_ref(&says));
+    core.clock.advance(900).unwrap();
+    core.watch_lost_moves(std::slice::from_ref(&says));
+    assert_eq!(core.wait_moves[&robot].task, task);
+    core.clock.advance(100).unwrap();
+    core.watch_lost_moves(std::slice::from_ref(&says));
+    assert_ne!(core.wait_moves[&robot].task, task);
 }
 
 /// A move of the fleet's own that takes the place of another, here one

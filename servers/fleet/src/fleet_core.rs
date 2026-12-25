@@ -2714,6 +2714,9 @@ pub struct FleetCore {
     /// Missions whose robot reports none of their work, with the sim time that
     /// was first seen. See [`watch_lost_work`](Self::watch_lost_work).
     lost_work: HashMap<MissionId, u64>,
+    /// The robots that drive with no word of their work, or did lately. See
+    /// [`note_unsaid_drives`](Self::note_unsaid_drives).
+    unsaid_drives: HashMap<Uuid, withdrawals::UnsaidDrive>,
     /// Robots that took a move of the fleet's own and report none of it, with
     /// that move's id and the sim time that was first seen: each move gets a
     /// claim window of its own. See [`watch_lost_moves`](Self::watch_lost_moves).

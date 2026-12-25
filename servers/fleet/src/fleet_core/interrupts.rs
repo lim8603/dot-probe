@@ -576,7 +576,8 @@ impl FleetCore {
     /// tick reads it. A report taken in before the doubt reads steady: over a
     /// link quiet for less than the offline threshold it says nothing of a
     /// dispatch still on its way, and the work given to another would run
-    /// twice. Being on the work counts whenever the robot is heard.
+    /// twice. Nor does it count while the robot may be on the work and not say so
+    /// ([`Self::may_work_unsaid`]). Being on the work counts whenever the robot is heard.
     ///
     /// Work a restart read back waits for its robot to connect and report again, however
     /// long that takes: as with no restart, only the robot can say it does not have it.
@@ -611,7 +612,9 @@ impl FleetCore {
                 heard.push((*task, *robot, true));
             } else if input.silent || input.settling {
                 self.unanswered_doubted.insert(*task);
-            } else if self.unanswered_doubted.contains(task) || steady_since {
+            } else if (self.unanswered_doubted.contains(task) || steady_since)
+                && !self.may_work_unsaid(input)
+            {
                 heard.push((*task, *robot, false));
             }
         }

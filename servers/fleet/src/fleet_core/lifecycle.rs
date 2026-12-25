@@ -210,7 +210,9 @@ impl FleetCore {
     }
 
     /// Drop the restored missions that ended or that a robot reclaimed, and once
-    /// the claim window closes fail the rest.
+    /// the claim window closes fail the rest. Those of a robot heard to drive with no word
+    /// of its work wait until it has stood as long as lost work takes to be lost: it may be
+    /// on them ([`Self::may_work_unsaid`]).
     pub(super) fn settle_unclaimed_work(&mut self, inputs: &[RobotInput]) {
         let Some(mut unclaimed) = self.unclaimed.take() else {
             return;
@@ -229,8 +231,17 @@ impl FleetCore {
             self.unclaimed = Some(unclaimed);
             return;
         }
+        let may_be_on_it =
+            |(_, robot): &(MissionId, Option<Uuid>)| robot.is_some_and(|r| self.drove_unsaid(r));
+        let (waits, mut lost): (Vec<_>, Vec<_>) =
+            unclaimed.missions.into_iter().partition(may_be_on_it);
+        if !waits.is_empty() {
+            self.unclaimed = Some(UnclaimedWork {
+                missions: waits.into_iter().collect(),
+                ..unclaimed
+            });
+        }
         // Sorted: the emitted event order must not depend on `HashMap` order.
-        let mut lost: Vec<(MissionId, Option<Uuid>)> = unclaimed.missions.into_iter().collect();
         lost.sort_unstable_by_key(|(mission, _)| mission.as_uuid());
         for (mission, robot) in lost {
             self.end_unclaimed_mission(mission, robot, inputs, UNCLAIMED);

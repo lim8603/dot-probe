@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::{
     CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HeldOutcome, Interrupt,
-    InterruptIntent, Mission, MissionId, PayloadPlace, RobotInput, RobotTaskEvent, TaskId,
+    InterruptIntent, Mission, MissionId, PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId,
     TaskState, capability, stands_still,
 };
 use crate::place_check::PlaceMotion;
@@ -46,6 +46,15 @@ struct Out {
     /// Since when (sim ms) the robot is heard without it.
     #[serde(skip)]
     without_since_ms: Option<u64>,
+}
+
+/// A robot that drives, or did just now, with no word of any work the fleet has for it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct UnsaidDrive {
+    /// Since when (sim ms).
+    since: u64,
+    /// When (sim ms) it was last heard to drive so.
+    last: u64,
 }
 
 /// What a robot is heard to say of a task taken away from it.
@@ -90,6 +99,7 @@ impl FleetCore {
                 unsaid: false,
             };
             let bound = self.mission_robot.get(&mission).copied();
+            let mut routes = Vec::new();
             for (task, robot, started) in self.stop_tasks_out(mission) {
                 // A robot that tells its own work is bound to no task after a restart
                 // before it is heard; the mission names it.
@@ -97,7 +107,7 @@ impl FleetCore {
                     withdrawn.unsaid = true;
                     continue;
                 };
-                self.end_route(robot, task);
+                routes.push((robot, task));
                 if self.read_back.contains_key(&task) {
                     self.await_word_of(robot);
                 }
@@ -115,8 +125,66 @@ impl FleetCore {
             }
             tracing::info!(%mission, ?cause, out = withdrawn.out.len(), "work taken away: its order waits for the robot's word");
             self.withdrawn.insert(mission, withdrawn);
+            // Only now: the way each may drive is kept by the work it may still have.
+            for (robot, task) in routes {
+                self.end_route(robot, task);
+            }
         }
         Some(interrupts)
+    }
+
+    /// Whether `input`'s robot may be doing work it leaves out: it moves, and names none
+    /// the fleet has for it. What it does not say is then no word that it is off the work;
+    /// it is once the robot stands.
+    ///
+    /// Every judgement that takes work from a robot for its silence asks this first, so
+    /// none hands the work on, ends its order or lets its way go while another waits.
+    pub(super) fn may_work_unsaid(&self, input: &RobotInput) -> bool {
+        let moves = !stands_still(input) || input.placing.motion != PlaceMotion::Stands;
+        let of_the_fleets = |task| self.reported_task_variant(input.robot_id, task).is_none();
+        moves && !input.said_on().is_some_and(of_the_fleets)
+    }
+
+    /// Notes which robots of `inputs` drive with no word of any work of the fleet's (see
+    /// [`Self::may_work_unsaid`]). One that stops is noted until it has stood for the window
+    /// that takes lost work for lost.
+    pub(super) fn note_unsaid_drives(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        for input in inputs.iter().filter(|i| i.heard && !i.silent) {
+            let robot = input.robot_id;
+            if self.may_work_unsaid(input) {
+                let since = self.unsaid_drives.get(&robot).map_or(now, |d| d.since);
+                let drive = UnsaidDrive { since, last: now };
+                self.unsaid_drives.insert(robot, drive);
+            } else if input.said_on().is_some() {
+                self.unsaid_drives.remove(&robot);
+            }
+        }
+        let window = self.lost_work_window_ms;
+        self.unsaid_drives
+            .retain(|_, drive| now.saturating_sub(drive.last) < window);
+    }
+
+    /// Whether `robot` drives with no word of its work, or has not stood since for the
+    /// window that takes lost work for lost.
+    pub(super) fn drove_unsaid(&self, robot: Uuid) -> bool {
+        self.unsaid_drives.contains_key(&robot)
+    }
+
+    /// Whether `robot` has driven with no word of its work for longer than any drive is
+    /// left unsaid by a slip: for the watch on a robot that moves on its own, it has none.
+    /// Else one that never stands would keep its work, and no person would hear of it.
+    pub(super) fn drives_unsaid_for_long(&self, robot: Uuid) -> bool {
+        let drive = self.unsaid_drives.get(&robot);
+        drive.is_some_and(|d| d.last.saturating_sub(d.since) >= self.lost_work_window_ms)
+    }
+
+    /// Whether a robot heard may still drive the way it was let drive for `task`, though it
+    /// does not name the task: an order waits for its word of it, or the robot `moves` with
+    /// no word of its work and the task is out with it or was called off.
+    pub(super) fn may_drive_unsaid(&self, task: Uuid, moves: bool) -> bool {
+        let undone = |t: &Task| Self::is_out(t) || t.state() == TaskState::Cancelled;
+        self.is_withdrawn_out(task) || moves && self.find_task(task).is_some_and(undone)
     }
 
     /// Those of `missions` that have not ended.
@@ -333,8 +401,9 @@ impl FleetCore {
     /// A robot heard without it and with no word of how it ended is taken not to have it
     /// after the window that takes lost work for lost ([`Self::watch_lost_work`]), or at
     /// once where it says it runs in another boot than it took the task in. Not while it
-    /// moves: it may well do the work and not say so. The window counts from where it
-    /// stands, a robot told to stand for that ([`Self::watch_uncommanded`]) too.
+    /// may be doing the work and not say so ([`Self::may_work_unsaid`]). The window counts
+    /// from where it stands, a robot told to stand for that
+    /// ([`Self::watch_uncommanded`]) too.
     fn hear_of(&self, task: Uuid, out: &mut Out, inputs: &[RobotInput]) -> Heard {
         let now = self.clock.sim_time_ms();
         let for_ms = |since: u64| now.saturating_sub(since);
@@ -353,8 +422,7 @@ impl FleetCore {
             out.without_since_ms = None;
             return Heard::OnIt;
         }
-        let moves = !stands_still(input) || input.placing.motion != PlaceMotion::Stands;
-        if input.settling || moves {
+        if input.settling || self.may_work_unsaid(input) {
             out.without_since_ms = None;
             return Heard::Nothing;
         }
