@@ -358,8 +358,11 @@ impl RobotSession {
     /// Records a link drop when `state` ends a gap of [`LINK_DROP_GAP`] or more
     /// since the report before, with where and how the robot was last heard;
     /// called before `state` is folded in, while the snapshot still holds that.
+    /// A gap marks a spot on the map: one of a robot that never said where it
+    /// stands is not recorded, and one heard again not localized is taken to be
+    /// where it was.
     fn note_link_drop(&mut self, state: &RobotStateUpdated) {
-        let Some(heard) = self.last_heard else {
+        let (Some(heard), Some(from)) = (self.last_heard, self.snapshot.last_place) else {
             return;
         };
         let gap = clock::since(heard);
@@ -371,8 +374,12 @@ impl RobotSession {
             robot_id: self.snapshot.robot_id,
             started_wall_ms: clock::wall_ms().saturating_sub(gap_ms),
             duration: gap,
-            from: (self.snapshot.x, self.snapshot.y),
-            to: (state.x, state.y),
+            from,
+            to: if state.localized {
+                (state.x, state.y)
+            } else {
+                from
+            },
             link_before: self.snapshot.link.clone(),
         });
     }
@@ -1177,6 +1184,30 @@ mod tests {
             "the link as last heard before the gap"
         );
         assert!(session.take_link_drops().is_empty(), "taken once");
+    }
+
+    /// A gap is marked where the robot last said it stood, not at the origin it
+    /// says while it is not localized, and nowhere before it ever said.
+    #[test]
+    fn a_link_drop_of_a_robot_not_localized_is_marked_where_it_stood() {
+        let (mut session, _events, states) = session();
+        let robot = session.robot_id();
+        let mut hears = |x: f64, localized: bool| {
+            session.last_heard = session
+                .last_heard
+                .and_then(|at| at.checked_sub(LINK_DROP_GAP + Duration::from_millis(500)));
+            let run = probe_fleet_interface::RobotRunState::Idle;
+            let mut state = RobotStateUpdated::new(robot, x, 0.0, 0.0, run);
+            state.localized = localized;
+            states.send(state).unwrap();
+            session.reconcile();
+            let drops = session.take_link_drops();
+            drops.iter().map(|d| (d.from.0, d.to.0)).collect::<Vec<_>>()
+        };
+        assert_eq!(hears(0.0, false), []);
+        assert_eq!(hears(4.0, true), [], "it never said where it stood");
+        assert_eq!(hears(0.0, false), [(4.0, 4.0)]);
+        assert_eq!(hears(9.0, true), [(4.0, 9.0)]);
     }
 
     /// An adapter that dropped its sender will never report again; waiting out
