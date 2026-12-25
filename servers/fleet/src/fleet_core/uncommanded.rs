@@ -9,7 +9,7 @@
 
 use super::traffic::{said_next_for, said_speed};
 use super::{
-    BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, RobotInput,
+    BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, LinkShape, RobotInput,
     STANDING_MPS, Uuid, alarm_params, stands_still,
 };
 use crate::drive_shadow::ON_LINK_M;
@@ -49,15 +49,59 @@ const SET_RIGHT_M: f64 = 0.2;
 pub(super) struct Uncommanded {
     /// Since when (sim ms) it has none.
     since: u64,
-    /// How long (sim ms) from then it takes to drive out the link it was on, while it names
-    /// the work it was told to stop (see [`FleetCore::drives_out_ms`]).
-    drives_out: u64,
+    /// The link it was on then, where it named work it was told to stop.
+    drives_out: Option<DrivesOut>,
     /// Where it stood, and where it was last seen (m); `None` while its place does not tell.
     seen: Option<Seen>,
     /// How it has moved since.
     moves: Option<Moves>,
     /// Found moving on its own.
     pub(super) stray: Option<Stray>,
+}
+
+/// The link a robot was on as it was told to stop. One that stops on no link drives it out
+/// first, for as long as it takes: other robots, a person or its own pace may hold it up on
+/// the way. The way is kept from others while the robot names its work.
+#[derive(Debug, Clone)]
+struct DrivesOut {
+    task: Uuid,
+    link: LinkShape,
+    /// How far (m) along the link it has come.
+    along: f64,
+    /// Until when (sim ms) it may still move for that.
+    until: u64,
+}
+
+impl DrivesOut {
+    /// Takes in where `input`'s robot, which names `executing` as its work, is at `now`. On
+    /// its way to the end of the link it has time from now on; off that way, or off the
+    /// work, what is left of the time to stand in. While its place does not tell it has the
+    /// time the rest of the link takes at the speed it last said there.
+    fn takes(&mut self, input: &RobotInput, executing: Option<Uuid>, now: u64) {
+        let stands_by = now + GRACE_MS;
+        if executing != Some(self.task) {
+            self.until = self.until.min(stands_by);
+            return;
+        }
+        let Some((x, y)) = input.place_now() else {
+            return;
+        };
+        let (off, along) = self.link.place(x, y);
+        if off > ON_LINK_M || along < self.along - MOVED_M {
+            self.until = self.until.min(stands_by);
+            return;
+        }
+        self.along = self.along.max(along);
+        let mps = said_speed(input).filter(|mps| *mps >= STANDING_MPS);
+        let left_s = mps.map_or(0.0, |mps| (self.link.length - along).max(0.0) / mps);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the way along one link, at no slower than a robot stands"
+        )]
+        let link_takes = (left_s * 1_000.0) as u64;
+        self.until = stands_by + link_takes;
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -108,7 +152,7 @@ impl Stray {
 }
 
 impl Uncommanded {
-    fn new(now: u64, drives_out: u64) -> Self {
+    fn new(now: u64, drives_out: Option<DrivesOut>) -> Self {
         Self {
             since: now,
             drives_out,
@@ -245,7 +289,7 @@ impl FleetCore {
         let watch = self
             .uncommanded
             .entry(robot)
-            .or_insert_with(|| Uncommanded::new(now, 0));
+            .or_insert_with(|| Uncommanded::new(now, None));
         watch.stray.get_or_insert(stray);
     }
 
@@ -298,20 +342,21 @@ impl FleetCore {
                 return None;
             }
             let at = input.place_now();
-            let known = self.uncommanded.get(&robot).map(|watch| watch.drives_out);
-            let drives_out = known.unwrap_or_else(|| {
-                let task = executing.and_then(|task| self.drives_out_ms(input, task));
-                task.unwrap_or(0)
-            });
+            let drives_out = executing
+                .filter(|_| !self.uncommanded.contains_key(&robot))
+                .and_then(|task| self.drives_out(input, task));
             let grace = executing.map_or(GRACE_MS, |task| {
-                let stops = self.stop_grace_ms(robot, task);
-                stops.max(STOPPING_GRACE_MS).max(drives_out)
+                self.stop_grace_ms(robot, task).max(STOPPING_GRACE_MS)
             });
             let watch = self
                 .uncommanded
                 .entry(robot)
                 .or_insert_with(|| Uncommanded::new(now, drives_out));
-            if now.saturating_sub(watch.since) < grace {
+            let still_drives_out = watch.drives_out.as_mut().is_some_and(|out| {
+                out.takes(input, executing, now);
+                now < out.until
+            });
+            if still_drives_out || now.saturating_sub(watch.since) < grace {
                 watch.starts_from(at);
                 return None;
             }
@@ -337,30 +382,37 @@ impl FleetCore {
         })
     }
 
-    /// How long (sim ms) `input`'s robot, told to stop `task`, takes to the end of the link
-    /// it is on, and to stand there: a make that stops on no link drives it out. `None`
-    /// where it does not say which link that is, or how fast it goes.
-    fn drives_out_ms(&self, input: &RobotInput, task: Uuid) -> Option<u64> {
+    /// The link `input`'s robot, told to stop `task`, is on by its word: the one to the node
+    /// it says it drives to next, on the way it was sent. `None` where it does not say, was
+    /// not let drive to that node, or joins that way along no link.
+    fn drives_out(&self, input: &RobotInput, task: Uuid) -> Option<DrivesOut> {
         let robot = input.robot_id;
         let its = self.route_heads.get(&robot).map(|head| head.task) == Some(task);
-        let route = self.routes.get(&robot).filter(|_| its).or_else(|| {
+        let held = self.routes.get(&robot).filter(|_| its).map(|route| {
+            let release = self.releases.get(&robot);
+            (route, release.map_or(usize::MAX, |release| release.until))
+        });
+        let (route, until) = held.or_else(|| {
             let kept = self.unheard_ways.get(&robot);
-            kept.filter(|way| way.task == task).map(|way| &way.route)
+            let kept = kept.filter(|way| way.task == task);
+            kept.map(|way| (&way.route, way.until))
         })?;
-        let next = said_next_for(input, task)?;
-        let from = route.get(next.checked_sub(1)?)?;
-        let shape = self.world.as_ref()?.graph.shape(from, route.get(next)?)?;
-        let (x, y) = input.place_now()?;
-        let (off, along) = shape.place(x, y);
-        let mps = said_speed(input).filter(|mps| *mps >= STANDING_MPS)?;
-        let seconds = (off <= ON_LINK_M).then_some((shape.length - along).max(0.0) / mps)?;
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the way along one link, at no slower than a robot stands"
-        )]
-        let ms = (seconds * 1_000.0) as u64;
-        Some(ms + GRACE_MS)
+        let next = said_next_for(input, task).filter(|next| *next <= until)?;
+        let to = route.get(next)?;
+        let world = self.world.as_ref()?;
+        let link = if let Some(before) = next.checked_sub(1) {
+            world.graph.shape(&route[before], to)
+        } else {
+            let (x, y) = input.place_now()?;
+            let on = world.link_onto(&world.spot(x, y, false), to)?;
+            world.graph.shape(&on.link.0, &on.link.1)
+        };
+        Some(DrivesOut {
+            task,
+            link: link?.clone(),
+            along: 0.0,
+            until: 0,
+        })
     }
 
     /// What the alarm says of `robot`, which came `far` m from `from`.

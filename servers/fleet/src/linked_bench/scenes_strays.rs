@@ -217,6 +217,44 @@ async fn a_robot_that_drives_on_after_the_cancel_it_answered_is_stopped() {
     assert!(stands(&mut bench, &robot).await);
 }
 
+/// A robot that stops only on nodes is told to cancel, and is held up for a while on its way
+/// to the next, by a person or by nothing it tells of. It goes on there, and is not taken for
+/// one that drives with no order.
+#[tokio::test(start_paused = true)]
+async fn a_robot_held_up_on_its_way_to_stop_is_let_go_on() {
+    for speed_unsaid in [false, true] {
+        let log = Log::new();
+        let spec = VdaSpec {
+            cancels_at_node: true,
+            ..VdaSpec::new("VDA-01", ASIDE)
+        };
+        let robot = VdaRobot::new(&spec, &log);
+        if speed_unsaid {
+            robot.leaves_out_its_speed();
+        }
+        let (mut bench, _) = both_standing(Arc::new(robot.clone()), log).await;
+        bench.submit(pinned("O-1", &robot, "X"));
+        bench
+            .until(PATIENCE, "it is under way", |_| {
+                robot.standing().0 > ASIDE.0 + 5.0
+            })
+            .await;
+        bench.withdraw("O-1");
+        bench.pass(Duration::from_secs(2)).await;
+        robot.pause_by_hand(true);
+        bench.pass(Duration::from_secs(45)).await;
+        robot.pause_by_hand(false);
+        while (robot.standing().0 - FAR.0).abs() > 0.5 {
+            bench.tick().await;
+            assert_eq!(found_out(&bench, robot.id()), None);
+        }
+        bench.pass(Duration::from_secs(20)).await;
+        assert_eq!(found_out(&bench, robot.id()), None);
+        let gone = [ASIDE, FAR].map(|at| robot.standing().0 - at.0);
+        assert!(gone[1].abs() < 0.5, "it stands at the node: {gone:?}");
+    }
+}
+
 /// A robot says it took the pause, and drives on over the crossing. The alarm stays, and
 /// no other is let onto the crossing while the robot is on its way there.
 #[tokio::test(start_paused = true)]

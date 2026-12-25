@@ -434,11 +434,17 @@ impl FleetCore {
     pub fn known_of(&self, robot: Uuid) -> Known {
         let place = self.place_kept(robot);
         let place = place.filter(|_| !self.places_unsure.contains(&robot));
-        let way = self.way_let(robot);
-        let way = way.map_or_else(Vec::new, |way| self.stretches_of(way));
+        let let_drive = self.way_let(robot).unwrap_or_default();
+        let way = self.stretches_of(let_drive);
+        let way_untold = !self.draws(let_drive);
         let untold = self.place_doubts_untold.contains(&robot);
         let doubt = self.place_doubts.get(&robot).filter(|_| untold).cloned();
-        Known { place, way, doubt }
+        Known {
+            place,
+            way,
+            way_untold,
+            doubt,
+        }
     }
 
     /// The nodes of the way `robot` may be driving: the whole route held for it, or the way
@@ -450,6 +456,15 @@ impl FleetCore {
             .get(&robot)
             .or_else(kept)
             .map(std::vec::Vec::as_slice)
+    }
+
+    /// Whether the world in force holds all of `way`: every node, and a link for each hop.
+    fn draws(&self, way: &[String]) -> bool {
+        let Some(world) = &self.world else {
+            return way.is_empty();
+        };
+        let mut hops = way.windows(2);
+        world.knows(way) && hops.all(|hop| world.graph.shape(&hop[0], &hop[1]).is_some())
     }
 
     /// The floor under `way`, its nodes and the links between them; empty with no world.

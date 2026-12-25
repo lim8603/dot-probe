@@ -48,6 +48,8 @@ pub(super) struct VdaSpec {
     pub(super) most_nodes: Option<usize>,
     /// Its charge at the start, %.
     pub(super) charge: f64,
+    /// Told to cancel, it goes on to the next node and stops there.
+    pub(super) cancels_at_node: bool,
 }
 
 impl VdaSpec {
@@ -60,6 +62,7 @@ impl VdaSpec {
             lag: Duration::from_millis(100),
             most_nodes: None,
             charge: 100.0,
+            cancels_at_node: false,
         }
     }
 }
@@ -122,7 +125,9 @@ impl VdaRobot {
              serial_number = \"{serial}\"\nstart = {{ x = {x:.3}, y = {y:.3}, map = \"{MAP}\" }}\n\
              maps = [{{ id = \"{MAP}\", version = \"1\" }}]\n\
              maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n\
-             start_charge = {charge:.1}\ncharge_per_second = {CHARGES}\n"
+             start_charge = {charge:.1}\ncharge_per_second = {CHARGES}\n\
+             cancels_at_node = {}\n",
+            spec.cancels_at_node
         );
         let mut roster = Roster::parse(&roster, std::path::Path::new(".")).expect("a roster");
         Self {

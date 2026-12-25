@@ -254,11 +254,35 @@ fn a_robot_where_it_was_known_is_believed_at_once() {
         let heard = robot.hear();
         assert_eq!((heard.unsure, heard.doubt), (None, None), "{place:?}");
     }
-    // One under way is not stopped to be looked at.
-    let mut robot = Heard::first(at(50.0));
-    robot.said.at_work = true;
-    robot.said.speed = Some(1.0);
-    assert_eq!(robot.says(3.0).unsure, None);
+}
+
+/// A robot first heard at its work may have the wrong place as well as any other: what the
+/// fleet knew of it is asked, and it is not stopped to be looked at where that speaks for it
+/// or nothing is known.
+#[test]
+fn a_robot_first_heard_at_work_is_measured_by_where_it_was_known() {
+    let way = [((0.0, 0.0), (30.0, 0.0))];
+    for (known, says, believed) in [
+        (Known::default(), 3.0, true),
+        (along(&way), 20.0, true),
+        (at(3.0), 3.2, true),
+        (along(&way), 45.0, false),
+        (at(50.0), 3.0, false),
+    ] {
+        let case = format!("{known:?}, says {says}");
+        let mut robot = Heard::first(known);
+        (robot.said.at_work, robot.said.speed) = (true, Some(1.0));
+        let heard = robot.says(says);
+        assert_eq!(heard.unsure.is_none(), believed, "{case}");
+        let doubt = heard.doubt.map(|doubt| doubt.variant);
+        assert_eq!(doubt, (!believed).then_some("moved"), "{case}");
+        // It need not stand still for it, and waits no longer than any other.
+        let drives_on = (1..=70).any(|second| {
+            let on = robot.says(0.5_f64.mul_add(f64::from(second), says));
+            on.unsure.is_none()
+        });
+        assert!(drives_on, "{case}");
+    }
 }
 
 #[test]
