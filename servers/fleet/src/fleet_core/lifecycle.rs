@@ -552,10 +552,10 @@ impl FleetCore {
     }
 
     /// The robots that rebuild their own bindings from their reports after a
-    /// restart (ADR-052), so the ledger leaves their bindings out, but for a mission
-    /// they would say nothing of (see [`Self::between_tries`]). Orders and mission
-    /// DAGs are kept in full: a report says which robot is on a task, not the graph
-    /// it runs.
+    /// restart (ADR-052), so the ledger leaves out which task is with them. Whose a
+    /// mission under way is stays in: its robot may have let its task go, or not come
+    /// back with the payload aboard. Orders and mission DAGs are kept in full: a
+    /// report says which robot is on a task, not the graph it runs.
     pub(super) fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
         inputs
             .iter()

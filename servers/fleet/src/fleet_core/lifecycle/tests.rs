@@ -2573,6 +2573,35 @@ fn a_drive_a_robot_forgot_in_the_restart_is_not_claimed_by_its_mission() {
     assert_eq!(core.held().len(), 1, "a person sees to the payload");
 }
 
+/// The carrier of a payload is not back when the claim window closes, as after a power
+/// cut: the ledger says whose the work is, so it is held for a person, not failed.
+#[test]
+fn a_payloads_drive_whose_robot_is_not_back_in_time_is_held() {
+    let (before, _host, carrier, _) = transport_past_the_pickup();
+    let mut unheard = full_fidelity(carrier, 15.0);
+    unheard.heard = false;
+    unheard.available = false;
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, std::slice::from_ref(&unheard)));
+    tick_n(&mut core, 20, &[unheard]);
+    assert_eq!(core.held().len(), 1, "a person sees to the payload");
+}
+
+/// Another robot's word on a task is no claim to the mission of the robot it is bound to.
+#[test]
+fn only_the_bound_robots_word_claims_its_work() {
+    let (before, _host, carrier, delivery) = transport_past_the_pickup();
+    let mut core = core_with_world();
+    core.set_claim_window_ms(1_000);
+    core.restore(through_the_ledger(&before, &[full_fidelity(carrier, 15.0)]));
+    let mission = core.missions()[0].id();
+    core.goes_again(Uuid::new_v4(), delivery);
+    assert_eq!(core.mission_robot.get(&mission), Some(&carrier));
+    let watched = core.unclaimed.as_ref().unwrap();
+    assert!(watched.missions.contains_key(&mission));
+}
+
 /// How a robot's task ended while no fleet ran says whose the work is, as its being on it
 /// would: a payload's failed drive is held with the robot that carries it.
 #[test]
@@ -2753,7 +2782,8 @@ fn a_pick_done_while_no_fleet_ran_is_no_payload_the_fleet_does_not_know() {
 
     let mut core = core_with_world();
     core.restore(through_the_ledger(&before, &[at(false)]));
-    assert_eq!(core.mission_robot.get(&mission), None, "the robot says it");
+    // A row written before the ledger kept whose the work is.
+    core.mission_robot.remove(&mission);
     done.push(pick);
     for tick in 0..3 {
         let mut back = at(true);
