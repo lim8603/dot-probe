@@ -79,6 +79,8 @@ impl FleetCore {
     /// once the field stays clear. A robot nearest ahead with work of its own
     /// is waited for, and nothing past it is moved: a scanner's field is
     /// breached by the nearest thing in it.
+    ///
+    /// Policy TP-07.
     pub(super) fn push_idle_blockers(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
         let field_stopped = self.field_stopped(inputs);
         if (self.traffic_waits.is_empty() && self.node_waits.is_empty() && field_stopped.is_empty())
@@ -664,6 +666,8 @@ impl FleetCore {
     /// one has gone. So it is in a ring with a robot the drive shadow stopped on a
     /// link: the one it was stopped for is asked (see [`Self::only_these_free`]).
     /// See ADR-105.
+    ///
+    /// Policy TP-01.
     pub(super) fn give_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let moves = &self.wait_moves;
         self.giving_way.retain(|robot, _| moves.contains_key(robot));

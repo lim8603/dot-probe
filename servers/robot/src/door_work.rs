@@ -178,6 +178,8 @@ impl DoorWork {
     }
 
     /// Runs one cycle on what the robot senses.
+    ///
+    /// Policy TP-20.
     pub fn cycle(&mut self, sensed: &DoorSensed<'_>) -> DoorCommands {
         let now = sensed.now_ms;
         let mut commands = DoorCommands::default();

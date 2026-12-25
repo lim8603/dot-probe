@@ -375,6 +375,8 @@ impl FleetCore {
     /// A charger whose driver rejects the reservation is passed over for the
     /// rest of the tick, and the robot that picked it picks again: one faulty
     /// charger keeps no robot from the others.
+    ///
+    /// Policy TP-12.
     fn start_charge_cycles(
         &mut self,
         inputs: &[RobotInput],

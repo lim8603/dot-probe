@@ -92,9 +92,9 @@
 
 시험 장면 `entry_pair`(`FC/traffic_bench.rs:1469`)와 `facing_no_way_round`(같은 파일 1552). 노드 ID 와 좌표가 코드에 있다.
 
-## 소스 태그 위치 (아직 달지 않음)
+## 소스 태그 위치
 
-`.rs` 주석 한 줄 `// Policy TP-NN.` · 성능 측정 · 드릴이 없을 때 단다. `probe-code-comments` 스킬에 정책 코드 허용 한 줄도 함께 넣는다.
+각 함수의 문서 주석 끝에 `/// Policy TP-NN.` 한 줄이 있다.
 
 | 코드 | 위치 |
 |---|---|
@@ -106,3 +106,17 @@
 | TP-06 | `FC/interrupts.rs` `reroute_blocked` |
 | TP-07 | `FC/give_way.rs` `push_idle_blockers` |
 | TP-08 | `core/probe-robot/src/field_set.rs` `set_at` |
+| TP-09 | `FC/traffic.rs` `shadowed_out` |
+| TP-10 | `FC/stalls.rs` `find_wait_rings` |
+| TP-11 | `FC/parking.rs` `send_idle_to_wait` |
+| TP-12 | `FC/charging.rs` `start_charge_cycles` |
+| TP-13 | `FC/allocation.rs` `allocate` |
+| TP-14 | `FC/node_holds.rs` `take_charging` |
+| TP-15 | `FC/speed_cap.rs` `cap_speeds` |
+| TP-16 | `core/probe-motion/src/drive_limits.rs` `drive_limits` |
+| TP-17 | `FC/interrupts.rs` `may_change_course` |
+| TP-18 | `FC/rejoin.rs` `judge_rejoins` |
+| TP-19 | `FC/world.rs` `dock_entry` |
+| TP-20 | `servers/robot/src/door_work.rs` `cycle` |
+| TP-21 | `FC/world.rs` `closed_for` |
+| TP-22 | 아직 없는 기능이라 태그 없음 |

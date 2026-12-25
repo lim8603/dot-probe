@@ -362,6 +362,8 @@ pub enum DriveLimitsError {
 /// # Errors
 /// Fails on the first declared value that is not a limit (finite, above zero),
 /// a mass (finite, not negative) or a band, naming where it was declared.
+///
+/// Policy TP-16.
 pub fn drive_limits(
     robot: &RobotModelLimits,
     carried: &Carried,

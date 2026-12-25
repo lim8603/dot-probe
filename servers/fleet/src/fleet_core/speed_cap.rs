@@ -375,6 +375,8 @@ impl FleetCore {
     /// it stands all the same. That ends when it connects anew, or, where it
     /// had not said it held a cap, once it says it holds the latest. See
     /// ADR-103.
+    ///
+    /// Policy TP-15.
     pub(super) fn cap_speeds(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let releases = &self.releases;
         self.speed_caps.retain(|robot, cap| {

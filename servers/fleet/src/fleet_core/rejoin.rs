@@ -267,6 +267,8 @@ impl FleetCore {
     /// ended, so a robot still holding it, as one turned to manual does, is
     /// told to stop rather than drive it on once back on automatic, onto a node
     /// the fleet no longer holds for it.
+    ///
+    /// Policy TP-18.
     pub(super) fn judge_rejoins(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
         let heard_on_automatic = |i: &RobotInput| i.automatic && !i.silent;

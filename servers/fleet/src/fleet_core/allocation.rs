@@ -159,6 +159,8 @@ impl FleetCore {
     /// route; settles what is held back. Returns how many allocations were made
     /// and the work still waiting. `unroutable` = drives whose restored route
     /// found no way.
+    ///
+    /// Policy TP-13.
     pub(super) fn allocate(
         &mut self,
         inputs: &[RobotInput],

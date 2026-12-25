@@ -259,6 +259,8 @@ impl WorldContext {
     /// may still not take a way into it, so once out it stays out. A robot that
     /// does not drive curves along them may not take a curved link either, nor
     /// one through a door the robot does not pass ([`Reach`]).
+    ///
+    /// Policy TP-21.
     fn closed_for(
         &self,
         origin: &str,
@@ -1042,6 +1044,8 @@ impl WorldContext {
 
     /// The entry node of the dock around `contact`, read as [`dock_at`](Self::dock_at)
     /// reads the dock. `None` where `contact` stands in no dock.
+    ///
+    /// Policy TP-19.
     #[must_use]
     pub fn dock_entry(&self, contact: &str) -> Option<&str> {
         Dock::of(&self.design.graph, contact)?;

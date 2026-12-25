@@ -201,6 +201,8 @@ impl FleetCore {
     /// has turned and left as it is would stand for good (`would_stand`), held
     /// in a ring of waits or idle in a held robot's way, is changed there again
     /// once it has stood there [`SAME_NODE_CHANGE_AFTER_MS`]. See ADR-106.
+    ///
+    /// Policy TP-17.
     pub(super) fn may_change_course(&self, input: &RobotInput, would_stand: bool) -> bool {
         let Some(change) = self.changed_at.get(&input.robot_id) else {
             return true;
@@ -870,6 +872,8 @@ impl FleetCore {
     /// still driving to the end of its release is sent round once it stands
     /// there, never on a link (see [`Self::where_course_changes`]). Runs after
     /// the idle robots in the way were moved aside. See ADR-103 and ADR-106.
+    ///
+    /// Policy TP-06.
     pub(super) fn reroute_blocked(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         self.no_way_round.clear();
         let now = self.clock.sim_time_ms();

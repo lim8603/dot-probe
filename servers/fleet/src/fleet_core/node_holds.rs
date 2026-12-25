@@ -387,6 +387,8 @@ impl WorldContext {
     /// while the way from `next` is shorter than the robot needs to stop from
     /// the top speed of the links it drives, a release arriving late. See
     /// ADR-103.
+    ///
+    /// Policy TP-02.
     pub(super) fn release_window(&self, route: &[String], next: usize) -> usize {
         let last = route.len().saturating_sub(1);
         let by_nodes = (next + RELEASE_WINDOW_NODES - 1).min(last);
@@ -1003,6 +1005,8 @@ impl NodeHolds {
     /// drive to it at the end of its route, every lane it is in or at the end
     /// of, both ways: which way it goes next is not known, and it may come back
     /// through any of them.
+    ///
+    /// Policy TP-04.
     fn take_around(&mut self, node: &str, robot: Uuid, lanes: &Lanes) {
         for lane in lanes.around(node) {
             self.take_lane(lane, robot, None);
@@ -1028,6 +1032,8 @@ impl NodeHolds {
     /// close that way for the whole charge. The fleet takes the entry node
     /// before it ends the charge (see [`FleetCore::may_back_out`]). See
     /// ADR-103.
+    ///
+    /// Policy TP-14.
     pub(super) fn take_charging(&mut self, node: &str, robot: Uuid, world: &WorldContext) {
         self.take_around(node, robot, &world.lanes);
         if let Some(entry) = world.dock_entry(node) {

@@ -923,6 +923,8 @@ impl FleetCore {
     /// robot on the way to the zones or on their first node: the robot would
     /// wait for it short of the zones, holding them against a robot at their
     /// edge.
+    ///
+    /// Policy TP-05.
     fn way_out(
         &self,
         step: &ReleaseStep,
@@ -949,6 +951,8 @@ impl FleetCore {
     /// first, and all the way out where it may stand nowhere on it (see
     /// [`ReleaseStep::row`]). Granted zones it would not drive into, it would only
     /// keep others out of them.
+    ///
+    /// Policy TP-09.
     fn shadowed_out(&self, step: &ReleaseStep) -> Option<Held> {
         let (before, _) = step.first.as_ref()?;
         let route = self.routes.get(&step.robot)?;
@@ -1040,6 +1044,8 @@ impl FleetCore {
     /// drives by releases and does not say how far it is holds its release
     /// from the route's start: the nodes behind it are not told from those
     /// ahead, and a release is never taken back.
+    ///
+    /// Policy TP-03.
     pub(super) fn node_holds(
         &self,
         inputs: &[RobotInput],

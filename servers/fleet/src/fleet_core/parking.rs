@@ -660,6 +660,8 @@ impl FleetCore {
     ///
     /// None is moved while a swap is reserved, the fleet stops or a hand-over
     /// is awaited, as with the wait move after a charge. See ADR-104.
+    ///
+    /// Policy TP-11.
     pub(super) fn send_idle_to_wait(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
         if self.site.work_done != WorkDone::WaitNode
             || self.reserved_world.is_some()

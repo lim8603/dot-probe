@@ -22,6 +22,7 @@ description: Probe 저장소에서 코드 주석 · 문서 주석을 쓰거나 �
 
 - 추적 흔적의 Probe 예: `TASK-013(b-1)` · `#153` · `MS-007` · `S2` · `B63` · `D10` · `Amendment 2` · `Master`.
 - 이 저장소의 `.cowork/` 문서는 `docs/` 로 정제되므로, 코드에서 TASK · 세션 번호를 가리켜도 읽는 사람에게 닿지 않는다. ADR 만 한 줄 포인터(`See ADR-066.`)로 남긴다.
+- 주행 · 교통 정책의 핵심 판정 함수에는 문서 주석 끝에 `Policy TP-NN.` 한 줄을 둔다(대응표 = `docs/policies/README.md`). 추적 흔적이 아니므로 걷지 않고, 함수를 옮기면 함께 옮긴다.
 
 ## 5. 자리와 정돈 — Probe 추가
 

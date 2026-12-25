@@ -433,6 +433,8 @@ impl FieldSetConfig {
     /// The set the robot drives in at `stage` with `target` commanded: as
     /// [`set_for`](Self::set_for) its situation, the fast forward situation taking the
     /// lowest rung whose top speed covers the commanded speed.
+    ///
+    /// Policy TP-08.
     #[must_use]
     pub fn set_at(&self, target: &VelocityCommand, stage: Option<WorkStage>) -> Option<FieldSet> {
         let situation = self.situation_at(target, stage);

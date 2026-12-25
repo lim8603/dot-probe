@@ -118,6 +118,8 @@ impl FleetCore {
     /// as a rule (see [`NodeHolds`]); where a layout or a robot's way does
     /// not, the ring is found, named by the stall alarm, and the robot traffic
     /// holds gives way (see [`Self::give_way`]). See ADR-105.
+    ///
+    /// Policy TP-10.
     pub(super) fn find_wait_rings(&mut self, inputs: &[RobotInput]) {
         let mut waits: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
         for (robot, zones) in &self.traffic_waits {
