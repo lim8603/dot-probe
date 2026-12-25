@@ -443,7 +443,15 @@ impl FleetCore {
     /// given to another would then run twice. Anything but a pending mission
     /// task — a charge, a park or wait move, one already settled — is not taken,
     /// as before: those are sent again by what made them.
+    ///
+    /// Work the robot's report has under way already was taken, as
+    /// [`Self::settle_unanswered`] judges it: its route is the one the robot drives,
+    /// and let go, it would keep no other robot off that way.
     pub fn dispatch_unanswered(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        if self.reported_at_work(task_uuid, robot_id) {
+            self.confirm_dispatch(task_uuid, robot_id);
+            return;
+        }
         if self
             .find_task(task_uuid)
             .is_none_or(|task| task.state() != TaskState::Pending)
