@@ -3,8 +3,8 @@ use super::super::tests::{
     nav_mission_to, node, push_core, refusal, square_zone, tick, two_way,
 };
 use super::super::{
-    BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, HashSet, Interrupt, NodeWait,
-    RobotInput, RouteGraph, Uuid, WaitKind, ZoneWait,
+    BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, GiveWayTo, HashSet,
+    Interrupt, NodeWait, RobotInput, RouteGraph, Uuid, WaitKind, ZoneWait,
 };
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::{Capabilities, capability};
@@ -442,6 +442,28 @@ fn an_idle_robot_ahead_of_a_robot_stopped_on_its_field_is_moved_out_of_it() {
         core.wait_moves.get(&idle).map(|m| m.node.as_str()),
         Some("W")
     );
+}
+
+/// With the other wait node taken and the site stepping aside to wait nodes
+/// only, the idle robot in the field stays: the stopped one is named for it,
+/// with the link it drives.
+#[test]
+fn a_robot_stopped_on_its_field_behind_an_idle_robot_that_cannot_move_is_named() {
+    let mut core = field_core();
+    core.site.give_way_to = GiveWayTo::WaitNode;
+    let stopped = stopped_on_its_field(&mut core);
+    let robots = [
+        stopped.clone(),
+        input(Uuid::new_v4(), 9.0, 0.0, true),
+        input(Uuid::new_v4(), 9.0, 6.0, true),
+    ];
+    core.push_idle_blockers(&robots, &HashSet::new());
+    assert_eq!(core.traffic_case(stopped.robot_id), None, "not long yet");
+    core.clock.advance(FIELD_STOP_PUSH_AFTER_MS).unwrap();
+    core.push_idle_blockers(&robots, &HashSet::new());
+    let params = core.with_stall_values(stopped.robot_id, BTreeMap::new());
+    assert_eq!(params["case"], "TC-30");
+    assert_eq!(params["link"], "A → M");
 }
 
 /// Left where they are: an idle robot behind the stopped one; one past a

@@ -3,7 +3,7 @@ use super::super::tests::{
     stall_ticks, standing_across, ticks_in_limit,
 };
 use super::super::{
-    AlarmRecovery, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait, Uuid, WaitKind,
+    AlarmRecovery, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait, Uuid, WaitKind, ZoneWait,
 };
 
 /// A robot is not let onto a link across the way another robot was let
@@ -130,6 +130,7 @@ fn a_stall_short_of_a_node_names_the_node_and_its_holder() {
         assert_eq!(alarm.params["variant"], variant);
         assert_eq!(alarm.params["nodes"], "N4");
         assert_eq!(alarm.params["holders"], "R-2");
+        assert!(!alarm.params.contains_key("case"), "{:?}", alarm.params);
     }
 }
 
@@ -155,6 +156,8 @@ fn a_stall_behind_an_idle_robot_with_no_wait_node_says_so() {
     let alarm = core.drive_stall_alarm(robot, &names, 0);
     assert_eq!(alarm.params["variant"], "traffic_no_wait_node");
     assert_eq!(alarm.params["holders"], "R-2");
+    assert_eq!(alarm.params["case"], "TC-10");
+    assert_eq!(alarm.params["nodes"], "N4");
     assert_eq!(alarm.recovery, AlarmRecovery::Auto, "it ends on its own");
 
     core.node_waits
@@ -201,9 +204,59 @@ fn a_stall_in_a_ring_of_waits_names_the_ring() {
         "R-1 node N1 by R-2; R-2 node N2 by R-3; R-3 node N3 by R-1"
     );
 
+    assert_eq!(alarm.params["case"], "TC-14");
+    assert_eq!(alarm.params["nodes"], "N1, N2, N3");
+
     core.node_waits.remove(&robots[0]);
     core.find_wait_rings(&[]);
     let alarm = core.drive_stall_alarm(robots[1], &names, 0);
     assert_eq!(alarm.params["variant"], "traffic_node");
     assert_eq!(alarm.params["holders"], "R-3");
+}
+
+/// Rings no one case fits name none: two robots that may yet have a way round
+/// each other, a zone only granted to another, and a ring a protective field
+/// closes, which is marked as such.
+#[test]
+fn a_ring_two_cases_look_alike_in_names_none() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    let names = HashMap::new();
+    let node_wait = |node: &str, holder| NodeWait {
+        node: node.to_owned(),
+        holders: vec![holder],
+        kind: WaitKind::Node,
+    };
+    core.node_waits.insert(a, node_wait("N1", b));
+    core.node_waits.insert(b, node_wait("N2", a));
+    core.find_wait_rings(&[]);
+    assert_eq!(core.traffic_case(a), None, "a way round not ruled out");
+
+    core.node_waits.remove(&a);
+    let granted = ZoneWait {
+        zone: "Z".to_owned(),
+        standing: Vec::new(),
+        granted: vec![b],
+    };
+    core.traffic_waits.insert(a, vec![granted]);
+    core.find_wait_rings(&[]);
+    let alarm = core.drive_stall_alarm(a, &names, 0);
+    assert!(!alarm.params.contains_key("case"), "{:?}", alarm.params);
+    assert_eq!(alarm.params["zones"], "Z");
+    assert_eq!(alarm.params["nodes"], "N2");
+
+    // Three robots each short of the next one's node are TC-14, but not where
+    // a field closes the ring.
+    let c = Uuid::new_v4();
+    core.traffic_waits.clear();
+    core.node_waits.insert(a, node_wait("N1", b));
+    core.node_waits.insert(b, node_wait("N2", c));
+    core.node_waits.insert(c, node_wait("N3", a));
+    core.find_wait_rings(&[]);
+    assert_eq!(core.traffic_case(a), Some("TC-14"));
+    core.field_waits.insert(a, b);
+    let alarm = core.drive_stall_alarm(a, &names, 0);
+    assert_eq!(alarm.params["protective_stop"], "true");
+    assert!(!alarm.params.contains_key("case"), "{:?}", alarm.params);
 }

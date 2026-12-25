@@ -86,9 +86,11 @@ impl FleetCore {
             || self.awaiting_handover
         {
             self.unpushed.clear();
+            self.field_held_unmovable.clear();
             return;
         }
         let mut unpushed = HashSet::new();
+        let mut field_held = HashMap::new();
         let mut busy = self.busy_in_the_way(inputs);
         for (blocker, InTheWay { holds, off }) in self.in_the_way(inputs, field_stopped) {
             let Some(input) = inputs.iter().find(|i| i.robot_id == blocker) else {
@@ -128,6 +130,9 @@ impl FleetCore {
                     tracing::info!(robot = %blocker, ?waiting, field, "an idle robot in the way has no wait node to be moved aside to that clears it");
                 }
                 unpushed.insert(blocker);
+                for hold in holds.iter().filter(|h| h.field.is_some()) {
+                    field_held.insert(hold.waiting, self.link_ahead(hold.waiting, inputs));
+                }
                 continue;
             };
             // The move of a robot whose first leg is held is chosen anew each
@@ -154,6 +159,17 @@ impl FleetCore {
             busy.insert(blocker);
         }
         self.unpushed = unpushed;
+        self.field_held_unmovable = field_held;
+    }
+
+    /// The link `robot` drives, by the next node it says.
+    fn link_ahead(&self, robot: Uuid, inputs: &[RobotInput]) -> Option<(String, String)> {
+        let next = self.said_next(inputs.iter().find(|i| i.robot_id == robot)?)?;
+        let route = self.routes.get(&robot)?;
+        Some((
+            route.get(next.checked_sub(1)?)?.clone(),
+            route.get(next)?.clone(),
+        ))
     }
 
     /// Each robot in the way of a held one, by traffic or by a field stopped
@@ -720,7 +736,9 @@ impl FleetCore {
                 } else {
                     tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field, or on the way, of a robot stopped for it: it gives way off the others' ways");
                 }
-                let why = Self::why_gives_way(robot, &node, &ring, inputs);
+                let mut why = Self::why_gives_way(robot, &node, &ring, inputs);
+                self.add_ring_place(&ring, &mut why);
+                self.add_case(robot, &mut why);
                 self.change_route(input, task, why);
                 self.yield_cancels.insert(task, GiveWay { node, off });
                 cancels.push(InterruptIntent {

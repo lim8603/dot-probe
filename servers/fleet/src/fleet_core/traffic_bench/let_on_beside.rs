@@ -69,6 +69,27 @@ fn a_robot_beside_the_link_of_one_stopped_on_it_gives_way() {
         .idle_from("Beside it", "W", 5)
         .order("Past M", 5, "Q");
     assert_whole_clear(&scene);
+    let outcome = scene.run_whole(false);
+    assert_eq!(outcome.changed_cases, ["TC-33"], "{outcome:#?}");
+}
+
+/// The ring of [`a_robot_beside_the_link_of_one_stopped_on_it_gives_way`]
+/// with no way off `W`: it stands, and is named.
+#[test]
+fn a_robot_beside_the_link_of_one_stopped_on_it_with_no_way_aside_is_named() {
+    let (nodes, links) = merge_beside_a_link();
+    let outcome = Scene::new(nodes, &links, Vec::new())
+        .rolling()
+        .aside_to_wait_nodes_only()
+        .sent("On the link", &["A", "M", "O", "P"])
+        .idle_from("Beside it", "W", 5)
+        .order("Past M", 5, "Q")
+        .run_whole(false);
+    assert_eq!(
+        outcome.cases,
+        BTreeMap::from([("Beside it", "TC-33"), ("On the link", "TC-33")]),
+        "{outcome:#?}"
+    );
 }
 
 /// The robot another was stopped on a link for is asked to give way only once it
