@@ -171,7 +171,8 @@ async fn no_drive_of_an_order_goes_out_while_the_ledger_writes_nothing() {
         .await;
 }
 
-/// A move of the fleet's own carries out no order and waits for no ledger.
+/// A move of the fleet's own goes out soon while the ledger writes nothing: a robot not sent
+/// to charge would run flat on the way of the others.
 #[tokio::test(start_paused = true)]
 async fn a_move_of_the_fleets_own_goes_out_while_the_ledger_writes_nothing() {
     let log = Log::new();
@@ -439,5 +440,46 @@ async fn a_drive_with_no_answer_stays_with_its_robot_past_the_window() {
         assert!(bench.is_completed("O-1"), "{withdrawn}");
         assert!(!is_named_unheard(&bench, near.id()));
         assert!(by.events().order_id.is_empty(), "one robot does it");
+    }
+}
+
+/// The ledger writes what it is handed late, and the fleet is cut off right after it sent a
+/// robot to charge over the crossing. The robot is out of reach as the next run starts: its
+/// way is kept from the others all the same, and it is no stranger once it is heard.
+#[tokio::test(start_paused = true)]
+async fn a_move_of_the_fleets_own_keeps_its_way_at_a_restart_however_late_the_ledger_writes() {
+    for lag in [100, 300, 700, 3_000].map(Duration::from_millis) {
+        let log = Log::new();
+        let spec = VdaSpec {
+            charge: 25.0,
+            ..VdaSpec::new("VDA-01", (-20.0, 0.0))
+        };
+        let first = VdaRobot::new(&spec, &log);
+        let other = VdaRobot::new(&VdaSpec::new("VDA-02", (20.0, -10.0)), &log);
+        let robots: Vec<Arc<dyn BenchRobot>> =
+            vec![Arc::new(first.clone()), Arc::new(other.clone())];
+        let mut bench = Bench::new(crossing(), robots, log);
+        bench.chargers = vec![("dock".to_owned(), (30.0, 0.0))];
+        bench.knows(&first);
+        bench.knows(&other);
+        bench.ledger.lag = lag;
+        bench.start_fleet().await;
+        let out = |_: &Bench| !first.events().order_id.is_empty();
+        bench
+            .until(Duration::from_secs(10), "it goes to charge", out)
+            .await;
+        bench.cut_fleet();
+        first.lose_reach();
+        bench.pass(GONE).await;
+        bench.start_fleet().await;
+        bench.submit(HostOrder::moving("O-2", "C").pinned_to(Some("VDA-02".to_owned())));
+        kept_off_x(&mut bench, &other, Duration::from_secs(30)).await;
+        first.regain_reach();
+        bench
+            .until(PATIENCE, "the other gets across", |b| b.is_completed("O-2"))
+            .await;
+        let mut alarms = bench.fleet().active_alarms();
+        let mismatch = alarms.find(|a| a.code.as_str() == "robot_task_mismatch");
+        assert!(mismatch.is_none(), "{lag:?}: {mismatch:?}");
     }
 }

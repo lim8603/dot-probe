@@ -242,7 +242,7 @@ impl FleetCore {
         for input in inputs {
             let robot = input.robot_id;
             let watched = (self.routes.contains_key(&robot)
-                || self.drives_unheld_release(input)
+                || self.drives_unheld_release(input) && self.on_live_work(input)
                 || self.waits_to_set_off(robot))
                 && input.run_state != RobotRunState::Working
                 && !self.at_its_charge(input)

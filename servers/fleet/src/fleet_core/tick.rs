@@ -2,10 +2,10 @@
 //! hands out.
 
 use super::{
-    Arc, ClockReading, DispatchIntent, EndReason, EventLog, FleetCore, HashSet, HeldOutcome,
-    InitIntent, InterruptIntent, Lap, LeftWaiting, MissionId, MissionState, Phase, ProbeEvent,
-    Retirement, RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes,
-    UpdateReadySignal, Uuid,
+    Arc, ClockReading, DispatchIntent, EndReason, EventLog, FleetCore, HeldOutcome, InitIntent,
+    InterruptIntent, Lap, LeftWaiting, MissionId, MissionState, Phase, ProbeEvent, Retirement,
+    RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes, UpdateReadySignal,
+    Uuid,
 };
 
 impl FleetCore {
@@ -262,7 +262,7 @@ impl FleetCore {
         // A robot charged and idle on its charger leaves it, as the site says,
         // after work had its turn: one called back for work takes the work, not
         // another move.
-        let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+        let given = self.robots_given(&dispatches);
         let lap = Lap::start(self.tick_times.as_ref());
         self.forget_course_changes(inputs);
         self.push_idle_blockers(inputs, &given);

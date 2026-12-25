@@ -1,8 +1,8 @@
 use super::super::tests::{
     alarm_on, core_at_dock, core_at_dock_with, core_with_detour, core_with_ports, core_with_world,
     dispatched_route, driving, event_names, facing_back, handed_over, input, labelled_port, loader,
-    nav_mission_to, node, refusal, rejoin_core, rejoins_to, square_zone, steps_order, task_spec,
-    through_the_ledger, tick, two_way, with_serial, with_upstream,
+    move_to, nav_mission_to, node, refusal, rejoin_core, rejoins_to, square_zone, steps_order,
+    task_spec, through_the_ledger, tick, two_way, with_serial, with_upstream,
 };
 use super::super::{
     CONTRACT_VERSION, CancelKind, DEFAULT_MAX_LIVE_ORDERS, DEFAULT_TICK_DT_MS,
@@ -12,6 +12,7 @@ use super::super::{
     TickDecision, Uuid,
 };
 use crate::order::{Order, OrderSource, OrderSpec, OrderStep, StepKind};
+use probe_charger::StubCharger;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
 use probe_host_interface::{HostCancelKind, HostRejectionReason, HostSystem};
@@ -1183,4 +1184,256 @@ fn a_pick_goes_out_with_its_route_whatever_its_port_is_named() {
         assert_eq!(pick[0].spec.route, ["B", "D"], "port {port}");
         assert_eq!(core.route_of(robot), Some(&pick[0].spec.route[..]));
     }
+}
+
+/// A line A—M—N—B with C off N, and a charger at N.
+fn core_with_a_branch() -> FleetCore {
+    let nodes = vec![
+        node("A", 0.0, 0.0),
+        node("M", 10.0, 0.0),
+        node("N", 20.0, 0.0),
+        node("B", 30.0, 0.0),
+        node("C", 20.0, 10.0),
+    ];
+    let links = [
+        two_way("AM", "A", "M"),
+        two_way("MN", "M", "N"),
+        two_way("NB", "N", "B"),
+        two_way("NC", "N", "C"),
+    ];
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links.concat());
+    FleetCore::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(graph.clone())),
+        Box::new(BasicTrafficManager::new()),
+    )
+    .with_world(graph, Vec::new())
+    .with_charger(Box::new(StubCharger::new("dock", (20.0, 0.0), 7_000.0)))
+    .with_energy_policy(0.3, 0.9)
+}
+
+/// Work a robot refused, an order's or a move of the fleet's own, takes no way until it is
+/// sent again: no other robot is held for it, one sent off in the same tick among them, and
+/// the ledger is told of none.
+#[test]
+fn what_a_robot_refused_takes_no_way_until_it_is_sent_again() {
+    for kind in ["order", "park", "wait", "charge"] {
+        let mut core = core_with_a_branch();
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        match kind {
+            "order" => {
+                let mission = nav_mission_to("N").0;
+                core.mission_robot.insert(mission.id(), robot);
+                core.submit_mission(mission).unwrap();
+            }
+            "park" => drop(core.park_moves.insert(robot, move_to("N", false))),
+            "wait" => drop(core.wait_moves.insert(robot, move_to("N", false))),
+            _ => {}
+        }
+        let refuses = RobotInput {
+            battery: if kind == "charge" { 0.2 } else { 1.0 },
+            ..handed_over(
+                input(robot, 0.0, 0.0, true),
+                CONTRACT_VERSION,
+                &[capability::CHARGE_CONTACTOR],
+            )
+        };
+        let sent = tick(&mut core, std::slice::from_ref(&refuses)).dispatches;
+        let [sent] = sent.as_slice() else {
+            panic!("{kind}: {sent:?}")
+        };
+        assert_eq!(sent.spec.route, ["A", "M", "N"], "{kind}");
+        core.refuse_dispatch(sent.task_uuid, robot, "busy");
+
+        let across = handed_over(input(other, 20.0, 10.0, true), CONTRACT_VERSION, &[]);
+        let mut robots = [refuses, across];
+        core.submit_mission(nav_mission_to("B").0).unwrap();
+        let out = tick(&mut core, &robots).dispatches;
+        let [crossing] = out.as_slice() else {
+            panic!("{kind}: only the other robot is sent off: {out:?}")
+        };
+        assert_eq!(crossing.robot_id, other, "{kind}");
+        assert_eq!(crossing.spec.released_until, Some(2), "{kind}: held at C");
+        assert_eq!(core.route_of(robot), None, "{kind}");
+        assert!(!core.releases.contains_key(&robot), "{kind}");
+        let told = core.fleet_state_rows();
+        let mut told = told.iter().filter(|row| row.robot_id == robot);
+        assert!(
+            told.all(|row| row.kind != "unheard_way"),
+            "{kind}: the ledger is told of a way nobody drives"
+        );
+
+        core.dispatch_not_taken(crossing.task_uuid, other);
+        robots[1].available = false;
+        let mut again = Vec::new();
+        for _ in 0..=(REFUSAL_RETRY_FIRST_MS / DEFAULT_TICK_DT_MS) {
+            again.extend(tick(&mut core, &robots).dispatches);
+        }
+        assert!(
+            again.iter().any(|d| d.task_uuid == sent.task_uuid),
+            "{kind}: it is sent again once the wait is over: {again:?}"
+        );
+    }
+}
+
+/// A robot that refused one order is handed no other while that one waits to be offered to
+/// it again: one that refuses all it is sent would else have every order waiting on it.
+#[test]
+fn a_robot_that_refused_an_order_is_not_given_the_next_meanwhile() {
+    let mut core = core_with_world();
+    let robot = Uuid::new_v4();
+    let idle = input(robot, 0.0, 0.0, true);
+    let (first, refused) = nav_mission_to("B");
+    core.submit_mission(first).unwrap();
+    core.submit_mission(nav_mission_to("M").0).unwrap();
+    let sent = tick(&mut core, std::slice::from_ref(&idle)).dispatches;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].task_uuid, refused);
+    core.refuse_dispatch(refused, robot, "busy");
+    for _ in 1..(REFUSAL_RETRY_FIRST_MS / DEFAULT_TICK_DT_MS) {
+        let sent = tick(&mut core, std::slice::from_ref(&idle)).dispatches;
+        assert!(sent.is_empty(), "{sent:?}");
+    }
+}
+
+/// A robot that has yet to say whether it took its work, and drives with no word of it, is
+/// sent nothing else, an order's work or a move of the fleet's own: the next would take the
+/// place of the way it drives, and other robots be let onto that. Once it stands, the work
+/// is settled and goes out again.
+#[test]
+fn a_robot_that_may_drive_unanswered_work_is_sent_nothing_over_it() {
+    for kind in ["order", "charge", "idle"] {
+        let mut core = core_with_a_branch();
+        let robot = Uuid::new_v4();
+        let heard = |x: f64| {
+            let robot = input(robot, x, 0.0, true);
+            handed_over(robot, CONTRACT_VERSION, &[capability::CHARGE_CONTACTOR])
+        };
+        let (mission, task) = nav_mission_to("N");
+        core.submit_mission(mission).unwrap();
+        let sent = tick(&mut core, &[heard(0.0)]).dispatches;
+        assert_eq!(sent.len(), 1, "{kind}: {sent:?}");
+        core.dispatch_unanswered(task, robot);
+
+        if kind == "order" {
+            let next = nav_mission_to("B").0;
+            core.mission_robot.insert(next.id(), robot);
+            core.submit_mission(next).unwrap();
+        }
+        let mut drives = RobotInput {
+            battery: if kind == "charge" { 0.2 } else { 1.0 },
+            link: crate::session::LinkMarks {
+                doubted: 1,
+                steady: 1,
+            },
+            ..heard(3.0)
+        };
+        drives.drive.speed = 0.4;
+        for _ in 0..3 {
+            let sent = tick(&mut core, std::slice::from_ref(&drives)).dispatches;
+            assert!(sent.is_empty(), "{kind}: {sent:?}");
+            let way = ["A", "M", "N"].map(str::to_owned);
+            assert_eq!(core.route_of(robot), Some(way.as_slice()), "{kind}");
+            assert!(core.busy_robots().contains(&robot), "{kind}");
+            let in_the_way = core.busy_in_the_way(std::slice::from_ref(&drives));
+            assert!(in_the_way.contains(&robot), "{kind}");
+        }
+        if kind == "idle" {
+            drives.drive.speed = 0.0;
+            drives.position = (0.0, 0.0);
+            let sent = tick(&mut core, std::slice::from_ref(&drives)).dispatches;
+            assert!(sent.iter().any(|d| d.task_uuid == task), "{sent:?}");
+        }
+    }
+}
+
+/// A core with a move of the fleet's own of `kind` decided for a robot at M, off that node
+/// for a rejoin, and held back for the ledger; with the robot and the move's task.
+fn held_for_the_ledger(kind: &str) -> (FleetCore, RobotInput, Uuid) {
+    let mut core = core_with_a_branch();
+    let robot = Uuid::new_v4();
+    match kind {
+        "park" => drop(core.park_moves.insert(robot, move_to("N", false))),
+        "wait" | "out of the way" => {
+            let wait = ParkMove {
+                keeps_off_ends: kind == "wait",
+                ..move_to("N", false)
+            };
+            core.wait_moves.insert(robot, wait);
+        }
+        "rejoin" => drop(core.rejoin_moves.insert(robot, move_to("M", false))),
+        _ => {}
+    }
+    let y = if kind == "rejoin" { 0.6 } else { 0.0 };
+    let at = RobotInput {
+        battery: if kind == "charge" { 0.2 } else { 1.0 },
+        theta: std::f64::consts::FRAC_PI_2,
+        ..handed_over(
+            input(robot, 10.0, y, true),
+            CONTRACT_VERSION,
+            &[capability::CHARGE_CONTACTOR],
+        )
+    };
+    let sent = tick(&mut core, std::slice::from_ref(&at)).dispatches;
+    let [sent] = sent.as_slice() else {
+        panic!("{kind}: {sent:?}")
+    };
+    let task = sent.task_uuid;
+    core.set_awaited_answers([(task, robot)].into());
+    let offered = own_move_row(&core, robot);
+    core.set_awaited_answers([].into());
+    core.hold_for_ledger(task, robot);
+    assert_eq!(core.route_of(robot), None, "{kind}: nobody drives it yet");
+    assert_eq!(
+        own_move_row(&core, robot),
+        offered,
+        "{kind}: what the ledger was handed stands, or a late one never has it"
+    );
+    (core, at, task)
+}
+
+/// What the ledger is told of the fleet's own moves of `robot`.
+fn own_move_row(core: &FleetCore, robot: Uuid) -> Option<serde_json::Value> {
+    let mut rows = core.fleet_state_rows().into_iter();
+    rows.find(|row| row.robot_id == robot && row.kind == "own_move")
+        .map(|row| row.body)
+}
+
+/// A move of the fleet's own held back for the ledger is decided again under the same task.
+/// Once the fleet stops none is that the stop would only wait for: a robot is moved out of
+/// the way of another all the same, whose work the stop waits for.
+#[test]
+fn a_move_held_back_for_the_ledger_goes_out_later_and_not_once_the_fleet_stops() {
+    for kind in ["park", "wait", "out of the way", "charge", "rejoin"] {
+        for stops in [false, true] {
+            let (mut core, at, task) = held_for_the_ledger(kind);
+            let goes = !stops || kind == "out of the way";
+            if stops {
+                core.begin_stop(false);
+            }
+            let sent = tick(&mut core, std::slice::from_ref(&at)).dispatches;
+            let again = sent.iter().any(|d| d.task_uuid == task);
+            assert_eq!(again, goes, "{kind}: {sent:?}");
+            if !goes {
+                assert!(sent.is_empty(), "{kind}: {sent:?}");
+                assert!(!core.busy_robots().contains(&at.robot_id), "{kind}");
+                assert!(core.swap_blockers().is_empty(), "{kind}");
+            }
+        }
+    }
+}
+
+/// A robot off the network whose rejoin waits for the ledger stands, and its alarm says so
+/// until the rejoin goes out.
+#[test]
+fn a_robot_whose_rejoin_waits_for_the_ledger_stands_under_its_alarm() {
+    let (mut core, at, task) = held_for_the_ledger("rejoin");
+    let robot = at.robot_id;
+    let sent = tick(&mut core, std::slice::from_ref(&at)).dispatches;
+    assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    core.forget_held_for_ledger();
+    core.confirm_dispatch(task, robot);
+    tick(&mut core, std::slice::from_ref(&at));
+    assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
 }

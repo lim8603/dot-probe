@@ -32,6 +32,8 @@ enum Routed {
     /// node it would drive to first held (see [`FleetCore::first_leg_held`]), has
     /// not announced its boot (see [`may_be_sent`]), or is not localized.
     NotYet(TaskSpec),
+    /// Its robot refused it lately (see [`FleetCore::waits_out_refusal`]).
+    Refused(TaskSpec),
 }
 
 /// Why a move does not go out this tick.
@@ -42,6 +44,9 @@ pub(super) enum Unsent {
     /// Its robot may not be sent now (see [`Routed::NotYet`]): it is tried again
     /// each tick.
     NotYet,
+    /// Its robot refused it lately (see [`FleetCore::waits_out_refusal`]): it stands, and
+    /// is sent again once the wait is over.
+    Refused,
 }
 
 impl FleetCore {
@@ -399,6 +404,7 @@ impl FleetCore {
                     held.not_yet.push(allocation.task_id);
                     continue;
                 }
+                Routed::Refused(_) => continue,
             };
             dispatches.push(DispatchIntent {
                 robot_id: allocation.robot_id,
@@ -504,6 +510,9 @@ impl FleetCore {
     /// Held work is not offered again this tick: [`Self::offer_elsewhere`] has
     /// already offered it to every robot left. Each round allocates work out of
     /// those left, so the rounds end.
+    ///
+    /// A robot waiting out a refusal gets none of it: refused in turn, each of the orders
+    /// behind would wait on that robot too.
     pub(super) fn give_held_robots_on(
         &mut self,
         free: &[TaskView],
@@ -514,7 +523,7 @@ impl FleetCore {
         held: &mut HeldBack,
     ) {
         loop {
-            let sent: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+            let sent = self.robots_given(dispatches);
             let given: HashSet<Uuid> = allocations.iter().map(|a| a.robot_id).collect();
             let freed = context
                 .robots
@@ -880,6 +889,7 @@ impl FleetCore {
             Routed::Planned(spec) | Routed::BehindIdle(spec, _) => (spec, None),
             Routed::Failed(spec, why) => (spec, Some(Unsent::NoRoute(why))),
             Routed::NotYet(spec) => (spec, Some(Unsent::NotYet)),
+            Routed::Refused(spec) => (spec, Some(Unsent::Refused)),
         }
     }
 
@@ -897,6 +907,9 @@ impl FleetCore {
         inputs: &[RobotInput],
         idle: &BTreeMap<String, Uuid>,
     ) -> Routed {
+        if self.waits_out_refusal(spec.task_id, robot_id) {
+            return Routed::Refused(spec);
+        }
         let req = {
             let Some(world) = self.world.as_ref() else {
                 return Routed::Planned(spec);
@@ -1473,23 +1486,47 @@ impl FleetCore {
             .insert(task_uuid, Refusal { next_ms, ..refusal });
     }
 
+    /// Whether `task` is not to go out to `robot` yet, which refused it and has not waited
+    /// out the time after that. Noted as offered to it all the same (see
+    /// [`Self::pace_refused`]).
+    ///
+    /// Asked before a way is planned for the work: decided and then not sent, the way would
+    /// hold nodes no robot drives to, against the robots sent off after it this tick and all
+    /// of them in the next.
+    fn waits_out_refusal(&mut self, task: Uuid, robot: Uuid) -> bool {
+        let waits = self.is_refused_yet(task, robot);
+        if waits {
+            self.offered_refused.insert(task, robot);
+        }
+        waits
+    }
+
+    fn is_refused_yet(&self, task: Uuid, robot: Uuid) -> bool {
+        let refusal = self.refusals.get(&task).filter(|r| r.robot == robot);
+        refusal.is_some_and(|r| self.clock.sim_time_ms() < r.next_ms)
+    }
+
+    /// The robots given something this tick: those of `dispatches`, and those that wait out
+    /// a refusal of what they were given.
+    pub(super) fn robots_given(&self, dispatches: &[DispatchIntent]) -> HashSet<Uuid> {
+        let sent = dispatches.iter().map(|d| d.robot_id);
+        sent.chain(self.offered_refused.values().copied()).collect()
+    }
+
     /// Holds back this tick's dispatches of work a robot refused until its
     /// wait is over, and keeps [`DISPATCH_REFUSED_CODE`]. A refusal is forgotten
     /// once its work is no longer offered to that robot: it went out, ended, or
     /// went to another robot.
+    ///
+    /// What is held back here drives no way: work that does was kept from being planned (see
+    /// [`Self::waits_out_refusal`]).
     pub(super) fn pace_refused(&mut self, dispatches: &mut Vec<DispatchIntent>) {
         let now = self.clock.sim_time_ms();
-        let offered: HashMap<Uuid, Uuid> = dispatches
-            .iter()
-            .map(|d| (d.task_uuid, d.robot_id))
-            .collect();
+        let mut offered = std::mem::take(&mut self.offered_refused);
+        offered.extend(dispatches.iter().map(|d| (d.task_uuid, d.robot_id)));
         self.refusals
             .retain(|task, r| offered.get(task) == Some(&r.robot));
-        dispatches.retain(|d| {
-            self.refusals
-                .get(&d.task_uuid)
-                .is_none_or(|r| now >= r.next_ms)
-        });
+        dispatches.retain(|d| !self.is_refused_yet(d.task_uuid, d.robot_id));
 
         let mut refusing: BTreeMap<Uuid, (Uuid, String)> = BTreeMap::new();
         for (task, r) in &self.refusals {
