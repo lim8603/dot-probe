@@ -259,8 +259,8 @@ export default function PayloadInstancePanel({
         valueFormatter: (value: string) => formatDate(value),
       },
       {
-        // Location: the last seen zone and time. Carrying robot, load slot and live position come with the
-        // payload holding contract.
+        // The last recorded zone and time. Only an API write changes them: following a moved instance needs its
+        // identity, and neither orders nor the fleet's load tracking carry one.
         field: '_location',
         headerName: t('payloads.instances.columns.location'),
         flex: 1,
