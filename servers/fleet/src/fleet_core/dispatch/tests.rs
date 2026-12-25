@@ -1107,3 +1107,27 @@ fn work_reported_and_never_answered_keeps_its_route_to_the_end() {
     let told = host.status_of("MES-LOST").expect("a report");
     assert_eq!(told.state, HostOrderState::Completed);
 }
+
+/// Work ended as failed while its answer was on the way stays ended: brought back, it
+/// would keep its mission from ending and bind a robot the fleet took it from.
+#[test]
+fn a_late_answer_does_not_bring_failed_work_back() {
+    let mut core = core_with_world();
+    let host = with_upstream(&mut core, "MES-TRIPPED");
+    let robot = Uuid::new_v4();
+    let (task, _) = at_work_unanswered(&mut core, robot, 0.0);
+    core.finish_tick();
+    let tripped = RobotInput {
+        tripped: true,
+        ..driving(robot, 0.0, task)
+    };
+    core.begin_tick(std::slice::from_ref(&tripped));
+    assert_eq!(core.find_task(task).unwrap().state(), TaskState::Failed);
+    core.confirm_dispatch(task, robot);
+    let ended = core.find_task(task).unwrap();
+    assert_eq!((ended.state(), ended.attempt()), (TaskState::Failed, 1));
+    assert_eq!(core.task_robot.get(&task), None);
+    core.finish_tick();
+    let told = host.status_of("MES-TRIPPED").expect("a report");
+    assert_eq!(told.state, HostOrderState::Failed);
+}

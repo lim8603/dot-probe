@@ -1102,7 +1102,9 @@ impl FleetCore {
         let Some(task) = self.find_task_mut(task_uuid) else {
             return;
         };
-        let assigned = task.assign().is_ok();
+        // Failed work goes out again as pending. An answer that finds it failed came
+        // too late, and would bring back what the fleet has ended.
+        let assigned = task.state() == TaskState::Pending && task.assign().is_ok();
         if assigned {
             let _ = task.dispatch();
         }
