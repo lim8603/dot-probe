@@ -397,9 +397,9 @@ impl FleetCore {
     ///
     /// A robot stopped on a link holds the node at its end only because it may drive there
     /// next, as this one does. Neither would set off if each kept the other, so it is no bar
-    /// while it stands clear of `nodes`; the one sent first keeps the other from them. Nor is
-    /// a robot that stands paused for this one (see [`Shadows::stands_for`]). Where either
-    /// stands is judged apart, by its body.
+    /// while it stands clear of `nodes`, also where it says it is and is not believed; the
+    /// one sent first keeps the other from them. Nor is a robot that stands paused for this
+    /// one (see [`Shadows::stands_for`]). Where either stands is judged apart, by its body.
     fn no_bar_to(
         &self,
         input: &RobotInput,
@@ -412,7 +412,8 @@ impl FleetCore {
         let shadows = self.shadows();
         let clear_of_all = |other: &RobotInput| {
             let clear = body_reach(other) + body_reach(input) + DEFAULT_FIELD_SIDE_MARGIN_M;
-            other.place().is_some_and(|(x, y)| {
+            let mut places = other.place().into_iter().chain(other.placing.unsure);
+            places.all(|(x, y)| {
                 nodes
                     .iter()
                     .filter_map(|id| world.drawn().get_node(id))
