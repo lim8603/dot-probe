@@ -1,12 +1,17 @@
 //! The order ledger in memory: what the last commit wrote, as the text the
 //! database would hold it in, and nothing a fleet run had not handed over.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
+use probe_host_interface::{HostEndReason, HostOrder, OrderStatusReport};
+use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
 use crate::fleet_core::{LedgerOffer, OrderLedgerRow};
+use crate::host_queue::{Published, QueuedHost};
 use crate::order::{OrderSource, OrderState};
 use crate::persist::{FleetPersistSnapshot, FleetStateRow, StoredOrder};
 use crate::runtime::DispatchGate;
@@ -56,22 +61,89 @@ pub(super) struct MemoryLedger {
     fleet_state: Vec<(Uuid, String, String)>,
     /// Orders finished since the last [`Self::take_committed`].
     finished: Vec<Uuid>,
+    /// What the run connected tells the upstream, written with the next commit.
+    reports: Option<broadcast::Receiver<Published>>,
+    /// Every status written, the first first.
+    statuses: Vec<OrderStatusReport>,
+    /// By withdrawal asked for: its order, and how many statuses stood before it.
+    withdrawals: Vec<(Uuid, usize)>,
+    /// The robots the last change written leaves with a payload aboard.
+    laden: BTreeSet<Uuid>,
+    /// Told once the ledger holds what a tick is about to send. The ledger answers that
+    /// tick no more: the run is to be cut off there.
+    cut_once_written: Option<Arc<Notify>>,
 }
 
 impl MemoryLedger {
-    /// Writes `offer` whole, as one transaction of the ledger's does. Orders that
-    /// waiting raised go to the event history alone, which no restart reads.
-    ///
-    /// # Panics
-    ///
-    /// When a payload changed hands: this ledger does not keep that, and would
-    /// lose it without a word.
+    /// Has what `host` is told from here on written with the commits.
+    pub(super) fn connect(&mut self, host: &QueuedHost) {
+        self.reports = Some(host.subscribe_status());
+    }
+
+    /// The run connected is gone, and what it had not written with it.
+    pub(super) fn disconnect(&mut self) {
+        self.reports = None;
+        self.cut_once_written = None;
+    }
+
+    /// Writes `order`, which carries its id, as the server does before it says it took
+    /// the order.
+    pub(super) fn receive(&mut self, order: &HostOrder) {
+        let mut submitted = order.clone();
+        self.rows.push(Row {
+            order_id: submitted.order_id.take().expect("an order with its id"),
+            external_id: order.external_id.clone(),
+            source: OrderSource::Mes,
+            state: OrderState::Received,
+            record: serde_json::to_string(&submitted).expect("an order"),
+            missions: "[]".to_owned(),
+            bindings: "{}".to_owned(),
+        });
+    }
+
+    /// Writes that the upstream withdrew `external_id`, as the server does before it
+    /// says it heard. Returns whether that order was open.
+    pub(super) fn withdraw(&mut self, external_id: &str) -> bool {
+        let open = self
+            .unfinished()
+            .find(|row| row.external_id == external_id)
+            .map(|row| row.order_id);
+        self.withdrawals
+            .extend(open.map(|order| (order, self.statuses.len())));
+        open.is_some()
+    }
+
+    /// Has the next write a dispatch waits for be the last the run connected does, and
+    /// says when it is done.
+    pub(super) fn cut_once_written(&mut self) -> Arc<Notify> {
+        Arc::clone(self.cut_once_written.insert(Arc::default()))
+    }
+
+    /// The last status written of `external_id`: what the upstream has heard of it,
+    /// whichever run said so.
+    pub(super) fn status_of(&self, external_id: &str) -> Option<&OrderStatusReport> {
+        let mut last = self.statuses.iter().rev();
+        last.find(|status| status.external_id == external_id)
+    }
+
+    /// Writes `offer` whole with what the upstream was told, as one transaction of the
+    /// ledger's does. Orders that waiting raised go to the event history alone, which no
+    /// restart reads.
     pub(super) fn commit(&mut self, offer: LedgerOffer) {
-        assert!(
-            offer.payload_marks.is_empty(),
-            "the bench ledger keeps no payloads: {:?}",
-            offer.payload_marks
-        );
+        while let Some(reports) = &mut self.reports {
+            match reports.try_recv() {
+                Ok(published) => self.statuses.push(published.report),
+                Err(TryRecvError::Lagged(lost)) => panic!("{lost} statuses came to no commit"),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
+        for mark in offer.payload_marks {
+            if mark.aboard {
+                self.laden.insert(mark.robot);
+            } else {
+                self.laden.remove(&mark.robot);
+            }
+        }
         for row in offer.rows {
             let row = Row::of(&row);
             let id = row.order_id;
@@ -127,7 +199,38 @@ impl MemoryLedger {
         snapshot.ended_tasks = ended
             .flat_map(|row| tasks_of(&read(&row.missions)))
             .collect();
+        // No robot is known empty: only a person's word says so, and none is on the bench.
+        snapshot.laden = self.laden.iter().copied().collect();
+        snapshot.withdrawals = self
+            .unfinished()
+            .filter(|row| self.withdrawal_stands(row))
+            .map(|row| row.external_id.clone())
+            .collect();
         snapshot
+    }
+
+    /// Whether `row`'s order was withdrawn and nothing written since carried that out,
+    /// judged as the ledger's own query does.
+    fn withdrawal_stands(&self, row: &Row) -> bool {
+        let mut asked = self.withdrawals.iter();
+        let asked = asked.any(|(order, before)| {
+            let mut since = self.statuses[*before..].iter();
+            *order == row.order_id
+                && !since.any(|status| {
+                    status.order_id == *order
+                        && status.end_reason == Some(HostEndReason::UpstreamCancel)
+                })
+        });
+        let bindings = read(&row.bindings);
+        let holds = bindings["holds"].as_object().into_iter().flatten();
+        let sent_on = bindings["redirects"].as_object().into_iter().flatten();
+        let mut holds = holds
+            .map(|(_, hold)| hold)
+            .chain(sent_on.map(|(_, on)| &on["hold"]));
+        asked
+            && !holds.any(|hold| {
+                hold["cause"] == "upstream_cancel" || hold["outcome"]["kind"] == "cancelled"
+            })
     }
 
     fn unfinished(&self) -> impl Iterator<Item = &Row> {
@@ -168,10 +271,6 @@ impl MemoryLedger {
         rows.find(|(id, k, _)| *id == robot && k == kind)
             .map(|(.., body)| body.as_str())
     }
-
-    pub(super) fn holds(&self, external_id: &str) -> bool {
-        self.rows.iter().any(|row| row.external_id == external_id)
-    }
 }
 
 fn read(text: &str) -> serde_json::Value {
@@ -198,6 +297,10 @@ impl DispatchGate for MemoryLedger {
 
     async fn settle(&mut self, offer: LedgerOffer, _: Duration) -> HashSet<Uuid> {
         self.commit(offer);
+        if let Some(cut) = &self.cut_once_written {
+            cut.notify_one();
+            std::future::pending::<()>().await;
+        }
         HashSet::new()
     }
 }
