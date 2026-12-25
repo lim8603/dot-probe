@@ -1,6 +1,7 @@
 //! The fleet's lifecycle: restoring after a restart, stopping, handing over to
 //! another server, and installing or swapping the world.
 
+use super::withdrawals::cancels_of;
 use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
     HeldOnStop, HeldOutcome, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
@@ -451,7 +452,9 @@ impl FleetCore {
     }
 
     /// Cancels the missions `doomed` for the solution's stop. Returns the
-    /// `(robot, task)` pairs to interrupt.
+    /// `(robot, task)` pairs to interrupt. Work a robot may have ends once that robot has
+    /// said what became of it, stopped fleet or not: the robots stay with the fleet, and
+    /// the stop itself waits for none of that ([`Self::stop_drained`]).
     fn end_for_stop(&mut self, doomed: &HashSet<MissionId>) -> Vec<(Uuid, Uuid)> {
         // An order whose every live mission goes is withdrawn as a whole, the way
         // an upstream cancellation is; the rest lose only their doomed missions.
@@ -483,14 +486,9 @@ impl FleetCore {
         // before it, which must not be gone yet.
         for (order_id, external_id, missions) in withdrawn.into_iter().rev() {
             handled.extend(missions.iter().copied());
-            pairs.extend(
-                self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop)
-                    .into_iter()
-                    .filter_map(|i| match i.interrupt {
-                        Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
-                        _ => None,
-                    }),
-            );
+            let told =
+                self.withdraw_order(order_id, &external_id, missions, EndReason::SolutionStop);
+            pairs.extend(cancels_of(told));
         }
         let mut rest: Vec<MissionId> = doomed.difference(&handled).copied().collect();
         rest.sort_by_cached_key(|id| Reverse(self.missions.iter().position(|m| m.id() == *id)));
@@ -501,21 +499,20 @@ impl FleetCore {
                 pairs.extend(held);
                 continue;
             }
-            self.note_ending(mission, EndReason::SolutionStop);
-            if let Ok(cancelled) = self.withdraw_mission(mission) {
-                pairs.extend(cancelled);
-            }
+            pairs.extend(cancels_of(
+                self.take_away_alone(mission, EndReason::SolutionStop),
+            ));
         }
         pairs
     }
 
     /// Whether a stop has drained: nothing runs, charges or is being moved.
-    /// Work held under [`UnstartedOnStop::Hold`] does not count, nor do held
-    /// missions unless the site's policy has the stop wait for them
-    /// ([`HeldOnStop::Wait`]).
+    /// Work held under [`UnstartedOnStop::Hold`] does not count, nor does work
+    /// taken away, nor do held missions unless the site's policy has the stop wait
+    /// for them ([`HeldOnStop::Wait`]).
     #[must_use]
     pub fn stop_drained(&self) -> bool {
-        let blockers = self.swap_blockers();
+        let blockers = self.under_way_now();
         self.stopping && blockers.is_empty() && (!self.stop_waits_on_held || self.held.is_empty())
     }
 
@@ -781,10 +778,43 @@ impl FleetCore {
         .and_then(WorldContext::layout_bundle)
     }
 
-    /// What still runs on the current world. Work taken away is not among it: the way its
-    /// robot may still drive is kept from the others, and nothing more of it goes out.
+    /// What still runs on the current world, and the robots that may be driving a way of it
+    /// the reserved world does not draw the same.
     #[must_use]
     pub fn swap_blockers(&self) -> SwapBlockers {
+        let mut blockers = self.under_way_now();
+        blockers.parking.extend(self.on_ways_a_swap_loses());
+        blockers.parking.sort_unstable();
+        blockers.parking.dedup();
+        blockers
+    }
+
+    /// The robots that may be driving, with no word from them, a way the reserved world does
+    /// not draw as the current one does. The way is kept from the others by the names of its
+    /// nodes, so in the new world it would be free where its robot still drives it. Each is
+    /// waited for until it says it is off the way, or people take it off the roster.
+    fn on_ways_a_swap_loses(&self) -> Vec<Uuid> {
+        let (Some(reserved), Some(current)) = (self.reserved_world.as_ref(), self.world.as_ref())
+        else {
+            return Vec::new();
+        };
+        let unheard = self
+            .unheard_ways
+            .iter()
+            .map(|(robot, way)| (robot, way.driven()));
+        let unanswered = self.routes.iter().filter(|(robot, _)| {
+            let head = self.route_heads.get(robot);
+            head.is_some_and(|head| self.sent_unanswered(head.task) == Some(**robot))
+        });
+        unheard
+            .chain(unanswered.map(|(robot, route)| (robot, &route[..])))
+            .filter(|(_, way)| !reserved.world.draws_the_same(way, current))
+            .map(|(robot, _)| *robot)
+            .collect()
+    }
+
+    /// What still runs. Work taken away is not among it: nothing more of it goes out.
+    fn under_way_now(&self) -> SwapBlockers {
         let mut missions: Vec<Uuid> = self
             .missions
             .iter()
@@ -952,7 +982,8 @@ impl FleetCore {
 
     /// Cancel the waiting missions whose targets the new world does not have.
     /// They were admitted on the old world; their orders are cancelled for the
-    /// swap rather than sending a robot to a place that no longer exists.
+    /// swap rather than sending a robot to a place that no longer exists. One a
+    /// robot may have, its answer still to come, waits for that robot's word.
     ///
     /// A held mission stays held: its robot may carry the payload, so only a
     /// person who finds it ends the order. The swap turns what the order ends
@@ -1006,8 +1037,9 @@ impl FleetCore {
                 %place,
                 "the new world has no such place to stand on: mission cancelled"
             );
-            self.note_ending(MissionId::from_uuid(mission), EndReason::WorldSwap);
-            let _ = self.withdraw_mission(MissionId::from_uuid(mission));
+            let mission = MissionId::from_uuid(mission);
+            let _ = self.take_away_alone(mission, EndReason::WorldSwap);
+            self.tell_as_it_settles(mission);
         }
     }
 

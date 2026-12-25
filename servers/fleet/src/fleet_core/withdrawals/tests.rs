@@ -5,8 +5,8 @@ use super::super::tests::{
     transport_past_the_pickup, two_way, with_serial, with_upstream,
 };
 use super::super::{
-    DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, Interrupt, OrderState, ParkMove,
-    RobotInput, RobotTaskEvent, TickDecision, Uuid, order_alarm,
+    DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, HeldOutcome, Interrupt,
+    OrderState, ParkMove, RobotInput, RobotTaskEvent, TickDecision, Uuid, WorldParts, order_alarm,
 };
 use crate::host_queue::QueuedHost;
 use crate::place_check::PlaceMotion;
@@ -99,6 +99,22 @@ fn unanswered() -> Sent {
     }
 }
 
+/// The names of [`line_world`], with M beside where it was, or with no link to it.
+fn drawn_otherwise(linked: bool) -> WorldParts {
+    let (_, zones) = line_world();
+    let y = if linked { 1.5 } else { 0.0 };
+    let nodes = vec![
+        node("A", 0.0, 0.0),
+        node("M", 10.0, y),
+        node("B", 20.0, 0.0),
+    ];
+    let mut links = two_way("AB", "A", "B").to_vec();
+    if linked {
+        links.extend(two_way("AM", "A", "M"));
+    }
+    parts_of(RouteGraph::from_nodes_and_links(nodes, &links), zones)
+}
+
 /// `input` from a robot that runs in `boot` and announced it.
 fn heard_in(input: RobotInput, boot: &str) -> RobotInput {
     announcing(on_boot(input, boot, Some(boot)), boot)
@@ -186,6 +202,13 @@ impl Sent {
         };
         assert_eq!((told.state, told.end_reason), (state, Some(reason)));
         assert_eq!(told.payload_location.as_ref(), Some(place), "{by:?}");
+    }
+
+    /// The order ended cancelled, for `reason`.
+    fn ended_for(&self, reason: HostEndReason) {
+        let told = self.host.status_of(ORDER).expect("it was taken in");
+        assert_eq!(told.state, HostOrderState::Cancelled);
+        assert_eq!(told.end_reason, Some(reason));
     }
 
     fn deadline_alarm_stands(&self) -> bool {
@@ -755,7 +778,8 @@ fn an_order_that_waits_for_its_robot_waits_through_a_swap_a_stop_and_a_quarantin
             }
         }
         sent.hears(&unheard(robot, task));
-        assert!(!sent.core.world_reserved(), "{what}: nothing held it back");
+        let waits = sent.core.world_reserved();
+        assert_eq!(waits, what == "swap", "it has not the way of the robot");
         sent.stays_open(By::Upstream);
         sent.hears(&let_go(robot, task));
         sent.ended(By::Upstream, &at_the_pickup());
@@ -921,6 +945,154 @@ fn a_robot_that_drives_without_a_word_of_it_may_have_the_dispatch_it_did_not_ans
     }
 }
 
+/// A stop ends no order before its robot has said what became of it, and waits for none: the
+/// robot stays with the fleet and may do the work yet.
+#[test]
+fn an_order_a_stop_takes_away_waits_for_its_robot_and_the_stop_does_not() {
+    for answered in [true, false] {
+        for serves_again in [true, false] {
+            let mut sent = if answered {
+                sent(By::Upstream)
+            } else {
+                unanswered()
+            };
+            let (robot, task) = (sent.robot, sent.task);
+            let quiet = if answered {
+                unheard(robot, task)
+            } else {
+                silent(robot)
+            };
+            // A stop that lets work under way finish ends what has not begun, as a dispatch
+            // with no answer reads.
+            assert_eq!(sent.core.begin_stop(answered), [(robot, task)]);
+            assert!(sent.core.stop_drained(), "{answered}");
+            sent.hears_for(2 * WINDOW_MS, &quiet);
+            assert!(sent.core.stop_drained(), "{answered}");
+            sent.stays_open(By::Upstream);
+            sent.core.reserve_world(drawn_otherwise(true));
+            assert!(sent.core.stop_drained(), "{answered}: only the world waits");
+            sent.core.withdraw_world();
+            if serves_again {
+                sent.core.resume_service();
+            }
+            assert!(stop_sent(&sent.hears(&on(robot, task)), robot, task));
+            sent.stays_open(By::Upstream);
+            sent.hears(&let_go(robot, task));
+            sent.ended_for(HostEndReason::SolutionStop);
+        }
+    }
+}
+
+/// The new world lacks a place of an order whose dispatch had no answer: the robot may be on
+/// it, so it is told to stop, and the order is over once it says it has.
+#[test]
+fn an_order_a_swap_takes_away_waits_for_the_answer_to_its_dispatch() {
+    for heard in [false, true] {
+        let mut sent = unanswered();
+        let (robot, task) = (sent.robot, sent.task);
+        let (_, zones) = line_world();
+        let nodes = vec![node("A", 0.0, 0.0), node("M", 10.0, 0.0)];
+        let graph = RouteGraph::from_nodes_and_links(nodes, &two_way("AM", "A", "M"));
+        sent.core.reserve_world(parts_of(graph, zones));
+        let comes_back = RobotInput {
+            settling: true,
+            available: false,
+            ..full_fidelity(robot, 0.0)
+        };
+        let at_the_swap = if heard { comes_back } else { silent(robot) };
+        let told = sent.hears(&at_the_swap);
+        assert_eq!(stop_sent(&told, robot, task), heard);
+        assert!(!sent.core.world_reserved(), "its way is drawn as it was");
+        sent.stays_open(By::Upstream);
+        sent.hears_for(1_000, &silent(robot));
+        assert!(stop_sent(&sent.hears(&on(robot, task)), robot, task));
+        sent.stays_open(By::Upstream);
+        sent.hears(&let_go(robot, task));
+        sent.ended_for(HostEndReason::WorldSwap);
+    }
+}
+
+/// A way of one node is drawn the same where the node is where it was.
+#[test]
+fn a_way_of_one_node_is_drawn_otherwise_where_the_node_moved() {
+    let mut core = core_with_world();
+    core.reserve_world(drawn_otherwise(true));
+    let (now, then) = (core.world.as_ref(), core.reserved_world.as_ref());
+    let (now, then) = (now.unwrap(), &then.unwrap().world);
+    assert!(then.draws_the_same(&["A".to_owned()], now));
+    assert!(!then.draws_the_same(&["M".to_owned()], now));
+}
+
+/// A reserved world that draws the way of a robot otherwise waits while that robot may be
+/// driving it, and names it: the way would be let go with the world that knows it. It goes
+/// in once the robot is heard off the way, or people have taken it off the roster.
+#[test]
+fn a_world_waits_for_a_robot_that_may_drive_a_way_it_draws_otherwise() {
+    for answered in [true, false] {
+        for off_the_roster in [false, true] {
+            let case = format!("{answered} {off_the_roster}");
+            let mut sent = if answered {
+                sent(By::Upstream)
+            } else {
+                unanswered()
+            };
+            let (robot, task) = (sent.robot, sent.task);
+            let quiet = if answered {
+                unheard(robot, task)
+            } else {
+                silent(robot)
+            };
+            if answered {
+                sent.take_away(By::Upstream, &quiet);
+            }
+            sent.core.reserve_world(drawn_otherwise(off_the_roster));
+            sent.hears_for(2 * WINDOW_MS, &quiet);
+            assert!(sent.core.world_reserved(), "{case}");
+            assert_eq!(sent.core.swap_blockers().parking, [robot], "{case}");
+
+            if off_the_roster {
+                sent.core.robot_taken_off(robot, 0);
+                tick(&mut sent.core, &[]);
+            } else {
+                let stands = RobotInput {
+                    available: false,
+                    ..full_fidelity(robot, 0.0)
+                };
+                sent.hears(&let_go(robot, task));
+                sent.hears_for(1_000, &stands);
+            }
+            assert!(!sent.core.world_reserved(), "{case}");
+        }
+    }
+}
+
+/// The upstream withdraws an order that is overdue already and waits for its robot: that is
+/// carried out with it. Held for the deadline since, the order ends as withdrawn once a
+/// person has settled it, and is not withdrawn again after a restart.
+#[test]
+fn a_withdrawal_while_an_overdue_order_waits_is_carried_out_with_it() {
+    for restarts in [false, true] {
+        let mut sent = sent(By::Deadline);
+        let (robot, task) = (sent.robot, sent.task);
+        sent.take_away(By::Deadline, &unheard(robot, task));
+        sent.host.cancel(ORDER);
+        sent.hears(&unheard(robot, task));
+        if restarts {
+            let snapshot = through_the_ledger(&sent.core, &[unheard(robot, task)]);
+            sent.core = core_of(By::Deadline);
+            sent.host = QueuedHost::new("mes", HostSystem::Mes);
+            sent.core.set_host(Box::new(sent.host.clone()));
+            sent.core.restore(snapshot);
+        }
+        sent.hears(&finished(robot, 10.0, task));
+        let hold = sent.core.held().values().next().expect("held");
+        assert_eq!(hold.cause, EndReason::DeadlineExceeded);
+        let withdrawn = matches!(hold.outcome, HeldOutcome::Cancelled { .. });
+        assert!(withdrawn, "{restarts}: {:?}", hold.outcome);
+        assert!(sent.deadline_alarm_stands());
+    }
+}
+
 /// Work under way, not taken away, of a robot that drives on with no word of it is not taken
 /// for lost while it drives. Past the time that takes for one that stands, the robot is told
 /// to stand and a person is called; from there the work is lost as any is.
@@ -984,6 +1156,56 @@ fn restored_work_waits_while_its_robot_drives_without_a_word_of_it() {
     assert_eq!(order_state(&sent.core, ORDER), OrderState::Processing);
     sent.hears_for(4 * DEFAULT_TICK_DT_MS, &says);
     assert_eq!(order_state(&sent.core, ORDER), OrderState::Failed);
+}
+
+/// The part of an update a robot is on, taken away while another robot is held for its
+/// install, is over once its robot says so: for a stop and for the upstream alike. The order
+/// goes on with the install.
+#[test]
+fn a_part_taken_away_beside_an_install_waits_for_its_robot() {
+    for by_a_stop in [true, false] {
+        let mut core = core_with_service_points();
+        let host = QueuedHost::new("mes", HostSystem::Mes);
+        core.set_host(Box::new(host.clone()));
+        let robots = ["AMR-1".to_owned(), "AMR-2".to_owned()].to_vec();
+        let release_id = "rel-9".to_owned();
+        let update = OrderIntent::SoftwareUpdate { release_id, robots };
+        host.submit(HostOrder::from_intent(ORDER, update));
+        let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
+        let first = with_serial(full_fidelity(one, 0.0), "AMR-1");
+        let second = with_serial(full_fidelity(two, 20.0), "AMR-2");
+        let sent = core.begin_tick(&[first, second]).dispatches;
+        let task_of = |robot| {
+            let mut to = sent.iter().filter(|d| d.robot_id == robot);
+            to.next().expect("sent").task_uuid
+        };
+        let (done, task) = (task_of(one), task_of(two));
+        core.confirm_dispatch(done, one);
+        core.confirm_dispatch(task, two);
+        core.finish_tick();
+        let arrived = with_serial(finished(one, -10.0, done), "AMR-1");
+        let goes = with_serial(on(two, task), "AMR-2");
+        tick(&mut core, &[arrived, goes.clone()]);
+        let installing = with_serial(full_fidelity(one, -10.0), "AMR-1");
+        assert!(core.update_hold_of(one).is_some());
+
+        if by_a_stop {
+            assert_eq!(core.begin_stop(true), [(two, task)]);
+            tick(&mut core, &[installing.clone(), goes]);
+        } else {
+            host.cancel(ORDER);
+            let told = tick(&mut core, &[installing.clone(), goes]);
+            assert!(stop_sent(&told, two, task));
+        }
+        let part = core.mission_of_task(task).expect("its part");
+        let over = |core: &FleetCore| core.missions.of_id(part).unwrap().state().is_terminal();
+        assert!(!over(&core), "{by_a_stop}: it may be on it");
+        let says = with_serial(let_go(two, task), "AMR-2");
+        tick(&mut core, &[installing, says]);
+        assert!(over(&core), "{by_a_stop}");
+        assert!(core.update_hold_of(one).is_some(), "{by_a_stop}");
+        assert_eq!(order_state(&core, ORDER), OrderState::Processing);
+    }
 }
 
 /// Only a robot that moves and names no work the fleet has for it may be on work it does not

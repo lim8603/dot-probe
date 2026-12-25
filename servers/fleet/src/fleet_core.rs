@@ -465,6 +465,13 @@ struct UnheardWay {
     sent: RouteSent,
 }
 
+impl UnheardWay {
+    /// The nodes the robot was let drive to, in order.
+    fn driven(&self) -> &[String] {
+        self.route.get(..=self.until).unwrap_or(&self.route)
+    }
+}
+
 /// Work decided for a robot and not sent, for want of the ledger's record of it.
 #[derive(Debug)]
 struct HeldForLedger {
@@ -1392,7 +1399,8 @@ pub struct SwapBlockers {
     pub missions: Vec<Uuid>,
     /// Robots in a fleet-managed charge cycle, sorted.
     pub charging: Vec<Uuid>,
-    /// Robots being moved onto the new route network before the swap, sorted.
+    /// Robots being moved onto the new route network before the swap, and those that may be
+    /// driving a way it does not draw the same with no word from them, sorted.
     pub parking: Vec<Uuid>,
 }
 

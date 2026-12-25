@@ -13,6 +13,7 @@ use super::scenes::crossing;
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
 use super::{Bench, Log, PAST_THE_WINDOW, SOLUTION};
+use crate::drive_settings::{Catalog, CatalogPayload};
 
 /// How long a scene's work may take; far past what any of them needs.
 const PATIENCE: Duration = Duration::from_mins(4);
@@ -223,4 +224,56 @@ async fn a_robot_that_takes_the_cancel_and_drives_on_is_named() {
             !b.held().is_empty()
         })
         .await;
+}
+
+/// An order passes its payload's exposure limit while its robot is out of reach on the way to
+/// the payload, and the upstream withdraws it after that. The robot came to the payload, so
+/// the order is held for a person; a restart does not take the withdrawal for one not carried
+/// out yet, which would end the hold with nobody having seen to the payload.
+#[tokio::test(start_paused = true)]
+async fn a_withdrawal_carried_out_with_an_overdue_order_does_not_end_its_hold_after_a_restart() {
+    let log = Log::new();
+    let robot: Arc<dyn BenchRobot> = Arc::new(of_a_maker(&log));
+    let mut bench = Bench::new(crossing(), vec![Arc::clone(&robot)], log);
+    // The limit gives the work up, not the upstream.
+    bench.may_give_up = true;
+    bench.knows(&*robot);
+    bench.start_fleet().await;
+    let kept_short = CatalogPayload {
+        max_exposure_secs: Some(15),
+        ..CatalogPayload::default()
+    };
+    let catalog = Catalog::from([("pallet".to_owned(), kept_short)]);
+    bench.fleet().set_payload_catalog(SOLUTION, catalog);
+    bench.submit(HostOrder::new("T-1", "M", "K", "pallet"));
+    bench
+        .until(PATIENCE, "it is on its way", |_| robot.standing().0 > -15.0)
+        .await;
+    robot.lose_reach();
+    bench
+        .until(PATIENCE, "it is overdue", |b| {
+            let run = b.run.as_ref().expect("a fleet runs");
+            let mut alarms = run.fleet.active_alarms();
+            alarms.any(|a| a.code.as_str() == "order_deadline_exceeded")
+        })
+        .await;
+    assert_waits(&bench);
+    bench.withdraw("T-1");
+    bench
+        .until(PATIENCE, "it stands at the payload", |_| {
+            (robot.standing().0 - PICKUP).abs() < 0.3
+        })
+        .await;
+    bench.pass(Duration::from_secs(5)).await;
+    assert_waits(&bench);
+    robot.regain_reach();
+    bench
+        .until(PATIENCE, "a person is to see to it", |b| {
+            !b.held().is_empty()
+        })
+        .await;
+    restart(&mut bench).await;
+    bench.pass(PAST_THE_WINDOW).await;
+    assert_eq!(bench.held().len(), 1);
+    assert_eq!(bench.state_of("T-1"), Some(HostOrderState::Processing));
 }

@@ -1,6 +1,7 @@
 //! Interrupts: cancelling, withdrawing and stopping missions, the fleet's own
 //! moves, course changes and reroutes.
 
+use super::withdrawals::cancels_of;
 use super::{
     BTreeMap, BTreeSet, CapabilityId, ChargeCommand, ClosedHop, CourseChange, EndReason, FleetCore,
     GiveWay, HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
@@ -51,13 +52,7 @@ impl FleetCore {
             if let Some(held) = self.try_hold(mission_id, cause, HeldOutcome::Cancelled { stage }) {
                 return Ok(held);
             }
-            if let Some(waits) = self.wait_for_robots(&missions, cause) {
-                let pairs = waits.into_iter().filter_map(|i| match i.interrupt {
-                    Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
-                    _ => None,
-                });
-                return Ok(pairs.collect());
-            }
+            return Ok(cancels_of(self.take_away_alone(mission_id, cause)));
         }
         let interrupts = self.stop_mission(mission_id)?;
         // A person cancelled it: when it was the order's last mission, the order

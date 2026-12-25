@@ -748,7 +748,7 @@ impl FleetCore {
     /// Withdraw a live order: held if its robot may carry the payload, waiting for its
     /// robots while any may have some of it ([`Self::wait_for_robots`]), and ended
     /// otherwise. Returns the interrupts to deliver. One that waits already stays as it
-    /// is.
+    /// is, but that the upstream's word is carried out with it.
     pub(super) fn withdraw_order(
         &mut self,
         order_id: OrderId,
@@ -756,6 +756,9 @@ impl FleetCore {
         missions: Vec<MissionId>,
         cause: EndReason,
     ) -> Vec<InterruptIntent> {
+        if cause == EndReason::UpstreamCancel {
+            self.note_withdrawn_upstream(&missions);
+        }
         // An install may be running on a robot held for its update, so a
         // withdrawal leaves that hold: the order's other work ends, and the order
         // stays open until the install's outcome or a person ends the hold.
@@ -769,19 +772,10 @@ impl FleetCore {
             tracing::warn!(
                 "order {external_id} is withdrawn while a robot is held for its update: the hold stands"
             );
-            let mut interrupts = Vec::new();
-            for (mission_id, _) in rest {
-                self.note_ending(mission_id, cause);
-                if let Ok(pairs) = self.withdraw_mission(mission_id) {
-                    interrupts.extend(pairs.into_iter().map(|(robot_id, task_id)| {
-                        InterruptIntent {
-                            robot_id,
-                            interrupt: Interrupt::CancelTask { task_id },
-                        }
-                    }));
-                }
-            }
-            return interrupts;
+            let rest = rest.into_iter();
+            return rest
+                .flat_map(|(mission_id, _)| self.take_away_alone(mission_id, cause))
+                .collect();
         }
         if self.all_withdrawn(&missions) {
             return Vec::new();
@@ -800,10 +794,7 @@ impl FleetCore {
             {
                 return interrupts;
             }
-            // A stop waits for no robot's word: its robots leave with the solution.
-            if cause != EndReason::SolutionStop
-                && let Some(interrupts) = self.wait_for_robots(&missions, cause)
-            {
+            if let Some(interrupts) = self.wait_for_robots(&missions, cause) {
                 return interrupts;
             }
         }

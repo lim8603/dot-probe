@@ -5,15 +5,15 @@ use super::super::tests::{
     takes_new_work,
 };
 use super::super::tests::{
-    announcing, back_without, charge_core, charge_input, charging_core, core_at_port, core_on_line,
-    core_with_world, declare_pallet, driving, ending_of, equipment_port, event_names, fake_wall,
-    finished, full_fidelity, handed_over, held_for_want_of_a_route, hold_release, input,
-    line_graph, line_route, line_world, loader, nav_caps, nav_mission_to, node, off_graph_alarm,
-    on_boot, on_its_way, order_state, parts_of, pinned, pinned_steps_order, push_core, refusal,
-    released_over, releasing, report, restarted_while_driving, rf_loader, routes_judged, sensing,
-    sent_to, set_wall, square_zone, standing, steps_order, stop_sent, task_mismatch,
-    through_the_ledger, tick_n, transport_order, transport_past_the_pickup, two_way, with_serial,
-    with_upstream, world_without_a, x_of,
+    announcing, back_without, cancelled_by_robot, charge_core, charge_input, charging_core,
+    core_at_port, core_on_line, core_with_world, declare_pallet, driving, ending_of,
+    equipment_port, event_names, fake_wall, finished, full_fidelity, handed_over,
+    held_for_want_of_a_route, hold_release, input, line_graph, line_route, line_world, loader,
+    nav_caps, nav_mission_to, node, off_graph_alarm, on_boot, on_its_way, order_state, parts_of,
+    pinned, pinned_steps_order, push_core, refusal, released_over, releasing, report,
+    restarted_while_driving, rf_loader, routes_judged, sensing, sent_to, set_wall, square_zone,
+    standing, steps_order, stop_sent, task_mismatch, through_the_ledger, tick_n, transport_order,
+    transport_past_the_pickup, two_way, with_serial, with_upstream, world_without_a, x_of,
 };
 use super::super::{
     AlarmGrade, AlarmRecovery, Arc, BTreeSet, CAPABILITY_MISSING_CODE, CHARGE_SOC_JUMP_CODE,
@@ -655,7 +655,8 @@ fn a_graceful_stop_can_hold_waiting_work_for_the_next_solution() {
     assert_eq!(decision.dispatches.len(), 1, "the held order runs now");
 }
 
-/// An immediate stop cancels everything, the work under way included.
+/// An immediate stop cancels everything, the work under way included: that ends once its
+/// robot says that it let it go, which the stop does not wait for.
 #[test]
 fn an_immediate_stop_cancels_everything() {
     let mut core = core_with_world();
@@ -663,9 +664,11 @@ fn an_immediate_stop_cancels_everything() {
 
     let interrupts = core.begin_stop(true);
     assert_eq!(interrupts, vec![(robot, task)]);
-    assert_eq!(order_state(&core, "MES-A"), OrderState::Cancelled);
+    assert_eq!(order_state(&core, "MES-A"), OrderState::Processing);
     assert_eq!(order_state(&core, "MES-B"), OrderState::Cancelled);
     assert!(core.stop_drained());
+    tick_n(&mut core, 1, &[cancelled_by_robot(robot, task)]);
+    assert_eq!(order_state(&core, "MES-A"), OrderState::Cancelled);
 }
 
 /// Steps run in sequence: two places with nothing between them is no route.
