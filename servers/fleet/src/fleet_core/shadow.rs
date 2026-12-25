@@ -108,11 +108,6 @@ impl FleetCore {
         let lap = Lap::start(self.tick_times.as_ref());
         let mut placed = HashMap::new();
         if let Some(world) = self.world.as_ref().filter(|world| world.shadow.ready()) {
-            #[allow(
-                clippy::cast_precision_loss,
-                reason = "a latency of a few hundred ms is exact in f64"
-            )]
-            let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
             for input in inputs {
                 let robot = input.robot_id;
                 let route = self.routes.get(&robot);
@@ -149,7 +144,7 @@ impl FleetCore {
                     }),
                     _ => None,
                 };
-                let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
+                let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s());
                 let mut here = RobotPlaces::default();
                 if let Some(spot) = &spot {
                     here = places(
@@ -169,6 +164,9 @@ impl FleetCore {
                 }
                 here.body
                     .extend(input.placing.unsure.and_then(|at| world.standing_at(at)));
+                if input.place_now().is_none() {
+                    here.shadow.clone_from(&here.let_on);
+                }
                 here.outline = robot_outline(input).and_then(|o| world.shadow.index_of(&o));
                 here.may_reach = self
                     .may_reach(input, world)
@@ -491,12 +489,16 @@ pub(super) fn stopping_way(speed: f64) -> f64 {
 /// How far (m) a robot at `speed` (m/s) runs on before it stands, braking by
 /// `decel` (m/s²) once a word [`RELEASE_LATENCY_MS`] late reaches it.
 pub(super) fn stopping_way_by(speed: f64, decel: f64) -> f64 {
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a latency of a few hundred ms is exact in f64"
-    )]
-    let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
-    speed * speed / (2.0 * decel) + speed * late_s
+    speed * speed / (2.0 * decel) + speed * late_s()
+}
+
+/// [`RELEASE_LATENCY_MS`] in seconds.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a latency of a few hundred ms is exact in f64"
+)]
+fn late_s() -> f64 {
+    RELEASE_LATENCY_MS as f64 / 1_000.0
 }
 
 #[cfg(test)]

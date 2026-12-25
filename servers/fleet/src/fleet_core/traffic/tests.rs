@@ -270,6 +270,32 @@ fn a_robot_in_doubt_is_let_no_further_on_its_way() {
     assert_eq!(let_on(&mut core, &at), 6, "believed again");
 }
 
+/// Nor does it take a zone ahead, which it would keep from others for as long as it is in
+/// doubt.
+#[test]
+fn a_robot_in_doubt_asks_for_no_zone() {
+    let nodes = (0..10).map(|i| node(&format!("N{i}"), f64::from(i), 0.0));
+    let links: Vec<RouteLink> = (1..10)
+        .map(|i| link(&format!("L{i}"), &format!("N{}", i - 1), &format!("N{i}")))
+        .collect();
+    let graph = RouteGraph::from_nodes_and_links(nodes.collect(), &links);
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 3.5, 5.5)]);
+    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+    hold_release(&mut core, robot, task, line_route(10), 1);
+    let mut at = releasing(robot, 0.5, 1, task);
+    at.localized = false;
+    at.last_place = Some(at.position);
+    at.placing.unsure = Some((0.5, 30.0));
+    for unsure in [true, false] {
+        if !unsure {
+            at.localized = true;
+            at.placing.unsure = None;
+        }
+        core.gate_traffic(std::slice::from_ref(&at));
+        assert_eq!(core.last_grant.contains_key(&robot), !unsure);
+    }
+}
+
 /// A robot heard off its task without saying where it is may stand anywhere on the way it
 /// was let drive, whichever way its task ends: its answer to the dispatch never in, the way
 /// goes only once it says where it is, or that it did not take the task.

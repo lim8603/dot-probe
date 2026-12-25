@@ -15,8 +15,9 @@ use super::scenes_places::{
 };
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, POSITION_IMPLAUSIBLE_CODE};
+use super::{Bench, Log, POSITION_IMPLAUSIBLE_CODE, Site};
 use crate::clock;
+use crate::fleet_core::tests::{node, two_way};
 use crate::persist::{FleetPersistSnapshot, FleetStateRow};
 use crate::place_check::NEW_PLACE_AFTER;
 
@@ -160,6 +161,56 @@ async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
         first.says_it_is_at(None);
         bench
             .until(PATIENCE, "it goes on", |b| b.is_completed("O-2"))
+            .await;
+    }
+}
+
+/// Two robots on their ways each say for a moment that they are on the way of the other.
+/// Both stop for that, and neither waits for the other for good.
+#[tokio::test(start_paused = true)]
+async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
+    let ends = [("P0", 0.0, 0.0), ("P1", 40.0, 0.0), ("Q0", 0.0, 20.0)];
+    let site = || Site {
+        nodes: ends
+            .into_iter()
+            .chain([("Q1", 40.0, 20.0)])
+            .map(|(id, x, y)| node(id, x, y))
+            .collect(),
+        links: [("P0", "P1"), ("Q0", "Q1")]
+            .iter()
+            .flat_map(|(a, b)| two_way(a, a, b))
+            .collect(),
+        policy: "{}",
+    };
+    // For a moment, and for long enough to be believed there.
+    for for_s in [3, 10] {
+        let log = Log::new();
+        let first = VdaRobot::new(&VdaSpec::new("VDA-01", (0.0, 0.0)), &log);
+        let other = VdaRobot::new(&VdaSpec::new("VDA-02", (0.0, 20.0)), &log);
+        let robots: [&VdaRobot; 2] = [&first, &other];
+        let each = robots.map(|r| Arc::new(r.clone()) as Arc<dyn BenchRobot>);
+        let mut bench = Bench::new(site(), each.to_vec(), log);
+        bench.may_accuse = true;
+        bench.start_fleet().await;
+        bench.pass(Duration::from_secs(70)).await;
+        sent(&mut bench, "O-1", &first, "P1");
+        sent(&mut bench, "O-2", &other, "Q1");
+        let both_drive = |_: &Bench| robots.iter().all(|r| r.standing().0 > 3.0);
+        bench
+            .until(PATIENCE, "both are under way", both_drive)
+            .await;
+        first.says_it_is_at(Some((12.0, 20.0)));
+        other.says_it_is_at(Some((12.0, 0.0)));
+        bench.pass(Duration::from_secs(for_s)).await;
+        if !robots.iter().all(|r| r.events().paused) {
+            bench.fail("both stop for it");
+        }
+        first.says_it_is_at(None);
+        other.says_it_is_at(None);
+        bench
+            .until(PATIENCE, "both orders are done", |b| {
+                b.is_completed("O-1") && b.is_completed("O-2")
+            })
             .await;
     }
 }
