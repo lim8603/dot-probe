@@ -4,7 +4,8 @@
 //! Most often a person drives the robot by hand and it does not say so. One that runs
 //! away, of a make whose word cannot be relied on, looks the same from here. It is told to
 //! stand, an alarm calls a person, and it is given nothing until one has it: until its key
-//! is heard off automatic, or a person releases it. The stop is let go with the alarm.
+//! is heard on another mode than automatic, or a person releases it. The stop is let go
+//! with the alarm. A robot that does not say its mode says neither.
 
 use super::{
     BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, RobotInput, Uuid,
@@ -164,7 +165,9 @@ impl FleetCore {
     ) -> Option<InterruptIntent> {
         let robot = input.robot_id;
         let now = self.clock.sim_time_ms();
-        if !input.automatic {
+        // Not to say its mode is no word that a person has it.
+        let unsaid_by_a_stray = input.mode_unsaid && self.is_stray(robot);
+        if !(input.automatic || unsaid_by_a_stray) {
             if self.is_stray(robot) {
                 tracing::info!(%robot, "the robot is heard off automatic: a person has it, and its stop is let go");
             }

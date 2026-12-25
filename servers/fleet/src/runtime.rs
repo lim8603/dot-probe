@@ -42,7 +42,8 @@ use uuid::Uuid;
 use probe_event::EventLog;
 use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{
-    AdapterAck, Capabilities, InitRobot, Interrupt, RobotFaultState, RobotTaskEvent, TaskSpec,
+    AdapterAck, Capabilities, InitRobot, Interrupt, RobotFaultState, RobotModeState,
+    RobotTaskEvent, TaskSpec,
 };
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 
@@ -3924,6 +3925,7 @@ impl FleetRuntime {
                     ending_for_system_reset: report.snapshot.ending_for_system_reset,
                     field_violation: report.snapshot.field_violation,
                     automatic: report.snapshot.mode.is_automatic(),
+                    mode_unsaid: report.snapshot.mode == RobotModeState::Unknown,
                     longer_side_m: self.declared_sizes.get(&handle.robot_id).copied(),
                     footprint: self.declared_footprints.get(&handle.robot_id).copied(),
                     model_id: self.declared_models.get(&handle.robot_id).cloned(),
@@ -5102,6 +5104,7 @@ mod tests {
             ending_for_system_reset: false,
             field_violation: false,
             automatic: true,
+            mode_unsaid: false,
             longer_side_m: None,
             model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),
@@ -5215,6 +5218,7 @@ mod tests {
             ending_for_system_reset: false,
             field_violation: false,
             automatic: true,
+            mode_unsaid: false,
             longer_side_m: None,
             model_id: None,
             handover: crate::robot_handover::HandoverInput::default(),

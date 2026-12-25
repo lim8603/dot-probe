@@ -105,6 +105,7 @@ fn input_with_alarms(
         ending_for_system_reset: false,
         field_violation: false,
         automatic: true,
+        mode_unsaid: false,
         longer_side_m: None,
         model_id: None,
         handover: probe_fleet_server::robot_handover::HandoverInput::default(),

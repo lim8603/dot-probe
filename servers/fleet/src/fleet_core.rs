@@ -1610,6 +1610,9 @@ pub struct RobotInput {
     /// Whether the robot's key is on automatic. A robot just turned back to it
     /// is not moved until a person has had time to step away. See ADR-107.
     pub automatic: bool,
+    /// The robot does not say which way its key is, as one that no longer hears its mode
+    /// switch: not on automatic, and no word that a person has it either.
+    pub mode_unsaid: bool,
     /// The robot model's longer footprint side (m), from the declaration; `None`
     /// when not entered. Sets the off-graph tolerance.
     pub longer_side_m: Option<f64>,

@@ -327,3 +327,39 @@ fn a_robot_is_seen_to_move_by_its_place() {
         assert!(walk.ticks(900_000 / 10).is_empty());
     }
 }
+
+/// A robot no longer says its mode, as one whose mode switch has fallen silent. That is no
+/// word that a person has it: found out before, it stands on. It is not found out anew by
+/// then, as it is not on automatic either.
+#[test]
+fn a_robot_that_no_longer_says_its_mode_is_neither_let_go_nor_found_out() {
+    let unsaid = |walk: &mut Walk| {
+        (walk.robot.automatic, walk.robot.mode_unsaid) = (false, true);
+        walk.robot.available = false;
+    };
+    let mut walk = Walk::idle(core_with_world());
+    unsaid(&mut walk);
+    assert!(walk.ticks(60_000).is_empty());
+    assert!(!walk.is_caught());
+
+    let mut walk = Walk::idle(core_with_world());
+    walk.ticks(10_000);
+    assert!(walk.is_caught());
+    unsaid(&mut walk);
+    assert!(
+        !walk.ticks(5_000).is_empty(),
+        "it moves on, and is told again"
+    );
+    walk.stands();
+    walk.robot.paused = true;
+    let robot = walk.robot.robot_id;
+    for _ in 0..50 {
+        assert!(!sent_to(&walk.tick(), robot, &Interrupt::Resume));
+    }
+    assert_eq!(walk.mismatch().as_deref(), Some("no_task"));
+    // The switch is heard again, on manual.
+    walk.robot.mode_unsaid = false;
+    let resumed = (0..10).any(|_| sent_to(&walk.tick(), robot, &Interrupt::Resume));
+    assert!(resumed);
+    assert_eq!(walk.mismatch(), None);
+}
