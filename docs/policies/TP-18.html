@@ -23,7 +23,7 @@
 <h2 data-l="en">1. The problem</h2>
 <div class="card">
 <div id="fig-problem"></div>
-<p data-l="ko">로봇은 지점 위에 있거나 길이 가는 방향을 보고 있어야 출발합니다. 사람이 손으로 몰다가 지점에 정확히 올리지 못하고 자동으로 바꾸면, A는 일을 받지 못하고 서 있습니다. 길 중간에서 제자리 회전을 하면 옆 로봇과 부딪칠 수 있어 그렇게도 하지 않습니다.</p>
+<p data-l="ko">로봇은 지점 위에 있거나 길이 가는 방향을 보고 있어야 출발합니다. 사람이 수동으로 움직이다가 지점에 정확히 올리지 못하고 자동으로 바꾸면, A는 일을 받지 못하고 서 있습니다. 길 중간에서 제자리 회전을 하면 옆 로봇과 부딪칠 수 있어 그렇게도 하지 않습니다.</p>
 <p data-l="en">A robot can set off only if it is on a spot, or faces the way its lane runs. If a person drives it by hand, leaves it a little off the spot and switches back to automatic, A stands there without work. It does not turn on the spot between spots either, since that could hit robots nearby.</p>
 <p class="legend" data-l="ko">좌표는 시험 장면의 값입니다. N1(0, 0)에서 N2(10, 0)로 가는 일방통행 길이며, 지점 이름은 알아보기 쉽게 바꿨습니다. 작은 삼각은 로봇이 보는 방향입니다.</p>
 <p class="legend" data-l="en">Positions are those of a test scene: a one-way lane from N1 (0, 0) to N2 (10, 0). Spot names are changed for readability. The small triangle shows where the robot faces.</p>
@@ -115,7 +115,7 @@ var steps=[
  function(){return draw(t("N2가 1 m 안과 A의 뒤쪽 30° 안에 있는 장면","N2 is within 1 m and within 30 degrees behind A"),
    reach()+wedge(P)+R(P,"a","A",180))}],
 [["잠시 기다리고 자리를 잡습니다","Wait, then reserve the spot"],
- ["자동으로 바꾼 지 10초가 지나야 합니다. 몰던 사람이 비켜설 시간입니다. 그리고 N2와 옆 지점이 비었으면 N2를 잡습니다.","Ten seconds must have passed since the switch to automatic, so the person who drove it can step away. Then, if N2 and the spots beside it are free, N2 is reserved."],
+ ["자동으로 바꾼 지 10초가 지나야 합니다. 움직이던 사람이 비켜설 시간입니다. 그리고 N2와 옆 지점이 비었으면 N2를 잡습니다.","Ten seconds must have passed since the switch to automatic, so the person who drove it can step away. Then, if N2 and the spots beside it are free, N2 is reserved."],
  function(){return draw(t("관제가 N2를 잡고 10초를 기다리는 장면","The fleet manager reserves N2 and waits ten seconds"),
    S.resv("N2","a")+R(P,"a","A",180,{wait:1})+note(P,-20,-34,"10초","10 s"))}],
 [["돌지 않고 곡선으로 들어갑니다","It curves in without turning on the spot"],
