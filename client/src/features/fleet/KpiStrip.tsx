@@ -659,7 +659,7 @@ function AlarmOccupancy({
           </Typography>
         )}
         <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', minWidth: 0 }}>
-          {eventDetail(t, current, robotName) ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
+          {eventDetail(t, { ...current, severity: current.grade }, robotName) ?? t(`event.${current.kind}`, { defaultValue: current.kind })}
         </Typography>
       </Stack>
 

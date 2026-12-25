@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { FOCUS_RING } from '../../components/keyboard';
 import { fs } from '../../theme/tokens';
 import type { AlarmQueue } from './alarmQueues';
-import { alarmSentence, formatElapsed } from './alarmText';
+import { formatElapsed, standingAlarmSentence } from './alarmText';
 import { alarmGradeRank, robotLabel } from './fleetSlice';
 import { sharedLabelHead } from '../layout/mapLabels';
 import type { AlarmLive, Robot } from './fleetTypes';
@@ -152,7 +152,7 @@ export default function AlarmQueueRow({
       {/* What holds them and what to do, once for each wording; the rest of the queue only waits on these. */}
       {queue.leads.map((lead) => (
         <Typography key={lead.source} sx={{ fontSize: fs.help, color: 'text.secondary' }}>
-          {nameOf(lead.source)}: {alarmSentence(t, lead.code, lead.params, lead.message, robotName)}
+          {nameOf(lead.source)}: {standingAlarmSentence(t, lead, robotName)}
         </Typography>
       ))}
       <Stack direction="row" useFlexGap spacing={0.5} sx={{ flexWrap: 'wrap' }}>
@@ -165,7 +165,7 @@ export default function AlarmQueueRow({
               placement="top"
               // The sentence describes the button; its name stays the robot's.
               describeChild
-              title={`${formatElapsed(nowMs, alarm.raised_at_ms)} · ${alarmSentence(t, alarm.code, alarm.params, alarm.message, robotName)}`}
+              title={`${formatElapsed(nowMs, alarm.raised_at_ms)} · ${standingAlarmSentence(t, alarm, robotName)}`}
             >
               <Box
                 component="button"

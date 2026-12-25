@@ -337,6 +337,12 @@
       "robot_task_mismatch_unknown": "机器人报告正在执行管控不知道的任务 — 请确认",
       "robot_task_mismatch_taken": "机器人报告正在执行分配给其他机器人的任务 — 请确认两台机器人",
       "robot_task_mismatch_ended_kept": "已指示停止已结束的任务，机器人仍在报告 — 请确认",
+      "robot_task_mismatch_moved_m": "机器人报告处于自动模式，却在没有管控指令的情况下移动了 {{moved_m}} m — 已指示其停止，且不再分配新任务。请确认是否有人在驾驶，以及模式开关和机器人的报告是否正确。报告为非自动模式后，或查明原因并在机器人窗口中解除后，即可恢复",
+      "robot_position_implausible": "机器人报告的位置不合理 — 在位置稳定之前，不会向其发送新的移动。位置稳定后自动解除；若反复出现，请检查机器人的定位",
+      "robot_position_implausible_jumped": "机器人报告的位置跳到了这段时间内无法到达的地方：({{last}}) → ({{said}}) m — 在位置稳定之前，不会向其发送新的移动。位置稳定后自动解除；若反复出现，请检查机器人的定位",
+      "robot_position_implausible_moved": "机器人报告的位置与其自身或管控重启前已知的位置不同：({{last}}) → ({{said}}) m — 请确认机器人是否被移动过。该位置保持一段时间（未另行设置时约 1 分钟）后自动解除，在此之前不会向其发送新的移动",
+      "robot_position_implausible_speed_disagrees": "机器人报告自己静止，但位置仍在变化：({{last}}) → ({{said}}) m — 请检查其报告的位置和速度。在位置稳定之前不会发送新的移动，稳定后自动解除",
+      "robot_position_implausible_lasting": "机器人报告的位置反复不合理，已不再采信（最近 {{times}} 次，最后一次 ({{last}}) → ({{said}}) m）— 不会向其发送新的移动。请检查机器人的定位，然后在机器人窗口中解除。不会自动解除",
       "off_graph": "距路径网络 {{distance}} m（允许 {{tolerance}} m，最近节点 {{nearest}}）— 请将其移入路径网络或重新定位",
       "off_graph_not_localized": "机器人已超过 {{limit_s}} 秒未能确定自身位置 — 调度系统无法得知其所在，已分配的任务暂时等待，也不再分配新任务。请在机器人上重新定位；若仍无法定位，请检查原因。机器人在路径网络内确定位置后自动解除",
       "robot_comms_lost": "机器人的报告已中断 — 请检查其电源和网络。其持有的作业保留到机器人恢复",
@@ -346,7 +352,7 @@
       "robot_system_reset_refused_no_agent": "没有可重新启动该机器人的代理设置，未接受系统重置 — 请负责人检查机器人的代理设置",
       "robot_system_reset": "机器人因面板上请求的系统重置而重新启动",
       "robot_comms_lost_system_reset": "机器人因面板上请求的系统重置正在重新启动 — 若未恢复，请检查代理和电源；其任务将保留到机器人恢复",
-      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 在有人决定之前，其作业和行驶区段不会转交给其他机器人。请检查其电源和网络；若无法恢复，请取消订单或让机器人退出运行",
+      "robot_comms_lost_holding": "机器人持有作业时报告已中断超过 {{after_min}} 分钟 — 即使取消订单也要等待机器人的答复，因此其作业和行驶区段不会转交给其他机器人。请检查其电源和网络。若无法恢复，请确认安全后，在解决方案的机器人分配中移除该机器人",
       "robot_contract_unsupported": "机器人使用的 conduit 合约版本 {{contract}} 不在本管控接受的范围内（接受 {{accepted}}）— 不再分配新任务。请使机器人与管控的软件一致",
       "robot_clock_off": "机器人时钟与管控相差 {{offset_ms}} ms — 请检查机器人主机的时间同步",
       "robot_clock_off_warn": "机器人时钟与管控相差 {{offset_ms}} ms — 仍继续接收任务。请检查机器人主机的时间同步",
@@ -727,15 +733,25 @@
     "pinRequired": "以放下开始的作业模板 — 必须指定机器人"
   },
   "breaker": {
-    "title": "连续失败已断开",
-    "release": "解除断开",
-    "confirm": "确认过失败原因了吗？解除后管控会重新给该机器人分配任务，指定它的订单也会重新分配。",
+    "title": {
+      "breaker": "连续失败已断开",
+      "position": "位置不可信",
+      "uncommanded": "无指令移动"
+    },
+    "release": "解除",
+    "dialogTitle": "解除机器人",
+    "confirm": {
+      "breaker": "确认过任务失败的原因了吗？",
+      "position": "检查过机器人的定位了吗？解除后，机器人报告的位置一旦稳定即重新采信。",
+      "uncommanded": "是否已确认没有人在驾驶或推动机器人，并查明其无指令移动的原因？若机器人仍报告管控不知道的任务或其他机器人的任务，解除后仍会保持停止。"
+    },
+    "effect": "解除后管控会重新给该机器人分配任务，指定它的订单也会重新分配。",
     "failed": "无法解除：{{reason}}",
     "rewindBlocked": "回放中无法解除",
     "result": {
-      "released": "已解除 {{robot}} 的断开。",
-      "unrecorded": "已解除 {{robot}} 的断开，但未能记录解除人。",
-      "notTripped": "{{robot}} 已不处于断开状态。"
+      "released": "已解除 {{robot}}。",
+      "unrecorded": "已解除 {{robot}}，但未能记录解除人。",
+      "nothingHeld": "{{robot}} 已没有需要解除的内容。"
     }
   },
   "intake": {
@@ -1436,7 +1452,7 @@
       "mission_not_redirectable": "剩余工作不是单一行程，无法改送 — 请改为处理",
       "unknown_place": "当前世界中该位置不可停留 — 请选择其他目的地；仅通行的节点和充电位不可选",
       "unknown_robot": "此管控中没有该机器人 — 请确认管控正在服务的解决方案",
-      "breaker_not_tripped": "该机器人未处于断开状态，无需解除",
+      "breaker_not_tripped": "该机器人没有需要解除的内容",
       "door_not_left_open": "该门没有未关闭报警 — 门已关闭或他人已确认",
       "no_world_swap_reserved": "没有预约的世界替换 — 已经替换或已撤回",
       "order_not_unreadable": "这不是管控无法读取的未完成订单 — 已处理完毕或管控已重新接手",

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
 import { formatDateTime } from '../../lib/dateFormat';
-import { alarmSentence, alarmSubject, eventDetail, eventHeadline, rejectionSentence } from './alarmText';
+import { alarmSentence, alarmSubject, eventDetail, eventHeadline, rejectionSentence, standingAlarmSentence } from './alarmText';
 
 type FleetT = Parameters<typeof alarmSentence>[0];
 const tOf = (lng: string) => i18n.getFixedT(lng, 'fleet') as unknown as FleetT;
@@ -340,6 +340,48 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('en'), 'robot_route_changed', params, 'x', named)).toContain('AMR-04, AMR-07, 55555555 ');
   });
 
+  it('says a robot moved with no order by the distance, whatever it says of its work', () => {
+    const said = { ko: '명령 없이', en: 'no order from the fleet', zh: '没有管控指令' } as const;
+    for (const [lng, words] of Object.entries(said)) {
+      const t = tOf(lng);
+      const moved = ['no_task', 'unknown', 'taken', 'ended_kept'].map(
+        (variant) => alarmSentence(t, 'robot_task_mismatch', { variant, moved_m: '1.4', from: '1.0, 2.0' }, 'server words')!,
+      );
+      expect(new Set(moved).size, lng).toBe(1);
+      expect(moved[0], lng).toContain(words);
+      expect(moved[0], lng).toContain('1.4 m');
+      // Work that differs from the fleet's with no move keeps its own words.
+      const kept = alarmSentence(t, 'robot_task_mismatch', { variant: 'ended_kept' }, 'server words')!;
+      expect(kept, lng).not.toBe('server words');
+      expect(kept, lng).not.toContain(words);
+    }
+  });
+
+  it('words a position that does not add up by why, and at Danger as one a person must release', () => {
+    const params = { last: '1.0, 2.0', said: '9.0, 2.0', times: '3' };
+    const release = { ko: '로봇 창에서 해제', en: 'release it from its popup', zh: '在机器人窗口中解除' } as const;
+    for (const [lng, words] of Object.entries(release)) {
+      const t = tOf(lng);
+      const at = (grade: string, variant: string) =>
+        standingAlarmSentence(t, { code: 'robot_position_implausible', params: { ...params, variant }, message: 'server words', grade })!;
+      const passing = ['jumped', 'moved', 'speed_disagrees'].map((variant) => at('Warning', variant));
+      expect(new Set(passing).size, lng).toBe(3);
+      for (const text of passing) {
+        expect(text, lng).toContain('(1.0, 2.0) → (9.0, 2.0) m');
+        expect(text, lng).not.toContain(words);
+      }
+      const lasting = at('Danger', 'jumped');
+      expect(lasting, lng).toContain(words);
+      expect(lasting, lng).toContain('(1.0, 2.0) → (9.0, 2.0) m');
+      expect(at('Danger', 'moved'), lng).toBe(lasting);
+      // The timeline's row of the same alarm reads as the alarm does.
+      const event = { kind: 'AlarmRaised', code: 'robot_position_implausible', params: { ...params, variant: 'jumped' }, severity: 'Danger' };
+      expect(eventDetail(t, event), lng).toBe(lasting);
+      // A cause the console does not know yet still says what the fleet does about it.
+      expect(at('Warning', 'new'), lng).not.toBe('server words');
+    }
+  });
+
   it('names the robot a charger was handed over to, not its id', () => {
     const taker = '33333333-3333-4333-8333-333333333333';
     const params = { charger: 'CH-2', to_robot: taker };
@@ -424,9 +466,10 @@ describe('alarmSentence', () => {
       expect(holding).toContain('5');
       expect(holding).not.toBe(alarmSentence(tOf(lng), 'robot_comms_lost', {}, 'x'));
     }
-    expect(alarmSentence(tOf('ko'), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x')).toContain(
-      '다른 로봇에 넘기지 않습니다',
-    );
+    // Cancelling the order does not free that work, so a person is sent to the robot assignment instead.
+    const ko = alarmSentence(tOf('ko'), 'robot_comms_lost', { variant: 'holding', after_min: '5' }, 'x');
+    expect(ko).toContain('다른 로봇에 넘어가지 않습니다');
+    expect(ko).toContain('로봇 배정에서 그 로봇을 빼십시오');
   });
 
   it('names the docks, not the fitting, when only the chargers’ docks keep a robot from charging', () => {
