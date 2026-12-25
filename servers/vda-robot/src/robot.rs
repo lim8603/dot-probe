@@ -185,7 +185,15 @@ impl Robot {
             panel_holds: false,
             pause_changed_s: 0.0,
             canceling: Vec::new(),
-            loads: Vec::new(),
+            loads: config
+                .start_loaded
+                .then(|| Load {
+                    load_id: None,
+                    load_type: None,
+                    load_position: catalogue::LOAD_POSITION.to_owned(),
+                })
+                .into_iter()
+                .collect(),
             charge: config.start_charge,
             charging: false,
             state_wanted: false,
