@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#619)** — S0 – S5 만듦(develop 에 합치지 않음) · 섞은 판 통과 · 다음 = 독립 리뷰 |
+| 상태 | **In Progress (#623)** — S0 – S5 만듦(develop 에 합치지 않음) · 섞은 판과 드릴 h3 통과 · 독립 리뷰의 지적을 고침 `714cc85cd` · 다음 = 확인 리뷰와 확인 드릴 → develop → S6 |
 | 담당 | Forge(관제 쪽) + Pulse(가상 VDA5050 로봇) + Sage |
 | Milestone | MS-006 |
 | Intent | INT-003 |
