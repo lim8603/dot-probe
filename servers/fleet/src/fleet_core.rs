@@ -844,6 +844,14 @@ const HANDSHAKE_STOP_FALLBACK_MS: u64 = 15 * 60_000;
 /// work waits, and no protocol makes the robot say so with an alarm of its own.
 const OFF_GRAPH_CODE: &str = "off_graph";
 
+/// What a robot says of where it is does not add up: a place farther from the last than
+/// it can drive in the time (`jumped`), or one that goes on while it says it stands
+/// (`speed_disagrees`). Its place is not taken meanwhile, so it is sent nowhere and
+/// both places are kept from others. A `Warning` that goes once its place holds; where
+/// it comes again and again, a `Danger` until a person has seen to the robot and
+/// released it as they do its circuit breaker. See ADR-103.
+pub const POSITION_IMPLAUSIBLE_CODE: &str = "robot_position_implausible";
+
 /// A robot standing on a link, off any node, that can set off for no node
 /// without turning on the spot: no link it stands on drives the way it faces.
 /// Turning mid-link is more dangerous than backing, so the fleet plans it no
@@ -1491,6 +1499,10 @@ pub struct RobotInput {
     /// Where the robot stood by its last localized report, or by what a restart
     /// read back of it; `None` for one that never said. Read [`place`](Self::place).
     pub last_place: Option<(f64, f64)>,
+    /// What the fleet makes of the place the latest report gave. One it does not
+    /// believe leaves the robot not [`localized`](Self::localized), and is kept from
+    /// other robots beside the place it is known at.
+    pub placing: crate::place_check::Placing,
     /// Whether the robot reports holding still on a Pause. A restarted fleet
     /// reads it to take back the traffic holds it no longer remembers, so a
     /// later grant resumes the robot.
@@ -2890,6 +2902,7 @@ mod alarms;
 mod setup;
 pub use setup::default_max_live_orders;
 mod congestion;
+pub(crate) use congestion::STANDING_MPS;
 mod dispatch;
 mod give_way;
 mod holds;

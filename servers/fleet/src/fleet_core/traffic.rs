@@ -509,7 +509,10 @@ impl FleetCore {
         for input in inputs {
             let place = input.place();
             let current = place.map_or_else(Vec::new, |(x, y)| world.zones_of(x, y));
-            occupancy.extend(current.iter().map(|zone_id| ZoneOccupancy {
+            let unsure = input.placing.unsure;
+            let unsure = unsure.map_or_else(Vec::new, |(x, y)| world.zones_of(x, y));
+            let stands_in = current.iter().chain(&unsure);
+            occupancy.extend(stands_in.map(|zone_id| ZoneOccupancy {
                 zone_id: (*zone_id).to_string(),
                 robot_id: input.robot_id,
             }));
@@ -1062,6 +1065,16 @@ impl FleetCore {
                 && let Some(spot) = &spot
             {
                 holds.take_links_under(spot, robot, world);
+            }
+            // It may be where it says it is as well as where it was last believed to be.
+            if let Some((x, y)) = input.placing.unsure {
+                let spot = world.spot(x, y, true);
+                if let Some(node) = spot.node.as_deref() {
+                    holds.take(node, robot);
+                    holds.take_standing(node, robot, world);
+                } else {
+                    holds.take_links_under(&spot, robot, world);
+                }
             }
             holds.take_reach(&self.unheld_reach(input, world), robot, world);
             if let Some(entry) = self.unheld_entry(input, world) {

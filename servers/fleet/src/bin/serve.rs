@@ -831,7 +831,9 @@ fn wire_conduit_robots(
             channel: Channel::Conduit,
         };
         let adapter = connector(&request)?;
-        let session = RobotSession::new(adapter).with_serial_number(request.serial_number);
+        let session = RobotSession::new(adapter)
+            .with_serial_number(request.serial_number)
+            .with_first_place_checked();
         runtime.register_robot(session);
         println!(
             "conduit robot {robot_id} (CONDUIT-{:02}) channel open on the embedded broker",

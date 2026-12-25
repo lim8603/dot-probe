@@ -89,6 +89,8 @@ struct Body {
     out_of_reach: Option<(Instant, bool)>,
     /// It leaves its position out of what it says.
     position_lost: bool,
+    /// Where it says it is, being elsewhere (m).
+    misplaced: Option<(f64, f64)>,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -127,6 +129,7 @@ impl VdaRobot {
                 said: None,
                 out_of_reach: None,
                 position_lost: false,
+                misplaced: None,
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -148,6 +151,13 @@ impl VdaRobot {
         let mut body = self.body();
         body.note("no longer knows where it is");
         body.position_lost = true;
+    }
+
+    /// Says from now on that it is at `place`, or where it is.
+    pub(super) fn says_it_is_at(&self, place: Option<(f64, f64)>) {
+        let mut body = self.body();
+        body.note(&format!("says from now on that it is at {place:?}"));
+        body.misplaced = place;
     }
 
     /// A person at the robot pauses it, or ends the pause.
@@ -366,6 +376,10 @@ impl Body {
         let header = self.header();
         let events = self.robot.events();
         let mut state = json!(self.robot.state(header, events.clone()));
+        if let Some((x, y)) = self.misplaced {
+            state["mobileRobotPosition"]["x"] = json!(x);
+            state["mobileRobotPosition"]["y"] = json!(y);
+        }
         if self.position_lost {
             let fields = state.as_object_mut().expect("a state is an object");
             fields.remove("mobileRobotPosition");

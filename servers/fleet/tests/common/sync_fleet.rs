@@ -168,6 +168,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         position: (snapshot.x, snapshot.y),
         localized: snapshot.localized,
         last_place: snapshot.last_place,
+        placing: snapshot.placing.clone(),
         paused: snapshot.paused,
         task_events,
         reported_task: snapshot.current_task,

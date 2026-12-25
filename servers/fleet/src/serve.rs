@@ -3124,7 +3124,8 @@ impl FleetGrpc {
                     connected.push(request.clone());
                     sessions.push(
                         crate::session::RobotSession::new(adapter)
-                            .with_serial_number(request.serial_number),
+                            .with_serial_number(request.serial_number)
+                            .with_first_place_checked(),
                     );
                 }
                 Err(e) => tracing::warn!(

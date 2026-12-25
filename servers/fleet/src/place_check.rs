@@ -1,0 +1,468 @@
+//! Whether the fleet takes a robot at its word on where it stands.
+//!
+//! A reported place can be wrong: a localizer snaps to the next aisle for a moment, or
+//! finds itself in the wrong one as the robot starts, and holds there. Read as it is, the
+//! place the robot really stands at would be free for another. So a place is checked
+//! against the last one the fleet believes, which the ledger carries over a restart: one
+//! the robot could have come to is taken, and any other only once it has held for a while,
+//! the robot having had the time to find itself. Every robot's reports pass here, whatever
+//! protocol brings them, before anything reads its place. See ADR-103.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::RobotStateUpdated;
+
+use crate::fleet_core::STANDING_MPS;
+
+/// The top speed (m/s) of a robot that has not said its own: past what vehicles that
+/// share a floor with people drive.
+const UNSAID_TOP_MPS: f64 = 3.0;
+
+/// How much farther (m) than its top speed allows a place may lie: a localizer corrects
+/// itself by some tenths of a metre, and a report waits its turn on either side.
+const MARGIN_M: f64 = 1.0;
+
+/// How long a place must hold before it is believed: three reports of a robot that says
+/// something once a second.
+pub const SETTLES: Duration = Duration::from_secs(3);
+
+/// How long a robot is heard, counted from the first word of its boot, before a place is
+/// believed that nothing the fleet knew speaks for: one just switched on may take its
+/// first match for its place, and hold to it, until it has looked round.
+pub const NEW_PLACE_AFTER: Duration = Duration::from_mins(1);
+
+/// How long a robot with no task is unheard before it is to hold a place it has come to
+/// meanwhile: nothing the fleet gave it took it there.
+const LONG_UNHEARD: Duration = Duration::from_secs(10);
+
+/// How far (m) apart the places of a robot that stands may lie meanwhile: past the
+/// wander of a localizer that has found itself, short of a robot's own length.
+const WITHIN_M: f64 = 0.3;
+
+/// How many jumps within [`COUNTED_FOR`] make a robot's word one a person must see to:
+/// one is an outlier, and two are one with its way back.
+const JUMPS: usize = 3;
+
+/// How long a jump counts. Outliers minutes apart have one cause, such as an aisle that
+/// looks like the next; hours apart they need not.
+const COUNTED_FOR: Duration = Duration::from_mins(10);
+
+/// The least move (m) read as one: past what the place of a standing robot wanders from
+/// one report to the next.
+const STEP_M: f64 = 0.1;
+
+/// How long after its last step a robot counts as moving: two reports of one that says
+/// something once a second.
+const MOVES_FOR: Duration = Duration::from_secs(2);
+
+/// How many steps in a row a robot may say it stands before that counts against its
+/// word: one that has just stopped says so of the step before.
+const DISAGREES_AFTER: u32 = 3;
+
+/// What the fleet makes of where a robot says it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Placing {
+    /// Where the robot says it is while the fleet does not believe it (m). It may be there
+    /// or where it was last believed to be, so both are kept from other robots.
+    pub unsure: Option<(f64, f64)>,
+    /// Where the fleet takes it to stand meanwhile (m): where it last believed it to be, or
+    /// at its word where nothing else is known of it. `None` for one that is not where it
+    /// was known before this run of the fleet, which the fleet holds that place for.
+    pub stands: Option<(f64, f64)>,
+    /// It says where it is now, and is heard for a while before that is believed.
+    pub settling: bool,
+    /// Why its word is in doubt, where it does not add up.
+    pub doubt: Option<PlaceDoubt>,
+    /// Whether it moves, by its places and its speed together.
+    pub motion: PlaceMotion,
+}
+
+/// A place that does not add up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaceDoubt {
+    /// What does not: `jumped`, farther than the robot can drive in the time; `moved`,
+    /// away from where it stood before it, or the fleet, started; or `speed_disagrees`,
+    /// going on while the robot says it stands.
+    pub variant: &'static str,
+    /// Where the fleet last believed it to be, and where it says it is (m).
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    /// How often its word did not add up lately.
+    pub times: usize,
+    /// It came so often that the robot is not believed again until a person has seen to
+    /// it.
+    pub lasting: bool,
+}
+
+/// Whether a robot moves, by its places and its speed together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlaceMotion {
+    /// Its place stays. One that says it drives all the same spins its wheels or says a
+    /// speed that is not its own.
+    #[default]
+    Stands,
+    /// Its place goes on, and it says it drives.
+    Moves,
+    /// Its place goes on, and it says no speed or that it stands.
+    MovesUnsaid,
+}
+
+/// What a report says of where its robot is.
+#[derive(Debug, Clone, Default)]
+pub struct Said<'a> {
+    /// Its place (m); `None` while it is not localized.
+    pub at: Option<(f64, f64)>,
+    /// How fast it says it goes (m/s); `None` where it leaves that out.
+    pub speed: Option<f64>,
+    /// When it made the report, by its own clock (Unix ms).
+    pub made_ms: Option<i64>,
+    /// The boot it runs.
+    pub boot: Option<&'a str>,
+    /// It is on a task.
+    pub at_work: bool,
+    /// Its key is on automatic.
+    pub automatic: bool,
+    /// The most it can drive (m/s), where it announced that.
+    pub top_mps: Option<f64>,
+}
+
+impl<'a> Said<'a> {
+    /// What `state` says, of a robot that drives `top_mps` at most.
+    #[must_use]
+    pub fn of(state: &'a RobotStateUpdated, top_mps: Option<f64>) -> Self {
+        Self {
+            at: state.localized.then_some((state.x, state.y)),
+            speed: (!state.velocity_unsaid).then(|| state.velocity.abs()),
+            made_ms: state.handover.wall_clock_ms,
+            boot: state.handover.boot_id.as_deref(),
+            at_work: state.executing_task.is_some(),
+            automatic: state.mode.is_automatic(),
+            top_mps,
+        }
+    }
+
+    fn says_it_drives(&self) -> bool {
+        self.speed.is_some_and(|speed| speed >= STANDING_MPS)
+    }
+}
+
+/// A place a report gave.
+#[derive(Debug, Clone, Copy)]
+struct Fix {
+    at: (f64, f64),
+    made_ms: Option<i64>,
+    heard: Instant,
+    /// It was on a task then.
+    at_work: bool,
+}
+
+impl Fix {
+    /// How long before `later` this one was, as far as either clock tells.
+    ///
+    /// The robot's own clock is the one that counts: reports held up on the wireless
+    /// arrive in a bunch, seconds of driving within a moment. But it can stand still or
+    /// be set back. The longer of the two times is taken, for too long a time only lets a
+    /// jump pass, where too short a one calls an honest robot wrong.
+    fn until(&self, later: &Self) -> Duration {
+        let heard = later.heard.saturating_duration_since(self.heard);
+        let made = later.made_ms.zip(self.made_ms);
+        let made = made.and_then(|(later, this)| u64::try_from(later.checked_sub(this)?).ok());
+        heard.max(made.map_or(Duration::ZERO, Duration::from_millis))
+    }
+}
+
+/// A place a robot is to hold before it is believed there.
+#[derive(Debug, Clone, Copy)]
+struct Trying {
+    from: (f64, f64),
+    since: Instant,
+    last: Fix,
+    /// It does not add up with where the robot was believed to be.
+    doubted: bool,
+}
+
+/// A stretch of floor from one point to another (m).
+pub type Stretch = ((f64, f64), (f64, f64));
+
+/// The step a robot's place last made.
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    at: (f64, f64),
+    /// When, and whether the robot said it drives; `None` before the first.
+    made: Option<(Instant, bool)>,
+}
+
+/// The check of one robot's places. See the module.
+#[derive(Debug, Default)]
+pub struct PlaceCheck {
+    /// Whether the robot's first place is checked as well.
+    checks_first: bool,
+    believed: Option<Fix>,
+    /// Where the fleet knows the robot to have been before the first word it waits for: the
+    /// place it stood at, or the way it may have driven since.
+    known: Vec<Stretch>,
+    boot: Option<String>,
+    /// When this boot of the robot was first heard.
+    first_heard: Option<Instant>,
+    /// It has said where it is since it booted.
+    placed: bool,
+    /// It said it does not know its place since it was last believed.
+    lost: bool,
+    trying: Option<Trying>,
+    /// When its word last did not add up, oldest first.
+    jumps: VecDeque<Instant>,
+    doubt: Option<PlaceDoubt>,
+    step: Option<Step>,
+    /// The steps in a row it made while it said it stands.
+    disagreed: u32,
+}
+
+impl PlaceCheck {
+    /// Has the first place the robot gives checked too. Without this it is believed at its
+    /// first word, as a simulated robot may be.
+    pub fn check_first(&mut self) {
+        self.checks_first = true;
+    }
+
+    /// The robot was on `known`, where it stood or drove, when the fleet last knew.
+    pub fn was_on(&mut self, known: Vec<Stretch>) {
+        self.known = known;
+    }
+
+    /// A person has seen to the robot: its place is taken again once it holds.
+    pub fn trust_again(&mut self, now: Instant) {
+        self.jumps.clear();
+        self.doubt = None;
+        if let Some(trying) = &mut self.trying {
+            trying.from = trying.last.at;
+            trying.since = now;
+        }
+    }
+
+    /// Takes in what a report `said` that came at `now`.
+    pub fn take(&mut self, said: &Said<'_>, now: Instant) -> Placing {
+        if let Some(boot) = said.boot
+            && self.boot.as_deref() != Some(boot)
+        {
+            // One that booted is where it was, unless people moved it the while.
+            if self.boot.is_some() {
+                self.known = self.believed.iter().map(|b| (b.at, b.at)).collect();
+                self.first_heard = None;
+                self.placed = false;
+                self.trying = None;
+            }
+            self.boot = Some(boot.to_owned());
+        }
+        self.first_heard.get_or_insert(now);
+        let Some(at) = said.at else {
+            self.lost = true;
+            self.step = None;
+            if let Some(trying) = &mut self.trying {
+                trying.since = now;
+            }
+            let unsure = self.trying.map(|trying| trying.last.at);
+            return self.placing(unsure, PlaceMotion::Stands, now);
+        };
+        let fix = Fix {
+            at,
+            made_ms: said.made_ms,
+            heard: now,
+            at_work: said.at_work,
+        };
+        let mut believed = self.believes(said, &fix);
+        let motion = if believed {
+            self.motion(said, &fix)
+        } else {
+            self.step = None;
+            PlaceMotion::Stands
+        };
+        if believed && self.distrusts() {
+            self.try_at(&fix, false);
+            believed = false;
+        }
+        if believed {
+            self.believed = Some(fix);
+            self.known.clear();
+            self.trying = None;
+            self.lost = false;
+        }
+        Placing {
+            settling: !believed,
+            ..self.placing((!believed).then_some(at), motion, now)
+        }
+    }
+
+    fn placing(
+        &mut self,
+        unsure: Option<(f64, f64)>,
+        motion: PlaceMotion,
+        now: Instant,
+    ) -> Placing {
+        let at_its_word = unsure.filter(|_| self.known.is_empty());
+        Placing {
+            unsure,
+            stands: self.believed.map(|fix| fix.at).or(at_its_word),
+            settling: false,
+            doubt: self.standing_doubt(now),
+            motion,
+        }
+    }
+
+    /// Whether `fix` is where the robot is, as far as can be told. Where it is not, starts
+    /// or goes on trying the place.
+    fn believes(&mut self, said: &Said<'_>, fix: &Fix) -> bool {
+        let top = said.top_mps.filter(|top| top.is_finite() && *top > 0.0);
+        let top = top.unwrap_or(UNSAID_TOP_MPS);
+        let in_reach = |from: &Fix| {
+            let far = apart(from.at, fix.at);
+            far <= top.mul_add(from.until(fix).as_secs_f64(), MARGIN_M)
+        };
+        let near = |(a, b): &Stretch| (off(fix.at, *a, *b), *a);
+        let known = self.known.iter().map(near);
+        let known = known.min_by(|a, b| a.0.total_cmp(&b.0));
+        let where_known = known.is_some_and(|(far, _)| far <= MARGIN_M);
+        let booted = self.boot.is_some() && self.believed.is_some();
+        if !std::mem::replace(&mut self.placed, true) {
+            // One heard first on a task drives its way: to wait for it to hold still would
+            // stop it, and its next reports are checked as any others.
+            if where_known || !self.checks_first || said.at_work && !booted {
+                return true;
+            }
+            if let Some((_, from)) = known {
+                self.note("moved", from, fix);
+            }
+            self.try_at(fix, known.is_some());
+            return false;
+        }
+        let Some(last) = self.trying.map(|trying| trying.last).or(self.believed) else {
+            return true;
+        };
+        let starts = self.first_heard.is_some_and(|first| {
+            self.checks_first && fix.heard.saturating_duration_since(first) < NEW_PLACE_AFTER
+        });
+        if !in_reach(&last) {
+            let doubted = self.trying.is_some_and(|trying| trying.doubted);
+            if where_known || doubted && self.believed.as_ref().is_some_and(in_reach) {
+                return true;
+            }
+            // One that starts finds itself: that it says another place then is no jump.
+            if self.trying.is_none() || !starts {
+                self.note("jumped", last.at, fix);
+            }
+            self.try_at(fix, doubted || self.doubt.is_some());
+            return false;
+        }
+        let Some(trying) = &mut self.trying else {
+            let astray = !last.at_work
+                && last.until(fix) >= LONG_UNHEARD
+                && apart(last.at, fix.at) > MARGIN_M;
+            if (self.lost || astray) && !said.at_work {
+                self.try_at(fix, false);
+                return false;
+            }
+            return true;
+        };
+        trying.last = *fix;
+        // One that drives is not to stand still for it: that no jump comes is enough.
+        let drives = said.at_work || said.says_it_drives();
+        if !drives && apart(trying.from, fix.at) > WITHIN_M {
+            (trying.from, trying.since) = (fix.at, fix.heard);
+        }
+        !starts && fix.heard.saturating_duration_since(trying.since) >= SETTLES
+    }
+
+    fn try_at(&mut self, fix: &Fix, doubted: bool) {
+        self.trying = Some(Trying {
+            from: fix.at,
+            since: fix.heard,
+            last: *fix,
+            doubted,
+        });
+    }
+
+    /// Whether the robot moves, `fix` being believed: its place takes steps, whatever it
+    /// says. That it says it stands the while counts against its word, but not on a task,
+    /// which takes it on: a make that reports no speed says so of every drive. Nor off
+    /// automatic, where a person may carry or push it.
+    fn motion(&mut self, said: &Said<'_>, fix: &Fix) -> PlaceMotion {
+        let mut step = *self.step.get_or_insert(Step {
+            at: fix.at,
+            made: None,
+        });
+        if apart(step.at, fix.at) >= STEP_M {
+            step = Step {
+                at: fix.at,
+                made: Some((fix.heard, said.says_it_drives())),
+            };
+            self.step = Some(step);
+            let on_its_own = said.automatic && !said.at_work;
+            let disagrees = on_its_own && said.speed.is_some() && !said.says_it_drives();
+            self.disagreed = if disagrees { self.disagreed + 1 } else { 0 };
+            if self.disagreed == DISAGREES_AFTER
+                && let Some(last) = self.believed
+            {
+                self.note("speed_disagrees", last.at, fix);
+            }
+        }
+        match step.made {
+            Some((when, agrees)) if fix.heard.saturating_duration_since(when) < MOVES_FOR => {
+                if agrees {
+                    PlaceMotion::Moves
+                } else {
+                    PlaceMotion::MovesUnsaid
+                }
+            }
+            _ => PlaceMotion::Stands,
+        }
+    }
+
+    /// Counts that `fix` does not add up with the robot at `from`.
+    fn note(&mut self, variant: &'static str, from: (f64, f64), fix: &Fix) {
+        let counted = |at: &Instant| fix.heard.saturating_duration_since(*at) < COUNTED_FOR;
+        self.jumps.retain(counted);
+        self.jumps.push_back(fix.heard);
+        self.doubt = Some(PlaceDoubt {
+            variant,
+            from,
+            to: fix.at,
+            times: self.jumps.len(),
+            lasting: self.distrusts() || self.jumps.len() >= JUMPS,
+        });
+    }
+
+    /// Whether a person is to see to the robot before it is believed again.
+    fn distrusts(&self) -> bool {
+        self.doubt.as_ref().is_some_and(|doubt| doubt.lasting)
+    }
+
+    /// The doubt that stands at `now`: until its place has held for a while since, or a
+    /// person has seen to it.
+    fn standing_doubt(&mut self, now: Instant) -> Option<PlaceDoubt> {
+        let tries = self.trying.is_some_and(|trying| trying.doubted);
+        let lately = |at: &Instant| now.saturating_duration_since(*at) < SETTLES;
+        if !self.distrusts() && !tries && !self.jumps.back().is_some_and(lately) {
+            self.doubt = None;
+        }
+        self.doubt.clone()
+    }
+}
+
+fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// How far (m) `at` lies off the straight stretch from `a` to `b`.
+fn off(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx.mul_add(dx, dy * dy);
+    let along = if length > 0.0 {
+        ((at.0 - a.0).mul_add(dx, (at.1 - a.1) * dy) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    apart(at, (a.0 + along * dx, a.1 + along * dy))
+}
+
+#[cfg(test)]
+mod tests;

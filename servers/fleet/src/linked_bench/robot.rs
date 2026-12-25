@@ -101,6 +101,8 @@ pub(super) struct Body {
     id: Uuid,
     serial: &'static str,
     pose: Pose,
+    /// Where it says it is, being elsewhere (m).
+    misplaced: Option<(f64, f64)>,
     /// How fast it goes now, m/s.
     speed: f64,
     /// `None` with its power off.
@@ -168,6 +170,7 @@ impl OurRobot {
             id,
             serial: spec.serial,
             pose: Pose { x, y, theta: 0.0 },
+            misplaced: None,
             speed: 0.0,
             on: None,
             disk: None,
@@ -196,6 +199,21 @@ impl OurRobot {
         body.on = None;
         body.speed = 0.0;
         body.waiting.clear();
+    }
+
+    /// Says from now on that it is at `place`, or where it is.
+    pub(super) fn says_it_is_at(&self, place: Option<(f64, f64)>) {
+        let mut body = self.body();
+        body.note(&format!("says from now on that it is at {place:?}"));
+        body.misplaced = place;
+    }
+
+    /// People move it, its power off.
+    pub(super) fn is_carried_to(&self, (x, y): (f64, f64)) {
+        let mut body = self.body();
+        assert!(body.on.is_none(), "its power is on");
+        body.note("is carried elsewhere");
+        (body.pose.x, body.pose.y) = (x, y);
     }
 
     /// Its power comes back: a new boot, with what the disk held.
@@ -508,11 +526,14 @@ impl Body {
         let on = self.on.as_ref().expect("its power is on");
         let alarms = self.standing_alarms(alarms);
         // Its odometry starts at the origin, until its first pose is found.
-        let pose = if on.duty.localized {
+        let mut pose = if on.duty.localized {
             self.pose
         } else {
             Pose::ORIGIN
         };
+        if let Some((x, y)) = self.misplaced {
+            (pose.x, pose.y) = (x, y);
+        }
         let seen = Observed {
             pose,
             velocity: RobotVelocity {

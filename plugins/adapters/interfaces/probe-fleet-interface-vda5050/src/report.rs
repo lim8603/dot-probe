@@ -45,6 +45,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         y,
         theta,
         velocity: state.velocity.map_or(0.0, |v| v.vx.hypot(v.vy)),
+        velocity_unsaid: state.velocity.is_none(),
         battery: state
             .power_supply
             .and_then(|p| p.state_of_charge)

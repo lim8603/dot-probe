@@ -584,7 +584,11 @@ impl FleetCore {
         }
         // Not "the robot for this order" — allocation has not happened yet.
         // If nobody knows where they are, nobody can be routed from anywhere.
-        if !inputs.iter().any(|robot| robot.localized) {
+        // One whose place is still checked says where it is, and is sent nowhere before.
+        if !inputs
+            .iter()
+            .any(|robot| robot.localized || robot.placing.settling)
+        {
             return Err(RejectionReason::PositionUnknown);
         }
         Ok(())

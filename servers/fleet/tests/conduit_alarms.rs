@@ -79,6 +79,7 @@ fn input_with_alarms(
         position: (0.0, 0.0),
         localized: true,
         last_place: None,
+        placing: probe_fleet_server::place_check::Placing::default(),
         paused: false,
         task_events: Vec::new(),
         reported_task: None,

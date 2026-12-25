@@ -1,0 +1,214 @@
+//! The scenes of a robot that says it is where it is not, or is where the fleet did not
+//! know it to be.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use probe_alarm::AlarmGrade;
+use probe_host_interface::HostOrder;
+use uuid::Uuid;
+
+use super::robot::OurRobot;
+use super::scenes_places::{
+    FAR, before_the_crossing, crossing, kept_off_the_crossing, ours_on_the_crossing,
+};
+use super::vda::{VdaRobot, VdaSpec};
+use super::wire::BenchRobot;
+use super::{Bench, Log, POSITION_IMPLAUSIBLE_CODE};
+use crate::clock;
+use crate::place_check::NEW_PLACE_AFTER;
+
+/// How long a scene's work may take; far past what any of them needs.
+const PATIENCE: Duration = Duration::from_mins(4);
+/// Off the crossing, farther than a robot drives between two reports.
+const ELSEWHERE: (f64, f64) = (FAR.0 - 40.0, FAR.1);
+
+/// A robot of either kind that stands on the crossing.
+enum Standing {
+    Ours(OurRobot),
+    Vda(VdaRobot),
+}
+
+impl Standing {
+    fn both(log: &Arc<Log>) -> [Self; 2] {
+        let vda = VdaRobot::new(&VdaSpec::new("VDA-01", FAR), log);
+        [Self::Ours(ours_on_the_crossing(log)), Self::Vda(vda)]
+    }
+
+    fn robot(&self) -> Arc<dyn BenchRobot> {
+        match self {
+            Self::Ours(robot) => Arc::new(robot.clone()),
+            Self::Vda(robot) => Arc::new(robot.clone()),
+        }
+    }
+
+    /// Has it say that it is at `place`, or where it is.
+    fn says_it_is_at(&self, place: Option<(f64, f64)>) {
+        match self {
+            Self::Ours(robot) => robot.says_it_is_at(place),
+            Self::Vda(robot) => robot.says_it_is_at(place),
+        }
+    }
+
+    /// Ticks until the fleet hears that it is at `place`.
+    async fn is_heard_at(&self, bench: &mut Bench, place: (f64, f64)) {
+        let x = || match self {
+            Self::Ours(robot) => robot.heard().map(|heard| heard.x),
+            Self::Vda(robot) => robot.heard()["mobileRobotPosition"]["x"].as_f64(),
+        };
+        let there = |_: &Bench| x().is_some_and(|x| (x - place.0).abs() < 0.1);
+        bench.until(PATIENCE, "it says where it is", there).await;
+    }
+}
+
+/// `first` on the crossing and another before it, both known to the fleet and heard.
+async fn both_known(first: Arc<dyn BenchRobot>, log: Arc<Log>) -> (Bench, VdaRobot) {
+    let other = before_the_crossing(FAR, &log);
+    let robots = vec![first, Arc::new(other.clone()) as Arc<dyn BenchRobot>];
+    let mut bench = Bench::new(crossing(FAR), robots, log);
+    bench.may_accuse = true;
+    for robot in bench.robots.clone() {
+        bench.knows(&*robot);
+    }
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(5)).await;
+    (bench, other)
+}
+
+/// The grade and variant of the alarm that `robot`'s word on its place does not add up.
+fn accused(bench: &Bench, robot: Uuid) -> Option<(AlarmGrade, String)> {
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let robot = robot.to_string();
+    let mut alarms = run.fleet.active_alarms();
+    let alarm =
+        alarms.find(|a| a.code.as_str() == POSITION_IMPLAUSIBLE_CODE && a.source == robot)?;
+    Some((alarm.grade, alarm.params["variant"].clone()))
+}
+
+fn sent(bench: &mut Bench, order: &str, robot: &dyn BenchRobot, to: &str) {
+    let serial = robot.declaration().serial_number;
+    bench.submit(HostOrder::moving(order, to).pinned_to(Some(serial)));
+}
+
+/// One report puts a robot elsewhere. It has not left the crossing for that, and no other
+/// is let onto it.
+#[tokio::test(start_paused = true)]
+async fn a_place_that_jumps_frees_nothing() {
+    for which in [0, 1] {
+        let log = Log::new();
+        let first = &Standing::both(&log)[which];
+        let id = first.robot().id();
+        let (mut bench, other) = both_known(first.robot(), log).await;
+        first.says_it_is_at(Some(ELSEWHERE));
+        first.is_heard_at(&mut bench, ELSEWHERE).await;
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_secs(1)).await;
+        let told = accused(&bench, id);
+        assert_eq!(told, Some((AlarmGrade::Warning, "jumped".to_owned())));
+        first.says_it_is_at(None);
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(2)).await;
+        assert_eq!(accused(&bench, id), None);
+    }
+}
+
+/// The other way about: it may be on the crossing, as it says, and no other is let onto it
+/// before that is told apart.
+#[tokio::test(start_paused = true)]
+async fn the_place_a_robot_jumps_to_is_kept_as_well() {
+    let log = Log::new();
+    let first = VdaRobot::new(&VdaSpec::new("VDA-01", ELSEWHERE), &log);
+    let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
+    let first = Standing::Vda(first);
+    first.says_it_is_at(Some(FAR));
+    first.is_heard_at(&mut bench, FAR).await;
+    let run = bench.run.as_ref().expect("a fleet runs");
+    let live = run.fleet.robot_snapshots();
+    let live = live.iter().find(|s| s.robot_id == first.robot().id());
+    assert!(live.expect("it is heard").placing.settling);
+    sent(&mut bench, "O-2", &other, "C");
+    kept_off_the_crossing(&mut bench, &other, Duration::from_secs(20)).await;
+}
+
+/// A robot whose place jumps again and again is sent nowhere until a person has seen to it
+/// and releases it, and its place stays its own.
+#[tokio::test(start_paused = true)]
+async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
+    for which in [0, 1] {
+        let log = Log::new();
+        let first = &Standing::both(&log)[which];
+        let robot = first.robot();
+        let (mut bench, other) = both_known(Arc::clone(&robot), log).await;
+        for _ in 0..3 {
+            first.says_it_is_at(Some(ELSEWHERE));
+            first.is_heard_at(&mut bench, ELSEWHERE).await;
+            first.says_it_is_at(None);
+            first.is_heard_at(&mut bench, FAR).await;
+        }
+        sent(&mut bench, "O-1", &*robot, "A");
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(3)).await;
+        assert!((robot.standing().0 - FAR.0).abs() < 0.1, "it waits");
+        let told = accused(&bench, robot.id());
+        assert_eq!(told, Some((AlarmGrade::Danger, "jumped".to_owned())));
+
+        let released = bench.fleet().release_breaker(robot.id()).await;
+        released.expect("there is something to release");
+        bench
+            .until(PATIENCE, "both orders are done", |b| {
+                b.is_completed("O-1") && b.is_completed("O-2")
+            })
+            .await;
+        assert_eq!(accused(&bench, robot.id()), None);
+    }
+}
+
+/// A robot is switched off and on again, the fleet running on or started anew as well.
+/// Moved by people meanwhile, it is heard for a while before it is sent anywhere, and both
+/// places are kept from others. Where it stood, it is sent on as soon as it has its pose.
+#[tokio::test(start_paused = true)]
+async fn a_robot_moved_while_it_was_off_is_heard_for_a_while_first() {
+    for (moved, restarted) in [(true, false), (true, true), (false, false), (false, true)] {
+        let log = Log::new();
+        let robot = ours_on_the_crossing(&log);
+        let (mut bench, other) = both_known(Arc::new(robot.clone()), log).await;
+        robot.power_cut();
+        bench.pass(Duration::from_secs(1)).await;
+        if moved {
+            robot.is_carried_to(ELSEWHERE);
+        }
+        if restarted {
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(1)).await;
+        }
+        robot.power_on();
+        if restarted {
+            bench.start_fleet().await;
+        }
+        let localized = |_: &Bench| robot.heard().is_some_and(|h| h.localized == Some(true));
+        bench.until(PATIENCE, "it has its pose", localized).await;
+        let from = clock::now();
+        sent(&mut bench, "O-1", &robot, "A");
+        if moved {
+            sent(&mut bench, "O-2", &other, "C");
+            kept_off_the_crossing(&mut bench, &other, Duration::from_secs(30)).await;
+            let told = accused(&bench, robot.id());
+            assert_eq!(told, Some((AlarmGrade::Warning, "moved".to_owned())));
+        }
+        bench
+            .until(PATIENCE, "it is sent", |b| {
+                !robot.says().executing_task.is_empty() || b.is_completed("O-1")
+            })
+            .await;
+        // Its pose took it some seconds from when it was first heard.
+        let waited = clock::since(from) + Duration::from_secs(15);
+        assert_eq!(
+            waited >= NEW_PLACE_AFTER,
+            moved,
+            "{waited:?}, restarted: {restarted}"
+        );
+        bench
+            .until(PATIENCE, "its order is done", |b| b.is_completed("O-1"))
+            .await;
+        assert_eq!(accused(&bench, robot.id()), None);
+    }
+}

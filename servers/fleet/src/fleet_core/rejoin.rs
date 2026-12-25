@@ -8,6 +8,7 @@ use super::{
     RobotRunState, RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid,
     alarm_params,
 };
+use crate::place_check::NEW_PLACE_AFTER;
 
 /// Where a robot off the network is brought back onto it. See ADR-107.
 #[derive(Debug, Clone)]
@@ -138,10 +139,17 @@ impl FleetCore {
                 .iter()
                 .any(ReportedAlarm::refuses_work);
         let lasted = self.clock.sim_time_ms().saturating_sub(*since);
-        if named || lasted < self.drive_stall_timeout_ms {
+        // One that has just started is heard for a while before it is believed.
+        let starting = if input.placing.settling {
+            u64::try_from(NEW_PLACE_AFTER.as_millis()).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+        let limit_ms = self.drive_stall_timeout_ms.saturating_add(starting);
+        if named || lasted < limit_ms {
             return None;
         }
-        let limit = (self.drive_stall_timeout_ms / 1000).to_string();
+        let limit = (limit_ms / 1000).to_string();
         Some((
             format!(
                 "the robot is not localized and has not been for over {limit} s: the fleet cannot tell where it is, so its work waits and it is given none — localize it again, or check what keeps it from finding its pose"
@@ -211,8 +219,10 @@ impl FleetCore {
 
     /// Judges which robots stand off the network: those the fleet brings back
     /// onto it first, then the off-graph and stranded alarms, which leave them
-    /// out. See ADR-107.
+    /// out. See ADR-107. Before that, the robots whose word on where they are does not add
+    /// up.
     pub(super) fn detect_off_network(&mut self, inputs: &[RobotInput]) {
+        self.signal_place_doubts(inputs);
         self.judge_rejoins(inputs);
         self.detect_off_graph(inputs);
         self.detect_stranded(inputs);

@@ -232,6 +232,8 @@ enum Command {
     Traffic(u64, Interrupt),
     /// Clear the circuit breaker: held work resumed on this robot.
     ResetBreaker,
+    /// A person has seen to where the robot says it is: its place is taken again.
+    TrustPlace,
     /// Forget a task the fleet ended for a robot that no longer holds it.
     ForgetTask(Uuid),
     /// Hand the robot the fleet's handover for one boot. See ADR-088.
@@ -600,6 +602,7 @@ impl RobotActor {
                         }
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
+                    Some(Command::TrustPlace) => self.session.trust_place(),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
                     Some(Command::Init(init)) => {
                         let robot = self.session.robot_id();
@@ -2767,6 +2770,10 @@ impl FleetRuntime {
     }
 
     async fn reset_breaker(&mut self, robot: Uuid) {
+        self.tell_actor(robot, Command::ResetBreaker).await;
+    }
+
+    async fn tell_actor(&mut self, robot: Uuid, command: Command) {
         let Some(command_tx) = self
             .handles
             .iter()
@@ -2776,11 +2783,11 @@ impl FleetRuntime {
             return;
         };
         if command_tx
-            .send_timeout(Command::ResetBreaker, INTERRUPT_SEND_TIMEOUT)
+            .send_timeout(command, INTERRUPT_SEND_TIMEOUT)
             .await
             .is_err()
         {
-            tracing::warn!(%robot, "circuit breaker not cleared: the robot's actor did not take the command");
+            tracing::warn!(%robot, "the robot is not released: its actor did not take the command");
         }
     }
 
@@ -2788,20 +2795,27 @@ impl FleetRuntime {
     /// its work kept failing: it is offered work again from the next tick, and
     /// its breaker alarm comes down. Returns the failures in a row it had.
     ///
+    /// The same word takes back that the robot's place is not believed, where that waits
+    /// for a person (see [`crate::fleet_core::POSITION_IMPLAUSIBLE_CODE`]).
+    ///
     /// # Errors
     /// [`ReleaseBreakerError::UnknownRobot`] for a robot this fleet does not
     /// hold, and [`ReleaseBreakerError::NotTripped`] for one whose breaker holds
     /// nothing back.
     pub async fn release_breaker(&mut self, robot: Uuid) -> Result<u32, ReleaseBreakerError> {
-        let failures = self
-            .handles
-            .iter()
-            .find(|h| h.robot_id == robot)
+        let mut handles = self.handles.iter();
+        let handle = handles.find(|h| h.robot_id == robot);
+        let report = handle
             .ok_or(ReleaseBreakerError::UnknownRobot)?
-            .latest_report()
-            .consecutive_failures;
-        if failures < self.threshold {
+            .latest_report();
+        let failures = report.consecutive_failures;
+        let doubt = report.snapshot.placing.doubt.as_ref();
+        let distrusted = doubt.is_some_and(|doubt| doubt.lasting);
+        if failures < self.threshold && !distrusted {
             return Err(ReleaseBreakerError::NotTripped);
+        }
+        if distrusted {
+            self.tell_actor(robot, Command::TrustPlace).await;
         }
         self.reset_breaker(robot).await;
         Ok(failures)
@@ -3263,8 +3277,9 @@ impl FleetRuntime {
     /// Register a robot, spawning its Actor task. Returns the robot id.
     ///
     /// An id already registered keeps its actor: the new session is dropped.
-    pub fn register_robot(&mut self, session: RobotSession) -> Uuid {
+    pub fn register_robot(&mut self, mut session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
+        session.was_on(self.core.known_along(robot_id));
         if self.handles.iter().any(|h| h.robot_id == robot_id) {
             tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
             return robot_id;
@@ -3845,6 +3860,7 @@ impl FleetRuntime {
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     last_place: self.place_of(&report.snapshot),
+                    placing: report.snapshot.placing.clone(),
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
@@ -5025,6 +5041,7 @@ mod tests {
             position: (14.0, 30.0),
             localized: true,
             last_place: None,
+            placing: crate::place_check::Placing::default(),
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
@@ -5137,6 +5154,7 @@ mod tests {
             position: (14.0, 30.0),
             localized: true,
             last_place: None,
+            placing: crate::place_check::Placing::default(),
             paused: false,
             task_events: Vec::new(),
             reported_task: None,

@@ -22,6 +22,7 @@ use super::{
     UnheardWay,
 };
 use crate::persist::FleetStateRow;
+use crate::place_check::Stretch;
 use crate::task::RouteSent;
 
 /// The kind of row holding a robot's [`OwnMoves`].
@@ -337,6 +338,26 @@ impl FleetCore {
     #[must_use]
     pub fn place_kept(&self, robot: Uuid) -> Option<(f64, f64)> {
         self.places_kept.get(&robot).copied()
+    }
+
+    /// Where `robot` was when the fleet last knew: the place it stood at, and the way it
+    /// was let drive then, which it may have come to the end of since.
+    #[must_use]
+    pub fn known_along(&self, robot: Uuid) -> Vec<Stretch> {
+        let mut along: Vec<Stretch> = Vec::new();
+        along.extend(self.place_kept(robot).map(|at| (at, at)));
+        if let (Some(way), Some(world)) = (self.unheard_ways.get(&robot), &self.world) {
+            let node = |id: &String| world.graph.get_node(id);
+            let nodes = way.route.iter().filter_map(node);
+            let nodes = nodes.map(|n| (n.position.x, n.position.y));
+            along.extend(nodes.map(|at| (at, at)));
+            for hop in way.route.windows(2) {
+                let shape = world.graph.shape(&hop[0], &hop[1]);
+                let points = shape.iter().flat_map(|shape| shape.points.windows(2));
+                along.extend(points.map(|p| ((p[0][0], p[0][1]), (p[1][0], p[1][1]))));
+            }
+        }
+        along
     }
 
     /// The way each robot may be driving should the fleet end now: the whole of the
