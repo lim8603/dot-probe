@@ -51,6 +51,7 @@ struct Bench {
     driving: Option<(Uuid, u32)>,
     completed: Vec<Uuid>,
     dropped: Vec<Uuid>,
+    stopped: Vec<(Uuid, RobotFaultState)>,
     left: bool,
     sent: Vec<Vec<Waypoint>>,
     seen: Vec<DoorCommands>,
@@ -82,6 +83,7 @@ impl Bench {
             driving: None,
             completed: Vec::new(),
             dropped: Vec::new(),
+            stopped: Vec::new(),
             left: false,
             sent: Vec::new(),
             seen: Vec::new(),
@@ -114,11 +116,13 @@ impl Bench {
             duty: self.duty,
             completed: &self.completed,
             dropped: &self.dropped,
+            stopped: &self.stopped,
             left: self.left,
         };
         let commands = work.cycle(&sensed);
         self.completed.clear();
         self.dropped.clear();
+        self.stopped.clear();
         self.lines = commands.pio.lines;
         if commands.cancel_navigation {
             self.driving = None;
@@ -267,6 +271,55 @@ fn an_emergency_stop_in_the_door_holds_the_lines_and_drives_on_after_the_reset()
     let again = &bench.sent[1];
     assert_eq!(again.len(), 2, "from the leg the robot stood on");
     assert_eq!(again[0].from, Some((0.0, 0.0)), "driven on along its link");
+}
+
+/// Sends the robot in, and lets its path go for `stop` before a cycle saw it in the
+/// runtime: only the event tells of it.
+fn let_go_unseen(work: &mut DoorWork, stop: RobotFaultState) -> Bench {
+    let mut bench = Bench::new(None);
+    bench.take_up_ms = LIMIT_MS;
+    let sent = bench.run_until(work, |c| c.navigate.is_some());
+    let (path, _) = sent.navigate.unwrap();
+    bench.taking_up = None;
+    bench.take_up_ms = 0;
+    bench.duty.fault = stop;
+    bench.stopped.push((path, stop));
+    bench
+}
+
+/// A path an emergency stop took between two cycles is sent again once the robot is
+/// reset, as one seen in the runtime is, not waited on until its stage times out.
+#[test]
+fn a_path_an_emergency_stop_took_unseen_is_sent_again_after_the_reset() {
+    let mut work = start();
+    let mut bench = let_go_unseen(&mut work, RobotFaultState::EmergencyStop);
+    for _ in 0..50 {
+        assert!(bench.cycle(&mut work).finished.is_none());
+    }
+    assert_eq!(bench.sent.len(), 1, "not while the stop stands");
+    bench.duty.fault = RobotFaultState::None;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert_eq!(end.finished, Some(Ok(())));
+    assert_eq!(bench.sent, vec![through(); 2], "sent again whole");
+}
+
+/// A path a fault took between two cycles halts the robot in the door at once, as
+/// one seen in the runtime does, not once its stage times out.
+#[test]
+fn a_path_a_fault_took_unseen_halts_the_robot_at_once() {
+    let mut work = start();
+    let mut bench = let_go_unseen(&mut work, RobotFaultState::Fault);
+    let from = bench.now;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert!(end.finished.unwrap().is_err());
+    assert!(end.halted_in_door);
+    assert!(
+        bench.seen.iter().all(|c| c.stage_timeout.is_none()),
+        "ended by its stage's time, {} ms on",
+        bench.now - from
+    );
 }
 
 #[test]

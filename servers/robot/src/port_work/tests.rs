@@ -138,6 +138,9 @@ struct SimRobot {
     refuses_aloud: bool,
     /// The runtime takes no path up and says nothing of it.
     never_takes_paths: bool,
+    /// The runtime takes each path up and lets it go for a stop before it is seen.
+    drops_paths_unseen: bool,
+    stopped: Vec<Uuid>,
     /// Paths and cancels wait this long in the command queue, in order, before the
     /// runtime takes them, in ms.
     queue_ms: u64,
@@ -333,6 +336,8 @@ impl SimRobot {
             stages: Vec::new(),
             refuses_aloud: false,
             never_takes_paths: false,
+            drops_paths_unseen: false,
+            stopped: Vec::new(),
             queue_ms: 0,
             queue: std::collections::VecDeque::new(),
             dropped: Vec::new(),
@@ -460,6 +465,7 @@ impl SimRobot {
             completed: &self.completed,
             dropped: &self.dropped,
             missed: &self.missed,
+            stopped: &self.stopped,
             transfer_device: Some(self.mode),
             transfer_answers: Some(Answered::after(self.device_handled)),
             lift_mm: self.lift.map(|lift| lift.mm),
@@ -495,6 +501,7 @@ impl SimRobot {
             self.completed.clear();
             self.dropped.clear();
             self.missed.clear();
+            self.stopped.clear();
             *faulted |= commands.transfer_fault;
             self.lift_short |= commands.lift_short;
             self.load_mismatch |= commands.load_mismatch;
@@ -667,6 +674,7 @@ impl SimRobot {
             }
             Some((id, _)) if self.refuses_aloud => self.dropped.push(id),
             Some(_) if self.never_takes_paths => {}
+            Some((id, _)) if self.drops_paths_unseen => self.stopped.push(id),
             Some((id, waypoints)) => {
                 let goal = waypoints.last().unwrap();
                 self.retries_miss = goal.retry_miss;
@@ -1057,6 +1065,27 @@ fn a_path_the_runtime_refuses_fails_at_once_not_after_the_take_up_wait() {
     );
 }
 
+/// A path the runtime took up and let go for a stop between two cycles was never
+/// seen in it: its event fails the drive at once, as one seen there and then gone,
+/// rather than after the step's own time.
+#[test]
+fn a_path_let_go_before_it_was_seen_fails_at_once_not_by_its_steps_time() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let mut robot = SimRobot::new(&spec, false);
+    robot.drops_paths_unseen = true;
+
+    let (result, _) = robot.run(&step(&spec, TransferDirection::Receive, 0));
+
+    assert_eq!(result.unwrap_err().cause, Some(HandshakeCause::RobotAction));
+    assert!(robot.stage_timeouts.is_empty(), "no step ran out of time");
+    assert!(
+        robot.ended_ms < super::DRIVE_TAKE_UP_MS,
+        "ended at {} ms",
+        robot.ended_ms
+    );
+}
+
 #[test]
 fn a_missed_completion_still_counts_once_the_robot_rests_at_the_goal() {
     let [transfer, _, _] = seeded_bodies();
@@ -1126,6 +1155,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
             completed: &[],
             dropped: &[],
             missed: &[],
+            stopped: &[],
             transfer_device: Some(RuntimeMode::Idle),
             transfer_answers: None,
             lift_mm: None,

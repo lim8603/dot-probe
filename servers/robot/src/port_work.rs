@@ -165,6 +165,8 @@ pub struct Sensed<'a> {
     /// Of `dropped`, those that missed a precise stop whose waypoint leaves the miss
     /// to this work to retry.
     pub missed: &'a [Uuid],
+    /// Paths the runtime let go for a stop since the last cycle.
+    pub stopped: &'a [Uuid],
     /// The transfer device's mode, or `None` when the robot has none.
     pub transfer_device: Option<RuntimeMode>,
     /// The commands the transfer device had taken up when it reported its mode, read
@@ -1463,6 +1465,9 @@ impl PortWork {
             return;
         }
         let completed = sensed.completed.contains(&drive.path);
+        // Taken up and let go again, though it may never have been seen in the
+        // runtime.
+        drive.taken_up |= sensed.stopped.contains(&drive.path);
         if sensed.duty.task == Some(drive.path) {
             drive.taken_up = true;
         } else if completed || drive.taken_up {
@@ -2167,20 +2172,34 @@ impl<'a> Robot<'a> {
     }
 }
 
-/// Takes the runtime's events since the last cycle: the paths completed, those
-/// refused or failed, and of those the stops missed for this work to retry.
-fn drain_paths(
-    events: &mut broadcast::Receiver<RuntimeEvent>,
-    completed: &mut Vec<Uuid>,
-    dropped: &mut Vec<Uuid>,
-    missed: &mut Vec<Uuid>,
-) {
+/// The paths the runtime said the end of since the last cycle.
+#[derive(Debug, Default)]
+struct PathEnds {
+    completed: Vec<Uuid>,
+    /// Refused or failed.
+    dropped: Vec<Uuid>,
+    /// Of `dropped`, the stops missed for this work to retry.
+    missed: Vec<Uuid>,
+    /// Let go for a stop.
+    stopped: Vec<Uuid>,
+}
+
+/// Takes the runtime's events since the last cycle into `ends`.
+fn drain_paths(events: &mut broadcast::Receiver<RuntimeEvent>, ends: &mut PathEnds) {
+    let PathEnds {
+        completed,
+        dropped,
+        missed,
+        stopped,
+    } = ends;
     completed.clear();
     dropped.clear();
     missed.clear();
+    stopped.clear();
     loop {
         match events.try_recv() {
             Ok(RuntimeEvent::NavigationCompleted { task_id }) => completed.push(task_id),
+            Ok(RuntimeEvent::NavigationDropped { task_id, .. }) => stopped.push(task_id),
             Ok(RuntimeEvent::NavigationFailed {
                 task_id,
                 retried: true,
@@ -2257,15 +2276,8 @@ fn transfer_reading(
     }
 }
 
-/// What `robot` senses at `now_ms`, with the paths completed and dropped since the
-/// last cycle.
-fn sense<'a>(
-    robot: &mut Robot<'_>,
-    now_ms: u64,
-    completed: &'a [Uuid],
-    dropped: &'a [Uuid],
-    missed: &'a [Uuid],
-) -> Sensed<'a> {
+/// What `robot` senses at `now_ms`, with the paths that ended since the last cycle.
+fn sense<'a>(robot: &mut Robot<'_>, now_ms: u64, ends: &'a PathEnds) -> Sensed<'a> {
     // Asked before the duty is borrowed: the check takes the link, whose holder may
     // be waiting to read the duty.
     let left = robot.on_task.is_some_and(|on_task| !on_task());
@@ -2281,9 +2293,10 @@ fn sense<'a>(
             .reported(),
         pose: robot.motion.borrow().pose,
         duty: *robot.duty.borrow(),
-        completed,
-        dropped,
-        missed,
+        completed: &ends.completed,
+        dropped: &ends.dropped,
+        missed: &ends.missed,
+        stopped: &ends.stopped,
         transfer_device,
         transfer_answers,
         lift_mm: transfer.and_then(|t| t.lift_height_mm),
@@ -2549,9 +2562,7 @@ pub async fn run(
     // However the handshake ends, at its end or dropped with its task, no pause of
     // the equipment is left standing.
     let _unpause = Unpause(robot.control.clone());
-    let mut completed = Vec::new();
-    let mut dropped = Vec::new();
-    let mut missed = Vec::new();
+    let mut ends = PathEnds::default();
     let mut stage = None;
     let mut on_dock = false;
     let mut held = false;
@@ -2566,9 +2577,9 @@ pub async fn run(
         {
             work.stop_charge(ChargeStop::Fleet);
         }
-        drain_paths(&mut robot.events, &mut completed, &mut dropped, &mut missed);
+        drain_paths(&mut robot.events, &mut ends);
         let now = now_ms();
-        let commands = work.cycle(&sense(&mut robot, now, &completed, &dropped, &missed));
+        let commands = work.cycle(&sense(&mut robot, now, &ends));
         show_cycle(robot.after_charge, &work, now);
         mark_docked(robot.docked.as_deref(), &work);
         apply_charger(robot.charge.as_ref(), commands.charger);

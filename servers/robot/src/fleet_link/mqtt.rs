@@ -1247,6 +1247,7 @@ impl Seat {
         };
         let ended = match (driven, job.equipment.as_ref().zip(job.dock.as_ref())) {
             // A robot that left the take while it waited has no work to do there.
+            (Ok(()), Some(_)) if self.link().called_off(run) => Err(Ending::of(CANCELLED)),
             (Ok(()), Some((step, dock))) => {
                 unsettled = None;
                 if self.wait_released(run, job.last_node).await {
@@ -1338,6 +1339,9 @@ impl Seat {
         unsettled: &mut Option<Unsettled>,
     ) -> Result<(), Ending> {
         for leg in &job.doors {
+            if self.link().called_off(run) {
+                return Err(Ending::of(CANCELLED));
+            }
             *unsettled = None;
             if !self.wait_released(run, leg.after).await {
                 return Ok(());
@@ -1682,10 +1686,12 @@ pub(super) fn marker_writes(link: &Link, run: Run, marker: Option<&DockMarker>) 
 /// Watches path `path` of take `run` to its end, reading the runtime's `events`
 /// from before the path started. Returns how it ended.
 ///
-/// A path that leaves the runtime with no event of its end is the robot's
-/// emergency stop when one stands as it goes, and dropped otherwise. It is read as
-/// the path goes, not as the ending is told: a person may have reset the stop by
-/// then, and the fleet may hear of it later still.
+/// A path the runtime let go for a stop ends as the robot's emergency stop when it
+/// was one, and as dropped otherwise. The event says which stop: a person may have
+/// reset it by the time it is read, and the fleet may hear of it later still. A path
+/// seen in the runtime and then gone, with no event of its end within
+/// [`ENDING_GRACE`], as when this reader fell too far behind the events, ends the
+/// same way, by the stop that stands as it goes.
 ///
 /// A path not yet taken up is waited for, however long: the runtime refuses a path
 /// it will not drive with an event, and a command held behind a full ring is not
@@ -1737,6 +1743,13 @@ pub(super) async fn watch_path(
                 // The fleet's cancel, taken by the runtime once the robot stands.
                 Ok(RuntimeEvent::NavigationCancelled { task_id }) if task_id == path => {
                     return Err(CANCELLED);
+                }
+                Ok(RuntimeEvent::NavigationDropped { task_id, stop }) if task_id == path => {
+                    return Err(if stop == probe_robot::RobotFaultState::EmergencyStop {
+                        EMERGENCY_STOP
+                    } else {
+                        PATH_DROPPED
+                    });
                 }
                 Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
                 Err(broadcast::error::TryRecvError::Closed) => {

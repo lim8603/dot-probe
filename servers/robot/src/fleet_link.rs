@@ -338,6 +338,8 @@ struct RouteProgress {
     /// Set by the handshake once the robot stands docked on the route's last
     /// node.
     docked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The fleet's cancel went to the runtime for the piece the robot drove then.
+    called_off: bool,
 }
 
 impl RouteProgress {
@@ -1074,6 +1076,7 @@ impl Link {
                     nodes: u32::try_from(msg.route.len()).unwrap_or(u32::MAX),
                     reached: first,
                     docked: std::sync::Arc::default(),
+                    called_off: false,
                 });
                 Dispatch::Take(Box::new(job))
             }
@@ -1672,6 +1675,8 @@ impl Link {
         orders.robot.push(RobotOrder::CancelTask);
         if !self.driving() {
             orders.ended = self.abandon(CANCELLED);
+        } else if let Some(progress) = &mut self.progress {
+            progress.called_off = true;
         }
         Ok(())
     }
@@ -1817,6 +1822,18 @@ impl Link {
         if let Some(progress) = self.progress.as_mut().filter(|p| p.run == run) {
             progress.reached = progress.path_end;
         }
+    }
+
+    /// Whether the fleet cancelled take `run` while the robot drove. The runtime may
+    /// have driven the piece to its end by then, with nothing left to cancel: the
+    /// task then ends as cancelled before the work that would follow.
+    #[must_use]
+    pub fn called_off(&self, run: Run) -> bool {
+        self.on(run)
+            && self
+                .progress
+                .as_ref()
+                .is_some_and(|p| p.run == run && p.called_off)
     }
 
     /// What the handshake of take `run` sets once the robot stands docked on the
