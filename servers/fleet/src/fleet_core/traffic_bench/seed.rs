@@ -470,11 +470,11 @@ impl Walker {
         self.was = at;
     }
 
-    /// Its body's corners at `at`, a little inside its sides.
-    fn corners(&self, at: (f64, f64)) -> [(f64, f64); 4] {
+    /// Its body's corners at `at`, in order round it, `inside` (m) of its sides.
+    fn corners(&self, at: (f64, f64), inside: f64) -> [(f64, f64); 4] {
         let (sin, cos) = self.theta.sin_cos();
-        let long = self.body.length_m / 2.0 - TOUCH_M;
-        let wide = self.body.width_m / 2.0 - TOUCH_M;
+        let long = self.body.length_m / 2.0 - inside;
+        let wide = self.body.width_m / 2.0 - inside;
         [(long, wide), (-long, wide), (-long, -wide), (long, -wide)].map(|(l, w)| {
             (
                 l.mul_add(cos, -w * sin) + at.0,
@@ -502,6 +502,27 @@ fn overlap(a: &[(f64, f64); 4], b: &[(f64, f64); 4]) -> bool {
         })
     };
     !parted(a, b) && !parted(b, a)
+}
+
+/// How far apart (m) two bodies that do not overlap are: from a corner of one to a
+/// side of the other, the nearest there is. Nothing for two that overlap.
+fn gap(a: &[(f64, f64); 4], b: &[(f64, f64); 4]) -> f64 {
+    if overlap(a, b) {
+        return 0.0;
+    }
+    let off_side = |p: (f64, f64), from: (f64, f64), to: (f64, f64)| {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let along = (p.0 - from.0).mul_add(dx, (p.1 - from.1) * dy) / dx.mul_add(dx, dy * dy);
+        let along = along.clamp(0.0, 1.0);
+        (dx.mul_add(along, from.0) - p.0).hypot(dy.mul_add(along, from.1) - p.1)
+    };
+    let from_corners = |one: &[(f64, f64); 4], other: &[(f64, f64); 4]| {
+        one.iter()
+            .flat_map(|p| (0..4).map(move |side| (*p, side)))
+            .map(|(p, side)| off_side(p, other[side], other[(side + 1) % 4]))
+            .fold(f64::INFINITY, f64::min)
+    };
+    from_corners(a, b).min(from_corners(b, a))
 }
 
 /// How a drive ended.
@@ -684,7 +705,10 @@ fn met(core: &FleetCore, site: &Site, walkers: &[Walker]) -> Option<Value> {
             }
             let apart = (at[i].0 - at[j].0).hypot(at[i].1 - at[j].1);
             if apart < reach(&walkers[i]) + reach(&walkers[j])
-                && overlap(&walkers[i].corners(at[i]), &walkers[j].corners(at[j]))
+                && overlap(
+                    &walkers[i].corners(at[i], TOUCH_M),
+                    &walkers[j].corners(at[j], TOUCH_M),
+                )
             {
                 return pair("bodies", i, j);
             }
@@ -803,6 +827,24 @@ fn hear(walker: &mut Walker, sent: &Interrupt, log: &mut Vec<String>, tick: u32)
     }
 }
 
+/// A ring of waits inside a zone: the times it formed, the ticks it stood in all, and
+/// the last of them.
+#[derive(Default)]
+struct Faced {
+    times: u32,
+    ticks: u32,
+    last: u32,
+}
+
+/// A robot on its way out of a dock.
+struct ComingOut {
+    contact: String,
+    entry: String,
+    /// The nearest (m) another body was, the margin (m) between the two, and the
+    /// rest of what is said of it.
+    nearest: Option<(f64, f64, Value)>,
+}
+
 /// A drive under way: the orders not done yet, and what is counted as it goes.
 #[derive(Default)]
 struct Course {
@@ -818,6 +860,21 @@ struct Course {
     shared: BTreeMap<String, (u32, &'static str)>,
     /// The robots in each zone a tick ago.
     inside: BTreeMap<String, BTreeSet<&'static str>>,
+    /// The robots in each zone that came into it out of a dock.
+    out_of_docks: BTreeMap<String, BTreeSet<&'static str>>,
+    /// The rings of waits with two robots of one zone in them, one of the two in it
+    /// out of a dock.
+    faced: BTreeMap<(String, Vec<&'static str>), Faced>,
+    /// The robots backing out of a dock or yet to leave its entry node, each with the
+    /// nearest another came to it since it set out.
+    coming_out: BTreeMap<&'static str, ComingOut>,
+    /// The times a robot came out of a dock.
+    came_out: u32,
+    /// The nearest (m) two bodies were as one of them came out of a dock.
+    nearest_m: Option<f64>,
+    /// The times another robot was within the safety margin of one coming out of a
+    /// dock, each where it was nearest.
+    within_margin: Vec<Value>,
     /// The robots that stood [`LONG_WAIT`], each with when and whom it waited for.
     long_waits: Vec<Value>,
     /// The longest any robot stood under way, in ticks, and which one.
@@ -866,6 +923,8 @@ impl Course {
             self.note_ended(walker);
         }
         self.note_shared(core, site, walkers);
+        self.note_faced(core, walkers);
+        self.note_coming_out(core, site, walkers);
         for walker in walkers.iter().filter(|w| w.still == LONG_WAIT) {
             let chain = waits_of(core, walkers, BTreeSet::from([walker.bot.id]));
             self.long_waits
@@ -909,7 +968,142 @@ impl Course {
                 shared.1 = how;
             }
         }
+        for walker in walkers.iter().filter(|w| w.at_port.is_some()) {
+            for (zone, robots) in &inside {
+                let name = walker.bot.name;
+                let came = robots.contains(name)
+                    && !self.inside.get(zone).is_some_and(|b| b.contains(name));
+                if came {
+                    self.out_of_docks
+                        .entry(zone.clone())
+                        .or_default()
+                        .insert(name);
+                }
+            }
+        }
+        for (zone, robots) in &mut self.out_of_docks {
+            robots.retain(|name| inside.get(zone).is_some_and(|now| now.contains(name)));
+        }
         self.inside = inside;
+    }
+
+    /// Notes the rings of waits the fleet sees now between robots of one zone that a
+    /// robot came into out of a dock.
+    fn note_faced(&mut self, core: &FleetCore, walkers: &[Walker]) {
+        let rings: BTreeSet<&Vec<Uuid>> = core.traffic_rings.values().collect();
+        for ring in rings {
+            let names: Vec<&'static str> = walkers
+                .iter()
+                .filter(|w| ring.contains(&w.bot.id))
+                .map(|w| w.bot.name)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            for (zone, robots) in &self.inside {
+                let here = names.iter().filter(|name| robots.contains(*name)).count();
+                let out = self.out_of_docks.get(zone);
+                if here < 2 || !names.iter().any(|n| out.is_some_and(|o| o.contains(n))) {
+                    continue;
+                }
+                let faced = self.faced.entry((zone.clone(), names.clone())).or_default();
+                if faced.times == 0 || faced.last + 1 < self.tick {
+                    faced.times += 1;
+                }
+                faced.ticks += 1;
+                faced.last = self.tick;
+            }
+        }
+    }
+
+    /// Notes how near the other robots are to each that comes out of a dock, from when
+    /// it sets out until it leaves the entry node.
+    fn note_coming_out(&mut self, core: &FleetCore, site: &Site, walkers: &[Walker]) {
+        for walker in walkers {
+            let name = walker.bot.name;
+            if matches!(walker.at_port, Some(AtPort::BackingOut(_))) {
+                if !self.coming_out.contains_key(name)
+                    && let Some((contact, entry, _)) = walker.on_link(site)
+                {
+                    self.came_out += 1;
+                    let out = ComingOut {
+                        contact,
+                        entry,
+                        nearest: None,
+                    };
+                    self.coming_out.insert(name, out);
+                }
+            } else if let Some(out) = self.coming_out.get(name)
+                && (walker.on_link(site).is_some() || walker.bot.at != out.entry)
+            {
+                self.end_coming_out(name);
+            }
+            let Some(out) = self.coming_out.get_mut(name) else {
+                continue;
+            };
+            let at = walker.position(site, core);
+            let body = walker.corners(at, 0.0);
+            for other in walkers.iter().filter(|w| w.bot.id != walker.bot.id) {
+                let there = other.position(site, core);
+                let apart = gap(&body, &other.corners(there, 0.0));
+                if out.nearest.as_ref().is_some_and(|(m, ..)| *m <= apart) {
+                    continue;
+                }
+                let margin = walker
+                    .body
+                    .field_side_margin_m
+                    .max(other.body.field_side_margin_m);
+                let said = json!({
+                    "tick": self.tick,
+                    "robot": name,
+                    "backing": walker.at_port.is_some(),
+                    "other": other.bot.name,
+                    "other_at": other.bot.at,
+                    "other_does": match (&other.at_port, other.on_link(site)) {
+                        (Some(AtPort::Working(_)), _) => "works in a dock",
+                        (Some(AtPort::BackingOut(_)), _) => "backs out",
+                        (None, Some(_)) if other.still == 0 => "drives",
+                        (None, Some(_)) => "stands on a link",
+                        (None, None) => "stands at a node",
+                    },
+                });
+                out.nearest = Some((apart, margin, said));
+            }
+        }
+    }
+
+    /// The rings of waits inside zones, for the file; `at_the_end` = it stood within the
+    /// last [`QUIET`] ticks.
+    fn faced_in_zones(&self) -> Vec<Value> {
+        self.faced
+            .iter()
+            .map(|((zone, ring), faced)| {
+                json!({
+                    "zone": zone,
+                    "ring": ring,
+                    "times": faced.times,
+                    "ticks": faced.ticks,
+                    "at_the_end": faced.last + QUIET > self.tick,
+                })
+            })
+            .collect()
+    }
+
+    /// Ends `name`'s way out of a dock, keeping the nearest another robot came to it.
+    fn end_coming_out(&mut self, name: &'static str) {
+        let Some(out) = self.coming_out.remove(name) else {
+            return;
+        };
+        let Some((apart, margin, mut said)) = out.nearest else {
+            return;
+        };
+        self.nearest_m = Some(self.nearest_m.map_or(apart, |m| m.min(apart)));
+        if apart < margin {
+            said["gap_m"] = json!(apart);
+            said["margin_m"] = json!(margin);
+            said["contact"] = json!(out.contact);
+            said["entry"] = json!(out.entry);
+            self.within_margin.push(said);
+        }
     }
 
     /// Notes the work of `walker` that ended this tick, and the order it was the last
@@ -977,6 +1171,9 @@ fn drive(site: &Site, number: u64) -> Drove {
             break Ending::CutOff;
         }
     };
+    for walker in &picked.walkers {
+        course.end_coming_out(walker.bot.name);
+    }
     let alarms: Vec<Value> = core
         .active_alarms()
         .map(|alarm| {
@@ -1008,6 +1205,10 @@ fn drive(site: &Site, number: u64) -> Drove {
         "stood_ticks": course.stood.0,
         "stood": course.stood.1,
         "shared_zones": course.shared,
+        "faced_in_zones": course.faced_in_zones(),
+        "came_out": course.came_out,
+        "nearest_m": course.nearest_m,
+        "within_margin": course.within_margin,
         "unrouted": course.unrouted,
         "long_waits": course.long_waits,
         "alarms": alarms,
@@ -1059,6 +1260,26 @@ fn a_few_robots_get_through_their_orders_on_a_seed() {
         assert_eq!(drove.done, site.seed.robots.len(), "{:#}", drove.record);
     }
     assert_eq!(drives[0].log, drives[1].log, "one number, one drive");
+}
+
+/// The gap between two bodies is from side to side where they lie side by side, from
+/// corner to side where one is turned, and nothing where they overlap.
+#[test]
+fn the_gap_between_two_bodies_is_the_nearest_of_their_sides() {
+    let square = |x: f64, y: f64| {
+        [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].map(|(a, b)| (a + x, b + y))
+    };
+    let turned = [(5.0, 0.0), (4.0, 1.0), (3.0, 0.0), (4.0, -1.0)];
+    let here = square(0.0, 0.0);
+    for (there, apart) in [
+        (square(2.5, 0.3), 0.5),
+        (square(5.0, 6.0), 5.0),
+        (turned, 2.0),
+        (square(1.9, 0.0), 0.0),
+    ] {
+        assert!((gap(&here, &there) - apart).abs() < 1e-9, "{there:?}");
+        assert!((gap(&there, &here) - apart).abs() < 1e-9, "{there:?}");
+    }
 }
 
 /// Drives the numbers `PROBE_DRIVES` names (`from..to`) on the seed at
