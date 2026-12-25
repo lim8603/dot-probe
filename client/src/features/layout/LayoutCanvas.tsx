@@ -60,7 +60,16 @@ import {
   pyramidResolutions,
 } from './mapProjection';
 import { nodeMarkerScale, robotMarkerScale } from './markerScale';
-import { ALARM_TILE_PX, alarmMarkOf, alarmTileSrc, type AlarmMark } from './alarmMark';
+import {
+  ALARM_RING_GAP,
+  ALARM_RING_LINE,
+  ALARM_TILE_PX,
+  alarmMarkOf,
+  alarmRingsSvg,
+  alarmTileSrc,
+  type AlarmMark,
+  type AlarmRings,
+} from './alarmMark';
 import {
   ROBOT_ARROW_BAR_SRC,
   ROBOT_ARROW_SRC,
@@ -693,10 +702,6 @@ function pointLabel(
     : undefined;
 }
 
-/** Steps outward from a robot's disc to its alarm ring, and to the second one, at full size, px. */
-const ALARM_RING_GAP = 3.5;
-/** Line of an alarm ring at full size, px. It still reads on the smallest marker. */
-const ALARM_RING_LINE = 2.5;
 /** Least share of full size for a robot with a named alarm, which stays findable on a whole-site view. */
 const ALARM_MIN_SCALE = 0.8;
 /** Draw order of a robot's disc: above the alarm tags, whose order is their grade's rank (1 – 5). */
@@ -766,13 +771,6 @@ function alarmTag(theme: Theme, mark: AlarmMark, name: string, clear: number, zI
  */
 const ROBOT_DISC_GRID = 44;
 const ALARMED_DISC_GRID = 52;
-interface AlarmRings {
-  tone: string;
-  /** Radius of the inner ring. */
-  radius: number;
-  filled: boolean;
-  doubled: boolean;
-}
 const discSrcCache = new Map<string, string>();
 function robotDiscSrc(
   fill: string,
@@ -788,14 +786,7 @@ function robotDiscSrc(
   if (cached) return cached;
   const grid = alarm ? ALARMED_DISC_GRID : ROBOT_DISC_GRID;
   const c = grid / 2;
-  const rings = alarm
-    ? `<circle cx="${c}" cy="${c}" r="${alarm.radius}" fill="${alarm.filled ? alpha(alarm.tone, 0.3) : 'none'}" ` +
-      `stroke="${alarm.tone}" stroke-width="${ALARM_RING_LINE}"/>` +
-      (alarm.doubled
-        ? `<circle cx="${c}" cy="${c}" r="${alarm.radius + ALARM_RING_GAP}" fill="none" ` +
-          `stroke="${alpha(alarm.tone, 0.55)}" stroke-width="${ALARM_RING_LINE}"/>`
-        : '')
-    : '';
+  const rings = alarm ? alarmRingsSvg(alarm, c) : '';
   const halo = ring
     ? `<circle cx="${c}" cy="${c}" r="${radius + 2.5}" fill="none" stroke="${ring}" stroke-width="3"/>`
     : '';
@@ -1772,6 +1763,7 @@ export default function LayoutCanvas({
         alarm && {
           tone: theme.palette[alarm.tone].main,
           radius: ringRadius,
+          cornered: alarm.cornered,
           filled: alarm.filled,
           doubled: alarm.doubled,
         },

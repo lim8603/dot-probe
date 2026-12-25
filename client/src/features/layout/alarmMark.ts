@@ -1,3 +1,5 @@
+import { alpha } from '@mui/material/styles';
+
 /**
  * How a robot's map marker shows its highest standing alarm.
  *
@@ -9,7 +11,9 @@ export interface AlarmMark {
   rank: number;
   /** MUI palette key, as on the alarm list. */
   tone: 'warning' | 'error';
-  /** Filled or outlined tag, which keeps grades of one tone apart without colour. */
+  /** Rings with cut corners rather than round ones: the red grades, whose tag shows an octagon. */
+  cornered: boolean;
+  /** Filled or outlined tag and ring, which keeps grades of one tone apart without colour. */
   filled: boolean;
   /** A second ring outside the first, for the highest grade alone, as on the alarm list's chip. */
   doubled: boolean;
@@ -20,22 +24,58 @@ export interface AlarmMark {
   named: boolean;
 }
 
-/** The mark of an alarm grade; `null` when there is none, or a grade this console does not know. */
+/**
+ * The mark of an alarm grade; `null` when there is none, or a grade this console does not know.
+ *
+ * The rings alone tell all five grades apart without colour: where robots crowd, the tag has no room.
+ */
 export function alarmMarkOf(grade: string | null | undefined): AlarmMark | null {
   switch (grade) {
     case 'Critical':
-      return { rank: 5, tone: 'error', filled: true, doubled: true, named: true };
+      return { rank: 5, tone: 'error', cornered: true, filled: true, doubled: true, named: true };
     case 'Emergency':
-      return { rank: 4, tone: 'error', filled: true, doubled: false, named: true };
+      return { rank: 4, tone: 'error', cornered: true, filled: true, doubled: false, named: true };
     case 'Danger':
-      return { rank: 3, tone: 'error', filled: false, doubled: false, named: true };
+      return { rank: 3, tone: 'error', cornered: true, filled: false, doubled: false, named: true };
     case 'Warning':
-      return { rank: 2, tone: 'warning', filled: true, doubled: false, named: true };
+      return { rank: 2, tone: 'warning', cornered: false, filled: true, doubled: false, named: true };
     case 'Caution':
-      return { rank: 1, tone: 'warning', filled: false, doubled: false, named: false };
+      return { rank: 1, tone: 'warning', cornered: false, filled: false, doubled: false, named: false };
     default:
       return null;
   }
+}
+
+/** Steps outward from a robot's disc to its alarm ring, and to the second one, at full size, px. */
+export const ALARM_RING_GAP = 3.5;
+/** Line of an alarm ring at full size, px. It still reads on the smallest marker. */
+export const ALARM_RING_LINE = 2.5;
+/**
+ * How much of its half side a cornered ring loses at each corner. A regular octagon loses 0.59 and at this
+ * size strays from a circle by about 1 px, which nobody sees.
+ */
+const CORNER_CUT = 0.3;
+
+export interface AlarmRings extends Pick<AlarmMark, 'cornered' | 'filled' | 'doubled'> {
+  /** Colour of the rings. */
+  tone: string;
+  /** Radius of the inner ring, or half the side of a cornered one. */
+  radius: number;
+}
+
+/** The rings as SVG elements around `(c, c)`, to go under the robot's disc in its icon. */
+export function alarmRingsSvg({ tone, radius, cornered, filled, doubled }: AlarmRings, c: number): string {
+  const ring = (r: number, fill: string, stroke: string) => {
+    const paint = `fill="${fill}" stroke="${stroke}" stroke-width="${ALARM_RING_LINE}"`;
+    if (!cornered) return `<circle cx="${c}" cy="${c}" r="${r}" ${paint}/>`;
+    const near = r * (1 - CORNER_CUT);
+    const corners = [[-near, -r], [near, -r], [r, -near], [r, near], [near, r], [-near, r], [-r, near], [-r, -near]];
+    return `<path d="M${corners.map(([x, y]) => `${c + x} ${c + y}`).join('L')}Z" ${paint}/>`;
+  };
+  return (
+    ring(radius, filled ? alpha(tone, 0.3) : 'none', tone) +
+    (doubled ? ring(radius + ALARM_RING_GAP, 'none', alpha(tone, 0.55)) : '')
+  );
 }
 
 /** Side of the square tile that carries the tag's glyph, px. */
