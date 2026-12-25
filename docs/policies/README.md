@@ -30,6 +30,20 @@
 | TP-06 | 길이 막히면 돌아간다(후보 08) | 검증 | https://claude.ai/artifact/CwFLtR33TwpujUEpa1hdoK | [TP-06.html](TP-06.html) |
 | TP-07 | 일 없는 로봇은 비켜 세운다(후보 09) | 검증 | https://claude.ai/artifact/BmWDDQdzE2MswhwEfLi3KG | [TP-07.html](TP-07.html) |
 | TP-08 | 로봇의 안전 감지 영역(후보 15) | 검증 | https://claude.ai/artifact/1vQJkCWjd28vJVK8pymXvc | [TP-08.html](TP-08.html) |
+| TP-09 | 마주치기 전에 세운다(후보 06) | 검증 | https://claude.ai/artifact/HvGVPEWLunhjDHN1WcYxkc | [TP-09.html](TP-09.html) |
+| TP-10 | 서로 물고 기다리는 것을 찾아낸다(후보 11) | 검증 | https://claude.ai/artifact/1WB61ECx8Lf9S9yAdVR9ML | [TP-10.html](TP-10.html) |
+| TP-11 | 일이 끝나면 대기 자리로(후보 12) | 검증 | https://claude.ai/artifact/QLAio7jkmMZ2u728Z3e1sj | [TP-11.html](TP-11.html) |
+| TP-12 | 충전기를 누구에게 줄까(후보 13) | 구현 | https://claude.ai/artifact/TJDLcr9m8xArsMymWWJrnP | [TP-12.html](TP-12.html) |
+| TP-13 | 가장 빨리 끝낼 로봇 고르기(후보 14) | 검증 | https://claude.ai/artifact/3Qg4HaWxqNf8dcj5fWFtVw | [TP-13.html](TP-13.html) |
+| TP-14 | 도크에서 나올 자리 잡아 두기(후보 05) | 검증 | https://claude.ai/artifact/3gpPWuzhXtEzyAcp611zJ8 | [TP-14.html](TP-14.html) |
+| TP-15 | 세우지 말고 늦춘다(후보 07) | 구현 | https://claude.ai/artifact/KfbLvaF8GA71Sk1KedPQhR | [TP-15.html](TP-15.html) |
+| TP-16 | 짐과 배터리에 맞춰 달리기(후보 16) | 검증 | https://claude.ai/artifact/5ctY6h7RqAGzFFVEZALJtZ | [TP-16.html](TP-16.html) |
+| TP-17 | 방향은 지점에서만 바꾼다(후보 17) | 검증 | https://claude.ai/artifact/71bbGFEHcCqsFDXLzGYgEg | [TP-17.html](TP-17.html) |
+| TP-18 | 길에서 벗어난 로봇을 다시 올린다(후보 18) | 검증 | https://claude.ai/artifact/MGdf49wsfem2ionBbFcdhL | [TP-18.html](TP-18.html) |
+| TP-19 | 도킹(후보 19) | 구현 | https://claude.ai/artifact/PdDj2tWMzx9gUtfB2LWSXv | [TP-19.html](TP-19.html) |
+| TP-20 | 문을 열고 지나가기(후보 20) | 검증 | https://claude.ai/artifact/AUj2HLe1eLZD1G7aR4PjdA | [TP-20.html](TP-20.html) |
+| TP-21 | 곡선으로 돌기(후보 21) | 검증 | https://claude.ai/artifact/EpijuzYfw4kXwJ2SGmWW4b | [TP-21.html](TP-21.html) |
+| TP-22 | 장애물을 피해 돌아간다(후보 22) | 계획 | https://claude.ai/artifact/3tU3ugT1354g82WWR4HCKx | [TP-22.html](TP-22.html) |
 
 목차 페이지의 표는 `index.html` 이 원본이다. 새 페이지를 만들면 그 행에 링크를 넣고 이 표에도 적는다. 공통 파일은 `kit/` 이며 게시할 때 `kit/page.css` · `kit/figure.js` 를 함께 올린다(TP-01 은 `figure.js` 만). 미리보기는 `python -m http.server -d docs/policies`.
 
