@@ -440,9 +440,12 @@ pub struct RobotPlaces {
     pub body: Vec<Place>,
     /// The way ahead it was let on and has not driven: to the end of its
     /// release, or for a robot that drives no release, as far as its shadow.
-    /// A release is never taken back, so this much of the way is the robot's.
+    /// A release is never taken back, so this much of the way is the robot's,
+    /// from the start of the link it drives where it does not stand on that link.
     pub let_on: Vec<Place>,
-    /// The way it covers before it can stand, at the speed it drives.
+    /// The way it covers before it can stand, at the speed it drives; all of
+    /// `let_on` where it does not stand on the link it drives, as how far along
+    /// it is cannot be told.
     pub shadow: Vec<Place>,
     /// The links, each whole and in no order, it may yet drive where the
     /// fleet cannot tell how far along a way it is: on a release of a route
@@ -467,6 +470,10 @@ pub struct Along<'a> {
 /// route or more than [`ON_LINK_M`] off that link, where `off_route` reads it
 /// (see [`standing_off_route`]), asked only then; `at_node` when it stands at a
 /// node. Its shadow reaches `reach` m along its route.
+///
+/// A robot off the link it says it drives still drives what it was let on: it may
+/// have strayed, not be localized, or be on its way to its route's first node. It
+/// keeps those links whole, for the others as for its own way.
 #[must_use]
 pub fn places(
     graph: &RouteGraph,
@@ -484,7 +491,15 @@ pub fn places(
         Some((standing_on(graph, &link, x, y)?, a))
     });
     let Some((at, a)) = on_way else {
+        let let_on: Vec<Place> = along.map_or_else(Vec::new, |a| {
+            let end = if a.released { a.until } else { a.next };
+            (a.next.max(1)..=end)
+                .filter_map(|i| whole_link(graph, a.route, i))
+                .collect()
+        });
         return RobotPlaces {
+            shadow: let_on.clone(),
+            let_on,
             body: if at_node {
                 Vec::new()
             } else {
@@ -844,7 +859,9 @@ mod tests {
             3.0,
         );
         assert_eq!(aside.body, [at(key("B0", "B1"), 6.0)], "off its route");
-        assert!(aside.let_on.is_empty() && aside.shadow.is_empty());
+        assert_eq!(aside.let_on.len(), 2, "its links are its own all the same");
+        assert!(aside.let_on.iter().all(|p| p.from_m == 0.0));
+        assert_eq!(aside.shadow, aside.let_on);
         assert!(
             places(&graph, (6.0, 1.5), false, || off(6.0, 1.5), None, 3.0)
                 .body

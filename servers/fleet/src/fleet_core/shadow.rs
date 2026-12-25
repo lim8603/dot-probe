@@ -4,9 +4,9 @@
 use super::{
     AlarmGrade, Along, BTreeMap, BTreeSet, FleetCore, HashMap, Interrupt, InterruptIntent, Lap,
     NodeHolds, NodeWait, Phase, Place, RELEASE_DECEL_MPS2, RELEASE_LATENCY_MS, RobotInput,
-    RouteProgress, SHADOW_HEAD_ON_CODE, TrafficTurn, Uuid, WaitKind, WorldContext, alarm_params,
-    drives_by_release, index_places, on_the_way, places, robot_outline, standing_off_route,
-    touching, whole_link,
+    RouteProgress, SHADOW_HEAD_ON_CODE, Spot, TrafficTurn, Uuid, WaitKind, WorldContext,
+    alarm_params, drives_by_release, index_places, on_the_way, places, robot_outline,
+    speaks_another_contract, standing_off_route, touching, whole_link,
 };
 use crate::drive_shadow::RobotPlaces;
 
@@ -36,32 +36,48 @@ impl FleetCore {
             let late_s = RELEASE_LATENCY_MS as f64 / 1_000.0;
             for input in inputs {
                 let robot = input.robot_id;
+                let route = self.routes.get(&robot);
                 let released = drives_by_release(input);
-                let along = match (self.routes.get(&robot), progress.get(&robot)) {
+                // Sent along its whole route, a robot was let on all of it.
+                let let_on = released || speaks_another_contract(input);
+                let spot = self.spot_of(input, world);
+                let onto_first = spot
+                    .as_deref()
+                    .and_then(|spot| self.way_onto_first(input, progress.get(&robot), world, spot));
+                // One that drives to its route's first node along a link is read as
+                // driving that link as its route's first.
+                let from_the_link: Option<Vec<String>> = match progress.get(&robot) {
+                    Some(RouteProgress::Next(0)) => onto_first.as_ref().zip(route),
+                    _ => None,
+                }
+                .map(|(on, route)| std::iter::once(&on.link.0).chain(route).cloned().collect());
+                let past = usize::from(from_the_link.is_some());
+                let along = match (route, progress.get(&robot)) {
                     (Some(route), Some(RouteProgress::Next(next))) => Some(Along {
-                        route,
-                        next: *next,
-                        until: if released {
-                            self.releases
-                                .get(&robot)
-                                .map(|release| release.until)
-                                .or(input.released_until())
-                                .unwrap_or(*next)
-                        } else {
-                            route.len().saturating_sub(1)
-                        },
-                        released,
+                        route: from_the_link.as_ref().unwrap_or(route),
+                        next: *next + past,
+                        until: past
+                            + if released {
+                                self.releases
+                                    .get(&robot)
+                                    .map(|release| release.until)
+                                    .or(input.released_until())
+                                    .unwrap_or(*next)
+                            } else {
+                                route.len().saturating_sub(1)
+                            },
+                        released: let_on,
                     }),
                     _ => None,
                 };
                 let reach = input.drive.reach_m(RELEASE_DECEL_MPS2, late_s);
                 let mut here = RobotPlaces::default();
-                if let Some(spot) = self.spot_of(input, world) {
+                if let Some(spot) = &spot {
                     here = places(
                         &world.graph,
                         spot.position,
                         spot.node.is_some(),
-                        || standing_off_route(&world.links_of(&spot)),
+                        || standing_off_route(&world.links_of(spot)),
                         along,
                         reach,
                     );
@@ -84,20 +100,21 @@ impl FleetCore {
                             to_m,
                         })
                     })
+                    .chain(onto_first)
                     .collect();
                 // A robot let on that does not say how far along it is keeps
                 // its release from the route's start, as node holds read it:
                 // the links behind it are not told from those ahead.
-                if released
-                    && let (Some(route), Some(RouteProgress::Unsaid { .. }), Some(release)) = (
-                        self.routes.get(&robot),
-                        progress.get(&robot),
-                        self.releases.get(&robot),
-                    )
+                if let (Some(route), Some(RouteProgress::Unsaid { .. })) =
+                    (route, progress.get(&robot))
                 {
-                    here.may_reach.extend(
-                        (1..=release.until).filter_map(|i| whole_link(&world.graph, route, i)),
-                    );
+                    let until = match self.releases.get(&robot).filter(|_| released) {
+                        Some(release) => release.until,
+                        None if !released && let_on => route.len().saturating_sub(1),
+                        None => 0,
+                    };
+                    here.may_reach
+                        .extend((1..=until).filter_map(|i| whole_link(&world.graph, route, i)));
                 }
                 placed.insert(robot, here);
             }
@@ -111,6 +128,26 @@ impl FleetCore {
         }));
         self.robot_places = placed;
         lap.end(Phase::Shadow);
+    }
+
+    /// The rest of the link `input`'s robot, at `spot`, may still drive on to the first
+    /// node of its route, or of the way kept for it where its work ended unheard: no
+    /// link of that route is the one it is on. `None` once it is past that node.
+    fn way_onto_first(
+        &self,
+        input: &RobotInput,
+        progress: Option<&RouteProgress>,
+        world: &WorldContext,
+        spot: &Spot,
+    ) -> Option<Place> {
+        let first = match (self.routes.get(&input.robot_id), progress) {
+            (
+                Some(route),
+                Some(RouteProgress::Next(0) | RouteProgress::Unsaid { approaching: true }),
+            ) => route.first().cloned(),
+            _ => self.unheard_entry(input),
+        }?;
+        world.link_onto(spot, &first)
     }
 
     /// Whether a Resume for a hold that ends may go out to `robot`: not while
@@ -244,10 +281,12 @@ impl FleetCore {
             let route = self.routes.get(robot);
             let wait = self.said_next(input).and_then(|next| {
                 let route = route?;
-                let link = (
-                    route.get(next.checked_sub(1)?)?.clone(),
-                    route.get(next)?.clone(),
-                );
+                let link = if let Some(last) = next.checked_sub(1) {
+                    (route.get(last)?.clone(), route.get(next)?.clone())
+                } else {
+                    let ahead = self.robot_places.get(robot)?.let_on.first()?;
+                    ahead.link.clone()
+                };
                 Some(NodeWait {
                     node: link.1.clone(),
                     holders: near.clone(),

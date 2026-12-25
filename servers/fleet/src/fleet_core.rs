@@ -2835,7 +2835,9 @@ mod charging;
 use charging::{arrival_soc, charge_rate, clearly_sooner, fell_faster_than_drains};
 mod charge_watch;
 mod traffic;
-use traffic::{awaits_boot_announce, drives_by_release, may_be_sent, stands_still};
+use traffic::{
+    awaits_boot_announce, drives_by_release, may_be_sent, speaks_another_contract, stands_still,
+};
 mod shadow;
 use shadow::{stopping_way, stopping_way_by};
 mod stalls;
@@ -2879,5 +2881,7 @@ mod traffic_bench;
 #[cfg(test)]
 mod wait_bench;
 
+#[cfg(test)]
+mod set_off_tests;
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1061,7 +1061,7 @@ impl FleetCore {
     /// The node `input`'s robot, not heard from when its task ended, may still
     /// drive straight to: the first of the way kept for it (see [`UnheardWay`]),
     /// unless it said it drives to a later one.
-    fn unheard_entry(&self, input: &RobotInput) -> Option<String> {
+    pub(super) fn unheard_entry(&self, input: &RobotInput) -> Option<String> {
         if self.routes.contains_key(&input.robot_id) {
             return None;
         }
@@ -2006,7 +2006,7 @@ pub(super) fn may_be_sent(input: &RobotInput) -> bool {
 /// Whether `input`'s robot said it speaks another contract. It gets no new work,
 /// and drives what it must, a mission under way, an update, a charge, by whole
 /// routes: only a Pause stops it, short of a zone.
-fn speaks_another_contract(input: &RobotInput) -> bool {
+pub(super) fn speaks_another_contract(input: &RobotInput) -> bool {
     input.handover.announce.is_some() && !drives_by_release(input)
 }
 
