@@ -3,13 +3,16 @@
 //! robot's own for them from then.
 
 use super::tests::{
-    crossing, input, nav_mission_to, release_grew, sent_to, standing, standing_across, tick,
+    core_on_line, crossing, handed_over, hold_release, input, link, nav_mission_to, node,
+    release_grew, releasing, sent_to, square_zone, standing, standing_across, tick,
 };
 use super::{
-    CONTRACT_VERSION, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, FleetCore, Interrupt, ReleaseHeld,
-    RobotInput, TaskBinding, TaskSpec, TickDecision, Uuid, WaitKind,
+    CONTRACT_VERSION, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, FleetCore, Interrupt,
+    REJOIN_AFTER_AUTO_MS, ReleaseHeld, RobotInput, RouteGraph, TaskBinding, TaskSpec, TickDecision,
+    Uuid, WaitKind,
 };
-use crate::fleet_core::tests::handed_over;
+use probe_charger::StubCharger;
+use probe_fleet_interface::capability;
 
 /// What `robot` was let drive up to with the work `decision` sent it.
 fn first_let_on(decision: &TickDecision, robot: Uuid) -> Option<u32> {
@@ -185,6 +188,223 @@ fn a_robot_another_stopped_for_is_let_out_of_its_way() {
         core.submit_mission(nav_mission_to("A1").0).unwrap();
         let d = tick(&mut core, &inputs);
         assert_eq!(d.dispatches.len(), usize::from(goes), "b at {b_y}: {d:?}");
+    }
+}
+
+/// A robot off every node gets its turn at a zone a stream of robots never leaves free:
+/// each of them comes to the edge as the one before it leaves. It waits no longer than
+/// the longest of them, whether work takes it onto the node in the zone or it is brought
+/// back onto the network there.
+#[test]
+fn a_robot_off_every_node_gets_its_turn_at_a_zone_robots_stream_through() {
+    // `W` → `E` and `W` → `F` cross the zone, and `D` → `C` ends in it.
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("W", 0.0, 0.0),
+            node("E", 20.0, 0.0),
+            node("F", 20.0, -4.0),
+            node("C", 10.0, 4.7),
+            node("D", 10.0, 18.0),
+        ],
+        &[
+            link("WE", "W", "E"),
+            link("WF", "W", "F"),
+            link("DC", "D", "C"),
+        ],
+    );
+    for back_onto_the_network in [false, true] {
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 5.0, 15.0)]);
+        let off = Uuid::new_v4();
+        let mut waiting = handed_over(input(off, 10.0, 5.4, true), CONTRACT_VERSION, &[]);
+        waiting.theta = -std::f64::consts::FRAC_PI_2;
+        if back_onto_the_network {
+            waiting.theta = std::f64::consts::FRAC_PI_2;
+        } else {
+            core.submit_mission(nav_mission_to("C").0).unwrap();
+        }
+        let mut came = 0;
+        let mut crossing = None;
+        let set_off = (0..40 + REJOIN_AFTER_AUTO_MS / DEFAULT_TICK_DT_MS).find(|_| {
+            // Out the far side, a robot makes way for the next at the edge.
+            let (robot, task, step) = crossing
+                .take()
+                .filter(|(_, _, step)| *step < 2)
+                .unwrap_or_else(|| {
+                    let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+                    let end = if came % 2 == 0 { "E" } else { "F" };
+                    came += 1;
+                    hold_release(
+                        &mut core,
+                        robot,
+                        task,
+                        ["W", end].map(str::to_owned).to_vec(),
+                        0,
+                    );
+                    (robot, task, 0)
+                });
+            let mut on_its_way = releasing(robot, [0.0, 10.0][step], 1, task);
+            on_its_way.available = false;
+            let d = tick(&mut core, &[waiting.clone(), on_its_way]);
+            // Not let in, it stands at the edge.
+            let goes = step == 1 || release_grew(&d, robot);
+            crossing = Some((robot, task, step + usize::from(goes)));
+            d.dispatches.iter().any(|sent| sent.robot_id == off)
+        });
+        assert!(
+            set_off.is_some(),
+            "back {back_onto_the_network}: {came} came"
+        );
+        assert!(came > 1, "robots stream through");
+    }
+}
+
+/// Of two robots off every node that wait for one zone, the one that has waited longer
+/// is sent into it, whichever the fleet looks at first; the other waits, not let in
+/// with it. Neither is told to pause or resume: they have no move yet.
+#[test]
+fn of_two_robots_off_every_node_the_one_that_waited_longer_is_let_into_the_zone() {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("C", 10.0, 3.0),
+            node("D", 10.0, 18.0),
+            node("G", 10.0, -18.0),
+            node("H", 10.0, -3.0),
+        ],
+        &[link("DC", "D", "C"), link("GH", "G", "H")],
+    );
+    let toward = std::f64::consts::FRAC_PI_2;
+    for (first, reversed) in [(0, false), (0, true), (1, false), (1, true)] {
+        let case = format!("{first} first, reversed {reversed}");
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 5.0, 15.0)]);
+        let mut waiting = [(6.0, -toward), (-6.0, toward)].map(|(y, theta)| RobotInput {
+            theta,
+            ..handed_over(input(Uuid::new_v4(), 10.0, y, true), CONTRACT_VERSION, &[])
+        });
+        let ids = waiting.each_ref().map(|r| r.robot_id);
+        let mut inside = input(Uuid::new_v4(), 10.0, 0.0, false);
+        if reversed {
+            waiting.reverse();
+        }
+        for robot in [first, 1 - first] {
+            core.submit_mission(nav_mission_to(["C", "H"][robot]).0)
+                .unwrap();
+            let robots = [waiting[0].clone(), waiting[1].clone(), inside.clone()];
+            for _ in 0..3 {
+                let d = tick(&mut core, &robots);
+                assert!(d.dispatches.is_empty(), "{case}: {:?}", d.dispatches);
+                assert!(d.interrupts.is_empty(), "{case}: {:?}", d.interrupts);
+            }
+        }
+        inside.position = (40.0, 0.0);
+        let d = tick(&mut core, &[waiting[0].clone(), waiting[1].clone(), inside]);
+        let sent: Vec<Uuid> = d.dispatches.iter().map(|d| d.robot_id).collect();
+        assert_eq!(sent, [ids[first]], "{case}");
+        let mut waited = core.traffic_waits[&ids[first]].iter();
+        assert!(waited.all(|wait| wait.standing.is_empty()), "{case}");
+
+        // Once it has gone, the other has its turn.
+        core.clear_route(ids[first]);
+        let left = waiting.into_iter().find(|r| r.robot_id != ids[first]);
+        let d = tick(&mut core, &[left.expect("the other")]);
+        assert_eq!(d.dispatches.len(), 1, "{case}: {:?}", d.dispatches);
+    }
+}
+
+/// A robot off every node, let into a zone in its turn, is sent there before one the
+/// fleet looks at sooner: a robot going to charge is sent off before any work is given.
+#[test]
+fn a_robot_going_to_charge_does_not_take_a_zone_from_one_that_waited_longer() {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("C", 10.0, 3.0),
+            node("D", 10.0, 18.0),
+            node("G", 10.0, -18.0),
+            node("H", 10.0, -3.0),
+        ],
+        &[link("DC", "D", "C"), link("GH", "G", "H")],
+    );
+    let toward = std::f64::consts::FRAC_PI_2;
+    let mut core = core_on_line(&graph, vec![square_zone("Z", 5.0, 15.0)])
+        .with_charger(Box::new(StubCharger::new("at H", (10.0, -3.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+    let [works, mut charges] = [(6.0, -toward), (-6.0, toward)].map(|(y, theta)| RobotInput {
+        theta,
+        ..handed_over(
+            input(Uuid::new_v4(), 10.0, y, true),
+            CONTRACT_VERSION,
+            &[capability::CHARGE_CONTACTOR],
+        )
+    });
+    let mut inside = input(Uuid::new_v4(), 10.0, 2.0, false);
+    core.submit_mission(nav_mission_to("C").0).unwrap();
+    for soc in [1.0, 0.2] {
+        charges.battery = soc;
+        for _ in 0..3 {
+            let d = tick(&mut core, &[works.clone(), charges.clone(), inside.clone()]);
+            assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
+        }
+    }
+    assert!(
+        core.first_legs.contains_key(&charges.robot_id),
+        "its trip to charge waits"
+    );
+    inside.position = (40.0, 0.0);
+    let d = tick(&mut core, &[works.clone(), charges, inside]);
+    let sent: Vec<Uuid> = d.dispatches.iter().map(|d| d.robot_id).collect();
+    assert_eq!(sent, [works.robot_id]);
+}
+
+/// A robot off every node that could not go if it were let into the zones on its way
+/// keeps no other out of them: one that waits for its first node too, and one not to be
+/// brought back onto the network yet.
+#[test]
+fn a_robot_that_cannot_set_off_keeps_none_out_of_the_zones_on_its_way() {
+    // `W` → `E` crosses the zone, `D` → `C` ends just past it and `K` is just in it.
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("W", 0.0, 0.0),
+            node("E", 20.0, 0.0),
+            node("C", 10.0, -5.7),
+            node("D", 10.0, 18.0),
+            node("K", 10.0, 4.6),
+        ],
+        &[link("WE", "W", "E"), link("DC", "D", "C")],
+    );
+    let along = -std::f64::consts::FRAC_PI_2;
+    for case in ["the node is held", "not due", "the fleet stops"] {
+        let mut core = core_on_line(&graph, vec![square_zone("Z", 5.0, 15.0)]);
+        let mut off = handed_over(
+            input(Uuid::new_v4(), 10.0, 6.0, true),
+            CONTRACT_VERSION,
+            &[],
+        );
+        off.theta = along;
+        let mut other = input(Uuid::new_v4(), 10.0, -5.7, false);
+        if case == "the node is held" {
+            core.submit_mission(nav_mission_to("C").0).unwrap();
+        } else {
+            // Short of `K`, facing against its link.
+            off.position = (10.0, 5.4);
+            off.theta = -along;
+            other.position = (40.0, 0.0);
+        }
+        let inside = input(Uuid::new_v4(), 10.0, 0.0, false);
+        let mut robots = vec![off, other, inside];
+        for _ in 0..3 {
+            tick(&mut core, &robots);
+        }
+        if case == "the fleet stops" {
+            core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+            core.stopping = true;
+        }
+        for _ in 0..3 {
+            assert!(tick(&mut core, &robots).dispatches.is_empty(), "{case}");
+        }
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let way = ["W", "E"].map(str::to_owned).to_vec();
+        hold_release(&mut core, robot, task, way, 0);
+        robots[2] = releasing(robot, 0.0, 1, task);
+        assert!(release_grew(&tick(&mut core, &robots), robot), "{case}");
     }
 }
 

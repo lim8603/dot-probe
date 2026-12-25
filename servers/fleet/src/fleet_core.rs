@@ -494,12 +494,14 @@ enum WaitedFor {
 
 /// One robot's turn in this tick's traffic, taken in the order
 /// [`FleetCore::by_wait`] puts them: one that drives by releases, with its
-/// way ahead, or one stopped and let go by Pause and Resume, with the zones its
-/// next hop asks for.
+/// way ahead; one stopped and let go by Pause and Resume, with the zones its
+/// next hop asks for; or one off every node with no route yet, with the zones on
+/// its way onto its first node, whose move goes out later in the tick.
 #[derive(Debug)]
 enum TrafficTurn {
     Release(ReleaseStep),
     Hop(Uuid, Vec<String>),
+    SetOff(Uuid, Vec<String>),
 }
 
 /// A link by its ends, `(from, to)`.
@@ -2596,6 +2598,14 @@ pub struct FleetCore {
     /// traffic, which moves idle robots out of the way and names the rest in the
     /// stall alarm.
     first_legs: HashMap<Uuid, FirstLeg>,
+    /// The robots off every node that would set off for a free node this tick, each
+    /// with the zones on its way there it takes a turn for (see
+    /// [`TrafficTurn::SetOff`]).
+    set_off_asks: HashMap<Uuid, Vec<String>>,
+    /// The zones this tick's traffic granted each robot of
+    /// [`Self::set_off_asks`]: kept from every other robot sent off later in the
+    /// tick, whether its own move has gone out yet or not.
+    set_off_grants: HashMap<Uuid, Vec<String>>,
     /// What [`Self::node_waits`] held as the last tick ended: what each robot
     /// stood waiting for as this tick's traffic began.
     node_waits_before: HashMap<Uuid, NodeWait>,

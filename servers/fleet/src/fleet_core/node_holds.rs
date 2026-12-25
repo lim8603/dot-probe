@@ -778,7 +778,7 @@ impl TrafficTurn {
     pub(super) fn robot(&self) -> Uuid {
         match self {
             Self::Release(step) => step.robot,
-            Self::Hop(robot, _) => *robot,
+            Self::Hop(robot, _) | Self::SetOff(robot, _) => *robot,
         }
     }
 }

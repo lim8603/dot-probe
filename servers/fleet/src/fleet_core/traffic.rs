@@ -250,19 +250,49 @@ impl FleetCore {
     }
 
     /// Takes the first legs last tick held moves back for (see
-    /// [`Self::first_leg_held`]) as this tick's waits.
+    /// [`Self::first_leg_held`]) as this tick's waits. One held only for zones asks for
+    /// them in its turn among the robots on their routes: asking once those had theirs,
+    /// it would wait for as long as they stream through. One held for a node too would
+    /// only keep the zones from robots that can go.
     fn wait_to_set_off(&mut self) {
         for (robot, FirstLeg { node, zones }) in std::mem::take(&mut self.first_legs) {
             if self.routes.contains_key(&robot) {
                 continue;
             }
+            if !zones.is_empty() {
+                if node.is_none() {
+                    let asked = zones.iter().map(|wait| wait.zone.clone()).collect();
+                    self.set_off_asks.insert(robot, asked);
+                }
+                self.traffic_waits.insert(robot, zones);
+            }
             if let Some(wait) = node {
                 self.node_waits.insert(robot, wait);
             }
-            if !zones.is_empty() {
-                self.traffic_waits.insert(robot, zones);
-            }
         }
+    }
+
+    /// The turns of the robots that ask to be let into zones to set off, in the order
+    /// of their ids.
+    fn set_off_turns(&mut self) -> Vec<TrafficTurn> {
+        let mut asks: Vec<(Uuid, Vec<String>)> = std::mem::take(&mut self.set_off_asks)
+            .into_iter()
+            .filter(|(robot, _)| !self.routes.contains_key(robot))
+            .collect();
+        asks.sort_unstable();
+        asks.into_iter()
+            .map(|(robot, zones)| TrafficTurn::SetOff(robot, zones))
+            .collect()
+    }
+
+    /// Lets `robot`, off every node, into `zones` for the move that takes it off later
+    /// this tick. It waits for no robot meanwhile.
+    fn let_set_off(&mut self, robot: Uuid, zones: Vec<String>) {
+        for wait in self.traffic_waits.get_mut(&robot).into_iter().flatten() {
+            wait.standing.clear();
+            wait.granted.clear();
+        }
+        self.set_off_grants.insert(robot, zones);
     }
 
     /// Whether a move is held back from `robot` while its first leg is held: it
@@ -556,6 +586,7 @@ impl FleetCore {
             .collect();
         self.clear_traffic_waits();
         self.wait_to_set_off();
+        let set_off = self.set_off_turns();
         let lap = Lap::start(self.tick_times.as_ref());
         self.recover_releases(inputs);
         let (progress, holds) = self.progress_and_holds(inputs);
@@ -563,7 +594,7 @@ impl FleetCore {
         self.place_robots(inputs, &progress);
         let lap = Lap::start(self.tick_times.as_ref());
         // Phase 1 — build occupancy + per-hop requests.
-        let Some((occupancy, turns, clear_ahead)) =
+        let Some((occupancy, mut turns, clear_ahead)) =
             self.traffic_requests(inputs, &progress, &holds)
         else {
             lap.end(Phase::TrafficRequests);
@@ -579,6 +610,7 @@ impl FleetCore {
             }
             return Vec::new();
         };
+        turns.extend(set_off);
         let turns = self.by_wait(turns, &held_short);
 
         let mut interrupts = self.resume_release_drivers(&turns);
@@ -609,18 +641,28 @@ impl FleetCore {
                 .get(&robot_id)
                 .is_some_and(|got| zones.iter().all(|zone| got.contains(zone)));
             // A robot that drives by releases stands at the end of its release
-            // instead: traffic neither pauses nor resumes it.
-            let by_release = turns
-                .iter()
-                .any(|turn| matches!(turn, TrafficTurn::Release(step) if step.robot == robot_id));
+            // instead, and one yet to set off has no move to stop: traffic neither
+            // pauses nor resumes them.
+            let turn = turns.iter().find(|turn| turn.robot() == robot_id);
+            let by_pause = matches!(turn, Some(TrafficTurn::Hop(..)));
+            let sets_off = matches!(turn, Some(TrafficTurn::SetOff(..)));
             if !all_granted {
-                if !by_release && self.paused.insert(robot_id) {
+                if sets_off && !self.traffic_waits.contains_key(&robot_id) {
+                    // One to be brought back onto the network waits under its own
+                    // alarm.
+                    continue;
+                }
+                if by_pause && self.paused.insert(robot_id) {
                     interrupts.push(InterruptIntent {
                         robot_id,
                         interrupt: Interrupt::Pause,
                     });
                 }
                 held.push((robot_id, zones));
+                continue;
+            }
+            if sets_off {
+                self.let_set_off(robot_id, zones);
                 continue;
             }
             // Record each grant once per new zone entry: the robot asks for the
@@ -637,7 +679,7 @@ impl FleetCore {
                 }
                 self.last_grant.insert(robot_id, zones);
             }
-            if !by_release && self.paused.remove(&robot_id) {
+            if by_pause && self.paused.remove(&robot_id) {
                 interrupts.push(InterruptIntent {
                     robot_id,
                     interrupt: Interrupt::Resume,
@@ -687,7 +729,9 @@ impl FleetCore {
                             .map(|node| WaitedFor::Node(node.clone()))
                     })
                     .map(|waited| (step.robot, waited)),
-                TrafficTurn::Hop(robot, zones) => Some((*robot, WaitedFor::Zones(zones.clone()))),
+                TrafficTurn::Hop(robot, zones) | TrafficTurn::SetOff(robot, zones) => {
+                    Some((*robot, WaitedFor::Zones(zones.clone())))
+                }
             })
             .collect();
         let (routes, releases) = (&self.routes, &self.releases);
@@ -768,7 +812,9 @@ impl FleetCore {
                     };
                     (step.robot, asks, way_out)
                 }
-                TrafficTurn::Hop(robot, zones) => (*robot, zones.clone(), None),
+                TrafficTurn::Hop(robot, zones) | TrafficTurn::SetOff(robot, zones) => {
+                    (*robot, zones.clone(), None)
+                }
             };
             if !zones.is_empty() {
                 if let Some(got) = self.arbitrate_bundle(occupancy, &mut taken, robot, &zones) {
@@ -1106,6 +1152,7 @@ impl FleetCore {
     /// The zones among `zones` that `input`'s robot may not be sent into now, each
     /// with the other robots standing in it or let into it as traffic, work and
     /// moves of this tick left them; empty where traffic lets it into all of them.
+    /// One let in to set off counts though its move has not gone out yet.
     pub(super) fn zones_kept_from(
         &mut self,
         input: &RobotInput,
@@ -1132,6 +1179,12 @@ impl FleetCore {
                     zone_id: zone.clone(),
                     robot_id: *robot,
                 }
+            }));
+        }
+        for (robot, zones) in &self.set_off_grants {
+            occupancy.extend(zones.iter().map(|zone| ZoneOccupancy {
+                zone_id: zone.clone(),
+                robot_id: *robot,
             }));
         }
         let robot = input.robot_id;

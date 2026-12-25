@@ -452,7 +452,7 @@ impl FleetCore {
             .iter()
             .filter_map(|turn| match turn {
                 TrafficTurn::Release(step) => Some(step.robot),
-                TrafficTurn::Hop(..) => None,
+                TrafficTurn::Hop(..) | TrafficTurn::SetOff(..) => None,
             })
             .filter(|robot| self.paused.remove(robot) && self.shadow_lets_go(robot))
             .map(|robot_id| InterruptIntent {

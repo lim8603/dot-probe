@@ -154,6 +154,8 @@ impl FleetCore {
             traffic_waits: HashMap::new(),
             node_waits: HashMap::new(),
             first_legs: HashMap::new(),
+            set_off_asks: HashMap::new(),
+            set_off_grants: HashMap::new(),
             node_waits_before: HashMap::new(),
             traffic_rings: HashMap::new(),
             field_waits: HashMap::new(),
