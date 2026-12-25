@@ -633,7 +633,9 @@ impl FleetCore {
     /// In a ring a protective field closes (see [`Self::find_wait_rings`]),
     /// the one asked is the robot traffic holds inside the field, whatever way
     /// round there is: the robot stopped on its field drives on only once that
-    /// one has gone. See ADR-105.
+    /// one has gone. So it is in a ring with a robot the drive shadow stopped on a
+    /// link: the one it was stopped for is asked (see [`Self::only_these_free`]).
+    /// See ADR-105.
     pub(super) fn give_way(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let moves = &self.wait_moves;
         self.giving_way.retain(|robot, _| moves.contains_key(robot));
@@ -648,16 +650,9 @@ impl FleetCore {
         self.yields_undelivered
             .retain(|robot, _| waiting.contains_key(robot));
         for ring in rings {
-            // The robots traffic holds inside the field of a robot stopped on it:
-            // only they can free it, and no way round frees the stopped one.
-            let fielded: Vec<Uuid> = ring
-                .iter()
-                .filter_map(|robot| self.field_waits.get(robot))
-                .filter(|near| ring.contains(near))
-                .copied()
-                .collect();
+            let only = self.only_these_free(&ring, inputs);
             let stopped = ring.iter().any(|robot| self.has_stopped(*robot));
-            if fielded.is_empty() || stopped {
+            if only.is_empty() || stopped {
                 if !ring
                     .iter()
                     .all(|robot| self.no_way_round.contains(robot) || self.has_stopped(*robot))
@@ -684,7 +679,7 @@ impl FleetCore {
             // standing while another could free it.
             let mut ranked: Vec<(u32, YieldRank, Uuid)> = ring
                 .iter()
-                .filter(|robot| fielded.is_empty() || fielded.contains(robot))
+                .filter(|robot| only.is_empty() || only.contains(robot))
                 .filter(|robot| !self.gave_way_in_vain(**robot, inputs))
                 .filter_map(|robot| {
                     let task = self.route_heads.get(robot)?.task;
@@ -720,10 +715,10 @@ impl FleetCore {
                     off,
                 } = asked;
                 let robot = input.robot_id;
-                if fielded.is_empty() {
+                if only.is_empty() {
                     tracing::warn!(%robot, %task, %node, ?ring, "robots face each other with no way round: one gives way off the others' ways");
                 } else {
-                    tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field of the robot it waits for: it gives way off the others' ways");
+                    tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field, or on the way, of a robot stopped for it: it gives way off the others' ways");
                 }
                 self.note_course_change(input, Some(task));
                 self.yield_cancels.insert(task, GiveWay { node, off });
@@ -740,6 +735,44 @@ impl FleetCore {
         }
         self.rings_with_no_way_aside = stood;
         cancels
+    }
+
+    /// The robots of `ring` that alone can free it: those traffic holds inside the
+    /// field of one stopped on it, and those the drive shadow stopped one on a link
+    /// for. The stopped one is sent nowhere from there, and it drives on only once
+    /// they have gone. None where no robot of the ring is stopped so.
+    ///
+    /// One the shadow stopped a robot for is asked as a robot sent round is: once it
+    /// has waited as long as the site says, where its course may change (see
+    /// [`Self::where_course_changes`]). Two stopped for each other are both on links,
+    /// where neither can be sent off, and stand for a person.
+    fn only_these_free(&self, ring: &[Uuid], inputs: &[RobotInput]) -> Vec<Uuid> {
+        let now = self.clock.sim_time_ms();
+        let may_be_asked = |robot: &Uuid| {
+            let waited = self
+                .node_wait_since
+                .get(robot)
+                .map_or(0, |(_, since)| now.saturating_sub(*since));
+            let head = self.route_heads.get(robot);
+            let input = inputs.iter().find(|input| input.robot_id == *robot);
+            waited >= self.site.reroute_after_ms
+                && !self.shadow_paused.contains_key(robot)
+                && head.zip(input).is_some_and(|(head, input)| {
+                    self.may_change_course(input, true)
+                        && self.where_course_changes(input, head.task) == Some(true)
+                })
+        };
+        let in_field = ring.iter().filter_map(|robot| self.field_waits.get(robot));
+        let on_the_way = ring
+            .iter()
+            .filter_map(|robot| self.shadow_paused.get(robot))
+            .flatten()
+            .filter(|near| may_be_asked(near));
+        in_field
+            .chain(on_the_way)
+            .filter(|near| ring.contains(near))
+            .copied()
+            .collect()
     }
 
     /// The first of `ranked` with a place to give way to that its move would set

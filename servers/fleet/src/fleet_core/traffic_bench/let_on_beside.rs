@@ -43,13 +43,8 @@ fn two_let_on_in_one_tick_do_not_meet_beside_a_link() {
     assert_whole_clear(&scene);
 }
 
-/// A robot comes in at `W` once another drives the link beside it, and is sent
-/// past `M`: the one on the link is stopped for its body, and it waits for `M`,
-/// which the one on the link holds. The one on the link can be sent nowhere else,
-/// so the one at the node gives way, to the wait node `D`.
-#[test]
-#[ignore = "fails: in a ring with a robot the drive shadow stopped on a link, none is asked to give way"]
-fn a_robot_beside_the_link_of_one_stopped_on_it_gives_way() {
+/// [`merge_beside_a_link`] with ways off `W` and `V` to the wait node `D`.
+fn merge_beside_a_link_with_a_way_aside() -> (Vec<RouteNode>, Vec<RouteLink>) {
     let (mut nodes, mut links) = merge_beside_a_link();
     nodes.push(RouteNode {
         service_point: true,
@@ -57,11 +52,76 @@ fn a_robot_beside_the_link_of_one_stopped_on_it_gives_way() {
         ..node("D", 5.25, 8.0)
     });
     links.push(link("WD", "W", "D"));
-    links.push(link("DV", "D", "V"));
+    links.extend(two_way("DV", "D", "V"));
+    (nodes, links)
+}
+
+/// A robot comes in at `W` once another drives the link beside it, and is sent
+/// past `M`: the one on the link is stopped for its body, and it waits for `M`,
+/// which the one on the link holds. The one on the link can be sent nowhere else,
+/// so the one at the node gives way, to the wait node `D`.
+#[test]
+fn a_robot_beside_the_link_of_one_stopped_on_it_gives_way() {
+    let (nodes, links) = merge_beside_a_link_with_a_way_aside();
     let scene = Scene::new(nodes, &links, Vec::new())
         .rolling()
         .sent("On the link", &["A", "M", "O", "P"])
         .idle_from("Beside it", "W", 5)
         .order("Past M", 5, "Q");
     assert_whole_clear(&scene);
+}
+
+/// The robot another was stopped on a link for is asked to give way only once it
+/// stands where its course may change, at the end of its release: not while it may still
+/// drive on to `W`, nor before it has waited as long as the site says, nor while the
+/// shadow holds it stopped for the other in turn.
+#[test]
+fn a_robot_one_was_stopped_for_is_asked_only_where_its_course_may_change() {
+    let (nodes, links) = merge_beside_a_link_with_a_way_aside();
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .sent("On the link", &["A", "M", "O", "P"])
+        .sent("Beside it", &["V", "W", "M", "O", "Q"])
+        .rerouting_after(5);
+    let asked = |at: usize, waited: u64, in_turn: bool| {
+        let mut core = scene.core();
+        let places = scene.places();
+        let mut bots = scene.bots(false);
+        scene.set_up_whole(&mut core, &mut bots, &places, &mut HashMap::new());
+        for (bot, (at, moving, until)) in bots.iter_mut().zip([(0, true, 3), (at, false, 1)]) {
+            let drive = bot.drive.as_mut().expect("on its way");
+            (drive.at, drive.moving, drive.released) = (at, moving, until);
+            bot.at.clone_from(&drive.route[at]);
+            core.releases.get_mut(&bot.id).expect("let on").until = until;
+        }
+        let (on, beside) = (bots[0].id, bots[1].id);
+        let waits = |holder: Uuid, kind: WaitKind| NodeWait {
+            node: "M".to_owned(),
+            holders: vec![holder],
+            kind,
+        };
+        let stopped = WaitKind::Shadow(("A".to_owned(), "M".to_owned()));
+        core.node_waits.insert(on, waits(beside, stopped));
+        core.node_waits.insert(beside, waits(on, WaitKind::Node));
+        core.shadow_paused.insert(on, vec![beside]);
+        if in_turn {
+            core.shadow_paused.insert(beside, vec![on]);
+        }
+        let mut ring = vec![on, beside];
+        ring.sort_unstable();
+        core.traffic_rings = [(on, ring.clone()), (beside, ring)].into();
+        let inputs: Vec<RobotInput> = bots.iter().map(|bot| bot.report(&places)).collect();
+        let mut sent = core.clear_the_way(&inputs);
+        core.clock
+            .advance(waited * DEFAULT_TICK_DT_MS)
+            .expect("a clock");
+        sent.extend(core.clear_the_way(&inputs));
+        sent.iter()
+            .map(|told| told.robot_id == beside)
+            .collect::<Vec<bool>>()
+    };
+    let nobody: Vec<bool> = Vec::new();
+    assert_eq!(asked(0, 5, false), nobody, "let on to W, not there yet");
+    assert_eq!(asked(1, 4, false), nobody, "too soon");
+    assert_eq!(asked(1, 5, true), nobody, "stopped for each other");
+    assert_eq!(asked(1, 5, false), [true], "stands at W");
 }
