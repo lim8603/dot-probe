@@ -400,17 +400,18 @@ fn a_robot_moves_by_its_places_whatever_speed_it_says() {
     }
 }
 
-/// Its place not known, a robot is known to move or to stand by its speed alone, and by
-/// nothing where it leaves that out.
+/// Its place not known, a robot is known to move by its own word: its speed where it says
+/// one, or else that it drives.
 #[test]
-fn a_robot_with_neither_place_nor_speed_is_not_said_to_stand() {
-    for speed in [Some(0.0), Some(1.0), None] {
-        let motion = match speed {
-            Some(_) => PlaceMotion::Stands,
-            None => PlaceMotion::Unknown,
-        };
+fn a_robot_whose_place_does_not_tell_moves_by_its_word() {
+    for (speed, drives, motion) in [
+        (Some(0.0), false, PlaceMotion::Stands),
+        (Some(1.0), true, PlaceMotion::Stands),
+        (None, true, PlaceMotion::MovesUnsaid),
+        (None, false, PlaceMotion::Stands),
+    ] {
         let mut robot = Heard::standing_at(0.0);
-        robot.said.speed = speed;
+        (robot.said.speed, robot.said.drives) = (speed, drives);
         assert_eq!(robot.says(30.0).motion, motion, "not believed, {speed:?}");
         robot.said.at = None;
         assert_eq!(robot.hear().motion, motion, "not localized, {speed:?}");

@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::RobotStateUpdated;
+use probe_fleet_interface::{RobotRunState, RobotStateUpdated};
 
 use crate::fleet_core::STANDING_MPS;
 
@@ -99,17 +99,16 @@ pub struct PlaceDoubt {
 /// Whether a robot moves, by its places and its speed together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlaceMotion {
-    /// Its place stays, or does not tell and it says its speed, which is then all there is
-    /// to go by. One that says it drives while its place stays spins its wheels or says a
-    /// speed that is not its own.
+    /// Its place stays, or does not tell and it says how fast it goes, which is then all
+    /// there is to go by, or that it does not drive. One that says it drives while its
+    /// place stays spins its wheels or says a speed that is not its own.
     #[default]
     Stands,
     /// Its place goes on, and it says it drives.
     Moves,
-    /// Its place goes on, and it says no speed or that it stands.
+    /// Its place goes on, and it says no speed or that it stands. Or its place does not
+    /// tell, and it says that it drives and not how fast.
     MovesUnsaid,
-    /// Nothing tells: its place is not known now, and it says no speed.
-    Unknown,
 }
 
 /// What a report says of where its robot is.
@@ -119,6 +118,8 @@ pub struct Said<'a> {
     pub at: Option<(f64, f64)>,
     /// How fast it says it goes (m/s); `None` where it leaves that out.
     pub speed: Option<f64>,
+    /// It says that it drives, whatever its speed.
+    pub drives: bool,
     /// When it made the report, by its own clock (Unix ms).
     pub made_ms: Option<i64>,
     /// The boot it runs.
@@ -141,6 +142,7 @@ impl<'a> Said<'a> {
         Self {
             at: state.localized.then_some((state.x, state.y)),
             speed: (!state.velocity_unsaid).then(|| state.velocity.abs()),
+            drives: state.run_state == RobotRunState::Navigating,
             made_ms: state.handover.wall_clock_ms,
             boot: state.handover.boot_id.as_deref(),
             untold_boots: state.handover.untold_boots,
@@ -542,11 +544,14 @@ impl PlaceCheck {
     }
 }
 
-/// Whether a robot moves whose place does not tell: its speed is all there is.
-fn unplaced(said: &Said<'_>) -> PlaceMotion {
-    match said.speed {
-        Some(_) => PlaceMotion::Stands,
-        None => PlaceMotion::Unknown,
+/// Whether a robot moves whose place does not tell: its own word is all there is. One that
+/// says neither that it drives nor how fast stands, or what waits for it to would wait for
+/// as long as it is lost.
+const fn unplaced(said: &Said<'_>) -> PlaceMotion {
+    if said.speed.is_none() && said.drives {
+        PlaceMotion::MovesUnsaid
+    } else {
+        PlaceMotion::Stands
     }
 }
 

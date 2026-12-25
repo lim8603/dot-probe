@@ -2124,7 +2124,7 @@ pub(super) fn stands_still(input: &RobotInput) -> bool {
     input.drive.speed.abs() < STANDING_MPS
 }
 
-/// How fast (m/s) `input`'s robot says it drives; `None` for one that moves and does not
+/// How fast (m/s) `input`'s robot says it goes; `None` for one that moves and does not
 /// say, whose [`RobotInput::drive`] may hold the most it can instead.
 pub(super) fn said_speed(input: &RobotInput) -> Option<f64> {
     (input.placing.motion != PlaceMotion::MovesUnsaid).then(|| input.drive.speed.abs())

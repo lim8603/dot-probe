@@ -441,10 +441,11 @@ fn a_robot_told_to_stop_may_drive_out_the_link_it_is_on() {
 /// but for the moment a report or two may be off by.
 #[test]
 fn a_robot_whose_place_does_not_tell_is_found_out_by_its_speed() {
-    for (mps, motion, caught) in [
-        (1.0, PlaceMotion::Stands, true),
-        (0.0, PlaceMotion::Stands, false),
-        (0.0, PlaceMotion::Unknown, false),
+    for (mps, motion, after_ms) in [
+        (1.0, PlaceMotion::Stands, Some(3_000)),
+        // The most it can drive: it says that it does, and not how fast.
+        (1.0, PlaceMotion::MovesUnsaid, Some(10_000)),
+        (0.0, PlaceMotion::Stands, None),
     ] {
         let mut walk = Walk::idle(core_with_world());
         walk.robot.last_place = Some(walk.robot.position);
@@ -452,14 +453,15 @@ fn a_robot_whose_place_does_not_tell_is_found_out_by_its_speed() {
         walk.robot.placing.motion = motion;
         walk.robot.drive.speed = mps;
         let told = walk.ticks(60_000);
-        assert_eq!(walk.is_caught(), caught, "{mps} m/s, {motion:?}");
-        if caught {
-            assert!((3_000..=4_000).contains(&told[0]), "{told:?}");
-            // It says no speed any more: nothing says that it stands.
-            walk.robot.drive.speed = 0.0;
+        assert_eq!(
+            walk.is_caught(),
+            after_ms.is_some(),
+            "{mps} m/s, {motion:?}"
+        );
+        if let Some(after) = after_ms {
+            assert!((after..=after + 1_000).contains(&told[0]), "{told:?}");
+            walk.stands();
             assert!(walk.ticks(5_000).is_empty(), "it says it stands");
-            walk.robot.placing.motion = PlaceMotion::Unknown;
-            assert!(!walk.ticks(5_000).is_empty(), "it is told again");
         }
     }
     let mut walk = Walk::idle(core_with_world());

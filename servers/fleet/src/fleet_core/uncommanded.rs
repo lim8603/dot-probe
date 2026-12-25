@@ -137,7 +137,7 @@ impl Uncommanded {
         };
         let was = std::mem::replace(&mut seen.at, at);
         let long = match motion {
-            PlaceMotion::Stands | PlaceMotion::Unknown => {
+            PlaceMotion::Stands => {
                 let lately = |m: &&mut Moves| now.saturating_sub(m.last) < STANDS_AFTER_MS;
                 match self.moves.as_mut().filter(lately) {
                     Some(moves) => moves.goes_on = false,
@@ -160,9 +160,10 @@ impl Uncommanded {
         (far >= MOVED_M && moves.for_ms >= long).then_some(far)
     }
 
-    /// Takes in that the robot, whose place does not tell, says it drives at `mps`. Returns
-    /// how far (m) it has come by that, once it is a move of its own.
-    fn hears(&mut self, mps: f64, now: u64) -> Option<f64> {
+    /// Takes in that the robot, whose place does not tell, says it drives at `mps`, or that
+    /// it drives and not how fast, `mps` being the most it can. Returns how far (m) it has
+    /// come by that, once it is a move of its own.
+    fn hears(&mut self, mps: f64, motion: PlaceMotion, now: u64) -> Option<f64> {
         if self.seen.is_some() || mps < STANDING_MPS {
             self.starts_from(None);
             return None;
@@ -174,7 +175,12 @@ impl Uncommanded {
         let seconds = ms as f64 / 1_000.0;
         moves.far += mps * seconds;
         moves.last = now;
-        (moves.far >= MOVED_M && moves.for_ms >= MOVES_FOR_MS).then_some(moves.far)
+        let long = if motion == PlaceMotion::MovesUnsaid {
+            MOVES_UNSAID_FOR_MS
+        } else {
+            MOVES_FOR_MS
+        };
+        (moves.far >= MOVED_M && moves.for_ms >= long).then_some(moves.far)
     }
 }
 
@@ -262,7 +268,7 @@ impl FleetCore {
     /// again at [`HOLD_RESEND_EVERY_MS`] for as long as it moves. One that takes the Pause
     /// and drives on keeps its alarm, and its place and the link it is on from others.
     ///
-    /// A robot whose place is not known now is judged by the speed it says alone. One that is
+    /// A robot whose place is not known now is judged by its own word alone. One that is
     /// not heard steadily says nothing of a move.
     pub(super) fn watch_uncommanded(
         &mut self,
@@ -307,7 +313,7 @@ impl FleetCore {
             }
             let far = match at {
                 Some(at) => watch.sees(at, input.placing.motion, now),
-                None => watch.hears(input.drive.speed.abs(), now),
+                None => watch.hears(input.drive.speed.abs(), input.placing.motion, now),
             }?;
             let from = watch.seen.map(|seen| seen.from).or(input.place());
             let stray = self.stray(robot, executing, from, far);
