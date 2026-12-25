@@ -142,7 +142,14 @@ async fn a_payloads_drive_let_go_before_a_restart_goes_to_the_robot_that_carries
             !in_the_way.says().executing_task.is_empty()
         })
         .await;
-    bench.submit(HostOrder::new("A-1", "P", "G", "box").pinned_to(Some("OUR-A".to_owned())));
+    // An order that names its robot is bound to it again after a restart whatever the
+    // ledger keeps of the binding, so this one names none.
+    bench.submit(HostOrder::new("A-1", "P", "G", "box"));
+    bench
+        .until(PATIENCE, "the robot at the payload took it up", |_| {
+            carries.says().completed_tasks.len() == 1
+        })
+        .await;
 
     bench
         .until(PATIENCE, "the fleet heard the drive let go", |_| {
