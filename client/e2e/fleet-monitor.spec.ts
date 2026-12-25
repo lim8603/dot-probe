@@ -2173,6 +2173,41 @@ test('monitor map - a press on a robot standing where a higher alarm would put i
   await expect(page.locator('[data-popup-head]')).toContainText(cautioned.serial_number);
 });
 
+test('monitor map - a robot that drives on while the map is dragged keeps its name', async ({ page, request, cleanup }) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const robot = { ...WORKING_ROBOT, x: 5, y: 3 };
+  const seen = () => frame({ robots: [robot], events: [], alarms: [] });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen());
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  const at = await pagePoint(page, robot.x, robot.y);
+  const { resolution } = await mapView(page);
+  await expect.poll(() => namedOnMap(page)).toContain(robot.robot_id);
+
+  // Held, not released: the map keeps drawing the robot where it stood when the drag began.
+  await page.mouse.move(at.x + 120, at.y - 60);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 150, at.y - 40, { steps: 5 });
+  // Towards its own name, by more than the free space between the two.
+  robot.y -= 5 * resolution;
+  socket!.send(seen());
+  const northing = () =>
+    page.evaluate((id) => {
+      type Robot = { get(key: string): unknown; getGeometry(): { getCoordinates(): number[] } };
+      const hook = (window as unknown as { __probeLayoutTest: { robots: { getFeatures(): Robot[] } } }).__probeLayoutTest;
+      return hook.robots.getFeatures().find((f) => f.get('featureId') === id)!.getGeometry().getCoordinates()[1];
+    }, robot.robot_id);
+  await expect.poll(northing).toBeCloseTo(robot.y);
+  expect(await namedOnMap(page)).toContain(robot.robot_id);
+  await page.mouse.up();
+  await expect.poll(() => namedOnMap(page)).toContain(robot.robot_id);
+});
+
 test('monitor map - a robot standing still is drawn anew when its state, alarm, load, heading, pick or theme changes', async ({
   page,
   request,

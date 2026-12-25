@@ -1,5 +1,6 @@
 import type { FeatureLike } from 'ol/Feature';
 import type { FrameState } from 'ol/Map';
+import ViewHint from 'ol/ViewHint';
 import VectorLayer from 'ol/layer/Vector';
 import type { State as LayerState } from 'ol/layer/Layer';
 import type { DeclutterEntry } from 'ol/render/canvas/Executor';
@@ -53,6 +54,19 @@ export function outlineBoxes(outlines: readonly Outline[], view: FrameView): Dec
 export default class RobotLayer extends VectorLayer<VectorSource> {
   /** How far each robot reaches from its centre as last styled, CSS px. A robot without one keeps no name off. */
   readonly reaches = new WeakMap<FeatureLike, number>();
+  /** The robots as last drawn. */
+  private drawn: Outline[] = [];
+
+  private standing(): Outline[] {
+    const outlines: Outline[] = [];
+    for (const feature of this.getSource()?.getFeatures() ?? []) {
+      const reach = this.reaches.get(feature);
+      const extent = feature.getGeometry()?.getExtent();
+      // Copied, as the geometry writes its next place into the same array.
+      if (reach !== undefined && extent) outlines.push({ feature, at: [extent[0], extent[1]], reach });
+    }
+    return outlines;
+  }
 
   renderDeclutter(frameState: FrameState, layerState: LayerState): void {
     const group = this.getDeclutter();
@@ -60,15 +74,13 @@ export default class RobotLayer extends VectorLayer<VectorSource> {
     if (group && trees) {
       const { center, resolution, rotation } = frameState.viewState;
       const [minX, minY, maxX, maxY] = frameState.extent!;
-      const outlines: Outline[] = [];
-      for (const feature of this.getSource()?.getFeatures() ?? []) {
-        const reach = this.reaches.get(feature);
-        const at = feature.getGeometry()?.getExtent();
-        if (reach !== undefined && at) outlines.push({ feature, at, reach });
-      }
+      // While the map is dragged or glides OL draws the robots and their names where they stood before, though
+      // they drive on. A box that drove on alone would push the robot's own name off the map.
+      const held = frameState.viewHints[ViewHint.ANIMATING] || frameState.viewHints[ViewHint.INTERACTING];
+      if (!held) this.drawn = this.standing();
       trees[group] ??= new RBush<DeclutterEntry>(9);
       trees[group].load(
-        outlineBoxes(outlines, {
+        outlineBoxes(this.drawn, {
           pixelRatio: frameState.pixelRatio,
           size: [(maxX - minX) / resolution, (maxY - minY) / resolution],
           center,
