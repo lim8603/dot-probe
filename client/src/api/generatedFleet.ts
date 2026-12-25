@@ -1477,10 +1477,12 @@ export interface components {
              * @description Reason codes, in the words the handover and a robot's own refusals use;
              *     empty where none holds. First at most one of the robot's state:
              *     `silent`, `settling`, `no_handover`, `initializing`, `not_automatic`,
-             *     `emergency_stop`, `fault` or `alarm:<code>`. Then each of the fleet's
-             *     findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
+             *     `emergency_stop`, `fault`, `alarm:<code>` or `not_localized`, which a robot
+             *     that is not believed where it says it is gives as well. Then each of the
+             *     fleet's findings: `contract_unsupported`, `layout_mismatch`, `clock_off`,
              *     `payload_mismatch`. Then what the fleet itself holds it to:
-             *     `circuit_breaker`, and `fleet_move:park`, `fleet_move:wait` or
+             *     `circuit_breaker`, `uncommanded` while it is stopped for having moved with no
+             *     order, until a person has it, and `fleet_move:park`, `fleet_move:wait` or
              *     `fleet_move:rejoin`. A task the robot holds is no reason.
              */
             refused: string[];
@@ -2724,7 +2726,12 @@ export interface components {
              *     from a file.
              */
             current_hash?: string | null;
-            /** @description Idle robots being moved onto the new route network: the swap waits for them. */
+            /**
+             * @description Idle robots being moved onto the new route network, and robots that may still be
+             *     driving a way the new one draws otherwise and have not said they are off it: the
+             *     swap waits for them. One that is gone for good is no longer waited for once it is
+             *     taken off the roster.
+             */
             parking_robots: string[];
             /** @description Whether a swap is reserved. */
             reserved: boolean;

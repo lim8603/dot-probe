@@ -183,8 +183,28 @@ const FLAG_VARIANTS: Readonly<Record<string, string>> = {
   fleet_counters_untaken: 'stale',
 };
 
-/** The worded variant `params` pick for `code`, as an i18next context. */
-function variantOf(code: string, params: Params): string | undefined {
+/**
+ * Codes with a worded variant for when a value is there at all, named after that value's key: it
+ * tells one alarm from another under the same code, whatever `variant` says beside it.
+ */
+const PRESENT_VARIANTS: Readonly<Record<string, string>> = {
+  robot_task_mismatch: 'moved_m',
+};
+
+/**
+ * Codes with a worded variant for an alarm at a grade, where that grade asks something else of a
+ * person and no value says so.
+ */
+const GRADE_VARIANTS: Readonly<Record<string, { grade: string; variant: string }>> = {
+  robot_position_implausible: { grade: 'Danger', variant: 'lasting' },
+};
+
+/** The worded variant `params` and `grade` pick for `code`, as an i18next context. */
+function variantOf(code: string, params: Params, grade: string | null | undefined): string | undefined {
+  const present = PRESENT_VARIANTS[code];
+  if (present && params?.[present]) return present;
+  const graded = GRADE_VARIANTS[code];
+  if (graded && graded.grade === grade) return graded.variant;
   const count = NONZERO_VARIANTS[code];
   if (count) return Number(params?.[count]) > 0 ? count : undefined;
   const flag = FLAG_VARIANTS[code];
@@ -199,10 +219,12 @@ function variantOf(code: string, params: Params): string | undefined {
  *
  * `params.variant`, or the value `VARIANT_KEYS` names for the code, or a count `NONZERO_VARIANTS`
  * names being above zero, or a flag `FLAG_VARIANTS` names being `"true"`, picks a worded variant of
- * one code as an i18next context (`order_payload_held_restart_suspect`); a variant without words
+ * one code as an i18next context (`order_payload_held_restart_suspect`). Ahead of these, a value
+ * `PRESENT_VARIANTS` names being there does, then `grade` as `GRADE_VARIANTS` says. A variant without words
  * reads as the code's own sentence. Words that would leave a slot unfilled (an empty value counts as
  * none), or put a percent sign after a value that is not a number, give way to `fallback`.
- * `robotName` gives the names of the robots the values name by id.
+ * `robotName` gives the names of the robots the values name by id. For an alarm that stands, use
+ * {@link standingAlarmSentence}, which leaves none of these out.
  */
 export function alarmSentence(
   t: FleetT,
@@ -210,18 +232,28 @@ export function alarmSentence(
   params: Params,
   fallback: string | null | undefined,
   robotName?: (robotId: string) => string | null,
+  grade?: string | null,
 ): string | null {
   if (code) {
     const timed = robotNames(localTimes(withoutEmpty(params)), robotName);
     const values = WORDED_VALUES[code]?.(t, timed) ?? timed;
     const key = `alarm.message.${code}`;
-    const context = variantOf(code, params);
+    const context = variantOf(code, params, grade);
     // Asked without values, i18next hands back the words with their slots as written.
     const words = t(key, { context, defaultValue: '' });
     const worded = t(key, { ...values, context, defaultValue: '' });
     if (worded && !UNFILLED_SLOT.test(worded) && percentsHold(words, values)) return worded;
   }
   return fallback ?? null;
+}
+
+/** {@link alarmSentence} of an alarm that stands. */
+export function standingAlarmSentence(
+  t: FleetT,
+  alarm: { code: string; params?: Params; message: string; grade: string },
+  robotName?: (robotId: string) => string | null,
+): string | null {
+  return alarmSentence(t, alarm.code, alarm.params, alarm.message, robotName, alarm.grade);
 }
 
 /**
@@ -274,14 +306,14 @@ export function rejectionSentence(t: FleetT, reason: string | null | undefined):
  */
 export function eventDetail(
   t: FleetT,
-  event: { kind?: string; code?: string | null; params?: Params; detail?: string | null },
+  event: { kind?: string; code?: string | null; params?: Params; detail?: string | null; severity?: string | null },
   robotName?: (robotId: string) => string | null,
 ): string | null {
   if (event.kind === 'OrderRejected' && event.detail) return rejectionSentence(t, event.detail);
   if (!event.code) return event.detail ?? null;
   return event.kind?.startsWith('Mission')
     ? missionName(t, event.code, event.params, event.detail)
-    : alarmSentence(t, event.code, event.params, event.detail, robotName);
+    : alarmSentence(t, event.code, event.params, event.detail, robotName, event.severity);
 }
 
 /**

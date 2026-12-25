@@ -1376,7 +1376,10 @@ pub struct WorldSwapStatus {
     pub blocking_missions: Vec<String>,
     /// Robots in a charge cycle on the current world: the swap waits for them too.
     pub charging_robots: Vec<String>,
-    /// Idle robots being moved onto the new route network: the swap waits for them.
+    /// Idle robots being moved onto the new route network, and robots that may still be
+    /// driving a way the new one draws otherwise and have not said they are off it: the
+    /// swap waits for them. One that is gone for good is no longer waited for once it is
+    /// taken off the roster.
     pub parking_robots: Vec<String>,
 }
 

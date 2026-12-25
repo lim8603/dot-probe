@@ -2132,11 +2132,26 @@ impl FleetRuntime {
     /// Bring back the work in progress a restart read from the order ledger
     /// (ADR-051, ADR-077 ⑧). See
     /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).
+    ///
+    /// A ledger reached once the solution is in service brings back work and ways of robots
+    /// its roster may not name: they are let go as [`Self::begin_service`] lets them go.
     pub fn restore(&mut self, snapshot: crate::persist::FleetPersistSnapshot) {
         self.comms
             .apply_saved_restart_claim(snapshot.restart_claim_secs);
         self.core.restore(snapshot);
         self.tell_where_known();
+        if self.stop.is_none() && self.serving.is_some() {
+            self.let_go_unlisted();
+        }
+    }
+
+    /// Tells the core that people took off each robot it holds something for that no roster
+    /// names, where a roster has come at all.
+    fn let_go_unlisted(&mut self) {
+        if self.roster_heard {
+            let held_for = self.core.robots_held_for().collect();
+            self.tell_taken_off(held_for);
+        }
     }
 
     /// Tells the actor of each robot whose place is not believed yet where the fleet knows
@@ -2999,10 +3014,7 @@ impl FleetRuntime {
         self.stop = None;
         self.serving = Some(owner.to_owned());
         self.core.set_payload_facts(self.payload_facts());
-        if self.roster_heard {
-            let held_for = self.core.robots_held_for().collect();
-            self.tell_taken_off(held_for);
-        }
+        self.let_go_unlisted();
         self.core.resume_service();
         self.end_handover();
         Ok(())
@@ -5766,17 +5778,20 @@ mod tests {
     #[tokio::test]
     async fn a_way_read_back_goes_once_its_robot_is_taken_off_the_roster() {
         let id = Uuid::new_v4();
-        let read_back = || {
-            let mut rt = runtime();
+        let left_behind = || {
             let way = serde_json::json!({"task": Uuid::new_v4(), "route": ["A", "B"], "until": 1});
-            rt.restore(crate::persist::FleetPersistSnapshot {
+            crate::persist::FleetPersistSnapshot {
                 fleet_state: vec![crate::persist::FleetStateRow {
                     robot_id: id,
                     kind: "unheard_way".to_owned(),
                     body: way,
                 }],
                 ..crate::persist::FleetPersistSnapshot::default()
-            });
+            }
+        };
+        let read_back = || {
+            let mut rt = runtime();
+            rt.restore(left_behind());
             let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
             rt.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-1"));
             rt
@@ -5810,6 +5825,22 @@ mod tests {
         assert!(kept(&mut rt), "no solution is in service");
         rt.begin_service("sol-1").expect("sol-1 starts");
         assert!(!kept(&mut rt), "taken off while the fleet was down");
+
+        // The ledger is reached with the solution in service already.
+        for on_the_roster in [true, false] {
+            let mut rt = runtime();
+            let roster = if on_the_roster {
+                named()
+            } else {
+                declare("R-2", Uuid::new_v4(), &[])
+            };
+            rt.apply_robot_roster("sol-1", roster, None);
+            rt.begin_service("sol-1").expect("sol-1 starts");
+            rt.restore(left_behind());
+            let inputs = rt.robot_states();
+            rt.core.begin_tick(&inputs);
+            assert_eq!(rt.core.robots_held_for().count() == 1, on_the_roster);
+        }
     }
 
     /// The same hash twice does nothing — that is what lets master-data saves

@@ -201,9 +201,13 @@ impl FleetCore {
     /// come. After a restart, work waiting for its robot to claim it counts too.
     ///
     /// Work the fleet called off is no order once the cancel is out: the grace is what the
-    /// robot has to end it in.
+    /// robot has to end it in. Nor is any for one that drives on without a word of it
+    /// ([`Self::drives_unsaid_for_long`]).
     fn has_order(&self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
+        if self.drives_unsaid_for_long(robot) {
+            return false;
+        }
         let stands = |task: Uuid| !self.cancel_out(task) && !self.is_update_hold(task);
         let names_one = input
             .said_on()

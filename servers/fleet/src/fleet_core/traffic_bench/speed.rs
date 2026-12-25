@@ -32,6 +32,8 @@ pub(super) struct Rolling {
     /// How far (m) it is past `route[at]` of the work under way.
     along: f64,
     cap: Option<SpeedCapHeld>,
+    /// The route node it is to stand at, once its work is cancelled.
+    stop: Option<usize>,
     /// Whether it has moved on the work under way.
     set_off: bool,
     /// The times it stood on a way under way and set off again.
@@ -45,6 +47,7 @@ impl Rolling {
             speed: 0.0,
             along: 0.0,
             cap: None,
+            stop: None,
             set_off: false,
             restarts: 0,
         }
@@ -55,6 +58,7 @@ impl Rolling {
         self.speed = 0.0;
         self.along = 0.0;
         self.cap = None;
+        self.stop = None;
         self.set_off = false;
     }
 
@@ -108,17 +112,22 @@ impl Rolling {
         let tick_s = DEFAULT_TICK_DT_MS as f64 / 1_000.0;
         let length = |from: usize| distance(places, &drive.route[from], &drive.route[from + 1]);
         let end = drive.released.min(drive.route.len() - 1);
-        // Cancelled, it stands at the first node it can still brake for.
+        // Cancelled, it stands at the first node it can still brake for, chosen once:
+        // judged anew as it slows, that node is up to a tick's way too near, and with
+        // more of its way let go it would pass one node after another.
         let last = if drive.cancelled {
-            let braking = self.speed * self.speed / (2.0 * ACCEL);
-            let mut node = drive.at;
-            let mut way = -self.along;
-            while node < end && way < braking - ARRIVED_M {
-                way += length(node);
-                node += 1;
-            }
-            node
+            *self.stop.get_or_insert_with(|| {
+                let braking = self.speed * self.speed / (2.0 * ACCEL);
+                let mut node = drive.at;
+                let mut way = -self.along;
+                while node < end && way < braking - ARRIVED_M {
+                    way += length(node);
+                    node += 1;
+                }
+                node
+            })
         } else {
+            self.stop = None;
             end
         };
         let room = ((drive.at..last).map(length).sum::<f64>() - self.along).max(0.0);
@@ -303,4 +312,99 @@ fn a_capped_robot_follows_a_slower_one_without_standing() {
 #[test]
 fn a_capped_robot_rolls_through_a_crossing_it_would_stand_at() {
     assert_capped_never_stands(crossing_a_slower_robot, "held", "crossing");
+}
+
+/// A rolling robot of the top speed `top` on a line of nodes `apart` m from each other,
+/// let go as far as node `released`.
+fn on_a_line(
+    top: f64,
+    apart: f64,
+    released: usize,
+) -> (Rolling, Drive, HashMap<String, (f64, f64)>) {
+    let route: Vec<String> = (0..40).map(|i| format!("N{i}")).collect();
+    let xs = std::iter::successors(Some(0.0), |x| Some(x + apart));
+    let places = route.iter().cloned().zip(xs.map(|x| (x, 0.0))).collect();
+    let drive = Drive {
+        task: Uuid::new_v4(),
+        attempt: 1,
+        route,
+        at: 0,
+        moving: false,
+        released,
+        cancelled: false,
+    };
+    (Rolling::new(top), drive, places)
+}
+
+/// Cancels the work of `robot` and rolls it until it stands, let go one node further
+/// after each tick where `let_on`. Returns the node it stands at.
+fn stands_at(
+    mut robot: Rolling,
+    mut drive: Drive,
+    places: &HashMap<String, (f64, f64)>,
+    let_on: bool,
+) -> usize {
+    drive.cancelled = true;
+    for _ in 0..150 {
+        robot.roll(&mut drive, false, places);
+        if robot.speed <= 0.0 && robot.along <= 0.0 {
+            return drive.at;
+        }
+        drive.released += usize::from(let_on);
+    }
+    panic!("it never stands: {robot:?}, last past node {}", drive.at);
+}
+
+/// Cancelled anywhere on its way, its release far ahead of it or growing, a robot
+/// stands at the first node its brakes let it.
+#[test]
+fn a_cancelled_robot_stands_at_the_first_node_it_can_brake_for() {
+    for (top, apart) in [0.5, 0.85, 1.0, 1.5]
+        .into_iter()
+        .flat_map(|top| [1.0, 3.5, 4.0, 11.0].map(|apart| (top, apart)))
+    {
+        for (ticks, let_on) in (30..60).flat_map(|ticks| [(ticks, false), (ticks, true)]) {
+            let (mut robot, mut drive, places) = on_a_line(top, apart, 39);
+            for _ in 0..ticks {
+                robot.roll(&mut drive, false, &places);
+            }
+            let braking = robot.speed * robot.speed / (2.0 * ACCEL);
+            let ways = std::iter::successors(Some(-robot.along), |way| Some(way + apart));
+            let first = drive.at + ways.take_while(|way| *way < braking - ARRIVED_M).count();
+            assert_eq!(
+                stands_at(robot, drive, &places, let_on),
+                first,
+                "{top} m/s, nodes {apart} m apart, cancelled after {ticks} ticks, let on: {let_on}"
+            );
+        }
+    }
+}
+
+/// Cancelled while it slows for the end of its release, a robot stands there, though it
+/// is let go further in the ticks after.
+#[test]
+fn a_robot_cancelled_as_it_slows_for_the_end_of_its_release_stands_there() {
+    for top in [0.5, 0.85, 1.0, 1.5] {
+        let (mut robot, mut drive, places) = on_a_line(top, 4.0, 3);
+        let mut slowing = 0;
+        loop {
+            let before = robot.speed;
+            robot.roll(&mut drive, false, &places);
+            if robot.speed <= 0.0 {
+                break;
+            }
+            if robot.speed < before {
+                slowing += 1;
+                let (mut cancelled, mut its_drive, _) = on_a_line(top, 4.0, 3);
+                (cancelled.speed, cancelled.along) = (robot.speed, robot.along);
+                its_drive.at = drive.at;
+                assert_eq!(
+                    stands_at(cancelled, its_drive, &places, true),
+                    3,
+                    "{top} m/s, cancelled {slowing} ticks into slowing down"
+                );
+            }
+        }
+        assert!(slowing > 0, "{top} m/s: never cancelled as it slowed");
+    }
 }

@@ -4597,6 +4597,15 @@ fn a_stopped_charge_whose_answer_a_restart_lost_lets_the_charger_go() {
         core.charge_assignments.contains_key(&robot),
         "within the bound"
     );
+    let mut drives = full.clone();
+    drives.drive.speed = 0.4;
+    for _ in 0..(HANDSHAKE_STOP_MARGIN_MS / DEFAULT_TICK_DT_MS) {
+        core.begin_tick(std::slice::from_ref(&drives));
+    }
+    assert!(
+        core.charge_assignments.contains_key(&robot),
+        "it may be on its way there still"
+    );
     core.begin_tick(std::slice::from_ref(&full));
     assert!(
         !core.charge_assignments.contains_key(&robot),

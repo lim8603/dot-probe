@@ -865,6 +865,20 @@ impl WorldContext {
             .is_some_and(|n| !n.ends_moves())
     }
 
+    /// Whether the site as designed has every node and link of `way` where `other`'s has
+    /// them, switched on or not.
+    pub(super) fn draws_the_same(&self, way: &[String], other: &Self) -> bool {
+        let (ours, theirs) = (&self.design.graph, &other.design.graph);
+        let at = |graph: &RouteGraph, id: &str| {
+            let node = graph.get_node(id);
+            node.map(|n| (n.position.x, n.position.y))
+        };
+        way.iter().all(|id| at(ours, id) == at(theirs, id))
+            && way
+                .windows(2)
+                .all(|hop| ours.shape(&hop[0], &hop[1]) == theirs.shape(&hop[0], &hop[1]))
+    }
+
     /// Whether the site as designed has a node, port or zone with this id,
     /// switched on or not: what a world swap asks of a waiting mission's targets.
     #[must_use]

@@ -5545,7 +5545,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Idle robots being moved onto the new route network: the swap waits for them."
+            "description": "Idle robots being moved onto the new route network, and robots that may still be\ndriving a way the new one draws otherwise and have not said they are off it: the\nswap waits for them. One that is gone for good is no longer waited for once it is\ntaken off the roster."
           },
           "reserved": {
             "type": "boolean",
