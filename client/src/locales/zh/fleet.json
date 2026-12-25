@@ -338,6 +338,7 @@
       "robot_task_mismatch_taken": "机器人报告正在执行分配给其他机器人的任务 — 请确认两台机器人",
       "robot_task_mismatch_ended_kept": "已指示停止已结束的任务，机器人仍在报告 — 请确认",
       "off_graph": "距路径网络 {{distance}} m（允许 {{tolerance}} m，最近节点 {{nearest}}）— 请将其移入路径网络或重新定位",
+      "off_graph_not_localized": "机器人已超过 {{limit_s}} 秒未能确定自身位置 — 调度系统无法得知其所在，已分配的任务暂时等待，也不再分配新任务。请在机器人上重新定位；若仍无法定位，请检查原因。机器人在路径网络内确定位置后自动解除",
       "robot_comms_lost": "机器人的报告已中断 — 请检查其电源和网络。其持有的作业保留到机器人恢复",
       "robot_system_reset_refused": "机器人未接受在面板上请求的系统重置，也未说明原因 — 请检查机器人后再次长按重置按钮",
       "robot_system_reset_refused_moving": "机器人正在移动，未接受系统重置 — 请在机器人停下后再次长按重置按钮",
