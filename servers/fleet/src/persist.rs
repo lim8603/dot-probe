@@ -71,6 +71,9 @@ pub struct FleetPersistSnapshot {
     pub holds: BTreeMap<MissionId, crate::payload_hold::Hold>,
     /// Held missions a person sent on to another place, under way again.
     pub redirects: BTreeMap<MissionId, crate::payload_hold::Redirect>,
+    /// By mission taken away: which robots may still have some of it and why it was taken
+    /// away, as the fleet core shaped it.
+    pub withdrawn: Vec<(MissionId, serde_json::Value)>,
     /// By order: why it began to end and where its payload was, as the fleet
     /// core shaped it, for an order whose first mission ended with others
     /// still going.
@@ -98,6 +101,10 @@ pub struct FleetPersistSnapshot {
     /// What the fleet had decided about its robots that no robot report brings
     /// back. Filled in like [`withdrawals`](Self::withdrawals).
     pub fleet_state: Vec<FleetStateRow>,
+    /// The claim window saved from the console, so the restored work waits by it
+    /// from the start: the other saved settings are read only after a restore.
+    /// Filled in like [`withdrawals`](Self::withdrawals).
+    pub restart_claim_secs: Option<u64>,
 }
 
 /// One thing the fleet decided about a robot that the robot cannot say back
@@ -129,7 +136,8 @@ pub struct StoredOrder {
     /// `missions`: the order's missions.
     pub missions: serde_json::Value,
     /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}, "named":
-    /// {id: robot}}`, with holds and redirects and the order's `ending`.
+    /// {id: robot}}`, with holds and redirects, the missions taken away that wait for their
+    /// robots (`withdrawn`) and the order's `ending`.
     pub bindings: serde_json::Value,
 }
 
@@ -218,6 +226,17 @@ impl FleetPersistSnapshot {
                 self.holds.insert(MissionId::from_uuid(mission), hold);
             } else {
                 tracing::warn!("order ledger: held mission {mission} unreadable");
+            }
+        }
+        let withdrawn = bindings
+            .get("withdrawn")
+            .and_then(serde_json::Value::as_object)
+            .into_iter()
+            .flatten();
+        for (mission, row) in withdrawn {
+            if let Ok(mission) = Uuid::parse_str(mission) {
+                self.withdrawn
+                    .push((MissionId::from_uuid(mission), row.clone()));
             }
         }
         let redirects = bindings

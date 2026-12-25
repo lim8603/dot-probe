@@ -125,6 +125,10 @@ pub(super) struct Body {
     waiting: Vec<Message>,
     /// The last state that got to a fleet.
     heard: Option<pb::RobotState>,
+    /// It takes a cancel and drives on.
+    drives_on_when_cancelled: bool,
+    /// How many cancels of the task it drives for it took.
+    cancels_taken: usize,
     log: Arc<Log>,
 }
 
@@ -185,6 +189,8 @@ impl OurRobot {
             out_of_reach: false,
             waiting: Vec::new(),
             heard: None,
+            drives_on_when_cancelled: false,
+            cancels_taken: 0,
             log: Arc::clone(log),
         };
         body.start(Duration::ZERO);
@@ -266,6 +272,16 @@ impl OurRobot {
         let answer = answer.expect("an answer on its way");
         self.body().fleet_hears(&answer);
         self.lose_reach();
+    }
+
+    /// From now on it says that it takes a cancel and drives on.
+    pub(super) fn drives_on_when_cancelled(&self) {
+        self.body().drives_on_when_cancelled = true;
+    }
+
+    /// How many cancels of the task it drives for it took.
+    pub(super) fn cancels_taken(&self) -> usize {
+        self.body().cancels_taken
     }
 
     /// What it would say of itself now, sent or not. Its power is on.
@@ -707,11 +723,15 @@ impl Body {
 
     fn carry_out(&mut self, orders: Orders) {
         let speed = self.speed;
+        let heeds = !self.drives_on_when_cancelled;
+        let cancels = orders.robot.iter();
+        let cancels = cancels.filter(|order| matches!(order, RobotOrder::CancelTask));
+        self.cancels_taken += cancels.count();
         let on = self.on();
         for order in orders.robot {
             match order {
                 RobotOrder::CancelTask => {
-                    if let Some(drive) = &mut on.drive {
+                    if let Some(drive) = on.drive.as_mut().filter(|_| heeds) {
                         drive.stopping.get_or_insert(speed * speed / (2.0 * SLOWS));
                     }
                 }

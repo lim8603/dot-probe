@@ -75,6 +75,7 @@ mod scenes_ours;
 mod scenes_places;
 mod scenes_strays;
 mod scenes_unanswered;
+mod scenes_withdrawn;
 mod vda;
 mod wire;
 mod witness;

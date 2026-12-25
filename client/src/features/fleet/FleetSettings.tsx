@@ -48,6 +48,7 @@ type FieldKey =
   | 'rec'
   | 'offline'
   | 'danger'
+  | 'restartClaim'
   | 'swUpdate'
   | 'driveStall'
   | 'takeLimit'
@@ -57,6 +58,9 @@ type FieldKey =
 
 /** The clock thresholds' stepper step, ms: the smallest threshold the fleet takes is 100 ms. */
 const CLOCK_STEP_MS = 100;
+
+/** The restart wait's stepper step, seconds: its range runs to half an hour. */
+const RESTART_CLAIM_STEP_S = 10;
 
 export interface FleetSettingsProps {
   open: boolean;
@@ -116,6 +120,10 @@ interface Field {
  * - How long such a robot may stay silent while it holds work (default 5 minutes). The alarm then
  *   turns Danger, and the fleet still hands neither the work nor the ground it holds to another
  *   robot; a person decides. Saved with the offline threshold.
+ * - How long a restarted fleet waits for a robot it has not heard yet (default 2 minutes). The work
+ *   it restored for that robot then fails or is held for a person. Saved with the offline threshold,
+ *   and waits already running go by the new value. It is sent only when changed, as a value sent
+ *   replaces the one the fleet's host set, which alone may lie outside the range.
  * - How long a robot held for a software update may wait for an outcome (default 20 minutes). The
  *   fleet then raises `sw_update_overdue`; the robot keeps waiting for a person.
  * - How long a robot holding a move may make no progress (default 30 seconds). The fleet then
@@ -160,6 +168,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [danger, setDanger] = useState('5');
   const [appliedDanger, setAppliedDanger] = useState(5);
   const [dangerRange, setDangerRange] = useState({ min: 1, max: 60, def: 5 });
+  const [restartClaim, setRestartClaim] = useState('120');
+  const [appliedRestartClaim, setAppliedRestartClaim] = useState(120);
+  const [restartClaimRange, setRestartClaimRange] = useState({ min: 30, max: 1800, def: 120 });
   const [swUpdate, setSwUpdate] = useState('20');
   const [appliedSwUpdate, setAppliedSwUpdate] = useState(20);
   const [swUpdateRange, setSwUpdateRange] = useState({ min: 5, max: 240, def: 20 });
@@ -230,6 +241,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       setDanger(String(c.danger_after_mins));
       setAppliedDanger(c.danger_after_mins);
       setDangerRange({ min: c.min_danger_after_mins, max: c.max_danger_after_mins, def: c.default_danger_after_mins });
+      setRestartClaim(String(c.restart_claim_secs));
+      setAppliedRestartClaim(c.restart_claim_secs);
+      setRestartClaimRange({
+        min: c.min_restart_claim_secs,
+        max: c.max_restart_claim_secs,
+        def: c.default_restart_claim_secs,
+      });
       const u = update.value;
       setSwUpdate(String(u.timeout_mins));
       setAppliedSwUpdate(u.timeout_mins);
@@ -275,6 +293,9 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const recBad = !retentionOff && bad(rec, 1);
   const offlineBad = bad(offline, offlineRange.min, offlineRange.max);
   const dangerBad = bad(danger, dangerRange.min, dangerRange.max);
+  // The host may have set a value outside the range: left alone, it must not lock saving the others.
+  const restartClaimDirty = num(restartClaim) !== appliedRestartClaim;
+  const restartClaimBad = restartClaimDirty && bad(restartClaim, restartClaimRange.min, restartClaimRange.max);
   const swUpdateBad = bad(swUpdate, swUpdateRange.min, swUpdateRange.max);
   const driveStallBad = bad(driveStall, driveStallRange.min, driveStallRange.max);
   const takeLimitBad = bad(takeLimit, takeLimitRange.min, takeLimitRange.max);
@@ -288,6 +309,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     recBad ||
     offlineBad ||
     dangerBad ||
+    restartClaimBad ||
     swUpdateBad ||
     driveStallBad ||
     takeLimitBad ||
@@ -309,6 +331,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     (!retentionOff && num(rec) !== appliedHours ? 1 : 0) +
     (offlineDirty ? 1 : 0) +
     (dangerDirty ? 1 : 0) +
+    (restartClaimDirty ? 1 : 0) +
     (swUpdateDirty ? 1 : 0) +
     (driveStallDirty ? 1 : 0) +
     (takeLimitDirty ? 1 : 0) +
@@ -323,6 +346,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       rec: setRec,
       offline: setOffline,
       danger: setDanger,
+      restartClaim: setRestartClaim,
       swUpdate: setSwUpdate,
       driveStall: setDriveStall,
       takeLimit: setTakeLimit,
@@ -363,17 +387,20 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
         setHist(String(updated.ops_history_retention_days));
         setRec(String(updated.rewind_retention_hours));
       }
-      // One PUT carries both comms thresholds; the danger one goes only when changed, as the fleet
-      // keeps a left-out value as it is.
-      if ((offlineDirty || dangerDirty) && canEditComms) {
+      // One PUT carries the three comms values; the danger threshold and the restart wait go only
+      // when changed, as the fleet keeps a left-out value as it is.
+      if ((offlineDirty || dangerDirty || restartClaimDirty) && canEditComms) {
         const updated = await putComms(base, token, {
           offline_after_secs: num(offline),
           ...(dangerDirty ? { danger_after_mins: num(danger) } : {}),
+          ...(restartClaimDirty ? { restart_claim_secs: num(restartClaim) } : {}),
         });
         setAppliedOffline(updated.offline_after_secs);
         setOffline(String(updated.offline_after_secs));
         setAppliedDanger(updated.danger_after_mins);
         setDanger(String(updated.danger_after_mins));
+        setAppliedRestartClaim(updated.restart_claim_secs);
+        setRestartClaim(String(updated.restart_claim_secs));
       }
       if (swUpdateDirty && canEditSwUpdate) {
         const updated = await putSwUpdate(base, token, { timeout_mins: num(swUpdate) });
@@ -413,7 +440,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     } finally {
       setSaving(false);
     }
-  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, canEditLayoutRollout, canEditClock, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, swUpdateDirty, driveStallDirty, takeLimitDirty, fetchesAtOnceDirty, clockWarnDirty, clockErrorDirty, hist, rec, offline, danger, swUpdate, driveStall, takeLimit, fetchesAtOnce, clockWarn, clockError]);
+  }, [canEditAny, canEditRetention, canEditComms, canEditSwUpdate, canEditDriveStall, canEditLayoutRollout, canEditClock, anyBad, dirty, base, retentionDirty, offlineDirty, dangerDirty, restartClaimDirty, swUpdateDirty, driveStallDirty, takeLimitDirty, fetchesAtOnceDirty, clockWarnDirty, clockErrorDirty, hist, rec, offline, danger, restartClaim, swUpdate, driveStall, takeLimit, fetchesAtOnce, clockWarn, clockError]);
 
   const retentionFields: Field[] = useMemo(
     () => [
@@ -454,7 +481,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   /** A bounded field: its range and its invalid line both come from the fleet's own limits. */
   const bounded = (
     key: FieldKey,
-    name: 'comms' | 'commsDanger' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce' | 'clockWarn' | 'clockError',
+    name: 'comms' | 'commsDanger' | 'restartClaim' | 'swUpdate' | 'driveStall' | 'takeLimit' | 'fetchesAtOnce' | 'clockWarn' | 'clockError',
     unit: string,
     value: string,
     applied: number,
@@ -481,6 +508,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const alarmFields: Field[] = [
     bounded('offline', 'comms', t('fleetSettings.unit.seconds'), offline, appliedOffline, offlineBad, offlineRange, canEditComms),
     bounded('danger', 'commsDanger', t('fleetSettings.unit.minutes'), danger, appliedDanger, dangerBad, dangerRange, canEditComms),
+    bounded('restartClaim', 'restartClaim', t('fleetSettings.unit.seconds'), restartClaim, appliedRestartClaim, restartClaimBad, restartClaimRange, canEditComms, RESTART_CLAIM_STEP_S),
     bounded('swUpdate', 'swUpdate', t('fleetSettings.unit.minutes'), swUpdate, appliedSwUpdate, swUpdateBad, swUpdateRange, canEditSwUpdate),
     bounded('driveStall', 'driveStall', t('fleetSettings.unit.seconds'), driveStall, appliedDriveStall, driveStallBad, driveStallRange, canEditDriveStall),
   ];

@@ -20,6 +20,11 @@ impl FleetCore {
     /// was held, not cancelled: its robot may still carry the payload. See
     /// ADR-035.
     ///
+    /// The mission of an order ends as the order does when the upstream withdraws it: held
+    /// if its robot may carry the payload, and otherwise once its robot has said what
+    /// became of it ([`Self::wait_for_robots`]). Cancelling one that waits for that again
+    /// changes nothing.
+    ///
     /// # Errors
     /// [`FleetDomainError::MissionNotFound`](crate::FleetDomainError) if no
     /// active mission has that id, `InvalidMissionTransition` if it is already
@@ -37,6 +42,22 @@ impl FleetCore {
             )
         {
             return Ok(interrupts);
+        }
+        if self.orders.record_of_mission(mission_id).is_some()
+            && !self.held.contains_key(&mission_id)
+        {
+            let (cause, missions) = (EndReason::OperatorCancel, [mission_id]);
+            let stage = self.stage_of(&missions);
+            if let Some(held) = self.try_hold(mission_id, cause, HeldOutcome::Cancelled { stage }) {
+                return Ok(held);
+            }
+            if let Some(waits) = self.wait_for_robots(&missions, cause) {
+                let pairs = waits.into_iter().filter_map(|i| match i.interrupt {
+                    Interrupt::CancelTask { task_id } => Some((i.robot_id, task_id)),
+                    _ => None,
+                });
+                return Ok(pairs.collect());
+            }
         }
         let interrupts = self.stop_mission(mission_id)?;
         // A person cancelled it: when it was the order's last mission, the order
@@ -80,6 +101,7 @@ impl FleetCore {
             .position(|m| m.id() == mission_id)
             .ok_or(crate::FleetDomainError::MissionNotFound(mission_id))?;
         self.missions[idx].cancel()?;
+        self.withdrawn.remove(&mission_id);
         // Noted before its tasks are cancelled, which the place judgement reads.
         self.note_ending(mission_id, EndReason::OperatorCancel);
 
@@ -203,8 +225,8 @@ impl FleetCore {
 
     /// Settles the course change an ending in `event`, one of `input`'s
     /// robot's reports, answers (see [`Self::settle_course_change`]), and says
-    /// whether the report is spent here: an earlier try's report dropped, or
-    /// the answer to a cancel the fleet sent to end work, to go round a door
+    /// whether the report is spent here: an earlier try's report dropped, word of work
+    /// taken away, or the answer to a cancel the fleet sent to end work, to go round a door
     /// or robots in the way, or to give way.
     pub(super) fn take_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
         if matches!(
@@ -222,6 +244,7 @@ impl FleetCore {
             }
         }
         self.is_stale_failure(event)
+            || self.take_withdrawn_event(input.robot_id, event)
             || self.take_late_event(input.robot_id, event)
             || self.is_cancel_answer(event)
             || self.detour_door(input, event)
@@ -432,12 +455,13 @@ impl FleetCore {
             return;
         }
         let now = self.clock.sim_time_ms();
+        let window = self.claim_window_ms;
         let mut gone = Vec::new();
-        self.own_moves_restored.retain(|robot, deadline| {
+        self.own_moves_restored.retain(|robot, since| {
             if inputs.iter().any(|i| i.robot_id == *robot && i.heard) {
                 return false;
             }
-            if deadline.is_none_or(|d| now < d) {
+            if since.is_none_or(|since| now.saturating_sub(since) < window) {
                 return true;
             }
             gone.push(*robot);
@@ -598,6 +622,7 @@ impl FleetCore {
             if runs {
                 self.confirm_dispatch(task, robot);
             } else {
+                self.let_go_withdrawn(robot, task);
                 self.dispatch_not_taken(task, robot);
             }
         }

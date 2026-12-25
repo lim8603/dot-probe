@@ -368,8 +368,8 @@ impl FleetCore {
     /// [`Self::holds_while_silent`]) has the alarm turned Danger. Nothing is taken
     /// from it: it may still be driving or carrying, so handing its work or ground
     /// to another robot risks a collision or the same work done twice. A person
-    /// decides, by cancelling the order or taking the robot out of service. Once
-    /// it holds nothing the alarm falls back to Warning.
+    /// decides, by taking the robot off the roster: an order cancelled waits for the robot's
+    /// word all the same. Once it holds nothing the alarm falls back to Warning.
     ///
     /// A robot whose last report said it took a system reset is restarting: its
     /// Warning says so. It still stands, since the restart may fail, and work
@@ -405,7 +405,7 @@ impl FleetCore {
                     Alarm::new(
                         COMMS_LOST_CODE,
                         AlarmGrade::Danger,
-                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot; once it is safe, cancel its order or take it out of service",
+                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot, cancelled or not; if it cannot come back, take it off the roster once it is safe",
                         &source,
                         now_ms,
                     )

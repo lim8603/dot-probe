@@ -103,9 +103,9 @@ const ON_LINK_HEADING_TOLERANCE_RAD: f64 = 5.0 * std::f64::consts::PI / 180.0;
 /// node that stands on the new route network. See [`FleetCore::set_park_limit_m`].
 pub const DEFAULT_PARK_LIMIT_M: f64 = 10.0;
 
-/// How long (sim time) a restored mission waits for its robot to reclaim it, and how long
-/// a robot not heard since a restart keeps a way or work held for it before an alarm names
-/// it. See [`FleetCore::set_claim_window_ms`].
+/// How long (sim time) a restored mission waits for its robot to reclaim it, a robot not
+/// heard since a restart keeps a way or work held for it before an alarm names it, and a
+/// robot heard on none of its work is given. See [`FleetCore::set_claim_window_ms`].
 pub const DEFAULT_CLAIM_WINDOW_MS: u64 = 120_000;
 
 /// The Fleet's topological view of the site: the route graph (snap a robot pose
@@ -1370,9 +1370,8 @@ struct ReservedWorld {
 /// yet (ADR-051).
 #[derive(Debug)]
 struct UnclaimedWork {
-    /// Sim time at which work still unclaimed fails; `None` until the handover,
-    /// when the window starts.
-    deadline_ms: Option<u64>,
+    /// Sim time from which the claim window runs; `None` until the handover.
+    since_ms: Option<u64>,
     /// Each restored mission and the robot it was bound to, if any.
     missions: HashMap<MissionId, Option<Uuid>>,
 }
@@ -2230,8 +2229,11 @@ pub struct FleetCore {
     /// Orders of restored work no robot reclaimed: held for a person, or failed.
     reclaim_held: HashSet<Uuid>,
     reclaim_failed: HashSet<Uuid>,
-    /// See [`set_claim_window_ms`](Self::set_claim_window_ms).
+    /// See [`set_restart_claim_window_ms`](Self::set_restart_claim_window_ms).
     claim_window_ms: u64,
+    /// How long a robot heard on none of its work or move is given. See
+    /// [`set_claim_window_ms`](Self::set_claim_window_ms).
+    lost_work_window_ms: u64,
     /// Robots standing off the route network this tick, held out of assignment.
     off_graph: HashSet<Uuid>,
     /// Robots standing on a link they can leave by no way without turning this
@@ -2439,7 +2441,7 @@ pub struct FleetCore {
     driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see
     /// [`FleetCore::settle_restored_own_moves`]) that have not been heard
-    /// since, each with the sim time (ms) past which the moves are let go;
+    /// since, each with the sim time (ms) it has been waited for since;
     /// `None` until the hand-over is in.
     own_moves_restored: HashMap<Uuid, Option<u64>>,
     /// The tasks that were out at a robot when a restart read them back, each with its
@@ -2624,6 +2626,9 @@ pub struct FleetCore {
     /// Why each order is ending and where its payload is, noted where its
     /// mission ends and read when the order's final report goes out.
     endings: HashMap<OrderId, Ending>,
+    /// The missions taken away that wait for their robots to say what became of them. See
+    /// [`withdrawals`].
+    withdrawn: BTreeMap<MissionId, withdrawals::Withdrawn>,
     /// The site's payload-hold options (`InitFleet.policy_json`).
     site: SitePolicy,
     /// A graceful stop under [`HeldOnStop::Wait`] is under way: it has not
@@ -2936,6 +2941,7 @@ mod traffic_case;
 mod uncommanded;
 mod views;
 mod wait_rings;
+mod withdrawals;
 
 pub use congestion::BusyWeights;
 

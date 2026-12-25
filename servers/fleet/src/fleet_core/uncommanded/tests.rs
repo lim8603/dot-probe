@@ -223,7 +223,7 @@ fn a_robot_that_moves_for_a_reason_is_left_alone() {
         }),
         ("work of before a restart", |w, task| {
             w.core.unclaimed = Some(UnclaimedWork {
-                deadline_ms: None,
+                since_ms: None,
                 missions: HashMap::from([(MissionId::from_uuid(task), Some(w.robot.robot_id))]),
             });
         }),

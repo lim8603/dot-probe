@@ -901,8 +901,8 @@ fn wire_new_place_wait(
     Ok(())
 }
 
-/// How long restored work waits for its robot to reclaim it before it fails
-/// (`FLEET_RECOVERY_CLAIM_S`, seconds). Returns the window in seconds.
+/// The claim window this run starts with (`FLEET_RECOVERY_CLAIM_S`, seconds), until
+/// one saved from the console replaces it. Returns the window in seconds.
 fn wire_claim_window(
     runtime: &mut FleetRuntime,
 ) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
@@ -971,8 +971,15 @@ async fn restore_from_ledger(
                          starting, so no order is taken over the ones it holds"
                         )
                     })?;
+            let comms = runtime.comms();
+            let source = if comms.saved_restart_claim_secs().is_some() {
+                "saved from the console"
+            } else {
+                "FLEET_RECOVERY_CLAIM_S"
+            };
             println!(
-                "restart recovery: {restored} (robots reclaim within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
+                "restart recovery: {restored} (robots reclaim within {}s — {source})",
+                comms.restart_claim_secs()
             );
             if let Some(alarm) = ledger::unreadable_orders_alarm(&restored.unreadable) {
                 eprintln!("{}", alarm.1);
@@ -995,7 +1002,8 @@ async fn restore_from_ledger(
         }
         Intake::Connecting(_) => println!(
             "restart recovery: waits for the order ledger; intake opens after it (robots reclaim \
-             within {claim_s}s — FLEET_RECOVERY_CLAIM_S)"
+             within {claim_s}s — FLEET_RECOVERY_CLAIM_S — unless the ledger holds a time saved \
+             from the console)"
         ),
         Intake::Volatile | Intake::Unavailable => {
             eprintln!("restart recovery: NONE — no order ledger, so nothing survives a restart");
@@ -1168,6 +1176,7 @@ fn spawn_late_restore(
     epoch: Uuid,
 ) {
     let (commands, host) = (handle.commands.clone(), host.clone());
+    let comms = std::sync::Arc::clone(&handle.comms);
     tokio::spawn(async move {
         let target = late.target;
         if let Some(restored) =
@@ -1176,7 +1185,8 @@ fn spawn_late_restore(
         {
             println!(
                 "order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied) — \
-                 restart recovery: {restored} — order intake OPEN"
+                 restart recovery: {restored} (robots reclaim within {}s) — order intake OPEN",
+                comms.restart_claim_secs()
             );
         }
     });

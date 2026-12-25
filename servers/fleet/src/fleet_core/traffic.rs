@@ -2042,6 +2042,7 @@ impl FleetCore {
             .keys()
             .chain(self.unanswered.values())
             .copied()
+            .chain(self.robots_withdrawn_from())
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.

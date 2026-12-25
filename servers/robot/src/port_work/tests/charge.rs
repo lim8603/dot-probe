@@ -487,6 +487,54 @@ fn people_taking_the_robot_out_of_automatic_stop_the_charge_and_get_the_robot() 
     assert!(!robot.charge_closed);
 }
 
+/// A switch not heard from is nobody taking the robot over: the charge goes on, and
+/// people who do take it over while it is unheard get the robot once it is read.
+#[test]
+fn a_mode_not_known_does_not_stop_the_charge_as_people_do() {
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, _, powered| {
+        if powered == 10 {
+            r.duty.mode = RobotModeState::Unknown;
+        }
+    });
+    assert_eq!(run.result, Ok(()));
+    assert_eq!(run.work.stopped(), None);
+    assert!(run.powered >= FILLS_IN, "charged to the full");
+    assert_eq!(robot.legs.len(), 2, "in and out");
+
+    let (mut robot, step, link) = at_charger();
+    let run = charge(&mut robot, &step, &link, |r, _, powered| match powered {
+        10 => r.duty.mode = RobotModeState::Unknown,
+        20 => r.duty.mode = RobotModeState::Manual,
+        _ => {}
+    });
+    assert_eq!(run.work.stopped(), Some(ChargeStop::Person));
+    assert_eq!(robot.legs.len(), 1, "in only: people move it out");
+}
+
+/// A robot halted at the charger is let go by people taking it over, not by its
+/// switch falling silent: the charger's contacts may still be out.
+#[tokio::test]
+async fn a_robot_held_at_the_charger_waits_for_people_not_for_a_lost_switch() {
+    use probe_runtime::control_thread::DutySample;
+
+    let duty = |mode| DutySample {
+        mode,
+        ..DutySample::START
+    };
+    let (says, hears) = tokio::sync::watch::channel(duty(RobotModeState::Automatic));
+    let mut taken = tokio::spawn(super::super::taken_over(hears));
+    for mode in [RobotModeState::Unknown, RobotModeState::Automatic] {
+        says.send_replace(duty(mode));
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!taken.is_finished(), "{mode}");
+    }
+    says.send_replace(duty(RobotModeState::Manual));
+    (&mut taken).await.unwrap();
+}
+
 /// A power alarm ends the charge at the robot's own word, the usual way out with
 /// the robot driving out once released.
 #[test]
