@@ -14,7 +14,8 @@
 //! After every tick the bench holds the run to two rules, and a broken one fails
 //! the test with all that was said and done until then:
 //!
-//! - Work ends in no failure and no hold: nothing a scene does here explains one.
+//! - Work ends in no failure and no hold: nothing a scene does here explains one,
+//!   unless a robot lost its power with the work on it ([`Bench::may_give_up`]).
 //! - An order not finished moves on, or an alarm about it or its robot stands.
 
 use std::collections::{BTreeMap, HashMap};
@@ -37,8 +38,11 @@ use crate::site_policy::AppliedPolicy;
 use ledger::MemoryLedger;
 use wire::{BenchRobot, STEP};
 
+mod conduit;
 mod ledger;
+mod robot;
 mod scenes;
+mod scenes_ours;
 mod vda;
 mod wire;
 
@@ -116,6 +120,8 @@ struct Bench {
     orders: BTreeMap<String, Option<OrderStatusReport>>,
     /// By unfinished order: all that shows it move, and since when it is the same.
     unmoved: HashMap<String, (String, Instant)>,
+    /// The fleet may give work up: fail it, or hold it for a person.
+    may_give_up: bool,
     /// Moves the robots, whether a fleet runs or not.
     legs: tokio::task::JoinHandle<()>,
 }
@@ -142,6 +148,7 @@ impl Bench {
             next_tick: tokio::time::Instant::now(),
             orders: BTreeMap::new(),
             unmoved: HashMap::new(),
+            may_give_up: false,
             legs,
         }
     }
@@ -276,7 +283,8 @@ impl Bench {
     fn judge(&mut self) {
         let Some(run) = &self.run else { return };
         for told in self.orders.values().flatten() {
-            if told.state.is_final() && told.state != HostOrderState::Completed {
+            if told.state.is_final() && told.state != HostOrderState::Completed && !self.may_give_up
+            {
                 self.fail(&format!(
                     "{} ended {:?} though nothing was wrong with its robot: {:?}, {:?}",
                     told.external_id, told.state, told.end_reason, told.detail
@@ -284,7 +292,7 @@ impl Bench {
             }
         }
         let held = run.fleet.held_missions();
-        if !held.is_empty() {
+        if !held.is_empty() && !self.may_give_up {
             self.fail(&format!(
                 "held though nothing was wrong with its robot: {held:?}"
             ));

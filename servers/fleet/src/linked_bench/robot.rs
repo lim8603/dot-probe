@@ -1,0 +1,753 @@
+//! One of our robots on the bench: the robot server's own [`Link`], which decides
+//! all the robot says and takes, over a drive that only goes along straight legs.
+//!
+//! The server seats that link on its broker connection and its runtime, neither of
+//! which stands on a paused clock, so the bench writes the seat's rules down again.
+//! The robot server's own tests hold the product to each of them
+//! (`fleet_link/mqtt/tests/wire.rs`):
+//!
+//! - A state goes out when it says something new and at least every heartbeat. The
+//!   bench looks every step, the seat every 100 ms.
+//! - A dispatch's answer goes out before the state it led to, a state before the
+//!   ending it shows, and an ending an interrupt made before that interrupt's answer.
+//! - On every connection the robot announces itself, then says its state.
+//! - Off its broker no state waits. What is sent before the drop is noticed is lost;
+//!   answers and endings made after it go out first on the next connection.
+//! - A drop is told to the link, which takes the next handover whole.
+//! - A link off for three seconds raises its alarm, which the first state after says.
+//! - What must outlive the program reaches the disk a step after it was handed over.
+//! - A cancel ends the task once the robot has slowed to a stand.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use probe_fleet_interface::handover::{AnnouncedLimits, BundleNotice};
+use probe_fleet_interface::{CANCELLED, Capabilities, FleetInterfacePort, capability};
+use probe_fleet_interface_conduit::{
+    RobotReports, STATE_HEARTBEAT, failed_event, pb, route_report_event,
+};
+use probe_robot::alarm::codes;
+use probe_robot::types::{Pose, RobotVelocity, Waypoint};
+use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
+use probe_robot_server::boot::{Boot, local_offset};
+use probe_robot_server::fleet_link::mqtt::changed;
+use probe_robot_server::fleet_link::{
+    Dispatch, Handover, Identity, Link, Observed, Orders, RobotOrder, Run,
+};
+use probe_robot_server::port_work::DockingModel;
+use probe_runtime::control_thread::DutySample;
+use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef};
+use prost::Message as _;
+use uuid::Uuid;
+
+use super::Log;
+use super::conduit::{ConduitPort, Message};
+use super::wire::{BenchRobot, STEP, Wire};
+use crate::bundle_shelf::BundleShelf;
+use crate::clock;
+use crate::node_pairs::Footprint;
+use crate::runtime::RobotDeclaration;
+
+/// How fast it drives, m/s.
+const SPEED: f64 = 1.0;
+/// How hard it slows for a cancel, m/s²: the product's own for a straight leg.
+const SLOWS: f64 = 1.2;
+/// From its power coming on until it knows where it stands and takes work. Well
+/// inside the window a restarted fleet waits for its robots.
+const STARTS_UP: Duration = Duration::from_secs(10);
+/// How long a layout takes to fetch, and to try again.
+const FETCHES: Duration = Duration::from_millis(500);
+/// How long its link is off before the robot raises the alarm of it.
+const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
+
+/// What a scene sets of its robot.
+pub(super) struct OurSpec {
+    pub(super) serial: &'static str,
+    /// Where it stands at the start, m.
+    pub(super) at: (f64, f64),
+    /// How long a message takes, either way.
+    pub(super) lag: Duration,
+    pub(super) dials: Dials,
+}
+
+/// When the robot is on a new fleet run's broker again. The broker is there from the
+/// run's start and the robot's port only from the handover on.
+#[derive(Clone, Copy)]
+pub(super) enum Dials {
+    /// Before its port opens, as most do: the fleet first reads what the broker kept,
+    /// the announcement and the state, and what waited in the robot went out unheard.
+    BeforeThePort,
+    /// So long after it: what waited in the robot is the first the fleet hears.
+    After(Duration),
+}
+
+/// See the module. Clones are the same robot.
+#[derive(Clone)]
+pub(super) struct OurRobot {
+    id: Uuid,
+    serial: &'static str,
+    body: Arc<Mutex<Body>>,
+}
+
+/// The robot, its power on or off, and its side of the fleet's adapter.
+pub(super) struct Body {
+    id: Uuid,
+    serial: &'static str,
+    pose: Pose,
+    /// How fast it goes now, m/s.
+    speed: f64,
+    /// `None` with its power off.
+    on: Option<On>,
+    /// What its disk holds of its work.
+    disk: Option<Vec<u8>>,
+    pub(super) wire: Wire<Message>,
+    dials: Dials,
+    /// When it is on the broker of the run that opened its port; `None` once it is.
+    dials_at: Option<Instant>,
+    /// The fleet's side, one for each fleet run.
+    seat: Option<Seat>,
+    /// Since when it has no fleet, and whether it noticed; `None` with one.
+    off: Option<(Instant, bool)>,
+    /// Answers and endings made off the broker, for the next connection.
+    waiting: Vec<Message>,
+    /// The last state that got to a fleet.
+    heard: Option<pb::RobotState>,
+    log: Arc<Log>,
+}
+
+struct Seat {
+    reports: RobotReports,
+    layouts: Arc<BundleShelf>,
+}
+
+/// What a robot with its power on holds; its power takes it all.
+struct On {
+    link: Link,
+    /// Starting up until then.
+    ready_at: Instant,
+    duty: DutySample,
+    drive: Option<Drive>,
+    /// Layouts on their way, with when they are in.
+    fetching: Vec<(Instant, BundleRef)>,
+    /// The last state sent on this connection, and when.
+    said: Option<(pb::RobotState, Instant)>,
+    /// Handed to the disk, there with the next step.
+    kept: Vec<u8>,
+}
+
+/// The path it is on.
+struct Drive {
+    run: Run,
+    id: Uuid,
+    path: Vec<Waypoint>,
+    /// The waypoint it drives to.
+    next: usize,
+    /// How many waypoints it may drive to.
+    limit: usize,
+    /// The fleet's cap, m/s.
+    cap: Option<f64>,
+    /// Called off: how far it still goes until it stands, m.
+    stopping: Option<f64>,
+}
+
+impl OurRobot {
+    /// A robot with its power on, started up.
+    pub(super) fn new(spec: &OurSpec, log: &Arc<Log>) -> Self {
+        let id = Uuid::new_v4();
+        let (x, y) = spec.at;
+        let mut body = Body {
+            id,
+            serial: spec.serial,
+            pose: Pose { x, y, theta: 0.0 },
+            speed: 0.0,
+            on: None,
+            disk: None,
+            wire: Wire::new(spec.lag),
+            dials: spec.dials,
+            dials_at: None,
+            seat: None,
+            off: Some((clock::now(), true)),
+            waiting: Vec::new(),
+            heard: None,
+            log: Arc::clone(log),
+        };
+        body.start(Duration::ZERO);
+        Self {
+            id,
+            serial: spec.serial,
+            body: Arc::new(Mutex::new(body)),
+        }
+    }
+
+    /// Its power goes: it stands where it is, and only its disk keeps anything.
+    pub(super) fn power_cut(&self) {
+        let mut body = self.body();
+        body.note("loses its power");
+        body.on = None;
+        body.speed = 0.0;
+        body.waiting.clear();
+    }
+
+    /// Its power comes back: a new boot, with what the disk held.
+    pub(super) fn power_on(&self) {
+        let mut body = self.body();
+        assert!(body.on.is_none(), "its power is on");
+        body.note("has its power back");
+        body.start(STARTS_UP);
+        if body.seat.is_some() {
+            body.connect(false);
+        }
+    }
+
+    /// What it would say of itself now, sent or not. Its power is on.
+    pub(super) fn says(&self) -> pb::RobotState {
+        self.body().frame(&ActiveAlarms::NONE)
+    }
+
+    /// The last state a fleet got from it.
+    pub(super) fn heard(&self) -> Option<pb::RobotState> {
+        self.body().heard.clone()
+    }
+
+    fn body(&self) -> MutexGuard<'_, Body> {
+        self.body.lock().expect("no step of the robot panicked")
+    }
+}
+
+impl BenchRobot for OurRobot {
+    fn id(&self) -> Uuid {
+        self.id
+    }
+
+    fn declaration(&self) -> RobotDeclaration {
+        let mut capabilities = Capabilities::new();
+        capabilities.add(capability::CONDUIT);
+        capabilities.add(capability::NAVIGATION);
+        RobotDeclaration {
+            serial_number: self.serial.to_owned(),
+            robot_id: self.id,
+            capabilities,
+            longer_side_m: Some(1.0),
+            deviation: None,
+            drive: crate::drive_settings::ModelDrive::default(),
+            model_id: None,
+            footprint: Some(Footprint {
+                length_m: 1.0,
+                width_m: 0.8,
+                field_side_margin_m: 0.3,
+                field_front_margin_m: 0.3,
+            }),
+        }
+    }
+
+    fn step(&self) {
+        self.body().step();
+    }
+
+    fn open(&self, layouts: Arc<BundleShelf>) -> Box<dyn FleetInterfacePort> {
+        // Without an address in a notice the robot fetches nothing.
+        layouts.set_base_url("https://bench");
+        let mut body = self.body();
+        let number = body.wire.open();
+        let (reports, streams) = RobotReports::open(self.id);
+        body.seat = Some(Seat { reports, layouts });
+        match body.dials {
+            Dials::BeforeThePort => {
+                body.waiting.clear();
+                if body.on.is_some() {
+                    body.connect(false);
+                }
+            }
+            Dials::After(time) => body.dials_at = Some(clock::now() + time),
+        }
+        Box::new(ConduitPort::new(
+            self.id,
+            Arc::clone(&self.body),
+            number,
+            streams,
+        ))
+    }
+
+    fn close(&self) {
+        let mut body = self.body();
+        body.wire.close();
+        body.seat = None;
+        body.dials_at = None;
+        body.off = Some((clock::now(), false));
+    }
+
+    fn standing(&self) -> (f64, f64) {
+        let pose = self.body().pose;
+        (pose.x, pose.y)
+    }
+}
+
+impl Body {
+    /// Starts the robot's program, which is ready after `takes`.
+    fn start(&mut self, takes: Duration) {
+        let identity = Identity {
+            robot_id: self.id,
+            model: "bench-amr".to_owned(),
+            capabilities: vec![capability::NAVIGATION.to_owned()],
+            charges: false,
+            senses_load: false,
+            docking: DockingModel::default(),
+            corner_radius: None,
+            hardware: AnnouncedLimits::default(),
+        };
+        let mut link = Link::new(identity, Boot::start(), AlarmTable::catalog());
+        if let Some(kept) = &self.disk {
+            link.restore(&pb::RobotState::decode(kept.as_slice()).expect("what was kept"));
+        }
+        let kept = link.kept().encode_to_vec();
+        self.on = Some(On {
+            link,
+            ready_at: clock::now() + takes,
+            duty: DutySample {
+                mode: RobotModeState::Automatic,
+                battery: Some(0.9),
+                ..DutySample::START
+            },
+            drive: None,
+            fetching: Vec::new(),
+            said: None,
+            kept,
+        });
+        self.start_up();
+    }
+
+    fn start_up(&mut self) {
+        let on = self.on.as_mut().expect("its power is on");
+        if on.duty.run == RobotRunState::Initializing && clock::now() >= on.ready_at {
+            on.duty.run = RobotRunState::Idle;
+            on.duty.localized = true;
+        }
+    }
+
+    fn step(&mut self) {
+        for message in self.wire.take_up() {
+            self.fleet_hears(&message);
+        }
+        let arrived = self.wire.take_down();
+        let Some(on) = &mut self.on else { return };
+        self.disk = Some(std::mem::take(&mut on.kept));
+        on.kept
+            .clone_from(self.disk.as_ref().expect("just written"));
+        self.start_up();
+        if let Some((_, noticed @ false)) = &mut self.off {
+            *noticed = true;
+            self.on().link.connection_lost();
+        }
+        if self.dials_at.is_some_and(|at| clock::now() >= at) {
+            self.connect(true);
+        } else if self.off.is_none() {
+            for message in arrived {
+                self.hears(&message);
+            }
+        }
+        self.receive_layouts();
+        self.drive();
+        let frame = self.frame(&ActiveAlarms::NONE);
+        let said = &self.on().said;
+        if said
+            .as_ref()
+            .is_none_or(|(last, at)| changed(last, &frame) || clock::since(*at) >= STATE_HEARTBEAT)
+        {
+            self.report();
+        }
+    }
+
+    fn on(&mut self) -> &mut On {
+        self.on.as_mut().expect("its power is on")
+    }
+
+    /// On a new connection: what waited, the announcement, then the state. The first
+    /// state after a drop long enough carries the link's alarm, which only a fleet
+    /// that `listens` already hears: another reads the state said last.
+    fn connect(&mut self, listens: bool) {
+        self.dials_at = None;
+        let off = self.off.take();
+        let on = self.on();
+        if matches!(off, Some((_, false))) {
+            on.link.connection_lost();
+        }
+        on.said = None;
+        let announcement = on.link.announcement(clock::wall_ms());
+        for message in std::mem::take(&mut self.waiting) {
+            self.wire.send_up(message);
+        }
+        self.send("announce", &announcement);
+        let mut alarms = ActiveAlarms::NONE;
+        if listens && off.is_some_and(|(since, _)| clock::since(since) >= LINK_LOST_AFTER) {
+            alarms.raise(codes::FLEET_LINK_LOST);
+        }
+        self.keep();
+        self.say(&alarms);
+    }
+
+    /// An answer, an ending or the announcement.
+    fn send(&mut self, leaf: &'static str, message: &impl prost::Message) {
+        let message = Message {
+            leaf,
+            payload: message.encode_to_vec(),
+        };
+        match self.off {
+            None => self.wire.send_up(message),
+            Some((_, true)) => self.waiting.push(message),
+            Some((_, false)) => {}
+        }
+    }
+
+    /// Says its state and hands what must outlive the program to its disk.
+    fn report(&mut self) {
+        self.keep();
+        self.say(&ActiveAlarms::NONE);
+    }
+
+    fn keep(&mut self) {
+        let on = self.on();
+        on.kept = on.link.kept().encode_to_vec();
+    }
+
+    fn say(&mut self, alarms: &ActiveAlarms) {
+        if self.off.is_some() {
+            return;
+        }
+        let frame = self.frame(alarms);
+        let news = self
+            .on()
+            .said
+            .as_ref()
+            .is_none_or(|(last, _)| changed(last, &frame));
+        if news {
+            self.note(&format!(
+                "says: {:?} at {:.1} {:.1}, on `{}` next {:?}, done {}, paused {}, failed {:?}",
+                frame.run_state(),
+                frame.x,
+                frame.y,
+                frame.executing_task,
+                frame.route_next,
+                frame.completed_tasks.len(),
+                frame.paused,
+                frame.last_failure.as_ref().map(|f| &f.error)
+            ));
+        }
+        self.wire.send_up(Message {
+            leaf: "state",
+            payload: frame.encode_to_vec(),
+        });
+        self.on().said = Some((frame, clock::now()));
+    }
+
+    fn frame(&self, alarms: &ActiveAlarms) -> pb::RobotState {
+        let on = self.on.as_ref().expect("its power is on");
+        let alarms = self.standing_alarms(alarms);
+        let seen = Observed {
+            pose: self.pose,
+            velocity: RobotVelocity {
+                vx: self.speed,
+                ..RobotVelocity::ZERO
+            },
+            duty: on.duty,
+            alarms: &alarms,
+            load: None,
+            utc_offset_s: local_offset().local_minus_utc(),
+            self_check: None,
+            drive: None,
+            field_stand_reach_m: None,
+            counters_revision: None,
+            alarm_params: None,
+            link: None,
+            ending_for_system_reset: false,
+        };
+        // The clock the fleet reads: another would stand as a clock alarm.
+        on.link.state(&seen, clock::wall_ms())
+    }
+
+    fn standing_alarms(&self, more: &ActiveAlarms) -> ActiveAlarms {
+        let mut alarms = *more;
+        let fault = self.on.as_ref().map(|on| on.duty.fault);
+        if fault == Some(RobotFaultState::EmergencyStop) {
+            alarms.raise(codes::ESTOP_REQUESTED);
+        }
+        alarms
+    }
+
+    pub(super) fn fleet_hears(&mut self, message: &Message) {
+        let Some(seat) = &self.seat else { return };
+        seat.reports.deliver(message.leaf, &message.payload);
+        if message.leaf == "state" {
+            let state = pb::RobotState::decode(message.payload.as_slice());
+            self.heard = Some(state.expect("a state"));
+        } else {
+            self.note(&format!("is heard: {}", message.leaf));
+        }
+    }
+
+    /// Whether it is there to take a message: its power on, and on the broker.
+    pub(super) fn listens(&self) -> bool {
+        self.on.is_some() && self.off.is_none()
+    }
+
+    pub(super) fn hears(&mut self, message: &Message) {
+        let payload = message.payload.as_slice();
+        match message.leaf {
+            "cmd" => self.take_dispatch(&pb::DispatchRequest::decode(payload).expect("a dispatch")),
+            "interrupt" => {
+                let asked = pb::InterruptRequest::decode(payload).expect("an interrupt");
+                let answer = self.take_interrupt(&asked);
+                self.send("interrupt_ack", &answer);
+            }
+            "init" => {
+                let init = pb::InitRobot::decode(payload).expect("a handover");
+                match self.on().link.take_init(&init) {
+                    Handover::Taken(orders) => {
+                        self.note(&format!("takes a handover: paused {}", init.paused));
+                        self.carry_out(orders);
+                    }
+                    Handover::OtherBoot => self.note("leaves a handover of another boot"),
+                    Handover::Unreadable(e) => panic!("unreadable handover: {e}"),
+                }
+            }
+            "sync" => {
+                let sync = pb::SyncRobot::decode(payload).expect("an update");
+                if let Some(orders) = self.on().link.take_sync(&sync) {
+                    self.carry_out(orders);
+                }
+            }
+            leaf => panic!("nothing listens on {leaf}"),
+        }
+    }
+
+    fn take_dispatch(&mut self, msg: &pb::DispatchRequest) {
+        let alarms = self.standing_alarms(&ActiveAlarms::NONE);
+        let pose = self.pose;
+        let on = self.on();
+        on.link.sense_load(None);
+        on.link.sense_pose(pose);
+        let duty = on.duty;
+        let answer = on.link.take_dispatch(msg, &duty, &alarms);
+        self.keep();
+        let (accepted, reason) = match &answer {
+            Dispatch::Held | Dispatch::Take(_) => (true, String::new()),
+            Dispatch::Refuse(reason) => (false, reason.clone()),
+        };
+        self.note(&format!(
+            "is sent `{}` try {} by {:?}: {}",
+            msg.task_id,
+            msg.attempt,
+            msg.route,
+            if accepted { "takes it" } else { &reason }
+        ));
+        let task_id = msg.task_id.clone();
+        self.send(
+            "ack",
+            &pb::DispatchAck {
+                accepted,
+                reason,
+                task_id,
+            },
+        );
+        let Dispatch::Take(job) = answer else { return };
+        assert!(
+            job.equipment.is_none() && job.doors.is_empty(),
+            "the bench robot only drives: {job:?}"
+        );
+        assert!(
+            job.path.iter().all(|to| to.curve.is_none()),
+            "the bench robot drives straight legs"
+        );
+        let on = self.on();
+        let limit = on.link.released_of(&job.route_of);
+        on.duty.run = RobotRunState::Navigating;
+        on.duty.task = Some(job.path_id);
+        on.duty.path = Some((job.path_id, 0));
+        on.drive = Some(Drive {
+            run: job.run,
+            id: job.path_id,
+            limit: limit.unwrap_or(job.path.len()),
+            path: job.path,
+            next: 0,
+            cap: None,
+            stopping: None,
+        });
+        self.report();
+    }
+
+    /// Carries an interrupt out, all but sending its answer.
+    pub(super) fn take_interrupt(&mut self, asked: &pb::InterruptRequest) -> pb::InterruptAck {
+        self.note(&format!("is asked {:?} `{}`", asked.kind(), asked.task_id));
+        let taken = self.on().link.take_interrupt(asked);
+        let reason = match taken {
+            Ok(orders) => {
+                self.carry_out(orders);
+                None
+            }
+            Err(reason) => Some(reason),
+        };
+        pb::InterruptAck {
+            request_id: asked.request_id.clone(),
+            accepted: reason.is_none(),
+            reason: reason.unwrap_or_default(),
+        }
+    }
+
+    fn carry_out(&mut self, orders: Orders) {
+        let speed = self.speed;
+        let on = self.on();
+        for order in orders.robot {
+            match order {
+                RobotOrder::CancelTask => {
+                    if let Some(drive) = &mut on.drive {
+                        drive.stopping.get_or_insert(speed * speed / (2.0 * SLOWS));
+                    }
+                }
+                RobotOrder::EmergencyStop => {
+                    on.drive = None;
+                    on.duty.fault = RobotFaultState::EmergencyStop;
+                    on.duty.run = RobotRunState::Idle;
+                    on.duty.task = None;
+                    on.duty.path = None;
+                }
+                RobotOrder::Hold(held) => on.duty.held = held,
+                RobotOrder::SetDeviation(_) => {}
+                RobotOrder::Release { path, count } => {
+                    if let Some(drive) = on.drive.as_mut().filter(|d| d.id == path) {
+                        drive.limit = drive.limit.max(count).min(drive.path.len());
+                    }
+                }
+                RobotOrder::SpeedCap { cap_mmps, .. } => {
+                    if let Some(drive) = &mut on.drive {
+                        drive.cap = cap_mmps.map(|mmps| f64::from(mmps) / 1000.0);
+                    }
+                }
+            }
+        }
+        for notice in &orders.fetch {
+            self.fetch(notice);
+        }
+        self.report();
+        if let Some(ended) = orders.ended {
+            self.send("event", &failed_event(ended));
+        }
+        if let Some(report) = orders.report {
+            self.send("event", &route_report_event(*report));
+        }
+    }
+
+    fn fetch(&mut self, notice: &BundleNotice) {
+        assert!(!notice.url.is_empty(), "a notice with no address");
+        let on = self.on();
+        if on.link.start_fetch(notice) {
+            let bundle = BundleRef {
+                kind: notice.kind.clone(),
+                map: notice.map.clone(),
+                hash: notice.hash.clone(),
+            };
+            on.fetching.push((clock::now() + FETCHES, bundle));
+        }
+    }
+
+    /// Takes in the layouts that arrived, from the fleet run that serves them now.
+    fn receive_layouts(&mut self) {
+        let layouts = self.seat.as_ref().map(|seat| Arc::clone(&seat.layouts));
+        let on = self.on();
+        for (at, bundle) in std::mem::take(&mut on.fetching) {
+            if clock::now() < at {
+                on.fetching.push((at, bundle));
+                continue;
+            }
+            let Some(notice) = on.link.fetch_next(&bundle) else {
+                continue;
+            };
+            let bytes = layouts
+                .as_ref()
+                .and_then(|shelf| shelf.get(BUNDLE_KIND_LAYOUT, &bundle.hash));
+            if let Some(bytes) = bytes {
+                on.link
+                    .receive_layout(&notice, &bytes)
+                    .expect("the layout reads");
+                let more = on.link.fetch_next(&bundle);
+                assert!(more.is_none(), "it holds it now");
+            } else {
+                on.fetching.push((clock::now() + FETCHES, bundle));
+            }
+        }
+    }
+
+    /// Drives a step along its path, and ends the task where the path or the cancel
+    /// does.
+    fn drive(&mut self) {
+        let mut pose = self.pose;
+        let on = self.on();
+        let Some(drive) = &mut on.drive else {
+            self.speed = 0.0;
+            return;
+        };
+        let top = drive.cap.unwrap_or(SPEED).min(SPEED);
+        let may = match drive.stopping {
+            Some(left) => left.min(SPEED * STEP.as_secs_f64()),
+            None if on.duty.held => 0.0,
+            None => top * STEP.as_secs_f64(),
+        };
+        let mut left = may;
+        while left > 0.0 && drive.next < drive.limit {
+            let to = &drive.path[drive.next];
+            let (dx, dy) = (to.x - pose.x, to.y - pose.y);
+            let far = dx.hypot(dy);
+            if far > 1e-9 {
+                pose.theta = dy.atan2(dx);
+            }
+            if far <= left {
+                (pose.x, pose.y) = (to.x, to.y);
+                pose.theta = to.theta.unwrap_or(pose.theta);
+                left -= far;
+                drive.next += 1;
+            } else {
+                pose.x += dx / far * left;
+                pose.y += dy / far * left;
+                left = 0.0;
+            }
+        }
+        let went = may - left;
+        on.duty.path = Some((drive.id, drive.next));
+        // Standing at the end of what it may drive, it has nothing left to slow.
+        let stands = drive.stopping.map(|far| {
+            let far = if left > 0.0 { 0.0 } else { far - went };
+            drive.stopping = Some(far);
+            far <= 0.0
+        });
+        let run = drive.run;
+        let ended = if stands == Some(true) {
+            Some(false)
+        } else if stands.is_none() && drive.next == drive.path.len() {
+            Some(true)
+        } else {
+            None
+        };
+        self.pose = pose;
+        self.speed = went / STEP.as_secs_f64();
+        let Some(done) = ended else { return };
+        self.speed = 0.0;
+        let on = self.on();
+        on.drive = None;
+        on.duty.run = RobotRunState::Idle;
+        on.duty.task = None;
+        let failed = if done {
+            on.link.path_driven(run);
+            assert!(on.link.completed(run), "it is on the task it drove for");
+            None
+        } else {
+            on.duty.path = None;
+            on.link.failed(run, CANCELLED, None, None)
+        };
+        self.report();
+        if let Some(failed) = failed {
+            self.send("event", &failed_event(failed));
+        }
+    }
+
+    fn note(&self, what: &str) {
+        self.log.note(&format!("{} {what}", self.serial));
+    }
+}
