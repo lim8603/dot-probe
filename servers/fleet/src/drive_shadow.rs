@@ -86,6 +86,22 @@ impl ShadowTable {
         }
     }
 
+    /// A table that is being worked out for as long as the sender returned with it is kept.
+    /// One worked out on a thread may be in before a test has looked.
+    #[cfg(test)]
+    pub(crate) fn in_the_works() -> (Self, mpsc::Sender<LinkSpans>) {
+        let (send, done) = mpsc::channel();
+        let pending = Pending {
+            outlines: Vec::new(),
+            done,
+        };
+        let table = Self {
+            pending: Some(pending),
+            ..Self::default()
+        };
+        (table, send)
+    }
+
     /// Takes a table worked out since, then has one worked out on `graph` for
     /// `outlines` and those it is for already, unless those cover `outlines`
     /// or one is still being worked out: the next call after it is in asks
