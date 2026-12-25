@@ -45,12 +45,15 @@ export default function SelfCheckSection({
   check,
   robotId,
   alarms,
+  robotName,
   onOpenAlarms,
 }: {
   check: SelfCheckLive | null | undefined;
   robotId: string;
   /** Standing alarms, where a step's alarm is looked up by its code. */
   alarms: readonly AlarmLive[];
+  /** Names a robot an alarm's sentence speaks of by id. */
+  robotName: (robotId: string) => string | null;
   /** Opens the alarm lane's active list; without it a step's alarm is not a link. */
   onOpenAlarms?: () => void;
 }) {
@@ -119,6 +122,7 @@ export default function SelfCheckSection({
               key={`${index}-${step.item}`}
               step={step}
               alarm={stepAlarm(alarms, robotId, step.code)}
+              robotName={robotName}
               onOpenAlarms={onOpenAlarms}
             />
           ))}
@@ -140,10 +144,12 @@ export default function SelfCheckSection({
 function StepLine({
   step,
   alarm,
+  robotName,
   onOpenAlarms,
 }: {
   step: CheckStepLive;
   alarm: AlarmLive | null;
+  robotName: (robotId: string) => string | null;
   onOpenAlarms?: () => void;
 }) {
   const { t } = useTranslation('fleet');
@@ -155,7 +161,7 @@ function StepLine({
   const wait = stepWait(step);
   const sentence = step.code
     ? alarm
-      ? standingAlarmSentence(t, alarm)
+      ? standingAlarmSentence(t, alarm, robotName)
       : alarmSentence(t, step.code, {}, null)
     : null;
   return (

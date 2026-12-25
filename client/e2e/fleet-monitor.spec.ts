@@ -2014,22 +2014,17 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
 
 /**
  * The robots whose names are on the map now. A style only asks for a name: the map drops it where it
- * would cover something, so this reads the boxes the last frame gave room to. A robot's own outline has
- * one as well, and is told apart by holding the robot's centre.
+ * would cover something, so this reads the boxes the last frame gave room to. The place a robot takes has
+ * a box as well, which names no robot.
  */
 async function namedOnMap(page: Page): Promise<string[]> {
   return page.evaluate(
     () =>
       new Promise<string[]>((done) => {
         interface Placed {
-          minX: number;
-          minY: number;
-          maxX: number;
-          maxY: number;
-          value: { get(key: string): unknown; getGeometry(): { getCoordinates(): number[] } };
+          value: { get(key: string): unknown };
         }
         interface Frame {
-          pixelRatio: number;
           declutter: Record<string, { all(): Placed[] }> | null;
         }
         const { map } = (
@@ -2038,7 +2033,6 @@ async function namedOnMap(page: Page): Promise<string[]> {
               map: {
                 once(type: 'postrender', listener: (event: { frameState: Frame | null }) => void): void;
                 render(): void;
-                getPixelFromCoordinate(c: number[]): number[];
               };
             };
           }
@@ -2046,10 +2040,7 @@ async function namedOnMap(page: Page): Promise<string[]> {
         map.once('postrender', ({ frameState }) => {
           const names = new Set<string>();
           for (const box of Object.values(frameState?.declutter ?? {}).flatMap((tree) => tree.all())) {
-            if (box.value.get('featureKind') !== 'robot') continue;
-            const [x, y] = map.getPixelFromCoordinate(box.value.getGeometry().getCoordinates()).map((v) => v * frameState!.pixelRatio);
-            const around = box.minX <= x && x <= box.maxX && box.minY <= y && y <= box.maxY;
-            if (!around) names.add(box.value.get('featureId') as string);
+            if (box.value.get('featureKind') === 'robot') names.add(box.value.get('featureId') as string);
           }
           done([...names].sort());
         });
@@ -2250,6 +2241,35 @@ test('monitor map - a robot that drives on while the map is dragged keeps its na
   expect(await namedOnMap(page)).toContain(robot.robot_id);
   await page.mouse.up();
   await expect.poll(() => namedOnMap(page)).toContain(robot.robot_id);
+});
+
+test('monitor map - on a map turned to the heading of the robot followed, the others keep their names', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  // Heading 20 degrees off the axes, so the map stands turned by as much.
+  const followed = { ...WORKING_ROBOT, x: 5, y: 3, theta: (20 * Math.PI) / 180 };
+  const plain = { ...READY_ROBOT, x: 6.5, y: 3 };
+  const warned = { ...FAULT_ROBOT, x: 3.5, y: 3 };
+  const alarms = [{ ...ACTIVE_ALARMS[0], source: warned.robot_id, grade: 'Warning' }];
+  await mockFleetSocket(page, frame({ robots: [followed, plain, warned], events: [], alarms }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, followed.serial_number).click();
+  await page.locator('[data-popup-follow]').click();
+  const turned = () =>
+    page.evaluate(() => {
+      type Hook = { map: { getView(): { getRotation(): number; getAnimating(): boolean } } };
+      const view = (window as unknown as { __probeLayoutTest: Hook }).__probeLayoutTest.map.getView();
+      return view.getAnimating() ? 0 : Math.abs(Math.sin(2 * view.getRotation()));
+    });
+  await expect.poll(turned).toBeGreaterThan(0.5);
+  const names = await namedOnMap(page);
+  expect(names).toContain(plain.robot_id);
+  expect(names).toContain(warned.robot_id);
 });
 
 test('monitor map - a robot standing still is drawn anew when its state, alarm, load, heading, pick or theme changes', async ({
@@ -2674,13 +2694,12 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
   await expect(page.locator('[data-ops-rewind]')).toBeVisible();
   await expect(page.locator('[data-hidden-ahead]')).toContainText('1');
 
-  // An order goes out now, so its dialog lists the robots by the serials they have now.
-  await page.locator('[data-primary-action]').click();
-  const order = page.getByRole('dialog');
-  await expect(order.locator(`[data-order-robot="${READY_ROBOT.serial_number}"]`)).toBeVisible();
-  await expect(order.locator('[data-order-robot="E2E-AMR-PAST"]')).toHaveCount(0);
-  await order.getByRole('button', { name: ko.order.cancel }).first().click();
-  await expect(order).toHaveCount(0);
+  // An order goes out now, so none is added from the past, and the button says so.
+  const addOrder = page.locator('[data-primary-action]');
+  await expect(addOrder).toBeDisabled();
+  await addOrder.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.rewind.noOrders);
+  await expect(page.locator('[data-off-badge]')).toHaveCount(0);
 
   // Event markers can be turned off in display options (with 100 robots the timeline fills with markers).
   await expect(page.locator('[data-rewind-tick]')).toHaveCount(1);
@@ -2693,6 +2712,147 @@ test('monitor view - Live Rewind: enter, past-state signals, event marker toggle
   await page.getByRole('button', { name: ko.rewind.returnLive }).click();
   await expect(page.locator('[data-rewind-pill]')).toHaveCount(0);
   await expect(bar.getByText(ko.rewind.badge.live)).toBeVisible();
+  await expect(addOrder).toBeEnabled();
+  await expect(page.locator('[data-off-badge]')).toHaveCount(1);
+});
+
+test('monitor rewind - a moment with no record shows nothing of now, and nothing can be sent from it', async ({ page }) => {
+  const W = 1_700_000_000_000;
+  const world = {
+    current_hash: 'a1b2c3d4e5f60718',
+    reserved: true,
+    reserved_hash: '7c41e2a9deadbeef',
+    blocking_missions: ['8f2a10b1-0000-0000-0000-000000000000'],
+    charging_robots: [],
+    parking_robots: [],
+  };
+  await page.route(fleetRoute('world$'), (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers: CORS })
+      : route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(world) }),
+  );
+  await mockFleetSocket(page, calmFrame({ wall_time_ms: W + 20_000 }));
+  await mockRewind(page, W, []);
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  const robots = ops.locator('[data-stat="robot"]');
+  await expect(robots).toContainText('3');
+  await expect(page.locator('[data-world-band]')).toBeVisible();
+  await expect(page.locator('[data-kpi="utilization"]')).toBeVisible();
+
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect(page.locator('[data-rewind-pill="noRecord"]')).toContainText(ko.rewind.pillMissing.noRecord);
+  await expect(page.locator('[data-ops-rewind]')).toBeVisible();
+  // Unknown, not zero, and not the robots of now.
+  await expect(robots).toContainText('—');
+  await expect(page.locator('[data-world-band]')).toHaveCount(0);
+  await expect(page.locator('[data-kpi]')).toHaveCount(0);
+  await expect(page.locator('[data-off-badge]')).toHaveCount(0);
+  await expect(page.locator('[data-primary-action]')).toBeDisabled();
+  await page.locator('[data-chip="robot"]').click();
+  await expect(ops.getByRole('option')).toHaveCount(0);
+
+  await page.getByRole('button', { name: ko.rewind.returnLive }).click();
+  await expect(ops.getByRole('option')).toHaveCount(3);
+  await expect(page.locator('[data-world-band]')).toBeVisible();
+});
+
+test('monitor rewind - a robot of the past is read but not acted on, though its live one is gone', async ({ page }) => {
+  const W = 1_700_000_000_000;
+  const breaker = { ...BREAKER_ALARM, source: READY_ROBOT.robot_id };
+  const past = { robots: [{ ...READY_ROBOT, x: 2, y: 2, enabled: true }, FAULT_ROBOT], alarms: [breaker], events: [] };
+  let send: ((payload: string) => void) | undefined;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    send = (payload) => ws.send(payload);
+    ws.send(frame({ ...past, wall_time_ms: W + 20_000 }));
+  });
+  await mockRewind(
+    page,
+    W,
+    [10_000, 15_000, 20_000].map((t) => ({
+      sim_time_ms: t,
+      kind: 'Frame',
+      payload: frame({ ...past, sim_time_ms: t, wall_time_ms: W + t }),
+    })),
+  );
+  await page.goto('/fleet');
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, READY_ROBOT.serial_number).click();
+  const seed = page.getByRole('button', { name: ko.seed.assign });
+  await expect(seed).toBeEnabled();
+  await expect(page.locator('[data-breaker-release]')).toBeEnabled();
+
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect(page.locator('[data-rewind-pill]')).toBeVisible();
+  await expect(seed).toBeDisabled();
+  await seed.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.seed.rewindBlocked);
+  await expect(page.locator('[data-breaker-release]')).toBeDisabled();
+  await page.locator('[data-popup-details]').click();
+  await expect(page.locator('[data-override-blocked]')).toHaveText(ko.override.rewindBlocked);
+  await expect(page.getByRole('switch', { name: ko.override.use })).toBeDisabled();
+
+  // The robot leaves the fleet now: the past one stays under the person's eyes, and an alarm raised
+  // now waits unread for the return.
+  const alarmNow = { sim_time_ms: 21_000, kind: 'AlarmRaised', category: 'Alarm', robot_id: FAULT_ROBOT.robot_id, mission_id: null, order_id: null, severity: 'Critical', detail: 'now' };
+  send?.(frame({ robots: [FAULT_ROBOT], alarms: [], events: [alarmNow], sim_time_ms: 21_000, wall_time_ms: W + 21_000 }));
+  await expect(page.locator('[data-popup-head]')).toContainText(READY_ROBOT.serial_number);
+  await page.locator('[data-chip="alarm"]').click();
+  await expect(page.locator('[data-popup-head]')).toContainText(READY_ROBOT.serial_number);
+  await page.getByRole('button', { name: ko.rewind.returnLive }).click();
+  await expect(page.locator('[data-popup-head]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: ko.control.markAllRead })).toBeEnabled();
+});
+
+test('monitor rewind - a window still on its way when rewind ends says nothing over the live screen', async ({ page }) => {
+  const W = 1_700_000_000_000;
+  await mockFleetSocket(page, frame({ wall_time_ms: W + 20_000 }));
+  await mockRewind(page, W, []);
+  let answer: (() => Promise<void>) | undefined;
+  await page.route('**/rewind/window**', (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fallback();
+    answer = () => route.fulfill(settingsReply({ error: 'segment 3 is damaged' }, 500));
+    return undefined;
+  });
+  await page.goto('/fleet');
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect(page.locator('[data-rewind-pill="loading"]')).toContainText(ko.rewind.pillMissing.loading);
+  await expect.poll(() => answer !== undefined).toBe(true);
+  await page.getByRole('button', { name: ko.rewind.returnLive }).click();
+  await expect(page.locator('[data-rewind-pill]')).toHaveCount(0);
+  const landed = page.waitForResponse((r) => r.url().includes('/rewind/window'));
+  await answer!();
+  await landed;
+  await page.waitForTimeout(300);
+  await expect(page.getByText('segment 3 is damaged')).toHaveCount(0);
+
+  // Landing during rewind it is told, and the empty map does not claim that nothing was recorded.
+  answer = undefined;
+  await page.getByRole('button', { name: ko.rewind.enterPause }).click();
+  await expect.poll(() => answer !== undefined).toBe(true);
+  await answer!();
+  await expect(page.locator('[data-rewind-pill="failed"]')).toContainText(ko.rewind.pillMissing.failed);
+  await expect(page.getByText('segment 3 is damaged')).toBeVisible();
+});
+
+test('monitor view - an alarm in the robot popup names another robot, never its id', async ({ page }) => {
+  const handedOver = {
+    code: 'robot_charge_handed_over',
+    grade: 'Warning',
+    message: 'server words',
+    origin: 'Control',
+    raised_at_ms: 1000,
+    recovery: 'Auto',
+    source: READY_ROBOT.robot_id,
+    params: { charger: 'CH-1', to_robot: FAULT_ROBOT.robot_id },
+  };
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, x: 2, y: 2 }, FAULT_ROBOT], alarms: [handedOver], events: [] }));
+  await page.goto('/fleet');
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, READY_ROBOT.serial_number).click();
+  const said = page.locator('[data-robot-alarm]');
+  await expect(said).toContainText(FAULT_ROBOT.serial_number);
+  await expect(said).not.toContainText(FAULT_ROBOT.robot_id.slice(0, 8));
 });
 
 /** A working robot that is standing still: the input for the stall candidate KPI. */
@@ -2706,8 +2866,9 @@ const WORKING_ROBOT = {
 };
 
 /** A frame with no alarms: the condition for the strip to show KPIs. */
-function calmFrame() {
+function calmFrame(overrides: Record<string, unknown> = {}) {
   return frame({
+    ...overrides,
     robots: [READY_ROBOT, FAULT_ROBOT, WORKING_ROBOT],
     events: [
       {
@@ -4024,6 +4185,7 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
 
 test('world swap - a robot not heard is marked apart from one being moved, with what to do about it', async ({ page }) => {
   const unlisted = '33333333-3333-3333-3333-333333333333';
+  const charging = { ...READY_ROBOT, robot_id: '44444444-4444-4444-4444-444444444444', serial_number: 'E2E-AMR-004', status: 'Offline' };
   const world = {
     current_hash: 'a1b2c3d4e5f60718',
     reserved: true,
@@ -4037,7 +4199,7 @@ test('world swap - a robot not heard is marked apart from one being moved, with 
       ? route.fulfill({ status: 204, headers: CORS })
       : route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(world) }),
   );
-  await mockFleetSocket(page, frame({ robots: [READY_ROBOT, { ...FAULT_ROBOT, status: 'Offline' }], events: [] }));
+  await mockFleetSocket(page, frame({ robots: [READY_ROBOT, { ...FAULT_ROBOT, status: 'Offline' }, charging], events: [] }));
   await page.goto('/fleet');
 
   const band = page.locator('[data-world-band]');
@@ -4046,16 +4208,19 @@ test('world swap - a robot not heard is marked apart from one being moved, with 
 
   // One the fleet has no row for has not been heard since the fleet started.
   world.parking_robots = [READY_ROBOT.robot_id, FAULT_ROBOT.robot_id, unlisted];
+  // One that went quiet on its charge is waited for the same way.
+  world.charging_robots = [charging.robot_id];
   await page.reload();
   await expect(band.locator('[data-world-wait="moving"]')).toHaveCount(1);
   await expect(band.locator('[data-world-wait="offline"]')).toHaveText([
+    `${ko.status.Offline}${charging.serial_number}`,
     `${ko.status.Offline}${FAULT_ROBOT.serial_number}`,
     `${ko.status.Offline}${unlisted.slice(0, 8)}`,
   ]);
   await expect(band.locator('[data-world-offline]')).toHaveText(ko.world.offlineLine);
 
   // The popup a chip opens lies over the band, so it can be closed.
-  await band.locator('[data-world-wait="offline"]').first().click();
+  await band.locator('[data-world-wait="offline"]').nth(1).click();
   const head = page.locator('[data-popup-head]');
   await expect(head).toContainText(FAULT_ROBOT.serial_number);
   await head.getByRole('button', { name: ko.popup.close }).click({ timeout: 5000 });

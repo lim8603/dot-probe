@@ -73,6 +73,7 @@ import {
 } from './alarmMark';
 import { rasterOf } from './iconRaster';
 import RobotLayer from './robotLayer';
+import { EQUIPMENT_MARKS, PAYLOAD_GLYPHS, payloadBadgeOf, type EquipmentLiveState } from './stateMarks';
 import {
   ROBOT_ARROW_BAR_SRC,
   ROBOT_ARROW_SRC,
@@ -233,11 +234,7 @@ export interface ZoneOccupancy {
   label: string;
 }
 
-/**
- * Live equipment state: filled (in use), outlined (available), dashed (reserved), plus fault and
- * offline. `leftOpen` = a door a robot left open: warning outline, a corner badge and a label word.
- */
-export type EquipmentLiveState = 'inUse' | 'available' | 'reserved' | 'fault' | 'offline' | 'leftOpen';
+export type { EquipmentLiveState };
 
 /**
  * A zone the fleet draws itself rather than the overlay, such as a door's traffic zone (fleet view
@@ -406,8 +403,8 @@ export interface LayoutCanvasProps {
   zoneStates?: Record<string, ZoneOccupancy>;
   /** Equipment id → live state (fleet view only). Equipment without an entry keeps the default look. */
   equipmentStates?: Record<string, EquipmentLiveState>;
-  /** Word appended to a door left open's label, translated by the caller like `offLabel`. */
-  leftOpenLabel?: string;
+  /** Words appended to the labels of the states that carry one, translated by the caller like `offLabel`. */
+  equipmentStateLabels?: Partial<Record<EquipmentLiveState, string>>;
   /** Zones the fleet draws itself, such as doors' (fleet view only); see {@link LiveZoneShape}. */
   liveZones?: LiveZoneShape[];
   /**
@@ -784,13 +781,6 @@ function robotDiscSrc(
   return src;
 }
 
-/** Glyph of `package` (`Inventory2Outlined`), the payload icon. */
-const PACKAGE_PATHS = [
-  'M20 2H4c-1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1 1.1 2 2 2h14c.9 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-1-2-2-2m-1 18H5V9h14zm1-13H4V4h16z',
-  'M9 12h6v2H9z',
-];
-/** Glyph of `alert-triangle` (`WarningAmberOutlined`), the mismatch mark. */
-const ALERT_PATHS = ['M12 5.99 19.53 19H4.47zM12 2 1 21h22zm1 14h-2v2h2zm0-6h-2v4h2z'];
 /** Glyph of `speed` (`SpeedOutlined`), the fleet's flow cap mark. */
 const SPEED_PATHS = [
   'm20.38 8.57-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44z',
@@ -800,14 +790,14 @@ const CORNER_BADGE_GRID = 30;
 const cornerBadgeCache = new Map<string, string>();
 
 /**
- * A robot's corner badge: a glyph on a rounded square. A payload hold is `package` on warning, a
+ * A robot's corner badge: a glyph on a rounded square. A payload hold is `lock` on warning, a
  * remembered payload `package` on blue-grey, a payload mismatch `alert-triangle` outlined in warning.
  * The flow cap is `speed` outlined in info while it slows the robot and filled while it stands it.
  */
 function cornerBadgeSrc(
   fill: string,
   edge: string,
-  glyph: readonly string[] = PACKAGE_PATHS,
+  glyph: readonly string[],
   ink: string = common.white,
 ): string {
   const key = `${fill}|${edge}|${glyph[0]}|${ink}`;
@@ -846,7 +836,7 @@ export default function LayoutCanvas({
   offLabel,
   zoneStates,
   equipmentStates,
-  leftOpenLabel,
+  equipmentStateLabels,
   liveZones,
   routeLine = null,
   routeDestLabel = null,
@@ -923,7 +913,7 @@ export default function LayoutCanvas({
   const equipmentStatesRef = useRef<Record<string, EquipmentLiveState> | undefined>(
     equipmentStates,
   );
-  const leftOpenLabelRef = useRef(leftOpenLabel);
+  const equipmentStateLabelsRef = useRef(equipmentStateLabels);
 
   // The serial head all robots share, which monitor labels leave out (`sharedLabelHead`).
   const robotLabelHeadRef = useRef('');
@@ -1829,23 +1819,18 @@ export default function LayoutCanvas({
           }),
         );
       }
-      const badgeSrc = marker.payloadHold
-        ? cornerBadgeSrc(theme.palette.warning.main, theme.palette.background.paper)
-        : marker.payload === 'mismatch'
-          ? cornerBadgeSrc(
-              theme.palette.background.paper,
-              theme.palette.warning.dark,
-              ALERT_PATHS,
-              theme.palette.warning.dark,
-            )
-          : marker.payload === 'laden'
-            ? cornerBadgeSrc(
-                theme.palette.probe.mapPayload,
-                theme.palette.background.paper,
-                PACKAGE_PATHS,
-                theme.palette.primary.contrastText,
-              )
-            : null;
+      const badge = payloadBadgeOf(marker);
+      const paper = theme.palette.background.paper;
+      const badgeSrc =
+        badge === null
+          ? null
+          : {
+              held: () => cornerBadgeSrc(theme.palette.warning.main, paper, PAYLOAD_GLYPHS.held),
+              mismatch: () =>
+                cornerBadgeSrc(paper, theme.palette.warning.dark, PAYLOAD_GLYPHS.mismatch, theme.palette.warning.dark),
+              laden: () =>
+                cornerBadgeSrc(theme.palette.probe.mapPayload, paper, PAYLOAD_GLYPHS.laden, theme.palette.primary.contrastText),
+            }[badge]();
       if (badgeSrc) {
         styles.push(
           new Style({
@@ -1862,7 +1847,6 @@ export default function LayoutCanvas({
       }
       if (marker.speedCap) {
         const info = theme.palette.info;
-        const paper = theme.palette.background.paper;
         styles.push(
           new Style({
             image: new Icon({
@@ -2008,10 +1992,10 @@ export default function LayoutCanvas({
   useEffect(() => {
     zoneStatesRef.current = zoneStates;
     equipmentStatesRef.current = equipmentStates;
-    leftOpenLabelRef.current = leftOpenLabel;
+    equipmentStateLabelsRef.current = equipmentStateLabels;
     layersRef.current?.zones.changed();
     layersRef.current?.equipments.changed();
-  }, [zoneStates, equipmentStates, leftOpenLabel, extent]);
+  }, [zoneStates, equipmentStates, equipmentStateLabels, extent]);
 
   // Zones the fleet draws itself (doors'): rebuilt when they change, which the caller keeps rare by
   // holding the list's identity while its content is the same.
@@ -2687,70 +2671,62 @@ export default function LayoutCanvas({
         });
       }
 
-      // Live equipment state (fleet view): filled (in use), outlined (available), dashed (reserved).
+      // Live equipment state (fleet view), in the marks of `EQUIPMENT_MARKS`.
       const live = equipmentStatesRef.current?.[equipment.id];
-      // A door left open: warning outline, a corner badge like a robot's payload mismatch, and the
-      // word under the symbol, so colour is never the only cue.
-      if (live === 'leftOpen' && !selected) {
-        const warn = theme.palette.warning.main;
-        return [
-          new Style({
-            image: new RegularShape({
-              declutterMode: 'none',
-              points: 4,
-              radius: 9,
-              angle: Math.PI / 4,
-              rotation: -equipment.pose.theta,
-              rotateWithView: true,
-              fill: new Fill({ color: alpha(theme.palette.background.paper, 0.94) }),
-              stroke: new Stroke({ color: warn, width: 2.5 }),
-            }),
-            text: pointLabel(
-              offText(equipment.label ?? equipment.equipment_type, leftOpenLabelRef.current),
-              warn,
-              theme.palette.probe.mapCanvas,
-            ),
-          }),
-          new Style({
-            image: new RegularShape({
-              declutterMode: 'none',
-              points: 3,
-              radius: 5,
-              displacement: [9, 9],
-              fill: new Fill({ color: warn }),
-              stroke: new Stroke({ color: theme.palette.background.paper, width: 1 }),
-            }),
-          }),
-        ];
-      }
-      if (live && live !== 'leftOpen' && !selected) {
+      if (live && !selected) {
         const liveColor = {
           inUse: theme.palette.secondary.main,
           available: theme.palette.success.main,
           reserved: ZONE_RESERVED_COLOR,
           fault: theme.palette.error.main,
           offline: theme.palette.text.disabled,
+          leftOpen: theme.palette.warning.main,
         }[live];
-        const filled = live === 'inUse';
-        return new Style({
-          image: new RegularShape({
-            declutterMode: 'none',
-            points: 4,
-            radius: 9,
-            angle: Math.PI / 4,
-            rotation: -equipment.pose.theta,
-            rotateWithView: true,
-            fill: new Fill({
-              color: filled ? liveColor : alpha(theme.palette.background.paper, 0.94),
-            }),
-            stroke: new Stroke({
-              color: liveColor,
-              width: 2,
-              ...(live === 'reserved' ? { lineDash: [3, 3] } : {}),
-            }),
+        const mark = EQUIPMENT_MARKS[live];
+        const paper = theme.palette.background.paper;
+        const name = equipment.label ?? equipment.equipment_type;
+        const symbol = new RegularShape({
+          declutterMode: 'none',
+          points: 4,
+          radius: 9,
+          angle: Math.PI / 4,
+          rotation: -equipment.pose.theta,
+          rotateWithView: true,
+          fill: new Fill({ color: mark.filled ? liveColor : alpha(paper, 0.94) }),
+          stroke: new Stroke({
+            color: liveColor,
+            width: live === 'leftOpen' ? 2.5 : 2,
+            ...(mark.dashed ? { lineDash: [3, 3] } : {}),
           }),
-          text: pointLabel(equipment.label ?? equipment.equipment_type, liveColor, theme.palette.probe.mapCanvas),
         });
+        const text = pointLabel(
+          mark.worded ? offText(name, equipmentStateLabelsRef.current?.[live]) : name,
+          liveColor,
+          theme.palette.probe.mapCanvas,
+        );
+        if (mark.sign === null) return new Style({ image: symbol, text });
+        const sign =
+          mark.sign === 'corner'
+            ? new RegularShape({
+                declutterMode: 'none',
+                points: 3,
+                radius: 5,
+                displacement: [9, 9],
+                fill: new Fill({ color: liveColor }),
+                stroke: new Stroke({ color: paper, width: 1 }),
+              })
+            : new RegularShape({
+                declutterMode: 'none',
+                // Strokes through the centre: two crossed on the diagonals, or one lying flat.
+                points: mark.sign === 'cross' ? 4 : 2,
+                radius: 4.5,
+                radius2: mark.sign === 'cross' ? 0 : undefined,
+                angle: mark.sign === 'cross' ? Math.PI / 4 : Math.PI / 2,
+                stroke: new Stroke({ color: liveColor, width: 2 }),
+              });
+        // OL draws the image a name goes with after those that have none: the name goes with the sign, or the
+        // symbol would cover it.
+        return [new Style({ image: symbol }), new Style({ image: sign, text })];
       }
 
       const quiet = !selected && recedes(resolution);

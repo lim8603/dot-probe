@@ -1,6 +1,7 @@
 {
   "title": "车队监控",
   "seed": {
+    "rewindBlocked": "回放中无法指定初始位置",
     "title": "初始位置",
     "assign": "设置初始位置",
     "reassign": "重新设置初始位置",
@@ -1011,6 +1012,8 @@
     "on": "启用中",
     "off": "停用",
     "needManager": "启用或停用需要经理及以上权限。",
+    "rewindBlocked": "回放中无法更改",
+    "rewindUnrecorded": "回放中无法更改。当时是否停用没有记录，因此显示设计值。",
     "reason": "原因",
     "reasonPlaceholder": "原因（可选）",
     "setBy": "{{who}} · {{when}}",
@@ -1152,6 +1155,13 @@
     },
     "pill": "回放 {{time}} — 非实时",
     "pillSub": "实时帧暂存中",
+    "pillMissing": {
+      "loading": "正在加载记录",
+      "failed": "无法加载记录",
+      "noRecord": "该时刻没有记录"
+    },
+    "actBlocked": "回放中无法向管控发送命令 — 请先返回实时",
+    "noOrders": "回放中无法添加订单 — 请先返回实时",
     "returnLive": "返回实时",
     "play": "播放",
     "pause": "暂停",

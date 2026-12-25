@@ -72,6 +72,8 @@ export interface RobotPopupProps {
   alarm?: AlarmLive | null;
   /** Standing alarms, where a self-check step finds the alarm it raised. */
   alarms?: readonly AlarmLive[];
+  /** Names a robot an alarm's sentence speaks of by id. */
+  robotName: (robotId: string) => string | null;
   /** Opens the alarm lane's active list from a self-check step's alarm. */
   onOpenAlarms?: () => void;
   /** The held mission locking this robot (TASK-169); a row leads to it. */
@@ -90,6 +92,8 @@ export interface RobotPopupProps {
   onClearSeed?: () => void;
   hasSeed?: boolean;
   seedBusy?: boolean;
+  /** Why no pose can be placed now (rewind); the button stays visible and disabled. */
+  seedBlockedReason?: string;
   /**
    * The robot's runtime override (ADR-068); absent means enabled. Robots are the only kind without a
    * design layer, so the value is either an override or absent.
@@ -157,6 +161,7 @@ export default function RobotPopup({
   poseKnown = true,
   alarm = null,
   alarms = NO_ALARMS,
+  robotName,
   onOpenAlarms,
   held = null,
   onOpenHeld,
@@ -165,6 +170,7 @@ export default function RobotPopup({
   onClearSeed,
   hasSeed = false,
   seedBusy = false,
+  seedBlockedReason,
   override,
   canOverride = false,
   overrideBlockedReason,
@@ -265,16 +271,16 @@ export default function RobotPopup({
        */}
       <Box ref={scrollRef} data-popup-scroll sx={{ ...mapPopoverScroll, position: 'relative' }}>
         <Stack spacing={1.25} sx={{ p: 1.5 }}>
-          <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
+          <RobotDashboard robot={robot} alarm={alarm} robotName={robotName} payload={payload} loadDriveLimits={loadDriveLimits} />
           {/* Why it stopped: the most urgent standing alarm in words. */}
           {alarm && (
-            <Tooltip title={standingAlarmSentence(t, alarm)}>
+            <Tooltip title={standingAlarmSentence(t, alarm, robotName)}>
               <Typography
                 noWrap
                 data-robot-alarm
                 sx={{ fontSize: fs.caption, fontWeight: 600, minWidth: 0, color: alarmMark ? alarmColor : undefined }}
               >
-                {standingAlarmSentence(t, alarm)}
+                {standingAlarmSentence(t, alarm, robotName)}
               </Typography>
             </Tooltip>
           )}
@@ -382,6 +388,7 @@ export default function RobotPopup({
               intake={intake}
               robotId={robot.robotId}
               alarms={alarms}
+              robotName={robotName}
               onOpenAlarms={onOpenAlarms}
             />
           )}
@@ -392,6 +399,7 @@ export default function RobotPopup({
               check={robot.selfCheck}
               robotId={robot.robotId}
               alarms={alarms}
+              robotName={robotName}
               onOpenAlarms={onOpenAlarms}
             />
           )}
@@ -447,6 +455,7 @@ export default function RobotPopup({
                     intake={intake}
                     robotId={robot.robotId}
                     alarms={alarms}
+                    robotName={robotName}
                     onOpenAlarms={onOpenAlarms}
                   />
                 )}
@@ -456,6 +465,7 @@ export default function RobotPopup({
                     check={robot.selfCheck}
                     robotId={robot.robotId}
                     alarms={alarms}
+                    robotName={robotName}
                     onOpenAlarms={onOpenAlarms}
                   />
                 )}
@@ -519,29 +529,31 @@ export default function RobotPopup({
               </Tooltip>
             )}
             {onStartSeeding && (
-              <Stack direction="row" spacing={0.75}>
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  fullWidth
-                  disabled={seedBusy}
-                  startIcon={<SeedIcon sx={{ fontSize: 16 }} />}
-                  onClick={onStartSeeding}
-                  sx={{ minHeight: TOUCH, fontSize: fs.label }}
-                >
-                  {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
-                </Button>
-                {hasSeed && onClearSeed && (
+              <Tooltip title={seedBlockedReason ?? ''}>
+                <Stack direction="row" spacing={0.75}>
                   <Button
+                    variant="outlined"
                     color="inherit"
-                    disabled={seedBusy}
-                    onClick={onClearSeed}
-                    sx={{ minHeight: TOUCH, fontSize: fs.label, flex: 'none' }}
+                    fullWidth
+                    disabled={seedBusy || seedBlockedReason !== undefined}
+                    startIcon={<SeedIcon sx={{ fontSize: 16 }} />}
+                    onClick={onStartSeeding}
+                    sx={{ minHeight: TOUCH, fontSize: fs.label }}
                   >
-                    {t('seed.clear')}
+                    {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
                   </Button>
-                )}
-              </Stack>
+                  {hasSeed && onClearSeed && (
+                    <Button
+                      color="inherit"
+                      disabled={seedBusy || seedBlockedReason !== undefined}
+                      onClick={onClearSeed}
+                      sx={{ minHeight: TOUCH, fontSize: fs.label, flex: 'none' }}
+                    >
+                      {t('seed.clear')}
+                    </Button>
+                  )}
+                </Stack>
+              </Tooltip>
             )}
           </Stack>
         </>

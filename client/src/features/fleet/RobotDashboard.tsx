@@ -158,12 +158,15 @@ function Gauge({
 export function RobotDashboard({
   robot,
   alarm = null,
+  robotName,
   payload = null,
   loadDriveLimits,
 }: {
   robot: Robot;
   /** The robot's highest-grade active alarm. */
   alarm?: AlarmLive | null;
+  /** Names a robot the alarm's sentence speaks of by id. */
+  robotName: (robotId: string) => string | null;
   /** What the fleet remembers aboard; the load cell reads it before the robot's own report. */
   payload?: RobotPayload | null;
   /** Reads the limits the robot drives by, which scale the gauge; without it the gauge has no scale. */
@@ -196,7 +199,7 @@ export function RobotDashboard({
   const pose = poseSource(robot);
   const PoseIcon = pose === 'localized' ? PoseFixedIcon : pose === 'seed' ? PoseSeedIcon : PoseOffIcon;
   // The alarm in words: under its cell where there is room, in the cell's tooltip where there is not.
-  const sentence = alarm ? standingAlarmSentence(t, alarm) : null;
+  const sentence = alarm ? standingAlarmSentence(t, alarm, robotName) : null;
   const mismatch = payload !== null && payload.mismatch !== null;
   const load = loadReading(robot.carrying, payload ? payload.aboard : (robot.payloadAboard ?? robot.load ?? null));
   // A payload aboard is what a glance looks for, so it alone takes a colour; an empty robot stays faint.

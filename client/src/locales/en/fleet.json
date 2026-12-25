@@ -1,6 +1,7 @@
 {
   "title": "Fleet Monitor",
   "seed": {
+    "rewindBlocked": "The initial pose cannot be set during rewind",
     "title": "Initial pose",
     "assign": "Set initial pose",
     "reassign": "Move initial pose",
@@ -1011,6 +1012,8 @@
     "on": "In service",
     "off": "Out of service",
     "needManager": "Switching an object off requires the Manager role or above.",
+    "rewindBlocked": "Cannot be changed during rewind",
+    "rewindUnrecorded": "Cannot be changed during rewind. Whether it was off then is not recorded, so the design value is shown.",
     "reason": "Reason",
     "reasonPlaceholder": "Reason (optional)",
     "setBy": "{{who}} · {{when}}",
@@ -1152,6 +1155,13 @@
     },
     "pill": "Rewind {{time}} — not real-time",
     "pillSub": "Real-time frames on hold",
+    "pillMissing": {
+      "loading": "Loading the recording",
+      "failed": "The recording could not be loaded",
+      "noRecord": "Nothing recorded at this time"
+    },
+    "actBlocked": "No command goes to the fleet during rewind — return to real time first",
+    "noOrders": "No order can be added during rewind — return to real time first",
     "returnLive": "Back to real-time",
     "play": "Play",
     "pause": "Pause",

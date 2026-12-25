@@ -708,7 +708,14 @@ export default function RewindBar({
 }
 
 /** Past-mode overlay: an orange inset frame plus a pill at the top center. */
-export function RewindModeOverlay({ clockText }: { clockText: string }) {
+export function RewindModeOverlay({
+  clockText,
+  missing = null,
+}: {
+  clockText: string;
+  /** Why the map under it is empty: the frames are on their way, could not be read, or none was recorded then. */
+  missing?: 'loading' | 'failed' | 'noRecord' | null;
+}) {
   const { t } = useTranslation('fleet');
   const theme = useTheme();
   const dark = theme.palette.mode === 'dark';
@@ -727,7 +734,7 @@ export function RewindModeOverlay({ clockText }: { clockText: string }) {
         }}
       />
       <Stack
-        data-rewind-pill
+        data-rewind-pill={missing ?? 'frame'}
         direction="row"
         alignItems="center"
         sx={{
@@ -759,7 +766,7 @@ export function RewindModeOverlay({ clockText }: { clockText: string }) {
             borderLeft: `1px solid ${alpha(theme.palette.common.white, 0.4)}`,
           }}
         >
-          {t('rewind.pillSub')}
+          {t(missing ? `rewind.pillMissing.${missing}` : 'rewind.pillSub')}
         </Typography>
       </Stack>
     </>

@@ -19,6 +19,8 @@ import reducer, {
   rewindEntered,
   rewindEventMarksToggled,
   rewindExited,
+  isRewinding,
+  mergedFeed,
   rewindFrame,
   rewindLoadStarted,
   rewindModeSet,
@@ -317,6 +319,25 @@ describe('fleet slice — unified timeline', () => {
     expect(state.timeline).toHaveLength(0);
   });
 
+  it('clearing the feed takes the pages pulled from the server too, and leaves them to be pulled again', () => {
+    let state = reducer(initialState(), opsMorePageLoaded({ rows: [event('A', 'Alarm', 1000)], nextCursor: null, first: true }));
+    state = reducer(state, fleetUpdateReceived(frameWith([event('B', 'Alarm', 2000)], 2000)));
+    state = reducer(state, timelineCleared());
+    expect(mergedFeed(state.timeline, state.opsMore.older, null)).toEqual([]);
+    expect(state.opsMore).toMatchObject({ nextCursor: null, exhausted: false });
+  });
+
+  it('an event the list brought before its frame came is shown once', () => {
+    const e = event('E', 'Alarm', 2000);
+    let state = reducer(initialState(), opsMorePageLoaded({ rows: [e, event('Old', 'Alarm', 1000)], nextCursor: null, first: true }));
+    state = reducer(state, fleetUpdateReceived(frameWith([e], 2000)));
+    expect(mergedFeed(state.timeline, state.opsMore.older, null).map((x) => x.kind)).toEqual(['E', 'Old']);
+    // Two of a kind in one tick are two events, listed or live.
+    expect(mergedFeed([e, e], [], null)).toHaveLength(2);
+    expect(mergedFeed([], [e, e], null)).toHaveLength(2);
+    expect(mergedFeed([e], [e, e], null)).toHaveLength(2);
+  });
+
   it('filters by lane, and all also passes System', () => {
     const timeline = [
       event('OrderReceived', 'Order'),
@@ -370,6 +391,12 @@ describe('fleet slice — unified timeline', () => {
     state = reducer(state, opsMorePageLoaded({ rows: [event('Away', 'Alarm', 5000)], nextCursor: 77, first: true }));
     expect(state.opsMore.older.map((e) => e.kind)).toEqual(['Away', 'A']);
     expect(state.opsMore).toMatchObject({ nextCursor: 77, exhausted: false });
+  });
+
+  it('the first page sets the paging though the live events overlap it', () => {
+    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Now', 'Alarm', 5000)], 5000)));
+    state = reducer(state, opsMorePageLoaded({ rows: [event('Now', 'Alarm', 5000), event('A', 'Alarm', 1000)], nextCursor: null, first: true }));
+    expect(state.opsMore).toMatchObject({ nextCursor: null, exhausted: true });
   });
 
   it('opsMoreReset clears the accumulated pages', () => {
@@ -597,6 +624,40 @@ describe('fleet slice — Live Rewind (player, ADR-042)', () => {
     const loaded = loadedState();
     expect(loaded.rewind.playheadMs).toBe(14_000);
     expect(loaded.rewind.frames).toHaveLength(4);
+  });
+
+  it('is rewinding from entry to return, with or without a frame to show', () => {
+    expect(isRewinding({ fleet: initialState() })).toBe(false);
+    // The manifest is on its way: the screen is still live.
+    let state = reducer(initialState(), rewindLoadStarted());
+    expect(isRewinding({ fleet: state })).toBe(false);
+    state = reducer(state, rewindEntered({ fromMs: 0, toMs: 20_000, spans: whole }));
+    expect(rewindFrame({ fleet: state })).toBeNull();
+    expect(isRewinding({ fleet: state })).toBe(true);
+    state = reducer(state, rewindWindowLoaded({ frames: [], events: [], truncated: false }));
+    expect(rewindFrame({ fleet: state })).toBeNull();
+    expect(isRewinding({ fleet: state })).toBe(true);
+    expect(isRewinding({ fleet: reducer(state, rewindExited()) })).toBe(false);
+  });
+
+  it('a robot leaving the live fleet does not close the past one being looked at, until the return to live', () => {
+    let state = reducer(loadedState(), fleetUpdateReceived(update(0, 0, 0, 21_000)));
+    state = reducer(state, robotSelected(ROBOT));
+    state = reducer(state, fleetUpdateReceived({ ...update(0, 0, 0, 22_000), robots: [] }));
+    expect(state.selectedRobotId).toBe(ROBOT);
+    expect(reducer(state, rewindExited()).selectedRobotId).toBeNull();
+    // One that is still there stays selected over the return.
+    const there = reducer(state, fleetUpdateReceived(update(0, 0, 0, 23_000)));
+    expect(reducer(there, rewindExited()).selectedRobotId).toBe(ROBOT);
+  });
+
+  it('alarms raised now stay unread while the alarm lane shows the past', () => {
+    const raised = { ...update(0, 0, 0, 21_000), events: [event('AlarmRaised', 'Alarm', 21_000)] };
+    let state = reducer(loadedState(), fleetUpdateReceived(raised));
+    state = reducer(state, feedFilterChanged('alarm'));
+    expect(state.unreadAlarms).toBe(1);
+    state = reducer(reducer(state, rewindExited()), feedFilterChanged('alarm'));
+    expect(state.unreadAlarms).toBe(0);
   });
 
   it('clamps scrubbing into the window and snaps to live within 1 s of the right end', () => {

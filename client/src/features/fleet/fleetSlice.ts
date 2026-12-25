@@ -71,6 +71,28 @@ export function eventRowKeys(events: readonly FleetEvent[]): string[] {
   });
 }
 
+/**
+ * Today's feed when live: the live events and the older ones pulled from the server, newest first. An
+ * event can stand in both, as the list may bring it before its frame arrives; it is shown once. Two
+ * alike in one of the lists are two events.
+ */
+export function mergedFeed(
+  timeline: FleetEvent[],
+  older: readonly FleetEvent[],
+  wallOffsetMs: number | null,
+): FleetEvent[] {
+  if (older.length === 0) return timeline;
+  const live = new Map<string, number>();
+  for (const e of timeline) live.set(timelineKey(e), (live.get(timelineKey(e)) ?? 0) + 1);
+  const rest = older.filter((e) => {
+    const key = timelineKey(e);
+    const n = live.get(key) ?? 0;
+    if (n > 0) live.set(key, n - 1);
+    return n === 0;
+  });
+  return newestFirst([...timeline, ...rest], wallOffsetMs);
+}
+
 /** Trail cap in points; on a 5 Hz stream the trail would otherwise grow with the session. */
 export const TRAIL_LIMIT = 240;
 
@@ -234,9 +256,15 @@ const REWIND_ENTRY_BACK_MS = 6_000;
 /** Scrubbing this close to the right end snaps to live; less than a second back is not the past. */
 const REWIND_LIVE_SNAP_MS = 1_000;
 
-/** Returns rewind to live, keeping only the user's choice (marker visibility). */
-function resetRewind(state: { rewind: RewindState }) {
+/**
+ * Returns rewind to live, keeping only the user's choice (marker visibility). A robot picked in the
+ * past that the live fleet does not have is let go of with it.
+ */
+function resetRewind(state: Pick<FleetState, 'rewind' | 'robots' | 'selectedRobotId'>) {
   state.rewind = { ...initialRewind, showEventMarks: state.rewind.showEventMarks };
+  if (state.selectedRobotId !== null && !(state.selectedRobotId in state.robots.entities)) {
+    state.selectedRobotId = null;
+  }
 }
 
 export interface FleetState {
@@ -374,7 +402,12 @@ const fleetSlice = createSlice({
         if (stale.length > 0) robotsAdapter.removeMany(state.robots, stale);
         // Drop the selection only for a robot that **actually disappeared**. Using "not in the frame"
         // would clear it on the next tick after picking a seed-only robot, which is never in frames.
-        if (state.selectedRobotId !== null && stale.includes(state.selectedRobotId)) {
+        // During rewind the robot looked at is the recording's; the return to live settles it.
+        if (
+          state.rewind.mode === 'live' &&
+          state.selectedRobotId !== null &&
+          stale.includes(state.selectedRobotId)
+        ) {
           state.selectedRobotId = null;
         }
 
@@ -539,8 +572,9 @@ const fleetSlice = createSlice({
       // The secondary filter's vocabulary depends on the chip (robots = status, alarms = severity), so
       // a previous value loses its meaning when the chip changes.
       state.statusFilter = null;
-      // Opening the alarm lane counts as reading it; the badge clears here.
-      if (action.payload === 'alarm') state.unreadAlarms = 0;
+      // Opening the alarm lane counts as reading it; the badge clears here. During rewind the lane
+      // shows the past, so the alarms raised since stay unread.
+      if (action.payload === 'alarm' && state.rewind.mode === 'live') state.unreadAlarms = 0;
     },
 
     /** Stat cell click; pressing the same value again clears it. */
@@ -553,9 +587,13 @@ const fleetSlice = createSlice({
       state.unreadAlarms = 0;
     },
 
-    /** "Clear": empties the timeline (the server stream is untouched). */
+    /**
+     * "Clear": empties the feed, the pages pulled from the server with it (the server's own list is
+     * untouched). "Show more" starts over from the newest page.
+     */
     timelineCleared(state) {
       state.timeline = [];
+      state.opsMore = { ...initialOpsMore, initialized: state.opsMore.initialized };
       state.unreadAlarms = 0;
     },
 
@@ -660,6 +698,7 @@ const fleetSlice = createSlice({
       if (runId != null && playingRun !== null && runId !== playingRun) {
         state.rewind.frames = [];
         state.rewind.events = [];
+        state.rewind.loading = true;
         return;
       }
       state.rewind.loading = false;
@@ -798,7 +837,17 @@ export const robotsSelectors = robotsAdapter.getSelectors(
 );
 
 /**
- * Frame the screen reads during rewind; null in `live` mode (the display source is the fanout).
+ * Whether the screen shows the past: the one test every part of it reads, for what it draws and for
+ * whether a person may act on the live fleet from it. A missing {@link rewindFrame} is no such test:
+ * during rewind there is none while the first window is on its way or where nothing was recorded.
+ */
+export function isRewinding(state: FleetSliceRoot): boolean {
+  return state.fleet.rewind.mode !== 'live';
+}
+
+/**
+ * Frame the screen reads during rewind; null in `live` mode (the display source is the fanout), and
+ * while there is none to show (see {@link isRewinding}).
  * Derived by a selector so playback ticks never copy frames into the store.
  */
 export function rewindFrame(state: FleetSliceRoot): RewindFrame | null {

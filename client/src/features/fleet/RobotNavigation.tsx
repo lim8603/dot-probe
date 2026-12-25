@@ -122,6 +122,7 @@ export default function RobotNavigation({
   robot,
   poseKnown,
   alarm = null,
+  robotName,
   payload = null,
   loadDriveLimits,
   headingUp,
@@ -155,6 +156,8 @@ export default function RobotNavigation({
   /** Whether the robot has a position; without one the map stays where it last was, and says so. */
   poseKnown: boolean;
   alarm?: AlarmLive | null;
+  /** Names a robot the alarm's sentence speaks of by id. */
+  robotName: (robotId: string) => string | null;
   payload?: RobotPayload | null;
   loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
   headingUp: boolean;
@@ -336,7 +339,7 @@ export default function RobotNavigation({
                 containerName: DASHBOARD_CONTAINER,
               }}
             >
-              <RobotDashboard robot={robot} alarm={alarm} payload={payload} loadDriveLimits={loadDriveLimits} />
+              <RobotDashboard robot={robot} alarm={alarm} robotName={robotName} payload={payload} loadDriveLimits={loadDriveLimits} />
             </Paper>
           </Box>
         </Box>

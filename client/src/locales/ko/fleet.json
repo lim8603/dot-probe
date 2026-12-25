@@ -1,6 +1,7 @@
 {
   "title": "관제 뷰",
   "seed": {
+    "rewindBlocked": "되감기 중에는 초기 위치를 지정할 수 없습니다",
     "title": "초기 위치 지정",
     "assign": "초기 위치 지정",
     "reassign": "초기 위치 다시 지정",
@@ -1011,6 +1012,8 @@
     "on": "사용 중",
     "off": "사용 안 함",
     "needManager": "끄고 켜는 것은 매니저 이상입니다.",
+    "rewindBlocked": "되감기 중에는 바꿀 수 없습니다",
+    "rewindUnrecorded": "되감기 중에는 바꿀 수 없습니다. 그때 꺼져 있었는지는 기록에 없어 설계 값을 보입니다.",
     "reason": "사유",
     "reasonPlaceholder": "사유 (선택)",
     "setBy": "{{who}} · {{when}}",
@@ -1152,6 +1155,13 @@
     },
     "pill": "되감기 {{time}} — 실시간 아님",
     "pillSub": "실시간 프레임 보류 중",
+    "pillMissing": {
+      "loading": "기록을 불러오는 중",
+      "failed": "기록을 불러오지 못했습니다",
+      "noRecord": "이 시각의 기록이 없습니다"
+    },
+    "actBlocked": "되감기 중에는 관제에 명령을 보낼 수 없습니다 — 실시간으로 돌아간 뒤 하십시오",
+    "noOrders": "되감기 중에는 주문을 추가할 수 없습니다 — 실시간으로 돌아간 뒤 하십시오",
     "returnLive": "실시간 복귀",
     "play": "재생",
     "pause": "일시정지",

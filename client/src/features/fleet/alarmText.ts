@@ -252,7 +252,7 @@ export function alarmSentence(
 export function standingAlarmSentence(
   t: FleetT,
   alarm: { code: string; params?: Params; message: string; grade: string },
-  robotName?: (robotId: string) => string | null,
+  robotName: (robotId: string) => string | null,
 ): string | null {
   return alarmSentence(t, alarm.code, alarm.params, alarm.message, robotName, alarm.grade);
 }

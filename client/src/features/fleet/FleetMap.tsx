@@ -46,6 +46,7 @@ import {
   isOverridePending,
   overrideBlockKey,
   type OverrideKind,
+  type OverrideMap,
   overrideOf,
   overrideErrorText,
   useSolutionOverrides,
@@ -74,6 +75,7 @@ import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
 import { doorHolders, doorLeftOpen, isDoor } from './doors';
 import { formatElapsed } from './alarmText';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
+import { isRewinding } from './fleetSlice';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { useStableValue } from '../../hooks/useStableValue';
 
@@ -202,6 +204,9 @@ const ROBOT_MENU_ROW = { '&&': { minHeight: 44 }, fontSize: fs.body } as const;
 
 /** Width of the search menu, the same as the display options menu. */
 const SEARCH_WIDTH = 238;
+
+/** No override: every object as designed. */
+const NO_OVERRIDES: OverrideMap = new Map();
 
 /** One empty list for an absent prop, so the popup's props keep their identity between renders. */
 const NO_ALARMS: readonly AlarmLive[] = [];
@@ -431,6 +436,10 @@ export default function FleetMap({
     [dispatch, t],
   );
   const overrides = useSolutionOverrides(solutionId ?? undefined, overrideFailed);
+  // What is off now says nothing of a past moment, and a recording holds it for robots only: during
+  // rewind the map draws the design, lists nothing as off and changes nothing.
+  const inRewind = useAppSelector(isRewinding);
+  const shownOverrides = inRewind ? NO_OVERRIDES : overrides.map;
   const [view, setView] = useState<MapViewApi | null>(null);
   const [visibility, setVisibility] = useState<Record<FleetLayerKey, boolean>>(DEFAULT_VISIBLE);
   const [layerMenuAt, setLayerMenuAt] = useState<HTMLElement | null>(null);
@@ -488,6 +497,8 @@ export default function FleetMap({
   // Permission first, then Fleet having taken the start (ADR-084): a state, so the switch stays
   // visible and says why it is disabled.
   const overrideBlock = overrideBlockKey(canOverride, overrides.fleetReady);
+  const objectBlock = inRewind ? 'override.rewindUnrecorded' : overrideBlock;
+  const robotBlock = inRewind ? 'override.rewindBlocked' : overrideBlock;
 
   /**
    * Effective enabled state: **the override if present, otherwise the design value** (ADR-068).
@@ -497,8 +508,18 @@ export default function FleetMap({
    */
   const enabledOf = useCallback(
     (kind: string, id: string, design: boolean) =>
-      effectiveEnabled(overrides.map, kind as OverrideKind, id, design),
-    [overrides.map],
+      effectiveEnabled(shownOverrides, kind as OverrideKind, id, design),
+    [shownOverrides],
+  );
+
+  // Kept between renders, as the map repaints its equipment whenever these change.
+  const equipmentStateLabels = useMemo(
+    () => ({
+      leftOpen: t('door.leftOpenTag'),
+      fault: t('map.equipmentState.fault'),
+      offline: t('map.equipmentState.offline'),
+    }),
+    [t],
   );
 
   const backgroundTiles = useMemo(
@@ -686,7 +707,7 @@ export default function FleetMap({
             elapsed: formatElapsed(nowMs, alarm.raised_at_ms),
           }
         : null,
-      confirmed: doorConfirmed[eq.id] ?? null,
+      confirmed: inRewind ? null : (doorConfirmed[eq.id] ?? null),
       onConfirm: onConfirmDoorClosed
         ? async () => {
             const result = await onConfirmDoorClosed(eq.id);
@@ -704,7 +725,7 @@ export default function FleetMap({
         : undefined,
       confirmBlocked: onConfirmDoorClosed ? undefined : t('door.blocked'),
     };
-  }, [objectCard, doc, robotNames, zones, alarms, nowMs, doorConfirmed, onConfirmDoorClosed, userName, t]);
+  }, [objectCard, doc, robotNames, zones, alarms, nowMs, inRewind, doorConfirmed, onConfirmDoorClosed, userName, t]);
 
   /**
    * Popup anchor for a robot whose position is unknown.
@@ -977,7 +998,7 @@ export default function FleetMap({
         }}
         zoneStates={zoneStates}
         equipmentStates={equipmentStates}
-        leftOpenLabel={t('door.leftOpenTag')}
+        equipmentStateLabels={equipmentStateLabels}
         liveZones={liveZones}
         routeLine={routeLine}
         routeDestLabel={routeDestLabel}
@@ -1015,16 +1036,11 @@ export default function FleetMap({
               objectId={objectCard.id}
               name={objectCard.name}
               detail={objectCard.detail}
-              enabled={effectiveEnabled(
-                overrides.map,
-                objectCard.kind,
-                objectCard.id,
-                objectCard.design,
-              )}
+              enabled={enabledOf(objectCard.kind, objectCard.id, objectCard.design)}
               design={objectCard.design}
-              override={overrideOf(overrides.map, objectCard.kind, objectCard.id)}
-              canWrite={overrideBlock === null}
-              blockedReason={overrideBlock ? t(overrideBlock) : undefined}
+              override={overrideOf(shownOverrides, objectCard.kind, objectCard.id)}
+              canWrite={objectBlock === null}
+              blockedReason={objectBlock ? t(objectBlock) : undefined}
               busy={isOverridePending(overrides.pending, objectCard.kind, objectCard.id)}
               door={doorCard}
               onClose={() => pickObject(null)}
@@ -1033,12 +1049,7 @@ export default function FleetMap({
                 void overrides.set(
                   objectCard.kind,
                   objectCard.id,
-                  effectiveEnabled(
-                    overrides.map,
-                    objectCard.kind,
-                    objectCard.id,
-                    objectCard.design,
-                  ),
+                  enabledOf(objectCard.kind, objectCard.id, objectCard.design),
                   reason,
                 )
               }
@@ -1056,6 +1067,7 @@ export default function FleetMap({
               kind={selectedMarker?.kind}
               alarm={selectedRobotAlarm}
               alarms={alarms}
+              robotName={robotName}
               onOpenAlarms={onOpenAlarms}
               held={selectedRobotHeld}
               onOpenHeld={onOpenHeld}
@@ -1073,15 +1085,16 @@ export default function FleetMap({
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}
               seedBusy={seedBusy}
+              seedBlockedReason={inRewind ? t('seed.rewindBlocked') : undefined}
               // Any robot can be switched, one without a serial too: the key is its id (ADR-068). One
               // that is not in master data is refused by the server, and the toast says so.
-              override={overrideOf(overrides.map, 'robot', selectedRobot.robotId)}
-              canOverride={overrideBlock === null}
-              overrideBlockedReason={overrideBlock ? t(overrideBlock) : undefined}
+              override={overrideOf(shownOverrides, 'robot', selectedRobot.robotId)}
+              canOverride={robotBlock === null}
+              overrideBlockedReason={robotBlock ? t(robotBlock) : undefined}
               overrideBusy={isOverridePending(overrides.pending, 'robot', selectedRobot.robotId)}
               onToggleOverride={(next) => void overrides.set('robot', selectedRobot.robotId, next)}
               onSetOverrideReason={(reason) =>
-                void overrides.set('robot', selectedRobot.robotId, selectedRobot.enabled !== false, reason)
+                void overrides.set('robot', selectedRobot.robotId, enabledOf('robot', selectedRobot.robotId, true), reason)
               }
               onRevertOverride={() => void overrides.clear('robot', selectedRobot.robotId)}
             />
@@ -1093,30 +1106,32 @@ export default function FleetMap({
        * Overrides must be read paired with map objects, so the state lives here and only the slot is
        * borrowed from the bar.
        */}
-      <OffObjectsBadge
-        rows={overrides.rows}
-        delivery={overrides.delivery}
-        deliveryUnknown={overrides.deliveryUnknown}
-        deliveryError={overrides.deliveryError}
-        canWrite={canOverride}
-        waitingReason={
-          overrideBlock === 'override.waitingForFleet' ? t('override.waitingForFleet') : undefined
-        }
-        nameOf={overrideName}
-        onRevert={(kind, objectId) => void overrides.clear(kind, objectId)}
-        onPick={(kind, objectId) => {
-          // Robots are not world objects and go to their own popup; opening it on the map from the list keeps
-          // the "read paired" rule.
-          if (kind === 'robot') {
-            const match = robots.find((r) => r.robotId === objectId);
-            pickObject(null);
-            onSelectRobot(match ? match.robotId : null);
-            return;
+      {!inRewind && (
+        <OffObjectsBadge
+          rows={overrides.rows}
+          delivery={overrides.delivery}
+          deliveryUnknown={overrides.deliveryUnknown}
+          deliveryError={overrides.deliveryError}
+          canWrite={canOverride}
+          waitingReason={
+            overrideBlock === 'override.waitingForFleet' ? t('override.waitingForFleet') : undefined
           }
-          onSelectRobot(null);
-          pickObject({ kind, id: objectId });
-        }}
-      />
+          nameOf={overrideName}
+          onRevert={(kind, objectId) => void overrides.clear(kind, objectId)}
+          onPick={(kind, objectId) => {
+            // Robots are not world objects and go to their own popup; opening it on the map from the list keeps
+            // the "read paired" rule.
+            if (kind === 'robot') {
+              const match = robots.find((r) => r.robotId === objectId);
+              pickObject(null);
+              onSelectRobot(match ? match.robotId : null);
+              return;
+            }
+            onSelectRobot(null);
+            pickObject({ kind, id: objectId });
+          }}
+        />
+      )}
       {/*
        * Initial pose placement hint, only during the mode. Top center over the map, so it is read while
        * looking at the map (clear of the top-left toolbar and bottom-left minimap).
@@ -1152,6 +1167,7 @@ export default function FleetMap({
           robot={selectedRobot}
           poseKnown={selectedMarker !== null}
           alarm={selectedRobotAlarm}
+          robotName={robotName}
           payload={selectedRobotPayload}
           loadDriveLimits={loadDriveLimits}
           headingUp={followHeadingUp}
@@ -1322,6 +1338,7 @@ export default function FleetMap({
         {onStartSeeding && (
           <MenuItem
             sx={ROBOT_MENU_ROW}
+            disabled={inRewind}
             onClick={() => {
               if (menuRobot) {
                 pickObject(null);
@@ -1330,7 +1347,12 @@ export default function FleetMap({
               setRobotMenu(null);
             }}
           >
-            {t(menuRobot?.source === 'seed' ? 'seed.reassign' : 'seed.assign')}
+            {/* A disabled row takes no pointer for a tooltip, so its reason is written under it. */}
+            <ListItemText
+              primary={t(menuRobot?.source === 'seed' ? 'seed.reassign' : 'seed.assign')}
+              secondary={inRewind ? t('seed.rewindBlocked') : undefined}
+              slotProps={{ primary: { fontSize: fs.body }, secondary: { fontSize: fs.help } }}
+            />
           </MenuItem>
         )}
       </Menu>

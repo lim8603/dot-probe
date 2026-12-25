@@ -1,4 +1,4 @@
-import type { FeatureLike } from 'ol/Feature';
+import Feature, { type FeatureLike } from 'ol/Feature';
 import type { FrameState } from 'ol/Map';
 import ViewHint from 'ol/ViewHint';
 import VectorLayer from 'ol/layer/Vector';
@@ -24,13 +24,24 @@ export interface FrameView {
   rotation: number;
 }
 
+/** A robot's own box among the placed names, with the robot it keeps clear. */
+interface RobotBox extends DeclutterEntry {
+  robot: FeatureLike;
+}
+
+/**
+ * Whom a robot's box names: nobody. OL takes the `value` of a box for a feature whose name is drawn, and a
+ * press on the place of a name it dropped would pick that robot.
+ */
+const NOBODY = new Feature();
+
 /**
  * The boxes no name may touch, one a robot, in the canvas pixels OL places names in.
  *
  * OL turns the whole canvas with the view and keeps what stands upright on screen upright by turning it
  * back, so in a turned view an upright square takes the box around its turned self.
  */
-export function outlineBoxes(outlines: readonly Outline[], view: FrameView): DeclutterEntry[] {
+export function outlineBoxes(outlines: readonly Outline[], view: FrameView): RobotBox[] {
   const { pixelRatio, size, center, resolution, rotation } = view;
   const perMetre = pixelRatio / resolution;
   const left = Math.round(size[0] * pixelRatio) / 2 - center[0] * perMetre;
@@ -40,7 +51,7 @@ export function outlineBoxes(outlines: readonly Outline[], view: FrameView): Dec
     const x = left + at[0] * perMetre;
     const y = top - at[1] * perMetre;
     const half = reach * pixelRatio * turned;
-    return { minX: x - half, minY: y - half, maxX: x + half, maxY: y + half, value: feature };
+    return { minX: x - half, minY: y - half, maxX: x + half, maxY: y + half, value: NOBODY, robot: feature };
   });
 }
 
@@ -78,8 +89,14 @@ export default class RobotLayer extends VectorLayer<VectorSource> {
       // they drive on. A box that drove on alone would push the robot's own name off the map.
       const held = frameState.viewHints[ViewHint.ANIMATING] || frameState.viewHints[ViewHint.INTERACTING];
       if (!held) this.drawn = this.standing();
-      trees[group] ??= new RBush<DeclutterEntry>(9);
-      trees[group].load(
+      const tree = (trees[group] ??= new RBush<DeclutterEntry>(9));
+      // In a turned view OL takes for a name the box around its turned self, which reaches over the robot
+      // the name belongs to though the name itself stands clear of it. The tree is a new one every frame.
+      if (rotation !== 0) {
+        tree.collides = (box) =>
+          tree.search(box).some((other) => (other as Partial<RobotBox>).robot !== (box as DeclutterEntry).value);
+      }
+      tree.load(
         outlineBoxes(this.drawn, {
           pixelRatio: frameState.pixelRatio,
           size: [(maxX - minX) / resolution, (maxY - minY) / resolution],
