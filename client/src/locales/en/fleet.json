@@ -108,6 +108,14 @@
       "system": "System",
       "other": "Other"
     },
+    "queue": {
+      "behind": "{{count}} waiting in line",
+      "ring": "{{count}} waiting on one another",
+      "front": "Front {{robot}}",
+      "frontAlarm": "{{grade}} alarm",
+      "frontNoAlarm": "no alarm",
+      "longest": "up to {{time}}"
+    },
     "recovery": {
       "Manual": "On-site action",
       "Auto": "Auto-recovering"

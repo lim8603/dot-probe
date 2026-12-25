@@ -168,14 +168,12 @@ pub async fn run() -> anyhow::Result<()> {
 /// the console, logged so a deployment that meant to ship the console notices it
 /// is off.
 fn mount_console(app: axum::Router) -> axum::Router {
-    use tower_http::services::{ServeDir, ServeFile};
     let Ok(dir) = std::env::var("PROBE_CONSOLE_DIR") else {
         tracing::info!("console serving off (PROBE_CONSOLE_DIR unset) — API only");
         return app;
     };
     let dir = std::path::PathBuf::from(dir);
-    let index = dir.join("index.html");
-    if !index.is_file() {
+    if !dir.join("index.html").is_file() {
         tracing::warn!(
             dir = %dir.display(),
             "PROBE_CONSOLE_DIR has no index.html — console serving off"
@@ -183,7 +181,16 @@ fn mount_console(app: axum::Router) -> axum::Router {
         return app;
     }
     tracing::info!(dir = %dir.display(), "serving console (static, SPA fallback)");
-    app.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index)))
+    serve_console(app, &dir)
+}
+
+/// The files of `dir`, and its `index.html` for any other path. A browser that takes gzip is
+/// sent the `.gz` the console's build leaves beside a file: the first screen is a third of
+/// the size, and nothing is compressed while serving. One without a `.gz` goes out as it is.
+fn serve_console(app: axum::Router, dir: &std::path::Path) -> axum::Router {
+    use tower_http::services::{ServeDir, ServeFile};
+    let index = ServeFile::new(dir.join("index.html")).precompressed_gzip();
+    app.fallback_service(ServeDir::new(dir).precompressed_gzip().fallback(index))
 }
 
 /// Open the inbound gRPC surface agents use.
@@ -373,4 +380,73 @@ async fn staging_janitor(maps: MapConfig) {
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("shutdown signal received");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    /// What a browser gets for `path`: the encoding, the content type and the body.
+    async fn get(app: &axum::Router, path: &str, takes: &str) -> (Option<String>, String, String) {
+        let request = Request::get(path)
+            .header(header::ACCEPT_ENCODING, takes)
+            .body(Body::empty())
+            .unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        let said = |name| {
+            let value = answer.headers().get(name)?;
+            Some(value.to_str().unwrap().to_owned())
+        };
+        let encoding = said(header::CONTENT_ENCODING);
+        let kind = said(header::CONTENT_TYPE).unwrap_or_default();
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        (encoding, kind, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    /// The console goes out compressed to a browser that takes it, by the name and type of
+    /// the file itself; a file the build left no `.gz` of, and any other client, get it plain.
+    #[tokio::test]
+    async fn the_console_is_sent_compressed_where_it_can_be() {
+        let dir = std::env::temp_dir().join(format!("probe-console-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, content) in [
+            ("index.html", "plain index"),
+            ("index.html.gz", "small index"),
+            ("app.js", "plain app"),
+            ("app.js.gz", "small app"),
+            ("icon.png", "icon"),
+        ] {
+            std::fs::write(dir.join(name), content).unwrap();
+        }
+        let app = serve_console(axum::Router::new(), &dir);
+
+        let gzip = Some("gzip".to_owned());
+        let (encoding, kind, body) = get(&app, "/app.js", "gzip, br").await;
+        assert_eq!((encoding, body.as_str()), (gzip.clone(), "small app"));
+        assert!(kind.contains("javascript"), "{kind}");
+        // A screen's own address, which only the console's router knows.
+        for path in ["/", "/fleet/alarms"] {
+            let (encoding, kind, body) = get(&app, path, "gzip").await;
+            assert_eq!(
+                (encoding, body.as_str()),
+                (gzip.clone(), "small index"),
+                "{path}"
+            );
+            assert!(kind.contains("text/html"), "{kind}");
+        }
+        for (path, takes, plain) in [
+            ("/app.js", "identity", "plain app"),
+            ("/fleet/alarms", "identity", "plain index"),
+            ("/icon.png", "gzip", "icon"),
+        ] {
+            let (encoding, _, body) = get(&app, path, takes).await;
+            assert_eq!((encoding, body.as_str()), (None, plain), "{path}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

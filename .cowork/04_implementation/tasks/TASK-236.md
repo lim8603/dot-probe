@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#396) — S0 Done · P1 · P2 모음 · P3 돌아가기 · #381 TC-07 시각 변형 · #382 TC-14 – TC-19 · 「T0 설계」 · #384 TC-20 – TC-24 · #390 TC-25 · #396 TC-26 – TC-29 · TC-19 · TC-21 · TC-25 변형 · 관측** — Master 「CASE 별로 문서로 관리 · 새 CASE 추가」 · 「케이스 = 공통 정책의 사례」(#373 §1A) |
+| 상태 | **In Progress (#396) — S0 Done · P1 · P2 모음 · P3 돌아가기 · #381 TC-07 시각 변형 · #382 TC-14 – TC-19 · 「T0 설계」 · #384 TC-20 – TC-24 · #390 TC-25 · #396 TC-26 – TC-29 · TC-19 · TC-21 · TC-25 변형 · 관측 · 지금 TC-32 까지** · 남음 = S1 그림 · S2 알람의 케이스 번호 · S3 판정 기준 — Master 「CASE 별로 문서로 관리 · 새 CASE 추가」 · 「케이스 = 공통 정책의 사례」(#373 §1A) |
 | Milestone | MS-015 교통 정책 |
 | 담당 | Forge + Sage · 그림 = 아티팩트 |
 | 선례 | 아티팩트 「교차로 맞물림과 양보」(https://claude.ai/artifact/1pmZWJsRDQCWGdHejrdUME · 10/28) |

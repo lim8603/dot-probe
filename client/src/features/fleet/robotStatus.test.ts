@@ -12,6 +12,7 @@ import {
   robotTopAlarm,
   speedFraction,
   speedText,
+  topAlarmGrades,
 } from './robotStatus';
 import type { AlarmLive } from './fleetTypes';
 import en from '../../locales/en/fleet.json';
@@ -163,6 +164,11 @@ describe('robotTopAlarm', () => {
 
   it('returns null when the robot has no alarm', () => {
     expect(robotTopAlarm([alarm('r2', 'Critical', 5)], 'r1')).toBeNull();
+  });
+
+  it('grades every source by its highest alarm, whatever the order they came in', () => {
+    const alarms = [alarm('r1', 'Caution', 1), alarm('r1', 'Emergency', 2), alarm('r1', 'Warning', 3), alarm('r2', 'Warning', 4)];
+    expect([...topAlarmGrades(alarms)]).toEqual([['r1', 'Emergency'], ['r2', 'Warning']]);
   });
 });
 

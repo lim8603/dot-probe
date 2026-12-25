@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#538)** — **S0 반입 계획서 Done #539**(`design_notes/TASK-259_dot_logger_import.md` · 메인 검토 통과 · 이동로봇 = 전원 끊김 예고 없음 · 동기화 기본 250 ms 권고 · 반입 판 = TASK-026 착수 때의 dot-logger 최신판(#582 정정 · 그쪽 2026-12-19 결정 · 고정 태그 · 커밋은 그쪽 TASK-053 끝에 알려 옴) · CON-004 개정 받음 #543 = 로거 위임 · 운영 로봇 MCAP 최소선 · 추가 출력은 모델 설정 · ADR-006 Am.3 · 반입 판 0.2 재검토) · 이월 B162 승격 · S0 반입 계획서(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
+| 상태 | **In Progress (#538)** — S3 의 InfluxDB 기록 접기는 됨 `994c84134`(#578) · **S0 반입 계획서 Done #539**(`design_notes/TASK-259_dot_logger_import.md` · 메인 검토 통과 · 이동로봇 = 전원 끊김 예고 없음 · 동기화 기본 250 ms 권고 · 반입 판 = TASK-026 착수 때의 dot-logger 최신판(#582 정정 · 그쪽 2026-12-19 결정 · 고정 태그 · 커밋은 그쪽 TASK-053 끝에 알려 옴) · CON-004 개정 받음 #543 = 로거 위임 · 운영 로봇 MCAP 최소선 · 추가 출력은 모델 설정 · ADR-006 Am.3 · 반입 판 0.2 재검토) · 이월 B162 승격 · S0 반입 계획서(Master #535 · Pulse 가 dot-logger 세션과 Orca 메일로 맞춤) · S1 이후 붙이는 작업의 착수 조건 = dot-logger 가 「dot-probe 실제 첫 적용」(그쪽 TASK-026)에 들어갈 때 |
 | Milestone | MS-010 Device & Attachment Framework 후속 · MS-005 |
 | Intent | INT-003 |
 | 담당 | Pulse(로봇 · 런타임 · 시뮬레이터) · 포트 개정 검토 = Forge · 검증 = Sage |

@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-21_곡선으로 돌기</title>
+<meta name="claude:search" content="직각 모서리를 곡선 길로 바꿔 로봇이 멈추지 않고 돌게 하는 방법을 그림으로 설명합니다. 단계 버튼으로 곡선 그리기, 검사, 속도 줄이기, 시간 비교를 넘겨 보고, 곡선을 쓸 수 없는 경우를 확인합니다. AMR 곡선 주행 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-21 · 상태: 검증(시뮬레이터) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-21 · Status: verified in simulation · based on the code of 2026-12-25</p>
+<h1 data-l="ko">모서리는 곡선으로, 멈추지 않고 돕니다</h1>
+<h1 data-l="en">Corners become curves, so the robot does not stop</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">길이 직선만 있으면 모서리에서 두 바퀴 구동 로봇은 멈춰 서서 제자리에서 돈 뒤 다시 출발합니다. 모서리마다 시간이 듭니다.</p>
+<p data-l="en">With straight lanes only, a two-wheel-drive robot stops at a corner, turns on the spot and starts again. Every corner costs time.</p>
+<p class="legend" data-l="ko">곡선 시험의 모양입니다. 직선 10 m, 90도 모서리, 직선 10 m.</p>
+<p class="legend" data-l="en">The shape used in the curve drill: 10 m straight, a 90 degree corner, 10 m straight.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">실선 = 길 · 긴 점선 = 곡선을 넣기 전 직각 길 · 점으로 이은 선 = 로봇이 가려는 길 · 동그라미 = 지점 · 원판 밖 작은 삼각 = 로봇이 향한 쪽</p>
+<p class="legend" data-l="en">Solid line = lane · long dashes = the square corner before the curve · dotted line = planned way · circle = spot · small triangle = heading of the robot</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 곡선을 못 타는 로봇뿐인데 길이 곡선이다</h3>
+<h3 data-l="en">Not solved: the only way is a curve and the robot cannot drive one</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">관제는 곡선을 따를 줄 안다고 알리지 않은 로봇에게 곡선 길을 닫습니다. 다른 길이 없으면 그 로봇은 갈 수 없고, 일은 보류되며 알람이 뜹니다. 타사 표준 방식 로봇도 지금은 여기에 듭니다.</p>
+<p data-l="en">The fleet manager closes curves to a robot that has not said it can follow them. With no other way, that robot cannot go: the task is held and an alarm is raised. Third-party standard robots are in this group for now.</p>
+<p class="legend" data-l="ko">설명용 그림입니다.</p>
+<p class="legend" data-l="en">A made-up scene to explain the idea.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">충전대나 설비에 붙는 구간, 정밀하게 서야 하는 구간은 곡선으로 그릴 수 없습니다.</li>
+<li data-l="en">Lanes into a charger or machine, and lanes where the robot must stop precisely, cannot be curves.</li>
+<li data-l="ko">앞바퀴 하나로 방향을 트는 로봇은 자기 최소 회전 반경보다 급한 곡선을 받지 않습니다. 출발할 때 향한 쪽이 맞지 않으면 알람이 뜨고 사람이 조치해야 합니다.</li>
+<li data-l="en">A robot that steers with a single wheel does not take a curve tighter than its turning radius. If it faces the wrong way at the start, an alarm is raised and a person has to act.</li>
+<li data-l="ko">너무 급한 곡선(로봇 모델에 적은 하한보다 작은 반경, 기본 5 cm)은 지도를 현장에 적용하는 검사에서 막습니다.</li>
+<li data-l="en">A curve tighter than the limit set for the robot model (radius, 5 cm by default) is refused by the check that runs before a map goes live.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">곡선은 모서리 안쪽 자리를 씁니다. 반경이 클수록 빠르지만 자리를 더 차지합니다.</li>
+<li data-l="en">A curve uses room inside the corner. A bigger radius is faster but takes more room.</li>
+<li data-l="ko">시간 비교는 시뮬레이터에서 방향마다 한 번씩 잰 값입니다. 실제 로봇에서는 재지 않았고, 옆 방향 가속 한도(0.5 m/s²)도 설정값입니다.</li>
+<li data-l="en">The times were measured in simulation, once in each direction. Nothing was measured on a real robot, and the sideways acceleration limit (0.5 m/s²) is a setting.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+/* The drill's corner: S to K to E, rounded between P and Q with radius 3 m. */
+var S=PK.stage({nodes:{S:[0,0],K:[10,0],E:[10,-10]},scale:26,pad:30,view:[0,-10,13,2]});
+var P=[7,0],Q=[10,-3];
+function xy(p){return S.xy(p)}
+function path(d,attr){return '<path d="'+d+'" fill="none" '+attr+'/>'}
+function M(p){var q=xy(p);return "M"+q[0]+" "+q[1]}
+function L(p){var q=xy(p);return "L"+q[0]+" "+q[1]}
+function arc(p,r,sweep,q,S2){var k=(S2||S).scale,b=(S2||S).xy(q);return "A"+r*k+" "+r*k+" 0 0 "+sweep+" "+b[0]+" "+b[1]}
+var LANE='stroke="var(--lane)" stroke-width="2"',OFF='stroke="var(--lane)" stroke-width="2" stroke-dasharray="6 5"';
+function way(d,c){return path(d,'stroke="var(--'+c+')" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 9"')}
+function dot(p,S2){var q=(S2||S).xy(p);return '<circle cx="'+q[0]+'" cy="'+q[1]+'" r="7" fill="var(--paper)" stroke="var(--lane)" stroke-width="2"/>'}
+var CURVE=M([0,0])+L(P)+arc(P,3,1,Q)+L([10,-10]);
+var SQUARE=M([0,0])+L([10,0])+L([10,-10]);
+function square(){return path(SQUARE,LANE)+dot([0,0])+dot([10,0])+dot([10,-10])}
+function curved(){return path(M(P)+L([10,0])+L(Q),OFF)+path(CURVE,LANE)+dot([0,0])+dot(P)+dot(Q)+dot([10,-10])}
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+function note(p,ko,en,o){return S.text(p,t(ko,en),o||{anchor:"start"})}
+
+/* Two lanes of the 50-robot layout, joined by half circles at both ends. */
+var T=PK.stage({nodes:{},scale:34,pad:30,view:[2,22,10,30.5]});
+function tm(p){var q=T.xy(p);return "M"+q[0]+" "+q[1]}
+function tl(p){var q=T.xy(p);return "L"+q[0]+" "+q[1]}
+var UD=tm([4,24.5])+arc(null,2,0,[8,24.5],T),UU=tm([8,28])+arc(null,2,0,[4,28],T);
+function arrow(p,down){var q=T.xy(p),d=down?1:-1;return '<path d="M'+q[0]+' '+(q[1]+7*d)+'l-6 '+(-11*d)+'h12z" fill="var(--lane)"/>'}
+function loop(){
+  return path(tm([4,28])+tl([4,24.5]),LANE)+path(tm([8,24.5])+tl([8,28]),LANE)+path(UD,LANE)+path(UU,LANE)+
+    arrow([4,26.2],true)+arrow([8,26.2],false)+
+    [[4,24.5],[4,28],[8,24.5],[8,28]].map(function(p){return dot(p,T)}).join("")+
+    T.text([4,24.5],"n00006",{dx:-36,dy:5,cls:"nid"})+T.text([8,24.5],"n00030",{dx:36,dy:5,cls:"nid"})+
+    T.text([4,28],"n00007",{dx:-36,dy:5,cls:"nid"})+T.text([8,28],"n00031",{dx:36,dy:5,cls:"nid"});
+}
+
+/* Drill times in seconds, out and back. */
+function times(){
+  var rows=[[t("직각(서서 돎)","Square (stops)"),19.7,20.6],[t("곡선 반경 1 m","Curve, radius 1 m"),18.4,19.2],[t("곡선 반경 2 m","Curve, radius 2 m"),16.7,16.8],[t("곡선 반경 3 m","Curve, radius 3 m"),15.7,15.8]];
+  var s="";
+  rows.forEach(function(r,i){
+    var y=18+i*40,w=r[2]*17;
+    s+='<text x="150" y="'+(y+16)+'" text-anchor="end">'+r[0]+'</text><rect x="162" y="'+y+'" width="'+w+'" height="22" rx="3" fill="var(--'+(i?"a":"g")+')"/>'+
+      '<text x="'+(170+w)+'" y="'+(y+16)+'">'+r[1]+"~"+r[2]+t("초"," s")+'</text>';
+  });
+  return '<svg viewBox="0 0 640 180" role="img" aria-label="'+t("직각과 곡선의 주행 시간 비교","Driving time: square corner against curves")+'">'+s+'</svg>';
+}
+
+var steps=[
+[["모서리를 곡선으로 바꿔 그립니다","Draw the corner as a curve"],
+ ["지도 편집기에서 모서리를 고르고 반경을 넣으면 접점과 곡선이 생깁니다. 손으로 점을 끌어 모양을 다듬을 수도 있습니다.","In the map editor, pick a corner and give a radius: the touching spots and the curve are made for you. The shape can also be adjusted by dragging points."],
+ function(){return S.svg(curved()+path(M([7,-3])+L(P),OFF)+note([7.2,-2],"반경 3 m","radius 3 m")+A([1,0],{heading:0}),t("모서리를 반경 3 m 곡선으로 바꾼 장면","The corner drawn as a curve of radius 3 m"))}],
+[["곡선 모양 그대로 검사합니다","The curve is checked as a curve"],
+ ["지도를 현장에 적용하기 전에 길이, 벽, 다른 길과의 겹침, 너무 급한 곳을 곡선 모양대로 봅니다. 곡선을 직선으로 셈하지 않습니다.","Before the map goes live, length, walls, crossing lanes and too-tight bends are checked along the curve itself, not along a straight line between its ends."],
+ function(){return S.svg(curved()+S.zone(4.5,-5,8,-2,t("설비","Machine"),"g")+note([10.4,-1],"벽 · 다른 길","walls, lanes")+note([10.4,-2],"겹침 없음","no overlap"),t("곡선이 설비와 겹치지 않는지 검사하는 장면","Checking that the curve does not run into equipment"))}],
+[["곡선을 탈 수 있는 로봇에게만 곡선 길을 줍니다","Only robots that can follow curves get them"],
+ ["A는 곡선을 따를 줄 안다고 알린 로봇입니다. 그렇게 알리지 않은 B에게는 곡선을 닫고, 모서리를 남겨 두었다면 직각 길로 보냅니다.","A has said it can follow curves. B has not, so curves are closed to it and, where the corner was kept, it is sent the square way."],
+ function(){return S.svg(path(SQUARE,LANE)+path(M(P)+arc(P,3,1,Q),LANE)+dot([0,0])+dot(P)+dot([10,0])+dot(Q)+dot([10,-10])+
+   '<g transform="translate(0,6)">'+way(SQUARE,"b")+'</g><g transform="translate(0,-4)">'+way(CURVE,"a")+'</g>'+A([4.5,0],{heading:0})+B([1,0],{heading:0})+note([10.4,.3],"B는 직각 길","B: square way"),t("A는 곡선으로, B는 직각 길로 가는 장면","A takes the curve and B the square way"))}],
+[["로봇은 곡선 앞에서 미리 늦추고 서지 않고 돕니다","The robot slows early and turns without stopping"],
+ ["급할수록 느리게 달립니다. 옆 방향 가속 0.5 m/s² 기준으로 반경 1 m는 약 0.7, 2 m는 1.0, 3 m는 1.2 m/s 안쪽입니다. 직선과 곡선이 만나는 곳에서는 조금 일찍 방향을 틀어 길에서 벗어나지 않게 합니다.","The tighter the bend, the slower it drives: at 0.5 m/s² sideways, at most about 0.7 m/s for radius 1 m, 1.0 for 2 m, 1.2 for 3 m. Where a straight meets a curve it starts turning a little early, so it stays on the lane."],
+ function(){return S.svg(curved()+A([9.12,-.88],{heading:-45})+note([1.5,1],"빠르게","fast")+note([10.4,0],"늦춰서 1.2 m/s 안쪽","slower: up to 1.2 m/s")+note([10.4,-6],"다시 빠르게","fast again"),t("A가 속도를 줄여 곡선을 도는 장면","A slows down and drives round the curve"))}],
+[["시험에서 잰 시간","Times measured in the drill"],
+ ["같은 10 m와 10 m 길을 시뮬레이터 로봇이 달린 시간입니다(최고 속도 약 1.5 m/s). 반경 3 m에서는 직각보다 약 5분의 1 짧았습니다.","Time for simulated robots to drive the same 10 m plus 10 m (top speed about 1.5 m/s). With radius 3 m it was about one fifth shorter than the square corner."],
+ times],
+[["나란한 두 통로의 끝도 반원으로 잇습니다","Ends of side-by-side lanes join with half circles"],
+ ["50대 시험 배치에서는 4 m 떨어진 두 통로를 반경 2 m 반원으로 잇습니다. A는 서지 않고 한 바퀴를 돕니다.","In the 50-robot test layout, two lanes 4 m apart are joined by half circles of radius 2 m. A drives the whole loop without stopping."],
+ function(){return T.svg(loop()+way(tm([4,26.8])+tl([4,24.5])+arc(null,2,0,[8,24.5],T)+tl([8,27]),"a")+T.robot([4,27],"a","A",{heading:-90}),t("두 통로를 반원으로 이은 배치를 A가 도는 장면","A drives a loop of two lanes joined by half circles"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=S.svg(square()+way(SQUARE,"a")+A([10,0],{wait:1,heading:0})+
+    path(M([11.2,0])+arc(null,1.2,1,[10,-1.2]),'stroke="var(--fg)" stroke-width="2"')+
+    '<path d="M'+(xy([10,-1.2])[0]-6)+' '+xy([10,-1.2])[1]+'l10 -8v13z" fill="var(--fg)"/>'+
+    note([11.3,.6],"서서 돕니다","stops and turns"),t("A가 직각 모서리에서 멈춰 도는 장면","A stops at the square corner to turn"));
+  var g=S.robot([1.5,0],"g","B",{wait:1});
+  document.getElementById("fig-limit").innerHTML=S.svg(curved().replace(OFF,'stroke="none"')+S.cross([9.12,-.88])+S.octagon([xy([1.5,0])[0],xy([1.5,0])[1]-32])+g+
+    note([10.4,-.6],"곡선 말고 길 없음","no way but the curve"),t("곡선을 못 타는 B가 갈 길이 없어 서 있는 장면","B cannot drive curves and has no way to go"));
+});
+})();
+</script>
+</body>
+</html>

@@ -149,6 +149,8 @@
 | `04_implementation/milestone_registry.md` | 목록 문서 | 중간 | 중간 완료 지점 인덱스 |
 | `04_implementation/review_checklist.md` | 기준 본문 | 낮음~중간 | 품질 검토 기준 |
 | `04_implementation/task_registry.md` | 목록 문서 | 높음 | 활성 실행 단위 인덱스 |
+| `04_implementation/execution_plan.md` | 기준 본문 | 낮음~중간 | 남은 일을 묶음으로 고치고 시험하는 순서와 횟수의 상한 (#621 신설 · Master 요청). 묶음을 닫을 때 §6 표 갱신 |
+| `04_implementation/remaining_work.md` | 목록 문서 | 높음 | 미완료 TASK 의 남은 항목(마일스톤 → TASK → 항목 · 묶음 번호) · 끝난 줄은 지움 · 상태의 정본은 `task_registry.md` (#621 신설) |
 | `04_implementation/templates/milestone_template.md` | 템플릿 | 낮음 | 직접 운영 금지 |
 | `04_implementation/templates/task_template.md` | 템플릿 | 낮음 | 직접 운영 금지 |
 

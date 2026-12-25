@@ -108,6 +108,14 @@
       "system": "시스템",
       "other": "기타"
     },
+    "queue": {
+      "behind": "{{count}}대가 줄지어 대기",
+      "ring": "{{count}}대가 서로 기다려 막힘",
+      "front": "맨 앞 {{robot}}",
+      "frontAlarm": "{{grade}} 알람",
+      "frontNoAlarm": "알람 없음",
+      "longest": "최장 {{time}}"
+    },
     "recovery": {
       "Manual": "현장 조치 필요",
       "Auto": "자동 복귀 대기"

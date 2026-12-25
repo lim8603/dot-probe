@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-15_세우지 말고 늦추기</title>
+<meta name="claude:search" content="앞이 막힐 로봇에게 관제가 속도 상한을 내려, 섰다가 다시 출발하지 않고 천천히 다가오게 하는 규칙을 그림으로 설명합니다. 기본은 꺼져 있으며, 켰을 때의 동작과 풀리지 않는 경우를 확인합니다. AMR 속도 상한 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-15 · 상태: 구현(기본 꺼짐) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-15 · Status: built, off by default · based on the code of 2026-12-25</p>
+<h1 data-l="ko">세우지 말고 늦춘다</h1>
+<h1 data-l="en">Slow it down instead of stopping it</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">B는 느린 A를 뒤따릅니다. B는 허가받은 곳까지 빠르게 달려가 서고, A가 조금 가면 다시 출발합니다. 이렇게 서고 출발하기를 되풀이합니다. 바퀴와 구동부가 닳고 짐이 흔들립니다.</p>
+<p data-l="en">B follows the slower A. B drives fast to the end of what it was allowed, stops, and sets off again when A has moved a little. It stops and starts over and over, wearing wheels and drives and shaking the load.</p>
+<p class="legend" data-l="ko">지점 위치와 속도는 시험 장면의 값입니다(지점 간격 4 m, 일방통행).</p>
+<p class="legend" data-l="en">Positions and speeds are those of a test scene (spots 4 m apart, one-way).</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<p data-l="ko">이 기능은 만들어져 있지만 <b>기본은 꺼져 있습니다</b>. 현장 설정에서 켜야 아래처럼 동작합니다. 끄면 1번 그림 그대로입니다.</p>
+<p data-l="en">This is built but <b>off by default</b>. It works as below only when a site turns it on. Otherwise robots behave as in figure 1.</p>
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">빗금 테두리 = 로봇이 차지한 자리 · 점선 테두리 = 미리 잡은 자리(달려도 되는 곳) · ‖ = 기다리는 중 · 속도 숫자 옆 「상한」 = 관제가 내린 최고 속도</p>
+<p class="legend" data-l="en">Hatched ring = spot held · dashed ring = spot reserved (allowed to drive) · ‖ = waiting · "cap" next to a speed = top speed set by the fleet manager</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 앞 로봇이 서 있다</h3>
+<h3 data-l="en">Not solved: the robot ahead is standing</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">A가 언제 비킬지 알 수 없으면 상한을 걸지 않습니다. B는 달려가서 섭니다. 제자리에서 도는 경우만 예외로 셈합니다. A의 상태 보고가 끊긴 때, 구역 차례를 기다리는 때, 두 로봇이 마주 본 때도 걸지 않습니다.</p>
+<p data-l="en">If the fleet manager cannot tell when A will move, it sets no cap and B drives up and stops. Turning on the spot is the one exception it can work out. It also sets no cap when A has gone silent, when B waits for its turn at a zone, or when two robots face each other.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">미리 받은 길이 짧아, 아주 느리게 가도 끝에 닿아 서는 일이 많습니다. 더 멀리 앞에서 늦추는 기능은 만들지 않기로 했습니다.</li>
+<li data-l="en">The allowed stretch is short, so B often reaches its end and stops even while creeping. Slowing further ahead was decided against.</li>
+<li data-l="ko">상한을 받을 수 있는 새 로봇 소프트웨어에만 보냅니다. 예전 소프트웨어와 VDA5050 로봇에는 보내지 않습니다.</li>
+<li data-l="en">It is sent only to robots with software new enough to take it. Older software and VDA5050 robots get none.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">시뮬레이션에서 길 위의 교통 정지는 약 9~15 % 줄었지만(다시 출발한 횟수 전체로는 5 % 이하), 처리량은 늘지 않았습니다. 그래서 기본을 꺼 두었습니다.</li>
+<li data-l="en">In simulation, traffic stops on the way fell by about 9 to 15 % (all restarts by 5 % or less), but throughput did not rise. That is why it is off.</li>
+<li data-l="ko">0.2 m/s로 기어가는 동작은 실물 로봇에서 확인하지 않았습니다.</li>
+<li data-l="en">Creeping at 0.2 m/s has not been checked on a real robot.</li>
+<li data-l="ko">상한은 늦추기만 하고 안전 장치가 아닙니다. 따르지 않는 로봇은 알람을 올리고 상한 대상에서 뺍니다.</li>
+<li data-l="en">A cap only slows a robot; it is not a safety device. A robot that ignores it raises an alarm and gets no more caps.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+/* Test scene: a one-way line of nodes 4 m apart. */
+function line(){
+  var nodes={},links=[],labels={};
+  for(var i=0;i<8;i++){nodes["N"+i]=[4*i,0];labels["N"+i]=[0,40];if(i)links.push(["N"+(i-1),"N"+i]);}
+  return PK.stage({nodes:nodes,links:links,labels:labels,scale:20,pad:40,view:[0,-1,28,3]});
+}
+var WAIT={wait:1};
+/* a = [x, node held, reserved], b likewise; notes over each robot. */
+function pair(aX,aHold,aResv,bX,bHold,bResv,noteA,noteB,bOpt,aOpt,label){
+  var S=line(),s=S.graph();
+  aResv.forEach(function(n){s+=S.resv(n,"a")});
+  bResv.forEach(function(n){s+=S.resv(n,"b")});
+  aHold.forEach(function(n){s+=S.hold(n,"a")});
+  bHold.forEach(function(n){s+=S.hold(n,"b")});
+  s+=S.robot([aX,0],"a","A",aOpt)+S.robot([bX,0],"b","B",bOpt);
+  if(noteA)s+=S.text([aX+2,0],noteA,{dy:-34,c:"a"});
+  if(noteB)s+=S.text([bX,0],noteB,{dy:-34,c:"b"});
+  return S.svg(s,label);
+}
+/* Speed of B over time, off and on: the shape only. */
+function curve(){
+  var S=PK.stage({nodes:{},view:[0,0,640,210],scale:1,pad:0});
+  function box(y,title,path,c){
+    return '<path d="M90 '+(y-60)+'V'+y+'H610" stroke="var(--lane)" fill="none"/><text x="20" y="'+(y-30)+'">'+title+'</text>'+
+      '<path d="'+path+'" fill="none" stroke="var(--'+c+')" stroke-width="3"/>';
+  }
+  var off="M90 80",i;
+  for(i=0;i<5;i++){var x=90+i*102;off+="L"+(x+16)+" 30H"+(x+40)+"L"+(x+62)+" 80H"+(x+102);}
+  return S.svg(box(80,t("끔","Off"),off,"b")+box(170,t("켬","On"),"M90 170L112 134H610","b")+
+    '<text x="610" y="194" text-anchor="end" class="nid">'+t("시간 →","time →")+'</text><text x="90" y="14" class="nid">'+t("B의 속도","B's speed")+'</text>',
+    t("끄면 B의 속도가 0과 최고를 오가고, 켜면 일정하게 유지됨","Off, B's speed swings between zero and full; on, it stays steady"));
+}
+function crossing(){
+  var S=PK.stage({
+    nodes:{W0:[0,0],W1:[4,0],X:[8,0],E1:[12,0],S1:[8,-4],N1:[8,4]},
+    links:[["W0","W1"],["W1","X"],["X","E1"],["S1","X"],["X","N1"]],
+    scale:24,pad:45,labels:{W0:[0,36],W1:[0,36],X:[-26,-20],E1:[0,36],S1:[32,5],N1:[32,5]}
+  });
+  return S.svg(S.graph()+S.resv("W1","b")+S.hold("X","a")+S.resv("N1","a")+S.robot("X","a","A")+S.robot([2,0],"b","B")+
+    S.text([2,0],t("B 상한","B capped"),{dy:-34,c:"b"}),t("교차 지점을 A가 지나는 동안 B가 천천히 다가옴","B comes slowly while A crosses the junction"));
+}
+function creep(){
+  return pair(14,["N3"],["N4","N5","N6","N7"],6,["N1"],["N2"],t("A 아주 느림","A very slow"),t("상한 0.2","cap 0.2"),null,null,
+    t("B가 0.2 m/s로 다가와 허가 끝에서 섬","B creeps at 0.2 m/s and stops at the end of its release"));
+}
+
+var steps=[
+[["B가 갈 수 있는 곳은 N2까지","B may drive only up to N2"],
+ ["N3은 A가 다음 지점에 닿을 때까지 A의 것입니다. 상한이 없으면 B는 N2까지 최고 2 m/s로 달려가 섭니다.","N3 stays A's until A reaches the next spot. Without a cap, B drives to N2 at up to 2 m/s and stops."],
+ function(){return pair(14,["N3"],["N4","N5","N6","N7"],2,["N0"],["N1","N2"],"A 0.5 m/s",t("B 최고 2.0","B top 2.0"),null,null,t("B가 N2까지만 허가받고 A를 뒤따름","B is released up to N2 behind A"))}],
+[["관제가 A가 비우는 시각을 셈합니다","The fleet manager works out when A clears"],
+ ["A는 2 m를 0.5 m/s로 가면 N3을 놓습니다. 4초에 통신 지연 0.6초를 더해 4.6초 뒤입니다.","A lets go of N3 after 2 m at 0.5 m/s: 4 s, plus 0.6 s for the radio delay, so in 4.6 s."],
+ function(){return pair(14,["N3"],["N4","N5","N6","N7"],2,["N0"],["N1","N2"],t("2 m 남음","2 m to go"),t("6 m 남음","6 m to go"),null,null,t("A는 2 m, B는 6 m 남음","A has 2 m to go, B has 6 m"))}],
+[["그때 닿을 속도를 상한으로 내립니다","The cap makes B arrive just then"],
+ ["6 m를 4.6초에 가면 되므로 상한은 1.3 m/s입니다. B의 최고 속도의 90 % 이상이면 걸지 않습니다. A가 느릴수록 상한은 낮아집니다.","6 m in 4.6 s gives a cap of 1.3 m/s. No cap is set if it would be 90 % of B's top speed or more. The slower A is, the lower the cap."],
+ function(){return pair(14,["N3"],["N4","N5","N6","N7"],2,["N0"],["N1","N2"],"A 0.5 m/s",t("상한 1.3","cap 1.3"),null,null,t("B에게 상한 1.3 m/s","B is capped at 1.3 m/s"))}],
+[["B는 서지 않고 따라갑니다","B follows without stopping"],
+ ["B가 닿기 전에 갈 수 있는 곳이 늘어납니다. 상한은 필요 없는 상태가 2초 이어지면 풉니다. 앞 로봇이 0.4 m/s인 다른 시험에서는 다시 출발이 10번에서 0번이 되었고 도착은 0.8초 늦었습니다.","B's allowed stretch grows before B reaches the end. The cap is lifted after 2 s of not being needed. In another test, with the robot ahead at 0.4 m/s, restarts went from 10 to 0 and B arrived 0.8 s later."],
+ function(){return curve()}],
+[["교차 지점에서도 같습니다","The same at a crossing"],
+ ["뒤따르는 경우만이 아닙니다. 다른 로봇이 지나는 지점이나 좁은 통로 앞에서 기다려야 할 때도 같은 규칙입니다.","Not only when following. The same rule applies when waiting for another robot to cross a spot or leave a narrow lane."],
+ function(){return crossing()}],
+[["너무 낮게는 내리지 않습니다","There is a lowest cap"],
+ ["상한은 0.2 m/s 아래로 내리지 않습니다. 그래도 못 맞추면 B는 끝에서 섭니다. 오래 서면 정지 알람이 평소처럼 뜹니다.","A cap never goes below 0.2 m/s. If that is still too fast, B stops at the end. A long stand raises the usual stall alarm."],
+ function(){return creep()}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=pair(14,["N3"],["N4","N5","N6","N7"],8,["N2"],[],"A 0.5 m/s",t("또 섬","stops again"),WAIT,null,t("B가 N2에 서서 A를 기다림","B stands at N2 waiting for A"));
+  document.getElementById("fig-limit").innerHTML=pair(14,["N3","N4"],[],8,["N2"],[],t("A 서 있음","A standing"),t("상한 없음","no cap"),WAIT,WAIT,t("A가 서 있어 B에게 상한이 없고 B가 섬","A stands, B gets no cap and stops"));
+});
+})();
+</script>
+</body>
+</html>
