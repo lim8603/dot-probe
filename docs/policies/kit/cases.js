@@ -111,6 +111,13 @@
   var L31 = stage({ nodes: { N3: [0, 0], G: [-4, 0], N1: [4, 4], CH: [4, -4], X: [8, -4], W2: [8, 4], Y: [4, 8] }, links: [["N1", "Y", "two"], ["N3", "N1", "two"], ["N3", "CH", "two"], ["CH", "X", "two"], ["N3", "G", "two"], ["N1", "W2", "two"]], scale: 24, pad: 38, ring: 20, view: [-4, -5, 8, 8], labels: { N3: [0, 38], G: [0, 38], N1: [26, -12], CH: [22, -12], X: [34, 5], W2: "none", Y: [22, 5] } });
   function zone31(c) { return named(L31, [2, -5, 6, 5], c, [2.4, 0.5]); }
 
+  /* merge_beside_a_link_with_a_way_aside, from 6.5 m up the 16 m link to M: its start is below the drawing. */
+  var L33 = stage({ nodes: { M: [0, 16], V: [5.25, 12], W: [1.25, 12], D: [5.25, 8], O: [0, 20], P: [0, 24], Q: [8, 20] }, links: [["V", "W"], ["W", "M"], ["M", "O"], ["O", "P"], ["O", "Q"], ["W", "D"], ["D", "V", "two"]], scale: 19, pad: 32, ring: 18, view: [-1, 6.5, 8.5, 24], labels: { M: [-38, 5], V: [28, 5], W: [22, -16], D: [28, 5], O: [-26, 5], P: [-30, 5], Q: [0, 38] } });
+  L33.net = function () {
+    var from = L33.xy([0, 6.5]), to = L33.xy("M"), head = L33.xy([0, 13.6]);
+    return '<path d="M' + from.join(" ") + "L" + to.join(" ") + '" stroke="var(--lane)" stroke-width="2"/><path d="M' + head.join(" ") + 'l6 12h-12z" fill="var(--lane)"/>' + L33.graph() + L33.parking("D");
+  };
+
   var TP = {
     "TP-01": ["마주 선 두 대", "Two robots face to face"], "TP-02": ["갈 만큼만 길 내주기", "Only as much way as needed"], "TP-03": ["한 자리에 한 대", "One robot to a spot"],
     "TP-04": ["양방향 통로 한 방향", "A two-way lane, one way at a time"], "TP-05": ["교차로 들어가는 조건", "Entering a junction"], "TP-06": ["길이 막히면 돌아간다", "Taking another way"],
@@ -281,7 +288,14 @@
       sees: ["B만 한 번 물러나고, 두 대 모두 끝까지 갑니다. A는 X에, B는 G에 도착합니다.", "B alone backs off, once, and both drive to the end: A to X and B to G."],
       figBad: function () { return draw(L31, zone31("B") + L31.graph() + L31.parking("W2") + L31.waits("N3", [4, -1.6], -26) + L31.waits("N1", "N3", 34) + R(L31, "N3", "a", WAIT) + R(L31, "N1", "b", WAIT), t("A는 구역을, B는 N3을 기다리는 장면", "A waits for the zone and B for N3")); },
       figOk: function () { return draw(L31, zone31() + L31.graph() + L31.parking("W2") + L31.path(["N3", "CH", "X"], "a", 0, 1) + R(L31, "X", "a") + R(L31, "G", "b"), t("A는 X에, B는 G에 도착한 장면", "A at X and B at G")); },
-      tp: "TP-01", test: "a_ring_of_a_zone_wait_and_a_node_wait_gives_way" }
+      tp: "TP-01", test: "a_ring_of_a_zone_wait_and_a_node_wait_gives_way" },
+    { id: "33", title: ["길 위에 멈춘 로봇과 그 옆 로봇이 서로를 기다림", "A robot stopped on a link and the one beside it, each waiting for the other"], ledger: "링크 위에 선 로봇과 그 옆 노드의 로봇",
+      bad: ["두 대가 같은 순간에 허가를 받아, A는 M으로 가는 길에 들어서고 B는 그 길 옆 W에 섰습니다. A는 옆의 B와 너무 가까워 멈췄고, B는 A가 잡아 둔 M을 기다립니다. A는 길 한가운데라 다른 곳으로 보낼 수 없고, B에게는 비키라고 하지 않았습니다.", "Let on at the same moment, A set out on the way to M and B came to W beside it. A stopped, too close to B, and B waits for M, which A has reserved. A is part-way along and can be sent nowhere else, and B was never asked to move."],
+      rule: ["한 대가 길에 들어서면 그 길을 바로 잡아, 옆자리로 다른 로봇을 들이지 않습니다. 그래도 이렇게 서면 옆의 로봇이 대기 자리 D로 비킵니다.", "A robot let onto a link holds it at once, so no other is let in beside it. If two still stop like this, the one beside backs off to the waiting spot D."],
+      sees: ["두 대를 함께 보내도, B가 나중에 W에 나타나도 두 대 모두 끝까지 갑니다. A는 P에, B는 Q에 도착합니다.", "Sent together, or with B turning up at W later, both drive to the end: A to P and B to Q."],
+      figBad: function () { return draw(L33, L33.net() + L33.path([[0, 8.6], "M"], "a") + L33.resv("M", "a") + L33.waits([0, 8.6], "W", -26) + L33.waits("W", "M", -34) + R(L33, [0, 8.6], "a", WAIT) + R(L33, "W", "b", WAIT), t("A는 길 위에서 B 때문에, B는 W에서 M 때문에 선 장면", "A is stopped on the link by B, and B waits at W for M")); },
+      figOk: function () { return draw(L33, L33.net() + L33.path([[0, 6.5], "P"], "a", 0, 1) + R(L33, "P", "a") + R(L33, "Q", "b"), t("A는 P에, B는 Q에 도착한 장면", "A at P and B at Q")); },
+      tp: "TP-01", test: ["a_robot_beside_the_link_of_one_stopped_on_it_gives_way", "two_let_on_in_one_tick_do_not_meet_beside_a_link"] }
   ];
 
   function two(v) { return t(v[0], v[1]); }
@@ -291,7 +305,7 @@
     var byId = {};
     CASES.forEach(function (c) { byId[c.id] = c; });
     var list = "";
-    for (var i = 1; i <= 32; i++) {
+    for (var i = 1; i <= 33; i++) {
       var id = (i < 10 ? "0" : "") + i, c = byId[id], d = DRAWN[id];
       list += '<span><span class="id">TC-' + id + "</span>" + (c ? '<a href="#tc-' + id + '">' + two(c.title) + "</a>" : '<a href="' + d[2] + '.html">' + t(d[0], d[1]) + "</a> · <span style=\"white-space:nowrap\">" + t("정책 ", "policy ") + d[2] + "</span>") + "</span>";
     }
@@ -300,7 +314,7 @@
       return '<section class="card case" id="tc-' + c.id + '"><h2><span class="id">TC-' + c.id + "</span>" + two(c.title) + "</h2>" +
         '<div class="pair"><div><span class="tag bad">✕ ' + t("막히던 모양", "How it got stuck") + "</span>" + c.figBad() + "<p>" + two(c.bad) + "</p></div>" +
         '<div><span class="tag ok">✓ ' + t("지금", "Now") + "</span>" + c.figOk() + "<p>" + two(c.rule) + "</p><p>" + two(c.sees) + "</p></div></div>" +
-        '<p class="legend src">' + t("정책: ", "Policy: ") + page(c.tp) + " · " + t("시험: ", "Test: ") + "<code>" + c.test + "</code> · " + t("목록의 이름: ", "Catalogue name: ") + c.ledger + "</p></section>";
+        '<p class="legend src">' + t("정책: ", "Policy: ") + page(c.tp) + " · " + t("시험: ", "Test: ") + [].concat(c.test).map(function (n) { return "<code>" + n + "</code>"; }).join(" · ") + " · " + t("목록의 이름: ", "Catalogue name: ") + c.ledger + "</p></section>";
     }).join("");
     if (location.hash.indexOf("#tc-") === 0) { var at = document.getElementById(location.hash.slice(1)); if (at) at.scrollIntoView(); }
   });
