@@ -186,7 +186,7 @@ impl FleetCore {
         }
     }
 
-    /// One reading: every localized robot adds to where it stands or drives
+    /// One reading: every robot not gone silent adds to where it stands or drives
     /// and to the nodes its route has yet to pass, and every zone robots wait
     /// for adds to the ways into it.
     fn read_the_way(&self, world: &WorldContext, inputs: &[RobotInput], now: u64) -> Busyness {
@@ -200,7 +200,7 @@ impl FleetCore {
         let mut tally = Tally::default();
         let partners = world.node_pairs.partners();
 
-        for input in inputs.iter().filter(|i| i.localized && !i.silent) {
+        for input in inputs.iter().filter(|i| !i.silent) {
             let robot = input.robot_id;
             let node = self.spots.get(&robot).and_then(|spot| spot.node.as_deref());
             let on_links = self
@@ -652,6 +652,30 @@ mod tests {
         assert!(!bound.contains(&"A"), "{bound:?}");
         assert!(bound.contains(&"M"), "{bound:?}");
         assert!(bound.contains(&"B"), "{bound:?}");
+    }
+
+    /// A robot that stands still and no longer knows where it is is in the way
+    /// where it stands as any other is.
+    #[test]
+    fn a_reading_counts_a_robot_no_longer_localized() {
+        let mut core = core_with_a_way_round();
+        let robot = input(Uuid::new_v4(), 10.0, 0.0, false);
+        let lost = RobotInput {
+            position: (0.0, 0.0),
+            localized: false,
+            last_place: robot.place(),
+            ..robot.clone()
+        };
+        let mut read = |robot: &RobotInput| {
+            core.read_spots(std::slice::from_ref(robot));
+            let world = core.world.as_ref().expect("a world");
+            core.read_the_way(world, std::slice::from_ref(robot), 0)
+                .ms
+                .nodes
+        };
+        let nodes = read(&robot);
+        assert!(!nodes.is_empty());
+        assert_eq!(read(&lost), nodes);
     }
 
     /// Each robot adds to the nodes its route has yet to pass, and no place

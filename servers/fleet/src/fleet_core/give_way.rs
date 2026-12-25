@@ -107,7 +107,8 @@ impl FleetCore {
             let standing = self
                 .world
                 .as_ref()
-                .and_then(|w| w.node_at(input.position.0, input.position.1))
+                .zip(input.place())
+                .and_then(|(w, (x, y))| w.node_at(x, y))
                 .map(str::to_owned);
             let clears = |world: &WorldContext, n: &RouteNode| {
                 let at = (n.position.x, n.position.y);
@@ -235,7 +236,6 @@ impl FleetCore {
                 continue;
             };
             if now.saturating_sub(*since) < FIELD_STOP_PUSH_AFTER_MS
-                || !input.localized
                 || !self.routes.contains_key(&input.robot_id)
             {
                 continue;
@@ -245,10 +245,10 @@ impl FleetCore {
             };
             let nearest = inputs
                 .iter()
-                .filter(|other| other.robot_id != input.robot_id && other.localized)
+                .filter(|other| other.robot_id != input.robot_id)
                 .filter_map(|other| {
                     field
-                        .ahead(other.position, body_reach(other))
+                        .ahead(other.place()?, body_reach(other))
                         .map(|along| (along, other))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -270,7 +270,7 @@ impl FleetCore {
     /// link to the next node of its route runs where the robot is, as its
     /// fields reach the way it drives there, along a curve too, and as it may
     /// drive backwards; else toward that node, or the way it faces when it
-    /// says no next node or stands on it.
+    /// says no next node or stands on it. `None` while it is not localized.
     ///
     /// `None` until the robot reports the task its route is for: its next
     /// node is an index into the route of the task it reports, and read into
@@ -281,7 +281,7 @@ impl FleetCore {
         if input.reported_executing != Some(head.task) {
             return None;
         }
-        let from = input.position;
+        let from = input.place_now()?;
         let route = self.routes.get(&input.robot_id);
         let said_next = self.said_next(input);
         let along_link = said_next
@@ -558,10 +558,9 @@ impl FleetCore {
             if self.at_port_work(input) {
                 return None;
             }
-            let (x, y) = input.position;
             // Beside the link it is held short of, a robot stands in the way off
             // a node too: on a link with no route, as one left there by a cancel.
-            let at = world.node_at(x, y);
+            let at = input.place().and_then(|(x, y)| world.node_at(x, y));
             let beside = matches!(wait.kind, WaitKind::Shadow(_));
             // One waiting to set off along a link holds the nodes at its ends.
             let setting_off = at.is_none() && self.waits_to_set_off(*holder);
@@ -807,7 +806,9 @@ impl FleetCore {
         ) else {
             return false;
         };
-        world.node_at(input.position.0, input.position.1) == Some(change.node.as_str())
+        input
+            .place()
+            .is_some_and(|(x, y)| world.node_at(x, y) == Some(change.node.as_str()))
     }
 
     /// The way `input`'s robot would drive to `node` keeping off `off`.
@@ -842,10 +843,9 @@ impl FleetCore {
         inputs: &[RobotInput],
         ring: &[Uuid],
     ) -> bool {
-        let Some(world) = self.world.as_ref() else {
+        let Some((world, (x, y))) = self.world.as_ref().zip(input.place()) else {
             return false;
         };
-        let (x, y) = input.position;
         let window = world.release_window(route, 0);
         let ahead = world
             .route_entries(route, x, y, &world.zones_of(x, y), 0, window)
@@ -858,11 +858,8 @@ impl FleetCore {
             inputs
                 .iter()
                 .filter(|other| in_ring(&other.robot_id))
-                .any(|other| {
-                    world
-                        .zones_of(other.position.0, other.position.1)
-                        .contains(&zone)
-                })
+                .filter_map(RobotInput::place)
+                .any(|(x, y)| world.zones_of(x, y).contains(&zone))
         };
         let let_into = |zone: &str| {
             self.traffic_waits
@@ -927,7 +924,8 @@ impl FleetCore {
         let at = self
             .world
             .as_ref()
-            .and_then(|w| w.node_at(input.position.0, input.position.1))
+            .zip(input.place())
+            .and_then(|(w, (x, y))| w.node_at(x, y))
             .map(str::to_owned);
         let clear = |world: &WorldContext, n: &RouteNode| {
             at.as_deref() != Some(n.id.as_str())

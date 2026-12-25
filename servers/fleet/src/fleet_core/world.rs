@@ -452,8 +452,8 @@ impl WorldContext {
     /// it turns, and a robot off the node facing no link can set off for
     /// nothing.
     pub(super) fn turning_on_a_node(&self, input: &RobotInput) -> bool {
-        let (x, y) = input.position;
-        let Some(node) = self.node_at(x, y) else {
+        let at = input.place().and_then(|(x, y)| self.node_at(x, y));
+        let Some(node) = at else {
             return false;
         };
         let position = |id: &str| {
@@ -491,13 +491,15 @@ impl WorldContext {
 
     /// [`Self::starts`] for a move `bound` where it says, each with the start
     /// node of the link the robot leaves by it; `None` for the node it has
-    /// reached.
+    /// reached. None for a robot that is not localized: it sets off from nowhere.
     pub(super) fn exits(
         &self,
         input: &RobotInput,
         bound: Bound<'_>,
     ) -> Vec<(String, f64, Option<String>)> {
-        let (x, y) = input.position;
+        let Some((x, y)) = input.place_now() else {
+            return Vec::new();
+        };
         if let Some(node) = self.node_at(x, y) {
             return vec![(node.to_owned(), 0.0, None)];
         }
@@ -512,21 +514,28 @@ impl WorldContext {
             Some(Departure::AtNode(node)) => vec![(node, 0.0, None)],
             Some(Departure::OnLink(exits)) => exits
                 .into_iter()
-                .filter(|exit| self.may_drive_on(input, &exit.from, &exit.to, bound))
+                .filter(|exit| self.may_drive_on(input, (x, y), &exit.from, &exit.to, bound))
                 .map(|exit| (exit.to, exit.left, Some(exit.from)))
                 .collect(),
             None => Vec::new(),
         }
     }
 
-    /// Whether `input`'s robot, standing on the link `from` → `to`, may drive
+    /// Whether `input`'s robot, standing at `at` on the link `from` → `to`, may drive
     /// on to `to`: that stretch is the first of its route, so it obeys what a
     /// route on the link would. Not a curve a robot that does not follow curves
     /// is given ([`Self::closed_for`]), and into no zone a route keeps out of:
     /// a safety zone, or a restricted one `bound` does not let it into. A zone
     /// the robot stands in it may drive out of, and one behind it on the link is
     /// not in its way: only the stretch ahead counts.
-    fn may_drive_on(&self, input: &RobotInput, from: &str, to: &str, bound: Bound<'_>) -> bool {
+    fn may_drive_on(
+        &self,
+        input: &RobotInput,
+        (x, y): (f64, f64),
+        from: &str,
+        to: &str,
+        bound: Bound<'_>,
+    ) -> bool {
         let Some(link) = self
             .graph
             .links()
@@ -538,7 +547,6 @@ impl WorldContext {
         if link.trajectory.is_some() && !follows_curves(input) {
             return false;
         }
-        let (x, y) = input.position;
         // A robot that joins links follows the rest of the link; one that does
         // not drives straight at the node.
         let ahead = if joins_links(input) {

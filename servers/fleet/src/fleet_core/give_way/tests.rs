@@ -445,7 +445,8 @@ fn an_idle_robot_ahead_of_a_robot_stopped_on_its_field_is_moved_out_of_it() {
 }
 
 /// Left where they are: an idle robot behind the stopped one; one past a
-/// robot with work that stands nearer ahead, which is waited for; any
+/// robot with work, or one no longer localized, that stands nearer ahead, which is
+/// waited for; any
 /// robot ahead of one stopped on its field with no route, or of one whose
 /// field came clear in between and so has stood on it too short a time.
 #[test]
@@ -479,6 +480,10 @@ fn only_the_nearest_robot_ahead_idle_is_moved_out_of_a_field() {
         input(idle, 9.0, 0.0, true),
     ];
     assert!(after(&past_one_with_work, false).is_empty(), "past work");
+    let mut past_a_lost_one = past_one_with_work.clone();
+    past_a_lost_one[1].last_place = past_a_lost_one[1].place();
+    past_a_lost_one[1].localized = false;
+    assert!(after(&past_a_lost_one, false).is_empty(), "past a lost one");
     let ahead = [stopped.clone(), input(idle, 9.0, 0.0, true)];
     assert!(after(&ahead, true).is_empty(), "cleared in between");
     assert_eq!(after(&ahead, false).len(), 1, "the scene itself");

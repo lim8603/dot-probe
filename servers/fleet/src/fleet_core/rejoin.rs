@@ -42,8 +42,7 @@ impl FleetCore {
         let verdicts: Vec<(Uuid, Option<OffGraphText>)> = inputs
             .iter()
             .map(|input| {
-                let detail = self.world.as_ref().filter(|_| input.localized).and_then(|w| {
-                    let (x, y) = input.position;
+                let detail = self.world.as_ref().zip(input.place_now()).and_then(|(w, (x, y))| {
                     let tolerance = self.off_graph_tolerance(input);
                     // The network is no farther than its nearest node or a link
                     // passing near: within the tolerance of either, it is on the
@@ -116,13 +115,12 @@ impl FleetCore {
         let verdicts: Vec<(Uuid, Option<String>)> = inputs
             .iter()
             .map(|input| {
-                let judged = input.localized
-                    && input.run_state != RobotRunState::Working
+                let judged = input.run_state != RobotRunState::Working
                     && !self.off_graph.contains(&input.robot_id)
                     && !self.routes.contains_key(&input.robot_id);
-                let nearest = self.world.as_ref().filter(|_| judged).and_then(|world| {
+                let at = input.place_now().filter(|_| judged);
+                let nearest = self.world.as_ref().zip(at).and_then(|(world, (x, y))| {
                     (!world.can_set_off(input)).then(|| {
-                        let (x, y) = input.position;
                         world
                             .nearest_node(x, y)
                             .map_or_else(|| "-".to_owned(), |n| n.id.clone())
@@ -272,10 +270,10 @@ impl FleetCore {
     /// whichever way it goes, so no angle stops it. See ADR-107.
     fn rejoin_to(&self, input: &RobotInput, busy: &HashSet<Uuid>) -> Option<RejoinTo> {
         let world = self.world.as_ref()?;
+        let (x, y) = input.place_now()?;
         let announce = input.handover.announce.as_ref();
         let speaks = announce.is_some_and(RobotAnnounce::speaks_contract);
         if !speaks
-            || !input.localized
             || !input.automatic
             || !input.available
             || input.tripped
@@ -288,7 +286,6 @@ impl FleetCore {
         {
             return None;
         }
-        let (x, y) = input.position;
         let node = world.nearest_node(x, y)?;
         let (nx, ny) = (node.position.x, node.position.y);
         let distance = (nx - x).hypot(ny - y);
@@ -404,7 +401,7 @@ impl FleetCore {
         inputs: &[RobotInput],
         claimed: &mut BTreeSet<String>,
     ) -> Option<DispatchIntent> {
-        let from = inputs.iter().find(|i| i.robot_id == robot)?.position;
+        let from = inputs.iter().find(|i| i.robot_id == robot)?.place_now()?;
         claimed.insert(rejoin.node.clone());
         if let Some(world) = self.world.as_ref() {
             claimed.extend(
@@ -449,8 +446,11 @@ impl FleetCore {
         ) else {
             return true;
         };
-        let current = world.zones_of(input.position.0, input.position.1);
-        let zones = world.zones_on_way_in(&[node.to_owned()], 0, input.position, &current);
+        let Some(at) = input.place() else {
+            return false;
+        };
+        let current = world.zones_of(at.0, at.1);
+        let zones = world.zones_on_way_in(&[node.to_owned()], 0, at, &current);
         self.zones_kept_from(input, &zones, inputs).is_empty()
     }
 

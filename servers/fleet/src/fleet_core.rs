@@ -590,8 +590,7 @@ struct Lanes {
 #[derive(Debug, Clone, Copy)]
 struct DriveWatch {
     task: Option<Uuid>,
-    x: f64,
-    y: f64,
+    at: Option<(f64, f64)>,
     theta: f64,
     since_ms: u64,
 }
@@ -603,9 +602,10 @@ struct RouteHead {
     /// The task the route was planned for: a robot's word on how far it has got
     /// counts only for that task, not for one it reports a frame late.
     task: Uuid,
-    /// Where the robot stood when given the route. A robot that does not say how
-    /// far it has got drives from here straight to the route's first node.
-    from: [f64; 2],
+    /// Where the robot stood when given the route, or where it first said it did
+    /// after it. A robot that does not say how far it has got drives from here
+    /// straight to the route's first node.
+    from: Option<[f64; 2]>,
     /// Whether the robot has been seen past the route's first node: at it, or
     /// off the straight way to it by more than [`APPROACH_SLACK_M`]. Once seen, it
     /// stays so for the route.
@@ -1437,14 +1437,17 @@ pub struct RobotInput {
     /// Whether the latest report says it. While it does not, the last one said
     /// stands and [`SOC_UNKNOWN_CODE`] counts.
     pub battery_said: bool,
-    /// The robot's latest 2D position (metres) — used to snap to a route node
-    /// and to compute zone occupancy for per-hop traffic.
+    /// The 2D position (metres) in the robot's latest report, which means nothing
+    /// while the robot is not [`localized`](Self::localized). Read
+    /// [`place`](Self::place) or [`place_now`](Self::place_now) instead.
     pub position: (f64, f64),
-    /// Whether `position` means anything yet (`agvPosition.localized`).
-    /// A robot that has never localized is not standing at the origin; it is
-    /// nowhere the fleet can route from, which is why order admission checks it
-    /// (ADR-034 `PositionUnknown`).
+    /// Whether `position` means anything now (`agvPosition.localized`).
+    /// A robot that is not localized is nowhere the fleet can route from, which is
+    /// why order admission checks it (ADR-034 `PositionUnknown`).
     pub localized: bool,
+    /// Where the robot stood by its last localized report, or by what a restart
+    /// read back of it; `None` for one that never said. Read [`place`](Self::place).
+    pub last_place: Option<(f64, f64)>,
     /// Whether the robot reports holding still on a Pause. A restarted fleet
     /// reads it to take back the traffic holds it no longer remembers, so a
     /// later grant resumes the robot.
@@ -1596,6 +1599,27 @@ impl RouteAnswer {
 }
 
 impl RobotInput {
+    /// Where the fleet knows the robot to stand: where it last said it did while
+    /// localized. `None` for one that never did, which stands nowhere the fleet
+    /// knows, least of all at the origin.
+    ///
+    /// Whatever is kept from other robots for where this one stands is read from
+    /// here. A robot that lost its pose, starts up or is not heard has not moved for
+    /// that, and letting its place go would send another robot into it. See ADR-103.
+    #[must_use]
+    pub fn place(&self) -> Option<(f64, f64)> {
+        self.place_now().or(self.last_place)
+    }
+
+    /// Where the robot says it stands now; `None` while it is not localized.
+    ///
+    /// Whatever sets the robot itself off is read from here: a move from a place it
+    /// is no longer sure of could lead anywhere. See ADR-103.
+    #[must_use]
+    pub fn place_now(&self) -> Option<(f64, f64)> {
+        self.localized.then_some(self.position)
+    }
+
     /// The index of the last route node the robot says it holds a release up to,
     /// whatever distance it holds past it; `None` when it does not say. See
     /// ADR-103.
@@ -1929,9 +1953,9 @@ struct DrainReading {
     /// Sim time (ms) and `SoC` the reading began at.
     at: u64,
     from: f64,
-    /// Sim time (ms) and position the robot was last heard at.
+    /// Sim time (ms) the robot was last heard at and where it then stood.
     last_ms: u64,
-    last_xy: (f64, f64),
+    last_xy: Option<(f64, f64)>,
     /// The fleet's arrival mark of the report that was
     /// ([`HandoverInput::heard_wall_ms`](crate::robot_handover::HandoverInput::heard_wall_ms)).
     last_heard: Option<i64>,
@@ -2802,6 +2826,9 @@ mod views;
 mod wait_rings;
 
 pub use congestion::BusyWeights;
+
+#[cfg(test)]
+mod place_tests;
 
 #[cfg(test)]
 mod traffic_bench;

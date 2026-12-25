@@ -432,9 +432,9 @@ impl WorldContext {
         }
     }
 
-    /// One robot's way ahead this tick, as it drives `route` by `release`: the
-    /// zones the release already reaches into, which are the robot's (a release
-    /// is never taken back, so no other robot may be let in), the window it may
+    /// The way ahead of `input`'s robot, at `at`, this tick, as it drives `route` by
+    /// `release`: the zones the release already reaches into, which are the
+    /// robot's (a release is never taken back, so no other robot may be let in), the window it may
     /// have where nothing stops it, and the zones ahead in that window it asks
     /// for next, with every zone its way out of them enters. `known`: whether the
     /// graph holds every node of the route ([`Self::knows`]); a route it does not
@@ -451,6 +451,7 @@ impl WorldContext {
     pub(super) fn release_step(
         &self,
         input: &RobotInput,
+        at: (f64, f64),
         route: &[String],
         known: bool,
         release: &RouteRelease,
@@ -458,7 +459,7 @@ impl WorldContext {
         current: &[&str],
         holds: &NodeHolds,
     ) -> ReleaseStep {
-        let (x, y) = input.position;
+        let (x, y) = at;
         let next = match progress {
             RouteProgress::Next(next) => next,
             RouteProgress::Unsaid { .. } => release.floor,
@@ -467,7 +468,7 @@ impl WorldContext {
         let until = release.until;
         // On its way to the route's first node, which every release reaches.
         let way_in = if next == 0 {
-            self.zones_on_way_in(route, 0, input.position, current)
+            self.zones_on_way_in(route, 0, at, current)
         } else {
             Vec::new()
         };
@@ -556,20 +557,21 @@ impl WorldContext {
         }
     }
 
-    /// What a drive to `input`'s robot lets it drive of `route` at first: as far
-    /// as no zone stops it, traffic not having judged the zones ahead yet, short
+    /// What a drive to `input`'s robot, at `from`, lets it drive of `route` at first:
+    /// as far as no zone stops it, traffic not having judged the zones ahead yet, short
     /// of the nodes other robots hold, and only where it may stand (see
     /// [`Self::release_end`]). See ADR-103.
     pub(super) fn first_release(
         &self,
         input: &RobotInput,
+        from: (f64, f64),
         spec: &TaskSpec,
         route: &[String],
         holds: &NodeHolds,
     ) -> RouteRelease {
         let floor = usize::from(spec.starts_on_link);
         let doors = door_spans(route, &spec.doors);
-        let (x, y) = input.position;
+        let (x, y) = from;
         let current = self.zones_of(x, y);
         let window = self.release_window(route, floor);
         let entries = self.route_entries(route, x, y, &current, floor, window);

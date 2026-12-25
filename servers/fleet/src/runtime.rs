@@ -3789,6 +3789,7 @@ impl FleetRuntime {
                         && !report.snapshot.charge_old,
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
+                    last_place: report.snapshot.last_place,
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
@@ -4937,6 +4938,7 @@ mod tests {
             // On the demo world's `N-WH-N`: a robot off the graph gets no work.
             position: (14.0, 30.0),
             localized: true,
+            last_place: None,
             paused: false,
             task_events: Vec::new(),
             reported_task: None,
@@ -5047,6 +5049,7 @@ mod tests {
             battery_said: true,
             position: (14.0, 30.0),
             localized: true,
+            last_place: None,
             paused: false,
             task_events: Vec::new(),
             reported_task: None,

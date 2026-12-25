@@ -442,8 +442,14 @@ impl Body {
     fn frame(&self, alarms: &ActiveAlarms) -> pb::RobotState {
         let on = self.on.as_ref().expect("its power is on");
         let alarms = self.standing_alarms(alarms);
+        // Its odometry starts at the origin, until its first pose is found.
+        let pose = if on.duty.localized {
+            self.pose
+        } else {
+            Pose::ORIGIN
+        };
         let seen = Observed {
-            pose: self.pose,
+            pose,
             velocity: RobotVelocity {
                 vx: self.speed,
                 ..RobotVelocity::ZERO
