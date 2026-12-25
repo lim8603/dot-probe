@@ -3,8 +3,8 @@
 //!
 //! Most often a person drives the robot by hand and it does not say so. One that runs
 //! away, of a make whose word cannot be relied on, looks the same from here. It is told to
-//! stand, an alarm calls a person, and it is given nothing until its key is heard off
-//! automatic: a person has it then, and the stop is let go with the alarm.
+//! stand, an alarm calls a person, and it is given nothing until one has it: until its key
+//! is heard off automatic, or a person releases it. The stop is let go with the alarm.
 
 use super::{
     BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, RobotInput, Uuid,
@@ -123,13 +123,24 @@ impl FleetCore {
                 .is_some_and(|work| work.missions.values().any(|to| *to == Some(robot)))
     }
 
-    /// Whether `robot` was found moving with no order of the fleet's and its key has not
-    /// been heard off automatic since: a person may be at it, so it is given nothing, and
-    /// the fleet does not let it go by itself.
+    /// Whether `robot` was found moving with no order of the fleet's, and no person has it
+    /// yet (see the module): one may be at it, so it is given nothing, and the fleet does not
+    /// let it go by itself.
     pub(super) fn is_stray(&self, robot: Uuid) -> bool {
         self.uncommanded
             .get(&robot)
             .is_some_and(|watch| watch.stray.is_some())
+    }
+
+    /// A person has seen to `robot`, which was found moving with no order: it is let go and
+    /// may be given work. Moving on its own again, it is found out again. Returns whether it
+    /// was held for that.
+    pub fn let_stray_go(&mut self, robot: Uuid) -> bool {
+        let stray = self.is_stray(robot);
+        if stray {
+            self.uncommanded.remove(&robot);
+        }
+        stray
     }
 
     /// Whether `input`'s robot moves by its speed, or, found moving with no order, by its

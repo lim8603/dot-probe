@@ -131,6 +131,8 @@ def fleet_env(side: str, key: str, pair_id: str) -> dict[str, str]:
         "FLEET_PAIR_ID": pair_id,
         "FLEET_LEASE_TTL_SECS": str(TTL_SECS),
         "FLEET_SOLUTION_SIGNAL_ADDR": "127.0.0.1:27421",
+        # The ledger is new: no robot of it is where the fleet last knew it.
+        "FLEET_NEW_PLACE_WAIT_S": "3",
         # Not `localhost`: Windows tries ::1 first, and a port published on 127.0.0.1
         # only refuses there after about 2 s — every new connection.
         "FLEET_LEDGER_DATABASE_URL": f"postgresql://probe:probe@127.0.0.1:{DB_PORT[side]}/{DB}",

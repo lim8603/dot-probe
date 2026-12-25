@@ -8,7 +8,6 @@ use super::{
     RobotRunState, RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid,
     alarm_params,
 };
-use crate::place_check::NEW_PLACE_AFTER;
 
 /// Where a robot off the network is brought back onto it. See ADR-107.
 #[derive(Debug, Clone)]
@@ -141,7 +140,7 @@ impl FleetCore {
         let lasted = self.clock.sim_time_ms().saturating_sub(*since);
         // One that has just started is heard for a while before it is believed.
         let starting = if input.placing.settling {
-            u64::try_from(NEW_PLACE_AFTER.as_millis()).unwrap_or(u64::MAX)
+            u64::try_from(self.new_place_after.as_millis()).unwrap_or(u64::MAX)
         } else {
             0
         };

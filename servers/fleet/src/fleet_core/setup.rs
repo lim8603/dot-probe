@@ -96,6 +96,8 @@ impl FleetCore {
             unheard_since_restart: HashMap::new(),
             taken_off: HashMap::new(),
             places_kept: HashMap::new(),
+            places_unsure: HashSet::new(),
+            new_place_after: crate::place_check::NEW_PLACE_AFTER,
             driving_on: HashSet::new(),
             own_moves_restored: HashMap::new(),
             read_back: HashMap::new(),

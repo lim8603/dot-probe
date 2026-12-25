@@ -255,3 +255,37 @@ async fn a_robot_that_says_a_little_late_that_a_person_drives_it_is_left_alone()
         assert!(!robot.says().paused);
     }
 }
+
+/// The robot has no key to turn, or none that is told of. A person who has seen to it lets
+/// it go from the console, and it does its work. Going off again, it is found out again.
+#[tokio::test(start_paused = true)]
+async fn a_person_lets_a_stopped_robot_go_without_its_key() {
+    let log = Log::new();
+    let robot = ours(&log);
+    let (mut bench, _) = both_standing(Arc::new(robot.clone()), log).await;
+    bench.may_accuse = true;
+    // Off the end of the way each time, along it.
+    for (order, by) in [("O-1", (0.1, 0.0)), ("O-2", (-0.1, 0.0))] {
+        robot.strays(Some(Strays { by, heeds: true }));
+        bench
+            .until(FOUND_WITHIN, "it is found out", |b| {
+                found_out(b, robot.id()).is_some()
+            })
+            .await;
+        bench.pass(Duration::from_secs(5)).await;
+        assert!(stands(&mut bench, &robot).await);
+        robot.strays(None);
+        bench.pass(Duration::from_secs(5)).await;
+
+        let released = bench.fleet().release_breaker(robot.id()).await;
+        released.expect("there is something to release");
+        bench.submit(pinned(order, &robot, "X"));
+        bench
+            .until(PATIENCE, "it does its work", |b| b.is_completed(order))
+            .await;
+        assert_eq!(found_out(&bench, robot.id()), None);
+        let none = bench.fleet().release_breaker(robot.id()).await;
+        assert!(none.is_err(), "nothing is left to release");
+        bench.pass(Duration::from_secs(20)).await;
+    }
+}

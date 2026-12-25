@@ -2429,6 +2429,11 @@ pub struct FleetCore {
     /// Where each robot is known to stand, for the next run of the fleet to read
     /// back (see [`FleetCore::keep_places`]).
     places_kept: HashMap<Uuid, (f64, f64)>,
+    /// Those of them that are the robot's own word, not believed yet: nothing else is known
+    /// of where it is.
+    places_unsure: HashSet<Uuid>,
+    /// See [`set_new_place_after`](Self::set_new_place_after).
+    new_place_after: std::time::Duration,
     /// The robots heard driving a way as the latest tick began: the way is kept for the
     /// next run, and no place, which would be behind them by the time it is read.
     driving_on: HashSet<Uuid>,

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::clock;
 use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
-use crate::place_check::{PlaceCheck, Said, Stretch};
+use crate::place_check::{Known, PlaceCheck, Said};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
 
@@ -212,8 +212,13 @@ impl RobotSession {
     }
 
     /// The robot was on `known` when the fleet last knew (see [`PlaceCheck::was_on`]).
-    pub fn was_on(&mut self, known: Vec<Stretch>) {
-        self.place_check.was_on(known);
+    pub fn was_on(&mut self, known: Known, new_place_after: Duration) {
+        let stood = known.place;
+        let taken = self.place_check.was_on(known, new_place_after);
+        // Held at its own word until now, it is held there from now on.
+        if taken && self.snapshot.placing.unsure.is_some() {
+            self.snapshot.last_place = stood;
+        }
     }
 
     /// A person has seen to where the robot says it is (see

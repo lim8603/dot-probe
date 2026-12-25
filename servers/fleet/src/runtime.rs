@@ -54,6 +54,7 @@ use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, Updat
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
+use crate::place_check::Known;
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -234,6 +235,9 @@ enum Command {
     ResetBreaker,
     /// A person has seen to where the robot says it is: its place is taken again.
     TrustPlace,
+    /// Where the fleet knows the robot to have been, more being known now than as it was
+    /// registered, and how long it is heard before it is believed elsewhere.
+    WasOn(Known, Duration),
     /// Forget a task the fleet ended for a robot that no longer holds it.
     ForgetTask(Uuid),
     /// Hand the robot the fleet's handover for one boot. See ADR-088.
@@ -603,6 +607,7 @@ impl RobotActor {
                     }
                     Some(Command::ResetBreaker) => self.session.reset_failures(),
                     Some(Command::TrustPlace) => self.session.trust_place(),
+                    Some(Command::WasOn(known, after)) => self.session.was_on(known, after),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
                     Some(Command::Init(init)) => {
                         let robot = self.session.robot_id();
@@ -1595,6 +1600,7 @@ impl FleetRuntime {
         let inputs = self.robot_states();
         if self.core.try_swap_world(&inputs) {
             self.world_hash = self.reserved_hash.take();
+            self.tell_where_known();
             return WorldOutcome::Installed;
         }
         let blockers = self.core.swap_blockers();
@@ -2114,6 +2120,26 @@ impl FleetRuntime {
     /// [`FleetCore::restore`](crate::fleet_core::FleetCore::restore).
     pub fn restore(&mut self, snapshot: crate::persist::FleetPersistSnapshot) {
         self.core.restore(snapshot);
+        self.tell_where_known();
+    }
+
+    /// Tells the actor of each robot whose place is not believed yet where the fleet knows
+    /// the robot to have been. A robot may be on the broker before the ledger is read back,
+    /// and before the world its way lies on is in.
+    fn tell_where_known(&self) {
+        let after = self.core.new_place_after();
+        for handle in &self.handles {
+            let robot = handle.robot_id;
+            let known = Command::WasOn(self.core.known_of(robot), after);
+            if handle.command_tx.try_send(known).is_err() {
+                tracing::warn!(%robot, "the robot's actor did not take where the fleet knew it: its place is believed once it has held for a while");
+            }
+        }
+    }
+
+    /// See [`FleetCore::set_new_place_after`]. For the robots registered from now on.
+    pub fn set_new_place_after(&mut self, after: Duration) {
+        self.core.set_new_place_after(after);
     }
 
     /// Settle by hand an order the ledger kept but this fleet could not read.
@@ -2795,8 +2821,10 @@ impl FleetRuntime {
     /// its work kept failing: it is offered work again from the next tick, and
     /// its breaker alarm comes down. Returns the failures in a row it had.
     ///
-    /// The same word takes back that the robot's place is not believed, where that waits
-    /// for a person (see [`crate::fleet_core::POSITION_IMPLAUSIBLE_CODE`]).
+    /// The same word lets go of what else the fleet holds the robot back for until a person
+    /// has seen to it: that its place is not believed (see
+    /// [`crate::fleet_core::POSITION_IMPLAUSIBLE_CODE`]), and that it moved with no order (see
+    /// [`FleetCore::let_stray_go`]).
     ///
     /// # Errors
     /// [`ReleaseBreakerError::UnknownRobot`] for a robot this fleet does not
@@ -2811,7 +2839,8 @@ impl FleetRuntime {
         let failures = report.consecutive_failures;
         let doubt = report.snapshot.placing.doubt.as_ref();
         let distrusted = doubt.is_some_and(|doubt| doubt.lasting);
-        if failures < self.threshold && !distrusted {
+        let stray = self.core.let_stray_go(robot);
+        if failures < self.threshold && !distrusted && !stray {
             return Err(ReleaseBreakerError::NotTripped);
         }
         if distrusted {
@@ -3279,7 +3308,7 @@ impl FleetRuntime {
     /// An id already registered keeps its actor: the new session is dropped.
     pub fn register_robot(&mut self, mut session: RobotSession) -> Uuid {
         let robot_id = session.robot_id();
-        session.was_on(self.core.known_along(robot_id));
+        session.was_on(self.core.known_of(robot_id), self.core.new_place_after());
         if self.handles.iter().any(|h| h.robot_id == robot_id) {
             tracing::warn!(%robot_id, "robot is already registered — the second session is dropped");
             return robot_id;

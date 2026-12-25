@@ -16,6 +16,7 @@ use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
 use super::{Bench, Log, POSITION_IMPLAUSIBLE_CODE};
 use crate::clock;
+use crate::persist::{FleetPersistSnapshot, FleetStateRow};
 use crate::place_check::NEW_PLACE_AFTER;
 
 /// How long a scene's work may take; far past what any of them needs.
@@ -210,5 +211,54 @@ async fn a_robot_moved_while_it_was_off_is_heard_for_a_while_first() {
             .until(PATIENCE, "its order is done", |b| b.is_completed("O-1"))
             .await;
         assert_eq!(accused(&bench, robot.id()), None);
+    }
+}
+
+/// The robots are on the broker before what the ledger holds is read back, as with a ledger
+/// reached late. One that waits for its place to be believed is measured by what the ledger
+/// says of it then, and one believed by then is not doubted for it.
+#[tokio::test(start_paused = true)]
+async fn what_the_ledger_knows_late_counts_for_a_robot_that_waits() {
+    for (late, known, waits, doubted) in [
+        (5, None, true, false),
+        (5, Some(FAR), false, false),
+        (5, Some(ELSEWHERE), true, true),
+        (90, Some(ELSEWHERE), false, false),
+    ] {
+        let log = Log::new();
+        let robot = ours_on_the_crossing(&log);
+        let other = before_the_crossing(FAR, &log);
+        let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(robot.clone()), Arc::new(other)];
+        let mut bench = Bench::new(crossing(FAR), robots, log);
+        bench.may_accuse = true;
+        bench.start_fleet().await;
+        bench.pass(Duration::from_secs(late)).await;
+        let row = known.map(|(x, y)| FleetStateRow {
+            robot_id: robot.id(),
+            kind: "last_place".to_owned(),
+            body: serde_json::json!({"x": x, "y": y}),
+        });
+        bench.fleet().restore(FleetPersistSnapshot {
+            fleet_state: row.into_iter().collect(),
+            ..FleetPersistSnapshot::default()
+        });
+        let case = format!("after {late} s, known at {known:?}");
+        for tick in 0..15 {
+            bench.tick().await;
+            let accused = accused(&bench, robot.id()).is_some();
+            // It takes the robot's next report.
+            if tick >= 10 || !doubted {
+                assert_eq!(accused, doubted, "{case}");
+            }
+            if doubted {
+                let kept = bench.ledger.fleet_state(robot.id(), "last_place");
+                let kept = kept.expect("its place is kept");
+                assert!(kept.contains("460"), "not at its word: {kept}");
+            }
+        }
+        let live = bench.fleet().robot_snapshots();
+        let live = live.iter().find(|s| s.robot_id == robot.id());
+        let live = live.expect("it is heard");
+        assert_eq!(live.placing.settling, waits, "{case}");
     }
 }

@@ -206,7 +206,9 @@ impl FleetCore {
     /// answer to the cancel, lets it go. So does the pause of a robot held for
     /// a software update stand, until the hold ends: nothing is to set it
     /// moving while it is installed. And so does that of one that moved with no
-    /// order of the fleet's, until a person has it (see [`Self::is_stray`]).
+    /// order of the fleet's, until a person has it (see [`Self::is_stray`]), and
+    /// of one on work the fleet does not hold or another robot has, which it would
+    /// drive on: a person sees to that, or the robot is off it.
     ///
     /// A cancel out on a route the fleet holds does not make a pause stand:
     /// what traffic grants on that route is still good, and a robot stopped
@@ -223,6 +225,10 @@ impl FleetCore {
             || self.route_word_waits_for_handover(input)
             || self.update_hold_of(input.robot_id).is_some()
             || self.is_stray(input.robot_id)
+            || input.reported_executing.is_some_and(|task| {
+                let what = self.reported_task_variant(input.robot_id, task);
+                matches!(what, Some("unknown" | "taken"))
+            })
     }
 
     /// Drops from `interrupts` each Resume to a robot whose pause stands (see

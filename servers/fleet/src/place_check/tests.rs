@@ -1,5 +1,5 @@
 use super::{
-    COUNTED_FOR, NEW_PLACE_AFTER, PlaceCheck, PlaceMotion, Placing, SETTLES, Said, Stretch,
+    COUNTED_FOR, Known, NEW_PLACE_AFTER, PlaceCheck, PlaceMotion, Placing, SETTLES, Said, Stretch,
 };
 use std::time::{Duration, Instant};
 
@@ -14,10 +14,10 @@ struct Heard {
 
 impl Heard {
     /// Checked from its first word, last known on `known`.
-    fn first(known: Vec<Stretch>) -> Self {
+    fn first(known: Known) -> Self {
         let mut check = PlaceCheck::default();
         check.check_first();
-        check.was_on(known);
+        check.was_on(known, NEW_PLACE_AFTER);
         Self {
             check,
             began: Instant::now(),
@@ -33,7 +33,7 @@ impl Heard {
 
     /// Believed at `x`, for longer than anything here counts.
     fn standing_at(x: f64) -> Self {
-        let mut heard = Self::first(vec![at(x)]);
+        let mut heard = Self::first(at(x));
         assert_eq!(heard.says(x).unsure, None);
         heard.at_s += COUNTED_FOR.as_secs_f64();
         assert_eq!(heard.says(x).unsure, None);
@@ -69,8 +69,18 @@ impl Heard {
     }
 }
 
-fn at(x: f64) -> Stretch {
-    ((x, 0.0), (x, 0.0))
+fn at(x: f64) -> Known {
+    Known {
+        place: Some((x, 0.0)),
+        way: Vec::new(),
+    }
+}
+
+fn along(way: &[Stretch]) -> Known {
+    Known {
+        place: None,
+        way: way.to_vec(),
+    }
 }
 
 const NEW: f64 = NEW_PLACE_AFTER.as_secs_f64();
@@ -168,7 +178,7 @@ fn a_robots_clock_that_goes_back_makes_no_jump_of_its_drive() {
 /// off. What it says first may be wrong, and holds as well as a right one.
 #[test]
 fn a_robot_not_where_it_was_known_is_believed_after_a_minute() {
-    for (known, doubt) in [(vec![], vec![]), (vec![at(50.0)], vec!["moved"])] {
+    for (known, doubt) in [(Known::default(), vec![]), (at(50.0), vec!["moved"])] {
         let mut robot = Heard::first(known);
         let (took, doubts) = robot.until_believed(0.0);
         assert!((NEW..=NEW + 5.0).contains(&took), "{took}");
@@ -189,11 +199,11 @@ fn a_robot_not_where_it_was_known_is_believed_after_a_minute() {
 /// end of the way it was on.
 #[test]
 fn a_robot_where_it_was_known_is_believed_at_once() {
-    let way = vec![((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 10.0))];
+    let way = [((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 10.0))];
     for (known, place) in [
-        (vec![at(5.0)], (5.4, 0.0)),
-        (way.clone(), (4.0, 0.3)),
-        (way, (10.0, 10.0)),
+        (at(5.0), (5.4, 0.0)),
+        (along(&way), (4.0, 0.3)),
+        (along(&way), (10.0, 10.0)),
     ] {
         let mut robot = Heard::first(known);
         robot.said.at = Some(place);
@@ -201,7 +211,7 @@ fn a_robot_where_it_was_known_is_believed_at_once() {
         assert_eq!((heard.unsure, heard.doubt), (None, None), "{place:?}");
     }
     // One under way is not stopped to be looked at.
-    let mut robot = Heard::first(vec![at(50.0)]);
+    let mut robot = Heard::first(at(50.0));
     robot.said.at_work = true;
     robot.said.speed = Some(1.0);
     assert_eq!(robot.says(3.0).unsure, None);
@@ -210,7 +220,7 @@ fn a_robot_where_it_was_known_is_believed_at_once() {
 #[test]
 fn a_robot_that_booted_is_checked_against_where_it_was() {
     for (says, takes_a_minute) in [(0.2, false), (9.0, true)] {
-        let mut robot = Heard::first(vec![at(0.0)]);
+        let mut robot = Heard::first(at(0.0));
         robot.said.boot = Some("one");
         for _ in 0..70 {
             assert_eq!(robot.says(0.0).unsure, None);
@@ -224,6 +234,15 @@ fn a_robot_that_booted_is_checked_against_where_it_was() {
         assert_eq!(took >= NEW, takes_a_minute, "{says}: {took}");
         assert_eq!(doubts.contains(&"moved"), takes_a_minute);
     }
+}
+
+/// More is known of where it was once it is believed: its own word is newer.
+#[test]
+fn a_robot_believed_already_is_not_doubted_for_what_was_known_before() {
+    let mut robot = Heard::standing_at(0.0);
+    assert!(!robot.check.was_on(at(50.0), NEW_PLACE_AFTER));
+    assert_eq!(robot.says(0.0).doubt, None);
+    assert_eq!(robot.says(0.0).unsure, None);
 }
 
 /// It drove on, or was driven by hand, while nobody heard it.

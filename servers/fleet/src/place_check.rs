@@ -29,7 +29,8 @@ pub const SETTLES: Duration = Duration::from_secs(3);
 
 /// How long a robot is heard, counted from the first word of its boot, before a place is
 /// believed that nothing the fleet knew speaks for: one just switched on may take its
-/// first match for its place, and hold to it, until it has looked round.
+/// first match for its place, and hold to it, until it has looked round. Unless the host
+/// sets another.
 pub const NEW_PLACE_AFTER: Duration = Duration::from_mins(1);
 
 /// How long a robot with no task is unheard before it is to hold a place it has come to
@@ -66,9 +67,9 @@ pub struct Placing {
     /// Where the robot says it is while the fleet does not believe it (m). It may be there
     /// or where it was last believed to be, so both are kept from other robots.
     pub unsure: Option<(f64, f64)>,
-    /// Where the fleet takes it to stand meanwhile (m): where it last believed it to be, or
-    /// at its word where nothing else is known of it. `None` for one that is not where it
-    /// was known before this run of the fleet, which the fleet holds that place for.
+    /// Where the fleet takes it to stand meanwhile (m): where it was last known to, or at its
+    /// word where nothing else is known of it. `None` for one known by its way alone, which
+    /// the fleet holds for it.
     pub stands: Option<(f64, f64)>,
     /// It says where it is now, and is heard for a while before that is believed.
     pub settling: bool,
@@ -185,6 +186,29 @@ struct Trying {
 /// A stretch of floor from one point to another (m).
 pub type Stretch = ((f64, f64), (f64, f64));
 
+/// Where the fleet knows a robot to have been before it has this run's word for it.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    /// Where it stood (m).
+    pub place: Option<(f64, f64)>,
+    /// The way it was let drive, which it may have come to the end of since.
+    pub way: Vec<Stretch>,
+}
+
+impl Known {
+    fn is_empty(&self) -> bool {
+        self.place.is_none() && self.way.is_empty()
+    }
+
+    /// How far (m) `at` lies off it, and from where.
+    fn nearest(&self, at: (f64, f64)) -> Option<(f64, (f64, f64))> {
+        let stood = self.place.iter().map(|place| (*place, *place));
+        let along = stood.chain(self.way.iter().copied());
+        let off_each = along.map(|(a, b)| (off(at, a, b), a));
+        off_each.min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+}
+
 /// The step a robot's place last made.
 #[derive(Debug, Clone, Copy)]
 struct Step {
@@ -199,9 +223,10 @@ pub struct PlaceCheck {
     /// Whether the robot's first place is checked as well.
     checks_first: bool,
     believed: Option<Fix>,
-    /// Where the fleet knows the robot to have been before the first word it waits for: the
-    /// place it stood at, or the way it may have driven since.
-    known: Vec<Stretch>,
+    /// Where the fleet knows the robot to have been before it was last believed.
+    known: Known,
+    /// How long a robot is heard before a place that is not there is believed.
+    new_place_after: Duration,
     boot: Option<String>,
     /// When this boot of the robot was first heard.
     first_heard: Option<Instant>,
@@ -225,9 +250,18 @@ impl PlaceCheck {
         self.checks_first = true;
     }
 
-    /// The robot was on `known`, where it stood or drove, when the fleet last knew.
-    pub fn was_on(&mut self, known: Vec<Stretch>) {
+    /// The robot was on `known` when the fleet last knew, and is heard for `new_place_after`
+    /// before it is believed elsewhere. Said again once more is known, as when the ledger is
+    /// reached late: a robot that still waits is measured anew, and one believed by then has
+    /// this run's own word for where it is. Returns whether it was taken.
+    pub fn was_on(&mut self, known: Known, new_place_after: Duration) -> bool {
+        self.new_place_after = new_place_after;
+        if self.believed.is_some() || known.is_empty() {
+            return false;
+        }
         self.known = known;
+        self.placed = false;
+        true
     }
 
     /// A person has seen to the robot: its place is taken again once it holds.
@@ -247,7 +281,10 @@ impl PlaceCheck {
         {
             // One that booted is where it was, unless people moved it the while.
             if self.boot.is_some() {
-                self.known = self.believed.iter().map(|b| (b.at, b.at)).collect();
+                self.known = Known {
+                    place: self.believed.map(|b| b.at),
+                    way: Vec::new(),
+                };
                 self.first_heard = None;
                 self.placed = false;
                 self.trying = None;
@@ -283,7 +320,7 @@ impl PlaceCheck {
         }
         if believed {
             self.believed = Some(fix);
-            self.known.clear();
+            self.known = Known::default();
             self.trying = None;
             self.lost = false;
         }
@@ -302,7 +339,11 @@ impl PlaceCheck {
         let at_its_word = unsure.filter(|_| self.known.is_empty());
         Placing {
             unsure,
-            stands: self.believed.map(|fix| fix.at).or(at_its_word),
+            stands: self
+                .believed
+                .map(|fix| fix.at)
+                .or(self.known.place)
+                .or(at_its_word),
             settling: false,
             doubt: self.standing_doubt(now),
             motion,
@@ -318,9 +359,7 @@ impl PlaceCheck {
             let far = apart(from.at, fix.at);
             far <= top.mul_add(from.until(fix).as_secs_f64(), MARGIN_M)
         };
-        let near = |(a, b): &Stretch| (off(fix.at, *a, *b), *a);
-        let known = self.known.iter().map(near);
-        let known = known.min_by(|a, b| a.0.total_cmp(&b.0));
+        let known = self.known.nearest(fix.at);
         let where_known = known.is_some_and(|(far, _)| far <= MARGIN_M);
         let booted = self.boot.is_some() && self.believed.is_some();
         if !std::mem::replace(&mut self.placed, true) {
@@ -339,7 +378,7 @@ impl PlaceCheck {
             return true;
         };
         let starts = self.first_heard.is_some_and(|first| {
-            self.checks_first && fix.heard.saturating_duration_since(first) < NEW_PLACE_AFTER
+            self.checks_first && fix.heard.saturating_duration_since(first) < self.new_place_after
         });
         if !in_reach(&last) {
             let doubted = self.trying.is_some_and(|trying| trying.doubted);

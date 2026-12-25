@@ -65,6 +65,7 @@ use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
+use probe_fleet_server::place_check::NEW_PLACE_AFTER;
 use probe_fleet_server::recorder::RecorderHandle;
 use probe_fleet_server::replication::{self, SyncGuard};
 use probe_fleet_server::retention_config::RetentionConfig;
@@ -883,6 +884,20 @@ fn wire_stub_robots(
             .with_serial_number(format!("SIM-{:02}", i + 1));
         runtime.register_robot(session);
     }
+    Ok(())
+}
+
+/// How long a robot is heard before its place is believed where nothing the fleet knew
+/// speaks for it (`FLEET_NEW_PLACE_WAIT_S`, seconds). Before the first robot is registered,
+/// which is told it then.
+fn wire_new_place_wait(
+    runtime: &mut FleetRuntime,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let wait_s: u64 = std::env::var("FLEET_NEW_PLACE_WAIT_S")
+        .ok()
+        .map_or(Ok(NEW_PLACE_AFTER.as_secs()), |v| v.parse())
+        .map_err(|e| format!("FLEET_NEW_PLACE_WAIT_S: {e}"))?;
+    runtime.set_new_place_after(Duration::from_secs(wait_s));
     Ok(())
 }
 
@@ -2545,6 +2560,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Box::new(AstarRouter::new(RouteGraph::default())),
         Box::new(BasicTrafficManager::new()),
     );
+    wire_new_place_wait(&mut runtime)?;
     let boot = world.as_ref().map(boot_world);
     // In-process stub robots, none unless `FLEET_STUB_ROBOTS` asks for them.
     wire_stub_robots(&mut runtime, world.as_ref())?;
