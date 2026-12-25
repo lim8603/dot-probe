@@ -305,6 +305,25 @@ struct KeepOut {
     links: Vec<String>,
     /// Of `links`, those that start outside the zone: the ways into it.
     entering: Vec<String>,
+    /// `links` by the nodes they run from and to, each with whether it is one of
+    /// `entering`.
+    ways: HashMap<String, HashMap<String, bool>>,
+    /// The zone's id.
+    zone: String,
+}
+
+/// A hop of a robot's route ahead that it may no longer drive (see
+/// [`FleetCore::switched_off_ahead`]).
+#[derive(Debug)]
+struct ClosedHop {
+    /// The route index of the node it starts at.
+    start: usize,
+    /// How far (m) the robot is from that node along its route.
+    way: f64,
+    /// Whether the robot is on the hop already.
+    on_it: bool,
+    /// The zone that closes it; `None` for a link switched off.
+    zone: Option<String>,
 }
 
 /// Where a robot standing mid-link is to go, for the zones the rest of the link
@@ -945,9 +964,10 @@ pub const CHARGE_TRIP_LATE_CODE: &str = "robot_charge_trip_late";
 pub const CHARGE_HANDED_OVER_CODE: &str = "robot_charge_handed_over";
 
 /// A robot drove on over a link switched off under it, or one whose end node
-/// was: it was on it, or too near to stop short of it, when it was switched
-/// off (see [`FleetCore::steer_off_switched`]). Noted on the timeline for the
-/// person who switched it off; it stands as no alarm. See ADR-068.
+/// was, or into a zone switched on that routes keep out of (`variant` = `zone`):
+/// it was on it, or too near to stop short of it, when that was switched
+/// (see [`FleetCore::steer_off_switched`]). Noted on the timeline for the
+/// person who switched it; it stands as no alarm. See ADR-068.
 pub const SWITCHED_OFF_PASSED_CODE: &str = "robot_passed_switched_off";
 
 /// A robot's `SoC` fell off the charger faster than any battery drains: by

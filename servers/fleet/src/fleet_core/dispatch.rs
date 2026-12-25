@@ -785,19 +785,18 @@ impl FleetCore {
     /// Plan a route for a freshly-allocated task (when a world is configured):
     /// snap the robot pose to an origin node, route to the task's target node,
     /// store the waypoints for per-hop gating, and attach them to the dispatched
-    /// spec. On no world / no target / planner failure the spec passes through
-    /// unchanged. `None` while the way to the route's first node is held (see
-    /// [`Self::first_leg_held`]): nothing is to go out.
+    /// spec. On no world / no target the spec passes through unchanged. `None`
+    /// where no route reaches the target, as the robot would find a way of its own
+    /// through what the world keeps it out of, and while the way to the route's
+    /// first node is held (see [`Self::first_leg_held`]): nothing is to go out.
     pub(super) fn plan_and_attach_route(
         &mut self,
         robot_id: Uuid,
         spec: TaskSpec,
         inputs: &[RobotInput],
     ) -> Option<TaskSpec> {
-        match self.try_plan_route(robot_id, spec, inputs) {
-            (_, Some(Unsent::FirstLegHeld)) => None,
-            (spec, _) => Some(spec),
-        }
+        let (spec, unsent) = self.try_plan_route(robot_id, spec, inputs);
+        unsent.is_none().then_some(spec)
     }
 
     /// Closes in `req` the doors `task`'s robot could not open in front of on

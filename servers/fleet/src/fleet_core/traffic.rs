@@ -1282,11 +1282,17 @@ impl FleetCore {
                 }
             }
         };
-        // Never onto a link switched off since the route was planned: no
-        // further than the node before it (see `steer_off_switched`).
-        let end = (release.until + 1..=end)
-            .find(|&i| !world.drives(&route[i - 1], &route[i]))
-            .map_or(end, |off| end.min(off - 1));
+        // Never onto a link switched off since the route was planned, nor into a
+        // zone switched on that closes it: no further than the node before (see
+        // `steer_off_switched`).
+        let starts_on_link = |head: &RouteHead| head.sent.starts_on_link;
+        let first = usize::from(
+            self.route_heads
+                .get(&step.robot)
+                .is_some_and(starts_on_link),
+        );
+        let at = self.spots.get(&step.robot).map(|spot| spot.position);
+        let end = world.open_until(route, first, at, release.until, end);
         let end = match holds.first_held(route, release.until, end, step.robot, world) {
             Some(held) => {
                 let cut = held.index - 1;

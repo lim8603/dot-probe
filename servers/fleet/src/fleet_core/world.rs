@@ -736,6 +736,58 @@ impl WorldContext {
             .map(|(_, id)| id)
     }
 
+    /// The zone in force that keeps `route` off its hop to the node at index `to`,
+    /// for a robot at `at`, read as [`Self::closed_for`] closes nodes and links to
+    /// the plan of a route from the node at index `first`: a route planned on this
+    /// world is kept off none. A robot standing in a zone may drive out of it,
+    /// whatever its route started in.
+    pub(super) fn keeps_off_hop(
+        &self,
+        route: &[String],
+        first: usize,
+        at: (f64, f64),
+        to: usize,
+    ) -> Option<&str> {
+        let (from, onto) = (route.get(to.checked_sub(1)?)?, route.get(to)?);
+        let (origin, goal) = (route.get(first)?, route.last()?);
+        self.keep_outs
+            .iter()
+            .find(|keep| {
+                let Some(enters) = keep.ways.get(from).and_then(|onward| onward.get(onto)) else {
+                    return false;
+                };
+                let inside = keep.nodes.contains(origin) || keep.area.contains_point(at.0, at.1);
+                if keep.safety {
+                    !inside || *enters
+                } else {
+                    !inside && !keep.nodes.contains(goal)
+                }
+            })
+            .map(|keep| keep.zone.as_str())
+    }
+
+    /// The last route index from `from` up to `end` that `route`, planned from the
+    /// node at index `first`, may still be driven to by a robot at `at`: short of
+    /// the first link switched off, or closed by a zone (see
+    /// [`Self::keeps_off_hop`]), which a robot of no known place is not judged by.
+    pub(super) fn open_until(
+        &self,
+        route: &[String],
+        first: usize,
+        at: Option<(f64, f64)>,
+        from: usize,
+        end: usize,
+    ) -> usize {
+        let closed = |i: usize| {
+            !self.drives(&route[i - 1], &route[i])
+                || i > first
+                    && at.is_some_and(|at| self.keeps_off_hop(route, first, at, i).is_some())
+        };
+        (from + 1..=end)
+            .find(|&i| closed(i))
+            .map_or(end, |off| end.min(off - 1))
+    }
+
     /// Whether `node` stands inside a zone in force routes keep out of; with
     /// `safety`, inside a `safety` zone only.
     pub(super) fn kept_out(&self, node: &str, safety: bool) -> bool {

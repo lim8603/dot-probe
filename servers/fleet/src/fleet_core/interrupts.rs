@@ -2,11 +2,11 @@
 //! moves, course changes and reroutes.
 
 use super::{
-    BTreeSet, CapabilityId, ChargeCommand, CourseChange, EndReason, FleetCore, GiveWay, HashMap,
-    HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId, ON_LINK_HEADING_TOLERANCE_RAD,
-    ParkMove, RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent, RouteProgress,
-    SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState, Uuid, WaitedFor,
-    alarm_params, drives_by_release, stopping_way_by,
+    BTreeSet, CapabilityId, ChargeCommand, ClosedHop, CourseChange, EndReason, FleetCore, GiveWay,
+    HashMap, HashSet, HeldOutcome, Interrupt, InterruptIntent, MissionId,
+    ON_LINK_HEADING_TOLERANCE_RAD, ParkMove, RELEASE_DECEL_MPS2, RobotInput, RobotTaskEvent,
+    RouteProgress, SAME_NODE_CHANGE_AFTER_MS, SWITCHED_OFF_PASSED_CODE, Task, TaskId, TaskState,
+    Uuid, WaitedFor, alarm_params, drives_by_release, stopping_way_by,
 };
 
 impl FleetCore {
@@ -1023,7 +1023,8 @@ impl FleetCore {
 
     /// Turns robots off links switched off since their route was planned, or
     /// whose end node was: the graph in force no longer has a hop ahead of
-    /// them. A robot on that link, or let drive onto it and nearer its start
+    /// them. So it does off links a zone switched on since closes to their route
+    /// (see [`WorldContext::keeps_off_hop`]). A robot on that link, or let drive onto it and nearer its start
     /// than it needs to stop, drives on, and its passing is noted on the
     /// timeline once. One let drive onto it, further off than that, has its
     /// move cancelled now: it stops on its own deceleration and goes out again
@@ -1051,11 +1052,17 @@ impl FleetCore {
                 Some(RouteProgress::Unsaid { approaching }) => usize::from(!approaching),
                 None => continue,
             };
-            let Some((start, end, way, on_it)) = self.switched_off_ahead(input, next) else {
+            let Some(hop) = self.switched_off_ahead(input, next) else {
                 continue;
             };
+            let ClosedHop {
+                start,
+                way,
+                on_it,
+                zone,
+            } = hop;
             let route = &self.routes[&robot];
-            let (from, to) = (route[start].clone(), route[end].clone());
+            let (from, to) = (route[start].clone(), route[start + 1].clone());
             let speed = input.drive.speed.abs();
             let decel = input.drive.decel.unwrap_or(RELEASE_DECEL_MPS2);
             // One never let drive past the hop's start brakes to stop there,
@@ -1069,14 +1076,7 @@ impl FleetCore {
             if on_it || (!beyond && way < stopping_way_by(speed, decel)) {
                 passing.insert((robot, task));
                 if !self.passing_switched_off.contains(&(robot, task)) {
-                    tracing::warn!(%robot, %task, %from, %to, "a robot drives on over a link switched off ahead of it: it was on it, or too near to stop short of it");
-                    self.note_event(
-                        &robot.to_string(),
-                        SWITCHED_OFF_PASSED_CODE,
-                        "Caution",
-                        "the robot drove on over a link switched off ahead of it: it was on it, or too near to stop short of it".to_owned(),
-                        alarm_params([("from", from), ("to", to)]),
-                    );
+                    self.note_passing_switched_off(robot, task, (from, to), zone);
                 }
                 continue;
             }
@@ -1094,7 +1094,7 @@ impl FleetCore {
             } else {
                 continue;
             }
-            tracing::warn!(%robot, %task, %from, %to, "a link ahead of a robot was switched off: its move is cancelled to keep off it");
+            tracing::warn!(%robot, %task, %from, %to, ?zone, "a link ahead of a robot was switched off, or closed by a zone switched on: its move is cancelled to keep off it");
             self.note_course_change(input, Some(task));
             cancels.push(InterruptIntent {
                 robot_id: robot,
@@ -1105,23 +1105,71 @@ impl FleetCore {
         cancels
     }
 
+    /// Notes on the timeline that `robot` drives on, on `task`, over the hop from
+    /// one node to the other of `hop`, switched off, or closed by `zone`.
+    fn note_passing_switched_off(
+        &mut self,
+        robot: Uuid,
+        task: Uuid,
+        (from, to): (String, String),
+        zone: Option<String>,
+    ) {
+        let (message, params) = match zone {
+            None => (
+                "the robot drove on over a link switched off ahead of it: it was on it, or too near to stop short of it",
+                alarm_params([("from", from), ("to", to)]),
+            ),
+            Some(zone) => (
+                "the robot drove on into a zone switched on ahead of it: it was on its way in, or too near to stop short of it",
+                alarm_params([
+                    ("from", from),
+                    ("to", to),
+                    ("variant", "zone".to_owned()),
+                    ("zone", zone),
+                ]),
+            ),
+        };
+        tracing::warn!(%robot, %task, ?params, "{message}");
+        let source = robot.to_string();
+        self.note_event(
+            &source,
+            SWITCHED_OFF_PASSED_CODE,
+            "Caution",
+            message.to_owned(),
+            params,
+        );
+    }
+
     /// The first hop of `input`'s robot's route ahead, driving to route index
-    /// `next`, that the graph in force no longer has: its two route indices,
-    /// how far (m) the robot is from the hop's start along the route, and
-    /// whether it is on the hop already. One standing at the hop's start node
-    /// has not set off on it, whatever node it says it drives to next.
-    fn switched_off_ahead(
-        &self,
-        input: &RobotInput,
-        next: usize,
-    ) -> Option<(usize, usize, f64, bool)> {
+    /// `next`, that the graph in force no longer has or a zone in force closes to
+    /// the route. One standing at the hop's start node has not set off on it,
+    /// whatever node it says it drives to next. The rest of a link the robot
+    /// joined as it set off is not judged by zones: its plan let it drive on from
+    /// where it stood.
+    fn switched_off_ahead(&self, input: &RobotInput, next: usize) -> Option<ClosedHop> {
         let world = self.world.as_ref()?;
         let route = self.routes.get(&input.robot_id)?;
-        let end = (next.max(1)..route.len()).find(|&i| !world.drives(&route[i - 1], &route[i]))?;
+        let head = self.route_heads.get(&input.robot_id)?;
+        let first = usize::from(head.sent.starts_on_link);
+        let (end, zone) = (next.max(1)..route.len()).find_map(|i| {
+            if !world.drives(&route[i - 1], &route[i]) {
+                return Some((i, None));
+            }
+            let zone = world
+                .keeps_off_hop(route, first, input.position, i)
+                .filter(|_| i > first)?;
+            Some((i, Some(zone.to_owned())))
+        })?;
         let start = end - 1;
+        let hop = |way: f64, on_it: bool| ClosedHop {
+            start,
+            way,
+            on_it,
+            zone,
+        };
         let (x, y) = input.position;
         if world.node_at(x, y) == Some(route[start].as_str()) {
-            return Some((start, end, 0.0, false));
+            return Some(hop(0.0, false));
         }
         let to_next = route
             .get(next)
@@ -1131,7 +1179,7 @@ impl FleetCore {
             + (next..start)
                 .map(|k| world.hop_m(&route[k], &route[k + 1]))
                 .sum::<f64>();
-        Some((start, end, way, end <= next))
+        Some(hop(way, end <= next))
     }
 
     /// Whether `event` is a robot's answer to a cancel of work the fleet no

@@ -176,7 +176,8 @@ impl FleetCore {
     }
 
     /// The navigate spec of a park move, routed on the current world; `None`
-    /// while the way to its first node is held.
+    /// where no route reaches its node, and while the way to its first node is
+    /// held.
     fn park_spec(
         &mut self,
         park: &ParkMove,
@@ -207,8 +208,8 @@ impl FleetCore {
     /// it goes to a plain node it may be left at, off that robot's way (see
     /// [`Self::resting_place`]); with none, the waiting robot's alarm names it (see
     /// [`CHARGE_WAITING_CODE`]). As many leave as robots wait. A move, whatever
-    /// made it, whose way to its first node is held is let go and chosen again
-    /// next tick.
+    /// made it, whose way to its first node is held, or whose node no route
+    /// reaches any more, is let go and chosen again next tick.
     ///
     /// [`CHARGE_WAITING_CODE`]: crate::fleet_core::CHARGE_WAITING_CODE
     ///
@@ -281,7 +282,7 @@ impl FleetCore {
                 }
                 let Some(spec) = self.park_spec(&wait, robot, inputs) else {
                     // Kept, the move would keep the robot from work that sets off
-                    // the other way.
+                    // the other way, and from a node it can reach.
                     self.wait_moves.remove(&robot);
                     self.reroutes.remove(&wait.task);
                     return None;
