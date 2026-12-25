@@ -683,6 +683,9 @@ impl FleetCore {
                     .iter()
                     .all(|robot| self.no_way_round.contains(robot) || self.has_stopped(*robot))
                 {
+                    if self.shut_on_a_link(&ring, inputs) {
+                        stood.insert(ring);
+                    }
                     continue;
                 }
                 // The others would give way to a robot that does not drive on past
@@ -771,6 +774,11 @@ impl FleetCore {
     /// for. The stopped one is sent nowhere from there, and it drives on only once
     /// they have gone. None where no robot of the ring is stopped so.
     ///
+    /// One in the field is asked once it stands at the end of what it was let drive
+    /// (see [`Self::where_course_changes`]), and there though it may just have turned
+    /// for another change (see [`Self::may_change_course`]): nothing else frees the
+    /// ring. See ADR-106 D2.
+    ///
     /// One the shadow stopped a robot for is asked as a robot sent round is: once it
     /// has waited as long as the site says, where its course may change (see
     /// [`Self::where_course_changes`]). Two stopped for each other are both on links,
@@ -791,7 +799,10 @@ impl FleetCore {
                         && self.where_course_changes(input, head.task) == Some(true)
                 })
         };
-        let in_field = ring.iter().filter_map(|robot| self.field_waits.get(robot));
+        let in_field = ring
+            .iter()
+            .filter_map(|robot| self.field_waits.get(robot))
+            .filter(|near| !self.short_of_its_release(**near, inputs));
         let on_the_way = ring
             .iter()
             .filter_map(|robot| self.shadow_paused.get(robot))
@@ -802,6 +813,27 @@ impl FleetCore {
             .filter(|near| ring.contains(near))
             .copied()
             .collect()
+    }
+
+    /// Whether `robot` has a way it was let drive and does not stand at the end of it,
+    /// where its course may change (see [`Self::where_course_changes`]).
+    fn short_of_its_release(&self, robot: Uuid, inputs: &[RobotInput]) -> bool {
+        let input = inputs.iter().find(|input| input.robot_id == robot);
+        let head = self.route_heads.get(&robot);
+        head.zip(input)
+            .is_some_and(|(head, input)| self.where_course_changes(input, head.task) != Some(true))
+    }
+
+    /// Whether `ring` stands for good on protective fields: a robot in the field of
+    /// another has stood on its own for [`FIELD_STOP_PUSH_AFTER_MS`], short of where
+    /// it could be asked to give way (see [`Self::only_these_free`]).
+    fn shut_on_a_link(&self, ring: &[Uuid], inputs: &[RobotInput]) -> bool {
+        let now = self.clock.sim_time_ms();
+        ring.iter()
+            .filter_map(|robot| self.field_waits.get(robot))
+            .filter(|near| ring.contains(near) && self.short_of_its_release(**near, inputs))
+            .filter_map(|near| self.field_stopped_since.get(near))
+            .any(|since| now.saturating_sub(*since) >= FIELD_STOP_PUSH_AFTER_MS)
     }
 
     /// Why `robot` gives way at `node`: to the others of `ring`, as

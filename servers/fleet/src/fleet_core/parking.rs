@@ -1,6 +1,7 @@
 //! Parking: sending idle and charged robots to wait nodes, and robots stuck behind
 //! an idle one.
 
+use super::dispatch::Unsent;
 use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, BehindIdle,
     ChargeDone, DispatchIntent, FleetCore, GiveWayTo, HashMap, HashSet, Interrupt, InterruptIntent,
@@ -73,10 +74,11 @@ impl FleetCore {
         resend
             .into_iter()
             .filter_map(|(robot, park)| {
+                let spec = self.park_spec(&park);
                 Some(DispatchIntent {
                     robot_id: robot,
                     task_uuid: park.task,
-                    spec: self.park_spec(&park, robot, inputs)?,
+                    spec: self.plan_and_attach_route(robot, spec, inputs)?,
                 })
             })
             .collect()
@@ -175,15 +177,8 @@ impl FleetCore {
             .map(|(_, id)| id)
     }
 
-    /// The navigate spec of a park move, routed on the current world; `None`
-    /// where no route reaches its node, and while the way to its first node is
-    /// held.
-    fn park_spec(
-        &mut self,
-        park: &ParkMove,
-        robot: Uuid,
-        inputs: &[RobotInput],
-    ) -> Option<TaskSpec> {
+    /// The navigate spec of a park move or a wait move, with no route yet.
+    fn park_spec(&self, park: &ParkMove) -> TaskSpec {
         let position = self
             .world
             .as_ref()
@@ -196,7 +191,7 @@ impl FleetCore {
                 .with_param("target_x", serde_json::json!(x))
                 .with_param("target_y", serde_json::json!(y));
         }
-        self.plan_and_attach_route(robot, spec, inputs)
+        spec
     }
 
     /// Sends each robot that stands on a charger with no work, and no cycle of
@@ -208,8 +203,11 @@ impl FleetCore {
     /// it goes to a plain node it may be left at, off that robot's way (see
     /// [`Self::resting_place`]); with none, the waiting robot's alarm names it (see
     /// [`CHARGE_WAITING_CODE`]). As many leave as robots wait. A move, whatever
-    /// made it, whose way to its first node is held, or whose node no route
-    /// reaches any more, is let go and chosen again next tick.
+    /// made it, that cannot go out yet, or whose node no route reaches any more, is
+    /// let go and chosen again next tick. One that gives way (see [`Self::give_way`])
+    /// is let go only for want of a route: the work its robot let go for it waits
+    /// until it has ended, and let go sooner, would go out where the robots face each
+    /// other. See ADR-103 D5.
     ///
     /// [`CHARGE_WAITING_CODE`]: crate::fleet_core::CHARGE_WAITING_CODE
     ///
@@ -280,13 +278,19 @@ impl FleetCore {
                 {
                     self.keep_off_ends_now(input, wait.task);
                 }
-                let Some(spec) = self.park_spec(&wait, robot, inputs) else {
-                    // Kept, the move would keep the robot from work that sets off
-                    // the other way, and from a node it can reach.
-                    self.wait_moves.remove(&robot);
-                    self.reroutes.remove(&wait.task);
-                    return None;
-                };
+                let spec = self.park_spec(&wait);
+                let (spec, unsent) = self.try_plan_route(robot, spec, inputs);
+                match unsent {
+                    None => {}
+                    Some(Unsent::NotYet) if wait.aside => return None,
+                    Some(_) => {
+                        // Kept, the move would keep the robot from work that sets off
+                        // the other way, and from a node it can reach.
+                        self.wait_moves.remove(&robot);
+                        self.reroutes.remove(&wait.task);
+                        return None;
+                    }
+                }
                 Some(DispatchIntent {
                     robot_id: robot,
                     task_uuid: wait.task,
