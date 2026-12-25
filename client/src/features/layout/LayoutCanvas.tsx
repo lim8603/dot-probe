@@ -70,6 +70,7 @@ import {
   type AlarmMark,
   type AlarmRings,
 } from './alarmMark';
+import RobotLayer from './robotLayer';
 import {
   ROBOT_ARROW_BAR_SRC,
   ROBOT_ARROW_SRC,
@@ -711,18 +712,6 @@ const ROBOT_DISC_Z = 10;
  * robot, its own included, so a name that touched it would never be drawn.
  */
 const ROBOT_NAME_GAP = 2;
-/**
- * An unseen disc that keeps names off a robot. One per size is shared by every robot and frame: OL
- * draws a hit canvas for each unseen shape made, and 300 of those a frame slowed the whole map.
- */
-const outlineCache = new Map<number, CircleStyle>();
-function robotOutline(radius: number): CircleStyle {
-  const cached = outlineCache.get(radius);
-  if (cached) return cached;
-  const made = new CircleStyle({ radius, fill: new Fill({ color: [0, 0, 0, 0] }), declutterMode: 'obstacle' });
-  outlineCache.set(radius, made);
-  return made;
-}
 /** Side padding of the alarm tag's name plate, px. */
 const ALARM_TAG_PAD = 4;
 
@@ -922,7 +911,7 @@ export default function LayoutCanvas({
   const layersRef = useRef<Record<OverlayLayerKey, VectorLayer<VectorSource>> | null>(null);
   const tileLayerRef = useRef<TileLayer<TileImage> | null>(null);
   const placeholderLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
-  const robotLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
+  const robotLayerRef = useRef<RobotLayer | null>(null);
   const handlesLayerRef = useRef<VectorLayer<VectorSource> | null>(null);
   /** Records the dragged curve on release; set where the handles are made. */
   const curveReleaseRef = useRef<(() => void) | null>(null);
@@ -1068,7 +1057,7 @@ export default function LayoutCanvas({
     const placeholderLayer = new VectorLayer({ source: sources.background });
     placeholderLayerRef.current = placeholderLayer;
     // Robots above the overlay, below the edit handles, so they never hide handles while editing.
-    const robotLayer = new VectorLayer({ source: sources.robots });
+    const robotLayer = new RobotLayer({ source: sources.robots });
     robotLayerRef.current = robotLayer;
     // Planned route and trail: above equipment, below robots, since the route is the markers' context.
     const routeLayer = new VectorLayer({ source: sources.route });
@@ -1774,23 +1763,21 @@ export default function LayoutCanvas({
       const heading = (drawnHeading(marker) * Math.PI) / 180;
       const label = marker.label.slice(head.length);
       const name = offDuty ? (offText(label, offLabel) ?? label) : label;
-      // Names are placed from the highest z-index down: first every disc and ring, which no name may
-      // cover, then the alarm tags by grade, then the usual labels at 0. A tag with no room is dropped
-      // and its robot keeps the ring. A robot with an alarm is drawn over the others, by grade.
+      // Names are placed from the highest z-index down, off every robot (`RobotLayer`): first the alarm
+      // tags by grade, then the usual labels at 0. A tag with no room is dropped and its robot keeps the
+      // ring. A robot with an alarm is drawn over the others, by grade.
       const discZ = ROBOT_DISC_Z + (alarm ? alarm.rank * 3 : 0);
       const markZ = discZ + 1;
-      // How far the robot reaches from its centre, half the ring's line included; in half pixels, so
-      // that zooming asks for few sizes.
+      // How far the robot reaches from its centre, half the ring's line included. No name comes nearer.
       const reach = alarm ? ringRadius + (alarm.doubled ? ALARM_RING_GAP : 0) + ALARM_RING_LINE / 2 : fullDisc / 2;
       const outline = Math.ceil(reach * k * 2) / 2;
+      layer.reaches.set(feature, outline);
       const styles = [
         new Style({
           zIndex: discZ,
           // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
           image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'none' }),
         }),
-        // What names keep off. Not the disc's icon, whose square is twice as wide as the disc.
-        new Style({ zIndex: discZ, image: robotOutline(outline) }),
       ];
       if (!alarm?.named) {
         // Just under the robot, whatever its size: half the line and the plate's upper padding.
