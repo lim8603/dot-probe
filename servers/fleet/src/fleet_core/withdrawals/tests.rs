@@ -1236,3 +1236,28 @@ fn a_robot_on_the_move_that_names_its_work_leaves_none_out() {
     core.note_unsaid_drives(&[names(Some(task))]);
     assert!(!core.drove_unsaid(robot), "it says what it drives for");
 }
+
+/// A world that draws the way of a robot that has not answered as it was goes in at once,
+/// and that way stays the robot's until it is heard.
+#[test]
+fn a_swap_keeps_the_way_of_a_robot_that_did_not_answer_its_dispatch() {
+    let mut sent = unanswered();
+    let (robot, task) = (sent.robot, sent.task);
+    let route = sent.core.route_of(robot).expect("a route").to_vec();
+    let (graph, zones) = line_world();
+    sent.core.reserve_world(parts_of(graph, zones));
+    sent.hears(&silent(robot));
+    assert!(!sent.core.world_reserved(), "its way is drawn as it was");
+    let way = sent.core.unheard_ways.get(&robot).expect("its way is kept");
+    assert_eq!((way.task, &way.route), (task, &route));
+    assert!(!sent.core.releases.contains_key(&robot));
+    let end = route.last().expect("a way");
+    let other = Uuid::new_v4();
+    let robots = [silent(robot), full_fidelity(other, 0.0)];
+    let holds = sent.core.holds_of_others(other, &robots);
+    assert_eq!(holds.holders_of(end, other), [robot]);
+
+    // It has the work after all: its way is its route again.
+    sent.hears(&on(robot, task));
+    assert_eq!(sent.core.route_of(robot), Some(&route[..]));
+}
