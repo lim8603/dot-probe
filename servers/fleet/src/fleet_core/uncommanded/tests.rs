@@ -196,15 +196,12 @@ fn a_robot_that_moves_for_a_reason_is_left_alone() {
         keeps_off_ends: false,
         aside: false,
     };
-    let reasons: [Reason; 10] = [
+    let reasons: [Reason; 9] = [
         ("not on automatic", |w, _| w.robot.automatic = false),
         ("the last word of one not heard", |w, _| {
             w.robot.silent = true;
         }),
         ("not heard steadily yet", |w, _| w.robot.settling = true),
-        ("not localized, or its place not believed", |w, _| {
-            w.robot.localized = false;
-        }),
         ("its wheels spin", |w, _| {
             w.robot.placing.motion = PlaceMotion::Stands;
         }),
@@ -325,6 +322,153 @@ fn a_robot_is_seen_to_move_by_its_place() {
         assert!(walk.ticks(400).is_empty());
         walk.stands();
         assert!(walk.ticks(900_000 / 10).is_empty());
+    }
+}
+
+/// The place of a robot that stands is set right, at once or in a few goes, and wanders a
+/// little for as long as anyone looks. It went nowhere.
+#[test]
+fn a_robot_whose_place_is_set_right_is_left_alone() {
+    for goes in [&[1.2][..], &[3.0], &[0.5, 0.5, 0.4], &[0.6, 0.6, 0.6, 0.6]] {
+        let mut walk = Walk::idle(core_with_world());
+        let step = |walk: &mut Walk, by: f64, stands_ms: u64| {
+            walk.gone += by;
+            walk.goes(0.0, PlaceMotion::MovesUnsaid);
+            assert!(walk.ticks(2_000).is_empty(), "{goes:?}");
+            walk.stands();
+            assert!(walk.ticks(stands_ms).is_empty(), "{goes:?}");
+        };
+        for by in goes {
+            step(&mut walk, *by, 3_000);
+        }
+        for _ in 0..10 {
+            step(&mut walk, 0.12, 8_000);
+            step(&mut walk, -0.12, 8_000);
+        }
+        assert!(!walk.is_caught(), "{goes:?}");
+    }
+}
+
+/// One that creeps makes a step now and then, and one that goes by fits and starts stands
+/// between them: both go away for all that.
+#[test]
+fn a_robot_that_moves_on_and_off_is_found_out() {
+    let mut walk = Walk::idle(core_with_world());
+    let from = walk.core.sim_time_ms();
+    while !walk.is_caught() && walk.core.sim_time_ms() - from < 90_000 {
+        walk.gone += 0.12;
+        walk.goes(0.0, PlaceMotion::MovesUnsaid);
+        walk.ticks(2_000);
+        walk.stands();
+        walk.ticks(4_000);
+    }
+    assert!(walk.is_caught(), "it creeps");
+    for (says, mps, goes_ms, stands_ms, within_ms) in [
+        (PlaceMotion::MovesUnsaid, 1.0, 2_400, 3_000, 40_000),
+        (PlaceMotion::Moves, 1.0, 2_000, 5_000, 25_000),
+    ] {
+        let mut walk = Walk::idle(core_with_world());
+        let mut told = Vec::new();
+        let from = walk.core.sim_time_ms();
+        while told.is_empty() && walk.core.sim_time_ms() - from < within_ms {
+            walk.goes(mps, says);
+            told = walk.ticks(goes_ms);
+            walk.stands();
+            walk.ticks(stands_ms);
+        }
+        assert!(walk.is_caught(), "{mps} m/s for {goes_ms} ms at a time");
+    }
+}
+
+/// A robot told to stop goes on to the next node first, however long the link there is, and
+/// is not stopped short of it. One that then goes on is.
+#[test]
+fn a_robot_told_to_stop_may_drive_out_the_link_it_is_on() {
+    for (says_its_speed, goes_past, ended) in [
+        (true, false, false),
+        (true, false, true),
+        (true, true, false),
+        (false, true, false),
+    ] {
+        let mut core = core_with_world();
+        let (mission, task) = nav_mission_to("M");
+        let id = mission.id().as_uuid();
+        core.submit_mission(mission).expect("a mission");
+        let mut walk = Walk::idle(core);
+        let robot = walk.robot.robot_id;
+        assert!(walk.core.reconcile_binding(task, robot));
+        walk.robot.reported_executing = Some(task);
+        walk.robot.reported_task = Some(task);
+        walk.robot.route_next = Some(1);
+        walk.robot.available = false;
+        let way = vec!["A".to_owned(), "M".to_owned()];
+        walk.core.take_route(robot, task, way, (0.0, 0.0));
+        walk.stands();
+        walk.ticks(1_000);
+        let motion = if says_its_speed {
+            PlaceMotion::Moves
+        } else {
+            PlaceMotion::MovesUnsaid
+        };
+        walk.goes(0.1, motion);
+        // The most it can drive, where it does not say.
+        walk.robot.drive.speed = 0.1;
+        if ended {
+            walk.core.cancel_mission(id).expect("it is under way");
+        } else {
+            walk.core.reroute_cancels.insert(task, BTreeSet::new());
+        }
+        // 5 m are left of the link.
+        let told = walk.ticks(48_000);
+        if !says_its_speed {
+            let first = told.first().copied().expect("as long as any gets");
+            assert!((30_000..45_000).contains(&first), "{told:?}");
+            continue;
+        }
+        assert!(told.is_empty(), "{told:?}");
+        assert!(!walk.is_caught());
+        if goes_past {
+            walk.goes(1.0, PlaceMotion::Moves);
+            assert!(!walk.ticks(20_000).is_empty(), "it does not stop there");
+        } else {
+            walk.stands();
+            assert!(walk.ticks(60_000).is_empty());
+        }
+    }
+}
+
+/// The place of a robot does not tell, and it says that it drives. Its own word is enough,
+/// but for the moment a report or two may be off by.
+#[test]
+fn a_robot_whose_place_does_not_tell_is_found_out_by_its_speed() {
+    for (mps, motion, caught) in [
+        (1.0, PlaceMotion::Stands, true),
+        (0.0, PlaceMotion::Stands, false),
+        (0.0, PlaceMotion::Unknown, false),
+    ] {
+        let mut walk = Walk::idle(core_with_world());
+        walk.robot.last_place = Some(walk.robot.position);
+        walk.robot.localized = false;
+        walk.robot.placing.motion = motion;
+        walk.robot.drive.speed = mps;
+        let told = walk.ticks(60_000);
+        assert_eq!(walk.is_caught(), caught, "{mps} m/s, {motion:?}");
+        if caught {
+            assert!((3_000..=4_000).contains(&told[0]), "{told:?}");
+            // It says no speed any more: nothing says that it stands.
+            walk.robot.drive.speed = 0.0;
+            assert!(walk.ticks(5_000).is_empty(), "it says it stands");
+            walk.robot.placing.motion = PlaceMotion::Unknown;
+            assert!(!walk.ticks(5_000).is_empty(), "it is told again");
+        }
+    }
+    let mut walk = Walk::idle(core_with_world());
+    walk.robot.localized = false;
+    for _ in 0..20 {
+        walk.robot.drive.speed = 1.0;
+        assert!(walk.ticks(2_000).is_empty());
+        walk.robot.drive.speed = 0.0;
+        assert!(walk.ticks(2_000).is_empty());
     }
 }
 

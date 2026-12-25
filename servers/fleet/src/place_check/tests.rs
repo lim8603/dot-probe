@@ -72,14 +72,14 @@ impl Heard {
 fn at(x: f64) -> Known {
     Known {
         place: Some((x, 0.0)),
-        way: Vec::new(),
+        ..Known::default()
     }
 }
 
 fn along(way: &[Stretch]) -> Known {
     Known {
-        place: None,
         way: way.to_vec(),
+        ..Known::default()
     }
 }
 
@@ -397,6 +397,23 @@ fn a_robot_moves_by_its_places_whatever_speed_it_says() {
         for second in 1..=30_u32 {
             assert_eq!(robot.says(0.8 * f64::from(second)).doubt, None);
         }
+    }
+}
+
+/// Its place not known, a robot is known to move or to stand by its speed alone, and by
+/// nothing where it leaves that out.
+#[test]
+fn a_robot_with_neither_place_nor_speed_is_not_said_to_stand() {
+    for speed in [Some(0.0), Some(1.0), None] {
+        let motion = match speed {
+            Some(_) => PlaceMotion::Stands,
+            None => PlaceMotion::Unknown,
+        };
+        let mut robot = Heard::standing_at(0.0);
+        robot.said.speed = speed;
+        assert_eq!(robot.says(30.0).motion, motion, "not believed, {speed:?}");
+        robot.said.at = None;
+        assert_eq!(robot.hear().motion, motion, "not localized, {speed:?}");
     }
 }
 

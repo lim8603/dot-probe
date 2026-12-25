@@ -93,6 +93,8 @@ impl FleetCore {
             releases: HashMap::new(),
             unheard: HashSet::new(),
             unplaced: HashSet::new(),
+            place_doubts: HashMap::new(),
+            place_doubts_untold: HashSet::new(),
             said_on: HashMap::new(),
             unheard_ways: HashMap::new(),
             unheard_since_restart: HashMap::new(),

@@ -17,7 +17,7 @@ use crate::fleet_core::STANDING_MPS;
 
 /// The top speed (m/s) of a robot that has not said its own: past what vehicles that
 /// share a floor with people drive.
-const UNSAID_TOP_MPS: f64 = 3.0;
+pub const UNSAID_TOP_MPS: f64 = 3.0;
 
 /// How much farther (m) than its top speed allows a place may lie: a localizer corrects
 /// itself by some tenths of a metre, and a report waits its turn on either side.
@@ -99,7 +99,8 @@ pub struct PlaceDoubt {
 /// Whether a robot moves, by its places and its speed together.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PlaceMotion {
-    /// Its place stays. One that says it drives all the same spins its wheels or says a
+    /// Its place stays, or does not tell and it says its speed, which is then all there is
+    /// to go by. One that says it drives while its place stays spins its wheels or says a
     /// speed that is not its own.
     #[default]
     Stands,
@@ -107,6 +108,8 @@ pub enum PlaceMotion {
     Moves,
     /// Its place goes on, and it says no speed or that it stands.
     MovesUnsaid,
+    /// Nothing tells: its place is not known now, and it says no speed.
+    Unknown,
 }
 
 /// What a report says of where its robot is.
@@ -197,6 +200,8 @@ pub struct Known {
     pub place: Option<(f64, f64)>,
     /// The way it was let drive, which it may have come to the end of since.
     pub way: Vec<Stretch>,
+    /// What a person was to see to before it is believed again.
+    pub doubt: Option<PlaceDoubt>,
 }
 
 impl Known {
@@ -268,9 +273,11 @@ impl PlaceCheck {
     /// The robot was on `known` when the fleet last knew, and is heard for `new_place_after`
     /// before it is believed elsewhere. Said again once more is known, as when the ledger is
     /// reached late: a robot that still waits is measured anew, and one believed by then has
-    /// this run's own word for where it is. Returns whether it was taken.
-    pub fn was_on(&mut self, known: Known, new_place_after: Duration) -> bool {
+    /// this run's own word for where it is. That a person is to see to it holds for either.
+    /// Returns whether the place was taken.
+    pub fn was_on(&mut self, mut known: Known, new_place_after: Duration) -> bool {
         self.new_place_after = new_place_after;
+        self.doubt = known.doubt.take().or_else(|| self.doubt.take());
         if self.believed.is_some() || known.is_empty() {
             return false;
         }
@@ -316,7 +323,7 @@ impl PlaceCheck {
                 trying.since = now;
             }
             let unsure = self.trying.map(|trying| trying.last.at);
-            return self.placing(unsure, PlaceMotion::Stands, now);
+            return self.placing(unsure, unplaced(said), now);
         };
         let fix = Fix {
             at,
@@ -329,7 +336,7 @@ impl PlaceCheck {
             self.motion(said, &fix)
         } else {
             self.step = None;
-            PlaceMotion::Stands
+            unplaced(said)
         };
         if believed && self.distrusts() {
             self.try_at(&fix, false);
@@ -356,6 +363,7 @@ impl PlaceCheck {
             self.known = Known {
                 place: Some(last.at),
                 way: self.way.clone(),
+                doubt: None,
             };
         }
         self.first_heard = None;
@@ -531,6 +539,14 @@ impl PlaceCheck {
             self.doubt = None;
         }
         self.doubt.clone()
+    }
+}
+
+/// Whether a robot moves whose place does not tell: its speed is all there is.
+fn unplaced(said: &Said<'_>) -> PlaceMotion {
+    match said.speed {
+        Some(_) => PlaceMotion::Stands,
+        None => PlaceMotion::Unknown,
     }
 }
 

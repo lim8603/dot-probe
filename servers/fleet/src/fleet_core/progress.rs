@@ -215,8 +215,12 @@ impl FleetCore {
     /// Restored work no robot reclaims fails once the claim window closes.
     pub(super) fn reconcile_reports(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut stops = Vec::new();
-        self.uncommanded
-            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        // One read back is kept until its robot is there to be judged.
+        let taken_off = &self.taken_off;
+        self.uncommanded.retain(|robot, watch| {
+            inputs.iter().any(|i| i.robot_id == *robot)
+                || watch.stray.is_some() && !taken_off.contains_key(robot)
+        });
         for input in inputs {
             self.take_own_task_endings(input);
             let remembered = match self.memory_not_held(input) {

@@ -159,6 +159,30 @@ async fn a_robot_of_ours_that_goes_off_on_its_own_is_stopped() {
     stopped_until_a_person_has_it(bench, Arc::new(robot.clone()), by_hand, off).await;
 }
 
+/// The place of a robot is not believed until a person has seen to it, and it goes off on
+/// its own, saying how fast. Its place tells nothing of that, and its own word is enough.
+#[tokio::test(start_paused = true)]
+async fn a_robot_in_doubt_that_goes_off_on_its_own_is_stopped() {
+    let log = Log::new();
+    let robot = ours(&log);
+    let (mut bench, _) = both_standing(Arc::new(robot.clone()), log).await;
+    bench.may_accuse = true;
+    for _ in 0..3 {
+        robot.says_it_is_at(Some((ASIDE.0, ASIDE.1 - 30.0)));
+        bench.pass(Duration::from_secs(2)).await;
+        robot.says_it_is_at(None);
+        bench.pass(Duration::from_secs(2)).await;
+    }
+    robot.strays(Some(OFF));
+    bench
+        .until(FOUND_WITHIN, "it is found out", |b| {
+            found_out(b, robot.id()).as_deref() == Some("no_task")
+        })
+        .await;
+    bench.pass(Duration::from_secs(5)).await;
+    assert!(stands(&mut bench, &robot).await, "it took the pause");
+}
+
 /// A robot says it has ended the order it was told to cancel, and drives on.
 #[tokio::test(start_paused = true)]
 async fn a_robot_that_drives_on_after_the_cancel_it_answered_is_stopped() {
@@ -222,6 +246,56 @@ async fn a_robot_that_does_not_stand_for_its_pause_has_its_way_kept_clear() {
         })
         .await;
     assert!(clock::since(from) < Duration::from_mins(2));
+}
+
+/// The fleet is started anew while a robot stands stopped for moving on its own. The next
+/// run knows no more of who is at the robot than the one before: it stands under the alarm
+/// and gets no work until a person has it, at its key or from the console.
+#[tokio::test(start_paused = true)]
+async fn a_robot_stopped_for_it_waits_for_a_person_across_a_restart() {
+    for at_its_key in [true, false] {
+        let log = Log::new();
+        let robot = ours(&log);
+        let (mut bench, _) = both_standing(Arc::new(robot.clone()), log).await;
+        bench.may_accuse = true;
+        // Along its way, where it can take its work from.
+        let by = (0.1, 0.0);
+        robot.strays(Some(Strays { by, heeds: true }));
+        bench
+            .until(FOUND_WITHIN, "it is found out", |b| {
+                found_out(b, robot.id()).is_some()
+            })
+            .await;
+        bench.pass(Duration::from_secs(5)).await;
+        for _ in 0..2 {
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(2)).await;
+            bench.start_fleet().await;
+            bench.pass(Duration::from_secs(15)).await;
+        }
+        let stood = robot.standing();
+        bench.submit(pinned("O-1", &robot, "X"));
+        for _ in 0..60 {
+            bench.pass(Duration::from_secs(1)).await;
+            assert_eq!(robot.standing(), stood, "nothing lets it go");
+            let told = found_out(&bench, robot.id());
+            assert_eq!(told.as_deref(), Some("no_task"));
+        }
+        robot.strays(None);
+        if at_its_key {
+            robot.is_driven_by_hand(true);
+            bench.pass(Duration::from_secs(5)).await;
+            assert_eq!(found_out(&bench, robot.id()), None);
+            robot.is_driven_by_hand(false);
+        } else {
+            let released = bench.fleet().release_breaker(robot.id()).await;
+            released.expect("there is something to release");
+        }
+        bench
+            .until(PATIENCE, "it does its work", |b| b.is_completed("O-1"))
+            .await;
+        assert_eq!(found_out(&bench, robot.id()), None);
+    }
 }
 
 /// A person turns the key to manual and drives off, and the robot says so a little late.

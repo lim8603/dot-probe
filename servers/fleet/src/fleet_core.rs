@@ -72,6 +72,7 @@ use crate::payload_hold::{
     Redirect, Settlement,
 };
 use crate::persist::{FleetPersistSnapshot, RecoveryPolicy, recovery_policy_for};
+use crate::place_check::PlaceDoubt;
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{
@@ -2421,6 +2422,11 @@ pub struct FleetCore {
     unheard: HashSet<Uuid>,
     /// The robots heard by then that do not say where they stand, or are not believed.
     unplaced: HashSet<Uuid>,
+    /// The robots not believed where they say they are until a person has seen to them,
+    /// with why.
+    place_doubts: HashMap<Uuid, PlaceDoubt>,
+    /// Those of them read back whose own check has not been heard to hold it yet.
+    place_doubts_untold: HashSet<Uuid>,
     /// The task each robot last said it is on ([`RobotInput::said_on`]): as the latest tick
     /// began, or in an answer that has come since.
     said_on: HashMap<Uuid, Uuid>,

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use probe_alarm::AlarmGrade;
 use probe_host_interface::HostOrder;
+use serde_json::json;
 use uuid::Uuid;
 
 use super::robot::OurRobot;
@@ -131,14 +132,18 @@ async fn the_place_a_robot_jumps_to_is_kept_as_well() {
 }
 
 /// Another is on its way past already when a robot says that it is on that way, at a node of
-/// it or between two. The one on its way stops short of there, and goes on by itself once
-/// the robot is known to be elsewhere.
+/// it or between two. The one on its way stops short of there, also where it says nothing of
+/// its speed, and goes on by itself once the robot is known to be elsewhere.
 #[tokio::test(start_paused = true)]
 async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
-    for said in [FAR, (FAR.0, FAR.1 + 4.0)] {
+    let ahead = (FAR.0, FAR.1 + 4.0);
+    for (said, speed_unsaid) in [(FAR, false), (ahead, false), (FAR, true), (ahead, true)] {
         let log = Log::new();
         let first = ours_at(ELSEWHERE, &log);
         let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
+        if speed_unsaid {
+            other.leaves_out_its_speed();
+        }
         sent(&mut bench, "O-2", &other, "C");
         let under_way = |_: &Bench| {
             let mut ahead = other.events().node_states.into_iter();
@@ -160,10 +165,10 @@ async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
 }
 
 /// A robot whose place jumps again and again is sent nowhere until a person has seen to it
-/// and releases it, and its place stays its own.
+/// and releases it, the fleet started anew by then or not, and its place stays its own.
 #[tokio::test(start_paused = true)]
 async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
-    for which in [0, 1] {
+    for (which, restarted) in [(0, false), (1, false), (0, true), (1, true)] {
         let log = Log::new();
         let first = &Standing::both(&log)[which];
         let robot = first.robot();
@@ -173,6 +178,12 @@ async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
             first.is_heard_at(&mut bench, ELSEWHERE).await;
             first.says_it_is_at(None);
             first.is_heard_at(&mut bench, FAR).await;
+        }
+        if restarted {
+            bench.pass(Duration::from_secs(1)).await;
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(2)).await;
+            bench.start_fleet().await;
         }
         sent(&mut bench, "O-1", &*robot, "A");
         sent(&mut bench, "O-2", &other, "C");
@@ -190,6 +201,43 @@ async fn a_robot_whose_place_keeps_jumping_waits_for_a_person() {
             .await;
         assert_eq!(accused(&bench, robot.id()), None);
     }
+}
+
+/// The ledger is reached late, and says that a person was to see to a robot that this run
+/// has believed by then. It waits for that person at once, not from its next word on.
+#[tokio::test(start_paused = true)]
+async fn a_doubt_the_ledger_tells_of_late_waits_for_a_person_too() {
+    let log = Log::new();
+    let robot = ours_on_the_crossing(&log);
+    let (mut bench, _) = both_known(Arc::new(robot.clone()), log).await;
+    let body = json!({"variant": "jumped", "from": FAR, "to": ELSEWHERE, "times": 3});
+    let row = FleetStateRow {
+        robot_id: robot.id(),
+        kind: "place_doubt".to_owned(),
+        body,
+    };
+    bench.fleet().restore(FleetPersistSnapshot {
+        fleet_state: vec![row],
+        ..FleetPersistSnapshot::default()
+    });
+    sent(&mut bench, "O-1", &robot, "A");
+    bench.tick().await;
+    for tick in 0..150 {
+        bench.tick().await;
+        assert!(settling(&bench, robot.id()), "{tick}");
+        let told = accused(&bench, robot.id());
+        assert_eq!(told, Some((AlarmGrade::Danger, "jumped".to_owned())));
+        let kept = bench.ledger.fleet_state(robot.id(), "place_doubt");
+        assert!(kept.is_some(), "{tick}");
+    }
+    assert!((robot.standing().0 - FAR.0).abs() < 0.1, "it waits");
+    let released = bench.fleet().release_breaker(robot.id()).await;
+    released.expect("there is something to release");
+    bench
+        .until(PATIENCE, "it does its work", |b| b.is_completed("O-1"))
+        .await;
+    let kept = bench.ledger.fleet_state(robot.id(), "place_doubt");
+    assert!(kept.is_none());
 }
 
 /// A robot is switched off and on again, the fleet running on or started anew as well.

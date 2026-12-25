@@ -2871,7 +2871,7 @@ impl FleetRuntime {
             .latest_report();
         let failures = report.consecutive_failures;
         let doubt = report.snapshot.placing.doubt.as_ref();
-        let distrusted = doubt.is_some_and(|doubt| doubt.lasting);
+        let distrusted = self.core.trust_place(robot) || doubt.is_some_and(|doubt| doubt.lasting);
         let stray = self.core.let_stray_go(robot);
         if failures < self.threshold && !distrusted && !stray {
             return Err(ReleaseBreakerError::NotTripped);
@@ -3938,10 +3938,7 @@ impl FleetRuntime {
                         .snapshot
                         .route_next
                         .and_then(|n| usize::try_from(n).ok()),
-                    drive: crate::drive_shadow::DriveNow::of(
-                        report.snapshot.velocity,
-                        report.snapshot.drive_limits.as_ref(),
-                    ),
+                    drive: report.snapshot.drives(),
                     release: report.snapshot.release,
                     held_route: report.snapshot.held_route.clone(),
                     route_answers: Vec::new(),

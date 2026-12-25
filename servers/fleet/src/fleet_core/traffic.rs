@@ -11,6 +11,7 @@ use super::{
     distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
+use crate::place_check::PlaceMotion;
 
 /// What a tick's traffic turns came to: the zones each robot asked for, those
 /// granted, and the releases that grew.
@@ -2121,6 +2122,12 @@ pub(super) fn said_next_for(input: &RobotInput, task: Uuid) -> Option<usize> {
 /// Whether `input`'s robot stands still: slower than [`STANDING_MPS`].
 pub(super) fn stands_still(input: &RobotInput) -> bool {
     input.drive.speed.abs() < STANDING_MPS
+}
+
+/// How fast (m/s) `input`'s robot says it drives; `None` for one that moves and does not
+/// say, whose [`RobotInput::drive`] may hold the most it can instead.
+pub(super) fn said_speed(input: &RobotInput) -> Option<f64> {
+    (input.placing.motion != PlaceMotion::MovesUnsaid).then(|| input.drive.speed.abs())
 }
 
 /// Whether `input`'s robot speaks the contract: it drives a route only as far as

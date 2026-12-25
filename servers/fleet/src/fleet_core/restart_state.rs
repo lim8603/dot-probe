@@ -16,13 +16,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::traffic::stands_still;
+use super::uncommanded::Stray;
 use super::{
     ChargeAssignment, ChargeStage, ChargeWait, DOOR_LEFT_OPEN_CODE, DOORS_LEFT_SEEN_CAP, FleetCore,
     GiveWay, HeldForLedger, NODE_AT_SLACK_M, ParkMove, RobotInput, SocJump, TaskState, TripWatch,
     UnheardWay,
 };
 use crate::persist::FleetStateRow;
-use crate::place_check::{Known, Stretch};
+use crate::place_check::{Known, PlaceDoubt, Stretch};
 use crate::task::RouteSent;
 
 /// The kind of row holding a robot's [`OwnMoves`].
@@ -64,6 +65,40 @@ struct LastPlace {
 /// The kind of row holding what the fleet remembers of a robot's last
 /// charges ([`ChargeMemory`]).
 pub(super) const CHARGE_MEMORY: &str = "charge_memory";
+
+/// The kind of row holding why a robot is not believed where it says it is until a person
+/// has seen to it ([`KeptDoubt`]).
+pub(super) const PLACE_DOUBT: &str = "place_doubt";
+
+/// The part of a [`PlaceDoubt`] a restart keeps: without it the next run would believe the
+/// robot once its place held, which a wrong one does as well.
+#[derive(Debug, Serialize, Deserialize)]
+struct KeptDoubt {
+    variant: String,
+    from: (f64, f64),
+    to: (f64, f64),
+    times: usize,
+}
+
+/// The kind of row holding that a robot was found moving with no order and no person has it
+/// yet ([`KeptStray`]).
+pub(super) const UNCOMMANDED: &str = "uncommanded";
+
+/// The part of a [`Stray`] a restart keeps: without it the next run would let the robot go
+/// and give it work, with a person maybe at it.
+#[derive(Debug, Serialize, Deserialize)]
+struct KeptStray {
+    variant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task: Option<Uuid>,
+    params: BTreeMap<String, String>,
+}
+
+/// Which of `known` a row names; the first where it names none of them.
+fn read_variant<const N: usize>(named: &str, known: [&'static str; N]) -> &'static str {
+    let named = known.iter().find(|variant| **variant == named);
+    named.copied().unwrap_or(known[0])
+}
 
 /// The step (sim ms) the wait left before a robot is sent to charge again is
 /// kept in, rounded up: the row then changes once a step rather than every
@@ -295,6 +330,24 @@ impl FleetCore {
             .charge_memories()
             .into_iter()
             .filter_map(|(robot, memory)| row(robot, CHARGE_MEMORY, &memory));
+        let doubts = self.place_doubts.iter().filter_map(|(robot, doubt)| {
+            let kept = KeptDoubt {
+                variant: doubt.variant.to_owned(),
+                from: doubt.from,
+                to: doubt.to,
+                times: doubt.times,
+            };
+            row(*robot, PLACE_DOUBT, &kept)
+        });
+        let strays = self.uncommanded.iter().filter_map(|(robot, watch)| {
+            let stray = watch.stray.as_ref()?;
+            let kept = KeptStray {
+                variant: stray.variant.to_owned(),
+                task: stray.task,
+                params: stray.params.clone(),
+            };
+            row(*robot, UNCOMMANDED, &kept)
+        });
         let mut rows: Vec<FleetStateRow> = own
             .chain(unanswered)
             .chain(cancels)
@@ -302,6 +355,8 @@ impl FleetCore {
             .chain(ways)
             .chain(places)
             .chain(charges)
+            .chain(doubts)
+            .chain(strays)
             .collect();
         rows.sort_unstable_by(|a, b| (a.robot_id, &a.kind).cmp(&(b.robot_id, &b.kind)));
         rows
@@ -321,7 +376,13 @@ impl FleetCore {
             .map(|i| i.robot_id)
             .filter(|r| self.routes.contains_key(r) || self.unheard_ways.contains_key(r))
             .collect();
+        let (untold, taken_off) = (&self.place_doubts_untold, &self.taken_off);
+        self.place_doubts.retain(|robot, _| {
+            inputs.iter().any(|i| i.robot_id == *robot)
+                || untold.contains(robot) && !taken_off.contains_key(robot)
+        });
         for input in inputs {
+            self.keep_doubt(input);
             let Some((x, y)) = input.place() else {
                 continue;
             };
@@ -336,6 +397,27 @@ impl FleetCore {
                 *kept = (x, y);
             }
         }
+    }
+
+    /// Notes whether a person is to see to where `input`'s robot says it is. One read back
+    /// stands until the check of the robot's own places has taken it.
+    fn keep_doubt(&mut self, input: &RobotInput) {
+        let robot = input.robot_id;
+        let doubt = input.placing.doubt.as_ref().filter(|doubt| doubt.lasting);
+        if let Some(doubt) = doubt {
+            self.place_doubts_untold.remove(&robot);
+            if self.place_doubts.get(&robot) != Some(doubt) {
+                self.place_doubts.insert(robot, doubt.clone());
+            }
+        } else if !self.place_doubts_untold.contains(&robot) {
+            self.place_doubts.remove(&robot);
+        }
+    }
+
+    /// A person has seen to where `robot` says it is. Returns whether it waited for that.
+    pub fn trust_place(&mut self, robot: Uuid) -> bool {
+        self.place_doubts_untold.remove(&robot);
+        self.place_doubts.remove(&robot).is_some()
     }
 
     /// Where `robot` was known to stand as the latest tick began, or before a restart
@@ -354,7 +436,9 @@ impl FleetCore {
         let place = place.filter(|_| !self.places_unsure.contains(&robot));
         let way = self.way_let(robot);
         let way = way.map_or_else(Vec::new, |way| self.stretches_of(way));
-        Known { place, way }
+        let untold = self.place_doubts_untold.contains(&robot);
+        let doubt = self.place_doubts.get(&robot).filter(|_| untold).cloned();
+        Known { place, way, doubt }
     }
 
     /// The nodes of the way `robot` may be driving: the whole route held for it, or the way
@@ -642,6 +726,28 @@ impl FleetCore {
                 CHARGE_MEMORY => match serde_json::from_value::<ChargeMemory>(row.body) {
                     Ok(memory) => self.restore_charge_memory(robot, memory),
                     Err(e) => tracing::warn!(%robot, "fleet state: charge memory unreadable: {e}"),
+                },
+                PLACE_DOUBT => match serde_json::from_value::<KeptDoubt>(row.body) {
+                    Ok(kept) => {
+                        let known = ["jumped", "moved", "speed_disagrees"];
+                        self.place_doubts.entry(robot).or_insert(PlaceDoubt {
+                            variant: read_variant(&kept.variant, known),
+                            from: kept.from,
+                            to: kept.to,
+                            times: kept.times,
+                            lasting: true,
+                        });
+                        self.place_doubts_untold.insert(robot);
+                    }
+                    Err(e) => tracing::warn!(%robot, "fleet state: place doubt unreadable: {e}"),
+                },
+                UNCOMMANDED => match serde_json::from_value::<KeptStray>(row.body) {
+                    Ok(kept) => {
+                        let known = ["no_task", "unknown", "taken", "ended_kept"];
+                        let variant = read_variant(&kept.variant, known);
+                        self.restore_stray(robot, Stray::kept(variant, kept.task, kept.params));
+                    }
+                    Err(e) => tracing::warn!(%robot, "fleet state: stopped robot unreadable: {e}"),
                 },
                 kind => tracing::warn!(%robot, kind, "fleet state: unknown kind passed over"),
             }
