@@ -444,7 +444,7 @@
       "mismatch": "the route it answered with does not match the name it gives, the fleet's layout or the fleet's try",
       "none": "the robot says it holds no route"
     },
-    "onChargers": " {{holders}} stand on chargers with nothing to do and nowhere to go — move them or free a wait node they may use.",
+    "onChargers": " Robots with nothing to do stand on chargers ({{holders}}) — move them elsewhere.",
     "tripDrain": {
       "one": "{{drive}}% an hour",
       "both": "{{drive}}% an hour driving, {{stand}}% an hour standing"

@@ -268,7 +268,7 @@ describe('alarmSentence', () => {
 
   it('names the robots standing idle on the chargers a robot waits for, and only when there are any', () => {
     const params = { battery: '14', waiting_s: '95', charger: 'CH-3' };
-    const move = { ko: '그 로봇을 옮기거나', en: 'move them or free a wait node', zh: '请移开该机器人' } as const;
+    const move = { ko: '다른 곳으로 옮기십시오', en: 'move them elsewhere', zh: '请将其移到别处' } as const;
     for (const [lng, words] of Object.entries(move)) {
       for (const variant of ['no_free_charger', 'handed', 'moving_aside', 'new']) {
         const said = (extra: Record<string, string>) =>
