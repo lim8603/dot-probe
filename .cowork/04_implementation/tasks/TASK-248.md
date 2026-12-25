@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#632)** — S0 판정 표 · S1 숨은 피처 닫음 `4ab903ed1` · 남음 = S2 – S3 |
+| 상태 | **Done (#641)** — S0 판정 표 · S1 숨은 피처 닫음 `4ab903ed1` · S2 – S3 바이너리 14 개와 스택 · e2e 서버를 봄(§8) |
 | Milestone | MS-005 Fleet(관제 · 에이전트 · 주문 발생기 서버가 대부분) |
 | 담당 | Forge + Sage · 로봇 서버 피처(`reflector` · `virtual`) = Pulse 확인 |
 | 착수 시점 | **TASK-244(관제 코어 파일 분리) 창과 함께** — 둘 다 동작을 바꾸지 않는 구조 정리이고, Pulse 가 멈춘 창에서 빌드 · 게이트를 여러 번 돈다. 한 창에 묶으면 빌드 · 게이트 비용이 한 번이다 |
@@ -141,5 +141,5 @@ wasm32 clippy 추가는 타깃 설치를 전제로 하므로 따로 판단합니
 ## 8. S2 – S3 에서 할 것
 - (끝 · #632) `gates.py` 에 두 줄 `clippy-fleet-shipped` · `test-solution-support`: `cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings`(출하 조합을 로컬 게이트가 한 번도 빌드하지 않는다) · `cargo test -p probe-solution-server --features test-support --test test_support_gate --test world_packs`.
 - (끝 · #632) 빌드 표를 실물에 맞춤.
-- 남음 = 바이너리 14 개를 빌드 표대로 빌드하고 스택과 e2e 서버가 뜨는지 봄(묶음 끝의 게이트와 함께).
+- (끝 · #639 · #641) 바이너리 14 개를 빌드 표의 피처대로 빌드함(API 문서 둘은 저장소와 같음) · 로컬 스택이 뜨고 로봇 둘이 인계를 받음 · e2e 서버로 e2e 전체 332 가운데 331 통과 · 건너뜀 1 · 두 OS 전체 게이트 실패 0(`1e56b6dbe`). 판 스택은 띄우지 않았다: 빌드 명령(`drill_common.py` 의 `build`)의 바이너리와 피처가 위의 것과 같다. `order-sim-serve` · `agent-serve` · `conduit-robot` 은 빌드만 봤다.
 - **실기 빌드의 `reflector`(Pulse 의 답 · #632)**: 반사판 측위는 Must 요구라 필요한 쪽이 맞다. 다만 지금 맵은 코드에 적힌 임시 표식 셋이라, 켜면 로봇이 가짜 맵으로 위치를 계산할 수 있다. 그래서 실기 칸은 맵을 읽는 코드가 생길 때 바꾸고, 그때 임시 표식을 없애 맵이 없으면 기동을 거절하게 한다. 게이트에는 `clippy-robot-reflector` 를 더했다.
