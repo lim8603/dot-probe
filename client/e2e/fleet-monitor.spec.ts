@@ -3243,6 +3243,10 @@ const COMMS = {
   min_danger_after_mins: 1,
   max_danger_after_mins: 60,
   default_danger_after_mins: 5,
+  restart_claim_secs: 120,
+  min_restart_claim_secs: 30,
+  max_restart_claim_secs: 1800,
+  default_restart_claim_secs: 120,
 };
 
 /** `GET /config/layout-rollout` at the fleet's defaults. */
@@ -3367,6 +3371,7 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
           ...COMMS,
           offline_after_secs: commsPut.offline_after_secs,
           danger_after_mins: commsPut.danger_after_mins ?? COMMS.danger_after_mins,
+          restart_claim_secs: commsPut.restart_claim_secs ?? COMMS.restart_claim_secs,
         }),
       );
     }
@@ -3419,6 +3424,19 @@ test('monitor view - rewind bar gear -> fleet settings save round trip', async (
   expect(commsPut).toEqual({ offline_after_secs: 20, danger_after_mins: 15 });
   await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
 
+  // The wait for robots after a restart rides the same PUT, alone: the danger threshold saved
+  // before is not sent again.
+  const restartClaim = page.locator('[data-settings-field="restartClaim"]');
+  await expect(restartClaim).toHaveValue('120');
+  await restartClaim.fill('1801');
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+  await restartClaim.fill('300');
+  await page.getByRole('button', { name: ko.fleetSettings.save }).click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  expect(commsPut).toEqual({ offline_after_secs: 20, restart_claim_secs: 300 });
+  await expect(restartClaim).toHaveValue('300');
+  await expect(page.getByRole('button', { name: ko.fleetSettings.save })).toBeDisabled();
+
   // The layout rollout: its own section, both values in one PUT even when one changed.
   await expect(page.getByText(ko.fleetSettings.section.layoutRollout, { exact: true })).toBeVisible();
   const takeLimit = page.locator('[data-settings-field="takeLimit"]');
@@ -3442,15 +3460,18 @@ test('monitor view - fleet settings without recording still set the offline thre
       ? route.fulfill(SETTINGS_PREFLIGHT)
       : route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, json: { error: 'off', reason_code: 'fleet.recording_off' } }),
   );
+  // The host set a wait outside the range the console may set: it shows as it is, and neither locks
+  // the save nor goes with it.
+  const hostSet = { ...COMMS, restart_claim_secs: 10 };
   let commsPut: Record<string, number> | null = null;
   await page.route('**/config/comms', (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
     if (req.method() === 'PUT') {
       commsPut = req.postDataJSON() as Record<string, number>;
-      return route.fulfill(settingsReply({ ...COMMS, offline_after_secs: commsPut.offline_after_secs }));
+      return route.fulfill(settingsReply({ ...hostSet, offline_after_secs: commsPut.offline_after_secs }));
     }
-    return route.fulfill(settingsReply(COMMS));
+    return route.fulfill(settingsReply(hostSet));
   });
 
   await page.goto('/fleet');
@@ -3458,6 +3479,7 @@ test('monitor view - fleet settings without recording still set the offline thre
   await expect(page.locator('[data-settings-unavailable="retention"]')).toBeVisible();
   await expect(page.locator('[data-settings-field="hist"]')).toHaveCount(0);
 
+  await expect(page.locator('[data-settings-field="restartClaim"]')).toHaveValue('10');
   await page.locator('[data-settings-field="offline"]').fill('30');
   await page.getByRole('button', { name: ko.fleetSettings.save }).click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
