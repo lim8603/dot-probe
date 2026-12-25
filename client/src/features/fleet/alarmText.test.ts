@@ -41,8 +41,8 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
   });
 
-  it('words a robot that does not find its position apart from one off the network', () => {
-    const said = { ko: '위치를 찾지 못하고', en: 'has not found its position', zh: '未能确定自身位置' } as const;
+  it('words a robot whose position is not known apart from one off the network', () => {
+    const said = { ko: '관제가 믿지 않습니다', en: 'is not believed', zh: '未被采信' } as const;
     for (const [lng, words] of Object.entries(said)) {
       const t = tOf(lng);
       const lost = alarmSentence(t, 'off_graph', { variant: 'not_localized', limit_s: '30' }, 'server text');
@@ -79,6 +79,19 @@ describe('alarmSentence', () => {
       expect(plain).toBe(alarmSentence(tOf(lng), 'fleet_stop_waiting', waits, 'server text'));
       expect(plain).not.toContain(where[lng]);
       expect(plain).not.toBe('server text');
+    }
+  });
+
+  it('says what to do about a robot gone quiet only when a reserved world waits on robots', () => {
+    const waits = { minutes: '12', missions: '2', charging: '1', held: '0' };
+    const where = { ko: '솔루션의 로봇 배정에서', en: "the solution's Robots tab", zh: '解决方案的机器人分配' };
+    for (const lng of ['ko', 'en', 'zh'] as const) {
+      const robots = alarmSentence(tOf(lng), 'fleet_world_swap_waiting', { ...waits, moving: '3' }, 'server text')!;
+      const none = alarmSentence(tOf(lng), 'fleet_world_swap_waiting', { ...waits, moving: '0' }, 'server text')!;
+      expect(robots, lng).toContain(' 3');
+      expect(robots, lng).toContain(where[lng]);
+      expect(none, lng).not.toContain(where[lng]);
+      expect(none, lng).not.toBe('server text');
     }
   });
 

@@ -22,6 +22,7 @@ export const ROBOT_REASONS = [
  */
 export const HOLDS = {
   circuit_breaker: 'circuit_breaker',
+  uncommanded: 'uncommanded',
   'fleet_move:park': 'fleet_move_park',
   'fleet_move:wait': 'fleet_move_wait',
   'fleet_move:rejoin': 'fleet_move_rejoin',

@@ -344,7 +344,7 @@
       "robot_position_implausible_speed_disagrees": "The robot says it stands while its position moves on, ({{last}}) → ({{said}}) m — check the position and speed it reports. The fleet sends it no new move until the position holds, and the alarm clears by itself then",
       "robot_position_implausible_lasting": "The position the robot reports keeps failing to add up and is not believed ({{times}} times lately, last ({{last}}) → ({{said}}) m) — the fleet sends it no new move. Check the robot's localization, then release it from its popup. It does not clear by itself",
       "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again",
-      "off_graph_not_localized": "The robot has not found its position for over {{limit_s}} s — the fleet cannot tell where it is, so its work waits and it is given none. Localize it again at the robot, and if it still finds no position, check what keeps it from doing so. Clears by itself once the robot finds its position on the route network",
+      "off_graph_not_localized": "The robot's position has been unknown for over {{limit_s}} s — it has not found where it is, or what it reports does not add up and is not believed. Its work waits and it is given none. Localize it again at the robot, and if that does not help, check what keeps it from finding its position. Clears by itself once its position is known on the route network",
       "robot_comms_lost": "No report from the robot — check its power and network. Its work waits until it is back",
       "robot_system_reset_refused": "The robot did not take the system reset asked for at its panel and gave no reason — check the robot, then hold the reset button again",
       "robot_system_reset_refused_moving": "The robot did not take the system reset while moving — hold the reset button again once it has stopped",
@@ -412,6 +412,7 @@
       "fleet_stop_waiting": "The solution stop has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging and {{moving}} robot(s) being moved — it goes on by itself once they end. To stop sooner, end the remaining missions or the charging and moving",
       "fleet_stop_waiting_held": "The solution stop has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging, {{moving}} robot(s) being moved and {{held}} held mission(s) — it goes on by itself once they end. A held mission ends only once a person settles it: resume or settle it under Operations, Orders · Held. To stop sooner, end the remaining missions or the charging and moving",
       "fleet_world_swap_waiting": "The reserved world has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging and {{moving}} robot(s) being moved — it takes over by itself once they end. To swap sooner, end the remaining missions or the charging and moving; to keep the current world, withdraw the reservation",
+      "fleet_world_swap_waiting_moving": "The reserved world has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging and {{moving}} robot(s) being moved or gone quiet — it takes over by itself once none is left to wait for. To swap sooner, end the remaining missions or the charging and moving. A robot gone quiet may still be driving a path the new world changes: check its power and network, and if it cannot come back, make sure it is safe, then take it off the solution's Robots tab. To keep the current world, withdraw the reservation",
       "fleet_port_protocol_missing": "A task at an equipment port waits: the port has the robot run a protocol this world carries no body for — promote the solution again so the body travels with it; it clears once the world carries it",
       "fleet_robot_pio_missing": "A pick or drop waits: its robot lacks the PIO module the port's protocol asks for — fit the module or settle the order; the payload may be aboard, so the work does not move to another robot",
       "fleet_dispatch_refused": "A robot keeps refusing work sent to it — the work waits and its order stays open; check the reason the robot gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run) or end the order",
@@ -779,6 +780,7 @@
     },
     "reason": {
       "circuit_breaker": "Stopped after repeated failures",
+      "uncommanded": "Moved with no order",
       "fleet_move_park": "Driving to a parking place",
       "fleet_move_wait": "Driving to a waiting node",
       "fleet_move_rejoin": "Returning to the route",
@@ -787,7 +789,7 @@
       "no_handover": "Not handed over this boot yet",
       "initializing": "Initializing",
       "not_automatic": "Not in automatic",
-      "not_localized": "The robot does not know where it is",
+      "not_localized": "Position unknown (not localized, or the one it reports does not add up)",
       "emergency_stop": "Emergency stop",
       "fault": "Fault",
       "contract_unsupported": "A version this fleet gives no work to",
@@ -882,6 +884,7 @@
       "moving": "Moving"
     },
     "soon": "Swapping shortly",
+    "offlineLine": "Offline robots: check power and network. If one cannot come back, make sure it is safe, then take it off the solution's Robots tab",
     "withdraw": "Withdraw",
     "withdrawLine": "Drop the reserved world and keep the current one.",
     "failed": "Could not withdraw — {{reason}}"

@@ -4014,10 +4014,52 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
   await band.locator('[data-world-wait="charging"]').click();
   await expect(page.getByText('E2E-AMR-002').first()).toBeVisible();
 
+  // Its popup lies over the band until it is closed.
+  await page.locator('[data-popup-head]').getByRole('button', { name: ko.popup.close }).click();
   await band.locator('[data-world-withdraw]').click();
   await page.getByRole('dialog').getByRole('button', { name: ko.world.withdraw }).click();
   await expect(band).toHaveCount(0);
   expect(withdrawn).toEqual(['/world/withdraw']);
+});
+
+test('world swap - a robot not heard is marked apart from one being moved, with what to do about it', async ({ page }) => {
+  const unlisted = '33333333-3333-3333-3333-333333333333';
+  const world = {
+    current_hash: 'a1b2c3d4e5f60718',
+    reserved: true,
+    reserved_hash: '7c41e2a9deadbeef',
+    blocking_missions: [] as string[],
+    charging_robots: [] as string[],
+    parking_robots: [READY_ROBOT.robot_id],
+  };
+  await page.route(fleetRoute('world$'), (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill({ status: 204, headers: CORS })
+      : route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(world) }),
+  );
+  await mockFleetSocket(page, frame({ robots: [READY_ROBOT, { ...FAULT_ROBOT, status: 'Offline' }], events: [] }));
+  await page.goto('/fleet');
+
+  const band = page.locator('[data-world-band]');
+  await expect(band.locator('[data-world-wait="moving"]')).toContainText(READY_ROBOT.serial_number);
+  await expect(band.locator('[data-world-offline]')).toHaveCount(0);
+
+  // One the fleet has no row for has not been heard since the fleet started.
+  world.parking_robots = [READY_ROBOT.robot_id, FAULT_ROBOT.robot_id, unlisted];
+  await page.reload();
+  await expect(band.locator('[data-world-wait="moving"]')).toHaveCount(1);
+  await expect(band.locator('[data-world-wait="offline"]')).toHaveText([
+    `${ko.status.Offline}${FAULT_ROBOT.serial_number}`,
+    `${ko.status.Offline}${unlisted.slice(0, 8)}`,
+  ]);
+  await expect(band.locator('[data-world-offline]')).toHaveText(ko.world.offlineLine);
+
+  // The popup a chip opens lies over the band, so it can be closed.
+  await band.locator('[data-world-wait="offline"]').first().click();
+  const head = page.locator('[data-popup-head]');
+  await expect(head).toContainText(FAULT_ROBOT.serial_number);
+  await head.getByRole('button', { name: ko.popup.close }).click({ timeout: 5000 });
+  await expect(head).toHaveCount(0);
 });
 
 test('fleet stopping - the connection says so and adding an order is refused with the reason', async ({ page }) => {
@@ -4984,7 +5026,7 @@ for (const [status, result] of [
       });
     });
     const intake = {
-      refused: ['circuit_breaker', 'fleet_move:park'],
+      refused: ['circuit_breaker', 'uncommanded', 'fleet_move:park'],
       missing_capabilities: [],
       not_judged: [],
       contract_version: 7,
@@ -5013,6 +5055,7 @@ for (const [status, result] of [
     // The way out is on screen as the popup opens, not below its fold.
     await expect(page.locator('[data-breaker-release]')).toBeInViewport({ ratio: 1 });
     await expect(page.locator('[data-intake-reason="circuit_breaker"]')).toContainText(ko.intake.reason.circuit_breaker);
+    await expect(page.locator('[data-intake-reason="uncommanded"]')).toContainText(ko.intake.reason.uncommanded);
     await expect(page.locator('[data-intake-reason="fleet_move_park"]')).toContainText(ko.intake.reason.fleet_move_park);
 
     await page.locator('[data-breaker-release]').click();

@@ -949,6 +949,10 @@ export default function FleetMap({
         // The banner alone does not signal the mode: the user's eyes are on the map, not the banner. The
         // cursor has to change so it is noticed right before clicking.
         ...(seeding ? { cursor: 'crosshair' } : null),
+        // A popup opened on the map covers the notices standing on it: under one, its head and the button
+        // that closes it would be out of reach. OL sets this layer's own z-index inline. Navigation mode
+        // keeps its panels on top.
+        ...(following ? null : { '& .ol-overlaycontainer-stopevent': { zIndex: '2 !important' } }),
       }}
     >
       <LayoutCanvas
