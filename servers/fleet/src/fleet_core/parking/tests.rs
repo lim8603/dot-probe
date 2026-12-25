@@ -4,9 +4,11 @@ use super::super::tests::{
     work_wait_core,
 };
 use super::super::{
-    CONTRACT_VERSION, DEFAULT_TICK_DT_MS, FleetCore, GiveWayTo, Interrupt, RobotInput, RouteGraph,
-    TaskBinding, TickDecision, UpdateReadySignal, Uuid, WAIT_RETRY_MS, node_constraint,
+    CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, CONTRACT_VERSION, DEFAULT_TICK_DT_MS, FleetCore,
+    GiveWayTo, Interrupt, RobotInput, RouteGraph, TaskBinding, TickDecision, UpdateReadySignal,
+    Uuid, WAIT_RETRY_MS, node_constraint,
 };
+use probe_charger::StubCharger;
 use probe_fleet_interface::{Capabilities, ReleaseHeld, RobotTaskEvent};
 use probe_host_interface::HostSystem;
 use probe_router_astar::AstarRouter;
@@ -546,4 +548,117 @@ fn a_robot_done_with_its_work_rests_off_zones_lanes_and_others_ways() {
         .insert(driving, vec!["Q".into(), "P".into(), "E".into()]);
     let at_q = input(driving, -10.0, 0.0, false);
     assert_eq!(sent(&mut core, Some(at_q)), None);
+}
+
+/// A line `Q`-`P`-`R` with a spur to `S` off `P`, and as many chargers as
+/// `chargers`, each on a spur off `P`, with no wait node.
+fn chargers_off_a_junction(chargers: u32) -> FleetCore {
+    let mut nodes = vec![
+        node("Q", -10.0, 0.0),
+        node("P", 0.0, 0.0),
+        node("R", 10.0, 0.0),
+        node("S", 0.0, -10.0),
+    ];
+    let mut links = [
+        two_way("QP", "Q", "P"),
+        two_way("PR", "P", "R"),
+        two_way("PS", "P", "S"),
+    ]
+    .concat();
+    for i in 0..chargers {
+        let id = format!("K{i}");
+        nodes.push(node(&id, f64::from(i) * 4.0, 8.0));
+        links.extend(two_way(&format!("PK{i}"), "P", &id));
+    }
+    let mut core = core_on_line(&RouteGraph::from_nodes_and_links(nodes, &links), Vec::new())
+        .with_energy_policy(0.3, 0.9);
+    for i in 0..chargers {
+        core = core.with_charger(Box::new(StubCharger::new(
+            format!("dock-{i}"),
+            (f64::from(i) * 4.0, 8.0),
+            7_000.0,
+        )));
+    }
+    core
+}
+
+/// A robot done charging with no wait node to go to stays on its charger while
+/// nobody needs it, and once a robot low on charge waits for the charger, goes
+/// to a plain node off that one's way to it, which is then sent to charge.
+#[test]
+fn a_charged_robot_leaves_its_charger_for_a_plain_node_once_another_waits_for_it() {
+    let mut core = chargers_off_a_junction(1);
+    let (done, low) = (Uuid::new_v4(), Uuid::new_v4());
+    let on_k = |x, y, available| charge_input(done, x, y, available, 0.95, vec![]);
+    let at_q = |battery| charge_input(low, -10.0, 0.0, true, battery, vec![]);
+    for _ in 0..3 {
+        let d = core.begin_tick(&[on_k(0.0, 8.0, true), at_q(0.8)]);
+        core.finish_tick();
+        assert_eq!(wait_target(&d, done), None, "nobody waits: {d:?}");
+    }
+    assert_eq!(core.active_alarms().count(), 0);
+    let left = (0..3).find_map(|_| {
+        let d = core.begin_tick(&[on_k(0.0, 8.0, true), at_q(0.2)]);
+        core.finish_tick();
+        for sent in &d.dispatches {
+            core.confirm_dispatch(sent.task_uuid, sent.robot_id);
+        }
+        wait_target(&d, done)
+    });
+    assert_eq!(left.as_deref(), Some("R"), "not P, on the way of the other");
+    let charged = (0..3).any(|_| {
+        core.begin_tick(&[on_k(5.0, 0.0, false), at_q(0.2)]);
+        core.finish_tick();
+        core.charging_robots().contains(&low)
+    });
+    assert!(charged, "the charger is the other's");
+}
+
+/// Of two robots done charging, as many leave as robots wait for a charger.
+#[test]
+fn one_charged_robot_leaves_for_one_that_waits() {
+    let mut core = chargers_off_a_junction(2);
+    let (a, b, low) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let robots = [
+        charge_input(a, 0.0, 8.0, true, 0.95, vec![]),
+        charge_input(b, 4.0, 8.0, true, 0.95, vec![]),
+        charge_input(low, -10.0, 0.0, true, 0.2, vec![]),
+    ];
+    let mut left = std::collections::BTreeSet::new();
+    for _ in 0..5 {
+        let d = core.begin_tick(&robots);
+        core.finish_tick();
+        for sent in &d.dispatches {
+            core.confirm_dispatch(sent.task_uuid, sent.robot_id);
+            left.insert(sent.robot_id);
+        }
+    }
+    assert_eq!(left.len(), 1, "one leaves");
+    assert!(!left.contains(&low));
+}
+
+/// A robot done charging with nowhere to go, as on a site of wait nodes only,
+/// stays on its charger: the alarm of the robot that waits for a charger names
+/// it, and it is the one alarm that stands.
+#[test]
+fn a_charged_robot_with_nowhere_to_go_is_named_by_the_alarm_of_the_one_that_waits() {
+    let mut core = chargers_off_a_junction(1);
+    core.site.give_way_to = GiveWayTo::WaitNode;
+    let (done, low) = (Uuid::new_v4(), Uuid::new_v4());
+    let robots = [
+        with_serial(charge_input(done, 0.0, 8.0, true, 0.95, vec![]), "DONE"),
+        charge_input(low, -10.0, 0.0, true, 0.2, vec![]),
+    ];
+    core.begin_tick(&robots);
+    core.finish_tick();
+    core.clock.advance(CHARGE_WAITING_AFTER_MS).unwrap();
+    let d = core.begin_tick(&robots);
+    core.finish_tick();
+    assert!(d.dispatches.is_empty(), "{d:?}");
+    let alarms: Vec<_> = core.active_alarms().collect();
+    assert_eq!(alarms.len(), 1, "{alarms:?}");
+    assert_eq!(alarms[0].code.as_str(), CHARGE_WAITING_CODE);
+    assert_eq!(alarms[0].source, low.to_string());
+    assert_eq!(alarms[0].params["variant"], "no_free_charger");
+    assert_eq!(alarms[0].params["holders"], "DONE");
 }

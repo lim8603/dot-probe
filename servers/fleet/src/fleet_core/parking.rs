@@ -202,9 +202,15 @@ impl FleetCore {
     /// the fleet's, to the nearest free wait node, when the site says so
     /// (ADR-095). A move the robot answered for and did not take is re-emitted. A
     /// robot with no free wait node stays where it is and is tried again next
-    /// tick; a layout short of wait nodes is the promotion gate's to point out,
-    /// not an alarm's. A move, whatever made it, whose way to its first node is
-    /// held is let go and chosen again next tick.
+    /// tick, and no alarm stands for it while nobody needs its charger. Once a
+    /// robot waits for a charger it stands on (see [`Self::waits_for_place_of`]),
+    /// it goes to a plain node it may be left at, off that robot's way (see
+    /// [`Self::resting_place`]); with none, the waiting robot's alarm names it (see
+    /// [`CHARGE_WAITING_CODE`]). As many leave as robots wait. A move, whatever
+    /// made it, whose way to its first node is held is let go and chosen again
+    /// next tick.
+    ///
+    /// [`CHARGE_WAITING_CODE`]: crate::fleet_core::CHARGE_WAITING_CODE
     ///
     /// None starts while a swap is reserved, the fleet stops or a hand-over is
     /// awaited, as with charge cycles, nor for a robot `given` work this tick.
@@ -236,6 +242,13 @@ impl FleetCore {
             let busy = self.busy_robots();
             let mut sorted: Vec<&RobotInput> = inputs.iter().collect();
             sorted.sort_unstable_by_key(|i| i.robot_id);
+            // The robots a charger is being cleared for already.
+            let mut served = HashSet::new();
+            for input in &sorted {
+                if self.wait_moves.contains_key(&input.robot_id) && self.on_a_charger(input) {
+                    served.extend(self.waits_for_place_of(input, inputs, &served));
+                }
+            }
             for input in sorted {
                 if !Self::park_candidate(input, &busy)
                     || given.contains(&input.robot_id)
@@ -243,7 +256,15 @@ impl FleetCore {
                 {
                     continue;
                 }
-                if let Some(node) = self.free_wait_node(input, inputs) {
+                let node = self.free_wait_node(input, inputs).or_else(|| {
+                    let waiting = self.waits_for_place_of(input, inputs, &served)?;
+                    let way = self.way_to_place_of(input, waiting, inputs);
+                    let node = self.resting_place(input, inputs, &way)?;
+                    tracing::info!(robot = %input.robot_id, %node, r#for = %waiting, "sending a charged robot off the charger another waits for to a plain node: no wait node is free");
+                    served.insert(waiting);
+                    Some(node)
+                });
+                if let Some(node) = node {
                     let wait = self.wait_move_keeping_off_ends(input, node);
                     self.wait_moves.insert(input.robot_id, wait.clone());
                     resend.push((input.robot_id, wait));
@@ -272,6 +293,54 @@ impl FleetCore {
                 })
             })
             .collect()
+    }
+
+    /// A robot that needs charging, is sent to no charger and could charge where
+    /// `input`'s robot stands, with no other charger free for it, by the time it
+    /// has waited; none of `served`. The one waiting longest, of two the lesser id.
+    fn waits_for_place_of(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        served: &HashSet<Uuid>,
+    ) -> Option<Uuid> {
+        let mut waiting: Vec<(u64, &RobotInput)> = inputs
+            .iter()
+            .filter(|other| other.robot_id != input.robot_id && !served.contains(&other.robot_id))
+            .filter_map(|other| Some((*self.charge_waiting_since.get(&other.robot_id)?, other)))
+            .collect();
+        waiting.sort_unstable_by_key(|(since, other)| (*since, other.robot_id));
+        waiting
+            .into_iter()
+            .map(|(_, other)| other)
+            .find(|other| {
+                self.stands_where_charges(input, other)
+                    && self.pick_free_charger(other, inputs).is_none()
+            })
+            .map(|other| other.robot_id)
+    }
+
+    /// The nodes `waiting` drives by from where it stands to where `input`'s robot
+    /// stands, as its trip to that charger would.
+    fn way_to_place_of(
+        &self,
+        input: &RobotInput,
+        waiting: Uuid,
+        inputs: &[RobotInput],
+    ) -> Vec<String> {
+        let (x, y) = input.position;
+        self.world
+            .as_ref()
+            .zip(inputs.iter().find(|i| i.robot_id == waiting))
+            .and_then(|(world, waiting)| {
+                let place = world.node_at(x, y)?;
+                let (from, _) = world.start_toward(waiting, place)?;
+                world
+                    .quickest_route_for(&from, place, &Reach::of(waiting))
+                    .ok()
+            })
+            .map(|route| route.node_ids)
+            .unwrap_or_default()
     }
 
     /// Adds the route ends other robots hold now to what `task`'s move keeps
@@ -622,7 +691,7 @@ impl FleetCore {
                 }
                 if freed.is_none()
                     && !self.rests(input)
-                    && let Some(node) = self.resting_place(input, inputs)
+                    && let Some(node) = self.resting_place(input, inputs, &[])
                 {
                     if !self.waits_to_set_off(input.robot_id) {
                         tracing::info!(robot = %input.robot_id, node = %node, "sending a robot done with its work to a plain node: no wait node is free");
@@ -645,10 +714,16 @@ impl FleetCore {
 
     /// The plain node `input`'s robot, with no wait node to go to, may be left at
     /// with nothing to do: the nearest free one that [rests a
-    /// robot](WorldContext::rests_a_robot), on no other robot's route and reached
-    /// without passing the end of one. `None` where there is none, or the site
-    /// sends robots to wait nodes only ([`GiveWayTo::WaitNode`]). See ADR-104.
-    fn resting_place(&self, input: &RobotInput, inputs: &[RobotInput]) -> Option<String> {
+    /// robot](WorldContext::rests_a_robot), on no other robot's route nor among
+    /// `off`, and reached without passing the end of a route. `None` where there is
+    /// none, or the site sends robots to wait nodes only
+    /// ([`GiveWayTo::WaitNode`]). See ADR-104.
+    fn resting_place(
+        &self,
+        input: &RobotInput,
+        inputs: &[RobotInput],
+        off: &[String],
+    ) -> Option<String> {
         if self.site.give_way_to != GiveWayTo::FreeNode {
             return None;
         }
@@ -663,7 +738,7 @@ impl FleetCore {
             &BTreeSet::new(),
             true,
             OthersEnds::KeepOff,
-            |world, n| world.rests_a_robot(n) && !on_a_way(&n.id),
+            |world, n| world.rests_a_robot(n) && !off.contains(&n.id) && !on_a_way(&n.id),
         )
     }
 

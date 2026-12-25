@@ -214,7 +214,7 @@ impl FleetCore {
             let named = unfit.is_some() || held;
             self.stand_alarm(CHARGE_HELD_UNFIT_CODE, &source, unfit);
 
-            let alarm = self.charge_waiting_alarm(input, named, &carrying, &on_work, now);
+            let alarm = self.charge_waiting_alarm(input, inputs, named, &carrying, &on_work, now);
             self.stand_alarm(CHARGE_WAITING_CODE, &source, alarm);
 
             let alarm = self.soc_unknown_alarm(input, now);
@@ -288,9 +288,14 @@ impl FleetCore {
     /// A robot on work went below the threshold part-way through it: it takes
     /// no new work and is sent to charge once this work ends, so it waits for
     /// its work, not a charger, and the count starts when the work ends.
+    ///
+    /// It names, as `holders`, the robots with nothing to do that stand on the
+    /// chargers it could charge at: they found nowhere to go (see
+    /// [`Self::send_charged_to_wait`]), and this is the one alarm of it.
     fn charge_waiting_alarm(
         &mut self,
         input: &RobotInput,
+        inputs: &[RobotInput],
         named: bool,
         carrying: &HashSet<Uuid>,
         on_work: &HashSet<Uuid>,
@@ -348,6 +353,26 @@ impl FleetCore {
             )
         };
         params.insert("variant".to_owned(), variant.to_owned());
+        let busy = self.busy_robots();
+        let mut holders: Vec<String> = inputs
+            .iter()
+            .filter(|other| other.robot_id != robot && Self::park_candidate(other, &busy))
+            .filter(|other| self.stands_where_charges(other, input))
+            .map(|other| {
+                let serial = other.serial_number.clone();
+                serial.unwrap_or_else(|| other.robot_id.to_string())
+            })
+            .collect();
+        let mut message = message.to_owned();
+        if !holders.is_empty() {
+            holders.sort_unstable();
+            let holders = holders.join(", ");
+            message = format!(
+                "{message}; {holders} stand on chargers with nothing to do and nowhere to go \
+                 — move them or free a place for them"
+            );
+            params.insert("holders".to_owned(), holders);
+        }
         let grade = self.held_charge_grade(CHARGE_WAITING_CODE, &source, input.battery);
         Some(Alarm::new(CHARGE_WAITING_CODE, grade, message, &source, now).with_params(params))
     }

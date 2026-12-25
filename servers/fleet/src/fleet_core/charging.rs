@@ -210,6 +210,22 @@ impl FleetCore {
             })
     }
 
+    /// Whether `input`'s robot stands on a charger `other` could charge at.
+    pub(super) fn stands_where_charges(&self, input: &RobotInput, other: &RobotInput) -> bool {
+        self.chargers.iter().any(|charger| {
+            let step = match self.world.as_ref() {
+                Some(world) => world.charger_step(charger.id().as_str()),
+                None => Ok(None),
+            };
+            step.is_ok_and(|step| {
+                let (node, xy) = self.charger_stand(charger.id(), step.as_ref());
+                self.stands_on(input, node.as_deref(), xy)
+                    && self.charger_fits(other, step.as_ref())
+                    && self.charger_open(charger.id(), step.as_ref())
+            })
+        })
+    }
+
     /// Fleet-managed charging (housekeeping, distinct from operator missions).
     /// Each tick: advance every in-flight charge cycle, then start a cycle for
     /// any idle, healthy, low-`SoC` robot if a charger is free. The fleet pins the
