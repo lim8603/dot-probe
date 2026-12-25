@@ -1,10 +1,10 @@
 use super::super::charging::failed_charge_reason;
 use super::super::tests::{
-    RefusingCharger, carrier, charge_core, charge_input, charging_core, core_at_dock_with,
-    core_at_port, core_on_line, core_with_world, crossing, dispatched_to, dock_status,
-    en_route_to_dock, ending_of, equipment_port, event_names, fitted_input, handed_over,
-    held_transport, input, late_reporting, line_world, nav_mission_to, node, on_boot, order_state,
-    pinned, refusal, report, sent_to, square_zone, standing, stop_sent, task_mismatch,
+    RefusingCharger, announcing, carrier, charge_core, charge_input, charging_core,
+    core_at_dock_with, core_at_port, core_on_line, core_with_world, crossing, dispatched_to,
+    dock_status, en_route_to_dock, ending_of, equipment_port, event_names, fitted_input,
+    handed_over, held_transport, input, late_reporting, line_world, nav_mission_to, node, on_boot,
+    order_state, pinned, refusal, report, sent_to, square_zone, standing, stop_sent, task_mismatch,
     through_the_ledger, tick, transport_order, transport_past_the_pickup, two_way, wait_core,
     with_serial, with_upstream, work_wait_core,
 };
@@ -2210,13 +2210,20 @@ fn a_robot_rebooted_on_its_way_to_charge_is_sent_again() {
         input.capabilities.add(capability::FULL_FIDELITY_STATE);
         input
     };
-    let d1 = core.begin_tick(&[on_boot(low(true), "b1", Some("b1"))]);
+    let d1 = core.begin_tick(&[handed_over(
+        low(true),
+        CONTRACT_VERSION,
+        &[capability::CHARGE_CONTACTOR],
+    )]);
     assert_eq!(d1.dispatches.len(), 1);
     let nav_task = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(nav_task, robot);
     core.finish_tick();
 
-    let mut back = on_boot(low(false), "b2", None);
+    let mut back = announcing(on_boot(low(false), "b2", None), "b2");
+    if let Some(announce) = back.handover.announce.as_mut() {
+        announce.capabilities = vec![capability::CHARGE_CONTACTOR.to_owned()];
+    }
     back.reported_task = Some(nav_task);
     back.reported_executing = None;
     let mut released = Vec::new();
@@ -2252,7 +2259,7 @@ fn a_robot_rebooted_on_its_charger_has_the_charger_stood_down_first() {
     let at = |x: f64, available: bool, events: Vec<RobotTaskEvent>| {
         let mut input = charge_input(robot, x, 0.0, available, 0.2, events);
         input.capabilities.add(capability::FULL_FIDELITY_STATE);
-        on_boot(input, "b1", Some("b1"))
+        handed_over(input, CONTRACT_VERSION, &[capability::CHARGE_CONTACTOR])
     };
     let d1 = core.begin_tick(&[at(0.0, true, vec![])]);
     let nav_task = d1.dispatches[0].task_uuid;

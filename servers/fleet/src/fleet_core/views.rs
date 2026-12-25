@@ -5,7 +5,7 @@ use super::{
     AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission,
     MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput,
     RobotView, SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskState, TaskView, TransferDirection,
-    Uuid, WorldContext, dock_fit, payload_fit,
+    Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
 };
 
 impl FleetCore {
@@ -696,6 +696,7 @@ impl FleetCore {
                     && !self.charge_unknown(input)
                     && self.robot_in_service(input)
                     && self.takes_work(input.robot_id)
+                    && may_be_sent(input)
             })
             .map(|input| RobotView {
                 robot_id: input.robot_id,

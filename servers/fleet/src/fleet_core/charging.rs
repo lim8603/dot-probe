@@ -14,7 +14,7 @@ use super::{
     ProbeEvent, Reach, RobotInput, RobotTaskEvent, RouteProgress, SOC_JUMP, SOC_JUMP_WINDOW_MS,
     TRIP_CHECK_MS, TRIP_SLACK, TRIP_SWITCH_GAIN_S, TRIP_SWITCH_SHARE, TaskBinding, TaskSpec,
     TripLate, TripWatch, Unworkable, Uuid, WorldContext, WorldError, alarm_params, capability,
-    dock_fit,
+    dock_fit, may_be_sent,
 };
 
 /// How near (m) a robot stands to a charger with no route node to be on it,
@@ -475,6 +475,7 @@ impl FleetCore {
             || carrying.contains(&input.robot_id)
             || input.tripped
             || !input.available
+            || !may_be_sent(input)
             || self.has_work_out(input.robot_id)
             || self.off_graph.contains(&input.robot_id)
             || self.stranded.contains(&input.robot_id)
@@ -572,9 +573,9 @@ impl FleetCore {
                     self.drop_unrouted_charge(input.robot_id, &assignment.charger, &why);
                     return;
                 }
-                // The cycle stands, its drive sent once the way is free (see
+                // The cycle stands, its drive sent once the robot may go (see
                 // `send_charge_drive`).
-                Some(Unsent::FirstLegHeld) => {
+                Some(Unsent::NotYet) => {
                     self.charge_assignments.insert(input.robot_id, assignment);
                     return;
                 }
@@ -1416,7 +1417,7 @@ impl FleetCore {
                 self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
                 return None;
             }
-            Some(Unsent::FirstLegHeld) => return None,
+            Some(Unsent::NotYet) => return None,
             None => {}
         }
         Some(DispatchIntent {

@@ -91,6 +91,12 @@ impl FleetCore {
     /// along its route. The traffic plugin arbitrates; a `Wait`/`Deny` `Pause`s
     /// the robot at the boundary, a `Grant` `Resume`s a previously-paused one.
     ///
+    /// Only a robot that does not drive by releases is stopped so; one that does
+    /// stands at the end of its release. A Pause is all that keeps out of a zone a
+    /// robot on another contract, which still drives what it must (see
+    /// [`speaks_another_contract`]), and one of a kind that names no boot and never
+    /// says what it speaks.
+    ///
     /// A held robot whose route asks for no zone this tick has nothing left to
     /// wait for and is resumed (ADR-051 Am.3), however it came to be held.
     /// This tick's traffic interrupts: the gate's verdicts, and the hold sent
@@ -270,6 +276,8 @@ impl FleetCore {
     /// that node or let drive to it, or beside it, and the zones on the way kept
     /// from it. `None` where the way is free, for a robot at that node already, and
     /// for one that does not drive by releases, which traffic stops where it is.
+    /// For one that said it speaks another contract, the whole route is judged so,
+    /// wherever it stands: nothing holds it short of a node of it.
     ///
     /// No release holds a robot short of that node: it stands on the way there and
     /// stops nowhere between. So a move whose first leg is held does not go out.
@@ -287,6 +295,9 @@ impl FleetCore {
         inputs: &[RobotInput],
     ) -> Option<FirstLeg> {
         let robot = input.robot_id;
+        if speaks_another_contract(input) {
+            return self.whole_route_held(input, route, inputs);
+        }
         let world = self.world.as_ref()?;
         let node = route.get(first).filter(|_| drives_by_release(input))?;
         let at = input.position;
@@ -327,6 +338,35 @@ impl FleetCore {
             }),
             zones,
         })
+    }
+
+    /// What of `route` keeps `input`'s robot from being sent along the whole of it:
+    /// the first node another robot holds, and the zones on it kept from the robot.
+    fn whole_route_held(
+        &mut self,
+        input: &RobotInput,
+        route: &[String],
+        inputs: &[RobotInput],
+    ) -> Option<FirstLeg> {
+        let (x, y) = input.position;
+        let last = route.len().saturating_sub(1);
+        let holds = self.holds_of_others(input.robot_id, inputs);
+        let world = self.world.as_ref()?;
+        let node = route.iter().find_map(|node| {
+            let holders = holds.holders_of(node, input.robot_id);
+            (!holders.is_empty()).then(|| NodeWait {
+                node: node.clone(),
+                holders,
+                kind: WaitKind::Node,
+            })
+        });
+        let zones: Vec<String> = world
+            .route_entries(route, x, y, &world.zones_of(x, y), 0, last)
+            .into_iter()
+            .flat_map(|(_, zones)| zones)
+            .collect();
+        let zones = self.zones_kept_from(input, &zones, inputs);
+        (node.is_some() || !zones.is_empty()).then_some(FirstLeg { node, zones })
     }
 
     /// Whether `input`'s robot stands still off every node with nothing it may
@@ -863,6 +903,12 @@ impl FleetCore {
                 (Some(RouteProgress::Next(next)), Some(until)) => {
                     let left = next.saturating_sub(1);
                     Some((left, until.max(left)))
+                }
+                (Some(RouteProgress::Next(next)), None) if speaks_another_contract(input) => {
+                    Some((next.saturating_sub(1), last))
+                }
+                (Some(RouteProgress::Unsaid { .. }), None) if speaks_another_contract(input) => {
+                    Some((0, last))
                 }
                 (Some(RouteProgress::Next(next)), None) => {
                     Some((next.saturating_sub(1), (*next).min(last)))
@@ -1871,6 +1917,21 @@ pub(super) fn drives_by_release(input: &RobotInput) -> bool {
         .announce
         .as_ref()
         .is_some_and(RobotAnnounce::speaks_contract)
+}
+
+/// Whether the fleet may send `input`'s robot on a drive: not while it names a
+/// boot it has not announced. Not known to drive by releases, it would be let go
+/// to the end of its route at once, past every node another robot holds; the
+/// alarm for an announcement that does not come names it. See ADR-088.
+pub(super) fn may_be_sent(input: &RobotInput) -> bool {
+    !awaits_boot_announce(input)
+}
+
+/// Whether `input`'s robot said it speaks another contract. It gets no new work,
+/// and drives what it must, a mission under way, an update, a charge, by whole
+/// routes: only a Pause stops it, short of a zone.
+fn speaks_another_contract(input: &RobotInput) -> bool {
+    input.handover.announce.is_some() && !drives_by_release(input)
 }
 
 /// Whether `input`'s robot carries a boot id and has not announced that boot:

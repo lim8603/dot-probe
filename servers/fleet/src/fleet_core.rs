@@ -1275,9 +1275,10 @@ struct HeldBack {
     idle: BTreeMap<String, Uuid>,
     /// Drives every route of which runs through `idle`, with the robots there.
     behind_idle: Vec<(Uuid, Vec<Uuid>)>,
-    /// Drives whose robot stands off every node with the way to its first node
-    /// held (see [`FleetCore::first_leg_held`]).
-    first_leg: Vec<Uuid>,
+    /// Drives whose robot may not be sent now: it stands off every node with the
+    /// way to its first node held (see [`FleetCore::first_leg_held`]), or has not
+    /// announced its boot (see [`may_be_sent`]).
+    not_yet: Vec<Uuid>,
 }
 
 /// What a robot off every node waits for before it is sent on its way: the node
@@ -2763,7 +2764,7 @@ mod charging;
 use charging::{arrival_soc, charge_rate, clearly_sooner, fell_faster_than_drains};
 mod charge_watch;
 mod traffic;
-use traffic::{awaits_boot_announce, drives_by_release, stands_still};
+use traffic::{awaits_boot_announce, drives_by_release, may_be_sent, stands_still};
 mod shadow;
 use shadow::{stopping_way, stopping_way_by};
 mod stalls;

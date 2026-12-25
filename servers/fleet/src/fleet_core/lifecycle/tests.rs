@@ -2141,7 +2141,11 @@ fn work_its_robot_booted_since_ends_without_the_claim_window() {
     let (mission, task) = nav_mission_to("M");
     core.submit_mission(mission).unwrap();
     let robot = Uuid::new_v4();
-    let d1 = core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+    let d1 = core.begin_tick(&[handed_over(
+        full_fidelity(robot, 0.0),
+        CONTRACT_VERSION,
+        &[],
+    )]);
     assert_eq!(d1.dispatches[0].task_uuid, task);
     core.confirm_dispatch(task, robot);
     core.finish_tick();
@@ -2168,7 +2172,11 @@ fn work_whose_failure_comes_back_with_a_rebooted_robot_ends_by_its_cause() {
     let (mission, task) = nav_mission_to("M");
     core.submit_mission(mission).unwrap();
     let robot = Uuid::new_v4();
-    core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+    core.begin_tick(&[handed_over(
+        full_fidelity(robot, 0.0),
+        CONTRACT_VERSION,
+        &[],
+    )]);
     core.confirm_dispatch(task, robot);
     core.finish_tick();
 
@@ -2197,7 +2205,11 @@ fn work_its_robot_booted_since_lists_as_finished_completes() {
     let (mission, task) = nav_mission_to("M");
     core.submit_mission(mission).unwrap();
     let robot = Uuid::new_v4();
-    let d1 = core.begin_tick(&[on_boot(full_fidelity(robot, 0.0), "b1", Some("b1"))]);
+    let d1 = core.begin_tick(&[handed_over(
+        full_fidelity(robot, 0.0),
+        CONTRACT_VERSION,
+        &[],
+    )]);
     assert_eq!(d1.dispatches[0].task_uuid, task);
     core.confirm_dispatch(task, robot);
     core.finish_tick();

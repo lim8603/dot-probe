@@ -2665,3 +2665,93 @@ fn a_move_to_a_wait_node_a_zone_closes_goes_to_another() {
         "{routes:?}"
     );
 }
+
+/// A line `A`-`M`-`B`-`C` with a wait node at `C`.
+fn line_to_a_wait_node() -> FleetCore {
+    let mut nodes: Vec<RouteNode> = [("A", 0.0), ("M", 10.0), ("B", 20.0), ("C", 30.0)]
+        .map(|(id, x)| node(id, x, 0.0))
+        .into();
+    nodes[3].service_point = true;
+    let links = [
+        two_way("AM", "A", "M"),
+        two_way("MB", "M", "B"),
+        two_way("BC", "B", "C"),
+    ]
+    .concat();
+    core_on_line(&RouteGraph::from_nodes_and_links(nodes, &links), Vec::new())
+}
+
+/// A robot that names a boot it has not announced is sent on no drive, neither
+/// work nor a move of the fleet's own: what it speaks is not known, and sent with
+/// no release it would be let go to the end of its route, through whatever stands
+/// there. Announced, it is sent, let go short of the robot on its way.
+#[test]
+fn a_robot_that_has_not_announced_its_boot_is_sent_on_no_drive() {
+    let at_a = input(Uuid::new_v4(), 0.0, 0.0, true);
+    let said = handed_over(at_a.clone(), CONTRACT_VERSION, &[]);
+    let in_the_way = handed_over(
+        input(Uuid::new_v4(), 10.0, 0.0, false),
+        CONTRACT_VERSION,
+        &[],
+    );
+    let unsaid = on_boot(at_a, "b1", Some("b1"));
+    let rebooted = on_boot(said.clone(), "b2", Some("b2"));
+    for waits in [unsaid, rebooted] {
+        let mut core = line_to_a_wait_node();
+        for work in [false, true] {
+            if work {
+                let (mission, _) = nav_mission_to("B");
+                core.submit_mission(mission).unwrap();
+            }
+            for _ in 0..3 {
+                let held = core.begin_tick(&[waits.clone(), in_the_way.clone()]);
+                core.finish_tick();
+                assert!(held.dispatches.is_empty(), "work {work}: {held:?}");
+            }
+        }
+        let sent = core.begin_tick(&[said.clone(), in_the_way.clone()]);
+        assert_eq!(sent.dispatches.len(), 1, "{sent:?}");
+        assert_eq!(sent.dispatches[0].spec.released_until, Some(0));
+    }
+}
+
+/// A robot on another contract stops short of nothing but a zone, by a Pause: it
+/// is sent out only once no other robot holds any of its route, and holds all of
+/// it from then on.
+#[test]
+fn a_robot_on_another_contract_is_sent_only_on_a_route_no_other_holds() {
+    let mut core = line_to_a_wait_node();
+    let (older, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let at = |robot: Uuid, x: f64, contract: u32| {
+        handed_over(
+            input(robot, x, 0.0, contract != CONTRACT_VERSION),
+            contract,
+            &[],
+        )
+    };
+    let on_a = at(older, 0.0, CONTRACT_VERSION - 1);
+    for x in [10.0, 20.0] {
+        for _ in 0..3 {
+            let held = core.begin_tick(&[on_a.clone(), at(other, x, CONTRACT_VERSION)]);
+            core.finish_tick();
+            assert!(held.dispatches.is_empty(), "{held:?}");
+        }
+    }
+    let elsewhere = at(other, -100.0, CONTRACT_VERSION);
+    let sent = core.begin_tick(&[on_a.clone(), elsewhere]);
+    core.finish_tick();
+    let [sent] = sent.dispatches.as_slice() else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(sent.spec.route, ["A", "M", "B", "C"]);
+    assert_eq!(sent.spec.released_until, None);
+    core.confirm_dispatch(sent.task_uuid, older);
+    let mut driving = at(older, 0.0, CONTRACT_VERSION - 1);
+    driving.available = false;
+    driving.reported_executing = Some(sent.task_uuid);
+    driving.route_next = Some(1);
+    let holds = core.holds_of_others(other, &[driving]);
+    for node in ["M", "B", "C"] {
+        assert_eq!(holds.holders_of(node, other), [older], "{node}");
+    }
+}

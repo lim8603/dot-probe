@@ -5,7 +5,7 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, BTreeMap, BTreeSet, BehindIdle,
     ChargeDone, DispatchIntent, FleetCore, GiveWayTo, HashMap, HashSet, Interrupt, InterruptIntent,
     ORDER_BEHIND_IDLE_CODE, ParkMove, Reach, RobotInput, RouteNode, TaskBinding, TaskSpec, Uuid,
-    WAIT_RETRY_MS, WaitTier, WorkDone, WorldContext, alarm_params, node_constraint,
+    WAIT_RETRY_MS, WaitTier, WorkDone, WorldContext, alarm_params, may_be_sent, node_constraint,
 };
 
 /// Whether a robot sent to wait or to step aside may reach its place past
@@ -112,7 +112,7 @@ impl FleetCore {
 
     /// Whether a robot is idle and free to be moved before a swap.
     pub(super) fn park_candidate(input: &RobotInput, busy: &HashSet<Uuid>) -> bool {
-        input.available && !input.tripped && !busy.contains(&input.robot_id)
+        input.available && !input.tripped && may_be_sent(input) && !busy.contains(&input.robot_id)
     }
 
     /// Whether some idle robot must first be moved onto the new network.

@@ -12,7 +12,7 @@ use super::{
     ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
     SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
     TransferDirection, Unworkable, Uuid, WorldContext, alarm_params, awaits_boot_announce,
-    drives_by_release, joins_links, stands_still,
+    drives_by_release, joins_links, may_be_sent, stands_still,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
@@ -27,9 +27,10 @@ enum Routed {
     Failed(TaskSpec, PlanError),
     /// Every route runs through idle robots with no wait node to go to, these.
     BehindIdle(TaskSpec, Vec<Uuid>),
-    /// Its robot stands off every node, and the way to the node it would drive to
-    /// first is held (see [`FleetCore::first_leg_held`]).
-    FirstLegHeld(TaskSpec),
+    /// Its robot may not be sent now: it stands off every node with the way to the
+    /// node it would drive to first held (see [`FleetCore::first_leg_held`]), or
+    /// has not announced its boot (see [`may_be_sent`]).
+    NotYet(TaskSpec),
 }
 
 /// Why a move does not go out this tick.
@@ -37,9 +38,9 @@ enum Routed {
 pub(super) enum Unsent {
     /// No route reaches its target.
     NoRoute(PlanError),
-    /// The way to the node its robot would drive to first is held: it is tried
-    /// again each tick.
-    FirstLegHeld,
+    /// Its robot may not be sent now (see [`Routed::NotYet`]): it is tried again
+    /// each tick.
+    NotYet,
 }
 
 impl FleetCore {
@@ -375,8 +376,8 @@ impl FleetCore {
                     held.behind_idle.push((allocation.task_id, robots));
                     continue;
                 }
-                Routed::FirstLegHeld(_) => {
-                    held.first_leg.push(allocation.task_id);
+                Routed::NotYet(_) => {
+                    held.not_yet.push(allocation.task_id);
                     continue;
                 }
             };
@@ -412,7 +413,7 @@ impl FleetCore {
         let unreached = |held: &HeldBack, task: Uuid| {
             held.unroutable.iter().any(|(t, _)| *t == task)
                 || held.behind_idle.iter().any(|(t, _)| *t == task)
-                || held.first_leg.contains(&task)
+                || held.not_yet.contains(&task)
         };
         // The robots each task was given and could not reach it from. Every
         // other robot given work this tick is busy.
@@ -460,7 +461,7 @@ impl FleetCore {
                 };
                 held.unroutable.retain(|(t, _)| *t != view.task_id);
                 held.behind_idle.retain(|(t, _)| *t != view.task_id);
-                held.first_leg.retain(|t| *t != view.task_id);
+                held.not_yet.retain(|t| *t != view.task_id);
                 self.dispatch_allocations(&[allocation], inputs, dispatches, held);
                 allocations.push(allocation);
                 if unreached(held, view.task_id) {
@@ -859,7 +860,7 @@ impl FleetCore {
         match self.plan_route_round_idle(robot_id, spec, inputs, &BTreeMap::new()) {
             Routed::Planned(spec) | Routed::BehindIdle(spec, _) => (spec, None),
             Routed::Failed(spec, why) => (spec, Some(Unsent::NoRoute(why))),
-            Routed::FirstLegHeld(spec) => (spec, Some(Unsent::FirstLegHeld)),
+            Routed::NotYet(spec) => (spec, Some(Unsent::NotYet)),
         }
     }
 
@@ -887,6 +888,9 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 return Routed::Planned(spec);
             };
+            if !may_be_sent(input) {
+                return Routed::NotYet(spec);
+            }
             let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
@@ -958,7 +962,7 @@ impl FleetCore {
             && let Some(leg) = self.first_leg_held(input, &plan.waypoints, first, inputs)
         {
             self.first_legs.insert(robot_id, leg);
-            return Routed::FirstLegHeld(spec);
+            return Routed::NotYet(spec);
         }
         self.first_legs.remove(&robot_id);
         Routed::Planned(self.attach_route(robot_id, spec, &plan.waypoints, from, inputs))
