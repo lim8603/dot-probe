@@ -720,6 +720,17 @@ fn a_robot_picks_and_drops_where_its_order_says() {
 }
 
 #[test]
+fn a_robot_started_with_a_load_says_so_and_drops_it() {
+    let mut r = robot("start_loaded = true");
+    assert_eq!(state(&r)["loads"], json!([{ "loadPosition": "LHD1" }]));
+    let mut o = order("o1", 0, &three());
+    o["nodes"][1]["actions"] = json!([action("d", "drop", "HARD")]);
+    send(&mut r, &o);
+    until(&mut r, "dropped", |r| status_of(r, "d") == "FINISHED");
+    assert_eq!(state(&r)["loads"], json!([]));
+}
+
+#[test]
 fn a_drop_with_no_load_fails_and_stops_the_order() {
     let mut r = robot("");
     let mut o = order("o1", 0, &three());

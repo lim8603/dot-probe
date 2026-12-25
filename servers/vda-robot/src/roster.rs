@@ -46,6 +46,10 @@ pub struct Fleet {
 /// One virtual robot.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a key of the roster of its own, on or off"
+)]
 pub struct RobotConfig {
     /// Names its topics, `/tenants/<id>/vda5050/<topic>`, and its certificate.
     pub id: uuid::Uuid,
@@ -76,6 +80,10 @@ pub struct RobotConfig {
     /// Its charge at the start, %.
     #[serde(default = "default_charge")]
     pub start_charge: f64,
+    /// Whether it carries a load at the start, as after a power cut with one aboard.
+    /// It knows no more of the load than that it is there.
+    #[serde(default)]
+    pub start_loaded: bool,
     /// Charge used by each metre driven, %.
     #[serde(default = "default_drain")]
     pub drain_per_metre: f64,
