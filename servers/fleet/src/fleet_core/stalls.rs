@@ -199,7 +199,8 @@ impl FleetCore {
     /// no progress for the limit, and lower it once the robot moves again or
     /// stops being watched. See ADR-085.
     ///
-    /// Watched = the fleet holds a route for the robot. Left out while the robot
+    /// Watched = the fleet holds a route for the robot, or a move it holds back
+    /// while the robot's first leg is held. Left out while the robot
     /// works at a place (it stands there by design, and its own step limits
     /// watch the handshake), is faulted or raises an alarm that refuses work
     /// (that alarm already names the stop), or is silent (the comms alarm
@@ -233,7 +234,9 @@ impl FleetCore {
         let no_way_aside = self.in_rings_with_no_way_aside();
         for input in inputs {
             let robot = input.robot_id;
-            let watched = (self.routes.contains_key(&robot) || self.drives_unheld_release(input))
+            let watched = (self.routes.contains_key(&robot)
+                || self.drives_unheld_release(input)
+                || self.waits_to_set_off(robot))
                 && input.run_state != RobotRunState::Working
                 && !input.silent
                 && input.reported_fault == RobotFaultState::None

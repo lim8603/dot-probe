@@ -12,7 +12,7 @@ use super::{
     ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
     SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
     TransferDirection, Unworkable, Uuid, WorldContext, alarm_params, awaits_boot_announce,
-    drives_by_release, joins_links, stands_still,
+    drives_by_release, joins_links, may_be_sent, stands_still,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
@@ -27,6 +27,20 @@ enum Routed {
     Failed(TaskSpec, PlanError),
     /// Every route runs through idle robots with no wait node to go to, these.
     BehindIdle(TaskSpec, Vec<Uuid>),
+    /// Its robot may not be sent now: it stands off every node with the way to the
+    /// node it would drive to first held (see [`FleetCore::first_leg_held`]), or
+    /// has not announced its boot (see [`may_be_sent`]).
+    NotYet(TaskSpec),
+}
+
+/// Why a move does not go out this tick.
+#[derive(Debug)]
+pub(super) enum Unsent {
+    /// No route reaches its target.
+    NoRoute(PlanError),
+    /// Its robot may not be sent now (see [`Routed::NotYet`]): it is tried again
+    /// each tick.
+    NotYet,
 }
 
 impl FleetCore {
@@ -363,6 +377,10 @@ impl FleetCore {
                     held.behind_idle.push((allocation.task_id, robots));
                     continue;
                 }
+                Routed::NotYet(_) => {
+                    held.not_yet.push(allocation.task_id);
+                    continue;
+                }
             };
             dispatches.push(DispatchIntent {
                 robot_id: allocation.robot_id,
@@ -373,8 +391,9 @@ impl FleetCore {
     }
 
     /// Offers unbound work that no route reaches from the robot it was given,
-    /// or reaches only through idle robots with no wait node to go to, to the
-    /// robots left, one at a time, until one reaches it or none is left.
+    /// or reaches only through idle robots with no wait node to go to or along a
+    /// first leg others hold, to the robots left, one at a time, until one reaches
+    /// it or none is left.
     ///
     /// The scheduler does not plan routes: a task it could not estimate goes to
     /// the first robot that can perform it, and an estimate does not see every
@@ -395,6 +414,7 @@ impl FleetCore {
         let unreached = |held: &HeldBack, task: Uuid| {
             held.unroutable.iter().any(|(t, _)| *t == task)
                 || held.behind_idle.iter().any(|(t, _)| *t == task)
+                || held.not_yet.contains(&task)
         };
         // The robots each task was given and could not reach it from. Every
         // other robot given work this tick is busy.
@@ -442,6 +462,7 @@ impl FleetCore {
                 };
                 held.unroutable.retain(|(t, _)| *t != view.task_id);
                 held.behind_idle.retain(|(t, _)| *t != view.task_id);
+                held.not_yet.retain(|t| *t != view.task_id);
                 self.dispatch_allocations(&[allocation], inputs, dispatches, held);
                 allocations.push(allocation);
                 if unreached(held, view.task_id) {
@@ -766,15 +787,18 @@ impl FleetCore {
     /// Plan a route for a freshly-allocated task (when a world is configured):
     /// snap the robot pose to an origin node, route to the task's target node,
     /// store the waypoints for per-hop gating, and attach them to the dispatched
-    /// spec. On no world / no target / planner failure the spec passes through
-    /// unchanged.
+    /// spec. On no world / no target the spec passes through unchanged. `None`
+    /// where no route reaches the target, as the robot would find a way of its own
+    /// through what the world keeps it out of, and while the way to the route's
+    /// first node is held (see [`Self::first_leg_held`]): nothing is to go out.
     pub(super) fn plan_and_attach_route(
         &mut self,
         robot_id: Uuid,
         spec: TaskSpec,
         inputs: &[RobotInput],
-    ) -> TaskSpec {
-        self.try_plan_route(robot_id, spec, inputs).0
+    ) -> Option<TaskSpec> {
+        let (spec, unsent) = self.try_plan_route(robot_id, spec, inputs);
+        unsent.is_none().then_some(spec)
     }
 
     /// Closes in `req` the doors `task`'s robot could not open in front of on
@@ -823,20 +847,21 @@ impl FleetCore {
         Some(round)
     }
 
-    /// [`plan_and_attach_route`](Self::plan_and_attach_route), with the planner's
-    /// failure handed back beside the unchanged spec. Nothing to plan from (no
-    /// world, no target, a robot not reporting or not near the network) is not a
-    /// failure.
+    /// [`plan_and_attach_route`](Self::plan_and_attach_route), with why the move
+    /// does not go out handed back beside the unchanged spec. Nothing to plan from
+    /// (no world, no target, a robot not reporting or not near the network) is no
+    /// such reason.
     pub(super) fn try_plan_route(
         &mut self,
         robot_id: Uuid,
         spec: TaskSpec,
         inputs: &[RobotInput],
-    ) -> (TaskSpec, Option<PlanError>) {
+    ) -> (TaskSpec, Option<Unsent>) {
         // Never held behind idle robots, with none to keep off.
         match self.plan_route_round_idle(robot_id, spec, inputs, &BTreeMap::new()) {
             Routed::Planned(spec) | Routed::BehindIdle(spec, _) => (spec, None),
-            Routed::Failed(spec, why) => (spec, Some(why)),
+            Routed::Failed(spec, why) => (spec, Some(Unsent::NoRoute(why))),
+            Routed::NotYet(spec) => (spec, Some(Unsent::NotYet)),
         }
     }
 
@@ -864,6 +889,9 @@ impl FleetCore {
             let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id) else {
                 return Routed::Planned(spec);
             };
+            if !may_be_sent(input) {
+                return Routed::NotYet(spec);
+            }
             let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
@@ -931,6 +959,14 @@ impl FleetCore {
         if let Some(behind) = joined {
             plan.waypoints.insert(0, behind);
         }
+        let first = usize::from(spec.starts_on_link);
+        if let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id)
+            && let Some(leg) = self.first_leg_held(input, &plan.waypoints, first, inputs)
+        {
+            self.first_legs.insert(robot_id, leg);
+            return Routed::NotYet(spec);
+        }
+        self.first_legs.remove(&robot_id);
         Routed::Planned(self.attach_route(robot_id, spec, &plan.waypoints, from, inputs))
     }
 

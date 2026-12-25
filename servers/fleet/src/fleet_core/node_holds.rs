@@ -234,6 +234,25 @@ impl WorldContext {
         self.known_route_entries(route, x, y, current, next, stop_by)
     }
 
+    /// The zones a robot at `(x, y)` enters on its way to the node it first
+    /// drives to on `route`, the one at index `first`: straight to the route's
+    /// first node, or along the rest of the link it joins to its second. Those in
+    /// `current` are left out. Nothing holds a robot short of that node once it is
+    /// sent, so these zones are its own from then on.
+    pub(super) fn zones_on_way_in(
+        &self,
+        route: &[String],
+        first: usize,
+        (x, y): (f64, f64),
+        current: &[&str],
+    ) -> Vec<String> {
+        let way_in = route.get(..=first).unwrap_or(route);
+        self.route_entries(way_in, x, y, current, first, first)
+            .into_iter()
+            .flat_map(|(_, zones)| zones)
+            .collect()
+    }
+
     /// Whether the graph holds every node of `route`.
     pub(super) fn knows(&self, route: &[String]) -> bool {
         route.iter().all(|id| self.graph.get_node(id).is_some())
@@ -446,9 +465,20 @@ impl WorldContext {
         };
         let last = route.len().saturating_sub(1);
         let until = release.until;
+        // On its way to the route's first node, which every release reaches.
+        let way_in = if next == 0 {
+            self.zones_on_way_in(route, 0, input.position, current)
+        } else {
+            Vec::new()
+        };
+        let its_own: Vec<&str> = current
+            .iter()
+            .copied()
+            .chain(way_in.iter().map(String::as_str))
+            .collect();
         let read = |stop_by: usize| {
             if known {
-                self.known_route_entries(route, x, y, current, next, stop_by)
+                self.known_route_entries(route, x, y, &its_own, next, stop_by)
             } else {
                 Vec::new()
             }
@@ -476,6 +506,7 @@ impl WorldContext {
             .iter()
             .filter(|(stop, _)| *stop < until)
             .flat_map(|(_, zones)| zones.iter().cloned())
+            .chain(way_in.iter().cloned())
             .collect();
         let mut first = entries
             .iter()
