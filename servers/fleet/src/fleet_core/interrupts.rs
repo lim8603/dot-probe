@@ -223,8 +223,8 @@ impl FleetCore {
     /// Settles the course change an ending in `event`, one of `input`'s
     /// robot's reports, answers (see [`Self::settle_course_change`]), and says
     /// whether the report is spent here: an earlier try's report dropped, word of work
-    /// taken away, or the answer to a cancel the fleet sent to end work, to go round a door
-    /// or robots in the way, or to give way.
+    /// taken away, word of work another robot has, or the answer to a cancel the fleet
+    /// sent to end work, to go round a door or robots in the way, or to give way.
     pub(super) fn take_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
         if matches!(
             event,
@@ -243,6 +243,7 @@ impl FleetCore {
         self.is_stale_failure(event)
             || self.take_withdrawn_event(input.robot_id, event)
             || self.take_late_event(input.robot_id, event)
+            || self.is_of_anothers(input.robot_id, event)
             || self.is_cancel_answer(event)
             || self.detour_door(input, event)
             || self.reroute_answer(input, event)

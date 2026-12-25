@@ -5,7 +5,7 @@ use super::super::tests::{
 };
 use super::super::{
     BTreeSet, CONTRACT_VERSION, CancelKind, FleetCore, Interrupt, OrderState, ParkMove, ProbeEvent,
-    REJOIN_AFTER_AUTO_MS, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid,
+    REJOIN_AFTER_AUTO_MS, RobotInput, STRANDED_ON_LINK_CODE, TaskId, TaskState, Uuid,
 };
 use crate::mission::{Mission, MissionSpec};
 use crate::place_check::PlaceMotion;
@@ -42,6 +42,78 @@ fn a_task_another_robot_holds_is_neither_taken_nor_completed() {
         Some(holder),
         "a completion reported by another robot does not finish the holder's task"
     );
+}
+
+/// A failure one robot reports of the task another holds, as a copy it kept from before the
+/// task went to that robot, on the same try, ends nothing of it. After a restart the mission
+/// alone may name the robot that holds it. Nor does its answer spend a cancel out to the
+/// other.
+#[test]
+fn a_failure_of_a_task_another_robot_holds_is_left() {
+    for restarted in [false, true] {
+        for error in ["path_failed", probe_fleet_interface::CANCELLED] {
+            let mut core = core_with_world();
+            let (mission, task) = nav_mission_to("B");
+            let of = mission.id();
+            core.submit_mission(mission).unwrap();
+            let (holder, other) = (Uuid::new_v4(), Uuid::new_v4());
+            core.confirm_dispatch(task, holder);
+            if restarted {
+                core.task_robot.remove(&task);
+            }
+            core.reroute_cancels.insert(task, BTreeSet::new());
+
+            let mut says = full_fidelity(other, 20.0);
+            says.task_events.push(RobotTaskEvent::TaskFailed {
+                door: None,
+                robot_id: other,
+                task_id: task,
+                error: error.into(),
+                handshake: None,
+                attempt: 1,
+            });
+            tick(&mut core, &[says]);
+            let state = core.find_task(task).map(Task::state);
+            assert_eq!(state, Some(TaskState::Dispatched), "{restarted} {error}");
+            assert_eq!(core.mission_robot.get(&of), Some(&holder));
+            assert!(core.reroute_cancels.contains_key(&task), "{error}");
+        }
+    }
+}
+
+/// Nor is the task taken up by, or finished for, a robot other than the one a restart read
+/// its mission back for, though no robot is known to have the task itself by then.
+#[test]
+fn a_task_of_a_mission_another_robot_holds_is_neither_taken_nor_completed() {
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    let (holder, other) = (Uuid::new_v4(), Uuid::new_v4());
+    core.confirm_dispatch(task, holder);
+    core.task_robot.remove(&task);
+
+    tick(&mut core, &[at_work(other, task)]);
+    assert_eq!(core.robot_of_task(task), None);
+    assert_eq!(task_mismatch(&core, other).as_deref(), Some("taken"));
+
+    let mut finishes = full_fidelity(other, 20.0);
+    finishes.reported_completed = vec![task];
+    tick(&mut core, &[finishes]);
+    let state = core.find_task(task).map(Task::state);
+    assert_eq!(state, Some(TaskState::Dispatched));
+
+    tick(&mut core, &[at_work(holder, task)]);
+    assert_eq!(core.robot_of_task(task), Some(holder));
+}
+
+/// `robot` heard at work on `task`.
+fn at_work(robot: Uuid, task: Uuid) -> RobotInput {
+    RobotInput {
+        available: false,
+        reported_task: Some(task),
+        reported_executing: Some(task),
+        ..full_fidelity(robot, 0.0)
+    }
 }
 
 /// A robot that carries a mission to its end is named once, for the

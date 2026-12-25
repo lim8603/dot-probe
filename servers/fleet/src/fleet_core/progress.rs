@@ -601,8 +601,8 @@ impl FleetCore {
 
     /// What is wrong with `task` as the one `robot_id` reports it holds: `None`
     /// for its own live task or a live one bound to no robot, `"ended"` for one
-    /// that ended, `"taken"` for one another robot holds, `"unknown"` for one
-    /// the fleet does not hold.
+    /// that ended, `"taken"` for one another robot holds ([`Self::is_anothers`]),
+    /// `"unknown"` for one the fleet does not hold.
     pub(super) fn reported_task_variant(&self, robot_id: Uuid, task: Uuid) -> Option<&'static str> {
         if self.is_own_task(robot_id, task) {
             return None;
@@ -614,14 +614,31 @@ impl FleetCore {
                 .map(|t| !t.state().is_terminal() && !m.state().is_terminal())
         });
         match live {
-            Some(true) => match self.task_robot.get(&task) {
-                Some(holder) if *holder != robot_id => Some("taken"),
-                _ => None,
-            },
+            Some(true) => self.is_anothers(task, robot_id).then_some("taken"),
             Some(false) => Some("ended"),
             None if self.ended_tasks.1.contains(&task) => Some("ended"),
             None => Some("unknown"),
         }
+    }
+
+    /// Whether a robot other than `robot` has `task`: the one it is bound to, or, where
+    /// none is known to be on it, as after a restart, the one its mission is bound to.
+    pub(super) fn is_anothers(&self, task: Uuid, robot: Uuid) -> bool {
+        let of_mission = || self.mission_robot.get(&self.mission_of_task(task)?);
+        let holder = self.task_robot.get(&task).or_else(of_mission);
+        holder.is_some_and(|holder| *holder != robot)
+    }
+
+    /// Whether `event` is `robot`'s word of a task another robot has, which is left: a robot
+    /// repeats how its last task ended until its next dispatch, and that task may have gone
+    /// to another since, on the same try.
+    pub(super) fn is_of_anothers(&self, robot: Uuid, event: &RobotTaskEvent) -> bool {
+        let task = event.task_id();
+        let anothers = self.is_anothers(task, robot);
+        if anothers {
+            tracing::info!(%robot, %task, "a robot's word of a task another robot has is left");
+        }
+        anothers
     }
 
     /// Decides the handovers to send this tick: every announcement is answered,
@@ -764,11 +781,7 @@ impl FleetCore {
                 changed = true;
                 continue;
             }
-            if self
-                .task_robot
-                .get(&task_uuid)
-                .is_some_and(|holder| *holder != robot_id)
-            {
+            if self.is_anothers(task_uuid, robot_id) {
                 continue;
             }
             let Some(was) = self
@@ -797,10 +810,7 @@ impl FleetCore {
         if let Some(task_uuid) = executing
             && self.mission_of_task(task_uuid).is_some()
             && !self.is_called_off(task_uuid)
-            && self
-                .task_robot
-                .get(&task_uuid)
-                .is_none_or(|holder| *holder == robot_id)
+            && !self.is_anothers(task_uuid, robot_id)
         {
             if self.reconcile_binding(task_uuid, robot_id) {
                 changed = true;
