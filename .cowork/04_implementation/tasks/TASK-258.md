@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#519)** — ADR-111 Accepted · S1 앞 막힘 고침 = 300b 꼬리 정지 원인(응답 기한 없는 Redis 연결) `e7090f96` · S1 서버 몫 = 300c `rewind_probe` 30 s 창 ≈ 180 – 250 ms(#521 · 판 안정 `6ecf766c` #525) · S1 콘솔 몫 = §2A(#629) → 다음 = S2 설정 |
+| 상태 | **In Progress (#519)** — ADR-111 Accepted · S1 앞 막힘 고침 = 300b 꼬리 정지 원인(응답 기한 없는 Redis 연결) `e7090f96` · S1 서버 몫 = 300c `rewind_probe` 30 s 창 ≈ 180 – 250 ms(#521 · 판 안정 `6ecf766c` #525) · S1 콘솔 몫 = 창 하나에 약 230 ms · 화면이 멈추는 시간 286 → 78 ms(#629) · 다음 = S2 설정(묶음 6) |
 | Milestone | MS-007 Solution Client |
 | Intent | INT-005 |
 | 담당 | Forge(관제 · 스트림 어댑터 · 스택) · Lux(설정 칸 · 알람 번역) · 검증 = Sage |
