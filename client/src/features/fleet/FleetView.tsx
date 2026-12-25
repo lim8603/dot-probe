@@ -976,6 +976,15 @@ export default function FleetView() {
     (robotId: string) => robotSerialById.get(robotId) ?? null,
     [robotSerialById],
   );
+  // A robot the fleet has no row for has not been heard since the fleet started; before the first
+  // frame nothing is known of any robot.
+  const robotOffline = useCallback(
+    (robotId: string) => {
+      const status = displayRobots.find((r) => r.robotId === robotId)?.status;
+      return status ? status === 'Offline' : simTimeMs !== null;
+    },
+    [displayRobots, simTimeMs],
+  );
 
   // ── Setting the initial pose ──────────────────────────────────────
   //
@@ -1429,6 +1438,7 @@ export default function FleetView() {
             <WorldSwapBand
               status={world}
               robotName={stripRobotName}
+              robotOffline={robotOffline}
               onSelectRobot={handleSelectRobot}
               onWithdraw={withdrawSwap}
             />

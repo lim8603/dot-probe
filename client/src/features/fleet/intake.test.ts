@@ -7,17 +7,18 @@ const rowOf = (view: ReturnType<typeof intakeView>, item: string) => view.rows.f
 describe('intakeView', () => {
   it('puts what the fleet itself holds the robot to on rows of its own, ahead of the items', () => {
     const view = intakeView({
-      refused: ['circuit_breaker', 'fleet_move:park'],
+      refused: ['circuit_breaker', 'uncommanded', 'fleet_move:park'],
       missing_capabilities: [],
       not_judged: [],
       contract_version: 7,
     });
     expect(view.headline).toBe('refused');
-    expect(view.rows.slice(0, 2)).toMatchObject([
+    expect(view.rows.slice(0, 3)).toMatchObject([
       { item: 'hold', state: 'unmet', reason: 'circuit_breaker' },
+      { item: 'hold', state: 'unmet', reason: 'uncommanded' },
       { item: 'hold', state: 'unmet', reason: 'fleet_move_park' },
     ]);
-    expect(view.rows.slice(2).map((r) => r.item)).toEqual([...INTAKE_ITEMS]);
+    expect(view.rows.slice(3).map((r) => r.item)).toEqual([...INTAKE_ITEMS]);
     expect(view.unknown).toEqual([]);
   });
 

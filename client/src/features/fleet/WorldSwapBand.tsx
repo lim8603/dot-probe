@@ -16,6 +16,8 @@ const short = (id: string) => id.slice(0, 8);
 export interface WorldSwapBandProps {
   status: WorldSwapStatus;
   robotName: (robotId: string) => string | null;
+  /** Whether the fleet does not hear the robot now. */
+  robotOffline: (robotId: string) => boolean;
   onSelectRobot: (robotId: string) => void;
   onWithdraw: () => Promise<void>;
 }
@@ -26,8 +28,18 @@ export interface WorldSwapBandProps {
  * Everything it waits on is a control-map object, so the band stands where they are watched, and
  * withdrawing is decided there too; the solution page, where the swap starts, has no second entry.
  * Robot chips select that robot.
+ *
+ * The fleet names the robots it moves and those it has no word from in one list. An offline one ends
+ * the wait only once it is heard or a person takes it off the roster, so it is marked apart and the
+ * band says what to do about it.
  */
-export default function WorldSwapBand({ status, robotName, onSelectRobot, onWithdraw }: WorldSwapBandProps) {
+export default function WorldSwapBand({
+  status,
+  robotName,
+  robotOffline,
+  onSelectRobot,
+  onWithdraw,
+}: WorldSwapBandProps) {
   const { t } = useTranslation('fleet');
   const canWithdraw = usePermission('fleet:withdrawWorld');
   const [confirming, setConfirming] = useState(false);
@@ -37,7 +49,12 @@ export default function WorldSwapBand({ status, robotName, onSelectRobot, onWith
   const waits = [
     ...status.blocking_missions.map((id) => ({ kind: 'mission' as const, id, label: short(id), robot: false })),
     ...status.charging_robots.map((id) => ({ kind: 'charging' as const, id, label: robotName(id) ?? short(id), robot: true })),
-    ...status.parking_robots.map((id) => ({ kind: 'moving' as const, id, label: robotName(id) ?? short(id), robot: true })),
+    ...status.parking_robots.map((id) => ({
+      kind: robotOffline(id) ? ('offline' as const) : ('moving' as const),
+      id,
+      label: robotName(id) ?? short(id),
+      robot: true,
+    })),
   ];
   const hashes = [status.current_hash, status.reserved_hash].map((h) => (h ? short(h) : '—')).join(' → ');
 
@@ -110,7 +127,7 @@ export default function WorldSwapBand({ status, robotName, onSelectRobot, onWith
                 }}
               >
                 <Box component="span" sx={{ fontSize: fs.badge, fontWeight: 600, color: 'probe.textFaint' }}>
-                  {t(`world.kinds.${w.kind}`)}
+                  {w.kind === 'offline' ? t('status.Offline') : t(`world.kinds.${w.kind}`)}
                 </Box>
                 {w.label}
               </Box>
@@ -121,6 +138,14 @@ export default function WorldSwapBand({ status, robotName, onSelectRobot, onWith
           <Button size="small" variant="outlined" color="inherit" data-world-withdraw onClick={() => setConfirming(true)}>
             {t('world.withdraw')}
           </Button>
+        )}
+        {waits.some((w) => w.kind === 'offline') && (
+          <Typography
+            data-world-offline
+            sx={{ flexBasis: '100%', fontSize: fs.help, fontWeight: 600, color: 'text.secondary' }}
+          >
+            {t('world.offlineLine')}
+          </Typography>
         )}
       </Paper>
       {confirming && (

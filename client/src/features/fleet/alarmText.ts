@@ -173,6 +173,7 @@ function percentsHold(words: string, values: Params): boolean {
  */
 const NONZERO_VARIANTS: Readonly<Record<string, string>> = {
   fleet_stop_waiting: 'held',
+  fleet_world_swap_waiting: 'moving',
 };
 
 /**
