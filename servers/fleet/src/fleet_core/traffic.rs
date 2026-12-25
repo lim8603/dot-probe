@@ -1884,57 +1884,97 @@ impl FleetCore {
     /// A robot heard again still on that task is told to stop it
     /// ([`Self::judge_reported_task`]) and keeps the way until it says it has.
     /// One heard again and not localized keeps it until it is: it may have
-    /// driven on, and stands somewhere on that way.
-    /// A way a restart read back is kept for a robot not heard since until the
-    /// claim window after the hand-over has passed.
+    /// driven on, and stands somewhere on that way. One whose answer to the task is
+    /// still out, or never came, keeps it until that is settled
+    /// ([`Self::settle_unanswered`]): what it reports may be from before.
+    ///
+    /// A way a restart read back is kept for a robot not heard since, however long that
+    /// takes, as it would be with no restart, until people take the robot off the roster
+    /// ([`Self::robot_taken_off`]).
     pub(super) fn keep_unheard_ways(&mut self, inputs: &[RobotInput]) {
-        let now = self.clock.sim_time_ms();
+        let input_of = |robot: &Uuid| inputs.iter().find(|i| i.robot_id == *robot);
         self.unheard = inputs
             .iter()
             .filter(|i| i.silent)
             .map(|i| i.robot_id)
             .collect();
-        self.reported_on = inputs
+        self.said_on = inputs
             .iter()
-            .filter_map(|i| Some((i.robot_id, i.reported_executing?)))
+            .filter_map(|i| Some((i.robot_id, i.said_on()?)))
             .collect();
-        let restored = &mut self.unheard_restored;
-        self.unheard_ways.retain(|robot, way| {
-            match inputs.iter().find(|i| i.robot_id == *robot && i.heard) {
+        self.taken_off.retain(|robot, reports| {
+            input_of(robot).is_none_or(|i| i.handover.heard_count <= *reports)
+        });
+        self.unheard_since_restart
+            .retain(|robot, _| input_of(robot).is_none_or(|i| !i.heard));
+        let mut ways = std::mem::take(&mut self.unheard_ways);
+        ways.retain(|robot, way| {
+            let input = input_of(robot);
+            if self.is_gone(*robot, input) {
+                return false;
+            }
+            match input.filter(|i| i.heard) {
                 Some(input) => {
-                    restored.remove(robot);
                     input.silent
-                        || input.reported_executing == Some(way.task)
+                        || input.said_on() == Some(way.task)
                         || input.place_now().is_none()
+                        || self.sent_unanswered(way.task) == Some(*robot)
                 }
-                None => restored
-                    .get(robot)
-                    .is_some_and(|deadline| deadline.is_none_or(|d| now < d)),
+                None => self.unheard_since_restart.contains_key(robot),
             }
         });
-        restored.retain(|robot, _| self.unheard_ways.contains_key(robot));
+        self.unheard_ways = ways;
+    }
+
+    /// Whether `robot`, as `input` has it, was taken off the roster and is not heard: people
+    /// say it is gone, and it says nothing against that.
+    pub(super) fn is_gone(&self, robot: Uuid, input: Option<&RobotInput>) -> bool {
+        self.taken_off.contains_key(&robot) && input.is_none_or(|i| i.silent || !i.heard)
+    }
+
+    /// Notes that people took `robot` off the roster when it had made `reports` reports. If
+    /// it is not heard any more, the way it may be driving and the work it may have taken
+    /// are let go: nobody else will ever say that it is off them. One that is heard after
+    /// goes on speaking for itself.
+    pub fn robot_taken_off(&mut self, robot: Uuid, reports: u64) {
+        self.taken_off.insert(robot, reports);
+    }
+
+    /// Notes that a roster names `robot`, whatever one did before.
+    pub fn robot_on_roster(&mut self, robot: Uuid) {
+        self.taken_off.remove(&robot);
+    }
+
+    /// The robots a way or work is held for with no word from them, in no order.
+    pub fn robots_held_for(&self) -> impl Iterator<Item = Uuid> {
+        self.unheard_ways
+            .keys()
+            .chain(self.unanswered.values())
+            .copied()
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
     ///
-    /// A robot not heard from keeps the way it was let drive (see
-    /// [`UnheardWay`]): the end of its task may not have reached it. So does one
-    /// whose latest report has it on that task, however lately it came: it may
-    /// have gone out of reach since, and until it says it is off the task nothing
-    /// tells that it does not drive on.
+    /// The way it was let drive is kept (see [`UnheardWay`]) unless the robot is heard and
+    /// last said it is on no such task. Not heard, it may not know that the task ended. Last
+    /// heard on it, by a report or by its answer that it takes it, however lately, it may
+    /// have gone out of reach since. With its answer still to come it may have set off. A
+    /// robot that drives by no release was let drive the whole route.
     pub(super) fn clear_route(&mut self, robot_id: Uuid) {
-        if let (Some(route), Some(release)) =
-            (self.routes.get(&robot_id), self.releases.get(&robot_id))
+        if let (Some(route), Some(head)) =
+            (self.routes.get(&robot_id), self.route_heads.get(&robot_id))
             && (self.unheard.contains(&robot_id)
-                || self.reported_on.get(&robot_id) == Some(&release.task))
+                || self.said_on.get(&robot_id) == Some(&head.task)
+                || self.sent_unanswered(head.task) == Some(robot_id))
         {
-            let head = self.route_heads.get(&robot_id);
+            let last = route.len().saturating_sub(1);
+            let release = self.releases.get(&robot_id);
             let way = UnheardWay {
-                task: release.task,
+                task: head.task,
                 route: route.clone(),
-                until: release.until.min(route.len().saturating_sub(1)),
-                attempt: release.attempt,
-                sent: head.map(|head| head.sent.clone()).unwrap_or_default(),
+                until: release.map_or(last, |release| release.until.min(last)),
+                attempt: head.attempt,
+                sent: head.sent.clone(),
             };
             self.unheard_ways.insert(robot_id, way);
         }

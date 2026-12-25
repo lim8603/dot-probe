@@ -103,10 +103,10 @@ impl FleetCore {
         let mut interrupts = Vec::new();
         for task in task_uuids {
             let Some(robot) = self.task_robot.remove(&task) else {
-                // The way it was sent on stays held: until its answer or its report is
-                // in, nothing says the robot does not drive it.
-                let sent = self.sent_unanswered(task);
-                interrupts.extend(sent.map(|robot| (robot, task)));
+                if let Some(robot) = self.sent_unanswered(task) {
+                    self.end_route(robot, task);
+                    interrupts.push((robot, task));
+                }
                 continue;
             };
             // Drop the cancelled robot's route / pause / grant state so the next
@@ -140,7 +140,7 @@ impl FleetCore {
             && inputs
                 .iter()
                 .find(|i| i.robot_id == robot)
-                .is_none_or(|i| i.reported_executing.is_none_or(|running| running == task))
+                .is_none_or(|i| i.said_on().is_none_or(|running| running == task))
     }
 
     /// `robot`'s park move or wait move driven as `task`, if it is one.
@@ -510,7 +510,7 @@ impl FleetCore {
     /// [`Self::settle_unanswered`]). No answer is no word either way: the
     /// dispatch may have reached the robot with only its answer lost, and work
     /// given to another would then run twice. Work called off since is held all the
-    /// same, for the way its robot may drive.
+    /// same, for the way its robot may drive, whether it is still in memory or not.
     ///
     /// A move of the fleet's own is held the same way, and sent again by what made it
     /// once its robot is heard without it.
@@ -523,10 +523,13 @@ impl FleetCore {
             self.confirm_dispatch(task_uuid, robot_id);
             return;
         }
-        let may_have_it = self.own_move_awaits_acceptance(robot_id, task_uuid)
-            || self.find_task(task_uuid).is_some_and(|task| {
-                matches!(task.state(), TaskState::Pending | TaskState::Cancelled)
-            });
+        let may_have_it = match self.find_task(task_uuid) {
+            Some(task) => matches!(task.state(), TaskState::Pending | TaskState::Cancelled),
+            None => {
+                self.own_move_awaits_acceptance(robot_id, task_uuid)
+                    || !self.is_own_task(robot_id, task_uuid)
+            }
+        };
         if !may_have_it {
             self.dispatch_not_taken(task_uuid, robot_id);
             return;
@@ -535,13 +538,13 @@ impl FleetCore {
         self.unanswered.insert(task_uuid, robot_id);
         self.unanswered_doubted.remove(&task_uuid);
         self.unanswered_marks.remove(&task_uuid);
-        self.unanswered_restored.remove(&task_uuid);
     }
 
     /// Settles each dispatch [held](Self::dispatch_unanswered) for want of an
     /// answer once its robot is heard: a robot that says it runs the work took
     /// it; one that does not, did not, and the work is offered again. A robot
-    /// no longer listed was taken off the site: its work is offered again.
+    /// no longer listed, or not heard and taken off the roster, was taken off the
+    /// site: its work is offered again.
     ///
     /// Being off the work counts only once the robot has been heard steadily
     /// since the doubt the missing answer put on its link: seen in doubt
@@ -552,26 +555,22 @@ impl FleetCore {
     /// dispatch still on its way, and the work given to another would run
     /// twice. Being on the work counts whenever the robot is heard.
     ///
-    /// Work a restart read back waits for its robot to connect again, until
-    /// the claim window after the hand-over has passed.
+    /// Work a restart read back waits for its robot to connect and report again, however
+    /// long that takes: as with no restart, only the robot can say it does not have it.
     pub(super) fn settle_unanswered(&mut self, inputs: &[RobotInput]) {
-        let now = self.clock.sim_time_ms();
         let mut heard = Vec::new();
         for (task, robot) in &self.unanswered {
-            // Work a restart read back waits for its robot's first report as it
-            // waits for the robot: what stands for it until then says nothing.
-            let restored = self.unanswered_restored.contains_key(task);
-            let input = inputs
-                .iter()
-                .find(|i| i.robot_id == *robot && (i.heard || !restored));
+            let input = inputs.iter().find(|i| i.robot_id == *robot);
+            if self.is_gone(*robot, input) {
+                heard.push((*task, *robot, false));
+                continue;
+            }
+            // What stands for a robot until its first report says nothing.
+            if self.unheard_since_restart.contains_key(robot) {
+                continue;
+            }
             let Some(input) = input else {
-                let awaited = self
-                    .unanswered_restored
-                    .get(task)
-                    .is_some_and(|deadline| deadline.is_none_or(|d| now < d));
-                if !awaited {
-                    heard.push((*task, *robot, false));
-                }
+                heard.push((*task, *robot, false));
                 continue;
             };
             if input.link.doubted > 0 {
@@ -597,7 +596,6 @@ impl FleetCore {
             self.unanswered.remove(&task);
             self.unanswered_doubted.remove(&task);
             self.unanswered_marks.remove(&task);
-            self.unanswered_restored.remove(&task);
             if runs {
                 self.confirm_dispatch(task, robot);
             } else {

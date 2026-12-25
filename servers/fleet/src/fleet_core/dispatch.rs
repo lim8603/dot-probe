@@ -1128,8 +1128,11 @@ impl FleetCore {
     ///
     /// Work called off before the answer came is not taken up. Its robot was told to
     /// stop, and is told again while it reports the work (see
-    /// [`Self::judge_reported_task`]).
+    /// [`Self::judge_reported_task`]). It keeps the way it was sent until it says it is
+    /// off it (see [`Self::clear_route`]).
     pub fn confirm_dispatch(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        self.awaited_answers.remove(&task_uuid);
+        self.said_on.insert(robot_id, task_uuid);
         self.refusals.remove(&task_uuid);
         if let Some(boot) = self.robot_boot.get(&robot_id) {
             self.task_boot.insert(task_uuid, boot.clone());
@@ -1158,6 +1161,9 @@ impl FleetCore {
                 return;
             }
         }
+        if self.is_own_task(robot_id, task_uuid) {
+            return;
+        }
         // The route held for the robot, where it was planned for this task: kept
         // on the task, a restart takes back the very route the robot drives, and
         // the robot's word on how far it has got reads the same nodes.
@@ -1171,8 +1177,8 @@ impl FleetCore {
             });
         let at_work = self.reported_at_work(task_uuid, robot_id);
         let called_off = self.is_called_off(task_uuid);
-        if called_off {
-            self.dispatch_not_taken(task_uuid, robot_id);
+        if called_off || self.find_task(task_uuid).is_none() {
+            self.end_route(robot_id, task_uuid);
         }
         let Some(task) = self.find_task_mut(task_uuid) else {
             return;
@@ -1352,19 +1358,30 @@ impl FleetCore {
         Ok(None)
     }
 
-    /// Notes that the dispatch of `task_uuid` this tick decided for `robot_id`
-    /// did not reach it, or was refused: the route and release the decision
-    /// took for it are let go while still that task's. They stand for a robot
-    /// only once it has taken the work; kept, they would hold nodes no robot
-    /// drives to, or stand in for the route of work the robot is running. The
-    /// task stays as it was and is offered again.
+    /// Notes that `robot_id` does not have the work `task_uuid` decided for it: the dispatch
+    /// did not go out, the robot refused it, or was heard since without it. The route and
+    /// release the decision took for it are let go while still that task's, and so is the
+    /// way kept for the robot meanwhile, unless the robot last said it is on that task: it
+    /// is then this dispatch it does not have, and an earlier one it drives. They stand for
+    /// a robot only once it has taken the work; kept, they would hold nodes no robot
+    /// drives to, or stand in for the route of work the robot is running. The task stays as
+    /// it was and is offered again.
     pub fn dispatch_not_taken(&mut self, task_uuid: Uuid, robot_id: Uuid) {
+        self.awaited_answers.remove(&task_uuid);
         if self
             .route_heads
             .get(&robot_id)
             .is_some_and(|head| head.task == task_uuid)
         {
             self.clear_route(robot_id);
+        }
+        if self.said_on.get(&robot_id) != Some(&task_uuid)
+            && self
+                .unheard_ways
+                .get(&robot_id)
+                .is_some_and(|way| way.task == task_uuid)
+        {
+            self.unheard_ways.remove(&robot_id);
         }
     }
 

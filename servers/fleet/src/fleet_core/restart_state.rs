@@ -560,10 +560,8 @@ impl FleetCore {
                         if !self.unheard_ways.contains_key(&robot)
                             && !self.routes.contains_key(&robot)
                         {
-                            let deadline =
-                                (!self.awaiting_handover).then(|| self.claim_deadline_ms());
                             self.unheard_ways.insert(robot, way);
-                            self.unheard_restored.insert(robot, deadline);
+                            self.await_word_of(robot);
                         }
                     }
                     Err(e) => tracing::warn!(%robot, "fleet state: unheard way unreadable: {e}"),
@@ -599,10 +597,8 @@ impl FleetCore {
     /// Hold again for `robot` the work it may have taken with its answer
     /// lost, while the work has still not gone out, or the move of the fleet's
     /// own has not been taken. The first steady report of the robot settles it,
-    /// as any comes after the dispatch; a robot not heard within the claim window
-    /// after the hand-over is taken for gone.
+    /// as any comes after the dispatch.
     fn restore_unanswered(&mut self, robot: Uuid, held: Unanswered) {
-        let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
         for task in held.tasks {
             let pending = self
                 .find_task(task)
@@ -613,8 +609,16 @@ impl FleetCore {
             }
             self.unanswered.insert(task, robot);
             self.unanswered_marks.insert(task, 0);
-            self.unanswered_restored.insert(task, deadline);
+            self.await_word_of(robot);
         }
+    }
+
+    /// Holds what was read back of `robot` for as long as it is not heard. An alarm names it
+    /// for that once the claim window after the hand-over has passed (see
+    /// [`Self::detect_comms_lost`]).
+    fn await_word_of(&mut self, robot: Uuid) {
+        let since = (!self.awaiting_handover).then(|| self.clock.sim_time_ms());
+        self.unheard_since_restart.entry(robot).or_insert(since);
     }
 
     /// Raise again the alarm of each door `robot` left open, and note its

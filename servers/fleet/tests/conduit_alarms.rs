@@ -83,6 +83,7 @@ fn input_with_alarms(
         task_events: Vec::new(),
         reported_task: None,
         reported_executing: None,
+        answered: None,
         route_next: None,
         drive: probe_fleet_server::drive_shadow::DriveNow::default(),
         release: None,

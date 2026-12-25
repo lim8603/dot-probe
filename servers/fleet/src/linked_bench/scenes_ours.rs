@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, Site};
+use super::{Bench, Log, STANDS_STILL, Site};
 use crate::fleet_core::tests::{link, node, two_way};
 
 /// How long a scene's work may take; far past what any of them needs.
@@ -243,7 +243,7 @@ async fn a_drive_a_power_cut_took_from_fleet_and_robot_does_not_stand_for_good()
     bench.may_give_up = true;
     bench.start_fleet().await;
     bench
-        .until(Duration::from_secs(90), "the drive is settled", |b| {
+        .until(STANDS_STILL, "the drive is settled", |b| {
             let told = b.orders["O-1"].as_ref();
             told.is_some_and(|told| told.state.is_final())
                 || !robot.says().executing_task.is_empty()

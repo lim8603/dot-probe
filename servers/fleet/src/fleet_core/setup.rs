@@ -91,9 +91,10 @@ impl FleetCore {
             turn_wait_next: 0,
             releases: HashMap::new(),
             unheard: HashSet::new(),
-            reported_on: HashMap::new(),
+            said_on: HashMap::new(),
             unheard_ways: HashMap::new(),
-            unheard_restored: HashMap::new(),
+            unheard_since_restart: HashMap::new(),
+            taken_off: HashMap::new(),
             places_kept: HashMap::new(),
             driving_on: HashSet::new(),
             own_moves_restored: HashMap::new(),
@@ -101,7 +102,6 @@ impl FleetCore {
             unanswered: HashMap::new(),
             unanswered_doubted: HashSet::new(),
             unanswered_marks: HashMap::new(),
-            unanswered_restored: HashMap::new(),
             robot_places: HashMap::new(),
             spots: HashMap::new(),
             shadow_held: HashMap::new(),
@@ -285,7 +285,8 @@ impl FleetCore {
     }
 
     /// How long (sim time) a restored mission waits for its robot to reclaim it
-    /// before it fails. Takes effect at the next [`restore`](Self::restore).
+    /// before it fails. Takes effect at the next [`restore`](Self::restore), but for the
+    /// alarm about a robot not heard since a restart, which goes by the window as it is.
     pub fn set_claim_window_ms(&mut self, window_ms: u64) {
         self.claim_window_ms = window_ms;
     }
