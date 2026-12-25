@@ -442,17 +442,25 @@ impl RouteRelease {
     }
 }
 
-/// The way a robot not heard from may be driving: the route, the task it is for and
-/// the furthest index let go. Its task ended while it was not heard, and it may not
-/// have heard it end and drives on to the end of what it was let drive; or the fleet
-/// was restarted, and what the robot was let drive is read back before the robot is
-/// heard. Node holds keep that way until the robot is heard and no longer runs the
-/// task. See ADR-103.
+/// The way a robot may be driving with no route held for it: the route, the task it is
+/// for and the furthest index let go. Its task ended while it was not heard, or while
+/// it last said it was on it, and it may not have heard it end and drives on to the end
+/// of what it was let drive; or the fleet was restarted, and what the robot was let
+/// drive is read back before the robot is heard. Node holds keep that way until the
+/// robot is heard and no longer runs the task. See ADR-103.
+///
+/// The try and what the route was sent with name it: a restart takes it back for the
+/// robot that still drives it. A row written without them names no try of an order's
+/// work.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct UnheardWay {
     task: Uuid,
     route: Vec<String>,
     until: usize,
+    #[serde(default)]
+    attempt: u32,
+    #[serde(default)]
+    sent: RouteSent,
 }
 
 /// One robot's way ahead this tick, for growing its release once traffic has
@@ -2353,9 +2361,11 @@ pub struct FleetCore {
     releases: HashMap<Uuid, RouteRelease>,
     /// The robots not heard from as the latest tick began.
     unheard: HashSet<Uuid>,
-    /// The way each robot not heard from was let drive of a route that ended
-    /// while it was not heard, held until it is heard and no longer runs that
-    /// route's task.
+    /// The task each robot's latest report named as executing as the latest tick began.
+    reported_on: HashMap<Uuid, Uuid>,
+    /// The way each robot was let drive of a route that ended while it was not
+    /// heard or still on the route's task, held until it is heard and no longer
+    /// runs that task.
     unheard_ways: HashMap<Uuid, UnheardWay>,
     /// The [`unheard_ways`](Self::unheard_ways) a restart read back whose
     /// robot has not been heard since, each with the sim time (ms) past which

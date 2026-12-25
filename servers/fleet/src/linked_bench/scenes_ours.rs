@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use probe_fleet_interface::CANCELLED;
 use probe_host_interface::HostOrder;
+use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::wire::BenchRobot;
@@ -65,6 +66,7 @@ fn lane_with_a_way_round() -> Site {
 
 fn spec(serial: &'static str, at: (f64, f64)) -> OurSpec {
     OurSpec {
+        id: Uuid::new_v4(),
         serial,
         at,
         lag: Duration::from_millis(100),
@@ -114,6 +116,44 @@ async fn our_robot_carries_a_payload_through_a_fleet_restart() {
             .until(PATIENCE, "the order is done", |b| b.is_completed("T-1"))
             .await;
         assert!(stands_at(&robot, (40.0, 0.0)), "{:?}", robot.standing());
+        let alarms: Vec<_> = bench.fleet().active_alarms().cloned().collect();
+        assert!(alarms.is_empty(), "nothing is left standing: {alarms:?}");
+    }
+}
+
+/// One of our robots drives on out of reach with a payload aboard, for less time than its
+/// connection takes to notice or for more, the same fleet there all along or another
+/// started meanwhile. In reach again, it is heard and does its work to the end.
+#[tokio::test(start_paused = true)]
+async fn our_robot_carries_a_payload_on_out_of_reach() {
+    for (out_for, restarts) in [(5, false), (15, false), (5, true), (15, true)] {
+        let log = Log::new();
+        let robot = OurRobot::new(&spec("OUR-01", (0.0, 0.0)), &log);
+        let mut bench = Bench::new(line(), vec![Arc::new(robot.clone())], log);
+        bench.start_fleet().await;
+        bench.submit(HostOrder::new("T-1", "N2", "N8", "box"));
+        bench
+            .until(PATIENCE, "the robot is under way with the payload", |_| {
+                robot.says().completed_tasks.len() == 1 && robot.standing().0 > 17.0
+            })
+            .await;
+        robot.lose_reach();
+        if restarts {
+            bench.cut_fleet();
+            bench.start_fleet().await;
+        }
+        bench.pass(Duration::from_secs(out_for)).await;
+        assert!(robot.standing().0 > 21.0, "it drove on");
+        let heard = robot.heard().expect("it was heard before");
+        assert!(heard.x < 18.0, "and nobody heard so: {}", heard.x);
+        robot.regain_reach();
+        bench
+            .until(PATIENCE, "the order is done", |b| b.is_completed("T-1"))
+            .await;
+        assert!(stands_at(&robot, (40.0, 0.0)), "{:?}", robot.standing());
+        // The restart's window for work nobody claimed is over by then, and any wait of
+        // the fleet's for an answer that was lost.
+        bench.pass(Duration::from_mins(1)).await;
         let alarms: Vec<_> = bench.fleet().active_alarms().cloned().collect();
         assert!(alarms.is_empty(), "nothing is left standing: {alarms:?}");
     }

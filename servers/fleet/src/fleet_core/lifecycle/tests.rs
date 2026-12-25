@@ -1,7 +1,8 @@
 use super::super::tests::noted;
 use super::super::tests::{
-    alarm_on, beside_the_link, cancels, detour_core, driving_to_c, held_for_update, held_transport,
-    hold_ticks, laden_core, link, order_alarm_on, released, run_dispatches, takes_new_work,
+    alarm_on, beside_the_link, cancels, detour_core, driving_to_c, forget_route, held_for_update,
+    held_transport, hold_ticks, laden_core, link, order_alarm_on, released, run_dispatches,
+    takes_new_work,
 };
 use super::super::tests::{
     announcing, back_without, charge_core, charge_input, charging_core, core_at_port, core_on_line,
@@ -1891,7 +1892,7 @@ fn a_restored_drive_no_route_reaches_is_held_until_one_does() {
     nodes.push(node("I", 100.0, 0.0));
     let links = graph.links().to_vec();
     core.set_world(RouteGraph::from_nodes_and_links(nodes, &links), zones);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let alarm_up = |core: &FleetCore| {
         core.active_alarms()
             .any(|a| a.code.as_str() == ROUTE_UNAVAILABLE_CODE)

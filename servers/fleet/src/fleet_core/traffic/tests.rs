@@ -1,6 +1,7 @@
 use super::super::tests::noted;
 use super::super::tests::{
-    alarm_on, cleared, on_boot, stall_core, stall_ticks, ticks_in_limit, with_serial, x_of,
+    alarm_on, cleared, forget_route, on_boot, stall_core, stall_ticks, ticks_in_limit, with_serial,
+    x_of,
 };
 use super::super::tests::{
     announcing, announcing_drive, cancels, carrier, core_on_line, core_with_detour_and_zones,
@@ -198,8 +199,8 @@ fn a_robot_reporting_another_task_holds_its_way_from_the_start() {
 /// A robot not heard from whose task ends keeps holding the way it was let
 /// drive: the end may not have reached it, and it drives on. Heard again, it
 /// keeps the way while it still runs the task and lets it go once it says
-/// it no longer does. A robot heard throughout lets the way go with the
-/// task.
+/// it no longer does. So does a robot last heard on the task, silent yet or not;
+/// one that said it is off the task lets the way go with it.
 #[test]
 fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
     let (mut core, robot, mut at) = unheard_way_scene();
@@ -222,10 +223,27 @@ fn a_robot_not_heard_from_keeps_the_way_it_was_let_drive_when_its_task_ends() {
     core.keep_unheard_ways(std::slice::from_ref(&at));
     assert!(!holds_n4(&mut core, &at), "heard, off the task");
 
+    let off = at;
     let (mut core, robot, at) = unheard_way_scene();
     core.keep_unheard_ways(std::slice::from_ref(&at));
     core.clear_route(robot);
-    assert!(!holds_n4(&mut core, &at), "heard throughout");
+    assert!(holds_n4(&mut core, &at), "last heard on the task");
+    let off = RobotInput {
+        robot_id: robot,
+        ..off
+    };
+    core.keep_unheard_ways(std::slice::from_ref(&off));
+    assert!(!holds_n4(&mut core, &off), "heard since, off the task");
+
+    let (mut core, robot, at) = unheard_way_scene();
+    let off = RobotInput {
+        robot_id: robot,
+        capabilities: at.capabilities,
+        ..off
+    };
+    core.keep_unheard_ways(std::slice::from_ref(&off));
+    core.clear_route(robot);
+    assert!(!holds_n4(&mut core, &off), "off the task as it ends");
 }
 
 /// Across a restart the way is kept while the robot has not been heard
@@ -508,7 +526,7 @@ fn a_restart_takes_back_the_route_the_robot_drives() {
 fn a_drive_restored_with_no_route_recorded_goes_out_again() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut driving_on = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     driving_on.route_next = Some(1);
     driving_on.release = Some(ReleaseHeld::dispatched(1));
@@ -581,7 +599,7 @@ fn a_drive_restored_with_no_route_recorded_goes_out_again() {
 fn a_drive_restored_with_no_route_recorded_that_does_not_settle_stands_the_stall_alarm() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     core.set_drive_stall_timeout_ms(1_000);
     let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     on_the_way.route_next = Some(1);
@@ -610,7 +628,7 @@ fn a_drive_restored_with_no_route_recorded_that_does_not_settle_stands_the_stall
 fn the_handover_of_a_restored_drive_with_no_route_says_it_is_paused() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut fresh = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     fresh.handover.report.handover_boot_id = None;
     fresh.route_next = Some(1);
@@ -635,7 +653,7 @@ fn the_handover_of_a_restored_drive_with_no_route_says_it_is_paused() {
 fn a_restored_drive_with_no_route_turning_on_a_node_is_let_finish_the_turn() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut turning = handed_over(driving(robot, 0.0, task), CONTRACT_VERSION, &[]);
     turning.theta = std::f64::consts::FRAC_PI_4;
     turning.route_next = Some(1);
@@ -658,7 +676,7 @@ fn a_restored_drive_with_no_route_turning_on_a_node_is_let_finish_the_turn() {
 fn a_drive_restored_with_no_route_recorded_holds_what_its_release_may_reach() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     on_the_way.route_next = Some(1);
     on_the_way.release = Some(ReleaseHeld::dispatched(2));
@@ -931,7 +949,7 @@ fn the_release_of_a_robot_that_does_not_say_how_far_it_is_is_not_crossed_by_anot
 fn a_restored_drive_reported_before_its_boot_is_announced_is_not_routed_yet() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut before = on_boot(driving(robot, 5.0, task), "b1", Some("b1"));
     before.route_next = Some(1);
     before.release = Some(ReleaseHeld::dispatched(2));
@@ -970,7 +988,7 @@ fn a_restored_drive_reported_before_its_boot_is_announced_is_not_routed_yet() {
 fn a_restored_drive_saying_no_release_before_its_boot_is_announced_is_routed() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut before = on_boot(driving(robot, 5.0, task), "b1", Some("b1"));
     before.route_next = Some(1);
     before.release = None;
@@ -988,7 +1006,7 @@ fn a_restored_drive_saying_no_release_before_its_boot_is_announced_is_routed() {
 fn a_restored_drive_moving_within_its_target_node_is_not_at_the_end() {
     let robot = Uuid::new_v4();
     let (mut core, task, route) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let last = route.last().expect("a route");
     let mut moving = handed_over(driving(robot, x_of(last), task), CONTRACT_VERSION, &[]);
     moving.route_next = Some(route.len() - 1);
@@ -1005,7 +1023,7 @@ fn a_restored_drive_moving_within_its_target_node_is_not_at_the_end() {
     );
 
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut standing = handed_over(driving(robot, x_of(last), task), CONTRACT_VERSION, &[]);
     standing.route_next = Some(route.len() - 1);
     standing.release = Some(ReleaseHeld::dispatched(2));
@@ -1023,7 +1041,7 @@ fn a_restored_drive_moving_within_its_target_node_is_not_at_the_end() {
 fn a_route_planned_anew_on_restore_does_not_take_the_robots_old_index() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut on_the_way = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION - 1, &[]);
     on_the_way.route_next = Some(1);
     on_the_way.reported_executing = Some(task);

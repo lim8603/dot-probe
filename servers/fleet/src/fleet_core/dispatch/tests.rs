@@ -1038,6 +1038,31 @@ fn work_sent_again_and_reported_before_its_answer_keeps_the_route_of_that_try() 
     assert_eq!(core.find_task(task).unwrap().route(), second);
 }
 
+/// The fleet ends with work sent again by another way and its answer still out: the
+/// ledger has the first way on the task, and the robot drives the second. A robot that
+/// does not say what route it holds is taken back on the way it was sent last.
+#[test]
+fn a_restart_takes_back_the_way_work_was_sent_again_on() {
+    let mut core = core_with_world();
+    let _host = with_upstream(&mut core, "MES-AGAIN");
+    let robot = Uuid::new_v4();
+    let (task, first) = at_work_unanswered(&mut core, robot, 0.0);
+    core.confirm_dispatch(task, robot);
+    core.clear_route(robot);
+    core.task_robot.remove(&task);
+    core.find_task_mut(task).unwrap().go_again();
+
+    let (_, second) = at_work_unanswered(&mut core, robot, 10.0);
+    assert_ne!(first, second);
+    assert_eq!(core.find_task(task).unwrap().route(), first);
+    let mut at_work = driving(robot, 10.0, task);
+    at_work.reported_executing = Some(task);
+    let mut after = core_with_world();
+    after.restore(through_the_ledger(&core, std::slice::from_ref(&at_work)));
+    after.begin_tick(&[at_work]);
+    assert_eq!(after.route_of(robot), Some(second.as_slice()));
+}
+
 /// An answer that comes late says nothing of work that ended, that another robot has,
 /// or that is on another try than the route held is for.
 #[test]

@@ -33,7 +33,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use probe_charger::StubCharger;
-use probe_host_interface::{HostOrder, HostOrderState, HostSystem, OrderStatusReport};
+use probe_fleet_interface::capability;
+use probe_host_interface::{
+    HostOrder, HostOrderState, HostRejectionReason, HostSystem, OrderStatusReport,
+};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -41,13 +44,16 @@ use probe_world::{RouteGraph, RouteLink, RouteNode};
 use uuid::Uuid;
 
 use crate::clock;
-use crate::fleet_core::{DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, WorldParts};
+use crate::fleet_core::{
+    CHARGE_SOC_JUMP_CODE, DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, WorldParts,
+};
 use crate::host_queue::QueuedHost;
+use crate::payload_hold::Settlement;
 use crate::runtime::{FleetRuntime, WorldInstall};
 use crate::session::RobotSession;
 use crate::site_policy::AppliedPolicy;
 use crate::wire::HeldMission;
-use ledger::MemoryLedger;
+use ledger::{MemoryLedger, UnderWay};
 use wire::{BenchRobot, STEP};
 use witness::{WatchedPort, Witness};
 
@@ -55,10 +61,13 @@ use witness::{WatchedPort, Witness};
 mod against_database;
 mod conduit;
 mod ledger;
+mod random;
 mod robot;
 mod scenes;
+mod scenes_giving_way;
 mod scenes_ours;
 mod scenes_places;
+mod scenes_unanswered;
 mod vda;
 mod wire;
 mod witness;
@@ -67,6 +76,10 @@ const MAP: &str = "floor";
 /// The solution that hands over.
 const SOLUTION: &str = "line";
 const TICK: Duration = Duration::from_millis(DEFAULT_TICK_DT_MS);
+/// How long after a tick the robots' actors start, which look at their robot from then on
+/// at a fixed pace. What two sides do in the same instant goes either way: looking as a
+/// tick reads what they saw or sends them work, a run would not repeat.
+const OFF_THE_TICK: Duration = Duration::from_millis(7);
 /// How long an order may stand still with no alarm about it. Longer than the window
 /// restored work waits for its robot in, which is a wait of its own.
 const STANDS_STILL: Duration = Duration::from_secs(90);
@@ -156,9 +169,14 @@ struct Bench {
     next_tick: tokio::time::Instant,
     /// The last the upstream heard of each order handed in.
     orders: BTreeMap<String, Option<OrderStatusReport>>,
+    /// By order: the robots that could do it, or the one it names.
+    could_do: HashMap<String, Vec<Uuid>>,
     /// The orders the upstream withdrew.
     withdrawn: BTreeSet<String>,
-    /// By unfinished order: all that shows it move, and since when it is the same.
+    /// The held orders a person settled.
+    settled: BTreeSet<String>,
+    /// By unfinished order: all that shows it move, and since when it is the same with no
+    /// alarm about it.
     unmoved: HashMap<String, (String, Instant)>,
     /// The fleet may give work up: fail it, or hold it for a person.
     may_give_up: bool,
@@ -199,7 +217,9 @@ impl Bench {
             log,
             next_tick: tokio::time::Instant::now(),
             orders: BTreeMap::new(),
+            could_do: HashMap::new(),
             withdrawn: BTreeSet::new(),
+            settled: BTreeSet::new(),
             unmoved: HashMap::new(),
             may_give_up: false,
             legs,
@@ -238,7 +258,10 @@ impl Bench {
         }
         self.fleet().install_world(world);
         self.tick().await;
-        for asked in self.fleet().unconnected_channels() {
+        tokio::time::sleep(OFF_THE_TICK).await;
+        let mut asked = self.fleet().unconnected_channels();
+        asked.sort_by_key(|asked| asked.robot_id);
+        for asked in asked {
             let layouts = self.fleet().bundle_shelf();
             let robot = self.robots.iter().find(|r| r.id() == asked.robot_id);
             let port = robot.expect("a robot of the roster").open(layouts);
@@ -259,6 +282,9 @@ impl Bench {
     fn cut_fleet(&mut self) {
         self.log.note("--- the fleet is cut off");
         self.run = None;
+        for held in self.ledger.holds() {
+            self.log.note(&format!("the ledger holds {held}"));
+        }
         self.ledger.disconnect();
         self.witness.forget_words();
         for robot in &self.robots {
@@ -289,17 +315,41 @@ impl Bench {
         run.fleet.held_missions()
     }
 
+    /// A person takes the payload `held` is about off its robot.
+    fn settle_held(&mut self, held: &HeldMission) {
+        self.log
+            .note(&format!("a person settles {}", held.external_id));
+        let mission = held.mission_id.parse().expect("a mission's id");
+        let place = "beside the robot".to_owned();
+        let taken = self
+            .fleet()
+            .settle_held(mission, &Settlement::Elsewhere { place });
+        taken.expect("a held mission");
+        self.settled.insert(held.external_id.clone());
+    }
+
     /// The upstream hands `order` in.
     fn submit(&mut self, order: HostOrder) {
         self.log.note(&format!("the upstream orders {order:?}"));
         self.orders.insert(order.external_id.clone(), None);
-        let order = order.with_order_id(Uuid::new_v4());
+        let id = order.order_id.unwrap_or_else(Uuid::new_v4);
+        let order = order.with_order_id(id);
         self.witness.follow(&order, |place| {
             let mut nodes = self.site.nodes.iter();
             let node = nodes.find(|node| node.id == place);
             let node = node.expect("an order names nodes of the site");
             (node.position.x, node.position.y)
         });
+        let handles = !order.steps.is_empty();
+        let could_do = self.robots.iter().filter(|robot| {
+            let robot = robot.declaration();
+            order
+                .pinned_robot()
+                .is_none_or(|serial| serial == robot.serial_number)
+                && (!handles || robot.capabilities.has(capability::LOAD_HANDLING))
+        });
+        let could_do = could_do.map(|robot| robot.id()).collect();
+        self.could_do.insert(order.external_id.clone(), could_do);
         self.ledger.receive(&order);
         let run = self.run.as_ref().expect("a fleet runs");
         run.host.submit(order);
@@ -369,14 +419,16 @@ impl Bench {
                 self.log.note(&format!("the fleet records {event}"));
             }
         }
+        let mut ended = Vec::new();
         for (order, told) in &mut self.orders {
             let now = self.ledger.status_of(order);
             if now.is_some() && now != told.as_ref() {
                 self.log.note(&format!("the upstream hears {now:?}"));
                 *told = now.cloned();
+                ended.extend(now.filter(|now| now.state.is_final()).cloned());
             }
         }
-        self.judge(began);
+        self.judge(began, &ended);
         false
     }
 
@@ -399,25 +451,76 @@ impl Bench {
         }
     }
 
-    /// Holds the fleet to the rules of the module after a tick that began at `began`.
-    fn judge(&mut self, began: Instant) {
+    /// The codes and variants of the alarms that say why `order` does not move on: one that names it
+    /// or a robot it has to do with. An order no robot has waits for one of those that
+    /// could do it, so there one stands about each of them, or about the payload held on
+    /// it.
+    fn told_why(&self, order: &UnderWay<'_>) -> Vec<String> {
+        let run = self.run.as_ref().expect("a fleet runs");
+        let naming = |name: &str| -> Vec<String> {
+            let alarms = run.fleet.active_alarms();
+            // A battery that reads wrong keeps nobody from anything, and the robots of the
+            // bench charge faster than any charger does.
+            alarms
+                .filter(|a| a.code.to_string() != CHARGE_SOC_JUMP_CODE)
+                .filter(|a| a.source == name || a.params.values().any(|v| v == name))
+                .map(|a| match a.params.get("variant") {
+                    Some(variant) => format!("{} {variant}", a.code),
+                    None => a.code.to_string(),
+                })
+                .collect()
+        };
+        let held = run.fleet.held_missions();
+        let about_robot = |robot: &Uuid| {
+            let robot = robot.to_string();
+            let holds = held.iter().filter(|held| held.robot_id == robot);
+            let of_held = holds.flat_map(|held| naming(&held.external_id));
+            of_held.chain(naming(&robot)).collect::<Vec<_>>()
+        };
+        let mut codes = naming(order.external_id);
+        codes.extend(naming(&order.order_id.to_string()));
+        if order.robots.is_empty() {
+            let each: Vec<_> = self.could_do[order.external_id]
+                .iter()
+                .map(about_robot)
+                .collect();
+            if each.iter().all(|codes| !codes.is_empty()) {
+                codes.extend(each.into_iter().flatten());
+            }
+        } else {
+            codes.extend(order.robots.iter().flat_map(about_robot));
+        }
+        codes
+    }
+
+    /// Whether `told` refuses an order because the fleet run knows where none of its
+    /// robots is, and it does not, in a tick that began at `began`. See ADR-034.
+    fn knows_no_place(&self, told: &OrderStatusReport, began: Instant) -> bool {
+        told.reason == Some(HostRejectionReason::PositionUnknown)
+            && !self.witness.heard_any_before(began)
+    }
+
+    /// Holds the fleet to the rules of the module after a tick that began at `began` and
+    /// told the upstream that the orders `ended` have.
+    fn judge(&mut self, began: Instant, ended: &[OrderStatusReport]) {
         let Some(run) = &self.run else { return };
         if let Some(why) = self.witness.take_broken() {
             self.fail(&why);
         }
-        for told in self.orders.values().flatten() {
+        for told in ended {
             let order = &told.external_id;
             if told.state == HostOrderState::Completed && !self.witness.was_delivered(order) {
                 self.fail(&format!("{order} is said to be done, and no robot did it"));
             }
-            if !told.state.is_final() || told.state == HostOrderState::Completed {
+            if told.state == HostOrderState::Completed || self.knows_no_place(told, began) {
                 continue;
             }
             let ended = format!(
                 "{order} ended {:?}: {:?}, {:?}",
                 told.state, told.end_reason, told.detail
             );
-            if let Some(robot) = self.witness.carrier(order, began) {
+            let carrier = self.witness.carrier(order, began);
+            if let Some(robot) = carrier.filter(|_| !self.settled.contains(order)) {
                 self.fail(&format!("{ended}, its payload aboard robot {robot}"));
             }
             let withdrawn =
@@ -445,26 +548,23 @@ impl Bench {
             {
                 continue;
             }
-            let mut shows = order.text;
-            let mut about = vec![order.external_id.to_owned(), order.order_id.to_string()];
-            for robot in self
-                .robots
-                .iter()
-                .filter(|r| order.robots.contains(&r.id()))
-            {
+            let mut shows = order.text.clone();
+            // Work that waits for a robot moves on as those do that could take it.
+            let robots = if order.robots.is_empty() {
+                &self.could_do[order.external_id]
+            } else {
+                &order.robots
+            };
+            for robot in self.robots.iter().filter(|r| robots.contains(&r.id())) {
                 let (x, y) = robot.standing();
-                shows = format!("{shows}\n{x:.2} {y:.2}");
-                about.push(robot.id().to_string());
+                shows = format!("{shows}\n{x:.2} {y:.2} {:.2}", robot.charge());
             }
-            let same = self.unmoved.remove(order.external_id);
+            let same = self.unmoved.get(order.external_id);
             let same = same.filter(|(was, _)| *was == shows);
-            let since = same.map_or(now, |(_, since)| since);
-            let mut alarms = run.fleet.active_alarms();
-            if now.duration_since(since) >= STANDS_STILL
-                && !alarms.any(|a| {
-                    about.contains(&a.source) || a.params.values().any(|v| about.contains(v))
-                })
-            {
+            // The time counts from when the last alarm about it went.
+            let same = same.filter(|_| self.told_why(&order).is_empty());
+            let since = same.map_or(now, |(_, since)| *since);
+            if now.duration_since(since) >= STANDS_STILL {
                 self.fail(&format!(
                     "{} has stood still for {STANDS_STILL:?} with no alarm about it",
                     order.external_id
