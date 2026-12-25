@@ -107,6 +107,8 @@ rumqttd = { workspace = true }
 probe-device-pio-virtual = { path = "../../plugins/devices/pio/probe-device-pio-virtual" }
 # The bundle fetch is tried over real mTLS with certificates the tests issue.
 probe-tls = { path = "../../core/probe-tls", features = ["issue"] }
+# `test-util`: how long the link may be down before its alarm is checked on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

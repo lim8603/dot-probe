@@ -116,6 +116,12 @@ fn a_frame_is_new_when_what_the_robot_does_changes_not_where_it_stands() {
 #[path = "../../../tests/support/broker.rs"]
 mod test_broker;
 
+#[path = "../../../tests/support/relay.rs"]
+mod relay;
+
+/// The order and the times the seat keeps on the wire.
+mod wire;
+
 use test_broker::broker;
 
 fn await_state(
@@ -1162,7 +1168,8 @@ fn the_state_frame_carries_the_start_up_check_until_and_after_start_up() {
 }
 
 /// What the broker on `port` forwards on `topics`, topic and payload, as a client of
-/// its own hears it.
+/// its own hears it. Returns once the broker took the subscriptions: what is sent from
+/// then on is heard.
 fn overhear(
     runtime: &tokio::runtime::Runtime,
     port: u16,
@@ -1173,11 +1180,15 @@ fn overhear(
         32,
     );
     let (heard, hearing) = mpsc::channel();
+    let (took, taken) = mpsc::channel();
     runtime.spawn(async move {
         loop {
             match eventloop.poll().await {
                 Ok(rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))) => {
                     let _ = heard.send((p.topic, p.payload.to_vec()));
+                }
+                Ok(rumqttc::Event::Incoming(rumqttc::Packet::SubAck(_))) => {
+                    let _ = took.send(());
                 }
                 Ok(_) => {}
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -1188,6 +1199,11 @@ fn overhear(
         runtime
             .block_on(watcher.subscribe(*topic, rumqttc::QoS::AtLeastOnce))
             .unwrap();
+    }
+    for topic in topics {
+        taken
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|e| panic!("the broker took no subscription to {topic}: {e}"));
     }
     hearing
 }
@@ -1975,6 +1991,11 @@ fn memory_alarm_standing(process: &RobotProcess, wanted: bool) {
 /// client never connects: its queue holds `room` requests and is drained only by
 /// [`published_frames`].
 fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, rumqttc::EventLoop) {
+    queued_seat_on(link, feed_of(process, Keeps::default()), room)
+}
+
+/// As [`queued_seat`], on `feed`.
+fn queued_seat_on(link: Link, feed: RobotFeed, room: usize) -> (Arc<Seat>, rumqttc::EventLoop) {
     let (client, eventloop) =
         rumqttc::AsyncClient::new(rumqttc::MqttOptions::new("seat", "127.0.0.1", 1), room);
     let (_up, up_seen) = tokio::sync::watch::channel(true);
@@ -1982,7 +2003,7 @@ fn queued_seat(link: Link, process: &RobotProcess, room: usize) -> (Arc<Seat>, r
         boot_id: link.boot.id.to_string(),
         link: Mutex::new(link),
         client,
-        feed: feed_of(process, Keeps::default()),
+        feed,
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
