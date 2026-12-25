@@ -95,6 +95,8 @@ struct Bot {
     bodied: bool,
     /// How it drives at speeds, for a rolling scene's robot.
     rolling: Option<Rolling>,
+    /// The model it is of, where the scene says.
+    model: Option<&'static str>,
 }
 
 /// The body each robot of a bodied scene reports, as the shadow's own tests
@@ -277,6 +279,7 @@ impl Bot {
             }
         };
         robot.paused = self.paused;
+        robot.model_id = self.model.map(str::to_owned);
         if self.down {
             robot.reported_fault = RobotFaultState::Fault;
             robot.available = false;
@@ -427,6 +430,8 @@ struct Scene {
     tops: Vec<(&'static str, f64)>,
     /// Whether the site caps the speeds of robots held short.
     speed_cap: SpeedCapMode,
+    /// The robots whose model the fleet knows, each with it.
+    models: Vec<(&'static str, &'static str)>,
 }
 
 impl Scene {
@@ -449,7 +454,14 @@ impl Scene {
             rolling: false,
             tops: Vec::new(),
             speed_cap: SpeedCapMode::Off,
+            models: Vec::new(),
         }
+    }
+
+    /// A robot of the model `model`, which the wait nodes it may use go by.
+    fn of_model(mut self, name: &'static str, model: &'static str) -> Self {
+        self.models.push((name, model));
+        self
     }
 
     /// A scene whose robots report their bodies and drive at speeds they build
@@ -599,6 +611,11 @@ impl Scene {
                     let top = self.tops.iter().find(|(of, _)| of == name);
                     Rolling::new(top.map_or(DRIVE_SPEED, |(_, mps)| *mps))
                 }),
+                model: self
+                    .models
+                    .iter()
+                    .find(|(of, _)| of == name)
+                    .map(|(_, model)| *model),
             })
             .collect();
         if reversed {
@@ -2166,6 +2183,46 @@ fn idle_blocker() {
         .order("A to M3", 1, "M3");
     assert_whole_clear(&scene);
     assert_whole_clear(&scene.staying());
+}
+
+/// A robot done with its work at `M3` on a one-way line finds the one wait
+/// node its model may use, `W`, taken by an idle robot of another model that
+/// may wait at `V` too. That one drives on to `V`, the first takes `W` once it
+/// looks again, and the robot sent down the line behind it drives past. On this
+/// site no robot steps aside to a plain node, so with `W` kept the line would
+/// stay shut. See ADR-104.
+#[test]
+fn a_wait_node_is_freed_by_a_robot_that_can_wait_elsewhere() {
+    let (mut nodes, mut links) = one_way_line("M", 6, 0.0, false);
+    let wait_for = |id: &str, y: f64, models: &[&str]| RouteNode {
+        wait_models: models.iter().map(|m| (*m).to_owned()).collect(),
+        ..wait_at(id, 3.0, y)
+    };
+    nodes.extend([
+        wait_for("W", 1.0, &["press", "lift"]),
+        wait_for("V", 2.0, &["lift"]),
+    ]);
+    links.extend([
+        link("M3W", "M3", "W"),
+        link("WV", "W", "V"),
+        link("VM5", "V", "M5"),
+    ]);
+    let scene = Scene::new(nodes, &links, Vec::new())
+        .aside_to_wait_nodes_only()
+        .idle("P", "M3")
+        .of_model("P", "press")
+        .idle("L", "W")
+        .of_model("L", "lift")
+        .sent("T", &["M0", "M1", "M2", "M3", "M4", "M5"]);
+    for reversed in [false, true] {
+        let outcome = scene.run_whole(reversed);
+        assert!(
+            outcome.clash.is_none() && outcome.stuck.is_empty(),
+            "{outcome:#?}"
+        );
+        assert!(outcome.stood["L"].contains("V"), "{outcome:#?}");
+        assert!(outcome.stood["P"].contains("W"), "{outcome:#?}");
+    }
 }
 
 /// TC-11: on a site where a robot waits where its work ended, a robot comes
