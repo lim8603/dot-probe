@@ -64,6 +64,7 @@ mod ledger;
 mod random;
 mod robot;
 mod scenes;
+mod scenes_giving_way;
 mod scenes_ours;
 mod scenes_places;
 mod scenes_unanswered;
