@@ -1819,6 +1819,8 @@ struct ChargeAssignment {
     step: Option<EquipmentStep>,
     /// Sim time the fleet told the robot to stop, once in `Releasing`.
     releasing_since_ms: Option<u64>,
+    /// Where the robot stood as the fleet first asked it to charge.
+    docked_at: Option<(f64, f64)>,
     /// Sim time (ms) and `SoC` when the fleet first saw it charging, the rate
     /// it charges at is read from.
     charging_from: Option<(u64, f64)>,
@@ -2274,13 +2276,16 @@ pub struct FleetCore {
     /// since, each with the sim time (ms) past which the moves are let go;
     /// `None` until the hand-over is in.
     own_moves_restored: HashMap<Uuid, Option<u64>>,
+    /// The tasks that were out at a robot when a restart read them back, each with its
+    /// try. The run before may have called one off and left no note of it.
+    read_back: HashMap<Uuid, u32>,
     /// Work whose dispatch had no answer, each with the robot it went to: held
     /// for that robot, and the robot for it, until the robot is heard.
     unanswered: HashMap<Uuid, Uuid>,
-    /// Dispatches sent whose answer the runtime still awaits: no work to offer
-    /// meanwhile, as a robot may have it already. See
+    /// Dispatches sent whose answer the runtime still awaits, each with the robot it
+    /// went to: no work to offer meanwhile, as the robot may have it already. See
     /// [`set_awaited_answers`](Self::set_awaited_answers).
-    awaited_answers: HashSet<Uuid>,
+    awaited_answers: HashMap<Uuid, Uuid>,
     /// The [`unanswered`](Self::unanswered) work whose robot has been seen
     /// silent or settling since: only a steady report after that settles it.
     unanswered_doubted: HashSet<Uuid>,

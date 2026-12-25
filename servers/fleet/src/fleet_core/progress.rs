@@ -20,6 +20,15 @@ impl FleetCore {
                 if self.take_answer(input, event) {
                     continue;
                 }
+                if self.charged_enough(input, event) {
+                    let task_id = event.task_id();
+                    self.watch_before_charge_done(input, task_id);
+                    self.apply_robot_event(&RobotTaskEvent::TaskCompleted {
+                        robot_id: input.robot_id,
+                        task_id,
+                    });
+                    continue;
+                }
                 if let RobotTaskEvent::TaskFailed {
                     task_id, handshake, ..
                 } = event
@@ -57,6 +66,18 @@ impl FleetCore {
                 self.apply_robot_event(event);
             }
         }
+    }
+
+    /// Whether `event` says that `input`'s robot ended its charge by itself with the
+    /// `SoC` the fleet was charging it to: the charge is done, whoever ended it.
+    fn charged_enough(&self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
+        let ended = matches!(event, RobotTaskEvent::TaskFailed { error, .. }
+            if error == probe_fleet_interface::CHARGE_ENDED);
+        let cycle = self.charge_assignments.get(&input.robot_id);
+        ended
+            && cycle.is_some_and(|cycle| {
+                cycle.charge_task == event.task_id() && input.battery >= cycle.target_soc
+            })
     }
 
     /// Watches the `SoC` of `input`'s frame before the charger's word that its
@@ -725,6 +746,7 @@ impl FleetCore {
                     self.note_task_started(task_uuid, robot_id);
                 }
                 self.note_task_completed(task_uuid, robot_id);
+                self.bind_by_its_word(task_uuid, robot_id);
                 changed = true;
             }
         }
@@ -800,6 +822,15 @@ impl FleetCore {
             tracing::info!(%task, %robot, "a failure report of a task that cannot fail now is left");
         }
         taken
+    }
+
+    /// Binds the mission of `task`, which `robot` says ended just now, to `robot` where
+    /// it is bound to none, as after a restart: its next leg, or its payload, is that
+    /// robot's.
+    fn bind_by_its_word(&mut self, task: Uuid, robot: Uuid) {
+        if let Some(mission) = self.mission_of_task(task) {
+            self.mission_robot.entry(mission).or_insert(robot);
+        }
     }
 
     /// Whether `event` is a late copy for a task the fleet ended and holds no
@@ -893,6 +924,7 @@ impl FleetCore {
                 self.task_robot.remove(task_id);
                 self.end_route(robot_uuid, *task_id);
                 if moved {
+                    self.bind_by_its_word(*task_id, robot_uuid);
                     if was.is_some_and(|state| state != TaskState::InProgress) {
                         self.note_task_started(*task_id, robot_uuid);
                     }
@@ -903,6 +935,7 @@ impl FleetCore {
                 if self.failure_taken_already(*task_id, robot_uuid) {
                     return;
                 }
+                self.bind_by_its_word(*task_id, robot_uuid);
                 if let Some(task) = self.find_task_mut(*task_id) {
                     let _ = task.fail();
                 }

@@ -23,7 +23,12 @@ mod broker;
 /// ([`broker::broker_with`]: a port another test process's broker took is not
 /// taken for this one).
 pub fn start_broker() -> (u16, ConduitHub) {
-    broker::broker_with(|broker| ConduitHub::attach(broker).unwrap())
+    start_broker_with(|broker| ConduitHub::attach(broker).unwrap())
+}
+
+/// [`start_broker`] with what `attach` links to it instead.
+pub fn start_broker_with<T>(attach: impl FnMut(&rumqttd::Broker) -> T) -> (u16, T) {
+    broker::broker_with(attach)
 }
 
 /// A line A(0)—M(10)—B(20), one zone per node: every route from A to B asks for

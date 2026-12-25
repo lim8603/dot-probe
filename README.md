@@ -28,6 +28,29 @@ Development started in March 2026.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
+## Robots of other makers (VDA 5050)
+
+The fleet server takes robots that speak VDA 5050 3.0.1 over its embedded MQTT
+broker, beside Probe's own. So far this has run against simulated robots only,
+never against a real one.
+
+| VDA 5050 | In Probe |
+|---|---|
+| Orders, released piece by piece (base and horizon) | Yes |
+| Curved edges (`trajectory`) | Yes, for a robot whose factsheet lists it |
+| `pick`, `drop`, `startCharging`, `stopCharging` | Yes |
+| `cancelOrder`, `startPause`, `stopPause` | Yes |
+| State, errors, battery, safety state, connection, factsheet | Yes, shown and raised as alarms |
+| Map check (the robot must have the fleet's map enabled) | Yes |
+| Emergency stop from the fleet | No such command in the standard: the fleet asks for a pause and says so |
+| Ports, chargers and doors where the robot exchanges signals with equipment | No: the robot gets no such work |
+| Zones (`zoneSet`, `responses`), corridors, map download, certificate update | Not yet |
+| `visualization` | Not read |
+| Robots that leave 10 s or more between two states | No: they get no work |
+
+Topics are `/tenants/{robot id}/vda5050/{topic}`, and a robot signs in with its own
+client certificate.
+
 ## Plans
 
 `.cowork/` holds how Probe is designed and built, work not started included. Plans

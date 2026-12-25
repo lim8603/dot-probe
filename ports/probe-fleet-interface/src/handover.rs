@@ -88,6 +88,11 @@ pub const PATH_FAILED: &str = "path_failed";
 /// [`EMERGENCY_STOP`], not this.
 pub const PATH_DROPPED: &str = "path_dropped";
 
+/// A task's ending: the fleet's side called it off, as the fleet restarted and can no
+/// longer tell the robot the rest of its route. Nothing of the task's work is done, and
+/// neither the robot nor the route is at fault.
+pub const ROUTE_UNKNOWN: &str = "route_unknown";
+
 /// A task's ending: the robot stopped it on the fleet's cancel.
 pub const CANCELLED: &str = "cancelled";
 
@@ -104,6 +109,10 @@ pub const HANDSHAKE: &str = "handshake";
 /// A task's ending: the robot's safety policy stopped a charge, after the
 /// separation the charger protocol runs. See ADR-085 and ADR-079.
 pub const CHARGE_STOPPED: &str = "charge_stopped";
+
+/// A task's ending: the robot ended its charge by itself. It may charge no fuller than
+/// this, so whether it was enough is for the fleet to judge.
+pub const CHARGE_ENDED: &str = "charge_ended";
 
 /// A layout bundle by name: the map it draws and the SHA-256 (hex) of its bytes.
 /// See ADR-087.
@@ -194,6 +203,11 @@ pub struct RobotAnnounce {
     pub model: String,
     /// What is actually fitted.
     pub capabilities: Vec<String>,
+    /// Fitted capabilities its channel has no way to say, whether it has them or not:
+    /// for these the roster's word is taken. Empty over a channel that says them all.
+    /// See ADR-088.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaid: Vec<String>,
     /// Its wall clock when it announced, Unix ms, UTC.
     pub announced_at_ms: i64,
     /// How its model drives into a dock, so the fleet gives a dock's work only
@@ -268,6 +282,10 @@ impl RobotAnnounce {
 /// Angles are whole milliradians: the announcement is compared for change, and
 /// a float would leave it without `Eq`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing a robot does or not, said apart from the others"
+)]
 pub struct AnnouncedDrive {
     pub kinematics: Kinematics,
     /// The faces its transfer devices work through, each as an angle from the
@@ -294,6 +312,17 @@ pub struct AnnouncedDrive {
     /// See ADR-113.
     #[serde(default)]
     pub stops_on_links: bool,
+    /// Whether it holds its speed to a cap on a stretch it was already let drive
+    /// ([`Interrupt::SpeedCap`](crate::Interrupt::SpeedCap)). A robot that speaks
+    /// the contract does; one behind a channel with no way to say it does not, and
+    /// is sent none: a cap smooths traffic, and what keeps robots apart is the
+    /// release. See ADR-103.
+    #[serde(default = "yes")]
+    pub takes_speed_caps: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// What a robot's hardware can do at all, axis by axis: the ceiling its drive

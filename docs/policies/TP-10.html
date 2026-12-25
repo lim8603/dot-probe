@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-10_서로 기다림 찾기</title>
+<meta name="claude:search" content="로봇 여러 대가 꼬리를 물고 서로를 기다리는 교착을 관제가 찾아내는 규칙을 그림으로 설명합니다. 한 대를 돌려보내 풀고, 풀 수 없으면 알람을 올려 사람을 부릅니다. AMR 교착 탐지 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-10 · 상태: 검증(시뮬레이터) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-10 · Status: verified in simulation · based on the code of 2026-12-25</p>
+<h1 data-l="ko">서로 물고 기다리는 것을 찾아낸다</h1>
+<h1 data-l="en">Find robots waiting on each other</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">A는 B를, B는 C를, C는 A를 기다립니다. 둘씩 보면 그저 앞 로봇을 기다리는 것처럼 보이지만, 아무도 먼저 움직일 수 없습니다. 이런 상태를 교착이라고 합니다.</p>
+<p data-l="en">A waits for B, B for C, and C for A. Taken two at a time, each just seems to wait for the robot ahead, but none can move first. This is called a deadlock.</p>
+<p class="legend" data-l="ko">그림은 시험 장면의 지점 이름과 좌표입니다(a에서 b까지 8 m). 화살촉 방향으로만 다니는 일방통행입니다.</p>
+<p class="legend" data-l="en">Spot names and positions are those of a test scene (a to b is 8 m). All ways are one-way, in the direction of the arrowhead.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p data-l="ko">관제는 고리를 찾으면 차례로 시도합니다. 돌아갈 길이 있는 한 대를 <a href="https://claude.ai/artifact/CwFLtR33TwpujUEpa1hdoK">돌려보내고</a>, 아무도 없으면 <a href="https://claude.ai/artifact/8tH79YWd93W4pq9ZDF9xrm">한 대를 비켜 세우고</a>, 그것도 안 되면 곧바로 알람을 올립니다.</p>
+<p data-l="en">Once a loop is found, the fleet manager tries in order: <a href="https://claude.ai/artifact/CwFLtR33TwpujUEpa1hdoK">send one robot another way</a>; if none has one, <a href="https://claude.ai/artifact/8tH79YWd93W4pq9ZDF9xrm">have one step aside</a>; if that fails too, raise an alarm at once.</p>
+<p class="legend" data-l="ko">점으로 이은 선 = 가려는 길 · 옅은 점선과 X = 버린 길 · 긴 점선 화살표 = 누구를 기다리는지 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">Dotted line = planned way · pale dots with X = dropped way · dash-dot arrow = waiting for that robot · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 돌아갈 곳도 비켜설 곳도 없다</h3>
+<h3 data-l="en">Not solved: no other way and nowhere to step aside</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">같은 배치에서 돌아가는 길이 없으면 세 대 모두 그대로 섭니다. 30초를 기다리지 않고 알람을 올립니다. 사람이 한 대를 옮기거나 그 일을 취소해야 합니다.</p>
+<p data-l="en">In the same layout without the other way, all three stay put. The alarm goes up without waiting 30 seconds. A person has to move one robot or cancel its job.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">관제가 아는 기다림만 이어집니다. 문, 설비, 사람, 장애물을 기다리는 것은 대개 고리로 잡지 못하고, 30초(기본) 넘게 서 있다는 알람만 뜹니다.</li>
+<li data-l="en">Only waits the fleet manager knows about are linked up. Waiting for a door, equipment, a person or an object usually does not show as a loop; only a 30-second (default) "not moving" alarm is raised.</li>
+<li data-l="ko">짐 실은 로봇이 비키지 않도록 설정한 현장에서는, 짐 실은 로봇끼리의 고리를 비켜 세우기로 풀 수 없습니다.</li>
+<li data-l="en">Where a site sets loaded robots never to step aside, a loop of loaded robots cannot be solved that way.</li>
+<li data-l="ko">고리가 생기는 것을 막지는 않습니다. 생긴 뒤에 찾습니다.</li>
+<li data-l="en">This does not prevent loops. It finds them after they form.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">돌려보낸 로봇은 더 먼 길을 갑니다. 비켜선 로봇은 일이 늦어집니다.</li>
+<li data-l="en">A robot sent another way drives farther. A robot that steps aside finishes later.</li>
+<li data-l="ko">알람은 고리에 든 로봇마다 하나씩 뜹니다. 한 사건에 알람이 여러 개입니다.</li>
+<li data-l="en">Each robot in a loop raises its own alarm, so one event shows as several alarms.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var S=PK.stage({
+  nodes:{a:[0,0],b:[8,0],c:[4,8],Ta:[12,0],Tb:[4,12],Tc:[-4,0],wa:[8,-4]},
+  links:[["a","b"],["b","c"],["c","a"],["b","Ta"],["c","Tb"],["a","Tc"],["a","wa"],["wa","Ta"]],
+  scale:28,pad:40,view:[-4,-4,12,12],
+  labels:{a:[-16,28],b:[10,28],c:[30,-8],Ta:[0,30],Tb:[30,5],Tc:[0,30],wa:[30,5]}
+});
+var NO_WAY=["wa"],WAIT={wait:1};
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+function C(p,o){return S.robot(p,"c","C",o)}
+function draw(label,body,hide){return S.svg(S.graph(hide)+body,label)}
+function waiting(){return S.waits("a","b",-50)+S.waits("b","c",-50)+S.waits("c","a",-50)+A("a",WAIT)+B("b",WAIT)+C("c",WAIT)}
+function paths(){return S.path(["a","b","Ta"],"a",-6)+S.path(["b","c","Tb"],"b",6)+S.path(["c","a","Tc"],"c",6)}
+function ring(){return S.deadlock([4.4,2.6],t("교착","Deadlock"))}
+
+var steps=[
+[["세 대가 일을 받습니다","Three robots get work"],
+ ["A는 a에서 b를 지나 Ta로, B는 b에서 c를 지나 Tb로, C는 c에서 a를 지나 Tc로 갑니다.","A goes from a through b to Ta, B from b through c to Tb, and C from c through a to Tc."],
+ function(){return draw(t("세 대의 가려는 길","The planned ways of the three robots"),paths()+A("a")+B("b")+C("c"))}],
+[["저마다 다음 로봇을 기다립니다","Each waits for the next one"],
+ ["A의 다음 지점에는 B가, B의 다음에는 C가, C의 다음에는 A가 서 있습니다.","B stands on A's next spot, C on B's next spot, and A on C's next spot."],
+ function(){return draw(t("세 대가 서로를 기다리는 장면","The three robots wait on each other"),waiting())}],
+[["관제가 고리를 찾습니다","The fleet manager finds the loop"],
+ ["관제는 짧은 간격마다 「누가 누구를 기다리는지」를 이어 봅니다. 화살표를 따라가 처음 로봇으로 돌아오면 고리입니다.","At short intervals the fleet manager links up who waits for whom. If following the arrows leads back to the first robot, it is a loop."],
+ function(){return draw(t("기다림 화살표가 닫힌 고리가 된 장면","The waiting arrows close into a loop"),waiting()+ring())}],
+[["한 대만 돌려보냅니다","One robot is sent another way"],
+ ["A에게는 wa를 거쳐 Ta로 가는 길이 있습니다. 관제는 A의 일을 거두고 그 길로 다시 보냅니다. 한 고리에서는 한 번에 한 대만 돌립니다.","A can reach Ta through wa. The fleet manager calls its job back and sends it again that way. Only one robot of a loop is turned at a time."],
+ function(){return draw(t("A의 길이 wa 쪽으로 바뀐 장면","A now goes by way of wa"),
+   S.path(["a","b","Ta"],"a",-6,true)+S.cross([5.5,0])+S.path(["a","wa","Ta"],"a")+A("a")+B("b",WAIT)+C("c",WAIT)+S.waits("c","a",-50)+S.waits("b","c",-50))}],
+[["고리가 끊깁니다","The loop breaks"],
+ ["A가 a를 비우면 C가 지나가고, C가 c를 비우면 B가 갑니다.","Once A leaves a, C can pass, and once C leaves c, B can go."],
+ function(){return draw(t("A는 wa에, C는 a에, B는 c에 있는 장면","A at wa, C at a and B at c"),
+   S.path(["wa","Ta"],"a")+S.path(["c","Tb"],"b")+S.path(["a","Tc"],"c")+A("wa")+C("a")+B("c"))}],
+[["모두 도착합니다","All arrive"],
+ ["사람의 손 없이 풀렸습니다.","The loop was solved with no one stepping in."],
+ function(){return draw(t("세 대가 목적지에 도착한 장면","All three have arrived"),A("Ta")+B("Tb")+C("Tc"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("A, B, C가 꼬리를 물고 기다리는 교착","A, B and C deadlocked in a loop"),waiting()+ring(),NO_WAY);
+  document.getElementById("fig-limit").innerHTML=draw(t("돌아갈 길이 없어 알람이 뜬 장면","No other way, so an alarm is raised"),
+    waiting()+S.octagon(S.xy([4,2.9]))+S.text([4,1.7],t("알람: 사람이 확인","Alarm: needs a person"),{c:"bad"}),NO_WAY);
+});
+})();
+</script>
+</body>
+</html>

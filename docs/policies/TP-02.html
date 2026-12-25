@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-02_갈 만큼만 길 내주기</title>
+<meta name="claude:search" content="관제가 로봇에게 전체 경로를 알려 주되 앞의 몇 지점만 달리도록 허가하는 방식을 그림으로 설명합니다. 단계 버튼으로 허가가 늘어나고 멈추는 과정을 넘겨 보고, 풀리지 않는 경우를 확인합니다. AMR 교통 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-02 · 상태: 검증(시뮬레이터) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-02 · Status: verified in simulation · as of the code on 2026-12-25</p>
+<h1 data-l="ko">갈 만큼만 길을 내준다</h1>
+<h1 data-l="en">Give the road only as far as needed</h1>
+<p data-l="ko"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← 목차</a></p>
+<p data-l="en"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← Contents</a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">A가 N9까지 전부 가도 된다고 받았다고 합시다. 도중에 B가 N4에 들어오면, A를 세우는 방법은 무선으로 보내는 멈춤 명령뿐입니다. 명령이 늦거나 끊기면 A는 B가 있는 곳까지 그대로 갑니다.</p>
+<p data-l="en">Say A may drive all the way to N9. If B then comes onto N4, the only way to stop A is a stop command sent by radio. If that command is late or lost, A drives on up to B.</p>
+<p class="legend" data-l="ko">그림은 시험 장면의 실제 지점 이름과 좌표입니다(한 칸 4 m). 화살촉 방향으로만 다니는 일방통행입니다.</p>
+<p class="legend" data-l="en">Spot names and positions come from a test scene (4 m apart). Every road is one-way, in the direction of the arrow.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. The fix</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">빗금 테두리 = 로봇이 차지한 자리 · 점선 테두리 = 허가받아 미리 잡은 자리 · 점으로 이은 선 = 가려는 길 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">Hatched ring = spot held by a robot · dashed ring = spot reserved ahead, cleared to drive · dotted line = intended way · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 설 수 없는 구간의 끝이 막혔다</h3>
+<h3 data-l="en">Not solved: the far end of a no-standing stretch is taken</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">E1부터 E5까지는 설 수 없으므로 A는 G까지 한 번에 받아야 출발합니다. G에 B가 서 있으면 A는 P에서 기다립니다. 구간이 길수록 모두 비는 때를 더 오래 기다립니다.</p>
+<p data-l="en">A may not stand on E1 to E5, so it sets off only when it is cleared all the way to G. With B standing on G, A waits at P. The longer the stretch, the longer the wait for all of it to be free.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases it does not solve</h3>
+<ul>
+<li data-l="ko">한 번 내준 길은 거두지 않습니다. 사정이 바뀌어도 로봇은 허가 끝까지 갈 수 있습니다. 그 전에 세우려면 일시정지나 비상정지를 보내야 하고, 이것은 무선이 닿아야 합니다.</li>
+<li data-l="en">A go-ahead is never taken back. Even if things change, the robot may drive to its end. Stopping it sooner needs a pause or emergency stop, which has to get through by radio.</li>
+<li data-l="ko">사람이나 놓인 물건은 이 규칙이 보지 않습니다. 로봇의 안전 센서가 맡습니다.</li>
+<li data-l="en">This rule does not see people or objects. The robot's safety scanner handles those.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">미리 잡은 자리는 아직 지나지 않았어도 다른 로봇이 쓰지 못합니다.</li>
+<li data-l="en">A reserved spot is closed to other robots even before the robot reaches it.</li>
+<li data-l="ko">앞의 3곳이라는 개수는 고정돼 있어 현장에서 바꿀 수 없습니다. 지점 간격이 넓으면 그만큼 긴 길을 잡습니다.</li>
+<li data-l="en">The count of 3 spots is fixed and cannot be set per site. Where spots are far apart, a long stretch of road is taken.</li>
+<li data-l="ko">허가가 늦게 도착하면 로봇이 섰다가 다시 갑니다. 로봇이 덜 받았다고 1초 넘게 알리면 관제가 다시 보냅니다.</li>
+<li data-l="en">If a go-ahead arrives late, the robot stops and then sets off again. When the robot keeps reporting less than was sent for over 1 second, the fleet manager sends it again.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var T=PK.t;
+
+/* One-way line N0..N9 with a way in from S at N4 and out to X from N6. */
+var N={},L=[],LAB={},i;
+for(i=0;i<10;i++){N["N"+i]=[i*4,0];LAB["N"+i]=[0,42]}
+N.S=[16,-4];N.X=[24,4];
+LAB.N4=[-20,42];LAB.S=[30,5];LAB.X=[30,5];
+for(i=1;i<10;i++)L.push(["N"+(i-1),"N"+i,"one"]);
+L.push(["S","N4","one"],["N6","X","one"]);
+var S=PK.stage({nodes:N,links:L,labels:LAB,scale:17,pad:44});
+
+/* Aisle with a charger dock off each node between P and G. */
+var M={P:[0,0],G:[24,0]},K=[],MLAB={P:[0,42],G:[0,42]};
+var AISLE=["P","E1","E2","E3","E4","E5","G"],DOCKS=["D1","D2","D3","D4","D5"];
+DOCKS.forEach(function(d,j){
+M["E"+(j+1)]=[(j+1)*4,0];M[d]=[(j+1)*4,4];MLAB["E"+(j+1)]=[0,42];MLAB[d]="none";
+K.push(["E"+(j+1),d,"two"])});
+for(i=1;i<AISLE.length;i++)K.push([AISLE[i-1],AISLE[i],"one"]);
+var D=PK.stage({nodes:M,links:K,labels:MLAB,scale:27,pad:50});
+
+var A_WAY=["N0","N1","N2","N3","N4","N5","N6","N7","N8","N9"],B_WAY=["S","N4","N5","N6","X"];
+function resv(st,list,c){return list.map(function(n){return st.resv(n,c,22)}).join("")}
+function end(n,dx){return S.text(n,T("허가 끝","go-ahead ends"),{dy:-30,dx:dx||0,c:"a"})}
+function ways(a,b){return S.path(A_WAY.slice(a),"a",-6)+(b<B_WAY.length-1?S.path(B_WAY.slice(b),"b",6):"")}
+function chargers(){return DOCKS.map(function(d,j){
+return D.hold(d,"g",22)+D.robot(d,"g","C"+(j+1))+D.text(d,d,{dx:38,dy:5,cls:"nid"})}).join("")}
+
+var steps=[
+[["전체 길은 알려 주고, 앞 3곳만 허가합니다","The whole route is known, only 3 spots are cleared"],
+ ["A는 N9까지의 길을 받지만 달려도 되는 곳은 N1, N2, N3입니다. 멈추는 데 필요한 거리가 이보다 길면 더 내줍니다.","A gets the route to N9, but may drive only to N1, N2 and N3. If it needs more room than that to stop, it gets more."],
+ function(){return S.graph()+S.path(A_WAY,"a",-6)+S.hold("N0","a",22)+resv(S,["N1","N2","N3"],"a")+S.hold("S","b",22)+S.robot("N0","a","A")+S.robot("S","b","B")+end("N3")}],
+[["B도 같은 방식으로 받습니다","B is cleared the same way"],
+ ["B는 S에서 N4를 거쳐 X로 갑니다. N4, N5, N6이 B의 몫이 됩니다. 허가해 준 자리는 다른 로봇에게 주지 않습니다.","B goes from S through N4 to X. N4, N5 and N6 are now B's. A spot cleared for one robot is not given to another."],
+ function(){return S.graph()+ways(0,0)+S.hold("N0","a",22)+resv(S,["N1","N2","N3"],"a")+S.hold("S","b",22)+resv(S,["N4","N5","N6"],"b")+S.robot("N0","a","A")+S.robot("S","b","B")+end("N3")}],
+[["A의 허가는 B의 자리 앞에서 멈춥니다","A's go-ahead stops short of B's spot"],
+ ["A가 N1에 오면 N4까지 늘어날 차례입니다. N4는 B가 먼저 잡았으므로 허가 끝은 N3에 머뭅니다. 지나온 N0은 비워집니다.","When A reaches N1, N4 would be next. B took N4 first, so A's go-ahead still ends at N3. N0, now behind A, is free again."],
+ function(){return S.graph()+ways(1,0)+S.hold("N1","a",22)+resv(S,["N2","N3"],"a")+S.hold("S","b",22)+resv(S,["N4","N5","N6"],"b")+S.robot("N1","a","A")+S.robot("S","b","B")+end("N3")}],
+[["A는 허가 끝에서 스스로 섭니다","A stops by itself where the go-ahead ends"],
+ ["멈추라는 명령은 필요 없습니다. 연락이 끊겨도 A는 N3을 넘어가지 않습니다.","No stop command is needed. Even if the link drops, A does not go past N3."],
+ function(){return S.graph()+ways(3,1)+S.hold("N3","a",22)+S.hold("N4","b",22)+resv(S,["N5","N6"],"b")+S.robot("N3","a","A",{wait:1})+S.robot("N4","b","B")+end("N3")}],
+[["B가 빠지는 만큼 늘어납니다","It grows as B clears the way"],
+ ["B가 N4를 지나가면 A의 허가가 N4까지 늘어납니다. N5는 아직 B의 자리입니다.","Once B has passed N4, A is cleared up to N4. N5 is still B's."],
+ function(){return S.graph()+ways(3,2)+S.hold("N3","a",22)+resv(S,["N4"],"a")+S.hold("N5","b",22)+resv(S,["N6","X"],"b")+S.robot("N3","a","A")+S.robot("N5","b","B")+end("N4",-14)}],
+[["미리 늘어나면 서지 않고 달립니다","Extended early, the robot does not even slow"],
+ ["앞이 비어 있으면 허가 끝에 닿기 전에 다음 자리가 더해집니다. 로봇은 속도를 줄이지 않고 지나갑니다.","With the way clear, more spots are added before the robot reaches the end. It drives straight through without slowing."],
+ function(){return S.graph()+ways(4,4)+S.hold("N4","a",22)+resv(S,["N5","N6","N7"],"a")+S.hold("X","b",22)+S.robot("N4","a","A")+S.robot("X","b","B")+end("N7")}],
+[["설 수 없는 곳이 이어지면 한꺼번에 내줍니다","A no-standing stretch is cleared all at once"],
+ ["다른 장면입니다. E1부터 E5까지는 충전 중인 로봇이 나올 자리라 지나갈 수만 있습니다. A는 설 수 있는 G까지 한 번에 허가받습니다.","A different scene. E1 to E5 are the ways out for charging robots, so they may only be driven through. A is cleared in one go to G, where it may stand."],
+ function(){return D.graph()+D.path(AISLE,"a",-6)+D.hold("P","a",22)+resv(D,AISLE.slice(1),"a")+chargers()+D.robot("P","a","A")+D.text("G",T("허가 끝","go-ahead ends"),{dy:-30,c:"a"})}]
+];
+
+PK.onLang(function(){
+document.getElementById("fig-problem").innerHTML=S.svg(S.graph()+ways(0,0)+S.robot("N0","a","A")+S.robot("N4","b","B")+S.deadlock([15,2.3],T("부딪힐 수 있는 곳","collision risk")),T("N9까지 전부 허가받은 A의 길에 B가 들어온 장면","B comes onto the route of A, which was cleared all the way to N9"));
+document.getElementById("fig-limit").innerHTML=D.svg(D.graph()+D.path(AISLE,"a",-6)+D.hold("P","a",22)+D.hold("G","b",22)+chargers()+D.robot("P","a","A",{wait:1})+D.robot("G","b","B")+D.text("P",T("여기서 대기","waits here"),{dy:-30,c:"a"}),T("줄 끝이 막혀 A가 줄 앞에서 기다리는 장면","The far end is taken, so A waits before the stretch"));
+});
+/* The last step is drawn on the charger aisle, the rest on the line. */
+PK.stepper("fig-step",steps.map(function(s,j){
+var stage=j===steps.length-1?D:S;
+return[s[0],s[1],function(){return stage.svg(s[2](),T(s[0][0],s[0][1]))}]}));
+})();
+</script>
+</body>
+</html>

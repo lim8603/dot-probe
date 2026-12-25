@@ -479,6 +479,31 @@ fn a_robot_of_another_contract_is_sent_no_cap() {
     assert!(drives_by_release(&inputs[0]));
 }
 
+/// A robot behind a channel that cannot carry a cap says so. It is sent none, and
+/// stands under no alarm for not heeding one.
+#[test]
+fn a_robot_that_takes_no_caps_is_sent_none() {
+    use probe_fleet_interface::handover::{AnnouncedDrive, Kinematics};
+    for takes in [true, false] {
+        let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, 0.5);
+        for input in &mut inputs {
+            let announce = input.handover.announce.as_mut().expect("announced");
+            announce.drive = Some(AnnouncedDrive {
+                kinematics: Kinematics::Differential,
+                transfer_sides_mrad: Vec::new(),
+                depart_mrad: 87,
+                follows_curves: false,
+                joins_links: false,
+                stops_on_links: false,
+                takes_speed_caps: takes,
+            });
+        }
+        let d = heard_tick(&mut core, &mut inputs);
+        assert_eq!(any_cap(&d), takes);
+        assert!(unheeded(&core, behind).is_none());
+    }
+}
+
 /// With the site's speed cap off, a tick sends what it sent before there was
 /// one: the same releases and holds, in the same order, and no cap.
 #[test]

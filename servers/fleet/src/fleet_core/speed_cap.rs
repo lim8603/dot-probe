@@ -133,6 +133,16 @@ impl Heard {
     }
 }
 
+/// Whether `input`'s robot is one to send a speed cap.
+fn takes_caps(input: &RobotInput) -> bool {
+    let drive = input
+        .handover
+        .announce
+        .as_ref()
+        .and_then(|announce| announce.drive.as_ref());
+    drives_by_release(input) && drive.is_none_or(|drive| drive.takes_speed_caps)
+}
+
 impl FlowCap {
     const fn new(task: Uuid, attempt: u32) -> Self {
         Self {
@@ -393,7 +403,7 @@ impl FleetCore {
         let mut out = Vec::new();
         for input in inputs {
             let robot = input.robot_id;
-            if input.silent || !drives_by_release(input) {
+            if input.silent || !takes_caps(input) {
                 if let Some(cap) = self.speed_caps.get_mut(&robot) {
                     cap.unheard();
                 }

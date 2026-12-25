@@ -1880,6 +1880,7 @@ impl DockingModel {
             joins_links: true,
             // It stands on nodes: a release that ends between two is refused.
             stops_on_links: false,
+            takes_speed_caps: true,
         })
     }
 

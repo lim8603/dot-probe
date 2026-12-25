@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-09_마주치기 전에 세운다</title>
+<meta name="claude:search" content="서로 다른 길을 달리는 두 로봇이 너무 가까워지기 전에 관제가 한쪽을 세우는 규칙을 그림으로 설명합니다. 지점 없이 가로지르는 길에서 기다리고, 이미 내준 길에 로봇이 나타나면 일시정지합니다. AMR 주행 그림자 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-09 · 상태: 검증(시뮬레이터) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-09 · Status: verified in simulation · based on the code of 2026-12-25</p>
+<h1 data-l="ko">마주치기 전에 세운다</h1>
+<h1 data-l="en">Stop before they meet</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">지점을 한 대씩만 잡아도, 지점 없이 가로지르는 길이나 바짝 붙어 나란한 길에서는 두 로봇의 몸이 닿을 수 있습니다. 서로 다른 길에 있어서 지점만 봐서는 보이지 않습니다.</p>
+<p data-l="en">Even with one robot per spot, two robots can touch where ways cross without a spot, or run side by side very close. They are on different ways, so looking at spots alone does not show it.</p>
+<p class="legend" data-l="ko">그림은 시험 장면의 지점 이름과 좌표입니다(A1에서 A2까지 4 m). 점선 사각 = 로봇 몸(1.2 × 0.8 m)에 안전 감지 영역을 더한 범위. 시험 장면의 구역과 다른 통로는 뺐습니다.</p>
+<p class="legend" data-l="en">Spot names and positions are those of a test scene (A1 to A2 is 4 m). Dashed box = robot body (1.2 × 0.8 m) plus its safety field. A zone and another lane of that scene are left out.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">긴 점선 띠 = 관제가 내준 길 · 점으로 이은 선 = 가려는 길 · 긴 점선 화살표 = 누구를 기다리는지 · ‖ = 기다리는 중 · 옅은 사각 = 너무 가까워지는 구간(범위는 어림해 그렸습니다)</p>
+<p class="legend" data-l="en">Dashed band = way the fleet manager has given out · dotted line = planned way · dash-dot arrow = waiting for that robot · ‖ = waiting · pale box = stretch where they would get too close (drawn roughly)</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 서로 상대의 길 위에 선다</h3>
+<h3 data-l="en">Not solved: each stands on the other's way</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">사람이 로봇을 옮겨 놓는 등으로 두 대가 서로 상대에게 내준 길 위에 있으면 둘 다 일시정지합니다. 관제는 알람을 올릴 뿐 스스로 풀지 못할 수 있어, 사람이 확인해야 합니다.</p>
+<p data-l="en">If two robots end up on the way given to each other, for example after someone moved one, both are paused. The fleet manager raises an alarm but may not be able to free them itself, so a person has to check.</p>
+<p class="legend" data-l="ko">설명용 배치입니다.</p>
+<p class="legend" data-l="en">This layout is made up to explain the idea.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 안 풀리는 경우</h3>
+<h3 data-l="en">Other cases not solved</h3>
+<ul>
+<li data-l="ko">안전 장치가 아닙니다. 관제는 무선 너머에서 짧은 간격으로만 살핍니다. 마지막으로 부딪침을 막는 것은 로봇의 안전 스캐너입니다.</li>
+<li data-l="en">This is not a safety device. The fleet manager only looks at short intervals, over a wireless link. The robot's safety scanner is the last line of defence.</li>
+<li data-l="ko">일시정지는 관제가 길을 조금씩 내주는 방식을 따르는 로봇에게만 보냅니다.</li>
+<li data-l="en">Pauses are sent only to robots that follow the fleet manager's way of giving out the road bit by bit.</li>
+<li data-l="ko">연결이 끊긴 로봇은 마지막으로 알린 자리에 있다고 봅니다. 실제로 움직였는지는 알 수 없습니다.</li>
+<li data-l="en">A robot that has gone silent is taken to be where it last reported. Whether it has moved is unknown.</li>
+<li data-l="ko">로봇 몸보다 크게 튀어나온 짐은 계산에 없습니다.</li>
+<li data-l="en">A load sticking out past the robot's body is not counted.</li>
+<li data-l="ko">관제를 켠 직후 가까운 구간을 처음 계산하는 동안에는 따지지 않습니다.</li>
+<li data-l="en">Right after the fleet manager starts, nothing is judged until the close stretches have been worked out once.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Costs and risks</h3>
+<ul>
+<li data-l="ko">상대가 당장 그 자리에 없어도 내준 길 전체를 상대 것으로 봅니다. 그래서 필요보다 일찍 기다릴 수 있습니다.</li>
+<li data-l="en">The whole way given to the other robot counts, even the part it has not reached. A robot may wait earlier than strictly needed.</li>
+<li data-l="ko">통로가 바짝 붙은 곳에서는 나란히 달리지 못하고 차례로 지나가 느려집니다.</li>
+<li data-l="en">Where lanes are very close, robots cannot run side by side. They take turns, which is slower.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var X=PK.stage({
+  nodes:{A1:[0,0],A2:[4,0],A3:[8,0],C1:[1,2.2],C2:[1,-3.2]},
+  links:[["A1","A2","two"],["A2","A3","two"],["C1","C2","two"]],
+  scale:55,pad:40,view:[-1,-3.6,9,2.8],
+  labels:{A1:[-24,-22],A2:[0,-22],A3:[0,-22],C1:[30,-8],C2:[30,8]}
+});
+var L=PK.stage({
+  nodes:{N0:[0,0],N1:[4,0],N2:[8,0],N3:[12,0],N4:[16,0],N5:[20,0],D:[12,4]},
+  links:[["N0","N1"],["N1","N2"],["N2","N3"],["N3","N4"],["N4","N5"],["N3","D"]],
+  scale:28,pad:40,view:[0,-2,20,4],
+  labels:{N0:[0,30],N1:[0,30],N2:[0,30],N3:[0,30],N4:[0,30],N5:[0,30],D:[24,5]}
+});
+/* Body plus safety field: 1.2 x 0.8 m, 0.3 m ahead, 0.2 m at each side. hx/hy = heading. */
+function body(S,x,y,c,hx,hy){
+  var f=0.9,b=0.6,w=0.6;
+  return S.area([[x+hx*f-hy*w,y+hy*f+hx*w],[x+hx*f+hy*w,y+hy*f-hx*w],[x-hx*b+hy*w,y-hy*b-hx*w],[x-hx*b-hy*w,y-hy*b+hx*w]],c,true);
+}
+function A(x,y,o){return body(X,x,y,"a",1,0)+X.robot([x,y],"a","A",o)}
+function C(x,y,o){return body(X,x,y,"c",0,-1)+X.robot([x,y],"c","C",o)}
+function note(S,p,ko,en,c){return S.text(p,t(ko,en),{c:c||"bad",anchor:"start"})}
+var WAIT={wait:1};
+function cross(label,under,over){return X.svg((under||"")+X.graph()+over,label)}
+function line(label,over){return L.svg(L.graph()+over,label)}
+function close(){return X.zone(0,-1,2,1,"","bad")}
+var WAY_A=["A1","A2","A3"];
+
+var steps=[
+[["두 길이 지점 없이 가로지릅니다","Two ways cross with no spot there"],
+ ["C는 C1에서 C2로, A는 A1에서 A3으로 갑니다. 가로지르는 곳에는 지점이 없어 「한 자리에 한 대」 규칙이 걸리지 않습니다.","C goes from C1 to C2 and A from A1 to A3. There is no spot where the ways cross, so the one-robot-per-spot rule does not apply."],
+ function(){return cross(t("A와 C가 가로지르는 두 길 앞에 선 장면","A and C before two crossing ways"),"",
+   X.path(WAY_A,"a")+X.path(["C1","C2"],"c")+A(0,0)+C(1,2.2))}],
+[["가까워지는 구간을 미리 압니다","Close stretches are known in advance"],
+ ["관제는 로봇 크기를 가지고, 어느 길의 어느 구간끼리 너무 가까운지 미리 계산해 둡니다.","From the robot sizes, the fleet manager works out in advance which stretches of which ways are too close to each other."],
+ function(){return cross(t("가로지르는 곳 둘레의 가까운 구간","The close stretch around the crossing"),close(),
+   note(X,[2.2,-1.2],"너무 가까워지는 구간","Too close here")+A(-0.6,0)+C(1,2.2))}],
+[["먼저 받은 길은 그 로봇 것입니다","A way given first belongs to that robot"],
+ ["C가 먼저 C2까지 길을 받습니다. 관제는 C의 몸과 C에게 내준 길 전체를 C의 것으로 봅니다.","C is given the way to C2 first. The fleet manager counts C's body and the whole way given to C as C's."],
+ function(){return cross(t("C에게 C2까지 길을 내준 장면","C has been given the way to C2"),close(),
+   X.resvLink("C1","C2","c")+A(0,0)+C(1,2.2))}],
+[["A는 가로지르기 전에 섭니다","A stops short of the crossing"],
+ ["A의 다음 길은 C의 길과 너무 가깝습니다. 그래서 길을 내주지 않고 A1에 세워 둡니다.","A's next stretch is too close to C's way. So it is not given out, and A stays at A1."],
+ function(){return cross(t("A가 A1에서 C를 기다리는 장면","A waits at A1 for C"),close(),
+   X.resvLink("C1","C2","c")+A(0,0,WAIT)+C(1,0.9)+X.waits([0,0],[1,0.9],40))}],
+[["C가 지나가면 A가 갑니다","When C is past, A goes"],
+ ["C가 가로지르는 곳을 벗어나면 A에게 길을 내줍니다.","Once C has left the crossing, A is given its way."],
+ function(){return cross(t("C가 지나가고 A가 출발하는 장면","C is past and A sets off"),close(),
+   X.resvLink("A1","A2","a")+A(0,0)+C(1,-2.4))}],
+[["내준 길에 로봇이 나타나면 일시정지","A robot appears on a given way: pause"],
+ ["내준 길은 거두지 않습니다. A에게 이미 내준 길에 B가 놓이면, A가 서기까지 갈 거리 안에 B가 들어올 때 일시정지를 보냅니다.","A given way is not taken back. If B is put onto the way A already has, A is told to pause once B is within the distance A needs to stop."],
+ function(){return line(t("B가 선 지점 앞에서 A가 일시정지한 장면","A paused short of the spot where B stands"),
+   L.resvLink([10,0],"N4","a")+L.robot([10,0],"a","A",WAIT)+L.robot("N3","b","B")+L.waits([10,0],"N3",40)+note(L,[7,2],"일시정지","Paused"))}],
+[["길이 비면 다시 갑니다","The way clears, A goes on"],
+ ["B가 D로 빠지면 관제가 A의 일시정지를 풉니다.","When B leaves for D, the fleet manager ends A's pause."],
+ function(){return line(t("B가 D로 빠지고 A가 다시 가는 장면","B has left for D and A drives on"),
+   L.resvLink([10,0],"N4","a")+L.robot([10,0],"a","A")+L.robot("D","b","B"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=cross(t("지점 없이 가로지르는 곳에서 A와 C의 몸이 겹치는 장면","A and C overlap where their ways cross"),"",
+    X.path(WAY_A,"a")+X.path(["C1","C2"],"c")+A(0.55,0)+C(1,0.45)+X.cross([1.6,0.4])+note(X,[2.1,0.9],"몸이 겹칩니다","Bodies overlap"));
+  document.getElementById("fig-limit").innerHTML=line(t("A와 B가 서로 상대의 길 위에 서서 둘 다 멈춘 장면","A and B each on the other's way, both paused"),
+    L.resvLink([7,0],"N3","a")+L.resvLink("N1",[9,0],"b")+L.robot([7,0],"a","A",WAIT)+L.robot([9,0],"b","B",WAIT)+
+    L.waits([7,0],[9,0],50)+L.waits([9,0],[7,0],50)+L.octagon(L.xy([8,2.6]))+L.text([8.8,2.4],t("둘 다 일시정지 · 알람","Both paused · alarm"),{c:"bad",anchor:"start"}));
+});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-12_충전기 나누기</title>
+<meta name="claude:search" content="로봇보다 적은 충전기를 관제가 누구에게 줄지 정하는 규칙을 그림으로 설명합니다. 급한 로봇, 가까운 로봇과 오래 기다린 로봇, 충전기 넘겨받기를 단계 버튼으로 봅니다. AMR 충전 배정 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-12 · 상태: 구현 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-12 · Status: built · based on the code of 2026-12-25</p>
+<h1 data-l="ko">충전기를 누구에게 줄까</h1>
+<h1 data-l="en">Who gets the charger</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">충전기는 하나, 충전이 필요한 로봇은 둘입니다. 무조건 잔량이 적은 A에게 주면, A가 먼 길을 오는 동안 충전기는 비어 있습니다. 넓은 공장에서 이런 일이 쌓이면 충전기가 있어도 로봇이 줄을 섭니다.</p>
+<p data-l="en">There is one charger and two robots need it. If it always goes to the emptier battery, A, the charger sits idle while A drives the long way. On a large floor this adds up, and robots queue even though chargers are free.</p>
+<p class="legend" data-l="ko">지점은 시험 장면의 것입니다(A 지점에서 M까지 10 m). 충전기는 B 지점에 있습니다. %는 배터리 잔량입니다.</p>
+<p class="legend" data-l="en">Spots are those of a test scene (spot A to M is 10 m). The charger is at spot B. % is the battery level.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it works</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">숫자(30%, 15% 등)는 기본값입니다. 점으로 이은 선 = 가는 길 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">The numbers (30%, 15% and so on) are defaults. Dotted line = way driven · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 충전기가 모자라다</h3>
+<h3 data-l="en">Not solved: too few chargers</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">누구에게 주든 나머지는 기다립니다. 충전을 기다리는 로봇은 새 일을 받지 않고 서 있습니다. 60초 넘게 기다리면 알람이 뜨지만 충전기가 생기지는 않습니다.</p>
+<p data-l="en">Whoever gets it, the rest wait. A robot waiting to charge takes no new work. After 60 seconds an alarm is raised, but that does not add a charger.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">아직 확인하지 못한 것</h3>
+<h3 data-l="en">Not yet proven</h3>
+<ul>
+<li data-l="ko">로봇 100대, 충전기 30대 시뮬레이션에서 3번 순서 규칙만 넣은 판은 합격하지 못했습니다. 충전 대기가 쌓였고 주문을 거절했습니다.</li>
+<li data-l="en">In a simulation with 100 robots and 30 chargers, the run with just the ordering rule of step 3 did not pass. Robots queued for chargers and orders were turned away.</li>
+<li data-l="ko">시작 잔량을 달리한 뒤의 판은 안정이었지만, 이 규칙 덕분인지는 가려내지 못했습니다.</li>
+<li data-l="en">A later run with different starting battery levels was stable, but it does not show how much of that is due to this rule.</li>
+</ul>
+<h3 data-l="ko">그 밖에 안 풀리는 경우와 위험</h3>
+<h3 data-l="en">Other limits and risks</h3>
+<ul>
+<li data-l="ko">틈날 때 미리 채우는 충전은 없습니다. 30% 이하가 되어야 시작합니다.</li>
+<li data-l="en">There is no top-up charging in spare moments. It starts only at 30% or below.</li>
+<li data-l="ko">짐을 실은 로봇은 충전하러 보내지 않고 알람을 올립니다.</li>
+<li data-l="en">A loaded robot is not sent to charge; an alarm is raised instead.</li>
+<li data-l="ko">로봇이 알려 주는 잔량과 도착 잔량 예측을 믿고 움직입니다. 값이 틀리면 순서도 알람도 틀립니다.</li>
+<li data-l="en">It relies on the battery level the robot reports and on a forecast of the level at arrival. If these are wrong, so are the order and the alarms.</li>
+<li data-l="ko">급하지 않은 로봇 사이에서는 잔량이 더 적은 로봇이 더 늦게 받을 수 있습니다.</li>
+<li data-l="en">Among robots that are not urgent, the one with less battery may get a charger later.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var S=PK.stage({
+  nodes:{A:[0,0],M:[10,0],B:[20,0]},
+  links:[["A","M","two"],["M","B","two"]],
+  scale:27,pad:85,view:[0,-3,23,4],
+  labels:{A:[0,36],M:[0,36],B:[0,36]}
+});
+var WAIT={wait:1};
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+function C(p,o){return S.robot(p,"c","C",o)}
+function say(p,s,c){return S.text(p,s,{dy:-26,c:c||"fg"})}
+/* The charger stands beside spot B. */
+function base(){
+  var q=S.xy([21.6,0]);
+  return S.zone(20.9,-1.2,22.9,1.2,"")+S.graph()+
+    '<path d="M'+(q[0]+12)+' '+(q[1]-14)+'l-10 16h7l-5 13l13 -18h-7z" fill="var(--fg)"/>'+
+    S.text([21.9,-2.2],t("충전기","Charger"),{cls:"nid"});
+}
+function draw(label,body){return S.svg(base()+body,label)}
+
+var steps=[
+[["충전이 필요해지는 때","When a robot needs charging"],
+ ["잔량이 30% 이하이고, 하던 일과 짐이 없는 로봇이 대상입니다.","A robot at 30% or below, with no job and no load, is a candidate."],
+ function(){return draw(t("A는 20%, B는 25%","A at 20%, B at 25%"),A("A")+say("A","20%")+B("M")+say("M","25%"))}],
+[["급하지 않으면 빨리 닿는 쪽","Not urgent: the sooner arrival"],
+ ["B가 충전기에 더 빨리 닿습니다. 잔량은 A가 조금 적지만 B가 먼저 갑니다.","B reaches the charger sooner. A has a little less battery, but B goes first."],
+ function(){return draw(t("B가 충전기로 가고 A는 기다리는 장면","B drives to the charger and A waits"),S.path(["M","B"],"b")+A("A",WAIT)+say("A","20%")+B("B")+say("B","25%","ok"))}],
+[["오래 기다리면 순서가 올라갑니다","Long waiting moves a robot up"],
+ ["순서는 「가는 시간에서 기다린 시간을 뺀 값」이 작은 쪽부터입니다. A가 10분 기다렸다면 더 멀어도 A가 받습니다.","The order goes by \"driving time minus time already waited\", smallest first. If A has waited 10 minutes, it gets the charger although it is farther."],
+ function(){return draw(t("오래 기다린 A가 충전기로 가는 장면","A, having waited long, drives to the charger"),S.path(["A","M","B"],"a")+A("A")+say("A",t("20% · 10분 대기","20% · waited 10 min"),"ok")+B("M",WAIT)+say("M","25%"))}],
+[["15% 이하는 먼저, 낮은 순서로","15% or less goes first, lowest first"],
+ ["급한 로봇은 기다린 시간을 따지지 않고 잔량이 낮은 순서로 먼저 받습니다.","Urgent robots are served before the others, lowest battery first, whatever anyone has waited."],
+ function(){return draw(t("10%인 B가 먼저 받는 장면","B at 10% is served first"),S.path(["M","B"],"b")+A("A",WAIT)+say("A","25%")+B("M")+say("M",t("10% 급함","10% urgent"),"bad"))}],
+[["급하면 가는 중인 충전기를 넘겨받습니다","Urgent: take over another's charger"],
+ ["빈 충전기가 없는데 A(28%)가 아직 가는 중이면, A는 멈추고 B(10%)가 그 충전기를 받습니다. A의 잔량이 10%p 이상 많을 때만입니다. A는 다시 줄을 섭니다.","No charger is free and A (28%) is still on its way. A stops and B (10%) takes the charger. This needs A to have at least 10 points more. A queues again."],
+ function(){return draw(t("A의 충전기를 B가 넘겨받는 장면","B takes over A's charger"),S.path(["A","M","B"],"a",-8,true)+S.cross([5,0.3])+S.path(["M","B"],"b")+A("A",WAIT)+say("A","28%")+B("M")+say("M","10%","bad"))}],
+[["가는 길도 지켜봅니다","The trip is watched too"],
+ ["도착 때 잔량이 12% 아래로 보이거나 3분 동안 가까워지지 못하면, 확실히 더 빨리 닿는 빈 충전기로 바꿉니다. 없으면 알람을 올립니다.","If the level on arrival looks below 12%, or the robot gets no closer for 3 minutes, it switches to a free charger it reaches clearly sooner. If there is none, an alarm is raised."],
+ function(){return draw(t("A가 길에서 늦어져 알람이 뜬 장면","A is late on the way and an alarm is raised"),S.path([[5,0],"M","B"],"a")+A([5,0],WAIT)+S.octagon(S.xy([5,2]))+S.text([5.9,1.8],t("늦음 알람","Late alarm"),{c:"bad",anchor:"start"}))}],
+[["다 채우면 자리를 비웁니다","When full, it frees the charger"],
+ ["90%까지 채운 뒤 대기 자리로 갑니다(기본 설정). 그러면 다음 로봇이 씁니다.","It charges to 90% and then leaves for a waiting spot (default setting), so the next robot can use the charger."],
+ function(){return draw(t("B가 90%까지 채우고 떠나는 장면","B reaches 90% and leaves"),S.path(["B","M"],"b")+B("B")+say("B","90%","ok")+A("A",WAIT)+say("A","20%"))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("잔량이 적지만 먼 A에게 충전기를 주면 충전기가 비어 있는 장면","The charger sits idle while the emptier but farther A drives to it"),
+    S.path(["A","M","B"],"a")+A("A")+say("A","20%","bad")+B("M",WAIT)+say("M","25%")+say([21.9,1.2],t("비어 있음","Idle"),"bad"));
+  document.getElementById("fig-limit").innerHTML=draw(t("충전기 하나를 쓰는 동안 두 대가 기다리는 장면","Two robots wait while the one charger is in use"),
+    A("A",WAIT)+say("A","18%")+C("M",WAIT)+say("M","22%")+B("B")+say("B",t("충전 중","Charging"),"ok"));
+});
+})();
+</script>
+</body>
+</html>

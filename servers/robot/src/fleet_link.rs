@@ -716,6 +716,7 @@ impl Link {
     #[must_use]
     pub fn announcement(&self, wall_ms: i64) -> pb::RobotAnnounce {
         announce_to_pb(&RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id: self.identity.robot_id,
             boot_id: self.boot.id.to_string(),
             software_version: env!("CARGO_PKG_VERSION").to_owned(),

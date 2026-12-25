@@ -3678,6 +3678,7 @@ fn charge_trip(task: Uuid, node: &str) -> ChargeAssignment {
         dock_xy: (0.0, 0.0),
         step: None,
         releasing_since_ms: None,
+        docked_at: None,
         charging_from: None,
         for_work: false,
         rise_from: None,

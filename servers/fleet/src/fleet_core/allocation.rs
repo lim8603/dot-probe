@@ -182,7 +182,7 @@ impl FleetCore {
             .into_iter()
             // Sent, its answer awaited: a robot may have it already, and offered
             // on it would take a robot from other work.
-            .filter(|view| !self.awaited_answers.contains(&view.task_id))
+            .filter(|view| !self.awaited_answers.contains_key(&view.task_id))
             .filter(|view| !self.held_for_giving_way(view.task_id))
             .filter(|view| !self.still_behind_idle(view.task_id, &idle, now_ms))
             .partition(|view| self.pinned_robot(view.task_id).is_some());
@@ -650,7 +650,7 @@ impl FleetCore {
             };
             let sent = mission.dag().tasks().iter().any(|task| {
                 let id = task.id().as_uuid();
-                self.awaited_answers.contains(&id) || self.unanswered.contains_key(&id)
+                self.awaited_answers.contains_key(&id) || self.unanswered.contains_key(&id)
             });
             let waits = !sent
                 && inputs

@@ -1139,6 +1139,7 @@ mod tests {
         assert!(snap.is_available(), "never announced");
 
         snap.handover.announce = Some(probe_fleet_interface::RobotAnnounce {
+            unsaid: Vec::new(),
             robot_id: snap.robot_id,
             boot_id: "boot-1".into(),
             software_version: String::new(),

@@ -78,6 +78,9 @@ members = [
     "servers/agent",
     # ADR-016 R1: servers/ = hexagon (drive simulation server, many virtual robots; ADR-070)
     "servers/robot-sim",
+    # Virtual VDA 5050 robots for testing the fleet's VDA 5050 side; written from the standard
+    # alone, so it depends on no interface adapter.
+    "servers/vda-robot",
 ]
 # Third-party source with its own fixes; its lints and tests are its authors'.
 exclude = ["vendor"]

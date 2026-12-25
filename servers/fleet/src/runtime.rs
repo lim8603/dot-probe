@@ -2143,8 +2143,8 @@ impl FleetRuntime {
 
     /// Tell the core which dispatches robots have yet to answer.
     fn tell_awaited_answers(&mut self) {
-        self.core
-            .set_awaited_answers(self.awaited.keys().copied().collect());
+        let sent = self.awaited.iter().map(|(task, w)| (*task, w.robot_id));
+        self.core.set_awaited_answers(sent.collect());
     }
 
     /// The orders waiting raised since the last call. See
@@ -7930,6 +7930,7 @@ mod tests {
                 .unwrap();
             announce_tx
                 .send(probe_fleet_interface::RobotAnnounce {
+                    unsaid: Vec::new(),
                     robot_id,
                     boot_id: "boot-1".to_owned(),
                     software_version: "1.0.0".to_owned(),
@@ -8134,6 +8135,7 @@ mod tests {
         runtime.register_robot(RobotSession::new(Box::new(port)));
         announces
             .send(probe_fleet_interface::RobotAnnounce {
+                unsaid: Vec::new(),
                 robot_id: robot,
                 boot_id: announced_boot.to_owned(),
                 software_version: "1.0.0".to_owned(),

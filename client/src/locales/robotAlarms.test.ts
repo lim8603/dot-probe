@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import catalogSource from '../../../core/probe-robot/src/alarm.rs?raw';
+import vda5050Source from '../../../plugins/adapters/interfaces/probe-fleet-interface-vda5050/src/link.rs?raw';
 
 import koFleet from './ko/fleet.json';
 import enFleet from './en/fleet.json';
@@ -38,6 +39,33 @@ describe('robot alarm wording', () => {
     ['zh', zhFleet],
   ] as const) {
     it(`words every catalogue code in ${lng}`, () => {
+      const messages = fleet.alarm.message as Record<string, string>;
+      expect(codes.filter((code) => !messages[code])).toEqual([]);
+    });
+  }
+});
+
+/** The alarm codes the VDA 5050 interface raises for a robot, from its own constants. */
+function vda5050Codes(text: string): string[] {
+  return [...withoutComments(text).matchAll(/\bconst [A-Z_]+: &str\s*=\s*"(VDA5050_[A-Z_]+)";/g)].map((m) => m[1]);
+}
+
+describe('VDA 5050 alarm wording', () => {
+  const codes = vda5050Codes(vda5050Source);
+
+  it('reads every code the source names', () => {
+    expect(codes).toContain('VDA5050_NO_FACTSHEET');
+    // A code written any other way than as such a constant would go unread.
+    const quoted = withoutComments(vda5050Source).match(/"VDA5050_[A-Z_]+"/g) ?? [];
+    expect([...new Set(quoted.map((code) => code.slice(1, -1)))].sort()).toEqual([...codes].sort());
+  });
+
+  for (const [lng, fleet] of [
+    ['ko', koFleet],
+    ['en', enFleet],
+    ['zh', zhFleet],
+  ] as const) {
+    it(`words every code in ${lng}`, () => {
       const messages = fleet.alarm.message as Record<string, string>;
       expect(codes.filter((code) => !messages[code])).toEqual([]);
     });

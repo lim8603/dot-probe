@@ -5,9 +5,9 @@ use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
     HeldOnStop, HeldOutcome, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
     MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
-    RecoveryPolicy, ReservedWorld, RobotInput, RouteGraph, SOFTWARE_UPDATE, SwapBlockers, Task,
-    TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext, WorldParts, Zone,
-    recovery_policy_for,
+    RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
+    SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
+    WorldParts, Zone, recovery_policy_for,
 };
 use std::cmp::Reverse;
 
@@ -97,8 +97,7 @@ impl FleetCore {
             .map(Mission::id)
             .filter(|id| !self.missions.iter().any(|m| m.id() == *id))
             .collect();
-        self.missions
-            .extend(missions.into_iter().filter(|m| restored.contains(&m.id())));
+        self.take_up_missions(missions.into_iter().filter(|m| restored.contains(&m.id())));
         self.task_robot.extend(task_robot);
         self.mission_robot.extend(mission_robot);
         // The order's choice, not a binding a dispatch made: it stands over
@@ -137,6 +136,16 @@ impl FleetCore {
         self.restore_fleet_state(fleet_state);
         self.received_before_restart = received_order;
         self.put_in_order_received();
+    }
+
+    /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.
+    fn take_up_missions(&mut self, missions: impl Iterator<Item = Mission>) {
+        let missions: Vec<Mission> = missions.collect();
+        let tasks = missions.iter().flat_map(|m| m.dag().tasks());
+        let out = tasks.filter(|t| Self::is_out(t));
+        self.read_back
+            .extend(out.map(|t| (t.id().as_uuid(), t.attempt())));
+        self.missions.extend(missions);
     }
 
     /// Puts the orders a restart brought back, and their missions, in the order the
@@ -225,32 +234,48 @@ impl FleetCore {
         }
     }
 
-    /// Whether a restored mission ended, or a robot reports being on it (the
-    /// mission, or a task of it executing or done). A bound mission counts only
-    /// its own robot's report; an unbound one any robot's.
+    /// Whether a restored mission ended, or a robot reports being on it: on a task of
+    /// it, or how one ended. A bound mission counts only its own robot's report; an
+    /// unbound one any robot's.
+    ///
+    /// The mission alone, or a leg finished earlier, says nothing of a task that is
+    /// out (see [`Self::watch_lost_work`]) and counts only with none out. Of a bound
+    /// mission its robot then has nothing to report: that it is heard is enough.
     fn settled_or_reclaimed(
         &self,
         mission: MissionId,
         robot: Option<Uuid>,
         inputs: &[RobotInput],
     ) -> bool {
-        if !self
+        let Some(live) = self
             .missions
-            .iter()
-            .any(|m| m.id() == mission && !m.state().is_terminal())
-        {
+            .of_id(mission)
+            .filter(|m| !m.state().is_terminal())
+        else {
             return true;
-        }
+        };
+        let nothing_out = Self::between_tries(live);
+        let ended = |event: &RobotTaskEvent| {
+            matches!(
+                event,
+                RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+            ) && self.mission_of_task(event.task_id()) == Some(mission)
+                && self
+                    .find_task(event.task_id())
+                    .is_some_and(|t| !t.state().is_terminal())
+                && !self.is_stale_failure(event)
+        };
         inputs
             .iter()
             .filter(|i| robot.is_none_or(|r| r == i.robot_id))
             .any(|input| {
-                input.reported_mission == Some(mission.as_uuid())
-                    || input
-                        .reported_task
-                        .iter()
-                        .chain(&input.reported_completed)
-                        .any(|task| self.mission_of_task(*task) == Some(mission))
+                let of_it = |task: &Uuid| self.mission_of_task(*task) == Some(mission);
+                input.reported_task.iter().any(of_it)
+                    || input.task_events.iter().any(ended)
+                    || nothing_out
+                        && (robot.is_some() && input.heard
+                            || input.reported_mission == Some(mission.as_uuid())
+                            || input.reported_completed.iter().any(of_it))
             })
     }
 
@@ -536,9 +561,11 @@ impl FleetCore {
     }
 
     /// The robots that rebuild their own bindings from their reports after a
-    /// restart (ADR-052), so the ledger leaves their bindings out. Orders and
-    /// mission DAGs are kept in full: a report says which robot is on a task, not
-    /// the graph it runs.
+    /// restart (ADR-052), so the ledger leaves out which task is with them. Whose a
+    /// mission under way is stays in whatever the robot: it may have let its task go,
+    /// or not come back with the payload aboard. One not begun is any robot's again,
+    /// unless its order named one. Orders and mission DAGs are kept in full: a report
+    /// says which robot is on a task, not the graph it runs.
     pub(super) fn self_recovering(inputs: &[RobotInput]) -> HashSet<Uuid> {
         inputs
             .iter()
@@ -888,6 +915,21 @@ impl FleetCore {
                 .tasks()
                 .iter()
                 .any(|t| t.state() != TaskState::Pending)
+    }
+
+    /// Whether `mission` is under way with nothing of it out: its robot finished a
+    /// leg or let a try go, and the next has not gone out. Asked then, the robot
+    /// need say nothing of the mission.
+    pub(super) fn between_tries(mission: &Mission) -> bool {
+        Self::under_way(mission) && !mission.dag().tasks().iter().any(Self::is_out)
+    }
+
+    /// Whether `task` is out at a robot.
+    fn is_out(task: &Task) -> bool {
+        matches!(
+            task.state(),
+            TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
+        )
     }
 
     /// Cancel the waiting missions whose targets the new world does not have.

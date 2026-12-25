@@ -462,6 +462,7 @@ fn the_announced_drive_is_what_the_robot_judges_a_dock_by() {
             follows_curves: false,
             joins_links: true,
             stops_on_links: false,
+            takes_speed_caps: true,
             kinematics: Kinematics::Mecanum,
             transfer_sides_mrad: vec![3142, -1571],
             depart_mrad: 87,

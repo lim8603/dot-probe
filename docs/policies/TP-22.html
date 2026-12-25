@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-22_장애물 피해 가기</title>
+<meta name="claude:search" content="지금 로봇은 장애물 앞에서 서며, 돌아 나가는 기능은 아직 없는 계획이라는 점을 그림으로 설명합니다. 단계 버튼으로 하려는 회피 방식을 넘겨 보고, 계획으로도 풀리지 않는 경우를 확인합니다. AMR 장애물 회피 계획 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-22 · 상태: 계획 · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-22 · Status: planned · based on the code of 2026-12-25</p>
+<h1 data-l="ko">장애물을 피해 돌아 나가기 (아직 없는 기능)</h1>
+<h1 data-l="en">Steering round an obstacle (not built yet)</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">지금 로봇은 장애물 앞에서 섭니다. 안전 감지 영역에 무언가 들어오면 멈추고, 비워진 지 3초(기본)가 지나면 다시 갑니다. 치워지지 않으면 알람을 올린 채 계속 서 있고, 뒤의 B도 기다립니다. 관제는 로봇이 아닌 물건 때문에 다른 길로 돌려보내지 않습니다.</p>
+<p data-l="en">Today a robot stops in front of an obstacle. It stops when something enters its safety field and drives on once the field has been clear for 3 seconds (default). If the thing stays, the robot keeps standing with an alarm, and B behind it waits. The fleet manager does not send robots another way because of an object that is not a robot.</p>
+<p class="legend" data-l="ko">설명용 배치입니다. 로봇 앞의 색칠한 부분 = 안전 감지 영역(들어오면 선다) · X 무늬 네모 = 놓인 물건 · ‖ = 서 있음</p>
+<p class="legend" data-l="en">A made-up layout. Tinted area ahead = safety field (stop) · box with an X = an object left there · ‖ = stopped</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. How it would work</h2>
+<div class="card">
+<p data-l="ko"><b>아래는 아직 없는 기능입니다.</b> 지금 로봇은 위처럼 서기만 합니다. 회피 길을 계산하는 부품은 따로 만들어 두었지만 로봇 프로그램에는 연결하지 않았습니다.</p>
+<p data-l="en"><b>None of this works today.</b> Robots only stop, as shown above. A part that computes a way round exists on its own but is not connected to the robot software.</p>
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">점으로 이은 선 = 로봇이 가려는 길 · X 무늬 네모 = 물건 · 회색 C = 피하는 기능이 없는 로봇</p>
+<p class="legend" data-l="en">Dotted line = planned way · box with an X = object · grey C = a robot that cannot steer round things</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">계획대로 되어도 안 풀리는 경우: 비켜 갈 폭이 없다</h3>
+<h3 data-l="en">Not solved even with the plan: no room to pass</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">양옆이 벽이나 선반이면 회피 기능이 있어도 섭니다. 사람이 물건을 치워야 합니다.</p>
+<p data-l="en">Between walls or shelves, a robot stops even if it can steer round things. A person has to remove the object.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">지금 안 되는 것</h3>
+<h3 data-l="en">What does not work today</h3>
+<ul>
+<li data-l="ko">돌아 나가기, 현장 전체와 구간별 회피 설정, 로봇이 회피 중임을 알리는 상태가 실제로 쓰이는 것은 모두 없습니다.</li>
+<li data-l="en">There is no steering round, no site-wide or per-lane setting for it, and no robot ever reports that it is doing it.</li>
+<li data-l="ko">장애물을 만난 로봇을 관제가 자동으로 다른 길로 돌려보내지 않습니다. 사람이 치워야 합니다.</li>
+<li data-l="en">The fleet manager does not reroute a robot stopped by an obstacle. A person has to clear it.</li>
+</ul>
+<h3 data-l="ko">계획으로도 풀리지 않는 것, 비용과 위험</h3>
+<h3 data-l="en">Left unsolved by the plan, costs and risks</h3>
+<ul>
+<li data-l="ko">많은 무인 운반차는 피하는 기능 자체가 없어 앞으로도 섭니다.</li>
+<li data-l="en">Many automated carts have no such function at all and will keep stopping.</li>
+<li data-l="ko">길을 벗어난 로봇은 다른 로봇과 부딪칠 자리가 늘어납니다. 관제의 조율은 안전 장치가 아니며, 마지막 방어선은 로봇의 안전 스캐너입니다.</li>
+<li data-l="en">A robot off its lane has more places to meet others. The fleet manager's coordination is not a safety device; the last line of defence is the robot's safety scanner.</li>
+<li data-l="ko">사람처럼 움직이는 장애물은 어느 쪽으로 갈지 알 수 없어, 피하지 못하고 설 수 있습니다.</li>
+<li data-l="en">With moving obstacles such as people, there is no telling where they go next, so the robot may still have to stop.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var t=PK.t;
+var S=PK.stage({nodes:{N1:[0,0],N2:[4,0],N3:[8,0],N4:[12,0]},links:[["N1","N2"],["N2","N3"],["N3","N4"]],
+  scale:48,pad:30,view:[0,-2,12,2],labels:{N1:[0,26],N2:[0,26],N3:[0,26],N4:[0,26]}});
+function box(x){var a=S.xy([x-.4,.4]),w=.8*S.scale;return '<rect x="'+a[0]+'" y="'+a[1]+'" width="'+w+'" height="'+w+'" fill="var(--paper)" stroke="var(--fg)" stroke-width="2"/><path d="M'+a[0]+' '+a[1]+'l'+w+' '+w+'M'+(a[0]+w)+' '+a[1]+'l'+(-w)+' '+w+'" stroke="var(--fg)" stroke-width="2"/>'}
+function field(x){return S.area([[x+.3,.5],[x+1.5,.5],[x+1.5,-.5],[x+.3,-.5]],"bad")}
+/* The way round the box at x = 7, on the side `up` = 1 or -1. */
+function round(x0,c,up){
+  var p=[[x0,0],[5.6,0],[6.3,1.1*up],[7.7,1.1*up],[8.4,0],[12,0]].map(function(q){return S.xy(q)});
+  return '<path d="M'+p[0].join(" ")+'L'+p[1].join(" ")+'Q'+p[2][0]+' '+p[2][1]+' '+S.xy([7,1.1*up]).join(" ")+'Q'+p[3][0]+' '+p[3][1]+' '+p[4].join(" ")+'L'+p[5].join(" ")+'" fill="none" stroke="var(--'+c+')" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 9"/>';
+}
+function note(p,ko,en,o){return S.text(p,t(ko,en),o)}
+function A(p,o){return S.robot(p,"a","A",o)}
+function B(p,o){return S.robot(p,"b","B",o)}
+var WAIT={wait:1,heading:0};
+function draw(label,body){return S.svg(S.graph()+body,label)}
+/* Both drive on the right: a settings card above the lane. */
+function card(x,ko,en){var a=S.xy([x,1.9]),w=250;return '<rect x="'+(a[0]-w/2)+'" y="'+a[1]+'" width="'+w+'" height="30" rx="6" fill="var(--paper)" stroke="var(--fg)"/><text x="'+a[0]+'" y="'+(a[1]+20)+'" text-anchor="middle">'+t(ko,en)+'</text>'}
+
+var steps=[
+[["현장의 기본을 한 번 정합니다","Set the site's default once"],
+ ["장애물을 만나면 설지, 부드럽게 피할지를 정하고, 피할 때 어느 쪽으로 지날지도 정합니다. 출고 때 기본은 「정지」입니다.","Choose whether robots stop or steer smoothly round obstacles, and which side they pass on. As shipped, the default is to stop."],
+ function(){return draw(t("현장 전체의 회피 설정을 정하는 장면","Setting the site-wide avoidance rule"),
+   card(6,"기본: 피하기 · 오른쪽으로","Default: avoid, on the right")+A([2,0],{heading:0})+box(7))}],
+[["예외인 구간만 따로 적습니다","Note only the lanes that differ"],
+ ["좁거나 위험한 구간에는 「피하기 금지」, 「왼쪽만」 같은 값을 따로 줍니다. 비워 둔 구간은 현장 기본을 따릅니다.","Give narrow or risky lanes their own value, such as no avoiding or left only. Lanes left blank follow the default."],
+ function(){return draw(t("한 구간에만 피하기 금지를 준 장면","One lane set to no avoiding"),
+   S.holdLink("N1","N2","g")+note([2,.7],"피하기 금지","no avoiding")+note([6,.7],"비움: 기본을 따름","blank: default")+A([4.6,0],{heading:0})+box(7))}],
+[["피하는 기능이 있는 로봇만 피합니다","Only robots that can do it steer round"],
+ ["로봇이 스스로 이 기능이 있다고 알린 경우에만 피합니다. 없는 로봇 C는 설정과 상관없이 섭니다.","A robot steers round only if it has said it can. C cannot, so it stops whatever the setting says."],
+ function(){return draw(t("기능이 없는 C가 물건 앞에 선 장면","C cannot avoid and stops at the object"),
+   field(5.2)+S.robot([5.2,0],"g","C",WAIT)+box(7))}],
+[["A는 돌아 나간 뒤 길로 돌아옵니다","A goes round and returns to the lane"],
+ ["정해진 쪽으로 비켜 지나고 다시 원래 길에 올라섭니다.","It passes on the chosen side and gets back onto its lane."],
+ function(){return draw(t("A가 물건을 돌아 나가는 장면","A steers round the object"),
+   box(7)+round(5,"a",-1)+S.robot([6.7,-1.05],"a","A",{heading:0}))}],
+[["지금 가려는 길을 관제에 알립니다","It tells the fleet manager where it is heading"],
+ ["길을 벗어난 동안 A는 앞으로 갈 짧은 길을 보냅니다. 관제는 A를 지도 밖 로봇으로 보고 주변의 B를 늦추거나 세웁니다.","While off the lane, A reports the short way it is about to drive. The fleet manager treats it as off the map and slows or holds B nearby."],
+ function(){return draw(t("관제가 A의 회피 길을 보고 B를 세우는 장면","The fleet manager sees A's way round and holds B"),
+   card(6,"관제: B는 잠시 대기","Fleet manager: B waits")+box(7)+round(5.6,"a",-1)+S.robot([6.55,-.95],"a","A",{heading:-25})+B("N2",WAIT))}],
+[["피하기 전에 허락을 받는 방식은 검토 중입니다","Asking first is still being considered"],
+ ["로봇이 갈 길을 먼저 보내고 관제가 빈 것을 확인해 허락하는 방식입니다. 아직 결정하지 않았습니다.","The robot would send the way it wants first, and the fleet manager would allow it once that room is free. This is not decided."],
+ function(){return draw(t("A가 피하기 전에 관제의 허락을 묻는 장면","A asks the fleet manager before steering round"),
+   card(6,"A: 이 길로 가도 됩니까?","A: may I go this way?")+box(7)+round(5,"a",-1)+A([5,0],WAIT))}]
+];
+PK.stepper("fig-step",steps);
+
+PK.onLang(function(){
+  document.getElementById("fig-problem").innerHTML=draw(t("A는 물건 앞에 서고 B는 뒤에서 기다리는 장면","A stops at an object and B waits behind it"),
+    field(5.2)+A([5.2,0],WAIT)+S.octagon([S.xy([5.2,0])[0],S.xy([5.2,0])[1]-36])+B("N2",WAIT)+box(7)+note([7,1],"치워질 때까지","until removed"));
+  document.getElementById("fig-limit").innerHTML=draw(t("양옆이 선반이라 비켜 갈 수 없는 장면","Shelves on both sides leave no room to pass"),
+    S.zone(3,.55,11,1.5,t("선반","Shelf"),"g")+S.zone(3,-1.5,11,-.55,t("선반","Shelf"),"g")+field(5.2)+A([5.2,0],WAIT)+box(7)+S.cross([7,0]));
+});
+})();
+</script>
+</body>
+</html>

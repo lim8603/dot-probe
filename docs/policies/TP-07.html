@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP-07_일 없는 로봇 비켜 세우기</title>
+<meta name="claude:search" content="일 없이 선 로봇이 다른 로봇의 길을 막을 때 관제가 그 로봇을 빈 대기 자리로 보내는 방법을 그림으로 설명합니다. 단계 버튼으로 비켜서는 과정을 넘겨 보고, 비키지 못하는 경우와 비용을 확인합니다. AMR 쉬는 로봇 밀어내기 정책 설명 페이지입니다.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="kit/page.css">
+</head>
+<body>
+<main>
+<header>
+<p class="meta" data-l="ko">TP-07 · 상태: 검증(시뮬레이터) · 2026-12-25 코드 기준</p>
+<p class="meta" data-l="en">TP-07 · Status: verified in simulation · Based on the code of 2026-12-25</p>
+<h1 data-l="ko">일 없는 로봇은 비켜 세운다</h1>
+<h1 data-l="en">Idle robots are moved out of the way</h1>
+<p><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF"><span data-l="ko">← 목차</span><span data-l="en">← Contents</span></a></p>
+</header>
+
+<section>
+<h2 data-l="ko">1. 문제 상황</h2>
+<h2 data-l="en">1. The problem</h2>
+<div class="card">
+<div id="fig-problem"></div>
+<p data-l="ko">B는 M2에서 일을 마치고 쉽니다. A는 M2를 지나 M3으로 가야 합니다. 쉬는 로봇은 스스로 움직일 일이 없어서, 그대로 두면 A는 계속 멈춰 있습니다.</p>
+<p data-l="en">B finished its work at M2 and is resting. A has to pass M2 to reach M3. A resting robot has no reason to move on its own, so A would stay stopped.</p>
+<p class="legend" data-l="ko">시험 장면의 지점 이름과 좌표입니다(한 칸 4 m). P는 대기 자리, 화살촉 하나는 일방통행, 둘은 양방향입니다. 일을 마친 로봇이 그 자리에서 기다리는 설정입니다. 기본 설정에서는 스스로 대기 자리로 가지만, 빈 대기 자리가 없으면 그 자리에 남습니다.</p>
+<p class="legend" data-l="en">Spot names and coordinates come from a test scene (one grid step is 4 m). P marks a waiting spot. One arrowhead means one-way, two mean two-way. The site is set so that a robot stays where its work ended. By default it would go to a waiting spot on its own, but it stays put when none is free.</p>
+</div>
+</section>
+
+<section>
+<h2 data-l="ko">2. 해결 방법</h2>
+<h2 data-l="en">2. The solution</h2>
+<div class="card">
+<div id="fig-step"></div>
+<p class="legend" data-l="ko">빗금 테두리 = 로봇이 차지한 자리 · 점선 테두리 = 미리 잡은 자리 · 점으로 이은 선 = 가려는 길 · 긴 점선 화살표 = 누구를 기다리는지 · ‖ = 기다리는 중</p>
+<p class="legend" data-l="en">Hatched ring = spot a robot holds · dashed ring = spot reserved ahead · dotted line = intended route · long dashed arrow = who waits for whom · ‖ = waiting</p>
+</div>
+</section>
+
+<section class="limits">
+<h2 data-l="ko">3. 한계</h2>
+<h2 data-l="en">3. Limits</h2>
+<div class="card">
+<h3 data-l="ko">안 풀리는 경우: 비킬 자리가 없다</h3>
+<h3 data-l="en">Not solved: there is nowhere to go</h3>
+<div id="fig-limit"></div>
+<p data-l="ko">대기 자리가 없고 B가 갈 수 있는 지점이 A의 길 위뿐이면 B는 그대로 있습니다. 오래 서 있으면(기본 30초) 정체 알람이 뜨고 사람이 풀어야 합니다.</p>
+<p data-l="en">If there is no waiting spot and every spot B can reach lies on A's route, B stays. After A has stood too long (30 seconds by default), a stall alarm appears and a person has to clear it.</p>
+</div>
+<div class="card">
+<h3 data-l="ko">그 밖에 비켜 세우지 않는 경우</h3>
+<h3 data-l="en">Other cases where a robot is not moved aside</h3>
+<ul>
+<li data-l="ko">통신이 끊겼거나, 수동 운전 중이거나, 고장 또는 작업을 막는 알람이 있거나, 자기 위치를 모르는 로봇은 움직이지 않습니다.</li>
+<li data-l="en">A robot that is out of contact, in manual mode, faulty or holding an alarm that blocks work, or unsure of its position is not moved.</li>
+<li data-l="ko">맡은 일이 있는 로봇은 서 있어도 대상이 아닙니다. 그때는 돌아가기(TP-06)나 물러나기(TP-01)가 맡습니다.</li>
+<li data-l="en">A robot that has work is not moved, even while standing. Going around (TP-06) or giving way (TP-01) handles that case.</li>
+<li data-l="ko">지도를 바꿀 준비를 하는 동안과 관제를 멈추는 동안에는 비켜 세우지 않습니다.</li>
+<li data-l="en">No robot is moved aside while a map change is being prepared or the fleet manager is stopping.</li>
+<li data-l="ko">안전 감지 영역에 걸려 선 로봇 앞의 쉬는 로봇을 비키는 기능은 코드에 있지만, 시뮬레이터 주행에서 아직 확인하지 못했습니다.</li>
+<li data-l="en">Code exists to move an idle robot that sits in the safety sensor area of a stopped robot, but no simulated run has confirmed it yet.</li>
+</ul>
+<h3 data-l="ko">비용과 위험</h3>
+<h3 data-l="en">Cost and risk</h3>
+<ul>
+<li data-l="ko">쉬던 로봇이 예고 없이 움직입니다. 근처에서 일하는 사람은 이를 알아야 합니다.</li>
+<li data-l="en">A resting robot starts moving without notice. People working nearby need to know this.</li>
+<li data-l="ko">비켜 간 로봇은 원래 자리로 돌아오지 않습니다. 다음 일이 원래 자리 쪽이면 그만큼 더 달립니다.</li>
+<li data-l="en">The moved robot does not come back. If its next work is near the old spot, it drives the distance again.</li>
+<li data-l="ko">대기 자리가 모자라 다른 지점에 세우면 거기서 또 길을 막아 다시 움직일 수 있습니다. 「대기 자리로만」 설정은 이를 막지만, 비키지 못하는 경우가 늘어납니다.</li>
+<li data-l="en">When waiting spots run out and another spot is used, the robot may block a route again and move once more. The “waiting spots only” setting prevents this, but then more robots cannot be moved.</li>
+</ul>
+</div>
+</section>
+</main>
+
+<script src="kit/figure.js"></script>
+<script>
+(function(){
+var S=PK.stage({
+nodes:{M0:[0,0],M1:[4,0],M2:[8,0],M3:[12,0],S:[8,-4],W:[8,4]},
+links:[["M0","M1"],["M1","M2"],["M2","M3"],["S","M2"],["M2","W","two"]],
+labels:{M2:[-24,-22],M3:[24,-22],S:[26,5],W:[38,5]}});
+var T=PK.t;
+var WAY=["M0","M1","M2","M3"];
+function base(){return S.graph()+S.parking("W")+S.text("W",T("대기 자리","Waiting spot"),{dy:-28,cls:"nid"})}
+function idle(){return S.text("M2",T("쉼","Idle"),{dx:40,dy:-22,c:"b"})}
+function waiting(){return base()+S.hold("M1","a")+S.hold("M2","b")+S.waits("M1","M2",60)+
+ S.text([6,0],T("A가 B를 기다림","A waits for B"),{dy:-42,c:"bad"})+idle()+
+ S.robot("M1","a","A",{wait:1})+S.robot("M2","b","B")}
+
+var steps=[
+[["B는 M2로, A는 M3으로 갑니다","B heads to M2, A heads to M3"],
+ ["두 대가 차례로 일을 받았습니다. A의 길은 M2를 지납니다.","The two robots get work one after the other. A's route goes through M2."],
+ function(){return S.svg(base()+S.path(WAY,"a",-7)+S.path(["S","M2"],"b")+S.robot("M0","a","A")+S.robot("S","b","B"),T("A와 B의 처음 길","First routes of A and B"))}],
+[["B는 쉬고, A는 M1에서 멈춥니다","B rests, A stops at M1"],
+ ["B는 일을 마쳤고 다음 일이 없습니다. 관제는 B가 선 지점으로 A를 보내지 않습니다.","B has finished and has no next work. The fleet manager does not send A onto the spot where B stands."],
+ function(){return S.svg(waiting(),T("A가 M1에서 B를 기다림","A waits at M1 for B"))}],
+[["B가 쉬는 로봇인지 확인합니다","Check that B is really idle"],
+ ["맡은 작업, 충전, 가던 이동이 없고 일을 받을 수 있는 상태여야 합니다. 누군가 기다릴 때만 움직이며, 방금 일을 받은 로봇은 건드리지 않습니다.","It must have no task, charging or trip under way, and be able to take work. It is moved only when someone is waiting, and never right after it got new work."],
+ function(){return S.svg(waiting(),T("B는 맡은 일이 없음","B has nothing to do"))}],
+[["비킬 자리를 고릅니다","Pick a place to go"],
+ ["A의 길 밖에 있고 비어 있는 가장 가까운 대기 자리를 고릅니다. 빈 대기 자리가 없으면 기본 설정에서는 다른 지점도 씁니다.","The nearest free waiting spot off A's route is chosen. If none is free, the default setting also allows other spots."],
+ function(){return S.svg(base()+S.hold("M1","a")+S.hold("M2","b")+S.resv("W","b")+S.path(["M2","W"],"b")+S.robot("M1","a","A",{wait:1})+S.robot("M2","b","B"),T("B가 갈 대기 자리 W","Waiting spot W chosen for B"))}],
+[["B가 비켜섭니다","B moves aside"],
+ ["대기 자리로 가는 보통 이동입니다. 이 길에 또 다른 쉬는 로봇이 있으면 그 로봇도 비켜 세웁니다.","This is an ordinary trip to a waiting spot. If another idle robot is in this trip's way, it is moved aside too."],
+ function(){return S.svg(base()+S.hold("W","b")+S.hold("M1","a")+S.resv("M2","a")+S.path(["M1","M2","M3"],"a",-7)+S.robot("M1","a","A")+S.robot("W","b","B"),T("B가 W로 비켜섬","B has moved to W"))}],
+[["A가 지나갑니다","A passes"],
+ ["M2가 비었으므로 A는 M3까지 갑니다.","M2 is free, so A drives on to M3."],
+ function(){return S.svg(base()+S.hold("M3","a")+S.hold("W","b")+S.robot("M3","a","A")+S.robot("W","b","B")+S.text("M3",T("도착","Arrived"),{dy:46,c:"ok"}),T("A가 M3에 도착","A has arrived at M3"))}],
+[["B는 W에 남습니다","B stays at W"],
+ ["원래 자리로 돌아오지 않습니다. 새 일이 생기면 그때 받습니다. 비켜 가는 도중에 생긴 일도 받을 수 있습니다.","It does not return to M2. It takes new work when some appears, even while it is still on its way aside."],
+ function(){return S.svg(base()+S.hold("W","b")+S.robot("W","b","B")+S.robot("M3","a","A"),T("B가 W에서 다음 일을 기다림","B waits at W for its next work"))}]
+];
+PK.stepper("fig-step",steps);
+PK.onLang(function(){
+document.getElementById("fig-problem").innerHTML=S.svg(waiting(),T("쉬는 B 때문에 A가 멈춤","A is stopped by the idle robot B"));
+document.getElementById("fig-limit").innerHTML=S.svg(S.graph(["W"])+S.hold("M1","a")+S.hold("M2","b")+S.waits("M1","M2",60)+idle()+
+ S.deadlock([1,-2],T("비킬 자리 없음 · 사람이 풀어야 함","Nowhere to go: needs a person"))+
+ S.robot("M1","a","A",{wait:1})+S.robot("M2","b","B"),T("대기 자리가 없어 B가 비키지 못함","With no waiting spot, B cannot move aside"));
+});
+})();
+</script>
+</body>
+</html>

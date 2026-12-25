@@ -167,11 +167,11 @@ fn a_robot_that_has_yet_to_answer_its_work_is_not_moved_aside() {
         .flat_map(|m| m.dag().tasks())
         .map(|t| t.id().as_uuid())
         .collect();
-    core.set_awaited_answers(sent.iter().copied().collect());
+    core.set_awaited_answers(sent.iter().map(|task| (*task, named)).collect());
     core.push_idle_blockers(&robots, &HashSet::new());
     assert!(!core.wait_moves.contains_key(&named), "its answer is due");
 
-    core.set_awaited_answers(HashSet::new());
+    core.set_awaited_answers([].into());
     core.dispatch_unanswered(sent[0], named);
     core.push_idle_blockers(&robots, &HashSet::new());
     assert!(!core.wait_moves.contains_key(&named), "no answer came");

@@ -722,7 +722,7 @@ fn a_charging_robot_is_let_go_only_for_work_it_would_take() {
         let (mission, tasks) = nav_mission_to("M");
         core.submit_mission(mission).unwrap();
         if awaited {
-            core.set_awaited_answers([tasks].into());
+            core.set_awaited_answers([(tasks, Uuid::new_v4())].into());
         }
         core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, soc, vec![])]);
         core.charge_assignments[&robot].stage == ChargeStage::Releasing
@@ -751,7 +751,7 @@ fn work_awaiting_its_robots_answer_takes_no_other_robot() {
     let (second, behind) = nav_mission_to("M");
     core.submit_mission(first).unwrap();
     core.submit_mission(second).unwrap();
-    core.set_awaited_answers([sent].into());
+    core.set_awaited_answers([(sent, answering)].into());
     let decision = core.begin_tick(&[
         charge_input(answering, 0.0, 0.0, false, 0.9, vec![]),
         charge_input(free, 0.0, 0.0, true, 0.9, vec![]),
@@ -1407,6 +1407,42 @@ fn a_robot_that_would_reach_its_charger_too_low_stands_trip_late_until_it_arrive
         standing(&core, CHARGE_TRIP_LATE_CODE, robot).is_none(),
         "arrived"
     );
+}
+
+/// A trip the fleet's side called off with no note of why is still wanted, and says nothing
+/// of the charger: it goes out again, to the same one.
+#[test]
+fn a_trip_the_fleet_called_off_and_forgot_goes_out_again() {
+    for error in [
+        probe_fleet_interface::ROUTE_UNKNOWN,
+        probe_fleet_interface::CANCELLED,
+    ] {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.finish_tick();
+        let cycle = core.charge_assignments.get_mut(&robot).unwrap();
+        cycle.stage = ChargeStage::EnRoute;
+        let (trip, charger) = (cycle.nav_task, cycle.charger.clone());
+        core.read_back.insert(trip, 0);
+        let let_go = RobotTaskEvent::TaskFailed {
+            robot_id: robot,
+            task_id: trip,
+            attempt: 0,
+            error: error.to_owned(),
+            door: None,
+            handshake: None,
+        };
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, false, 0.2, vec![let_go])]);
+        core.finish_tick();
+        assert!(
+            standing(&core, CHARGE_FAILED_CODE, robot).is_none(),
+            "{error}"
+        );
+        let cycle = &core.charge_assignments[&robot];
+        assert_eq!(cycle.charger, charger, "{error}");
+        assert_ne!(cycle.nav_task, trip, "{error}");
+    }
 }
 
 /// A robot sent round to its charger is judged by the way round it drives,
@@ -2291,6 +2327,81 @@ fn a_robot_low_on_its_charger_charges_where_it_stands() {
     ));
 }
 
+/// People moved a robot off its charger before it took the charge: the charger is free
+/// again and the robot is sent to one from where it is. Nudged at the contacts, or on the
+/// charge already, it keeps its cycle.
+#[test]
+fn a_robot_moved_off_before_it_charges_lets_its_charger_go() {
+    for (x, takes, keeps) in [
+        (12.0, false, false),
+        (19.5, false, true),
+        (12.0, true, true),
+    ] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+        let charge = d.dispatches[0].task_uuid;
+        assert_eq!(d.dispatches[0].spec.task_type, "charge");
+        core.finish_tick();
+        let mut moved = charge_input(robot, x, 0.0, true, 0.2, vec![]);
+        moved.reported_executing = takes.then_some(charge);
+        core.begin_tick(std::slice::from_ref(&moved));
+        core.finish_tick();
+        let cycle = core.charge_assignments.get(&robot);
+        let kept = cycle.is_some_and(|c| c.charge_task == charge);
+        assert_eq!(kept, keeps, "at {x}, charging {takes}");
+        if keeps {
+            continue;
+        }
+        let mut sent = Vec::new();
+        for _ in 0..3 {
+            sent.extend(core.begin_tick(std::slice::from_ref(&moved)).dispatches);
+            core.finish_tick();
+        }
+        let kinds: Vec<_> = sent.iter().map(|d| d.spec.task_type.as_str()).collect();
+        assert!(kinds.contains(&"navigate"), "driven there again: {kinds:?}");
+        assert!(!kinds.contains(&"charge"), "{kinds:?}");
+    }
+}
+
+/// A charge at a charger the fleet commands says which node the charger stands on. The
+/// robot may last have passed another.
+#[test]
+fn a_charge_names_the_node_of_its_charger() {
+    let mut core = charge_core();
+    let robot = Uuid::new_v4();
+    let d = core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.2, vec![])]);
+    let node = core.world.as_ref().unwrap().nearest_node_id(20.0, 0.0);
+    let target = d.dispatches[0].spec.target.as_ref().map(TaskBinding::place);
+    assert!(node.is_some());
+    assert_eq!(target, node);
+}
+
+/// A robot that ends its charge by itself charged enough if it has what the fleet was
+/// charging it to: it may charge no fuller. Short of that the charge failed.
+#[test]
+fn a_charge_the_robot_ends_is_done_at_the_fleets_target() {
+    for (battery, done) in [(0.9, true), (0.7, false)] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let (_, charge) = charging_at_any(&mut core, robot);
+        let ended = RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: charge,
+            error: probe_fleet_interface::CHARGE_ENDED.to_owned(),
+            handshake: None,
+            attempt: 0,
+        };
+        core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, battery, vec![ended])]);
+        let completed = event_names(&core).contains(&"ChargingCompleted");
+        assert_eq!(completed, done, "at {battery}");
+        let failed = standing(&core, CHARGE_FAILED_CODE, robot).is_some();
+        assert_eq!(failed, !done, "at {battery}");
+        assert_eq!(dock_status(&core), ChargerStatus::Available);
+    }
+}
+
 /// Of two free chargers, a robot standing on one charges on that one, though
 /// the other comes first.
 #[test]
@@ -3006,7 +3117,11 @@ fn a_charger_the_fleet_works_is_commanded_as_before() {
     let d2 = core.begin_tick(&[charge_input(robot, 21.0, 0.0, true, 0.2, vec![arrived])]);
     assert_eq!(dock_status(&core), ChargerStatus::Charging);
     assert_eq!(d2.dispatches[0].spec.equipment, None);
-    assert_eq!(d2.dispatches[0].spec.target, None);
+    assert_eq!(
+        d2.dispatches[0].spec.target,
+        Some(TaskBinding::node("B")),
+        "the charger's node, and not its port"
+    );
 }
 
 /// A charger whose port has the robot run a protocol the world carries no
@@ -3103,6 +3218,31 @@ fn a_robot_unfit_for_the_charger_is_not_sent_to_it() {
     assert_eq!(d.dispatches.len(), 1);
     assert_eq!(dock_status(&core), ChargerStatus::Reserved);
     assert!(standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_none());
+}
+
+/// A charger the fleet commands is no use to a robot that says it cannot charge when told
+/// to: it would stand there refusing, and keep the charger from the others.
+#[test]
+fn a_robot_that_says_it_cannot_charge_is_not_sent_to_a_commanded_charger() {
+    use probe_fleet_interface::CONTRACT_VERSION;
+    let fitted = || vec![capability::CHARGE_CONTACTOR];
+    // A roster that leaves it out is right about the robot, and sends it nowhere either.
+    for (on_roster, announced, goes) in [
+        (true, vec![], false),
+        (false, vec![], false),
+        (true, fitted(), true),
+    ] {
+        let mut core = charge_core();
+        let robot = Uuid::new_v4();
+        let mut input = charge_input(robot, 0.0, 0.0, true, 0.2, vec![]);
+        if on_roster {
+            input.capabilities.add(capability::CHARGE_CONTACTOR);
+        }
+        let d = core.begin_tick(&[handed_over(input, CONTRACT_VERSION, &announced)]);
+        assert_eq!(d.dispatches.len(), usize::from(goes), "{:?}", d.dispatches);
+        let held = standing(&core, CHARGE_HELD_UNFIT_CODE, robot).is_some();
+        assert_eq!(held, !goes);
+    }
 }
 
 /// The fit is judged on what the robot announced it has fitted, not on the
@@ -4223,7 +4363,7 @@ fn a_robot_sent_to_charge_just_before_a_restart_is_let_drive_after_it() {
         handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
             CONTRACT_VERSION,
-            &[],
+            &[capability::CHARGE_CONTACTOR],
         )
     };
     let d = before.begin_tick(&[at(0.0, true)]);
@@ -4266,7 +4406,7 @@ fn a_robot_driving_by_releases_to_charge_has_its_release_taken_up_across_a_resta
         handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
             CONTRACT_VERSION,
-            &[],
+            &[capability::CHARGE_CONTACTOR],
         )
     };
     let d = before.begin_tick(&[at(0.0, true)]);
@@ -4316,7 +4456,7 @@ fn a_full_report_driving_to_charge_keeps_its_drive_across_a_restart() {
         let mut input = handed_over(
             charge_input(robot, x, 0.0, available, 0.2, vec![]),
             CONTRACT_VERSION,
-            &[],
+            &[capability::CHARGE_CONTACTOR],
         );
         input.capabilities.add(capability::FULL_FIDELITY_STATE);
         input
