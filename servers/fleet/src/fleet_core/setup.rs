@@ -92,6 +92,7 @@ impl FleetCore {
             turn_wait_next: 0,
             releases: HashMap::new(),
             unheard: HashSet::new(),
+            unplaced: HashSet::new(),
             said_on: HashMap::new(),
             unheard_ways: HashMap::new(),
             unheard_since_restart: HashMap::new(),

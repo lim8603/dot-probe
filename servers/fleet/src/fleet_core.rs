@@ -446,10 +446,10 @@ impl RouteRelease {
 /// The way a robot may be driving with no route held for it: the route, the task it is
 /// for and the furthest index let go. Its task ended while it was not heard, while
 /// it last said it was on it, or before it said whether it took it, and it may not have
-/// heard it end and drives on to the end of what it was let drive; or the fleet was
-/// restarted, and what the robot was let drive is read back before the robot is heard.
-/// Node holds keep that way until the robot is heard and no longer runs the task. See
-/// ADR-103.
+/// heard it end and drives on to the end of what it was let drive; or it did not say where
+/// it is, having stopped anywhere on that way; or the fleet was restarted, and what the
+/// robot was let drive is read back before the robot is heard. Node holds keep that way
+/// until the robot is heard to say where it is and no longer runs the task. See ADR-103.
 ///
 /// The try and what the route was sent with name it: a restart takes it back for the
 /// robot that still drives it. A row written without them names no try of an order's
@@ -482,6 +482,9 @@ struct HeldForLedger {
 #[derive(Debug)]
 struct ReleaseStep {
     robot: Uuid,
+    /// The robot is not believed where it says it is: it is let no further than it was,
+    /// and asks for nothing.
+    unsure: bool,
     held: Vec<String>,
     window: usize,
     /// Whether the window reaches past a row of nodes the robot may not stand
@@ -2416,6 +2419,8 @@ pub struct FleetCore {
     releases: HashMap<Uuid, RouteRelease>,
     /// The robots not heard from as the latest tick began.
     unheard: HashSet<Uuid>,
+    /// The robots heard by then that do not say where they stand, or are not believed.
+    unplaced: HashSet<Uuid>,
     /// The task each robot last said it is on ([`RobotInput::said_on`]): as the latest tick
     /// began, or in an answer that has come since.
     said_on: HashMap<Uuid, Uuid>,

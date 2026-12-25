@@ -548,6 +548,7 @@ impl WorldContext {
         }
         ReleaseStep {
             robot: input.robot_id,
+            unsure: input.placing.unsure.is_some(),
             held,
             window,
             row,

@@ -315,6 +315,40 @@ async fn a_robot_heard_again_on_its_way_is_believed_at_once() {
     }
 }
 
+/// A robot drives on out of reach to the end of what it was let, and is started again there.
+/// It comes back without its work, and does not find its pose. It stands somewhere on that
+/// way, and nobody else is let onto it, the fleet started anew by then or not.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_comes_back_lost_keeps_the_way_it_was_let_drive() {
+    for restarted in [false, true] {
+        let log = Log::new();
+        let robot = ours_at(ELSEWHERE, &log);
+        let (mut bench, other) = both_known(Arc::new(robot.clone()), log).await;
+        bench.may_give_up = true;
+        sent(&mut bench, "O-1", &robot, "X");
+        let under_way = |_: &Bench| robot.standing().0 > ELSEWHERE.0 + 0.5;
+        bench.until(PATIENCE, "it is under way", under_way).await;
+        robot.lose_reach();
+        let there = |_: &Bench| (robot.standing().0 - FAR.0).abs() < 0.3;
+        bench.until(PATIENCE, "it drives on", there).await;
+        robot.power_cut();
+        bench.pass(Duration::from_secs(1)).await;
+        robot.regain_reach();
+        robot.power_on_off_the_map();
+        let back = |_: &Bench| robot.heard().is_some_and(|h| h.executing_task.is_empty());
+        bench.until(PATIENCE, "it is back", back).await;
+        bench.pass(Duration::from_secs(5)).await;
+        if restarted {
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(1)).await;
+            bench.start_fleet().await;
+            bench.pass(Duration::from_secs(5)).await;
+        }
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(2)).await;
+    }
+}
+
 /// The robots are on the broker before what the ledger holds is read back, as with a ledger
 /// reached late. One that waits for its place to be believed is measured by what the ledger
 /// says of it then, and one believed by then is not doubted for it.
