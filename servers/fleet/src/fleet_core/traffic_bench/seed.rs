@@ -562,7 +562,18 @@ fn starts(site: &Site, dice: &mut Dice, at_wait_nodes: bool) -> Vec<String> {
             }
         })
         .collect();
-    dice.shuffle(&mut free);
+    // Few wait nodes take some models, and others may have taken them all: drawn again.
+    loop {
+        dice.shuffle(&mut free);
+        if let Some(taken) = seated(site, free.clone(), at_wait_nodes) {
+            return taken;
+        }
+    }
+}
+
+/// The first of `free` each robot may start at, robot by robot; `None` when one is left
+/// with none.
+fn seated(site: &Site, mut free: Vec<&RouteNode>, at_wait_nodes: bool) -> Option<Vec<String>> {
     let mut taken: Vec<&RouteNode> = Vec::new();
     for (_, model, _) in &site.seed.robots {
         let fits = |n: &RouteNode| {
@@ -573,13 +584,10 @@ fn starts(site: &Site, dice: &mut Dice, at_wait_nodes: bool) -> Vec<String> {
                 (t.position.x - n.position.x).hypot(t.position.y - n.position.y) >= START_APART_M
             })
         };
-        let at = free
-            .iter()
-            .position(|n| fits(n))
-            .expect("a node to start at");
+        let at = free.iter().position(|n| fits(n))?;
         taken.push(free.remove(at));
     }
-    taken.into_iter().map(|n| n.id.clone()).collect()
+    Some(taken.into_iter().map(|n| n.id.clone()).collect())
 }
 
 fn pick(site: &Site, number: u64) -> Picked {
