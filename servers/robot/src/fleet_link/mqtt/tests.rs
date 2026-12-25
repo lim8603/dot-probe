@@ -1549,6 +1549,94 @@ fn past_a_door_the_robot_waits_for_automatic_and_drives_on() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// A cancel of a task whose path past a door the runtime refused for the switch ends it
+/// there, however close to the refusal it comes: the robot, back on automatic, does not
+/// drive a task the fleet has cancelled.
+#[test]
+fn a_cancel_after_a_path_past_a_door_was_refused_ends_the_task() {
+    use crate::fleet_link::tests::{Offer as _, door, interrupt, ready, row, task, through_doors};
+    use probe_device::SwitchPosition::{Automatic, Manual};
+    use probe_robot::{RobotModeState, RuntimeEvent};
+    use prost::Message as _;
+    for with_the_refusal in [true, false] {
+        let told = format!("with the refusal: {with_the_refusal}");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+        runtime
+            .block_on(process.send_command(ControlCommand::Initialize))
+            .unwrap();
+        started(&runtime, &process);
+        let on = row("f1");
+        let mut link = ready(&on);
+        let job = match link.offer(&through_doors(
+            &["B", "C", "D"],
+            &[door("door-1", "B", "C", "RF")],
+            &on.0,
+        )) {
+            crate::fleet_link::Dispatch::Take(job) => *job,
+            other => panic!("expected the task taken, got {other:?}"),
+        };
+        let leg = &job.doors[0];
+        link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
+        link.begin_door(job.run).unwrap();
+        assert!(link.door_passed(job.run));
+
+        let mut feed = feed_of(&process, Keeps::default());
+        let mut actual = process.async_handle.duty_rx.clone();
+        let read = tokio::sync::watch::Sender::new(*actual.borrow());
+        feed.duty = read.subscribe();
+        let (relay, relayed) = tokio::sync::broadcast::channel(64);
+        feed.events = relayed;
+        let seat = seat_on(link, feed);
+        let mut events = process.async_handle.subscribe_events();
+        let turn = |position| process.async_handle.set_operating_switch(position).unwrap();
+        let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
+
+        let ended = runtime.block_on(async {
+            turn(Manual);
+            actual.wait_for(|d| !d.mode.is_automatic()).await.unwrap();
+            let mut unsettled = None;
+            let drive = seat.drive_past_door(job.run, leg, &mut unsettled);
+            let relaying = async {
+                loop {
+                    let event = events.recv().await.unwrap();
+                    let refused = matches!(event, RuntimeEvent::NavigationRefused { .. });
+                    if refused {
+                        read.send_modify(|d| d.mode = RobotModeState::Manual);
+                        if with_the_refusal {
+                            seat.on_interrupt(&cancel).await;
+                        }
+                    }
+                    let _ = relay.send(event);
+                    if refused && !with_the_refusal {
+                        // The link has read the refusal and waits by now.
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        seat.on_interrupt(&cancel).await;
+                    }
+                }
+            };
+            let ended = async {
+                tokio::select! {
+                    ended = drive => ended.map_err(|e| e.error),
+                    () = relaying => unreachable!(),
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(3), ended).await
+        });
+        let ended = ended.unwrap_or_else(|_| panic!("{told}: the cancelled task still waits"));
+        if with_the_refusal {
+            assert_eq!(ended, Err(CANCELLED.to_owned()), "{told}");
+        } else {
+            assert_eq!(ended, Ok(false), "{told}: the cancel ended it");
+        }
+        turn(Automatic);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(process.async_handle.duty_rx.borrow().task, None, "{told}");
+        runtime.block_on(process.shutdown()).unwrap();
+    }
+}
+
 /// A path the robot's own emergency stop ended says so: named as dropped, the
 /// fleet would count it as the robot failing its work when it hears of it late.
 #[test]
