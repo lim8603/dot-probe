@@ -487,17 +487,26 @@ fn people_taking_the_robot_out_of_automatic_stop_the_charge_and_get_the_robot() 
     assert!(!robot.charge_closed);
 }
 
-/// A switch not heard from is nobody taking the robot over: the charge goes on, and
-/// people who do take it over while it is unheard get the robot once it is read.
+/// A switch not heard from is nobody taking the robot over: the charge goes on to the
+/// full, and only the drive out waits until the switch reads automatic again. People
+/// who do take it over while it is unheard get the robot once it is read.
 #[test]
 fn a_mode_not_known_does_not_stop_the_charge_as_people_do() {
     let (mut robot, step, link) = at_charger();
+    let mut waited = 0;
     let run = charge(&mut robot, &step, &link, |r, _, powered| {
         if powered == 10 {
             r.duty.mode = RobotModeState::Unknown;
+        } else if powered >= FILLS_IN && !r.charge_closed && waited < 30_000 {
+            waited += 1;
+            assert_eq!(r.legs.len(), 1, "it waits at the charger");
+            if waited == 30_000 {
+                r.duty.mode = RobotModeState::Automatic;
+            }
         }
     });
     assert_eq!(run.result, Ok(()));
+    assert_eq!(waited, 30_000, "it waited as long as the switch was silent");
     assert_eq!(run.work.stopped(), None);
     assert!(run.powered >= FILLS_IN, "charged to the full");
     assert_eq!(robot.legs.len(), 2, "in and out");

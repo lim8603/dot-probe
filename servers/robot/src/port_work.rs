@@ -68,7 +68,17 @@
 //!   still cannot tell by [`SENSE_WAIT_MS`] fails the work as the robot's own action;
 //!   one fallen silent is waited for under its comm-loss alarm.
 //!
-//! See ADR-085.
+//! # The robot off automatic
+//!
+//! The runtime refuses a path off automatic and stands on the one it drives, going on
+//! once the robot is back. So a drive ordered meanwhile is not sent, and one refused as
+//! the switch turned is sent again: neither is a drive the robot could not carry out.
+//! People turning the switch have every motor of the robot, the fork's lift on the way in
+//! among them, which stops for them and is brought back to its height before the robot
+//! drives on. What a transfer does then is the executor's to say
+//! ([`probe_handshake::executor`]).
+//!
+//! See ADR-018 and ADR-085.
 
 use crate::dock_marker::DockMarker;
 use crate::layout_store::Dock;
@@ -79,8 +89,8 @@ use probe_fleet_interface::equipment::{
 };
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_handshake::{
-    ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, StepAction, TransferCommand,
-    dispatch,
+    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Progress, Report, StepAction,
+    TransferCommand, dispatch,
 };
 use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
@@ -89,7 +99,7 @@ use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, St
 use probe_robot::steer_check::{SteerOutcome, SteerUnconfirmed};
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotRunState,
+    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotModeState, RobotRunState,
     WorkStage,
 };
 use probe_runtime::attachment_runtime::{Answered, AttachmentCommand, AttachmentEnds};
@@ -454,15 +464,27 @@ struct Drive {
     to: DriveTo,
     path: Uuid,
     since: u64,
-    /// The runtime has taken the path up.
-    taken_up: bool,
-    /// The path's lateness past [`DRIVE_TAKE_UP_MS`] is logged.
-    late_told: bool,
+    /// How far the runtime has taken the path up.
+    take_up: TakeUp,
     /// The path was sent and the runtime has not been seen to end it: it may run,
     /// or wait in the command queue to run later. Sending a path succeeds once it
     /// is queued, so a path not seen yet is no path not sent.
     may_run: bool,
     progress: Progress,
+}
+
+/// How far the runtime has taken a drive's path up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TakeUp {
+    /// Sent, not taken up yet; or a drive with no path.
+    Sent,
+    /// Not taken up within [`DRIVE_TAKE_UP_MS`], which is logged; still waited for.
+    LateTold,
+    /// Taken up.
+    TakenUp,
+    /// Refused for the switch, turned while the path waited in the command queue: the
+    /// robot never set off on it, and it is sent again on automatic.
+    OffAutomatic,
 }
 
 /// A transfer order being carried out.
@@ -550,10 +572,26 @@ struct ForkWork {
     under_way: bool,
     /// Since when the robot has waited at the entry node for the lift.
     waiting_since: Option<u64>,
-    /// It waits there, held on its path.
+    /// It is held on its path for the lift, there or after people let go of it.
     holding: bool,
+    /// People took the robot over on the drive in, and the lift with it.
+    let_go: LetGo,
     /// Where the lift stood short of its height, not yet reported for the alarm.
     short: Option<Shortfall>,
+}
+
+/// What people taking the robot over did to the fork's lift on the drive in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LetGo {
+    /// Nothing: it goes to its height as the robot drives.
+    No,
+    /// They have the robot, and the lift is yet to be told to stop.
+    Stopping,
+    /// They have the robot, the lift stopped.
+    Stopped,
+    /// The robot is back on automatic, held where it stands until the lift, which they
+    /// may have moved, is at its height again.
+    Returning,
 }
 
 /// Where a fork's lift was found short of its height.
@@ -611,6 +649,7 @@ impl PortWork {
                     under_way: false,
                     waiting_since: None,
                     holding: false,
+                    let_go: LetGo::No,
                     short: None,
                 })
             }
@@ -930,7 +969,8 @@ impl PortWork {
                 id: t.order,
                 progress: t.progress,
             }),
-            emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            full_stop: !sensed.duty.fault.is_clear(),
+            mode: mode_of(sensed.duty.mode),
             charge_contactor: sensed.charge_contactor,
         }
     }
@@ -1001,7 +1041,11 @@ impl PortWork {
             commands.cancel_navigation |= std::mem::take(&mut drive.may_run);
         }
         match out.drive {
-            Some(order) if self.drive.is_none_or(|d| d.order != order.id) => {
+            Some(order)
+                if self
+                    .drive
+                    .is_none_or(|d| d.order != order.id || d.take_up == TakeUp::OffAutomatic) =>
+            {
                 self.take_drive(order.id, order.kind, sensed, &mut commands);
             }
             Some(_) => {}
@@ -1091,6 +1135,10 @@ impl PortWork {
         let short = fork.short.take();
         commands.lift_short = short.is_some();
         commands.fork.stop = short == Some(Shortfall::WayIn);
+        if fork.let_go == LetGo::Stopping {
+            fork.let_go = LetGo::Stopped;
+            commands.fork.stop = true;
+        }
         // A model may grade the alarm below a stop. A drive in that failed on the
         // lift has its path and its lift stopped; one ordered on the very cycle the
         // lift was found short is never sent, nor is the lift moved.
@@ -1206,7 +1254,8 @@ impl PortWork {
     }
 
     /// Takes up drive order `order` to `to`: the path to start once the drive in
-    /// has checked the upstream, or the order failed or done with nothing moved.
+    /// has checked the upstream and the robot is on automatic, or the order failed or
+    /// done with nothing moved. Off automatic the runtime would refuse the path.
     fn take_drive(
         &mut self,
         order: u32,
@@ -1225,8 +1274,7 @@ impl PortWork {
             to,
             path: Uuid::nil(),
             since: now,
-            taken_up: false,
-            late_told: false,
+            take_up: TakeUp::Sent,
             may_run: false,
             progress,
         };
@@ -1251,6 +1299,7 @@ impl PortWork {
             Verdict::Go if sensed.left => {
                 self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
             }
+            Verdict::Go if !sensed.duty.mode.is_automatic() => {}
             Verdict::Go => {
                 commands.navigate = Some(self.start_drive(order, to, now));
                 // A drive in that must wait for the lift holds the robot before its
@@ -1382,6 +1431,7 @@ impl PortWork {
                 fork.under_way = false;
                 fork.waiting_since = None;
                 fork.holding = false;
+                fork.let_go = LetGo::No;
                 fork.short = None;
                 self.lift = Some(fork.come_in_mm);
             }
@@ -1391,8 +1441,7 @@ impl PortWork {
             to,
             path,
             since: now,
-            taken_up: false,
-            late_told: false,
+            take_up: TakeUp::Sent,
             may_run: true,
             progress: Progress::Running,
         });
@@ -1448,10 +1497,21 @@ impl PortWork {
         let Some(drive) = &mut self.drive else {
             return;
         };
-        if drive.progress != Progress::Running {
+        if drive.progress != Progress::Running || drive.take_up == TakeUp::OffAutomatic {
             return;
         }
         if sensed.dropped.contains(&drive.path) {
+            if drive.take_up != TakeUp::TakenUp
+                && !sensed.missed.contains(&drive.path)
+                && !sensed.duty.mode.is_automatic()
+            {
+                drive.may_run = false;
+                drive.take_up = TakeUp::OffAutomatic;
+                if drive.to == DriveTo::Dock {
+                    self.on_dock = false;
+                }
+                return;
+            }
             // Missing the stop in the dock is a docking outside its tolerance, which
             // backs out to try again; anything else that drops the drive blocks it.
             drive.progress = Progress::Failed(
@@ -1465,20 +1525,31 @@ impl PortWork {
             return;
         }
         let completed = sensed.completed.contains(&drive.path);
-        // Taken up and let go again, though it may never have been seen in the
+        let stopped = sensed.stopped.contains(&drive.path);
+        // A stop took the robot at the end of its way in: it stands docked as far as
+        // its pose tells, and is not to work the port. One taken at the end of the way
+        // out is out all the same.
+        if stopped && !completed && drive.to == DriveTo::Dock {
+            drive.progress = Progress::Failed(ActionFailure::Blocked);
+            drive.may_run = false;
+            return;
+        }
+        // Let go for a stop, it was taken up, though it may never have been seen in the
         // runtime.
-        drive.taken_up |= sensed.stopped.contains(&drive.path);
-        if sensed.duty.task == Some(drive.path) {
-            drive.taken_up = true;
-        } else if completed || drive.taken_up {
+        let runs = sensed.duty.task == Some(drive.path);
+        if runs || stopped {
+            drive.take_up = TakeUp::TakenUp;
+        }
+        let taken_up = drive.take_up == TakeUp::TakenUp;
+        if !runs && (completed || taken_up) {
             drive.may_run = false;
         }
         drive.progress = if completed
             // The completion was missed, but the robot rests where the path ended.
             // Only a tolerance can say so: without one, a path dropped short of its
             // goal looks the same.
-            || (drive.taken_up
-                && sensed.duty.task != Some(drive.path)
+            || (taken_up
+                && !runs
                 && sensed.duty.run == RobotRunState::Idle
                 && self.tolerance.is_some()
                 && within(sensed.pose, goal, self.tolerance))
@@ -1488,15 +1559,14 @@ impl PortWork {
             } else {
                 Progress::Done
             }
-        } else if drive.taken_up && sensed.duty.task != Some(drive.path) {
+        } else if taken_up && !runs {
             // Dropped without completing.
             Progress::Failed(ActionFailure::Blocked)
         } else {
-            if !drive.taken_up
-                && !drive.late_told
+            if drive.take_up == TakeUp::Sent
                 && sensed.now_ms.saturating_sub(drive.since) >= DRIVE_TAKE_UP_MS
             {
-                drive.late_told = true;
+                drive.take_up = TakeUp::LateTold;
                 tracing::warn!(
                     "port work: path {} not taken up by the runtime within {DRIVE_TAKE_UP_MS} ms, \
                      still waiting",
@@ -1542,6 +1612,12 @@ impl PortWork {
     /// sent it: before that it still shows the command before's, a fault a release
     /// has cleared among them. A lift that does not take the command up at all fails
     /// the drive in as the robot's own action. See ADR-108.
+    ///
+    /// People taking the robot over take its lift too: it is told to stop as the robot
+    /// stands. Back on automatic it is sent to its height again, from wherever it is by
+    /// then, and the robot is held until it is there, as on the way in it no longer
+    /// keeps up; one not there by the model's wait fails the drive in. A switch that
+    /// cannot be read is nobody's hand on the lift, which goes on to its height.
     fn watch_fork(&mut self, sensed: &Sensed<'_>) {
         let near_m = self.way.near_m;
         let dock = self.way.dock;
@@ -1558,12 +1634,27 @@ impl PortWork {
             fork.waiting_since = None;
             return;
         };
+        if sensed.duty.mode.is_taken_over() {
+            if !matches!(fork.let_go, LetGo::Stopping | LetGo::Stopped) {
+                fork.let_go = LetGo::Stopping;
+            }
+        } else if fork.let_go == LetGo::Stopped && sensed.duty.mode.is_automatic() {
+            fork.let_go = LetGo::Returning;
+            fork.waiting_since = None;
+            self.lift = Some(fork.come_in_mm);
+            fork.holding = true;
+            return;
+        }
+        if matches!(fork.let_go, LetGo::Stopping | LetGo::Stopped) {
+            fork.holding = true;
+            return;
+        }
         if !answers {
             if silent {
                 tracing::warn!("fork: the lift has not taken up the height sent it");
                 drive.progress = Progress::Failed(ActionFailure::Blocked);
             } else {
-                fork.holding = !fork.under_way;
+                fork.holding = !fork.under_way || fork.let_go == LetGo::Returning;
             }
             return;
         }
@@ -1574,12 +1665,18 @@ impl PortWork {
             drive.progress = Progress::Failed(ActionFailure::Blocked);
             return;
         }
-        fork.under_way |= fork.fork.leave_within_mm.is_none_or(|within| {
-            sensed
-                .lift_mm
-                .is_some_and(|mm| (mm - fork.come_in_mm).abs() <= within)
-        });
-        if fork.under_way {
+        if fork.let_go == LetGo::Returning && fork.at(sensed.lift_mm, fork.come_in_mm) {
+            fork.let_go = LetGo::No;
+            fork.under_way = true;
+        }
+        let returning = fork.let_go == LetGo::Returning;
+        fork.under_way |= !returning
+            && fork.fork.leave_within_mm.is_none_or(|within| {
+                sensed
+                    .lift_mm
+                    .is_some_and(|mm| (mm - fork.come_in_mm).abs() <= within)
+            });
+        if fork.under_way && !returning {
             fork.waiting_since = None;
             let near = (sensed.pose.x - dock.x).hypot(sensed.pose.y - dock.y) <= near_m;
             if !near || fork.at(sensed.lift_mm, fork.come_in_mm) {
@@ -1597,7 +1694,7 @@ impl PortWork {
                 return;
             }
             tracing::warn!(
-                "fork: the lift stands at {:?} mm, not within {:?} mm of {} mm, after {} ms at the entry node",
+                "fork: the lift stands at {:?} mm, not within {:?} mm of {} mm, after the robot was held {} ms for it",
                 sensed.lift_mm,
                 fork.fork.leave_within_mm,
                 fork.come_in_mm,
@@ -2050,6 +2147,17 @@ fn approach(dock: &Dock, at: Pose, model: &DockingModel) -> Option<Waypoint> {
             speed_limit: None,
         })
     })
+}
+
+/// Who moves the robot in `mode`, for the handshake executor.
+pub(crate) const fn mode_of(mode: RobotModeState) -> Mode {
+    if mode.is_automatic() {
+        Mode::Automatic
+    } else if mode.is_taken_over() {
+        Mode::People
+    } else {
+        Mode::Unknown
+    }
 }
 
 /// Whether `pose` stands at `goal` within `tolerance`; anywhere does without one.

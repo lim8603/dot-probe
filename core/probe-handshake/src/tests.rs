@@ -17,8 +17,8 @@ use probe_fleet_interface::equipment::{
 use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
-    ANSWER_ROUND_TRIP_MS, ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order,
-    Outputs, PAUSE_LIMIT_MS, Payload, Phase, Progress, Report, TransferCommand,
+    ANSWER_ROUND_TRIP_MS, ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Mode,
+    Order, Outputs, PAUSE_LIMIT_MS, Payload, Phase, Progress, Report, TransferCommand,
 };
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
 use crate::sim::{Scenario, SimEquipment};
@@ -181,6 +181,8 @@ struct World {
     transfer_report: Option<Report>,
     docks: u32,
     estop: bool,
+    /// Who moves the robot: off automatic its drives stand still, and none starts.
+    mode: Mode,
     events: Vec<Event>,
     max_transferring: bool,
 }
@@ -203,6 +205,7 @@ impl World {
             transfer_report: None,
             docks: 0,
             estop: false,
+            mode: Mode::Automatic,
             events: Vec::new(),
             max_transferring: false,
         }
@@ -262,8 +265,17 @@ impl World {
         if let Some(order) = out.drive
             && order.id != self.drive_seen
         {
-            self.drive_seen = order.id;
-            self.drive = Some((order.id, order.kind, 3));
+            if self.mode == Mode::Automatic {
+                self.drive_seen = order.id;
+                self.drive = Some((order.id, order.kind, 3));
+            } else if order.kind != DriveTo::Dock {
+                // The runtime refuses it; a drive in is held back by whoever sends it.
+                self.drive_seen = order.id;
+                self.drive_report = Some(Report {
+                    id: order.id,
+                    progress: Progress::Failed(ActionFailure::Blocked),
+                });
+            }
         }
         if let Some(order) = out.transfer
             && self.transfer_report.is_none_or(|r| r.id != order.id)
@@ -290,7 +302,9 @@ impl World {
     /// Moves the robot and the payload on by one cycle.
     fn advance(&mut self) {
         self.now += TICK_MS;
-        if let Some((id, to, left)) = self.drive {
+        if let Some((id, to, left)) = self.drive
+            && self.mode == Mode::Automatic
+        {
             if left == 0 {
                 let progress = if to == DriveTo::Dock {
                     self.docks += 1;
@@ -351,7 +365,8 @@ impl World {
             own_load: Some(self.own_load()),
             drive: self.drive_report,
             transfer: self.transfer_report,
-            emergency_stop: self.estop,
+            full_stop: self.estop,
+            mode: self.mode,
             charge_contactor: None,
         }
     }
@@ -716,7 +731,8 @@ fn first_receive_cycle(ex: &mut Executor, events: &mut Vec<Event>) -> Inputs {
         own_load: Some(false),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     assert_eq!(ex.step(&input, events).step, Some(0));
@@ -820,7 +836,8 @@ fn an_active_low_plan_inverts_at_the_lines() {
         own_load: Some(false),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     let out = ex.step(&inputs, &mut events);
@@ -944,7 +961,8 @@ fn a_request_without_the_rest_of_the_branchs_expectation_is_not_yet_an_answer() 
         own_load: Some(false),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     ex.step(&input, &mut events);
@@ -1039,7 +1057,8 @@ fn run_sim_timed(
             own_load: Some(!material.load(Ordering::Acquire)),
             drive: drive_report,
             transfer: transfer_report,
-            emergency_stop: false,
+            full_stop: false,
+            mode: Mode::Automatic,
             charge_contactor: None,
         };
         let out = ex.step(&inputs, &mut events);
@@ -1254,7 +1273,8 @@ fn dock_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
         own_load: Some(false),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     let mut out = ex.step(&input, &mut events);
@@ -1760,7 +1780,8 @@ fn equipment_asking_for_the_other_way_fails_at_once_and_is_not_retried() {
         own_load: Some(true),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     ex.step(&input, &mut events);
@@ -1809,7 +1830,8 @@ fn a_direction_mismatch_is_not_retried_even_with_both_sensors_at_their_start() {
         own_load: Some(false),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     ex.step(&input, &mut events);
@@ -2100,7 +2122,8 @@ fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bo
         own_load: Some(true),
         drive: None,
         transfer: None,
-        emergency_stop: false,
+        full_stop: false,
+        mode: Mode::Automatic,
         charge_contactor: None,
     };
     let mut out = ex.step(&input, &mut events);
@@ -2200,3 +2223,4 @@ fn simulated_equipment_catches_up_with_a_robot_that_passed_a_step_unseen() {
 mod charge;
 mod door;
 mod signal_less;
+mod taken_over;

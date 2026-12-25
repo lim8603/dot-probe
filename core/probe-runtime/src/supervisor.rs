@@ -9,6 +9,11 @@
 //! at once they would find no heartbeat between them and take a thread that runs for
 //! a stalled one. It checks once as it wakes and goes on from there, and logs how
 //! late it woke, which tells a host that stalled from a thread that did.
+//!
+//! The time it slept through still counts against a thread that did not beat, as far as
+//! another thread's beats show that the threads could run in it: a check for each whole
+//! period of beats the other made. The clock alone cannot say so, as a host that stood
+//! still passes for a thread that did.
 
 use std::time::Duration;
 
@@ -44,6 +49,37 @@ struct MonitoredThread {
     heartbeat: Heartbeat,
     last_count: u64,
     stall_count: u32,
+    /// The most beats seen between two checks made on time; `0` before any.
+    beats_a_check: u64,
+}
+
+impl MonitoredThread {
+    /// How many checks' worth of its beats the thread made since the last check, now
+    /// that it has beaten `current` times.
+    fn checks_beaten(&self, current: u64) -> u64 {
+        self.beats_since(current)
+            .checked_div(self.beats_a_check)
+            .unwrap_or(0)
+    }
+
+    /// The beats since the last check; `0` for a thread not checked yet.
+    const fn beats_since(&self, current: u64) -> u64 {
+        if self.last_count == u64::MAX {
+            0
+        } else {
+            current.saturating_sub(self.last_count)
+        }
+    }
+}
+
+/// How many checks a thread with no beat since the last one missed in the `slept` since
+/// then: this one, or as many as `others`, the most checks' worth of beats another
+/// thread made meanwhile, up to the whole `period`s slept.
+fn checks_missed(slept: Duration, period: Duration, others: u64) -> u32 {
+    let periods = slept.as_nanos() / period.as_nanos().max(1);
+    u32::try_from(u128::from(others).min(periods))
+        .unwrap_or(u32::MAX)
+        .max(1)
 }
 
 /// Spawn the supervisor as a tokio task.
@@ -66,6 +102,7 @@ pub fn spawn(
             // stall detection during thread warmup.
             last_count: u64::MAX,
             stall_count: 0,
+            beats_a_check: 0,
         })
         .collect();
 
@@ -112,6 +149,8 @@ async fn supervisor_task(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut late_wakes = LateWakes::default();
     let mut due = Instant::now();
+    let mut checked = due;
+    let mut counts = vec![0; monitored.len()];
 
     tracing::info!(
         "Supervisor started (monitoring {} threads, interval={}ms)",
@@ -139,10 +178,24 @@ async fn supervisor_task(
             );
         }
 
-        for thread in &mut monitored {
-            let current = thread.heartbeat.count();
+        let slept = now.duration_since(checked);
+        checked = now;
+        let on_time = slept < period * 3 / 2;
+        // A thread with no beat adds nothing to the most that another made.
+        let mut others = 0;
+        for (thread, count) in monitored.iter().zip(&mut counts) {
+            *count = thread.heartbeat.count();
+            others = others.max(thread.checks_beaten(*count));
+        }
+        let missed = checks_missed(slept, period, others);
+
+        for (thread, &current) in monitored.iter_mut().zip(&counts) {
+            if on_time {
+                let beats = thread.beats_since(current);
+                thread.beats_a_check = thread.beats_a_check.max(beats);
+            }
             if current == thread.last_count {
-                thread.stall_count += 1;
+                thread.stall_count = thread.stall_count.saturating_add(missed);
                 if thread.stall_count >= config.max_stall_count {
                     tracing::error!(
                         "Thread '{}' stalled ({} consecutive misses) — triggering shutdown",
@@ -292,6 +345,85 @@ mod tests {
             (Duration::from_millis(700)..=Duration::from_millis(1_100)).contains(&took),
             "found after {took:?}"
         );
+    }
+
+    /// A supervisor that keeps waking a second late finds a thread that stalls while
+    /// another runs on by its second such wake, not its fifth: the other's beats tell
+    /// that the time passed for the threads too.
+    #[tokio::test(start_paused = true)]
+    async fn a_supervisor_that_keeps_waking_late_finds_a_stalled_thread_by_the_others() {
+        let shutdown = ShutdownSignal::new();
+        let (stalls, runs) = (Heartbeat::new(), Heartbeat::new());
+        let supervising = spawn(
+            SupervisorConfig::default(),
+            vec![
+                ("stalls".into(), stalls.clone()),
+                ("runs".into(), runs.clone()),
+            ],
+            shutdown.clone(),
+        );
+        for _ in 0..50 {
+            stalls.beat();
+            beating(&runs, 10).await;
+        }
+
+        let from = Instant::now();
+        while !shutdown.is_triggered() && from.elapsed() < Duration::from_secs(10) {
+            for _ in 0..100 {
+                runs.beat();
+            }
+            tokio::time::advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            from.elapsed() <= Duration::from_secs(2),
+            "found after {:?}",
+            from.elapsed()
+        );
+        supervising.await.unwrap();
+    }
+
+    /// A process that stood still and goes on stops no robot, though one thread gets to
+    /// run before the other and before the supervisor looks: a few beats are no sign
+    /// that the time passed for the threads. The other last beat before a check that found
+    /// it silent already.
+    #[tokio::test(start_paused = true)]
+    async fn a_thread_that_runs_first_after_the_process_stood_still_condemns_no_other() {
+        let shutdown = ShutdownSignal::new();
+        let (second, first) = (Heartbeat::new(), Heartbeat::new());
+        let _supervising = spawn(
+            SupervisorConfig::default(),
+            vec![
+                ("second".into(), second.clone()),
+                ("first".into(), first.clone()),
+            ],
+            shutdown.clone(),
+        );
+        for _ in 0..10 {
+            for _ in 0..50 {
+                second.beat();
+                beating(&first, 10).await;
+            }
+            beating(&first, 200).await;
+            for _ in 0..5 {
+                first.beat();
+            }
+            tokio::time::advance(Duration::from_millis(1_200)).await;
+            tokio::task::yield_now().await;
+            assert!(!shutdown.is_triggered());
+        }
+        shutdown.trigger();
+    }
+
+    /// A late wake counts as many checks as another thread's beats fill, but never more
+    /// than the time slept holds nor less than the one it makes.
+    #[test]
+    fn a_late_wake_counts_the_checks_another_threads_beats_fill() {
+        let ms = Duration::from_millis;
+        assert_eq!(checks_missed(ms(1_200), ms(200), 0), 1);
+        assert_eq!(checks_missed(ms(1_200), ms(200), 3), 3);
+        assert_eq!(checks_missed(ms(1_200), ms(200), 9), 6);
+        assert_eq!(checks_missed(ms(210), ms(200), 2), 1);
     }
 
     /// Late wakes are told of at once and then rest: the next word, a rest later,

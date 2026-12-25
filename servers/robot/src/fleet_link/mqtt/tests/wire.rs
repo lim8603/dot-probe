@@ -224,6 +224,91 @@ fn tells_ending(packet: &Packet, topic: &str, task: &str) -> bool {
     })
 }
 
+/// Takes a robot's connection on `stream` until it ends: accepts it, acknowledges what
+/// it subscribes to and tells `heard` every packet.
+fn accept_robot(mut stream: std::net::TcpStream, heard: &mpsc::Sender<Packet>) {
+    use std::io::{Read as _, Write as _};
+    stream.write_all(&[0x20, 2, 0, 0]).unwrap();
+    let mut said: Vec<u8> = Vec::new();
+    let mut chunk = [0; 4096];
+    while let Ok(count @ 1..) = stream.read(&mut chunk) {
+        said.extend_from_slice(&chunk[..count]);
+        let mut left = said.as_slice().into();
+        while let Ok(packet) = Packet::read(&mut left, MAX_PACKET_BYTES) {
+            if let Packet::Subscribe(asked) = &packet {
+                let [high, low] = asked.pkid.to_be_bytes();
+                let count = u8::try_from(asked.filters.len()).unwrap();
+                let mut suback = vec![0x90, 2 + count, high, low];
+                suback.resize(suback.len() + usize::from(count), 1);
+                let _ = stream.write_all(&suback);
+            }
+            let _ = heard.send(packet);
+        }
+        said = left.to_vec();
+    }
+}
+
+/// A broker that sends `last` once `go` says so and ends the connection with it, so a
+/// robot reads both at once, then takes the robot's next dial. Returns its port and what
+/// the robot sends on that second connection.
+fn broker_ending_with(
+    last: rumqttc::Publish,
+    go: mpsc::Receiver<()>,
+) -> (u16, mpsc::Receiver<Packet>) {
+    use std::io::Write as _;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (heard, hearing) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut first, _) = listener.accept().unwrap();
+        let taken = first.try_clone().unwrap();
+        std::thread::spawn(move || accept_robot(taken, &mpsc::channel().0));
+        go.recv().unwrap();
+        let mut bytes = [].as_slice().into();
+        last.write(&mut bytes).unwrap();
+        first.write_all(&bytes).unwrap();
+        first.shutdown(std::net::Shutdown::Write).unwrap();
+
+        let (second, _) = listener.accept().unwrap();
+        accept_robot(second, &heard);
+    });
+    (port, hearing)
+}
+
+/// A dispatch that comes with the end of its connection is taken before the robot dials
+/// again: the first frame on the next connection says it is on the task, so a fleet that
+/// starts over never hears the robot free and gives the task to another.
+#[test]
+fn a_dispatch_read_with_the_connections_end_is_in_the_first_frame_of_the_next() {
+    let robot = Uuid::new_v4();
+    let on = layout(100.0);
+    let task = Uuid::new_v4();
+    let mut last = rumqttc::Publish::new(
+        cmd_topic(robot),
+        QoS::AtLeastOnce,
+        drive(task, Uuid::new_v4(), &on.0).encode_to_vec(),
+    );
+    last.pkid = 1;
+    let (go, gone) = mpsc::channel();
+    let (port, hearing) = broker_ending_with(last, gone);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let process = robot_on(&runtime, robot, Some(&on), port);
+    started(&runtime, &process);
+    // Whatever the robot still does to start up is over.
+    std::thread::sleep(Duration::from_millis(300));
+    go.send(()).unwrap();
+
+    let topic = state_topic(robot);
+    let first = loop {
+        let packet = hearing.recv_timeout(PATIENCE).expect("the robot is back");
+        if let Some(frame) = published(&packet, &topic) {
+            break pb::RobotState::decode(frame).unwrap();
+        }
+    };
+    assert_eq!(first.executing_task, task.to_string());
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A task's ending the robot made after it found its link down waits for the broker
 /// and goes out first on the next connection, before the robot announces itself. What
 /// the fleet sent meanwhile is lost: the robot never answers that dispatch.
