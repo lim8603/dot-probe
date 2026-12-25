@@ -29,14 +29,21 @@
 //!
 //! The robot drives only on automatic, and a switch turned away for a while ends no
 //! work: a drive in, out or through waits for automatic, the step's clock stopped, and
-//! so does the first step past the docking. From there until the payload has arrived
-//! the equipment may be moving it, so:
+//! so does the first step past the docking.
+//!
+//! The drive into the dock and the one backing out of it are ordered all the same, and
+//! whoever carries them out waits: it knows whether the robot has to move for them at
+//! all, and one still at the entry node backs out by staying there.
+//!
+//! From the step past the docking until the payload has arrived the equipment may be
+//! moving it, so:
 //!
 //! - **People turning the switch** ([`Mode::People`]) make an operating error: every
 //!   motor of the robot follows their input from then on, and it cannot finish the
 //!   transfer. It stops its device and raises its error signal at once, over the
 //!   lines it holds, for the equipment to stop by, and the run ends as a failure
-//!   during the transfer, whatever the load sensors read.
+//!   during the transfer, whatever the load sensors read. So does one that waits to
+//!   tell whether a transfer that failed moved the payload.
 //! - **A switch that cannot be read** ([`Mode::Unknown`]) is nobody's hand on the
 //!   robot: the transfer goes on to its end.
 //!
@@ -841,7 +848,9 @@ impl Executor {
                 cause,
                 since,
             } => {
-                if self.carry == Carry::Moving
+                if inputs.mode == Mode::People {
+                    self.stop_for_people(inputs, seen, index, events);
+                } else if self.carry == Carry::Moving
                     || inputs.now_ms >= since.saturating_add(MOVE_SETTLE_MS)
                 {
                     self.fail(inputs, seen, index, cause, events);
@@ -1496,16 +1505,11 @@ impl Executor {
     }
 
     /// Drives back to the entry node, if the robot may stand away from it, and
-    /// then does `then`. Off automatic the drive in is called off and the way back
-    /// waits, in [`Self::retreat`].
+    /// then does `then`.
     fn back_out(&mut self, inputs: &Inputs, failure: Failure, then: Then) {
         self.held = HeldStep::default();
         if self.away {
-            if self.may_drive(inputs) {
-                self.order_drive(DriveTo::EntryNode);
-            } else {
-                self.drive = None;
-            }
+            self.order_drive(DriveTo::EntryNode);
         }
         self.state = State::Retreat {
             failure,
@@ -1713,15 +1717,7 @@ impl Executor {
         events: &mut Vec<Event>,
     ) {
         if self.away {
-            let progress = self.drive_progress(inputs);
-            let over = matches!(progress, Some(Progress::Done | Progress::Failed(_)));
-            if !over && !self.may_drive(inputs) {
-                return;
-            }
-            if self.drive.is_none() {
-                return self.order_drive(DriveTo::EntryNode);
-            }
-            match progress {
+            match self.drive_progress(inputs) {
                 Some(Progress::Done) => self.away = false,
                 Some(Progress::Failed(_)) => {
                     self.state = State::Halted;
@@ -1729,10 +1725,11 @@ impl Executor {
                     return;
                 }
                 Some(Progress::Running) | None => {
-                    if inputs.now_ms
-                        >= since
-                            .saturating_add(self.plan.retreat_timeout_ms(self.branch))
-                            .saturating_add(self.held.ms(inputs.now_ms))
+                    if self.may_drive(inputs)
+                        && inputs.now_ms
+                            >= since
+                                .saturating_add(self.plan.retreat_timeout_ms(self.branch))
+                                .saturating_add(self.held.ms(inputs.now_ms))
                     {
                         events.push(Event::TimedOut(failure.step));
                         self.state = State::Halted;

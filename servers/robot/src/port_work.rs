@@ -1299,7 +1299,13 @@ impl PortWork {
             Verdict::Go if sensed.left => {
                 self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
             }
-            Verdict::Go if !sensed.duty.mode.is_automatic() => {}
+            // It waits, but the drive before is given up now: left in the runtime, that
+            // one would go on as the switch turns back.
+            Verdict::Go if !sensed.duty.mode.is_automatic() => {
+                if let Some(before) = self.drive.take_if(|drive| drive.order != order) {
+                    commands.cancel_navigation |= before.may_run;
+                }
+            }
             Verdict::Go => {
                 commands.navigate = Some(self.start_drive(order, to, now));
                 // A drive in that must wait for the lift holds the robot before its
@@ -1547,8 +1553,10 @@ impl PortWork {
         drive.progress = if completed
             // The completion was missed, but the robot rests where the path ended.
             // Only a tolerance can say so: without one, a path dropped short of its
-            // goal looks the same.
+            // goal looks the same. So does one a stop took in the dock, whose event may
+            // come after the fault shows, or never.
             || (taken_up
+                && (drive.to != DriveTo::Dock || sensed.duty.fault.is_clear())
                 && !runs
                 && sensed.duty.run == RobotRunState::Idle
                 && self.tolerance.is_some()

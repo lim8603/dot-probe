@@ -1463,7 +1463,11 @@ impl Seat {
                 }
                 Ok(Driven::Left) => return Ok(false),
                 // Refused for the switch, turned as the path went out.
-                Err(PATH_REFUSED) if !self.on_automatic() => {}
+                Err(PATH_REFUSED) if !self.on_automatic() => {
+                    if self.link().piece_refused(run) {
+                        return Err(Ending::of(CANCELLED));
+                    }
+                }
                 Err(e) => return Err(Ending::of(e)),
             }
         }
