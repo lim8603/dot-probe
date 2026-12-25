@@ -6,10 +6,8 @@
 // not the fixture helpers they call, and a panic in setup is this suite failing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
@@ -42,122 +40,10 @@ mod test_broker;
 
 use test_broker::broker;
 
-/// A TCP relay from a loopback port to a broker, which a test cuts as a wireless
-/// link drops: cutting closes every connection through it and refuses new ones
-/// until it is mended.
-struct Relay {
-    port: u16,
-    cut: Arc<AtomicBool>,
-    /// Whether the next connection is lost just after the broker accepted it.
-    lose_next: Arc<AtomicBool>,
-    through: Arc<Mutex<Vec<TcpStream>>>,
-}
+#[path = "support/relay.rs"]
+mod relay;
 
-/// How long a connection the relay loses stays open after the broker accepted it.
-const LOST_AFTER: Duration = Duration::from_millis(500);
-
-impl Relay {
-    fn to(broker: u16) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let cut = Arc::new(AtomicBool::new(false));
-        let lose_next = Arc::new(AtomicBool::new(false));
-        let through = Arc::new(Mutex::new(Vec::new()));
-        let (cutting, losing, holding) = (
-            Arc::clone(&cut),
-            Arc::clone(&lose_next),
-            Arc::clone(&through),
-        );
-        std::thread::spawn(move || {
-            for robot in listener.incoming().flatten() {
-                if cutting.load(Ordering::Acquire) {
-                    continue;
-                }
-                let Ok(broker) = TcpStream::connect(("127.0.0.1", broker)) else {
-                    continue;
-                };
-                if losing.swap(false, Ordering::AcqRel) {
-                    lose(robot, broker);
-                    continue;
-                }
-                let pipe = |mut from: TcpStream, mut to: TcpStream| {
-                    std::thread::spawn(move || {
-                        let _ = std::io::copy(&mut from, &mut to);
-                        let _ = to.shutdown(Shutdown::Both);
-                    });
-                };
-                pipe(robot.try_clone().unwrap(), broker.try_clone().unwrap());
-                pipe(broker.try_clone().unwrap(), robot.try_clone().unwrap());
-                holding.lock().unwrap().extend([robot, broker]);
-            }
-        });
-        Self {
-            port,
-            cut,
-            lose_next,
-            through,
-        }
-    }
-
-    fn cut(&self) {
-        self.cut.store(true, Ordering::Release);
-        for stream in self.through.lock().unwrap().drain(..) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-    }
-
-    fn mend(&self) {
-        self.cut.store(false, Ordering::Release);
-    }
-
-    /// Mends the relay with the first connection through it lost as a fading link
-    /// loses one: see [`lose`].
-    fn mend_losing_the_first_connection(&self) {
-        self.lose_next.store(true, Ordering::Release);
-        self.mend();
-    }
-}
-
-/// Relays one connection as a link that fades again just after it came back: the
-/// robot's connect reaches the broker and the broker's answer reaches the robot,
-/// but nothing the robot sends after that answer arrives, and the connection
-/// closes [`LOST_AFTER`] the answer.
-fn lose(robot: TcpStream, broker: TcpStream) {
-    use std::io::{Read, Write};
-
-    let answered = Arc::new(AtomicBool::new(false));
-    let (mut from_broker, mut to_robot) = (broker.try_clone().unwrap(), robot.try_clone().unwrap());
-    let answering = Arc::clone(&answered);
-    std::thread::spawn(move || {
-        let mut buf = [0; 4096];
-        while let Ok(n @ 1..) = from_broker.read(&mut buf) {
-            // Set before the robot can read the answer, so all it sends after is lost.
-            answering.store(true, Ordering::Release);
-            if to_robot.write_all(&buf[..n]).is_err() {
-                break;
-            }
-        }
-    });
-    let (mut from_robot, mut to_broker) = (robot.try_clone().unwrap(), broker.try_clone().unwrap());
-    let swallowing = Arc::clone(&answered);
-    std::thread::spawn(move || {
-        let mut buf = [0; 4096];
-        while let Ok(n @ 1..) = from_robot.read(&mut buf) {
-            if !swallowing.load(Ordering::Acquire) && to_broker.write_all(&buf[..n]).is_err() {
-                break;
-            }
-        }
-    });
-    std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !answered.load(Ordering::Acquire) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(LOST_AFTER);
-        let _ = robot.shutdown(Shutdown::Both);
-        let _ = broker.shutdown(Shutdown::Both);
-    });
-}
+use relay::Relay;
 
 fn link_lost(state: &RobotStateUpdated) -> bool {
     state.alarms.iter().any(|a| a.code == "FLEET_LINK_LOST")

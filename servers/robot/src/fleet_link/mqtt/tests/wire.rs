@@ -1,0 +1,592 @@
+//! What the seat keeps on the wire, whatever the robot does: which message goes out
+//! before which, what a drop of the link loses and what waits it out, and how often
+//! the robot is heard. A stand-in for the robot's side of the link copies these.
+
+use prost::Message as _;
+use rumqttc::{Packet, QoS};
+use tokio::sync::watch;
+
+use super::relay::Relay;
+use super::*;
+use crate::fleet_link::mqtt::{LinkEnding, watch_link};
+use crate::kept_frontier::{FrontierFile, take_back};
+use probe_fleet_interface::EMERGENCY_STOP;
+use probe_fleet_interface_conduit::{
+    MAX_PACKET_BYTES, ack_topic, announce_topic, cmd_topic, event_topic, interrupt_ack_topic,
+    state_topic,
+};
+use probe_robot::alarm::codes::FLEET_LINK_LOST;
+
+/// How long a test waits for what must come.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+type Heard = mpsc::Receiver<(String, Vec<u8>)>;
+
+/// The next message on `topic` that `wanted` takes, passing over the rest.
+fn hear<M: prost::Message + Default>(
+    hearing: &Heard,
+    topic: &str,
+    what: &str,
+    wanted: impl Fn(&M) -> bool,
+) -> M {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let (on, payload) = hearing
+            .recv_timeout(left)
+            .unwrap_or_else(|e| panic!("never heard {what}: {e}"));
+        if on == topic {
+            let heard = M::decode(payload.as_slice()).unwrap();
+            if wanted(&heard) {
+                return heard;
+            }
+        }
+    }
+}
+
+/// Waits until `done`.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !done() {
+        assert!(Instant::now() < deadline, "never: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A drive from `A` to `B` of the layout `on`, as the fleet sends it.
+fn drive(task: Uuid, mission: Uuid, on: &BundleNotice) -> pb::DispatchRequest {
+    pb::DispatchRequest {
+        task_id: task.to_string(),
+        task_type: "navigate".into(),
+        mission_id: mission.to_string(),
+        attempt: 1,
+        route: vec!["A".into(), "B".into()],
+        layout: Some(pb::LayoutRef {
+            map: on.map.clone(),
+            hash: on.hash.clone(),
+        }),
+        ..pb::DispatchRequest::default()
+    }
+}
+
+/// The task `event` says the robot ended, with why.
+fn ended(event: &pb::RobotEvent) -> Option<(&str, &str)> {
+    match &event.event {
+        Some(pb::robot_event::Event::TaskFailed(f)) => Some((&f.task_id, &f.error)),
+        _ => None,
+    }
+}
+
+/// Where the first of `sent` that `wanted` takes stands.
+fn place<T>(sent: &[T], what: &str, wanted: impl Fn(&T) -> bool) -> usize {
+    sent.iter()
+        .position(wanted)
+        .unwrap_or_else(|| panic!("{what} was not sent"))
+}
+
+/// A robot started up on its broker through a relay, handed over by the fleet run
+/// `e1` for its boot, on a layout whose `B` stands 100 m from it: a drive there
+/// lasts as long as a test needs.
+struct Linked {
+    robot: Uuid,
+    on: BundleNotice,
+    port: u16,
+    relay: Relay,
+    link: LinkEnding,
+    process: RobotProcess,
+    /// The fleet's side, straight on the broker.
+    fleet: rumqttc::AsyncClient,
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Linked {
+    fn new() -> Self {
+        let port = broker();
+        let relay = Relay::to(port);
+        let robot = Uuid::new_v4();
+        let on = layout(100.0);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (process, link) = {
+            let _inside = runtime.enter();
+            let (process, link) = process_and_link(robot, Some(&on), |_| {});
+            let brokers = Brokers {
+                addrs: vec![("127.0.0.1".to_owned(), relay.port)],
+                tls: None,
+            };
+            let link = spawn(link, feed_of(&process, Keeps::default()), brokers).unwrap();
+            (process, link)
+        };
+        runtime
+            .block_on(process.send_command(ControlCommand::Initialize))
+            .unwrap();
+        started(&runtime, &process);
+        let fleet = fleet_client(&runtime, port);
+        let linked = Self {
+            robot,
+            on: on.0,
+            port,
+            relay,
+            link,
+            process,
+            fleet,
+            runtime,
+        };
+        until("the robot announced itself", || linked.announced_on(0));
+        linked
+    }
+
+    fn overhear(&self, topics: &[&str]) -> Heard {
+        overhear(&self.runtime, self.port, topics)
+    }
+
+    fn send(&self, topic: String, msg: &impl prost::Message) {
+        self.runtime
+            .block_on(
+                self.fleet
+                    .publish(topic, QoS::AtLeastOnce, false, msg.encode_to_vec()),
+            )
+            .unwrap();
+    }
+
+    /// Sends the robot a drive, which it answers whether it takes it or not.
+    fn dispatch(&self) -> Uuid {
+        let task = Uuid::new_v4();
+        self.send(
+            cmd_topic(self.robot),
+            &drive(task, Uuid::new_v4(), &self.on),
+        );
+        task
+    }
+
+    /// Dispatches a drive and waits until the robot is 20 cm on its way: the task's
+    /// worker, which looks every few milliseconds, has seen its path taken up by then.
+    fn driving(&self) -> Uuid {
+        let task = self.dispatch();
+        let motion = &self.process.async_handle.motion_rx;
+        until("the robot drives", || motion.borrow().pose.x > 0.2);
+        task
+    }
+
+    /// Stops the robot by its own emergency stop, which ends the task it is on, and
+    /// waits until its link has that ending.
+    fn stop_itself(&self) {
+        self.runtime
+            .block_on(self.process.send_command(ControlCommand::EmergencyStop))
+            .unwrap();
+        until("the stop ended the task", || {
+            self.link.seat.link().work().is_none()
+        });
+    }
+
+    /// Cuts the link and waits until the robot found it down.
+    fn cut(&self) {
+        self.relay.cut();
+        until("the robot found its link down", || {
+            !*self.link.seat.up.borrow()
+        });
+    }
+
+    /// The packets the robot sent on its connection number `connection`, from 0.
+    fn sent_on(&self, connection: usize) -> Vec<Packet> {
+        let said = self.relay.said();
+        let Some(said) = said.get(connection) else {
+            return Vec::new();
+        };
+        let mut stream = said.as_slice().into();
+        std::iter::from_fn(|| Packet::read(&mut stream, MAX_PACKET_BYTES).ok()).collect()
+    }
+
+    fn announced_on(&self, connection: usize) -> bool {
+        let topic = announce_topic(self.robot);
+        self.sent_on(connection)
+            .iter()
+            .any(|p| published(p, &topic).is_some())
+    }
+
+    fn end(self) {
+        self.runtime.block_on(self.process.shutdown()).unwrap();
+    }
+}
+
+/// What `packet` publishes on `topic`, if it does.
+fn published<'p>(packet: &'p Packet, topic: &str) -> Option<&'p [u8]> {
+    match packet {
+        Packet::Publish(p) if p.topic == topic => Some(p.payload.as_ref()),
+        _ => None,
+    }
+}
+
+/// Whether `packet` tells the fleet on `topic` that `task` ended.
+fn tells_ending(packet: &Packet, topic: &str, task: &str) -> bool {
+    published(packet, topic).is_some_and(|payload| {
+        ended(&pb::RobotEvent::decode(payload).unwrap()).is_some_and(|(of, _)| of == task)
+    })
+}
+
+/// A task's ending the robot made after it found its link down waits for the broker
+/// and goes out first on the next connection, before the robot announces itself. What
+/// the fleet sent meanwhile is lost: the robot never answers that dispatch.
+#[test]
+fn an_ending_made_off_the_broker_goes_out_first_and_a_dispatch_sent_meanwhile_never_arrives() {
+    let linked = Linked::new();
+    let (events, acks) = (event_topic(linked.robot), ack_topic(linked.robot));
+    let commands = cmd_topic(linked.robot);
+    let hearing = linked.overhear(&[&events]);
+    let answers = linked.overhear(&[&acks]);
+    let brokered = linked.overhear(&[&commands]);
+    let task = linked.driving().to_string();
+    hear(&answers, &acks, "the drive taken", |a: &pb::DispatchAck| {
+        a.accepted && a.task_id == task
+    });
+
+    linked.cut();
+    linked.stop_itself();
+    let missed = linked.dispatch().to_string();
+    hear(
+        &brokered,
+        &commands,
+        "the dispatch on the broker",
+        |d: &pb::DispatchRequest| d.task_id == missed,
+    );
+    linked.relay.mend();
+
+    let event = hear(&hearing, &events, "the ending", |_: &pb::RobotEvent| true);
+    assert_eq!(ended(&event), Some((task.as_str(), EMERGENCY_STOP)));
+    until("the robot announced itself again", || {
+        linked.announced_on(1)
+    });
+    let sent = linked.sent_on(1);
+    let announce = announce_topic(linked.robot);
+    let told = place(&sent, "the ending", |p| tells_ending(p, &events, &task));
+    let introduced = place(&sent, "the announcement", |p| {
+        published(p, &announce).is_some()
+    });
+    assert!(told < introduced, "ending {told}, announced {introduced}");
+
+    // The robot answers every dispatch it hears, in order: with the next answer for
+    // one sent now, the one sent while it was away never came.
+    let now = linked.dispatch().to_string();
+    let answer = hear(&answers, &acks, "an answer", |_: &pb::DispatchAck| true);
+    assert_eq!(answer.task_id, now, "not {missed}, sent while it was away");
+    linked.end();
+}
+
+/// A task's ending the robot sent on a link already silent, before it found it down,
+/// is lost and not sent again; the state frames of the next connection still name it.
+#[test]
+fn an_ending_sent_on_a_silent_link_is_lost_and_the_next_frames_name_it() {
+    let linked = Linked::new();
+    let (events, states) = (event_topic(linked.robot), state_topic(linked.robot));
+    let acks = ack_topic(linked.robot);
+    let hearing = linked.overhear(&[&events]);
+    let answers = linked.overhear(&[&acks]);
+    let task = linked.driving().to_string();
+    let told_on = |connection| {
+        linked
+            .sent_on(connection)
+            .iter()
+            .any(|p| tells_ending(p, &events, &task))
+    };
+
+    linked.relay.fade();
+    linked.stop_itself();
+    until("the ending went out on the silent link", || told_on(0));
+    assert!(*linked.link.seat.up.borrow(), "not found down yet");
+    linked.cut();
+    linked.relay.mend();
+    until("the robot announced itself again", || {
+        linked.announced_on(1)
+    });
+
+    // The answer goes out behind all the robot had queued as it came back.
+    let now = linked.dispatch().to_string();
+    hear(&answers, &acks, "the answer", |a: &pb::DispatchAck| {
+        a.task_id == now
+    });
+    assert!(!told_on(1), "the ending is not sent again");
+    assert!(hearing.try_recv().is_err(), "the fleet never heard it");
+    let named = linked.sent_on(1).iter().any(|p| {
+        published(p, &states).is_some_and(|payload| {
+            pb::RobotState::decode(payload)
+                .unwrap()
+                .last_failure
+                .is_some_and(|f| f.task_id == task && f.error == EMERGENCY_STOP)
+        })
+    });
+    assert!(named, "a frame of the new connection names the ending");
+    linked.end();
+}
+
+/// A pause the fleet decided while the robot was off its broker stands the robot by
+/// the handover after it, though that comes from the fleet run the robot already took
+/// a handover from.
+#[test]
+fn a_handover_after_a_drop_pauses_the_robot_though_from_the_same_fleet_run() {
+    let linked = Linked::new();
+    let states = state_topic(linked.robot);
+    linked.cut();
+    linked.relay.mend();
+    until("the robot announced itself again", || {
+        linked.announced_on(1)
+    });
+    let frames = linked.overhear(&[&states]);
+    linked.send(
+        init_topic(linked.robot),
+        &pb::InitRobot {
+            robot_id: linked.robot.to_string(),
+            boot_id: linked.link.seat.boot_id.clone(),
+            fleet_epoch: "e1".into(),
+            paused: true,
+            ..pb::InitRobot::default()
+        },
+    );
+    hear(
+        &frames,
+        &states,
+        "the robot paused",
+        |s: &pb::RobotState| s.paused,
+    );
+    linked.end();
+}
+
+/// On every connection the robot subscribes before it announces itself, and announces
+/// itself again though it is the same boot. Its last state stays on the broker: one
+/// who subscribes while the robot is away still reads it.
+#[test]
+fn a_robot_back_on_its_broker_announces_itself_again_and_its_last_state_stays_there() {
+    let linked = Linked::new();
+    let (announce, states) = (announce_topic(linked.robot), state_topic(linked.robot));
+    let live = linked.overhear(&[&states]);
+    hear(&live, &states, "a state", |_: &pb::RobotState| true);
+    linked.cut();
+    // The robot is away: what a subscriber hears now is what the broker kept.
+    let late = linked.overhear(&[&states]);
+    let kept = hear(&late, &states, "the kept state", |_: &pb::RobotState| true);
+    assert_eq!(kept.boot_id, linked.link.seat.boot_id);
+    linked.relay.mend();
+    until("the robot announced itself again", || {
+        linked.announced_on(1)
+    });
+
+    for connection in [0, 1] {
+        let sent = linked.sent_on(connection);
+        let subscribed = place(&sent, "the subscription", |p| {
+            matches!(p, Packet::Subscribe(_))
+        });
+        let introduced = place(&sent, "the announcement of this boot", |p| {
+            published(p, &announce).is_some_and(|payload| {
+                pb::RobotAnnounce::decode(payload).unwrap().boot_id == linked.link.seat.boot_id
+            })
+        });
+        assert!(
+            subscribed < introduced,
+            "connection {connection}: subscribed {subscribed}, announced {introduced}"
+        );
+    }
+    linked.end();
+}
+
+/// A robot of which nothing changes still reports its state about every second: the
+/// fleet takes one it no longer hears for lost.
+#[test]
+fn a_robot_that_does_nothing_new_still_reports_its_state_every_second() {
+    let linked = Linked::new();
+    let states = state_topic(linked.robot);
+    let frames = linked.overhear(&[&states]);
+    let next = || hear(&frames, &states, "a frame", |_: &pb::RobotState| true);
+    let mut last = next();
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut beats = 0;
+    while Instant::now() < end {
+        let now = next();
+        if !changed(&last, &now) {
+            beats += 1;
+        }
+        last = now;
+    }
+    // Loose, for a host that runs late.
+    assert!(beats >= 3, "{beats} frames in 5 s that said nothing new");
+    linked.end();
+}
+
+/// What waits on `eventloop`'s queue, topic and payload in the order it went in,
+/// taken off it.
+fn queued(eventloop: &mut rumqttc::EventLoop) -> Vec<(String, Vec<u8>)> {
+    eventloop.clean();
+    eventloop
+        .pending
+        .drain(..)
+        .filter_map(|request| match request {
+            rumqttc::Request::Publish(p) => Some((p.topic, p.payload.to_vec())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The answer to a dispatch goes out before the state that shows the robot on the
+/// task. When the task ends, at once by the fleet's emergency stop or by its cancel
+/// once the robot stands, the state that says so goes out before the ending; the
+/// ending an emergency stop makes goes out before the answer to that stop.
+///
+/// No heartbeat runs here: it looks on its own and may put a state ahead of an answer.
+#[test]
+fn an_answer_goes_out_before_the_state_it_led_to_and_an_ending_after_it() {
+    for kind in [
+        pb::InterruptKind::EmergencyStop,
+        pb::InterruptKind::CancelTask,
+    ] {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let robot = Uuid::new_v4();
+        let on = layout(100.0);
+        let (process, link) = {
+            let _inside = runtime.enter();
+            process_and_link(robot, Some(&on), |_| {})
+        };
+        runtime
+            .block_on(process.send_command(ControlCommand::Initialize))
+            .unwrap();
+        started(&runtime, &process);
+        let (seat, mut eventloop) = queued_seat(link, &process, 64);
+        let (states, events) = (state_topic(robot), event_topic(robot));
+        let state = |out: &(String, Vec<u8>)| {
+            (out.0 == states).then(|| pb::RobotState::decode(out.1.as_slice()).unwrap())
+        };
+
+        let task = Uuid::new_v4();
+        let dispatch = drive(task, Uuid::new_v4(), &on.0).encode_to_vec();
+        let task = task.to_string();
+        runtime.block_on(seat.on_dispatch(&dispatch));
+        let out = queued(&mut eventloop);
+        let answered = place(&out, "the answer", |s| s.0 == ack_topic(robot));
+        let shown = place(&out, "the state on the task", |s| {
+            state(s).is_some_and(|s| s.executing_task == task)
+        });
+        assert!(
+            answered < shown,
+            "{kind:?}: answer {answered}, state {shown}"
+        );
+
+        let interrupt = pb::InterruptRequest {
+            request_id: Uuid::new_v4().to_string(),
+            kind: kind.into(),
+            task_id: task.clone(),
+            attempt: 1,
+            ..pb::InterruptRequest::default()
+        };
+        runtime.block_on(seat.on_interrupt(&interrupt.encode_to_vec()));
+        let mut out = queued(&mut eventloop);
+        let deadline = Instant::now() + PATIENCE;
+        while !out.iter().any(|s| s.0 == events) {
+            assert!(Instant::now() < deadline, "{kind:?}: the task never ended");
+            std::thread::sleep(Duration::from_millis(10));
+            out.extend(queued(&mut eventloop));
+        }
+        let shown = place(&out, "the state with the ending", |s| {
+            state(s).is_some_and(|s| s.last_failure.is_some_and(|f| f.task_id == task))
+        });
+        let told = place(&out, "the ending", |s| s.0 == events);
+        assert!(shown < told, "{kind:?}: state {shown}, ending {told}");
+        let answered = place(&out, "the interrupt's answer", |s| {
+            s.0 == interrupt_ack_topic(robot)
+        });
+        if kind == pb::InterruptKind::EmergencyStop {
+            assert!(told < answered, "ending {told}, answer {answered}");
+        }
+        runtime.block_on(process.shutdown()).unwrap();
+    }
+}
+
+/// The mission of a dispatch is handed to the disk before the fleet hears it taken.
+/// The answer waits here on a request queue that is full and never drained.
+#[test]
+fn a_mission_taken_is_kept_before_the_fleet_hears_the_answer() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot = Uuid::new_v4();
+    let on = layout(100.0);
+    let dir = std::env::temp_dir().join(format!("probe-kept-before-answer-{robot}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = FrontierFile::in_dir(&dir);
+    let (process, seat, _eventloop) = {
+        let _inside = runtime.enter();
+        let (process, mut link) = process_and_link(robot, Some(&on), |_| {});
+        let mut feed = feed_of(&process, Keeps::default());
+        feed.kept = Some(Arc::new(take_back(file.clone(), &mut link, |_| {})));
+        let (seat, eventloop) = queued_seat_on(link, feed, 1);
+        (process, seat, eventloop)
+    };
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    seat.client
+        .try_publish("filler", QoS::AtMostOnce, false, Vec::<u8>::new())
+        .unwrap();
+
+    let mission = Uuid::new_v4();
+    let dispatch = drive(Uuid::new_v4(), mission, &on.0).encode_to_vec();
+    let answering = runtime.spawn({
+        let seat = Arc::clone(&seat);
+        async move { seat.on_dispatch(&dispatch).await }
+    });
+    until("the mission is on the disk", || {
+        file.load()
+            .is_some_and(|kept| kept.executing_mission == mission.to_string())
+    });
+    assert!(
+        !answering.is_finished(),
+        "the answer still waits on the request queue"
+    );
+    answering.abort();
+    runtime.block_on(process.shutdown()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A link down for less than three seconds raises no alarm, however soon it drops
+/// again; down for longer it raises `FLEET_LINK_LOST`, lowered once the link is back.
+///
+/// The watch runs on a paused clock, and the safety loop that raises the alarm on the
+/// real one.
+#[test]
+fn a_link_down_for_less_than_three_seconds_raises_no_alarm() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let process = {
+        let _inside = runtime.enter();
+        process_and_link(Uuid::new_v4(), None, |_| {}).0
+    };
+    let control = process.async_handle.sender();
+    // Raises another alarm after what the watch said and waits for it: the safety loop
+    // has read the watch's word by then.
+    let raised = || {
+        control.set_host_memory(Some(probe_robot::AlarmGrade::Danger));
+        memory_alarm_standing(&process, true);
+        let raised = control.standing_now().contains(FLEET_LINK_LOST);
+        control.set_host_memory(None);
+        memory_alarm_standing(&process, false);
+        raised
+    };
+    let paused = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    paused.block_on(async {
+        let (up, seen) = watch::channel(true);
+        tokio::spawn(watch_link(seen, control.clone()));
+        let after = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        after(1).await;
+        for drop in 1..=2 {
+            up.send_replace(false);
+            after(2_900).await;
+            assert!(!raised(), "drop {drop}: down 2.9 s");
+            up.send_replace(true);
+            after(100).await;
+        }
+        up.send_replace(false);
+        after(3_100).await;
+        assert!(raised(), "down 3.1 s");
+        up.send_replace(true);
+        after(1).await;
+        assert!(!raised(), "back");
+    });
+    runtime.block_on(process.shutdown()).unwrap();
+}
