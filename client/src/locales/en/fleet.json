@@ -338,6 +338,7 @@
       "robot_task_mismatch_taken": "The robot reports a task assigned to another robot — check both",
       "robot_task_mismatch_ended_kept": "The robot keeps reporting a task that ended after being told to stop — check it",
       "off_graph": "{{distance}} m off the route network (allowed {{tolerance}} m, nearest node {{nearest}}) — move it onto the network or localize it again",
+      "off_graph_not_localized": "The robot has not found its position for over {{limit_s}} s — the fleet cannot tell where it is, so its work waits and it is given none. Localize it again at the robot, and if it still finds no position, check what keeps it from doing so. Clears by itself once the robot finds its position on the route network",
       "robot_comms_lost": "No report from the robot — check its power and network. Its work waits until it is back",
       "robot_system_reset_refused": "The robot did not take the system reset asked for at its panel and gave no reason — check the robot, then hold the reset button again",
       "robot_system_reset_refused_moving": "The robot did not take the system reset while moving — hold the reset button again once it has stopped",

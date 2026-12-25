@@ -41,6 +41,17 @@ describe('alarmSentence', () => {
     expect(alarmSentence(tOf('en'), 'off_graph', offGraph, 'server text')).toContain('3.2 m off the route network');
   });
 
+  it('words a robot that does not find its position apart from one off the network', () => {
+    const said = { ko: '위치를 찾지 못하고', en: 'has not found its position', zh: '未能确定自身位置' } as const;
+    for (const [lng, words] of Object.entries(said)) {
+      const t = tOf(lng);
+      const lost = alarmSentence(t, 'off_graph', { variant: 'not_localized', limit_s: '30' }, 'server text');
+      expect(lost, lng).toContain(words);
+      expect(lost, lng).toContain('30');
+      expect(alarmSentence(t, 'off_graph', offGraph, 'server text'), lng).not.toContain(words);
+    }
+  });
+
   it('words a robot stranded on a link, naming the node nearest it, in every language', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const text = alarmSentence(tOf(lng), 'robot_stranded_on_link', { nearest: 'N-C3' }, 'server text');
