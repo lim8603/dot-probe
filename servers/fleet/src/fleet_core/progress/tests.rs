@@ -568,6 +568,37 @@ fn a_robot_off_a_node_within_reach_is_brought_back_onto_it() {
     assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
 }
 
+/// The window a person sets for robots not heard since a restart leaves a move
+/// a heard robot came back without to be sent again when it would have been.
+#[test]
+fn the_restart_window_leaves_a_move_a_heard_robot_came_back_without() {
+    for restart_window_ms in [200, 1_800_000] {
+        let mut core = core_with_world();
+        core.set_claim_window_ms(1_000);
+        core.set_restart_claim_window_ms(restart_window_ms);
+        let robot = Uuid::new_v4();
+        let task = Uuid::new_v4();
+        core.wait_moves.insert(
+            robot,
+            ParkMove {
+                task,
+                node: "B".to_owned(),
+                accepted: true,
+                keeps_off_ends: false,
+                aside: false,
+            },
+        );
+        let back = full_fidelity(robot, 0.0);
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        core.clock.advance(900).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        assert_eq!(core.wait_moves[&robot].task, task, "{restart_window_ms}");
+        core.clock.advance(100).unwrap();
+        core.watch_lost_moves(std::slice::from_ref(&back));
+        assert_ne!(core.wait_moves[&robot].task, task, "{restart_window_ms}");
+    }
+}
+
 /// A move of the fleet's own that takes the place of another, here one
 /// sent round robots in its way, gets a claim window of its own: the time
 /// the robot reported nothing of the first does not count against the

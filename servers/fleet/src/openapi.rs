@@ -215,12 +215,13 @@ fn config_retention_get_doc() {}
 fn config_retention_put_doc() {}
 
 /// `GET /config/comms` — how long a robot may stay silent before it reads as
-/// offline, with the accepted range. Any access token reads.
+/// offline or its alarm turns Danger, and the restart claim window, with the
+/// accepted ranges. Any access token reads.
 #[utoipa::path(
     get,
     path = "/config/comms",
     responses(
-        (status = 200, description = "The offline threshold and its range, in seconds.", body = wire::CommsSettings),
+        (status = 200, description = "The comms settings and their ranges.", body = wire::CommsSettings),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
     )
 )]
@@ -376,8 +377,9 @@ fn config_layout_rollout_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_layout_rollout_put_doc() {}
 
-/// `PUT /config/comms` — set the offline threshold. Administrator and above
-/// only; saved to the fleet database first, then applied on the next poll.
+/// `PUT /config/comms` — set the offline threshold, the danger threshold and the
+/// restart claim window. Administrator and above only; saved to the fleet
+/// database first, then applied on the next poll.
 #[utoipa::path(
     put,
     path = "/config/comms",
