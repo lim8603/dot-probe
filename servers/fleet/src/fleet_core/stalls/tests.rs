@@ -3,7 +3,8 @@ use super::super::tests::{
     stall_ticks, standing_across, ticks_in_limit,
 };
 use super::super::{
-    AlarmRecovery, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait, Uuid, WaitKind, ZoneWait,
+    AlarmRecovery, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait, RobotInput, RobotRunState,
+    Uuid, WaitKind, ZoneWait,
 };
 
 /// A robot is not let onto a link across the way another robot was let
@@ -107,6 +108,40 @@ fn a_robot_let_go_as_it_reaches_the_stall_limit_starts_its_watch_over() {
         alarm_on(&core, DRIVE_STALLED_CODE, robot),
         "a whole limit after"
     );
+}
+
+/// A robot people took off automatic while it works at a place or a door waits
+/// for them with its work in hand, and no alarm of its own says so: left there
+/// past the limit, it stalls. One whose mode cannot be read is at its work.
+#[test]
+fn a_robot_left_off_automatic_at_its_work_stalls() {
+    let limit = ticks_in_limit();
+    for (automatic, mode_unsaid) in [(true, false), (false, true), (false, false)] {
+        let (mut core, robot) = stall_core();
+        let at_work = RobotInput {
+            run_state: RobotRunState::Working,
+            automatic,
+            mode_unsaid,
+            ..input(robot, 1.0, 0.0, false)
+        };
+        let inputs = std::slice::from_ref(&at_work);
+        stall_ticks(&mut core, inputs, limit - 1);
+        assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "within it");
+        stall_ticks(&mut core, inputs, 2);
+        assert_eq!(
+            alarm_on(&core, DRIVE_STALLED_CODE, robot),
+            !automatic && !mode_unsaid,
+            "automatic: {automatic}, unsaid: {mode_unsaid}"
+        );
+
+        let back = RobotInput {
+            automatic: true,
+            mode_unsaid: false,
+            ..at_work
+        };
+        stall_ticks(&mut core, &[back], 1);
+        assert!(!alarm_on(&core, DRIVE_STALLED_CODE, robot), "back at work");
+    }
 }
 
 /// A robot held short of another's node stalls with the node and that
