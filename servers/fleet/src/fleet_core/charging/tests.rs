@@ -2778,6 +2778,8 @@ fn two_robots_paused_for_each_other_stand_under_a_warning() {
     );
 
     core.clear_route(b);
+    inputs[1].reported_task = None;
+    inputs[1].reported_executing = None;
     core.begin_tick(&inputs);
     assert_eq!(warning(&core, a), None);
     assert_eq!(warning(&core, b), None);

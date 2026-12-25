@@ -75,6 +75,7 @@ async fn one_on_the_crossing(standing: Arc<dyn BenchRobot>, log: Arc<Log>) -> (B
 
 fn ours_on_the_crossing(log: &Arc<Log>) -> OurRobot {
     let spec = OurSpec {
+        id: Uuid::new_v4(),
         serial: "OUR-01",
         at: FAR,
         lag: Duration::from_millis(100),

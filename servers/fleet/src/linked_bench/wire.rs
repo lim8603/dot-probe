@@ -35,8 +35,18 @@ pub(super) trait BenchRobot: Send + Sync {
     /// either direction is lost, and the port of that run reaches nothing more.
     fn close(&self);
 
+    /// Drives into a dead spot: nothing more gets to or from it, and what is on its way is
+    /// lost.
+    fn lose_reach(&self);
+
+    /// Is in reach again, and connects anew.
+    fn regain_reach(&self);
+
     /// Where the robot really is (m), whatever was heard of it.
     fn standing(&self) -> (f64, f64);
+
+    /// Its charge, 0 to 1: a robot at a charger moves on by it alone.
+    fn charge(&self) -> f64;
 }
 
 /// The two lines between one robot and a fleet run. A message arrives `lag` after

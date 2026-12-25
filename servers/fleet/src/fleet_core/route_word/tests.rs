@@ -1,6 +1,6 @@
 use super::super::tests::{
-    alarm_on, cancels, core_with_world, driving, handed_over, input, node, on_boot, release_grew,
-    restarted_while_driving, sent_to, through_the_ledger, two_way, with_upstream,
+    alarm_on, cancels, core_with_world, driving, forget_route, handed_over, input, node, on_boot,
+    release_grew, restarted_while_driving, sent_to, through_the_ledger, two_way, with_upstream,
 };
 use super::super::{
     CONTRACT_VERSION, FleetCore, HOLD_RESEND_EVERY_MS, HeldRoute, HeldRouteReport, Interrupt,
@@ -71,7 +71,7 @@ fn cause(core: &FleetCore, robot: Uuid) -> Option<String> {
 /// it was sent and says so.
 fn restored_with_no_route(robot: Uuid) -> (FleetCore, Uuid, RobotInput, Vec<String>) {
     let (mut core, task, route) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut driving_on = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     driving_on.route_next = Some(1);
     driving_on.release = Some(ReleaseHeld::dispatched(1));
@@ -549,7 +549,7 @@ fn a_robot_on_a_task_that_says_it_holds_no_route_is_called_off_with_a_route_reco
 fn a_robot_on_a_task_that_says_it_holds_no_route_is_called_off_with_none_recorded() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     says_no_route_and_is_called_off(core, robot, task);
 }
 
@@ -582,7 +582,7 @@ fn a_robot_saying_its_route_and_no_release_is_asked_and_still_called_off() {
 fn a_held_robot_saying_no_release_is_not_resumed_when_its_route_is_asked_for() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let theirs = nodes(&["A", "M", "B"]);
     let frame = |at: RobotInput| {
         let mut at = saying(at, Some(held(1, &theirs)));
@@ -755,7 +755,7 @@ fn before_the_handover_a_drive_with_no_route_recorded_is_not_asked_for_it() {
 fn a_robot_holding_the_route_with_no_nodes_is_not_asked_or_routed() {
     let robot = Uuid::new_v4();
     let (mut core, task, _) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut at_work = handed_over(driving(robot, 5.0, task), CONTRACT_VERSION, &[]);
     at_work.reported_executing = Some(task);
     let at_work = saying(at_work, Some(held(1, &[])));

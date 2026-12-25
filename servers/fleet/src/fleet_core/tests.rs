@@ -1398,6 +1398,12 @@ pub(super) fn restarted_while_driving(robot: Uuid) -> (FleetCore, Uuid, Vec<Stri
     (after, task, route)
 }
 
+/// Leaves restored work as from a ledger that kept no route of it.
+pub(super) fn forget_route(core: &mut FleetCore, task: Uuid) {
+    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    core.unheard_ways.retain(|_, way| way.task != task);
+}
+
 pub(super) fn sent_to(decision: &TickDecision, robot: Uuid, kind: &Interrupt) -> bool {
     decision
         .interrupts
@@ -1409,7 +1415,7 @@ pub(super) fn sent_to(decision: &TickDecision, robot: Uuid, kind: &Interrupt) ->
 /// robot is not localized.
 pub(super) fn held_for_want_of_a_route(robot: Uuid) -> (FleetCore, Uuid, Vec<String>) {
     let (mut core, task, route) = restarted_while_driving(robot);
-    core.find_task_mut(task).unwrap().record_route(Vec::new());
+    forget_route(&mut core, task);
     let mut lost = driving(robot, 0.0, task);
     lost.localized = false;
     assert!(sent_to(&core.begin_tick(&[lost]), robot, &Interrupt::Pause));

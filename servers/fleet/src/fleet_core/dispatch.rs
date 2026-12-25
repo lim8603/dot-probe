@@ -213,10 +213,14 @@ impl FleetCore {
 
     /// The target of the drive `task` that `input`'s robot reports, the route
     /// recorded for it and what that route was sent with: work of a mission
-    /// (`work`) or a move of the fleet's own. A robot that says what route it
-    /// holds drives that one, so a recorded route of another name, or of
-    /// another try, is not given, nor any to a robot that says it holds none:
-    /// the drive then reads as one with none recorded.
+    /// (`work`) or a move of the fleet's own.
+    ///
+    /// The way kept for the robot comes before the route on the task where both are
+    /// of the task's try: a task takes its route up once the robot's answer is in,
+    /// and a fleet that ended before that left the route of an earlier try on it.
+    /// A robot that says what route it holds drives that one, so a route of another
+    /// name, or of another try, is not given, nor any to a robot that says it holds
+    /// none: the drive then reads as one with none recorded.
     fn drive_to_take_back(
         &mut self,
         input: &RobotInput,
@@ -238,15 +242,26 @@ impl FleetCore {
             .held_route
             .as_ref()
             .filter(|_| !self.route_word_waits_for_handover(input));
-        let recorded = match said.map(|said| said.route.as_ref()) {
-            // It does not say, or its word is not judged yet: the recorded
-            // route is taken as the one it was sent.
-            None => recorded,
-            Some(Some(held)) if held.attempt == attempt && held.hash == sent.hash(&recorded) => {
-                recorded
-            }
-            // It holds another route, or says it holds none.
-            Some(_) => Vec::new(),
+        let its_own = |route: &[String], sent: &RouteSent| match said.map(|s| s.route.as_ref()) {
+            // It does not say, or its word is not judged yet: the route is
+            // taken as the one it was sent.
+            None => true,
+            Some(Some(held)) => held.attempt == attempt && held.hash == sent.hash(route),
+            // It says it holds none.
+            Some(None) => false,
+        };
+        let last_sent = self
+            .unheard_ways
+            .get(&input.robot_id)
+            .filter(|way| way.task == task && way.attempt == attempt)
+            .filter(|way| its_own(&way.route, &way.sent));
+        if let Some(way) = last_sent {
+            return Some((target, way.route.clone(), way.sent.clone()));
+        }
+        let recorded = if its_own(&recorded, &sent) {
+            recorded
+        } else {
+            Vec::new()
         };
         Some((target, recorded, sent))
     }

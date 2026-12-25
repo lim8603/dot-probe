@@ -94,7 +94,7 @@ fn lane_with_a_way_round() -> Site {
 /// `A`, `M`, `X` and `K` in a line, `A` further off than a robot drives in the time the
 /// fleet waits for its answer, and across the line at `X` a way from `B` to `C`, all
 /// driven both ways.
-fn crossing() -> Site {
+pub(super) fn crossing() -> Site {
     Site {
         nodes: vec![
             node("A", -20.0, 0.0),
@@ -688,7 +688,7 @@ async fn about_to_cross(charges: bool) -> (Bench, VdaRobot, VdaRobot) {
 /// The upstream orders the other robot from `B` over the crossing. It is not let onto the
 /// crossing while the first may still drive onto it. A first robot out of reach is in
 /// reach again after `out_for`. Returns how near the two came to each other.
-async fn crosses_behind(
+pub(super) async fn crosses_behind(
     bench: &mut Bench,
     first: &VdaRobot,
     other: &VdaRobot,
@@ -765,6 +765,23 @@ async fn restarted_over_the_crossing(gone: &[u64]) {
                 );
             }
         }
+    }
+}
+
+/// A robot stands at its charger for minutes with a task and no way to drive: it is not
+/// taken for one that does not get on.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_charges_is_not_taken_for_stalled() {
+    let (mut bench, first, _) = about_to_cross(true).await;
+    let from = clock::now();
+    while first.charge() < 0.6 {
+        assert!(clock::since(from) < PATIENCE, "it charges");
+        bench.tick().await;
+        let alarms: Vec<_> = bench.fleet().active_alarms().cloned().collect();
+        let stalled = alarms
+            .iter()
+            .any(|a| a.code.as_str() == "robot_drive_stalled");
+        assert!(!stalled, "{alarms:?}");
     }
 }
 
