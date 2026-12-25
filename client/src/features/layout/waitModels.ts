@@ -6,27 +6,14 @@
  * wait zone in use it stands in, else every model. The editor shows the same value the fleet will
  * use, so a site does not trust a setting the fleet reads otherwise.
  */
-import { type OverlayDocument, type OverlayNode, type OverlayZone, type Vertex } from './overlayTypes';
-
-/**
- * Point-in-polygon by ray casting, the same test as probe-world `Polygon::contains_point`, so a
- * node on a zone's edge falls on the side the fleet puts it.
- */
-function inside(x: number, y: number, ring: readonly Vertex[]): boolean {
-  let hit = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, yi] = ring[i];
-    const [xj, yj] = ring[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
-  }
-  return hit;
-}
+import { type OverlayDocument, type OverlayNode, type OverlayZone } from './overlayTypes';
+import { outlineContains } from './zoneArea';
 
 /** The wait zones in use that `node` stands in. */
 function waitZonesOf(doc: OverlayDocument, node: OverlayNode): OverlayZone[] {
   return doc.zones.filter(
     (zone) =>
-      zone.taxonomy === 'wait' && zone.enabled !== false && inside(node.position.x, node.position.y, zone.polygon),
+      zone.taxonomy === 'wait' && zone.enabled !== false && outlineContains(zone.polygon, node.position.x, node.position.y),
   );
 }
 
@@ -50,6 +37,6 @@ export function waitModelsInForce(doc: OverlayDocument, node: OverlayNode): Wait
 /** The nodes inside `zone` that keep a list of their own, and so do not follow the zone's. */
 export function nodesWithOwnWaitModels(doc: OverlayDocument, zone: OverlayZone): OverlayNode[] {
   return doc.nodes.filter(
-    (node) => node.wait_models?.length && inside(node.position.x, node.position.y, zone.polygon),
+    (node) => node.wait_models?.length && outlineContains(zone.polygon, node.position.x, node.position.y),
   );
 }
