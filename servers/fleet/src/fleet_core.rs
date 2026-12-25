@@ -169,6 +169,10 @@ pub struct WorldContext {
     /// Derived: the zones in force no route crosses, with the nodes and links
     /// of the graph above they cover.
     keep_outs: Vec<KeepOut>,
+    /// Derived: by the node they start from, the indices in `keep_outs` of the zones
+    /// a link lies in. A route's every hop is judged each tick, so it is not to be
+    /// looked up zone by zone.
+    kept_from: HashMap<String, Vec<usize>>,
     /// Derived: the two-way lanes of the graph above, which traffic lets be
     /// driven one way at a time.
     lanes: Lanes,

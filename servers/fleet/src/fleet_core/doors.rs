@@ -351,6 +351,18 @@ impl DoorSpan {
 }
 
 impl KeepOut {
+    /// The indices in `zones` of those a link lies in, by the node the link starts
+    /// from.
+    pub(super) fn by_start(zones: &[Self]) -> HashMap<String, Vec<usize>> {
+        let mut by_start: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, zone) in zones.iter().enumerate() {
+            for from in zone.ways.keys() {
+                by_start.entry(from.clone()).or_default().push(i);
+            }
+        }
+        by_start
+    }
+
     /// The zones of `zones` routes keep out of, as they cover `graph`.
     pub(super) fn of(graph: &RouteGraph, zones: &[Zone]) -> Vec<Self> {
         zones

@@ -200,7 +200,6 @@ impl WorldContext {
         let zones_near = Arc::new(crate::zone_grid::ZoneGrid::of(
             zones.iter().chain(&door_zones).map(|z| &z.polygon),
         ));
-        let lanes = Lanes::of(&graph);
         let node_links = links_by_node(&graph);
         let link_speeds = link_speeds(&graph);
         let nearest = Arc::new(crate::node_grid::NodeGrid::of(&graph));
@@ -209,6 +208,7 @@ impl WorldContext {
             design,
             overrides,
             cost_floor: cost_floor(&graph),
+            lanes: Lanes::of(&graph),
             graph,
             nearest,
             links_near,
@@ -222,8 +222,8 @@ impl WorldContext {
             door_zones,
             traffic_boxes,
             zones_near,
+            kept_from: KeepOut::by_start(&keep_outs),
             keep_outs,
-            lanes,
             wait_nodes: Vec::new(),
             node_links,
             link_speeds,
@@ -750,8 +750,10 @@ impl WorldContext {
     ) -> Option<&str> {
         let (from, onto) = (route.get(to.checked_sub(1)?)?, route.get(to)?);
         let (origin, goal) = (route.get(first)?, route.last()?);
-        self.keep_outs
+        self.kept_from
+            .get(from)?
             .iter()
+            .map(|i| &self.keep_outs[*i])
             .find(|keep| {
                 let Some(enters) = keep.ways.get(from).and_then(|onward| onward.get(onto)) else {
                     return false;
