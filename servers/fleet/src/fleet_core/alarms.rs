@@ -640,10 +640,10 @@ impl FleetCore {
     }
 
     /// Stands [`BREAKER_TRIPPED_CODE`] on each tripped robot and lets it down on
-    /// one whose breaker is clear. A silent robot's stands as it is: its breaker
-    /// count lives in its session and says nothing new while it is quiet.
+    /// one whose breaker is clear. A silent robot's too: its breaker count lives in
+    /// its session, where only a person clears it while the robot is quiet.
     pub(super) fn signal_breakers(&mut self, inputs: &[RobotInput]) {
-        for input in inputs.iter().filter(|i| !i.silent) {
+        for input in inputs {
             let text = input.tripped.then(|| {
                 (
                     "the robot failed its work too many times in a row and is given no new \
@@ -662,10 +662,10 @@ impl FleetCore {
     }
 
     /// Stands [`POSITION_IMPLAUSIBLE_CODE`] on each robot whose word on where it is does
-    /// not add up, and lets it down on one whose place is believed again. A silent
-    /// robot's stands as it is.
+    /// not add up, and lets it down on one whose place is believed again, or which a person
+    /// released. A silent robot's stands until then: the doubt is its last word's.
     pub(super) fn signal_place_doubts(&mut self, inputs: &[RobotInput]) {
-        for input in inputs.iter().filter(|input| !input.silent) {
+        for input in inputs {
             let doubt = input.placing.doubt.as_ref();
             let grade = if doubt.is_some_and(|doubt| doubt.lasting) {
                 AlarmGrade::Danger

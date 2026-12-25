@@ -173,6 +173,78 @@ fn a_robot_stopped_for_it_is_given_nothing_until_a_person_has_it() {
     assert!(sent, "it is given work again");
 }
 
+/// A robot stopped for it goes silent, and its alarm stands. Released, that goes with no word
+/// of the robot. One that named work that is not its own keeps the alarm for that alone, which
+/// no release lets go. One that kept ended work is told to stop again once it is heard.
+#[test]
+fn a_robot_released_while_it_is_silent_loses_the_alarm_of_its_move_alone() {
+    for (variant, after) in [
+        ("no_task", None),
+        ("unknown", Some("unknown")),
+        ("ended_kept", None),
+    ] {
+        let mut core = core_with_world();
+        let task = Uuid::new_v4();
+        if variant == "ended_kept" {
+            core.note_ended_tasks([task]);
+        }
+        let mut walk = Walk::idle(core);
+        let robot = walk.robot.robot_id;
+        let says = (variant != "no_task").then_some(task);
+        walk.robot.reported_executing = says;
+        walk.robot.reported_task = says;
+        walk.ticks(STOPPING_GRACE_MS + 5_000);
+        walk.stands();
+        walk.robot.silent = true;
+        walk.ticks(5_000);
+        assert_eq!(walk.mismatch().as_deref(), Some(variant), "silent");
+        let moved = |walk: &Walk| {
+            let mut alarms = walk.core.active_alarms();
+            alarms.any(|a| a.params.contains_key("moved_m"))
+        };
+        assert!(moved(&walk), "{variant}: silent");
+
+        assert!(walk.core.let_stray_go(robot));
+        for _ in 0..3 {
+            let decision = walk.tick();
+            assert!(decision.interrupts.is_empty(), "{variant}: it hears none");
+            assert_eq!(walk.mismatch().as_deref(), after, "{variant}: released");
+            assert!(!moved(&walk), "{variant}: released");
+        }
+        walk.robot.silent = false;
+        let heard = walk.tick();
+        let stop = Interrupt::CancelTask { task_id: task };
+        let stopped = sent_to(&heard, robot, &stop);
+        assert_eq!(stopped, variant == "ended_kept", "{variant}");
+        assert_eq!(walk.mismatch().as_deref(), after, "{variant}: heard");
+        assert!(!walk.is_caught(), "{variant}");
+    }
+}
+
+/// A silent robot that said it is on work that is not its own keeps the alarm of that, held for
+/// a move of its own or not: what the fleet has of it by then is not the robot's word.
+#[test]
+fn a_silent_robots_alarm_about_its_work_stays_as_it_was() {
+    for held in [false, true] {
+        let mut walk = Walk::idle(core_with_world());
+        if held {
+            walk.ticks(10_000);
+        }
+        walk.stands();
+        assert_eq!(walk.is_caught(), held);
+        let task = Some(Uuid::new_v4());
+        walk.robot.reported_executing = task;
+        walk.robot.reported_task = task;
+        walk.tick();
+        assert_eq!(walk.mismatch().as_deref(), Some("unknown"));
+        walk.robot.silent = true;
+        walk.robot.reported_executing = None;
+        walk.robot.reported_task = None;
+        walk.tick();
+        assert_eq!(walk.mismatch().as_deref(), Some("unknown"), "{held}");
+    }
+}
+
 /// What a handover says of the pause stands too: the robot lets go of one it does not name.
 #[test]
 fn a_robot_stopped_for_it_is_handed_over_paused() {

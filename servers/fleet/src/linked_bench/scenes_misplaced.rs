@@ -566,3 +566,54 @@ async fn a_new_robot_is_not_believed_for_what_it_said_before_a_restart() {
     bench.pass(Duration::from_secs(20)).await;
     assert!(!settling(&bench, robot.id()), "it held for a minute");
 }
+
+/// A person releases a robot whose word is not believed while it is out of reach, the fleet
+/// started anew by then or not. The alarm goes at once and stays gone, through another start
+/// too, and the robot does its work as it is heard again.
+#[tokio::test(start_paused = true)]
+async fn a_robot_released_out_of_reach_is_not_doubted_again() {
+    for (which, restarted) in [(0, false), (1, false), (0, true), (1, true)] {
+        let case = format!("{which}, started anew: {restarted}");
+        let log = Log::new();
+        let first = &Standing::both(&log)[which];
+        let robot = first.robot();
+        let (mut bench, _) = both_known(Arc::clone(&robot), log).await;
+        for _ in 0..3 {
+            first.says_it_is_at(Some(ELSEWHERE));
+            first.is_heard_at(&mut bench, ELSEWHERE).await;
+            first.says_it_is_at(None);
+            first.is_heard_at(&mut bench, FAR).await;
+        }
+        robot.lose_reach();
+        if restarted {
+            bench.pass(Duration::from_secs(1)).await;
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(1)).await;
+            bench.start_fleet().await;
+        }
+        bench.pass(Duration::from_secs(20)).await;
+        let danger = Some((AlarmGrade::Danger, "jumped".to_owned()));
+        assert_eq!(accused(&bench, robot.id()), danger, "{case}");
+
+        let released = bench.fleet().release_breaker(robot.id()).await;
+        released.expect("there is something to release");
+        bench.pass(Duration::from_secs(1)).await;
+        for _ in 0..10 {
+            bench.tick().await;
+            assert_eq!(accused(&bench, robot.id()), None, "{case}");
+            let kept = bench.ledger.fleet_state(robot.id(), "place_doubt");
+            assert_eq!(kept, None, "{case}");
+        }
+        let again = bench.fleet().release_breaker(robot.id()).await;
+        again.expect_err("nothing holds it any more");
+        bench.cut_fleet();
+        bench.pass(Duration::from_secs(1)).await;
+        bench.start_fleet().await;
+        robot.regain_reach();
+        sent(&mut bench, "O-1", &*robot, "A");
+        bench
+            .until(PATIENCE, "it does its work", |b| b.is_completed("O-1"))
+            .await;
+        assert_eq!(accused(&bench, robot.id()), None, "{case}");
+    }
+}
