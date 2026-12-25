@@ -40,9 +40,9 @@ use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_event, failed_reply, init_topic, interrupt_ack_topic,
-    interrupt_topic, load_aboard_from_pb, pb, refused_reply, robot_mqtt_options,
-    route_report_event, state_topic, sync_topic, unsupported_reply, written_reply,
-    wrong_controller_reply,
+    interrupt_topic, load_aboard_from_pb, pb, read_before_the_end, refused_reply,
+    robot_mqtt_options, route_report_event, state_topic, sync_topic, unsupported_reply,
+    written_reply, wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -2010,6 +2010,10 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
     let receiving = Arc::clone(&seat);
     tokio::spawn(async move {
         let topics = Topics::of(robot);
+        let received = |p: rumqttc::Publish| {
+            receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
+            let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
+        };
         let mut next = 1 % addrs.len();
         loop {
             let polled = eventloop.poll().await;
@@ -2024,13 +2028,14 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                     let _ = inbox.send(Inbound::Connected);
                 }
                 Ok(Event::Incoming(Packet::Publish(_))) if closing => {}
-                Ok(Event::Incoming(Packet::Publish(p))) => {
-                    receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
-                    let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
-                }
+                Ok(Event::Incoming(Packet::Publish(p))) => received(p),
                 Ok(_) => {}
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
+                    // Ahead of the drop, as they came.
+                    read_before_the_end(&mut eventloop)
+                        .into_iter()
+                        .for_each(received);
                     if up.send_replace(false) {
                         let _ = inbox.send(Inbound::Dropped(Instant::now()));
                     }
