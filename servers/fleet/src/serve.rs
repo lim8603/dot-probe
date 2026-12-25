@@ -1675,7 +1675,7 @@ async fn apply_command(
         ServerCommand::UnreadableOrders(orders) => runtime.note_unreadable_orders(orders),
         ServerCommand::BootQuarantine(decision) => runtime.note_boot_quarantine(decision),
         ServerCommand::Quarantine { orders, reply } => {
-            let _ = reply.send(runtime.quarantine_for_ledger(&orders));
+            let _ = reply.send(runtime.quarantine_for_ledger(&orders).await);
         }
         command @ (ServerCommand::SoftwareUpdateInstalled { .. }
         | ServerCommand::SoftwareUpdateSettled { .. }) => {

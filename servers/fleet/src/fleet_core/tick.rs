@@ -130,6 +130,17 @@ impl FleetCore {
         interrupts
     }
 
+    /// Settles the work taken away and the held work by what this tick's reports say of it,
+    /// and ends the orders the upstream withdrew that nothing is left to wait for. A held
+    /// robot's load is read first: it says where the payload of an order ending now is.
+    /// Returns the interrupts to deliver.
+    fn settle_work_taken_away(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut interrupts = self.settle_withdrawals(inputs);
+        self.learn_load_of_holds(inputs);
+        interrupts.extend(self.end_withdrawn_holds(inputs));
+        interrupts
+    }
+
     /// Decision half of a tick (ADR-015): advance the clock, fold robot
     /// events into the mission domain (Reconcile), arbitrate per-hop traffic for
     /// robots already en route, then allocate ready tasks to available robots
@@ -199,8 +210,7 @@ impl FleetCore {
         self.apply_task_events(inputs);
         self.fail_tripped_robots_work(inputs);
         let mut stop_interrupts = self.end_updates_on_stop();
-        stop_interrupts.extend(self.settle_withdrawals(inputs));
-        self.learn_load_of_holds(inputs);
+        stop_interrupts.extend(self.settle_work_taken_away(inputs));
         let resumed = self.watch_holds(inputs);
         self.signal_order_holds();
         lap.end(Phase::CoreEvents);

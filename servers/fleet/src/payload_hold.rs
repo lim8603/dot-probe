@@ -157,6 +157,15 @@ pub struct Hold {
     /// call ([`EvidenceGrade`]).
     #[serde(default)]
     pub resumable: bool,
+    /// The upstream has withdrawn the order since. It ends by itself once the robot is
+    /// off the work: until then the robot may finish the step it was told to stop, and
+    /// with it move the payload.
+    #[serde(default)]
+    pub withdrawn: bool,
+    /// The robot was on the work, or not heard, when last asked for that. How its step
+    /// ended may come a tick behind the state that shows it off the work.
+    #[serde(skip)]
+    pub word_to_come: bool,
 }
 
 impl Hold {

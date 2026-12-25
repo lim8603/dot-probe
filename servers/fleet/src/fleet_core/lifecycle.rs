@@ -104,6 +104,9 @@ impl FleetCore {
             // A quarantined mission may hold no robot.
             if !hold.robot.is_nil() {
                 self.mission_robot.insert(mission, hold.robot);
+                if hold.withdrawn {
+                    self.await_word_of(hold.robot);
+                }
             }
             self.held.insert(mission, hold);
         }

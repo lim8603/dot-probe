@@ -3183,10 +3183,18 @@ impl FleetRuntime {
         }
     }
 
-    /// Quarantine the orders the runs before kept dying with; returns how many
-    /// missions it held.
-    pub fn quarantine_orders(&mut self, orders: &[Uuid]) -> usize {
-        orders.iter().map(|o| self.core.quarantine_order(*o)).sum()
+    /// Quarantine the orders the runs before kept dying with, and tell the robots
+    /// at work on them to stop; returns how many missions it held.
+    pub async fn quarantine_orders(&mut self, orders: &[Uuid]) -> usize {
+        let mut held = 0;
+        let mut stops = Vec::new();
+        for order in orders {
+            let (missions, told) = self.core.quarantine_order(*order);
+            held += missions;
+            stops.extend(told);
+        }
+        self.deliver_cancels(stops).await;
+        held
     }
 
     /// Enter the shutdown sequence: orders are refused and nothing
@@ -3868,11 +3876,11 @@ impl FleetRuntime {
     }
 
     /// Quarantine `orders` and return their ledger rows as held.
-    pub fn quarantine_for_ledger(
+    pub async fn quarantine_for_ledger(
         &mut self,
         orders: &[Uuid],
     ) -> Vec<crate::fleet_core::OrderLedgerRow> {
-        self.quarantine_orders(orders);
+        self.quarantine_orders(orders).await;
         self.order_ledger_rows_of(orders)
     }
 
@@ -7561,6 +7569,27 @@ mod tests {
             runtime.undelivered_rx.try_recv(),
             Ok((robot, Interrupt::Pause)) if robot == robot_id
         ));
+    }
+
+    /// Putting an order aside while the fleet runs tells the robot at work on it to stop.
+    #[tokio::test]
+    async fn an_order_put_aside_is_taken_back_from_its_robot() {
+        let (mut runtime, robot_id, mut rx, _queue) = traffic_runtime();
+        let order = crate::order::Order::new(
+            crate::order::OrderSource::OrderSimulator,
+            crate::order::OrderSpec::new("M", "B", "pallet"),
+        );
+        let order_id = order.id().as_uuid();
+        runtime.core.submit_order(order, "MES-Q").unwrap();
+        let mission = &runtime.core.missions()[0];
+        let task = mission.dag().tasks()[0].id().as_uuid();
+        runtime.core.confirm_dispatch(task, robot_id);
+
+        assert_eq!(runtime.quarantine_for_ledger(&[order_id]).await.len(), 1);
+        let told = std::iter::from_fn(|| rx.try_recv().ok()).any(|command| {
+            matches!(command, Command::Interrupt(Interrupt::CancelTask { task_id }) if task_id == task)
+        });
+        assert!(told, "the robot is told to stop");
     }
 
     /// The robot's handle and its traffic queue read as a test channel: every

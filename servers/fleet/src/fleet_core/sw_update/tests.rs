@@ -770,7 +770,7 @@ fn a_quarantine_leaves_the_hold() {
     let hold = arrival.signals[0].hold_ticket;
     let order = core.orders()[0].order().id().as_uuid();
 
-    assert_eq!(core.quarantine_order(order), 0);
+    assert_eq!(core.quarantine_order(order).0, 0);
 
     assert_held(&mut core, robot, hold);
 }

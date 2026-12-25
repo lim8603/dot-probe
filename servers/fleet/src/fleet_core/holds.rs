@@ -103,6 +103,8 @@ impl FleetCore {
                 outcome,
                 since_ms: self.clock.sim_time_ms(),
                 resumable: false,
+                withdrawn: false,
+                word_to_come: false,
             },
         );
         let (order_id, external_id) = order;
@@ -174,16 +176,19 @@ impl FleetCore {
 
     /// Hold every live mission of `order` apart for a person, whatever its
     /// payload: the fleet runs before this boot kept dying while it was under
-    /// way, and running it again may take this run down too. Nothing of it is
+    /// way, and running it again may take this run down too. What of it a robot has,
+    /// or may have with its answer still to come, is taken back, and nothing more is
     /// assigned until a person resumes or settles it; a mission bound to no robot
     /// holds the nil robot. An update with only its hold left stands as it is:
     /// nothing of it runs on a robot, and cancelled it would free one that may be
-    /// being installed. Returns how many missions it held.
-    pub fn quarantine_order(&mut self, order: Uuid) -> usize {
+    /// being installed. Returns how many missions it held, and the `(robot, task)`
+    /// pairs of the work to be stopped.
+    pub fn quarantine_order(&mut self, order: Uuid) -> (usize, Vec<(Uuid, Uuid)>) {
         let order_id = OrderId::from_uuid(order);
         let missions = self.orders.missions_of(order_id).to_vec();
         let since_ms = self.clock.sim_time_ms();
         let mut held = 0;
+        let mut stops = Vec::new();
         for mission_id in missions {
             if self.held.contains_key(&mission_id) {
                 continue;
@@ -207,24 +212,8 @@ impl FleetCore {
                 Some(robot) => crate::payload_hold::judge(mission, robot, &self.failed_unstarted),
                 None => (PayloadJudgement::Unknown, PayloadPlace::Unknown),
             };
-            let in_flight: Vec<TaskId> = self.missions[idx]
-                .dag()
-                .tasks()
-                .iter()
-                .filter(|t| {
-                    matches!(
-                        t.state(),
-                        TaskState::Assigned | TaskState::Dispatched | TaskState::InProgress
-                    )
-                })
-                .map(Task::id)
-                .collect();
-            for task_id in in_flight {
-                if let Some(task) = self.missions[idx].dag_mut().task_mut(task_id) {
-                    let _ = task.cancel();
-                }
-                self.task_robot.remove(&task_id.as_uuid());
-            }
+            let out = self.stop_tasks_out(mission_id).into_iter();
+            stops.extend(out.filter_map(|(task, had, _)| Some((had.or(robot)?, task))));
             if let Some(robot) = robot {
                 self.clear_route(robot);
             }
@@ -238,6 +227,8 @@ impl FleetCore {
                     outcome: HeldOutcome::MissionFailed,
                     since_ms,
                     resumable: false,
+                    withdrawn: false,
+                    word_to_come: false,
                 },
             );
             held += 1;
@@ -258,7 +249,7 @@ impl FleetCore {
             );
             tracing::warn!(%order_id, held, "order quarantined: the runs before kept dying with it under way");
         }
-        held
+        (held, stops)
     }
 
     /// The held missions as the console lists them, one row each.
@@ -531,6 +522,7 @@ impl FleetCore {
             outcome,
             cause,
             robot,
+            withdrawn,
             ..
         } = self.held[&missions[0]];
         for mission in missions {
@@ -539,6 +531,8 @@ impl FleetCore {
         let ending = Ending {
             reason: Some(if delivered {
                 EndReason::SettledByPerson
+            } else if withdrawn {
+                EndReason::UpstreamCancel
             } else {
                 cause
             }),

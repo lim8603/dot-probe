@@ -2107,13 +2107,17 @@ impl FleetCore {
         self.taken_off.remove(&robot);
     }
 
-    /// The robots a way or work is held for with no word from them, in no order.
+    /// The robots a way or work is held for with no word from them, or whose word a held
+    /// order the upstream withdrew waits for, in no order.
     pub fn robots_held_for(&self) -> impl Iterator<Item = Uuid> {
+        let withdrawn_since = self.held.values().filter(|hold| hold.withdrawn);
+        let withdrawn_since = withdrawn_since.map(|hold| hold.robot);
         self.unheard_ways
             .keys()
             .chain(self.unanswered.values())
             .copied()
             .chain(self.robots_withdrawn_from())
+            .chain(withdrawn_since)
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.
