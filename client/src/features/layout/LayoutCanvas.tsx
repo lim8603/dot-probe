@@ -71,6 +71,7 @@ import {
   type AlarmMark,
   type AlarmRings,
 } from './alarmMark';
+import { rasterOf } from './iconRaster';
 import RobotLayer from './robotLayer';
 import {
   ROBOT_ARROW_BAR_SRC,
@@ -1707,6 +1708,7 @@ export default function LayoutCanvas({
       forgetAlarmTags();
     };
     checkedFonts.on('propertychange', forget);
+    const redraw = () => layer.changed();
     layer.setStyle((feature, resolution) => {
       const marker = feature.get('marker') as RobotMarker | undefined;
       if (!marker) return undefined;
@@ -1767,8 +1769,12 @@ export default function LayoutCanvas({
       const styles = [
         new Style({
           zIndex: discZ,
-          // The grid was rasterised at 2×, so one grid unit = one CSS px at full size.
-          image: new Icon({ src: discSrc, scale: 0.5 * k, declutterMode: 'none' }),
+          // Painted in whole canvas pixels, one grid unit = one CSS px at full size, and drawn dot for dot.
+          image: new Icon({
+            img: rasterOf(discSrc, Math.round((alarm ? ALARMED_DISC_GRID : ROBOT_DISC_GRID) * k * DEVICE_PIXEL_RATIO), redraw),
+            scale: 1 / DEVICE_PIXEL_RATIO,
+            declutterMode: 'none',
+          }),
         }),
       ];
       if (!alarm?.named) {

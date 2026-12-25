@@ -1994,7 +1994,7 @@ async function drawnOnMap(page: Page, source: 'robots' | 'zones', id: string, re
         stroke: String(style.getStroke()?.getColor() ?? ''),
         dashed: Boolean(style.getStroke()?.getLineDash()?.length),
         patterned: style.getFill()?.getColor() instanceof CanvasPattern,
-        icon: style.getImage()?.getSrc?.() ?? null,
+        icon: style.getImage()?.getImage(1)?.dataset?.src ?? style.getImage()?.getSrc?.() ?? null,
         turned: style.getImage()?.getRotation() ?? 0,
       }));
     },
