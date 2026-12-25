@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#632)** — S0 판정 표 · S1 숨은 피처 닫음 `4ab903ed1` · 남음 = S2 · S3(248-3) |
+| 상태 | **In Progress (#632)** — S0 판정 표 · S1 숨은 피처 닫음 `4ab903ed1` · 남음 = S2 – S3 |
 | Milestone | MS-005 Fleet(관제 · 에이전트 · 주문 발생기 서버가 대부분) |
 | 담당 | Forge + Sage · 로봇 서버 피처(`reflector` · `virtual`) = Pulse 확인 |
 | 착수 시점 | **TASK-244(관제 코어 파일 분리) 창과 함께** — 둘 다 동작을 바꾸지 않는 구조 정리이고, Pulse 가 멈춘 창에서 빌드 · 게이트를 여러 번 돈다. 한 창에 묶으면 빌드 · 게이트 비용이 한 번이다 |
@@ -131,14 +131,14 @@ S3 권고: `cargo hack` 없이 `gates.py` 에 두 줄이면 가장 큰 둘이 �
 wasm32 clippy 추가는 타깃 설치를 전제로 하므로 따로 판단합니다.
 
 ### 6-4. 곁에서 본 것
-- 빌드 표(dev guide §2-5)의 「실기 = `--no-default-features`」는 `reflector` 측위도 함께 뺀다. 실기 모델이 `reflector` 를 고르면 `FeatureDisabled` 로 멈춘다. 실기가 무엇을 고르는지는 Pulse 에 확인한다(248-3).
-- `fleet-openapi` 는 `serve` 없이 빌드된다. 빌드 표의 「`serve`」는 필수가 아니다(248-3 에서 고침).
+- 빌드 표(dev guide §2-5)의 「실기 = `--no-default-features`」는 `reflector` 측위도 함께 뺀다. 실기 모델이 `reflector` 를 고르면 `FeatureDisabled` 로 멈춘다. 실기가 무엇을 고르는지는 Pulse 에 확인한다(S2 – S3).
+- `fleet-openapi` 는 `serve` 없이 빌드된다. 빌드 표의 「`serve`」는 필수가 아니다(S2 – S3 에서 고침).
 
 ## 7. S1 (#632 `4ab903ed1`)
 
 숨은 피처 여덟을 `dep:` 로 닫았다. 피처 키 37 → 29 · `cargo tree --features wasm` 은 두 크레이트 모두 그대로 · `.wasm` 은 크기가 같고 바이트의 차례만 다름 · 커널 일치 시험 통과 · `--features getrandom` 은 이제 거절된다.
 
-## 8. 248-3 에서 할 것
+## 8. S2 – S3 에서 할 것
 - (끝 · #632) `gates.py` 에 두 줄 `clippy-fleet-shipped` · `test-solution-support`: `cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings`(출하 조합을 로컬 게이트가 한 번도 빌드하지 않는다) · `cargo test -p probe-solution-server --features test-support --test test_support_gate --test world_packs`.
 - (끝 · #632) 빌드 표를 실물에 맞춤.
 - 남음 = 바이너리 14 개를 빌드 표대로 빌드하고 스택과 e2e 서버가 뜨는지 봄(묶음 끝의 게이트와 함께).

@@ -2,10 +2,12 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **Done (#632)** — 콘솔이 커널의 판정을 베껴 두지 않음(곡선 끝의 방향 #629 · 점이 다각형 안인가 `4ab903ed1` · `e73126edb`) · probe-event 의 몫은 062-3 · 054-1 |
+| 상태 | **Done (#632)** — 콘솔이 커널의 판정을 베껴 두지 않음(곡선 끝의 방향 #629 · 점이 다각형 안인가 `4ab903ed1` · `e73126edb`) · probe-event 의 몫은 TASK-062 S3 · TASK-054 S1 |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux · 커널의 바인딩과 `gen:wasm` = Forge |
 | 근거 | [ADR-112](../../03_design_artifacts/adrs/ADR-112.md) D1(같은 판정은 커널 하나) · Master 12-25 「상세 분석을 하고 닫는다」 |
+
+> **#634 번호 다시 매김** — 옛 063-1 = **S1** · 옛 063-2 = **S2**.
 
 ## 1. 분석 결과 (#629)
 
@@ -13,16 +15,17 @@
 |---|---|---|
 | probe-world 곡선 여덟 · `driveLimits` | 씀 | — |
 | probe-world `WasmWorldModel` · `WasmWorldPack` | 안 씀. 입력이 World IR 인데 콘솔은 레이아웃만 받는다 | ADR-112 D3 대로 남긴다. 후보 = 가상 환경 화면(TASK-164) |
-| probe-event 전부 | 안 씀. 관제가 펼친 꼴로 보내므로 지금 화면에는 필요 없다 | 실행 묶음 재생(062-3)과 KPI(054-1)로 옮김 |
+| probe-event 전부 | 안 씀. 관제가 펼친 꼴로 보내므로 지금 화면에는 필요 없다 | 실행 묶음 재생(TASK-062 S3)과 KPI(TASK-054 S1)로 옮김 |
 
 콘솔이 커널의 판정을 베껴 둔 자리가 셋 있었다.
 
 - `nearestNode.ts` 곡선 끝의 방향: 끝의 제어점 둘이 겹친 곡선에서 커널과 최대 180 도 달랐다 → 커널에 묻게 고침. 사람이 로봇을 손으로 맞출 때 보이는 「돌릴 각도」가 틀렸던 것이고, 관제는 자기 커널로 판정하므로 로봇이 잘못 출발하는 결함은 아니다.
-- `fleetPlaces.ts` · `waitModels.ts` 의 「점이 다각형 안인가」: 식은 같다 → 063-2.
+- `fleetPlaces.ts` · `waitModels.ts` 의 「점이 다각형 안인가」: 식은 같다 → S2.
 
 ## 2. 조각
 
-- **063-2** — Forge 의 몫은 끝(`4ab903ed1` · `polygonContains(vertices, x, y)` · `vertices` 는 `[x0, y0, x1, y1, …]` 로 편 `Float64Array` · 꼭짓점이 없으면 거짓). Lux: 콘솔의 사본 둘을 지우고 그것을 부른다. 끝(`e73126edb` · `zoneArea.ts` 의 `outlineContains` 한 곳). 옛 식과 무작위 40만 점에서 다른 것 0 · 5,000 노드 × 100 구역 = 90 ms → 44 ms · 지도와 편집기의 e2e 통과.
+- **S1** — 분석(§1). 끝(#629).
+- **S2** — Forge 의 몫은 끝(`4ab903ed1` · `polygonContains(vertices, x, y)` · `vertices` 는 `[x0, y0, x1, y1, …]` 로 편 `Float64Array` · 꼭짓점이 없으면 거짓). Lux: 콘솔의 사본 둘을 지우고 그것을 부른다. 끝(`e73126edb` · `zoneArea.ts` 의 `outlineContains` 한 곳). 옛 식과 무작위 40만 점에서 다른 것 0 · 5,000 노드 × 100 구역 = 90 ms → 44 ms · 지도와 편집기의 e2e 통과.
 
 ## 3. 확인하지 못한 것
 

@@ -71,7 +71,7 @@
 | 038 · 002 Am. `capability_params` | Solution 이 InitFleet 에 빈 맵 | `fleet_client.rs:190-194` | 매칭만 TASK-143 |
 | 069 결정 2 적재 자리 수 409 | 검사 없음 | `robot_instances.rs:211-212` | 사실상 고아 |
 | 070 · 073 로봇 시뮬레이터 켜기 · 끄기 | 없음 — 시뮬레이션 시작 시 로봇 0대 | `solutions.rs:1308-1330, 1475` | 등재(TASK-129 · MS-006 · B64) |
-| 083 D3 · 048 Am.5 크래시 루프 되돌림 = Solution | 에이전트가 아직 스스로 되돌림 · Solution Rollback 호출 0 | `servers/agent/src/control.rs:553-556` | 등재(TASK-197 A2 — 에이전트 쪽을 걷을 때 Solution 호출자를 함께) |
+| 083 D3 · 048 Am.5 크래시 루프 되돌림 = Solution | 에이전트가 아직 스스로 되돌림 · Solution Rollback 호출 0 | `servers/agent/src/control.rs:553-556` | 등재(TASK-197 S1 — 에이전트 쪽을 걷을 때 Solution 호출자를 함께) |
 | 048 §3 「전원」 조건 | 배터리 문턱 판정 없음 | `fleet_core.rs:2442-2466, 5401-5423` | 없음 |
 | 048 §1 · §7 · §8 Stage 선행 · N대 페이싱 · 카나리 플래그 · 에이전트 자기 업데이트 | 없음 | `sw_operations.rs:441-451` | 없음(설계 문서 「범위 밖」) |
 | 080 D3 · D4 시간 역할 재적용 · 정리 | 설정에서 벗어나도 재적용 없음 · 재발견 시 `time_role` 안 지움 · `site_it` 전환 시 되돌리지 않음 | `time_roles.rs:58-60, 196-203` · `agent_discovery.rs:1198-1202` | 없음 |
