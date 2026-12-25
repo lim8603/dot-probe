@@ -2,15 +2,93 @@
 //! before it meets another head on.
 
 use super::{
-    AlarmGrade, Along, BTreeMap, BTreeSet, FleetCore, HashMap, Interrupt, InterruptIntent, Lap,
-    NodeHolds, NodeWait, Phase, Place, RELEASE_DECEL_MPS2, RELEASE_LATENCY_MS, RobotInput,
+    AlarmGrade, Along, BTreeMap, BTreeSet, FleetCore, HashMap, Held, Interrupt, InterruptIntent,
+    Lap, NodeHolds, NodeWait, Phase, Place, RELEASE_DECEL_MPS2, RELEASE_LATENCY_MS, RobotInput,
     RouteProgress, SHADOW_HEAD_ON_CODE, Spot, TrafficTurn, Uuid, WaitKind, WorldContext,
     alarm_params, drives_by_release, index_places, on_the_way, places, robot_outline,
     speaks_another_contract, standing_off_route, touching, whole_link,
 };
-use crate::drive_shadow::RobotPlaces;
+use crate::drive_shadow::{LinkIndex, RobotPlaces};
+
+/// What the robots are and were let on, for a robot about to be let on: the one
+/// judgement of whether a way would take it too close to another, for the way its
+/// work goes out with as for every piece of it after.
+#[derive(Clone, Copy)]
+pub(super) struct Shadows<'a> {
+    places: &'a HashMap<Uuid, RobotPlaces>,
+    /// The robots' bodies and the ways they were let on, by link.
+    held: &'a LinkIndex<Uuid>,
+    /// The robots the drive shadow holds paused, each with those it waits for.
+    paused: &'a BTreeMap<Uuid, Vec<Uuid>>,
+}
+
+impl<'a> Shadows<'a> {
+    pub(super) fn of(
+        places: &'a HashMap<Uuid, RobotPlaces>,
+        held: &'a LinkIndex<Uuid>,
+        paused: &'a BTreeMap<Uuid, Vec<Uuid>>,
+    ) -> Self {
+        Self {
+            places,
+            held,
+            paused,
+        }
+    }
+
+    /// The robots `robot` would pass too close to on `way`: to their bodies, or to
+    /// the ways they were let on. What was let on to another is that one's: a robot
+    /// let on first is never passed beside on its way.
+    ///
+    /// One paused for `robot` counts by its body alone. It drives on only once
+    /// `robot` has gone, so kept from going by the way it was let on, neither would.
+    ///
+    /// None before the world's link stretch table is in.
+    pub(super) fn near(&self, world: &WorldContext, robot: Uuid, way: &[Place]) -> Vec<Uuid> {
+        let Some(mine) = self.places.get(&robot).filter(|_| world.shadow.ready()) else {
+            return Vec::new();
+        };
+        let spans = world.shadow.spans();
+        let me = (robot, mine.outline);
+        let mut near = touching(&spans, way, me, self.held);
+        near.retain(|other| {
+            let waits_for_me = self.paused.get(other).is_some_and(|n| n.contains(&robot));
+            !waits_for_me
+                || self.places.get(other).is_some_and(|at| {
+                    let body = index_places([(*other, at.outline, at.body.as_slice())]);
+                    !touching(&spans, way, me, &body).is_empty()
+                })
+        });
+        near
+    }
+
+    /// The first link of `route` past `route[from]` up to `route[end]` that `robot`
+    /// may not be let on yet, and the robots it would pass too close to there (see
+    /// [`Self::near`]).
+    pub(super) fn first_held(
+        &self,
+        world: &WorldContext,
+        robot: Uuid,
+        route: &[String],
+        (from, end): (usize, usize),
+    ) -> Option<Held> {
+        let last = end.min(route.len().saturating_sub(1));
+        (from + 1..=last).find_map(|index| {
+            let link = whole_link(&world.graph, route, index)?;
+            let holders = self.near(world, robot, std::slice::from_ref(&link));
+            (!holders.is_empty()).then_some(Held {
+                index,
+                holders,
+                kind: WaitKind::Shadow(link.link),
+            })
+        })
+    }
+}
 
 impl FleetCore {
+    pub(super) fn shadows(&self) -> Shadows<'_> {
+        Shadows::of(&self.robot_places, &self.shadow_held, &self.shadow_paused)
+    }
+
     /// Reads where each robot is on the network this tick, for the drive
     /// shadow: its body, the way it was let on, the way it covers
     /// before it stands, and the links it may yet drive that no route says

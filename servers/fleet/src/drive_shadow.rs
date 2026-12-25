@@ -628,29 +628,6 @@ pub fn on_the_way<K: Copy + PartialEq>(
     near
 }
 
-/// The first link a robot `me` of `outline`, let on from `route[from]` to
-/// `route[end]`, would drive too close to another robot's place in `held`
-/// (its body and the way it was let on), by `table`: the index of the node it
-/// ends at, and the robots it would pass too close to. What was let on to
-/// another is that one's: a robot let on first is never passed beside on its
-/// way.
-#[must_use]
-pub fn first_shadowed<K: Copy + PartialEq>(
-    table: &LinkSpans,
-    graph: &RouteGraph,
-    route: &[String],
-    (from, end): (usize, usize),
-    (me, outline): (K, Option<usize>),
-    held: &LinkIndex<K>,
-) -> Option<(usize, Vec<K>)> {
-    let last = end.min(route.len().saturating_sub(1));
-    (from + 1..=last).find_map(|i| {
-        let here = [whole_link(graph, route, i)?];
-        let near = touching(table, &here, (me, outline), held);
-        (!near.is_empty()).then_some((i, near))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

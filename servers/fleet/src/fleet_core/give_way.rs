@@ -941,8 +941,9 @@ impl FleetCore {
 
     /// Whether `robot`, giving way along `route`, would be
     /// held where it stands by a robot of `ring`: its way there leaves by a
-    /// node one of them holds, or along a lane one of them holds the other way
-    /// or stands in (see [`NodeHolds::first_held`]). The nodes a move aside keeps
+    /// node one of them holds, along a lane one of them holds the other way
+    /// or stands in (see [`NodeHolds::first_held`]), or too close to one of them
+    /// (see [`super::Shadows::first_held`]). The nodes a move aside keeps
     /// off are only the nodes they hold, not their lanes. Giving way there
     /// frees nothing: the move waits for the robots it gives way to, and the
     /// ring stands again with it in it.
@@ -957,11 +958,12 @@ impl FleetCore {
         let Some(world) = self.world.as_ref() else {
             return false;
         };
-        holds
-            .first_held(route, 0, route.len().saturating_sub(1), robot, world)
-            .is_some_and(|held| {
-                held.index == 1 && held.holders.iter().any(|holder| ring.contains(holder))
-            })
+        let on_its_way = holds.first_held(route, 0, route.len().saturating_sub(1), robot, world);
+        let beside_it = self.shadows().first_held(world, robot, route, (0, 1));
+        [on_its_way, beside_it]
+            .into_iter()
+            .flatten()
+            .any(|held| held.index == 1 && held.holders.iter().any(|holder| ring.contains(holder)))
     }
 
     /// Where `input`'s robot gives way to the other robots of `ring`, with the

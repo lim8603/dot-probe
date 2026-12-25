@@ -3,8 +3,8 @@
 
 use super::{
     Arc, BTreeMap, BTreeSet, Cow, DoorSpan, Held, Lanes, LinkKey, LinkShape, NodeHolds,
-    ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, RouteSent, Spot,
-    TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext,
+    ReleaseStep, RobotInput, RouteGraph, RouteNode, RouteProgress, RouteRelease, RouteSent,
+    Shadows, Spot, TaskSpec, TrafficTurn, UNLIMITED_LINK_SPEED_MPS, Uuid, WaitKind, WorldContext,
     ZONE_BOX_SLACK_M, Zone, ZoneBox, ZoneOccupancy, distance, door_spans, keep_out_of_doors,
     node_constraint, robot_outline, stopping_way,
 };
@@ -559,7 +559,8 @@ impl WorldContext {
 
     /// What a drive to `input`'s robot, at `from`, lets it drive of `route` at first:
     /// as far as no zone stops it, traffic not having judged the zones ahead yet, short
-    /// of the nodes other robots hold, and only where it may stand (see
+    /// of the nodes other robots hold and of the links it would pass too close to
+    /// them on (see [`Shadows::first_held`]), and only where it may stand (see
     /// [`Self::release_end`]). See ADR-103.
     pub(super) fn first_release(
         &self,
@@ -568,6 +569,7 @@ impl WorldContext {
         spec: &TaskSpec,
         route: &[String],
         holds: &NodeHolds,
+        shadows: Shadows<'_>,
     ) -> RouteRelease {
         let floor = usize::from(spec.starts_on_link);
         let doors = door_spans(route, &spec.doors);
@@ -582,7 +584,10 @@ impl WorldContext {
         // clear, and the other way round.
         let mut end = end;
         loop {
-            let short = holds.short_of_others(route, floor, end, input.robot_id, self);
+            let mut short = holds.short_of_others(route, floor, end, input.robot_id, self);
+            if let Some(held) = shadows.first_held(self, input.robot_id, route, (floor, short)) {
+                short = held.index - 1;
+            }
             end = self.release_end(route, short, floor, &doors);
             if end == short {
                 break;

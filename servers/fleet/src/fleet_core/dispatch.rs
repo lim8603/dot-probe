@@ -7,12 +7,13 @@ use super::{
     Alarm, AlarmCode, AlarmGrade, AlarmOrigin, AlarmRecovery, Allocation, AllocationContext,
     BTreeMap, BTreeSet, ChargeStage, DISPATCH_REFUSED_CODE, DispatchIntent, EquipmentStep,
     ExecutionPlan, FleetCore, HashMap, HashSet, HeldBack, Interrupt, InterruptIntent,
-    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, PlaceEstimates,
-    PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS, REFUSAL_RETRY_MAX_MS,
-    ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal, RobotInput, RobotView,
-    SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState, TaskView,
-    TransferDirection, Unworkable, Uuid, WorldContext, alarm_params, awaits_boot_announce,
-    drives_by_release, joins_links, may_be_sent, stands_still,
+    MissingProtocol, Mission, MissionState, NAVIGATE, PORT_PROTOCOL_MISSING_CODE, Place,
+    PlaceEstimates, PlanError, PlanRequest, REFUSAL_ALARM_AFTER_MS, REFUSAL_RETRY_FIRST_MS,
+    REFUSAL_RETRY_MAX_MS, ROBOT_PIO_MISSING_CODE, ROUTE_UNAVAILABLE_CODE, Reach, Refusal,
+    RobotInput, RobotView, SOFTWARE_UPDATE, StepKind, TaskBinding, TaskId, TaskSpec, TaskState,
+    TaskView, TransferDirection, Unworkable, Uuid, WorldContext, alarm_params,
+    awaits_boot_announce, drives_by_release, hold_let_on, joins_links, may_be_sent, stands_still,
+    whole_link,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
@@ -1064,13 +1065,37 @@ impl FleetCore {
             );
         }
         // A robot that drives by releases is let go at first only as far as no
-        // zone stops it: traffic has not judged the zones ahead yet. See ADR-103.
+        // zone stops it: traffic has not judged the zones ahead yet. What it is let
+        // drive is its own from now, for the drive shadow of the robots sent off
+        // after it this tick. See ADR-103.
         let holds = self.holds_of_others(robot_id, inputs);
         let release = inputs
             .iter()
             .find(|input| input.robot_id == robot_id && drives_by_release(input))
             .zip(self.world.as_ref())
-            .map(|(input, world)| world.first_release(input, from, &spec, waypoints, &holds));
+            .map(|(input, world)| {
+                let shadows = self.shadows();
+                let release = world.first_release(input, from, &spec, waypoints, &holds, shadows);
+                let first = usize::from(spec.starts_on_link);
+                let let_on: Vec<Place> = self
+                    .way_onto(input, waypoints, first)
+                    .into_iter()
+                    .chain(
+                        (first + 1..=release.until)
+                            .filter_map(|i| whole_link(&world.graph, waypoints, i)),
+                    )
+                    .collect();
+                (release, let_on)
+            });
+        let release = release.map(|(release, let_on)| {
+            hold_let_on(
+                &mut self.robot_places,
+                &mut self.shadow_held,
+                robot_id,
+                let_on.into_iter(),
+            );
+            release
+        });
         // Sent again on the same route, the robot may hold the release of an earlier
         // send, which another robot's holds since do not take back.
         let held = self.releases.get(&robot_id).cloned();

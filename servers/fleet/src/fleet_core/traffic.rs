@@ -4,11 +4,11 @@
 use super::congestion::STANDING_MPS;
 use super::{
     BTreeSet, ChargeStage, Cow, FirstLeg, FleetCore, HOLD_RESEND_EVERY_MS, HashMap, HashSet, Held,
-    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, ProbeEvent,
-    ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease, RouteSent,
-    Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid, WaitKind,
-    WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, body_reach, distance,
-    door_spans, first_shadowed, hold_let_on, robot_outline, whole_link,
+    Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, Place,
+    ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease,
+    RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid,
+    WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, body_reach,
+    distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
 };
 use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
 
@@ -275,8 +275,10 @@ impl FleetCore {
     /// What `input`'s robot, off every node, would drive into on its way to the
     /// node of `route` at index `first`, the one it first drives to: the robots at
     /// that node or let drive to it, or beside it, and the zones on the way kept
-    /// from it. `None` where the way is free, for a robot at that node already, and
-    /// for one that does not drive by releases, which traffic stops where it is.
+    /// from it; or the robots it would pass too close to on the rest of the link it
+    /// stands on (see [`Shadows::near`]). `None` where the way is free, for a robot at
+    /// that node already, and for one that does not drive by releases, which traffic
+    /// stops where it is.
     /// For one that said it speaks another contract, the whole route is judged so,
     /// wherever it stands: nothing holds it short of a node of it.
     ///
@@ -307,6 +309,8 @@ impl FleetCore {
         }
         let current = world.zones_of(at.0, at.1);
         let zones = world.zones_on_way_in(route, first, at, &current);
+        let way = self.way_onto(input, route, first);
+        let beside = self.shadows().near(world, robot, way.as_slice());
         let end = world.graph.get_node(node)?;
         let end = (end.position.x, end.position.y);
         let holders: Vec<Uuid> = self
@@ -328,6 +332,10 @@ impl FleetCore {
             })
             .collect();
         let zones = self.zones_kept_from(input, &zones, inputs);
+        let (holders, kind) = match way {
+            Some(way) if holders.is_empty() => (beside, WaitKind::Shadow(way.link)),
+            _ => (holders, WaitKind::Node),
+        };
         if holders.is_empty() && zones.is_empty() {
             return None;
         }
@@ -335,14 +343,42 @@ impl FleetCore {
             node: (!holders.is_empty()).then(|| NodeWait {
                 node: node.clone(),
                 holders,
-                kind: WaitKind::Node,
+                kind,
             }),
             zones,
         })
     }
 
+    /// The way `input`'s robot, off every node, drives to the node of `route` at index
+    /// `first`, the one it first drives to: the rest of the link it stands on. `None`
+    /// for one at a node, or on no link that ends there.
+    pub(super) fn way_onto(
+        &self,
+        input: &RobotInput,
+        route: &[String],
+        first: usize,
+    ) -> Option<Place> {
+        let world = self.world.as_ref()?;
+        let spot = self.spot_of(input, world)?;
+        let node = route.get(first)?;
+        match first.checked_sub(1) {
+            Some(behind) => standing_on(
+                &world.graph,
+                &(route.get(behind)?.clone(), node.clone()),
+                spot.position.0,
+                spot.position.1,
+            )
+            .and_then(|at| {
+                let to_m = whole_link(&world.graph, route, first)?.to_m;
+                Some(Place { to_m, ..at })
+            }),
+            None => world.link_onto(&spot, node),
+        }
+    }
+
     /// What of `route` keeps `input`'s robot from being sent along the whole of it:
-    /// the first node another robot holds, and the zones on it kept from the robot.
+    /// the first node another robot holds, or the first link it would pass too close to
+    /// one on, and the zones on it kept from the robot.
     fn whole_route_held(
         &mut self,
         input: &RobotInput,
@@ -359,6 +395,16 @@ impl FleetCore {
                 node: node.clone(),
                 holders,
                 kind: WaitKind::Node,
+            })
+        });
+        let node = node.or_else(|| {
+            let held = self
+                .shadows()
+                .first_held(world, input.robot_id, route, (0, last))?;
+            Some(NodeWait {
+                node: route[held.index].clone(),
+                holders: held.holders,
+                kind: held.kind,
             })
         });
         let zones: Vec<String> = world
@@ -788,23 +834,10 @@ impl FleetCore {
         let (before, _) = step.first.as_ref()?;
         let route = self.routes.get(&step.robot)?;
         let release = self.releases.get(&step.robot)?;
-        let world = self.world.as_ref().filter(|w| w.shadow.ready())?;
-        let mine = self.robot_places.get(&step.robot)?;
+        let world = self.world.as_ref()?;
         let end = if step.row { step.exit } else { before + 1 };
-        let (index, holders) = first_shadowed(
-            &world.shadow.spans(),
-            &world.graph,
-            route,
-            (release.until, end),
-            (step.robot, mine.outline),
-            &self.shadow_held,
-        )?;
-        let link = (route[index - 1].clone(), route[index].clone());
-        Some(Held {
-            index,
-            holders,
-            kind: WaitKind::Shadow(link),
-        })
+        self.shadows()
+            .first_held(world, step.robot, route, (release.until, end))
     }
 
     /// Whether `holder` can go on from `node` once `robot` has moved: it was
@@ -1339,7 +1372,7 @@ impl FleetCore {
     /// another robot holds, which a robot taken earlier this tick may just have
     /// been let drive to; never onto a link alongside or across which it would
     /// pass too close to another robot's body or to the way that one was let
-    /// on (see [`first_shadowed`]); never back, never inside a door pass, never short of
+    /// on (see [`Shadows::first_held`]); never back, never inside a door pass, never short of
     /// the least the robot may hold. A release that grows goes out with the
     /// next number, and what it lets the robot drive to joins `holds`. A robot
     /// held short of another's node is kept with that node for the stall alarm
@@ -1397,29 +1430,13 @@ impl FleetCore {
             }
             None => end,
         };
-        let shadowed = self
-            .robot_places
-            .get(&step.robot)
-            .filter(|_| world.shadow.ready())
-            .and_then(|mine| {
-                first_shadowed(
-                    &world.shadow.spans(),
-                    &world.graph,
-                    route,
-                    (release.until, end),
-                    (step.robot, mine.outline),
-                    &self.shadow_held,
-                )
-            });
+        let shadowed = Shadows::of(&self.robot_places, &self.shadow_held, &self.shadow_paused)
+            .first_held(world, step.robot, route, (release.until, end));
         let end = match shadowed {
-            Some((index, holders)) => {
-                let link = (route[index - 1].clone(), route[index].clone());
-                short_of = Some(Held {
-                    index,
-                    holders,
-                    kind: WaitKind::Shadow(link),
-                });
-                index - 1
+            Some(held) => {
+                let cut = held.index - 1;
+                short_of = Some(held);
+                cut
             }
             None => end,
         };

@@ -52,8 +52,8 @@ use uuid::Uuid;
 
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
-    Along, LinkBy, LinkKey, ON_LINK_M, Place, first_shadowed, index_places, links_by_near,
-    on_the_way, places, standing_off_route, touching, whole_link,
+    Along, LinkBy, LinkKey, ON_LINK_M, Place, index_places, links_by_near, on_the_way, places,
+    standing_off_route, standing_on, touching, whole_link,
 };
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec, MissionState};
@@ -2839,7 +2839,7 @@ use traffic::{
     awaits_boot_announce, drives_by_release, may_be_sent, speaks_another_contract, stands_still,
 };
 mod shadow;
-use shadow::{stopping_way, stopping_way_by};
+use shadow::{Shadows, stopping_way, stopping_way_by};
 mod stalls;
 use stalls::drive_ms;
 mod allocation;
