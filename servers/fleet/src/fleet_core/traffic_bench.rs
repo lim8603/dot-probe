@@ -796,6 +796,7 @@ impl Scene {
                 .or_insert_with(|| "not done".to_owned());
         }
         outcome.note_restarts(&bots);
+        outcome.note_changes(&core, &bots);
         outcome
     }
 
@@ -974,6 +975,9 @@ struct Outcome {
     shadow_held: BTreeMap<&'static str, BTreeSet<&'static str>>,
     /// The cancels the fleet sent each robot.
     cancels: BTreeMap<&'static str, u32>,
+    /// Why the fleet changed routes on the way, and who was in the way each
+    /// time, as it noted them; whole-tick runs only.
+    changes: Vec<(String, String)>,
     /// The caps and lifts the fleet sent each robot it capped to a speed at
     /// some tick.
     cap_words: BTreeMap<&'static str, u32>,
@@ -1013,6 +1017,30 @@ impl Outcome {
                 bot.hear(other);
             }
         }
+    }
+
+    /// Takes the route changes `core` noted into [`Self::changes`].
+    fn note_changes(&mut self, core: &FleetCore, bots: &[Bot]) {
+        self.changes = core
+            .event_log()
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                ProbeEvent::AlarmRaised {
+                    alarm_code, params, ..
+                } if alarm_code == ROUTE_CHANGED_CODE => Some((
+                    params["variant"].clone(),
+                    bots.iter()
+                        .filter(|bot| params["holders"].contains(&bot.id.to_string()))
+                        .map(|bot| bot.name)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                        .join(","),
+                )),
+                _ => None,
+            })
+            .collect();
     }
 
     /// Takes each rolling robot's count into [`Self::restarts`].
@@ -1646,6 +1674,12 @@ fn facing_no_way_round() {
                 "{outcome:#?}"
             );
             assert_eq!(outcome.aside, BTreeSet::from([aside]), "{outcome:#?}");
+            let other = if aside == "A" { "B" } else { "A" };
+            assert_eq!(
+                outcome.changes,
+                [("gives_way".to_owned(), other.to_owned())],
+                "{outcome:#?}"
+            );
         }
     }
 }
@@ -2074,6 +2108,10 @@ fn standing_at_lane_end_planned_before() {
         .order("B to E2", 0, "E2")
         .order("A to G", 1, "G");
     assert_whole_clear(&scene);
+    assert_eq!(
+        scene.run_whole(false).changes,
+        [("robots".to_owned(), "B".to_owned())]
+    );
     let scene = scene.rerouting_after(10);
     assert_whole_clear(&scene);
     let outcome = scene
@@ -4984,6 +5022,11 @@ fn a_robot_faulted_on_its_way_is_gone_round() {
                 "H down at {faults}: {outcome:#?}"
             );
             assert!(!outcome.cancels.contains_key("H"), "{outcome:#?}");
+            assert_eq!(
+                outcome.changes,
+                [("stopped".to_owned(), "H".to_owned())],
+                "H down at {faults}: {outcome:#?}"
+            );
         }
     }
 }
