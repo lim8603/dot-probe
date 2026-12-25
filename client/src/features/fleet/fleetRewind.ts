@@ -216,27 +216,6 @@ export function rewindErrorOf(error: unknown): RewindError {
   return { detail: error instanceof Error ? error.message : String(error) };
 }
 
-/**
- * Fetches the window around the playhead (`GET /rewind/window`); the server does the seeking.
- *
- * @returns The window, empty when it holds no frames.
- * @throws On a non-2xx status; the caller shows the error state.
- */
-export async function fetchRewindWindow(
-  url: string,
-  token: string,
-  atMs: number,
-  spanSecs: number,
-): Promise<RewindWindow> {
-  const query = `/window?at_ms=${Math.max(0, Math.floor(atMs))}&span_secs=${Math.max(1, Math.floor(spanSecs))}`;
-  const response = await fleetRequest(query, token, {}, url);
-  const body = (await response.json()) as { entries?: RewindEntry[]; truncated?: boolean };
-  return windowFromEntries(
-    Array.isArray(body.entries) ? body.entries : [],
-    Boolean(body.truncated),
-  );
-}
-
 /** A wall-clock window: which run answered it, nothing when no run was recording then. */
 export interface WallWindow extends RewindWindow {
   runId: number | null;

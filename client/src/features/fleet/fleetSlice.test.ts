@@ -31,7 +31,6 @@ import reducer, {
   orderIsOpen,
   statusFilterToggled,
   timelineCleared,
-  timelineSeeded,
   opsMoreFailed,
   opsMoreLoading,
   opsMorePageLoaded,
@@ -43,7 +42,6 @@ import reducer, {
 import type { FleetEvent, FleetUpdate, OrderLive } from './fleetTypes';
 import { loggedOut } from '../auth/authSlice';
 import { newestFirst, recordedWallMs } from './fleetOpsHistory';
-import { windowFromEntries } from './fleetRewind';
 
 const ROBOT = 'robot-1';
 
@@ -330,78 +328,6 @@ describe('fleet slice — unified timeline', () => {
     expect(filterTimeline(timeline, 'alarm')).toHaveLength(0);
   });
 
-  // Seeding the timeline with recorded history on connect.
-  it('seeding merges recorded events newest first and keeps live events in front', () => {
-    // One live frame (t=2000) has arrived; recordings from before connecting (t=500, 1000) are seeded.
-    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Live', 'Robot', 2000)], 2000)));
-    state = reducer(
-      state,
-      timelineSeeded([event('Old', 'Alarm', 500), event('Mid', 'Alarm', 1000)]),
-    );
-    expect(state.timeline.map((e) => e.kind)).toEqual(['Live', 'Mid', 'Old']);
-  });
-
-  it('seeding dedups the boundary, where recent window events may overlap the first live frame', () => {
-    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Dup', 'Alarm', 1000)], 1000)));
-    state = reducer(state, timelineSeeded([event('Dup', 'Alarm', 1000), event('Older', 'Robot', 900)]));
-    expect(state.timeline.map((e) => e.kind)).toEqual(['Dup', 'Older']);
-  });
-
-  it('seeding orders by the wall clock, so a run restarted on a lower sim clock keeps its events on top', () => {
-    const W = 1_700_000_000_000;
-    // The fleet restarted a minute ago; the seeded window still holds the earlier run's last events.
-    let state = reducer(
-      initialState(),
-      fleetUpdateReceived({ ...frameWith([event('AfterRestart', 'Robot', 5_000)], 5_000), wall_time_ms: W }),
-    );
-    const earlierRun = { ...event('EarlierRun', 'Alarm', 18_000_000), wall_ms: W - 60_000 } as FleetEvent;
-    state = reducer(state, timelineSeeded([earlierRun]));
-    expect(state.timeline.map((e) => e.kind)).toEqual(['AfterRestart', 'EarlierRun']);
-  });
-
-  it('at 2x a seeded event sits by when it happened among rows pulled by "show more"', () => {
-    const W = 1_700_000_600_000;
-    const simNow = 1_200_000; // ten minutes of wall clock at 2x
-    // Recorded four minutes ago (eight sim minutes); the pulled row six minutes ago.
-    const seeded = windowFromEntries([
-      {
-        sim_time_ms: simNow - 480_000,
-        kind: 'Frame',
-        payload: JSON.stringify({
-          ...frameWith([event('Seeded', 'Alarm', simNow - 480_000)], simNow - 480_000),
-          wall_time_ms: W - 240_000,
-        }),
-      },
-    ]).events;
-    let state = reducer(initialState(), timelineSeeded(seeded));
-    const pulled = { ...event('Pulled', 'Alarm', 1), wall_ms: W - 360_000 } as FleetEvent;
-    state = reducer(state, opsMorePageLoaded({ rows: [pulled], nextCursor: null }));
-    const offset = W - simNow;
-    expect(newestFirst([...state.timeline, ...state.opsMore.older], offset).map((e) => e.kind)).toEqual([
-      'Seeded',
-      'Pulled',
-    ]);
-    expect(recordedWallMs(state.timeline[0])).toBe(W - 240_000);
-  });
-
-  it('seeding lists one recorded tick newest first, as a live frame does', () => {
-    const W = 1_700_000_001_000;
-    const tick = [event('TaskStarted', 'Mission', 1000), event('TaskCompleted', 'Mission', 1000)];
-    const seeded = windowFromEntries([
-      { sim_time_ms: 1000, kind: 'Frame', payload: JSON.stringify({ ...frameWith(tick, 1000), wall_time_ms: W }) },
-    ]).events;
-    const live = reducer(initialState(), fleetUpdateReceived({ ...frameWith(tick, 1000), wall_time_ms: W }));
-    const state = reducer(initialState(), timelineSeeded(seeded));
-    expect(state.timeline.map((e) => e.kind)).toEqual(['TaskCompleted', 'TaskStarted']);
-    expect(state.timeline.map((e) => e.kind)).toEqual(live.timeline.map((e) => e.kind));
-  });
-
-  it('seeding does not raise the badge; history from before connecting is context, not news', () => {
-    const state = reducer(initialState(), timelineSeeded([event('AlarmRaised', 'Alarm', 500)]));
-    expect(state.timeline).toHaveLength(1);
-    expect(state.unreadAlarms).toBe(0);
-  });
-
   // "Show more" accumulates server pages.
   it('opsMorePageLoaded appends older events newest first and stores cursor and exhaustion', () => {
     let state = reducer(
@@ -422,13 +348,28 @@ describe('fleet slice — unified timeline', () => {
 
   it('opsMorePageLoaded dedups boundary events that overlap the live timeline', () => {
     // The event already in the timeline (2000) is dropped from the server page.
-    let state = reducer(initialState(), fleetUpdateReceived(update(1, 1, 0, 2000)));
-    state = reducer(state, timelineSeeded([event('Dup', 'Alarm', 2000)]));
+    let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('Dup', 'Alarm', 2000)], 2000)));
     state = reducer(
       state,
       opsMorePageLoaded({ rows: [event('Dup', 'Alarm', 2000), event('Older', 'Robot', 1000)], nextCursor: null }),
     );
     expect(state.opsMore.older.map((e) => e.kind)).toEqual(['Older']);
+  });
+
+  it('the first page read again fills in what came while away, and paging goes on from where it was', () => {
+    const held = { rows: [event('A', 'Alarm', 3000), event('B', 'Alarm', 1000)], nextCursor: 42 };
+    let state = reducer(initialState(), opsMorePageLoaded(held));
+    const again = [event('Away', 'Alarm', 5000), event('A', 'Alarm', 3000)];
+    state = reducer(state, opsMorePageLoaded({ rows: again, nextCursor: 77, first: true }));
+    expect(state.opsMore.older.map((e) => e.kind)).toEqual(['Away', 'A', 'B']);
+    expect(state.opsMore.nextCursor).toBe(42);
+  });
+
+  it('a first page that does not reach what is held is paged on from, so no stretch between is missed', () => {
+    let state = reducer(initialState(), opsMorePageLoaded({ rows: [event('A', 'Alarm', 1000)], nextCursor: null }));
+    state = reducer(state, opsMorePageLoaded({ rows: [event('Away', 'Alarm', 5000)], nextCursor: 77, first: true }));
+    expect(state.opsMore.older.map((e) => e.kind)).toEqual(['Away', 'A']);
+    expect(state.opsMore).toMatchObject({ nextCursor: 77, exhausted: false });
   });
 
   it('opsMoreReset clears the accumulated pages', () => {
@@ -445,12 +386,6 @@ describe('fleet slice — unified timeline', () => {
     expect(reducer(state, opsMoreLoading()).opsMore.error).toBeNull();
   });
 
-  it('seeding also respects the cap', () => {
-    const many = Array.from({ length: TIMELINE_LIMIT + 50 }, (_, i) => event(`S${i}`, 'Robot', i));
-    const state = reducer(initialState(), timelineSeeded(many));
-    expect(state.timeline).toHaveLength(TIMELINE_LIMIT);
-    expect(state.timeline[0].kind).toBe(`S${TIMELINE_LIMIT + 49}`); // newest first
-  });
 });
 
 describe('fleet slice — pruning robots missing from the frame', () => {
