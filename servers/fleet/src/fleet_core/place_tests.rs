@@ -19,7 +19,7 @@ use super::{
     RobotInput, RouteRelease, TaskBinding, TaskSpec, Uuid, WaitKind,
 };
 use crate::clock;
-use crate::place_check::{NEW_PLACE_AFTER, PlaceCheck, Said};
+use crate::place_check::{NEW_PLACE_AFTER, PlaceCheck, Placing, Said};
 
 /// A robot that is heard, says the origin and that it is not localized, and stood at
 /// `was` by its last localized report.
@@ -435,4 +435,74 @@ fn a_place_read_back_is_kept_until_the_robot_says_where_it_is() {
     core.begin_tick(&[input(robot, 20.0, 0.0, true)]);
     core.restore_fleet_state(row);
     assert_eq!(core.place_kept(robot), Some((20.0, 0.0)));
+}
+
+/// A robot heard at `at`, which nothing the fleet knew speaks for and which is not believed.
+fn at_its_word(robot: Uuid, at: (f64, f64)) -> RobotInput {
+    RobotInput {
+        placing: Placing {
+            unsure: Some(at),
+            stands: Some(at),
+            settling: true,
+            ..Placing::default()
+        },
+        ..lost(robot, Some(at))
+    }
+}
+
+/// The first place a robot says is kept from the others and speaks for nothing: neither the
+/// fleet started anew, nor a tick that hears no place of the robot, makes it the place the
+/// fleet knew. Believed, it is.
+#[test]
+fn a_place_at_the_robots_word_alone_is_kept_as_that() {
+    let robot = Uuid::new_v4();
+    let at = (10.0, 0.0);
+    let known = |core: &FleetCore| (core.place_kept(robot), core.known_of(robot).place);
+    let unheard = RobotInput {
+        heard: false,
+        ..lost(robot, Some(at))
+    };
+    let mut core = core_with_world();
+    core.keep_places(&[at_its_word(robot, at)]);
+    for run in 0..3 {
+        assert_eq!(known(&core), (Some(at), None), "run {run}");
+        let before = core;
+        core = core_with_world();
+        core.restore(through_the_ledger(&before, &[]));
+        assert_eq!(known(&core), (Some(at), None), "run {run}, read back");
+        core.begin_tick(std::slice::from_ref(&unheard));
+    }
+    core.keep_places(&[lost(robot, Some(at))]);
+    assert_eq!(known(&core), (Some(at), None), "it booted off the map");
+    core.keep_places(&[input(robot, at.0, at.1, true)]);
+    assert_eq!(known(&core), (Some(at), Some(at)), "believed");
+    let before = core;
+    let mut core = core_with_world();
+    core.restore(through_the_ledger(&before, &[]));
+    assert_eq!(known(&core), (Some(at), Some(at)), "believed, read back");
+}
+
+/// A ledger reached late: a place an earlier run believed stands over the robot's word of
+/// this one, and a word of an earlier run stands over nothing this run has.
+#[test]
+fn only_a_place_that_was_believed_is_read_back_over_the_robots_word() {
+    let robot = Uuid::new_v4();
+    let (kept, said) = ((10.0, 0.0), (20.0, 0.0));
+    let word = at_its_word(robot, said);
+    let believed = input(robot, said.0, said.1, true);
+    let earlier_believed = input(robot, kept.0, kept.1, true);
+    let earlier_word = at_its_word(robot, kept);
+    for (earlier, now, place, known) in [
+        (&earlier_believed, &word, kept, Some(kept)),
+        (&earlier_word, &word, said, None),
+        (&earlier_word, &believed, said, Some(said)),
+    ] {
+        let mut before = core_with_world();
+        before.keep_places(std::slice::from_ref(earlier));
+        let mut core = core_with_world();
+        core.keep_places(std::slice::from_ref(now));
+        core.restore(through_the_ledger(&before, &[]));
+        assert_eq!(core.place_kept(robot), Some(place));
+        assert_eq!(core.known_of(robot).place, known);
+    }
 }

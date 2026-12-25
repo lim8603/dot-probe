@@ -60,6 +60,10 @@ pub(super) const LAST_PLACE: &str = "last_place";
 struct LastPlace {
     x: f64,
     y: f64,
+    /// It is the robot's own word, not believed when it was written: kept from the others as
+    /// any, and nothing a later word of the robot is measured by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unsure: bool,
 }
 
 /// The kind of row holding what the fleet remembers of a robot's last
@@ -325,7 +329,10 @@ impl FleetCore {
             .places_kept
             .iter()
             .filter(|(robot, _)| !self.driving_on.contains(robot))
-            .filter_map(|(robot, &(x, y))| row(*robot, LAST_PLACE, &LastPlace { x, y }));
+            .filter_map(|(robot, &(x, y))| {
+                let unsure = self.places_unsure.contains(robot);
+                row(*robot, LAST_PLACE, &LastPlace { x, y, unsure })
+            });
         let charges = self
             .charge_memories()
             .into_iter()
@@ -369,6 +376,9 @@ impl FleetCore {
     /// than [`NODE_AT_SLACK_M`]: a robot that stands still says a little else in each
     /// report, and its row would be written anew every tick. That much off, a robot
     /// that stopped where it arrived still reads as at its node.
+    ///
+    /// One at the robot's word alone stays that until the robot is believed: a report that
+    /// gives no place, or none at all since a restart, says nothing for it.
     pub(super) fn keep_places(&mut self, inputs: &[RobotInput]) {
         self.driving_on = inputs
             .iter()
@@ -387,9 +397,9 @@ impl FleetCore {
                 continue;
             };
             let robot = input.robot_id;
-            if input.placing.unsure.is_none() {
+            if input.place_now().is_some() {
                 self.places_unsure.remove(&robot);
-            } else if !self.places_kept.contains_key(&robot) {
+            } else if input.placing.unsure.is_some() && !self.places_kept.contains_key(&robot) {
                 self.places_unsure.insert(robot);
             }
             let kept = self.places_kept.entry(robot).or_insert((x, y));
@@ -758,9 +768,13 @@ impl FleetCore {
                 // Kept until the robot says where it is, however long that takes: with
                 // no restart, its place would be kept as long.
                 LAST_PLACE => match serde_json::from_value::<LastPlace>(row.body) {
-                    Ok(LastPlace { x, y }) => {
-                        let own_word = self.places_unsure.remove(&robot);
-                        if own_word || !self.places_kept.contains_key(&robot) {
+                    Ok(LastPlace { x, y, unsure }) => {
+                        if !self.places_kept.contains_key(&robot) {
+                            self.places_kept.insert(robot, (x, y));
+                            if unsure {
+                                self.places_unsure.insert(robot);
+                            }
+                        } else if !unsure && self.places_unsure.remove(&robot) {
                             self.places_kept.insert(robot, (x, y));
                         }
                     }

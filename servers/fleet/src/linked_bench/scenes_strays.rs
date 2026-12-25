@@ -396,3 +396,34 @@ async fn a_person_lets_a_stopped_robot_go_without_its_key() {
         bench.pass(Duration::from_secs(20)).await;
     }
 }
+
+/// A person releases a robot stopped for moving on its own that is out of reach by then. The
+/// alarm goes with what it was refused work for, and it does its work as it is heard again.
+#[tokio::test(start_paused = true)]
+async fn a_robot_stopped_for_it_is_released_out_of_reach() {
+    let log = Log::new();
+    let robot = ours(&log);
+    let (mut bench, _) = both_standing(Arc::new(robot.clone()), log).await;
+    bench.may_accuse = true;
+    // Along its way, where it can take its work from.
+    let by = (0.1, 0.0);
+    robot.strays(Some(Strays { by, heeds: true }));
+    bench
+        .until(FOUND_WITHIN, "it is found out", |b| {
+            found_out(b, robot.id()).is_some()
+        })
+        .await;
+    robot.strays(None);
+    robot.lose_reach();
+    bench.pass(Duration::from_secs(20)).await;
+    assert!(found_out(&bench, robot.id()).is_some());
+    let released = bench.fleet().release_breaker(robot.id()).await;
+    released.expect("there is something to release");
+    bench.pass(Duration::from_secs(1)).await;
+    assert_eq!(found_out(&bench, robot.id()), None);
+    robot.regain_reach();
+    bench.submit(pinned("O-1", &robot, "X"));
+    bench
+        .until(PATIENCE, "it does its work", |b| b.is_completed("O-1"))
+        .await;
+}

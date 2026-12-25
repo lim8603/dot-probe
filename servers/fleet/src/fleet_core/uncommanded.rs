@@ -9,8 +9,8 @@
 
 use super::traffic::{said_next_for, said_speed};
 use super::{
-    BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, LinkShape, RobotInput,
-    STANDING_MPS, Uuid, alarm_params, stands_still,
+    AlarmCode, BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, LinkShape,
+    RobotInput, STANDING_MPS, TASK_MISMATCH_CODE, Uuid, alarm_params, stands_still,
 };
 use crate::drive_shadow::ON_LINK_M;
 use crate::place_check::PlaceMotion;
@@ -27,6 +27,10 @@ const STOPPING_GRACE_MS: u64 = 30_000;
 /// How far (m) a robot that moves on its own has come from where it stood: about its own
 /// length, past what its place wanders while it stands or turns on the spot.
 const MOVED_M: f64 = 1.0;
+
+/// The alarm's param that says how far (m) the robot moved. It tells the alarm of a move with
+/// no order from those of the same code about the work a robot names.
+const MOVED_PARAM: &str = "moved_m";
 
 /// How long (sim ms) it has moved by then: a key turned to manual may be told of a report
 /// or two after the robot moved.
@@ -304,6 +308,14 @@ impl FleetCore {
         stray
     }
 
+    /// Whether the alarm that `robot` moved with no order stands and the robot is not held for
+    /// it any more: a person released it, and it has not been heard since.
+    pub(super) fn is_released_unheard(&self, robot: Uuid) -> bool {
+        let code = AlarmCode::new(TASK_MISMATCH_CODE);
+        let alarm = self.alarms.get(&code, &robot.to_string());
+        !self.is_stray(robot) && alarm.is_some_and(|alarm| alarm.params.contains_key(MOVED_PARAM))
+    }
+
     /// Whether `input`'s robot moves by its speed, or, found moving with no order, by its
     /// place: what such a robot says of its speed is not relied on.
     pub(super) fn moves(&self, input: &RobotInput) -> bool {
@@ -439,7 +451,7 @@ impl FleetCore {
             task: executing,
             params: alarm_params([
                 ("from", from.map_or_else(|| "-".to_owned(), place)),
-                ("moved_m", format!("{far:.1}")),
+                (MOVED_PARAM, format!("{far:.1}")),
                 ("mode", "Automatic".to_owned()),
                 ("mode_since_ms", since.to_string()),
             ]),

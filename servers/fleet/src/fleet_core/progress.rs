@@ -501,11 +501,12 @@ impl FleetCore {
     ///
     /// A `silent` robot's report is the last it sent before it went quiet, so it
     /// is not judged until the robot is heard again: an alarm already standing
-    /// stays, and a stop it could not hear is told again once it is heard, its
-    /// grace counted from then. The same holds short of the offline threshold:
-    /// the grace starts with the first report newer than the stop (`heard`, the
-    /// robot's last-heard mark), so a robot whose link dropped as it was told is
-    /// not taken for one that kept its task.
+    /// stays, unless a person released the robot from what it says
+    /// ([`Self::is_released_unheard`]), and a stop it could not hear is told again
+    /// once it is heard, its grace counted from then. The same holds short of the
+    /// offline threshold: the grace starts with the first report newer than the
+    /// stop (`heard`, the robot's last-heard mark), so a robot whose link dropped
+    /// as it was told is not taken for one that kept its task.
     pub(super) fn judge_reported_task(
         &mut self,
         robot_id: Uuid,
@@ -515,7 +516,9 @@ impl FleetCore {
     ) -> Option<InterruptIntent> {
         if silent {
             self.ended_stops.retain(|(robot, _), _| *robot != robot_id);
-            return None;
+            if !self.is_released_unheard(robot_id) {
+                return None;
+            }
         }
         let now_ms = self.clock.sim_time_ms();
         let source = robot_id.to_string();
@@ -523,6 +526,7 @@ impl FleetCore {
             .retain(|(robot, task), _| *robot != robot_id || Some(*task) == executing);
         let variant = executing.and_then(|task| self.reported_task_variant(robot_id, task));
         let (variant, stop) = match (variant, executing) {
+            (Some("ended"), _) if silent => (None, None),
             (Some("ended"), Some(task)) => match self.ended_stops.get_mut(&(robot_id, task)) {
                 None => {
                     // With no mark to tell reports apart, the grace runs from

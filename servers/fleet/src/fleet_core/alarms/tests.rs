@@ -502,8 +502,8 @@ fn a_system_reset_is_noted_once_per_boot() {
 }
 
 /// A tripped robot is given no work, so an alarm stands on it while the
-/// breaker holds and comes down once it is cleared. A silent robot's stays
-/// as it was: the fleet knows nothing new of it.
+/// breaker holds and comes down once it is cleared, by a person while the
+/// robot is silent too. Heard again, it stays down unless the robot fails anew.
 #[test]
 fn a_tripped_robot_has_an_alarm_standing_until_its_breaker_clears() {
     let mut core = core_with_world();
@@ -521,12 +521,18 @@ fn a_tripped_robot_has_an_alarm_standing_until_its_breaker_clears() {
     core.begin_tick(&[tripped.clone()]);
     assert!(on(&core));
 
-    let mut quiet = tripped;
-    quiet.tripped = false;
+    let mut quiet = tripped.clone();
     quiet.silent = true;
+    core.begin_tick(std::slice::from_ref(&quiet));
+    assert!(on(&core), "silent");
+    quiet.tripped = false;
     core.begin_tick(&[quiet]);
-    assert!(on(&core));
+    assert!(!on(&core), "released");
 
+    core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    assert!(!on(&core), "heard again");
+    core.begin_tick(&[tripped]);
+    assert!(on(&core), "it failed its work again");
     core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
     assert!(!on(&core));
 }
