@@ -101,17 +101,18 @@ impl FleetCore {
         busy
     }
 
-    /// Robots on a task they took, or on a charge cycle or a move of the fleet's, and
-    /// those that moved with no order, which a person may be driving.
+    /// Robots that have or may have work (see [`Self::robots_with_work_out`]), those on a
+    /// charge cycle or a move of the fleet's, and those that moved with no order, which a
+    /// person may be driving.
     fn robots_sent_out(&self) -> HashSet<Uuid> {
-        self.task_robot
-            .values()
-            .chain(self.charge_assignments.keys())
+        self.charge_assignments
+            .keys()
             .chain(self.park_moves.keys())
             .chain(self.wait_moves.keys())
             .chain(self.rejoin_moves.keys())
             .chain(self.uncommanded.keys().filter(|r| self.is_stray(**r)))
             .copied()
+            .chain(self.robots_with_work_out())
             .collect()
     }
 

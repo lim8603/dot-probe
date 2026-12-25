@@ -1295,3 +1295,54 @@ fn a_robot_that_refused_an_order_is_not_given_the_next_meanwhile() {
         assert!(sent.is_empty(), "{sent:?}");
     }
 }
+
+/// A robot that has yet to say whether it took its work, and drives with no word of it, is
+/// sent nothing else, an order's work or a move of the fleet's own: the next would take the
+/// place of the way it drives, and other robots be let onto that. Once it stands, the work
+/// is settled and goes out again.
+#[test]
+fn a_robot_that_may_drive_unanswered_work_is_sent_nothing_over_it() {
+    for kind in ["order", "charge", "idle"] {
+        let mut core = core_with_a_branch();
+        let robot = Uuid::new_v4();
+        let heard = |x: f64| {
+            let robot = input(robot, x, 0.0, true);
+            handed_over(robot, CONTRACT_VERSION, &[capability::CHARGE_CONTACTOR])
+        };
+        let (mission, task) = nav_mission_to("N");
+        core.submit_mission(mission).unwrap();
+        let sent = tick(&mut core, &[heard(0.0)]).dispatches;
+        assert_eq!(sent.len(), 1, "{kind}: {sent:?}");
+        core.dispatch_unanswered(task, robot);
+
+        if kind == "order" {
+            let next = nav_mission_to("B").0;
+            core.mission_robot.insert(next.id(), robot);
+            core.submit_mission(next).unwrap();
+        }
+        let mut drives = RobotInput {
+            battery: if kind == "charge" { 0.2 } else { 1.0 },
+            link: crate::session::LinkMarks {
+                doubted: 1,
+                steady: 1,
+            },
+            ..heard(3.0)
+        };
+        drives.drive.speed = 0.4;
+        for _ in 0..3 {
+            let sent = tick(&mut core, std::slice::from_ref(&drives)).dispatches;
+            assert!(sent.is_empty(), "{kind}: {sent:?}");
+            let way = ["A", "M", "N"].map(str::to_owned);
+            assert_eq!(core.route_of(robot), Some(way.as_slice()), "{kind}");
+            assert!(core.busy_robots().contains(&robot), "{kind}");
+            let in_the_way = core.busy_in_the_way(std::slice::from_ref(&drives));
+            assert!(in_the_way.contains(&robot), "{kind}");
+        }
+        if kind == "idle" {
+            drives.drive.speed = 0.0;
+            drives.position = (0.0, 0.0);
+            let sent = tick(&mut core, std::slice::from_ref(&drives)).dispatches;
+            assert!(sent.iter().any(|d| d.task_uuid == task), "{sent:?}");
+        }
+    }
+}

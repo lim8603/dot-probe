@@ -1,10 +1,10 @@
 use super::super::tests::{
-    facing_back, handed_over, input, link, nav_mission_to, node, rejoin_core, rejoins_to,
+    alarm_on, facing_back, handed_over, input, link, nav_mission_to, node, rejoin_core, rejoins_to,
     square_zone, through_the_ledger, tick,
 };
 use super::super::{
-    CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, REJOIN_AFTER_AUTO_MS,
-    RobotInput, RobotRunState, RouteGraph, Uuid,
+    CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, Overrides,
+    REJOIN_AFTER_AUTO_MS, RobotInput, RobotRunState, RouteGraph, STRANDED_ON_LINK_CODE, Uuid,
 };
 use crate::task::RouteSent;
 use probe_fleet_interface::ReleaseHeld;
@@ -463,5 +463,48 @@ fn a_rejoin_under_way_waits_for_no_robot_and_closes_no_ring() {
         assert!(!core.traffic_waits.contains_key(&robot), "round {round}");
         assert!(core.traffic_rings.is_empty(), "round {round}");
         assert!(d.interrupts.is_empty(), "round {round}: {d:?}");
+    }
+}
+
+/// A robot people took out of service is not brought back onto the network: somebody may
+/// have it in hand. It stands under the alarm, and goes once it is in service again. One
+/// that took its rejoin before goes on.
+#[test]
+fn a_robot_out_of_service_is_not_brought_back_onto_the_network() {
+    for before in ["none", "not taken", "taken"] {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
+        let out = Overrides::from_wire([("robot", robot.to_string().as_str(), false)]);
+        if before == "none" {
+            core.set_overrides(out.clone());
+        }
+        tick(&mut core, std::slice::from_ref(&at));
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let sent = tick(&mut core, std::slice::from_ref(&at));
+        let went = rejoins_to(&sent, robot);
+        assert_eq!(went, usize::from(before != "none"), "{before}: {sent:?}");
+        if let Some(sent) = sent.dispatches.first() {
+            if before == "taken" {
+                core.confirm_dispatch(sent.task_uuid, robot);
+            } else {
+                core.dispatch_not_taken(sent.task_uuid, robot);
+            }
+            core.set_overrides(out);
+            let sent = tick(&mut core, std::slice::from_ref(&at));
+            assert_eq!(rejoins_to(&sent, robot), 0, "{before}: {sent:?}");
+        }
+        let goes_on = core.rejoin_moves.contains_key(&robot);
+        assert_eq!(goes_on, before == "taken", "{before}");
+        assert_eq!(
+            alarm_on(&core, STRANDED_ON_LINK_CODE, robot),
+            !goes_on,
+            "{before}"
+        );
+        if !goes_on {
+            core.set_overrides(Overrides::default());
+            let sent = tick(&mut core, std::slice::from_ref(&at));
+            assert_eq!(rejoins_to(&sent, robot), 1, "{before}: {sent:?}");
+        }
     }
 }

@@ -691,10 +691,6 @@ impl FleetCore {
                     && (waiting || !self.wait_moves.contains_key(&input.robot_id))
                     && !locked.contains(&input.robot_id)
                     && !self.has_work_out(input.robot_id)
-                    && !self
-                        .unanswered
-                        .values()
-                        .any(|robot| *robot == input.robot_id)
                     && !self.needs_charging(input)
                     && !self.charge_unknown(input)
                     && self.robot_in_service(input)
