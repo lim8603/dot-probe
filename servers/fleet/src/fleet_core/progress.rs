@@ -344,7 +344,7 @@ impl FleetCore {
                     out.iter()
                         .any(|task| self.task_boot.get(task).is_some_and(|sent| sent != boot))
                 });
-                if booted_since || now.saturating_sub(since) >= self.claim_window_ms {
+                if booted_since || now.saturating_sub(since) >= self.lost_work_window_ms {
                     lost.push((*mission_id, input.robot_id, out));
                 }
             }
@@ -444,7 +444,7 @@ impl FleetCore {
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| self.task_boot.get(&task).is_some_and(|sent| sent != boot));
-            if booted_since || now.saturating_sub(since) >= self.claim_window_ms {
+            if booted_since || now.saturating_sub(since) >= self.lost_work_window_ms {
                 lost.push((robot, task));
             }
         }

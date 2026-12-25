@@ -455,12 +455,13 @@ impl FleetCore {
             return;
         }
         let now = self.clock.sim_time_ms();
+        let window = self.claim_window_ms;
         let mut gone = Vec::new();
-        self.own_moves_restored.retain(|robot, deadline| {
+        self.own_moves_restored.retain(|robot, since| {
             if inputs.iter().any(|i| i.robot_id == *robot && i.heard) {
                 return false;
             }
-            if deadline.is_none_or(|d| now < d) {
+            if since.is_none_or(|since| now.saturating_sub(since) < window) {
                 return true;
             }
             gone.push(*robot);

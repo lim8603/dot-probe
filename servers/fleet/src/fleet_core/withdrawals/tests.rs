@@ -253,6 +253,8 @@ fn an_order_taken_away_that_its_robot_had_done_is_done() {
 fn an_order_taken_away_ends_where_its_robot_is_heard_without_it() {
     for by in ALL {
         let mut sent = sent(by);
+        // A robot heard speaks for itself, however long one not heard is waited for.
+        sent.core.set_restart_claim_window_ms(100 * WINDOW_MS);
         let (robot, task) = (sent.robot, sent.task);
         sent.take_away(by, &unheard(robot, task));
         let next = HostOrder::moving("NEXT", "A").pinned_to(Some("R-1".to_owned()));

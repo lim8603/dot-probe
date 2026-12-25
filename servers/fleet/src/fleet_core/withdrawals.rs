@@ -334,10 +334,11 @@ impl FleetCore {
     /// once where it says it runs in another boot than it took the task in.
     fn hear_of(&self, task: Uuid, out: &mut Out, inputs: &[RobotInput]) -> Heard {
         let now = self.clock.sim_time_ms();
-        let past_the_window = |since: u64| now.saturating_sub(since) >= self.claim_window_ms;
+        let for_ms = |since: u64| now.saturating_sub(since);
         let input = inputs.iter().find(|i| i.robot_id == out.robot);
         let awaited_since = self.unheard_since_restart.get(&out.robot).copied();
-        let unlisted = input.is_none() && awaited_since.flatten().is_some_and(past_the_window);
+        let past_the_wait = |since: u64| for_ms(since) >= self.claim_window_ms;
+        let unlisted = input.is_none() && awaited_since.flatten().is_some_and(past_the_wait);
         if self.is_gone(out.robot, input) || unlisted {
             return Heard::NeverMore;
         }
@@ -359,7 +360,7 @@ impl FleetCore {
             && boot
                 .zip(self.task_boot.get(&task))
                 .is_some_and(|(boot, sent)| boot != sent);
-        if booted_since || past_the_window(since) {
+        if booted_since || for_ms(since) >= self.lost_work_window_ms {
             Heard::WithoutIt
         } else {
             Heard::Nothing

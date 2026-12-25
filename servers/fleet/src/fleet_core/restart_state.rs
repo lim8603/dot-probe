@@ -618,7 +618,7 @@ impl FleetCore {
     /// for that once the claim window after the hand-over has passed (see
     /// [`Self::detect_comms_lost`]).
     pub(super) fn await_word_of(&mut self, robot: Uuid) {
-        let since = (!self.awaiting_handover).then(|| self.clock.sim_time_ms());
+        let since = self.waiting_since();
         self.unheard_since_restart.entry(robot).or_insert(since);
     }
 
@@ -710,10 +710,8 @@ impl FleetCore {
     }
 
     fn restore_own_moves(&mut self, robot: Uuid, moves: OwnMoves) {
-        if !self.own_moves_restored.contains_key(&robot) {
-            let deadline = (!self.awaiting_handover).then(|| self.claim_deadline_ms());
-            self.own_moves_restored.insert(robot, deadline);
-        }
+        let since = self.waiting_since();
+        self.own_moves_restored.entry(robot).or_insert(since);
         if let Some(charge) = moves.charge {
             let now = self.clock.sim_time_ms();
             self.read_back.insert(charge.nav_task, 0);

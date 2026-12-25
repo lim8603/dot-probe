@@ -101,6 +101,10 @@ pub struct FleetPersistSnapshot {
     /// What the fleet had decided about its robots that no robot report brings
     /// back. Filled in like [`withdrawals`](Self::withdrawals).
     pub fleet_state: Vec<FleetStateRow>,
+    /// The claim window saved from the console, so the restored work waits by it
+    /// from the start: the other saved settings are read only after a restore.
+    /// Filled in like [`withdrawals`](Self::withdrawals).
+    pub restart_claim_secs: Option<u64>,
 }
 
 /// One thing the fleet decided about a robot that the robot cannot say back
