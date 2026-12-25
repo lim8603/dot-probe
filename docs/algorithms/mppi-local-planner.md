@@ -324,8 +324,8 @@ MPPI의 cost function은 **soft constraint**이다. 모든 샘플이 장애물�
 ```
 MPPI Controller: 전용 OS 스레드 (tokio 아님)
 ├── 고정 주기 루프 (50ms default, 설정 가능)
-├── crossbeam::channel로 sensor data 수신
-├── crossbeam::channel로 VelocityCommand 송신
+├── 잠금 없는 최신값 교환으로 입력 수신
+├── 잠금 없는 최신값 교환으로 결과 송신
 └── Safety Monitor: 기존 SafetySpeedLimit 적용
 ```
 

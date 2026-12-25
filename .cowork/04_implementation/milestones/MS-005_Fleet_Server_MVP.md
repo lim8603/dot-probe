@@ -34,7 +34,7 @@ ADR-006 논의에서 추가로 확인된 요구사항:
 | Risk | 내용 요약 | 해소 지점 | 연결 TASK |
 |------|-----------|----------|----------|
 | **RSK-010** | 충전 세션 중 `charge contactor Closed` → 항상 `AlarmGrade::Emergency` 로 표면화 (정상 충전이 Emergency 오탐). Interlock 의도는 맞지만 presentation 계층 contract 누락 | **TASK-104** spec 작성 시 `charging_session_active` 상태 기반 alarm routing 필터 / `InterlockStop` AlarmGrade 변형 신설 / 관제 UI expected-interlock 처리 중 택1 | TASK-104 |
-| **RSK-011** | Fleet 이 `FleetInterfacePort` 를 통해 로봇 건강 스냅샷을 consistent tick 으로 읽기 어려움 — `SharedSafetyState` + `SharedHealthState::envelope` + `SharedHealthState::demand` 3 Mutex 분산. 순차 read 중 safety_thread 갱신 시 inconsistent view 가능 | **TASK-049** Fleet Server 조립 시 `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 설계 검토. ADR-015 Robot Session Actor 경계 안에서 single-owner 로 해소 시 Mutex 자체 제거 가능 | TASK-049 |
+| **RSK-011** | Fleet 이 `FleetInterfacePort` 를 통해 로봇 건강 스냅샷을 consistent tick 으로 읽기 어려움 — `SharedSafetyState` + `SharedHealthState::envelope` + `SharedHealthState::demand` 3 Mutex 분산. 순차 read 중 safety_thread 갱신 시 inconsistent view 가능. **Resolved (#171 · `risk_register.md`)** | **TASK-049** Fleet Server 조립 시 `RobotHealthSnapshot { grade, envelope, demand }` atomic-swap 래퍼 설계 검토. ADR-015 Robot Session Actor 경계 안에서 single-owner 로 해소 시 Mutex 자체 제거 가능 | TASK-049 |
 
 > 참고: RSK-010 은 TASK-103 RV-103-02 승격 (2026-04-18), RSK-011 은 TASK-103 RV-103-05 승격. 상세 원인/영향은 `risk_register.md` 참조.
 

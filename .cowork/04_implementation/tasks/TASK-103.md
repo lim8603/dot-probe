@@ -354,8 +354,8 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 | RV-103-01 | Thermal safety grade 가 BMS flag 에 100% 의존 — 온도 연속값 기반 grade 없음 | High | **Resolved (2026-04-23 #048)** — ADR-005 Amendment #3 + TASK-125 Done. `SafetyMonitor::classify_thermal` 가 `battery.max_cell_temp_c` 연속값 직접 판정 + worst-wins 독립 bump, UI-설정 가능 임계값 (배터리 모델별 튜닝). Q6 Human 재정의 반영 — sensor fault 판정은 NaN/Inf 만, "데이터 부재" 는 driver 책임 경계 (serial 간헐 패킷 손실 흡수). 통합 회귀 `scenario_low_quality_bms_thermal_ladder_raises_grade_without_flag` 10× flake-free. RSK-009 Closed | Resolved |
 | RV-103-02 | 정상 충전 세션에서 charge contactor Closed → 항상 `AlarmGrade::Emergency` 표면화, 관제 UI 오탐 가능 | High | RSK-010 승격 + TASK-104 spec input | Open (Scheduled) |
 | RV-103-03 | `BAND_HYSTERESIS_DELTA=0.03` 고정 — LiFePO4 / NMC 케미스트리별 튜닝 불가 | Medium | tech debt (`knowledge_base.md` §기술적 인사이트 #2) — **trigger: `TASK-089 §B` (MS-010) 또는 실 BMS driver 통합 TASK 착수 시 첫 LiFePO4 팩 통합 단계** | Deferred |
-| RV-103-04 | `SharedHealthState` Mutex — control_thread RT 승격 시 priority inversion 가능 | Medium | tech debt (`knowledge_base.md` §기술적 인사이트 #3) — **trigger: `TASK-099` (AlgoThread → tokio) 착수 시** | Deferred |
-| RV-103-05 | Fleet adapter consistent health snapshot 불가 — `SharedSafetyState`(grade) + `SharedHealthState`(envelope/demand) 3 API 분산 read 시 race | Medium | RSK-011 승격 + MS-005 설계 input | Open (Scheduled) |
+| RV-103-04 | `SharedHealthState` Mutex — control_thread RT 승격 시 priority inversion 가능 | Medium | **Resolved** — `SharedHealth`(통째 교환 · TASK-195 P3 부터 잠금 없음)로 바뀌어 Mutex 가 없어짐 (`knowledge_base.md` §기술적 인사이트 #3) | Resolved |
+| RV-103-05 | Fleet adapter consistent health snapshot 불가 — `SharedSafetyState`(grade) + `SharedHealthState`(envelope/demand) 3 API 분산 read 시 race | Medium | **Resolved (#171)** — RSK-011 로 승격해 닫음 (`risk_register.md`) | Resolved |
 | RV-103-06 | probe-tests 통합 시나리오 4건만 — recovery / multi-axis mix / thermal ladder 부재 | Medium | **Resolved (2026-04-23 #049)** — TASK-103 §R Done. 4 신규 시나리오 추가: S-6 (SoC recovery hysteresis upward 5-step ladder) / S-7 (Critical → Emergency → Danger → Warning ladder-down, TASK-125 continuous thermal path 유지 증명) / S-8 (axis independence — CALIBRATION_INVALID + stagnation 동시) / S-9 (BatteryStateBlocksMotion release PreCharging → Idle). `climb` closure → module-level `converge_to(rig, grade, demand_pred, note)` helper 승격 (scenario 5 cross-ref). workspace 1209 → 1213 tests. 각 신규 시나리오 10× flake-free. clippy 0 / fmt clean | **Resolved** |
 | RV-103-07 | `SafetyMonitor::check(&mut self)` SoC band latch — multi-caller race 위험 (doc 경고만) | Low | **즉시 해결** — `SafetyMonitor` 에 `#[cfg(debug_assertions)] first_caller_thread_id` field + lazy capture + `debug_assert_eq` guard 추가 + `knowledge_base.md` §효과적이었던 패턴 #1 등록 | **Resolved (세션 #037)** |
 | RV-103-08 | `battery.timestamp_ms` 기반 `ChargeProgressMonitor::update` now() — driver clock source 규약 doc 부재 | Low | **즉시 해결** — BmsPort + BmsTelemetry doc 보완 | **Resolved (세션 #037)** |
@@ -385,7 +385,7 @@ VelocityShaper dynamic cap (기존 ramp 와 min 합성)
 ### 운영 규약
 
 - 신규 findings 가 발견되면 동일 섹션에 `RV-103-NN` 번호로 append — Landing 이 정해지기 전까지는 등록하지 않음 (미정 open item 누적 방지).
-- `Deferred` 상태 항목은 trigger (예: TASK-099 착수, 현장 피드백 수집) 가 발생하면 `knowledge_base.md` 본문에서 다시 끌어와 재분류.
+- `Deferred` 상태 항목은 trigger (예: 현장 피드백 수집) 가 발생하면 `knowledge_base.md` 본문에서 다시 끌어와 재분류.
 - `Open (Scheduled)` 항목의 landing TASK / ADR 이 실제 수행되면 해당 문서에서 본 섹션을 back-link 하고 상태를 `Resolved` 로 갱신.
 
 ---
