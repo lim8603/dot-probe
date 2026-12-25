@@ -81,6 +81,8 @@ pub use handover::{
 };
 mod port_work;
 use port_work::{Outcome, PortWork};
+mod reports;
+pub use reports::{ReportStreams, RobotReports};
 mod route;
 pub use route::{
     failed_event, held_route_from_pb, held_route_report_from_pb, held_route_report_to_pb,
@@ -110,7 +112,8 @@ pub use hub::{ConduitHub, HubConduitAdapter};
 /// equipment port with the protocol body the robot runs there (ADR-085). It is the
 /// transport-neutral half of the contract, so the dialing adapter and the hub
 /// both build it here.
-fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
+#[must_use]
+pub fn to_pb_dispatch(task: &TaskSpec) -> pb::DispatchRequest {
     pb::DispatchRequest {
         task_id: task.task_id.to_string(),
         task_type: task.task_type.clone(),
@@ -351,7 +354,8 @@ fn link_from_pb(link: &pb::LinkReport) -> LinkSample {
 /// Returns `None` for an interrupt the conduit contract has no kind for — a variant
 /// the port gained before the wire did. The adapter refuses that one rather than
 /// claim the robot took it.
-fn to_pb_interrupt(interrupt: &Interrupt) -> Option<pb::InterruptRequest> {
+#[must_use]
+pub fn to_pb_interrupt(interrupt: &Interrupt) -> Option<pb::InterruptRequest> {
     let mut req = pb::InterruptRequest {
         request_id: Uuid::new_v4().to_string(),
         ..Default::default()
@@ -733,12 +737,19 @@ type AckPlace = (
 /// waits on a channel of its own instead of all reading one stream and taking
 /// one another's. An ack no dispatch awaits, one given up on, is dropped.
 #[derive(Clone, Default)]
-pub(crate) struct DispatchAcks(Arc<Mutex<std::collections::HashMap<String, AckPlace>>>);
+pub struct DispatchAcks(Arc<Mutex<std::collections::HashMap<String, AckPlace>>>);
+
+impl std::fmt::Debug for DispatchAcks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DispatchAcks").finish_non_exhaustive()
+    }
+}
 
 impl DispatchAcks {
     /// Where the ack to the dispatch of `task_id` will come. Called before the
     /// dispatch is sent, so a fast ack finds its place.
-    pub(crate) fn expect(&self, task_id: Uuid) -> mpsc::Receiver<Result<AdapterAck, AdapterError>> {
+    #[must_use]
+    pub fn expect(&self, task_id: Uuid) -> mpsc::Receiver<Result<AdapterAck, AdapterError>> {
         let (tx, rx) = mpsc::channel();
         let now = std::time::Instant::now();
         let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -764,7 +775,7 @@ impl DispatchAcks {
     }
 
     /// Lets go of the place for `task_id`: its dispatch was never sent.
-    pub(crate) fn forget(&self, task_id: Uuid) {
+    pub fn forget(&self, task_id: Uuid) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -778,7 +789,8 @@ impl DispatchAcks {
 /// holds, so the fleet reads that and sends the latest again while the robot
 /// holds an older one (ADR-103). Nor for a question about its route: the answer
 /// is an event the fleet asks for again until it comes (ADR-113).
-fn awaits_ack(interrupt: &Interrupt) -> bool {
+#[must_use]
+pub fn awaits_ack(interrupt: &Interrupt) -> bool {
     !matches!(
         interrupt,
         Interrupt::Release { .. } | Interrupt::SpeedCap { .. } | Interrupt::SayRoute
@@ -839,7 +851,7 @@ pub struct MqttConduitAdapter {
 
 /// How long `dispatch` waits for the robot's ack over MQTT before giving up: a
 /// pub/sub reply has no bound of its own.
-const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long `connect` waits for the session to establish (`ConnAck` + `SubAck`)
 /// on the I/O thread before giving up — the fail-fast bound the handshake needs.
@@ -857,81 +869,6 @@ fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 7] {
         counters_reply_topic(robot_id),
     ]
     .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
-}
-
-/// Where the MQTT adapter's I/O thread hands what its robot publishes.
-struct Inbound {
-    robot_id: Uuid,
-    state: mpsc::Sender<RobotStateUpdated>,
-    ack: DispatchAcks,
-    interrupt_ack: mpsc::Sender<pb::InterruptAck>,
-    event: mpsc::Sender<RobotTaskEvent>,
-    failures: FailureGate,
-    announce: mpsc::Sender<probe_fleet_interface::RobotAnnounce>,
-    counters: mpsc::Sender<RobotCounters>,
-    counters_replies: CountersReplies,
-}
-
-impl Inbound {
-    /// Decodes one publish on the robot's topics and passes it on. What comes on a
-    /// stream nobody reads is dropped and the other streams go on: a consumer that
-    /// let go of one stream must not cut the robot's state and replies off. The
-    /// loop ends only when the adapter is dropped. A payload that does not decode is
-    /// dropped.
-    fn deliver(&self, topic: &str, payload: &[u8]) {
-        match topic.rsplit_once("/conduit/").map(|(_, leaf)| leaf) {
-            Some("state") => {
-                if let Ok(msg) = pb::RobotState::decode(payload) {
-                    let _ = self.state.send(from_pb_state(&msg));
-                    if let Some(event) = msg
-                        .last_failure
-                        .as_ref()
-                        .and_then(|failed| self.failures.pass(self.robot_id, failed))
-                    {
-                        let _ = self.event.send(event);
-                    }
-                }
-            }
-            Some("ack") => {
-                if let Ok(ack) = pb::DispatchAck::decode(payload) {
-                    self.ack.deliver(ack);
-                }
-            }
-            Some("interrupt_ack") => {
-                if let Ok(ack) = pb::InterruptAck::decode(payload) {
-                    let _ = self.interrupt_ack.send(ack);
-                }
-            }
-            Some("event") => {
-                if let Some(event) = pb::RobotEvent::decode(payload)
-                    .ok()
-                    .and_then(|msg| self.failures.pass_event(self.robot_id, &msg))
-                {
-                    let _ = self.event.send(event);
-                }
-            }
-            // The robot is the one the topic names, whatever the payload says.
-            Some("announce") => {
-                if let Some(mut announce) = pb::RobotAnnounce::decode(payload)
-                    .ok()
-                    .and_then(|msg| announce_from_pb(&msg))
-                {
-                    announce.robot_id = self.robot_id;
-                    let _ = self.announce.send(announce);
-                }
-            }
-            Some("counters") => {
-                if let Some(counters) = pb::RobotCounters::decode(payload)
-                    .ok()
-                    .and_then(|msg| counters_from_pb(self.robot_id, &msg))
-                {
-                    let _ = self.counters.send(counters);
-                }
-            }
-            Some("counters_reply") => self.counters_replies.deliver(self.robot_id, payload),
-            _ => {}
-        }
-    }
 }
 
 impl std::fmt::Debug for MqttConduitAdapter {
@@ -1004,24 +941,7 @@ impl MqttConduitAdapter {
             .try_subscribe_many(report_filters(robot_id))
             .map_err(|e| AdapterError::NotConnected(format!("subscribe: {e}")))?;
 
-        let (state_tx, state_rx) = mpsc::channel();
-        let acks = DispatchAcks::default();
-        let (interrupt_ack_tx, interrupt_ack_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
-        let (announce_tx, announce_rx) = mpsc::channel();
-        let (counters_tx, counters_rx) = mpsc::channel();
-        let counters_replies = CountersReplies::default();
-        let inbound = Inbound {
-            robot_id,
-            state: state_tx,
-            ack: acks.clone(),
-            interrupt_ack: interrupt_ack_tx,
-            event: event_tx,
-            failures: FailureGate::default(),
-            announce: announce_tx,
-            counters: counters_tx,
-            counters_replies: counters_replies.clone(),
-        };
+        let (reports, streams) = RobotReports::open(robot_id);
         // `ready` carries the handshake outcome back to `connect`: `Ok` on the
         // first SubAck (connected + subscribed), `Err` if the event loop dies
         // before that (unreachable broker, TLS rejected). `_shutdown` stops the
@@ -1062,7 +982,9 @@ impl MqttConduitAdapter {
                                 }
                             }
                             Ok(Event::Incoming(Packet::Publish(p))) => {
-                                inbound.deliver(&p.topic, &p.payload);
+                                if let Some((_, leaf)) = p.topic.rsplit_once("/conduit/") {
+                                    reports.deliver(leaf, &p.payload);
+                                }
                             }
                             Ok(_) => {}
                             Err(e) => {
@@ -1101,15 +1023,13 @@ impl MqttConduitAdapter {
             robot_id,
             capabilities,
             client,
-            state_rx: Mutex::new(Some(state_rx)),
-            // Completion rides the state stream (`completed_tasks`); only endings
-            // that are not completions arrive here.
-            event_rx: Mutex::new(Some(event_rx)),
-            acks,
-            interrupt_ack_rx: Mutex::new(interrupt_ack_rx),
-            announce_rx: Mutex::new(Some(announce_rx)),
-            counters_rx: Mutex::new(Some(counters_rx)),
-            counters_replies,
+            state_rx: Mutex::new(Some(streams.state)),
+            event_rx: Mutex::new(Some(streams.event)),
+            acks: streams.acks,
+            interrupt_ack_rx: Mutex::new(streams.interrupt_ack),
+            announce_rx: Mutex::new(Some(streams.announce)),
+            counters_rx: Mutex::new(Some(streams.counters)),
+            counters_replies: streams.counters_replies,
             _shutdown: shutdown_tx,
         })
     }
@@ -2496,102 +2416,6 @@ impl Reactor {
 #[cfg(test)]
 mod tracer {
     use super::*;
-
-    /// A failure whose event was lost with the link reaches the fleet from the
-    /// frames that carry it, once however many frames and events repeat it; a
-    /// new attempt at the same task is a new failure.
-    #[test]
-    fn a_failure_carried_by_the_frames_reaches_the_fleet_once() {
-        let robot_id = Uuid::new_v4();
-        let task_id = Uuid::new_v4();
-        let (state, states) = mpsc::channel();
-        let (event, events) = mpsc::channel();
-        let inbound = Inbound {
-            robot_id,
-            state,
-            ack: DispatchAcks::default(),
-            interrupt_ack: mpsc::channel().0,
-            event,
-            failures: FailureGate::default(),
-            announce: mpsc::channel().0,
-            counters: mpsc::channel().0,
-            counters_replies: CountersReplies::default(),
-        };
-        let failed = |attempt| pb::TaskFailed {
-            task_id: task_id.to_string(),
-            error: "path_failed".into(),
-            attempt,
-            ..Default::default()
-        };
-        let frame = |attempt| {
-            pb::RobotState {
-                robot_id: robot_id.to_string(),
-                last_failure: Some(failed(attempt)),
-                ..Default::default()
-            }
-            .encode_to_vec()
-        };
-        let topic = |leaf: &str| format!("/tenants/{robot_id}/conduit/{leaf}");
-
-        inbound.deliver(&topic("state"), &frame(1));
-        inbound.deliver(&topic("state"), &frame(1));
-        inbound.deliver(&topic("event"), &failed_event(failed(1)).encode_to_vec());
-        inbound.deliver(&topic("state"), &frame(2));
-        inbound.deliver(&topic("event"), &failed_event(failed(2)).encode_to_vec());
-
-        let passed: Vec<_> = events.try_iter().collect();
-        assert_eq!(passed.len(), 2, "one per attempt: {passed:?}");
-        assert!(matches!(
-            &passed[0],
-            RobotTaskEvent::TaskFailed { task_id: t, error, attempt: 1, .. }
-                if *t == task_id && error == "path_failed"
-        ));
-        assert_eq!(states.try_iter().count(), 3, "every frame is still state");
-    }
-
-    /// A robot's answer about its route comes on the event topic beside its task
-    /// failures and reaches the fleet as it said it, once per answer.
-    #[test]
-    fn an_answer_about_the_route_comes_on_the_event_topic() {
-        let robot_id = Uuid::new_v4();
-        let task_id = Uuid::new_v4();
-        let (event, events) = mpsc::channel();
-        let inbound = Inbound {
-            robot_id,
-            state: mpsc::channel().0,
-            ack: DispatchAcks::default(),
-            interrupt_ack: mpsc::channel().0,
-            event,
-            failures: FailureGate::default(),
-            announce: mpsc::channel().0,
-            counters: mpsc::channel().0,
-            counters_replies: CountersReplies::default(),
-        };
-        let topic = format!("/tenants/{robot_id}/conduit/event");
-        let answer = route_report_event(pb::RouteReport {
-            task_id: task_id.to_string(),
-            route: Some(pb::HeldRoute {
-                attempt: 1,
-                hash: "4277c6d141ae8379".into(),
-                ..Default::default()
-            }),
-            nodes: vec!["N1".into(), "N2".into()],
-        })
-        .encode_to_vec();
-        inbound.deliver(&topic, &answer);
-        inbound.deliver(&topic, &answer);
-        // A payload that is no event is dropped, not read as an answer of nothing.
-        inbound.deliver(&topic, &[0xff, 0xff]);
-        inbound.deliver(&topic, &[]);
-        let passed: Vec<_> = events.try_iter().collect();
-        assert_eq!(passed.len(), 2, "each answer reaches the fleet: {passed:?}");
-        assert!(matches!(
-            &passed[0],
-            RobotTaskEvent::RouteReport { robot_id: r, task_id: Some(t), route: Some(route), nodes }
-                if *r == robot_id && *t == task_id && route.hash == "4277c6d141ae8379"
-                    && nodes == &["N1", "N2"]
-        ));
-    }
 
     /// Only an alarm that stops the robot faults it: below a stop the robot still
     /// runs, slowed or paused. An emergency stop is one asked for, by the wired
