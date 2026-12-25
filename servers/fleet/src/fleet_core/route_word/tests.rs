@@ -416,6 +416,7 @@ fn lost_acceptance(robot: Uuid) -> (FleetCore, Uuid, RobotInput, Vec<String>) {
             node: "N0".to_owned(),
             accepted: false,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let sent: Vec<String> = (0..7).rev().map(|i| format!("N{i}")).collect();

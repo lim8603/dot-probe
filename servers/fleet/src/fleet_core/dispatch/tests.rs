@@ -846,6 +846,7 @@ fn a_move_answered_late_keeps_its_route() {
             node: "B".to_owned(),
             accepted: false,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     core.take_route(

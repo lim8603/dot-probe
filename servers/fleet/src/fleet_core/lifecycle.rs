@@ -532,13 +532,12 @@ impl FleetCore {
         if let Some(unclaimed) = &mut self.unclaimed {
             unclaimed.deadline_ms.get_or_insert(deadline_ms);
         }
-        for deadline in self
-            .unanswered_restored
-            .values_mut()
-            .chain(self.unheard_restored.values_mut())
-            .chain(self.own_moves_restored.values_mut())
-        {
+        for deadline in self.own_moves_restored.values_mut() {
             deadline.get_or_insert(deadline_ms);
+        }
+        let now = self.clock.sim_time_ms();
+        for since in self.unheard_since_restart.values_mut() {
+            since.get_or_insert(now);
         }
     }
 

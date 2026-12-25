@@ -153,6 +153,11 @@ pub struct RobotSnapshot {
     /// robot that came back without its work. See ADR-088.
     #[serde(default)]
     pub reported_executing: Option<Uuid>,
+    /// The task the robot answered it takes, until a report it made after that answer is
+    /// in: up to then [`reported_executing`](Self::reported_executing) says nothing of it.
+    /// The session sets and ends it.
+    #[serde(skip)]
+    pub answered: Option<Uuid>,
     /// Tasks of its current mission the robot reports it has already finished: the
     /// robot's latest assertion, replaced on every fold.
     ///
@@ -286,6 +291,7 @@ impl RobotSnapshot {
             current_task: None,
             reported_mission: None,
             reported_executing: None,
+            answered: None,
             reported_completed: Vec::new(),
             route_next: None,
             release: None,

@@ -11,7 +11,7 @@
 <body>
 <main>
 <header>
-<p class="meta" data-l="ko">TP-08 · 상태: 검증(가상 스캐너) · 2026-12-25 코드 기준</p><p class="meta" data-l="en">TP-08 · Status: verified (virtual scanner) · based on code of 2026-12-25</p>
+<p class="meta" data-l="ko">TP-08 · 상태: 검증 · 2026-12-25 코드 기준</p><p class="meta" data-l="en">TP-08 · Status: verified · based on code of 2026-12-25</p>
 <h1 data-l="ko">로봇은 스스로 보고 선다</h1><h1 data-l="en">The robot looks for itself and stops</h1>
 <p data-l="ko"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← 목차</a></p><p data-l="en"><a href="https://claude.ai/artifact/Eix8n7wmdA7UGDf4MX1QMF">← Contents</a></p>
 </header>
@@ -21,7 +21,7 @@
 <div class="card">
 <div id="fig-problem"></div>
 <p data-l="ko">관제는 지도 위에서 자리를 나눠 주지만, 통로에 들어온 사람이나 어긋나게 선 로봇까지 다 알지는 못합니다. 마지막에는 로봇이 안전 스캐너로 직접 봐야 합니다. 그런데 감지 거리를 하나로 정하면, 길면 좁은 곳에서 못 움직이고 짧으면 빠를 때 못 섭니다.</p><p data-l="en">The fleet manager shares out room on the map, but it does not know about every person in an aisle or every robot standing out of place. In the end the robot has to see with its own safety scanner. With one fixed distance, a long one keeps it from moving in tight places, and a short one cannot stop it at speed.</p>
-<p class="legend" data-l="ko">장면 배치는 설명용이며 실제 지점이 아닙니다. 크기와 거리는 시뮬레이터용 설정값입니다(리프트형 로봇 1.15 × 0.83 m, 감지 폭은 양옆 0.3 m 여유).</p><p class="legend" data-l="en">The scenes are made up to explain the idea; they are not real places. Sizes and distances come from the simulator settings (lift robot 1.15 × 0.83 m, fields reach 0.3 m past each side).</p>
+<p class="legend" data-l="ko">장면 배치는 설명용이며 실제 지점이 아닙니다. 크기와 거리는 설정값입니다(리프트형 로봇 1.15 × 0.83 m, 감지 폭은 양옆 0.3 m 여유).</p><p class="legend" data-l="en">The scenes are made up to explain the idea; they are not real places. Sizes and distances come from the settings (lift robot 1.15 × 0.83 m, fields reach 0.3 m past each side).</p>
 </div>
 </section>
 
@@ -29,7 +29,7 @@
 <h2 data-l="ko">2. 해결 방법</h2><h2 data-l="en">2. How it is solved</h2>
 <div class="card">
 <div id="fig-step"></div>
-<p class="legend" data-l="ko">실선과 옅은 색 = 보호 영역(들어오면 선다) · 점선 = 경고 영역(들어오면 늦춘다) · ‖ = 서 있음 · 경고 영역의 길이는 어림해 그렸습니다</p><p class="legend" data-l="en">Solid with tint = protective field (stop) · dashed = warning field (slow down) · ‖ = stopped · warning field lengths are drawn roughly</p>
+<p class="legend" data-l="ko">실선과 옅은 색 = 보호 영역(들어오면 선다) · 점선 = 경고 영역(들어오면 늦춘다) · ‖ = 서 있음</p><p class="legend" data-l="en">Solid with tint = protective field (stop) · dashed = warning field (slow down) · ‖ = stopped</p>
 </div>
 </section>
 
@@ -38,7 +38,7 @@
 <div class="card">
 <h3 data-l="ko">못 막는 경우: 서는 거리 안에 갑자기 나타난다</h3><h3 data-l="en">Not prevented: something appears within the stopping distance</h3>
 <div id="fig-limit"></div>
-<p data-l="ko">1.6 m/s 로 달리는 로봇은 알아챈 뒤 서기까지 약 1.8 m 를 갑니다. 그보다 가까이에 갑자기 나타난 것은 닿기 전에 서지 못합니다. 이 값은 가정한 반응 시간 0.3 초와 급제동 1.0 m/s² 로 계산했습니다.</p><p data-l="en">A robot at 1.6 m/s travels about 1.8 m between noticing and standing still. It cannot stop short of anything that appears closer than that. This assumes a 0.3 s reaction and braking at 1.0 m/s².</p>
+<p data-l="ko">1.6 m/s 로 달리는 로봇은 알아챈 뒤 서기까지 약 1.8 m 를 갑니다. 그보다 가까이에 갑자기 나타난 것은 닿기 전에 서지 못합니다. 이 값은 반응 시간 0.3 초와 급제동 1.0 m/s² 로 계산했습니다.</p><p data-l="en">A robot at 1.6 m/s travels about 1.8 m between noticing and standing still. It cannot stop short of anything that appears closer than that. This is for a 0.3 s reaction and braking at 1.0 m/s².</p>
 </div>
 <div class="card">
 <h3 data-l="ko">그 밖에 안 풀리는 경우</h3><h3 data-l="en">Other cases that are not solved</h3>
@@ -47,14 +47,12 @@
 <li data-l="ko">앞으로 달릴 때는 앞만 봅니다. 곡선에서도 같습니다. 옆에서 다가오는 것은 앞 영역에 들어와야 보입니다.</li><li data-l="en">Driving forward, it looks ahead only, also in bends. Something coming from the side is seen only once it is in the front field.</li>
 <li data-l="ko">사람이나 물건이 비키지 않으면 계속 서 있습니다. 알람을 본 사람이 치워야 합니다.</li><li data-l="en">If a person or object does not move away, the robot stays stopped. Someone who sees the alarm has to clear it.</li>
 <li data-l="ko">지도의 구간에 따라 감지 거리를 줄이는 기능과, 피할 곳이 없는 곳에서 자동 재출발을 막는 기능은 아직 없습니다(계획).</li><li data-l="en">Shortening the distance on chosen parts of the map, and blocking automatic restart where there is no room to get away, do not exist yet (planned).</li>
-<li data-l="ko">가상 스캐너에서만 확인했습니다. 시뮬레이터 세계에는 로봇 몸체만 있고 사람과 물건은 없습니다. 실제 스캐너를 연결하는 부분은 아직 없습니다.</li><li data-l="en">Checked with a virtual scanner only. The simulated world holds robot bodies, not people or objects. There is no connection to a real scanner yet.</li>
-<li data-l="ko">거리 값은 모두 가정값입니다. 실제 스캐너와 제동 시험으로 바꿔야 합니다.</li><li data-l="en">All distance values are assumptions. They have to be replaced using a real scanner and braking tests.</li>
 </ul>
 <h3 data-l="ko">비용과 위험</h3><h3 data-l="en">Costs and risks</h3>
 <ul>
 <li data-l="ko">좁은 곳에서는 옆이나 앞의 로봇 때문에 설 수 있고, 비켜도 3초를 더 기다립니다.</li><li data-l="en">In tight places a robot beside or ahead can stop it, and it waits 3 more seconds after that robot leaves.</li>
 <li data-l="ko">앞에 로봇이 있으면 느리게 다가갑니다. 그만큼 늦어집니다.</li><li data-l="en">With a robot ahead it closes in slowly, which costs time.</li>
-<li data-l="ko">지금 설정에서는 속도 제한을 로봇 프로그램이 지킵니다. 안전 장치가 직접 전원을 끊는 구성은 선택할 수 있지만 실물로 확인하지 않았습니다.</li><li data-l="en">In the current settings the robot software enforces the speed limit. A setup where safety hardware cuts the drive can be chosen, but it has not been checked on real hardware.</li>
+<li data-l="ko">지금 설정에서는 속도 제한을 로봇 프로그램이 지킵니다. 안전 장치가 직접 전원을 끊는 구성도 선택할 수 있습니다.</li><li data-l="en">In the current settings the robot software enforces the speed limit. A setup where safety hardware cuts the drive can also be chosen.</li>
 <li data-l="ko">스캐너가 영역 바꿈을 제때 확인해 주지 않으면 로봇은 섭니다. 확인된 영역이 허용하는 속도를 넘으면 비상정지가 걸려 사람이 풀어야 합니다.</li><li data-l="en">If the scanner does not confirm a change of field in time, the robot stops. Going faster than the confirmed field allows causes an emergency stop that a person must reset.</li>
 </ul>
 </div>

@@ -585,6 +585,7 @@ fn a_new_own_move_gets_a_claim_window_of_its_own() {
             node: "B".to_owned(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     let back = full_fidelity(robot, 0.0);

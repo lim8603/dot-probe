@@ -294,11 +294,48 @@ impl FleetCore {
             .filter_map(|i| Some((i.robot_id, self.rejoin_to(i, &busy)?.node)))
             .collect();
         for (robot, node) in candidates {
-            if self.rejoin_way_free(robot, &node, inputs, &BTreeSet::new()) {
+            if !self.rejoin_node_free(robot, &node, inputs, &BTreeSet::new()) {
+                continue;
+            }
+            let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
+                continue;
+            };
+            // Due to go, it takes its turn at the zones on its way among this tick's
+            // traffic, or robots streaming through them would keep it out for good.
+            let zones = self.rejoin_zones(input, &node);
+            if !zones.is_empty() && self.sends_new_rejoins() && self.rejoin_settled(robot) {
+                self.set_off_asks.insert(robot, zones.clone());
+            }
+            if self.zones_kept_from(input, &zones, inputs).is_empty() {
                 rejoining.insert(robot);
             }
         }
         self.rejoining = rejoining;
+    }
+
+    /// Whether robots off the network are sent rejoins now: not while a swap is
+    /// reserved, the fleet stops or a hand-over is awaited.
+    fn sends_new_rejoins(&self) -> bool {
+        self.reserved_world.is_none() && !self.stopping && !self.awaiting_handover
+    }
+
+    /// Whether `robot`'s key has been on automatic long enough
+    /// ([`REJOIN_AFTER_AUTO_MS`]) for the fleet to bring it back onto the network.
+    pub(super) fn rejoin_settled(&self, robot: Uuid) -> bool {
+        let now = self.clock.sim_time_ms();
+        self.automatic_since
+            .get(&robot)
+            .is_some_and(|since| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS)
+    }
+
+    /// The zones `input`'s robot enters on its way to `node`, where it is to be
+    /// brought back onto the network.
+    fn rejoin_zones(&self, input: &RobotInput, node: &str) -> Vec<String> {
+        let (Some(world), Some(at)) = (self.world.as_ref(), input.place()) else {
+            return Vec::new();
+        };
+        let current = world.zones_of(at.0, at.1);
+        world.zones_on_way_in(&[node.to_owned()], 0, at, &current)
     }
 
     /// Where `input`'s robot is brought back onto the network: the node nearest
@@ -382,7 +419,6 @@ impl FleetCore {
         inputs: &[RobotInput],
         given: &HashSet<Uuid>,
     ) -> Vec<DispatchIntent> {
-        let now = self.clock.sim_time_ms();
         let mut send: Vec<(Uuid, ParkMove)> = self
             .rejoin_moves
             .iter()
@@ -402,16 +438,15 @@ impl FleetCore {
             }
             out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
         }
-        if self.reserved_world.is_none() && !self.stopping && !self.awaiting_handover {
+        if self.sends_new_rejoins() {
             let busy = self.busy_robots();
             let mut robots: Vec<Uuid> = self.rejoining.iter().copied().collect();
             robots.sort_unstable();
             for robot in robots {
-                let settled = self
-                    .automatic_since
-                    .get(&robot)
-                    .is_some_and(|since| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS);
-                if !settled || given.contains(&robot) || self.rejoin_moves.contains_key(&robot) {
+                if !self.rejoin_settled(robot)
+                    || given.contains(&robot)
+                    || self.rejoin_moves.contains_key(&robot)
+                {
                     continue;
                 }
                 let Some(to) = inputs
@@ -430,11 +465,15 @@ impl FleetCore {
                     node: to.node,
                     accepted: false,
                     keeps_off_ends: false,
+                    aside: false,
                 };
                 self.rejoin_moves.insert(robot, rejoin.clone());
                 out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
             }
         }
+        // These are the last moves of a tick to go out: a robot let set off holds its
+        // zones by its route now, and one that did not go holds none.
+        self.set_off_grants.clear();
         out
     }
 
@@ -478,26 +517,30 @@ impl FleetCore {
         inputs: &[RobotInput],
         claimed: &BTreeSet<String>,
     ) -> bool {
-        if claimed.contains(node)
-            || !self
+        if !self.rejoin_node_free(robot, node, inputs, claimed) {
+            return false;
+        }
+        let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
+            return true;
+        };
+        let zones = self.rejoin_zones(input, node);
+        input.place().is_some() && self.zones_kept_from(input, &zones, inputs).is_empty()
+    }
+
+    /// Whether `node` is free for `robot` to be brought back onto: no other robot holds
+    /// it or a node beside it, and it is not `claimed` by a rejoin sent this tick.
+    fn rejoin_node_free(
+        &mut self,
+        robot: Uuid,
+        node: &str,
+        inputs: &[RobotInput],
+        claimed: &BTreeSet<String>,
+    ) -> bool {
+        !claimed.contains(node)
+            && self
                 .holds_of_others(robot, inputs)
                 .holders_of(node, robot)
                 .is_empty()
-        {
-            return false;
-        }
-        let (Some(world), Some(input)) = (
-            self.world.as_ref(),
-            inputs.iter().find(|i| i.robot_id == robot),
-        ) else {
-            return true;
-        };
-        let Some(at) = input.place() else {
-            return false;
-        };
-        let current = world.zones_of(at.0, at.1);
-        let zones = world.zones_on_way_in(&[node.to_owned()], 0, at, &current);
-        self.zones_kept_from(input, &zones, inputs).is_empty()
     }
 
     /// Forgets `robot`'s rejoin, driven as `task`, and notes the task ended:

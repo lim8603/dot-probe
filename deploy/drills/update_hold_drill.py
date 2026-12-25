@@ -126,9 +126,9 @@ EXE = ".exe" if os.name == "nt" else ""
 STILL_M = 0.01
 # How long a held robot is watched standing still, s.
 STILL_S = 30.0
-# How long the new run of a restarted fleet is watched, s: past the 60 s robots have
-# to claim the work they hold.
-CLAIMED_S = 75.0
+# How long the new run of a restarted fleet is watched, s: past the time robots have
+# to claim the work they hold, FLEET_RECOVERY_CLAIM_S, 120 s unless set.
+CLAIMED_S = 135.0
 # How long a robot may take from its process started to ready, s.
 READY_WITHIN_S = 90.0
 # How long an install may take, s: the fetch of the release and the agent's ten

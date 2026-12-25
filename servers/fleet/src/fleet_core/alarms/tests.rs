@@ -2,7 +2,7 @@ use super::super::alarms::{to_domain_alarm, utc_offset_text};
 use super::super::tests::{
     cancels, cleared, clocked, comms_lost_alarm, core_with_world, detour_core, driving_to_c, input,
     nav_mission_to, noted, off_graph_alarm, refusing, silent, standing, stop_sent, task_mismatch,
-    through_the_ledger, tick_n, with_upstream,
+    through_the_ledger, with_upstream,
 };
 use super::super::{
     AlarmGrade, AlarmOrigin, BREAKER_TRIPPED_CODE, BTreeMap, CLOCK_OFF_CODE, DEFAULT_TICK_DT_MS,
@@ -241,7 +241,8 @@ fn work_held_across_a_restart_is_not_freed_before_its_robot_reports() {
 /// across a restart: the new process waits for that robot to connect and
 /// settles the work by its first steady report, which comes after the
 /// dispatch. Not heard within the claim window after the hand-over, the
-/// robot is taken for gone and the work goes out again.
+/// robot is named by an alarm and the work stays held, until people take the
+/// robot off the roster.
 #[test]
 fn work_held_for_want_of_an_answer_stays_held_across_a_restart() {
     let robot = Uuid::new_v4();
@@ -277,15 +278,31 @@ fn work_held_for_want_of_an_answer_stays_held_across_a_restart() {
     );
 
     let mut core = restarted();
-    tick_n(&mut core, 2, &[input(other, 0.0, 0.0, false)]);
-    assert!(core.unanswered.contains_key(&task), "within the window");
-    core.clock.advance(1_000).unwrap();
-    let d = core.begin_tick(&[input(other, 0.0, 0.0, true)]);
+    let registered = RobotInput {
+        heard: false,
+        ..input(robot, 0.0, 0.0, false)
+    };
+    let both = [registered, input(other, 0.0, 0.0, true)];
+    let out = |core: &mut FleetCore| {
+        let out = core.begin_tick(&both).dispatches;
+        core.finish_tick();
+        out.iter().any(|d| d.task_uuid == task)
+    };
+    assert!(!out(&mut core));
+    assert!(comms_lost_alarm(&core, robot).is_none(), "in the window");
+    core.set_claim_window_ms(10_000);
+    core.clock.advance(5_000).unwrap();
+    assert!(!out(&mut core));
     assert!(
-        d.dispatches.iter().any(|d| d.task_uuid == task),
-        "its robot never came back: out again {:?}",
-        d.dispatches
+        comms_lost_alarm(&core, robot).is_none(),
+        "in the window as it is now"
     );
+    core.clock.advance(5_000).unwrap();
+    assert!(!out(&mut core), "only its robot can say it is off it");
+    assert!(comms_lost_alarm(&core, robot).is_some(), "it is named");
+    core.robot_taken_off(robot, 0);
+    assert!(out(&mut core), "people say the robot is gone");
+    assert!(comms_lost_alarm(&core, robot).is_none());
 }
 
 /// Work that ended is still known once it leaves memory: a robot reporting

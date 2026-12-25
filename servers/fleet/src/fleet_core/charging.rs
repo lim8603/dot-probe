@@ -1651,9 +1651,9 @@ impl FleetCore {
                 node,
                 accepted: false,
                 keeps_off_ends: false,
+                aside: true,
             },
         );
-        self.aside_moves.insert(robot, aside);
     }
 
     /// Whether the fleet may end `robot`'s charge now: no other robot holds

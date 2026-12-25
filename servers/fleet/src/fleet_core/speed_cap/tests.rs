@@ -97,6 +97,7 @@ fn driving(
             node: route.last().expect("a node").clone(),
             accepted: true,
             keeps_off_ends: false,
+            aside: false,
         },
     );
     core.take_route(robot, task, route, at);

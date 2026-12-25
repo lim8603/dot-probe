@@ -207,6 +207,7 @@ impl OwnMoveCrossed {
             node: "N".to_owned(),
             accepted: false,
             keeps_off_ends: false,
+            aside: false,
         };
         match kind {
             "park" => drop(core.park_moves.insert(robot, to_n)),
@@ -300,6 +301,7 @@ fn a_rejoin_keeps_its_node_until_its_answer() {
         node: "M".to_owned(),
         accepted: false,
         keeps_off_ends: false,
+        aside: false,
     };
     core.rejoin_moves.insert(robot, to_m);
     let mover = handed_over(input(robot, 10.0, 3.0, false), CONTRACT_VERSION, &[]);
@@ -372,8 +374,14 @@ fn a_move_of_the_fleets_own_keeps_its_way_though_no_answer_comes() {
     }
 }
 
+/// Whether the way `robot` may drive is held for it, its work under way or over.
+fn has_a_way(core: &FleetCore, robot: Uuid) -> bool {
+    core.route_of(robot).is_some() || core.unheard_ways.contains_key(&robot)
+}
+
 /// An order withdrawn while its robot's answer to the dispatch is still to come: the
-/// robot may have the work, so it is told to stop, and its answer takes up nothing.
+/// robot may have the work, so it is told to stop, and its answer takes up nothing. The
+/// way it was sent is held until it refuses the work or is heard off it.
 #[test]
 fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
     for answered in ["taken", "never", "refused"] {
@@ -390,7 +398,7 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
             stop_sent(&withdrawn, robot, task),
             "{answered}: {withdrawn:?}"
         );
-        assert!(core.route_of(robot).is_some(), "it may be driving");
+        assert!(has_a_way(&core, robot), "it may be driving");
 
         core.begin_tick(std::slice::from_ref(&waiting));
         core.set_awaited_answers(HashMap::new());
@@ -406,8 +414,8 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
             assert!(core.mission_robot.is_empty(), "{answered}");
         };
         took_nothing_up(&core);
-        let held = core.route_of(robot).is_some();
-        assert_eq!(held, answered == "never", "{answered}");
+        let held = has_a_way(&core, robot);
+        assert_eq!(held, answered != "refused", "{answered}");
 
         if answered != "refused" {
             // Heard on it after all: told to stop whatever became of the first word.
@@ -419,8 +427,10 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
             let heard = tick(&mut core, std::slice::from_ref(&on_it));
             assert!(stop_sent(&heard, robot, task), "{answered}: {heard:?}");
             took_nothing_up(&core);
-            assert!(core.route_of(robot).is_none(), "{answered}");
+            assert!(has_a_way(&core, robot), "{answered}: until it is off it");
         }
+        tick(&mut core, std::slice::from_ref(&idle));
+        assert!(!has_a_way(&core, robot), "{answered}: it is off it");
         let (next, next_task) = nav_mission_to("M");
         core.submit_mission(next).unwrap();
         let sent = tick(&mut core, &[idle]).dispatches;
@@ -448,7 +458,7 @@ fn an_answer_after_a_carried_order_was_withdrawn_leaves_it_held() {
             stop_sent(&withdrawn, robot, delivery),
             "{answered}: {withdrawn:?}"
         );
-        assert!(core.route_of(robot).is_some(), "it may be driving");
+        assert!(has_a_way(&core, robot), "it may be driving");
 
         core.begin_tick(std::slice::from_ref(&waiting));
         core.set_awaited_answers(HashMap::new());
@@ -461,14 +471,18 @@ fn an_answer_after_a_carried_order_was_withdrawn_leaves_it_held() {
         let on_it = RobotInput {
             reported_task: Some(delivery),
             reported_executing: Some(delivery),
-            ..waiting
+            ..waiting.clone()
         };
         let heard = tick(&mut core, &[on_it]);
         assert!(stop_sent(&heard, robot, delivery), "{answered}: {heard:?}");
         let state = core.find_task(delivery).unwrap().state();
         assert_eq!(state, TaskState::Cancelled, "{answered}");
         assert!(core.task_robot.is_empty(), "{answered}");
-        assert!(core.route_of(robot).is_none(), "{answered}");
+        assert!(has_a_way(&core, robot), "{answered}: until it is off it");
+        for _ in 0..2 {
+            tick(&mut core, std::slice::from_ref(&waiting));
+        }
+        assert!(!has_a_way(&core, robot), "{answered}: it is off it");
         assert_eq!(core.held().len(), 1, "{answered}");
     }
 }
@@ -912,4 +926,155 @@ fn a_robot_on_a_held_route_with_a_cancel_out_is_resumed_as_its_zone_frees() {
         "{:?}",
         freed.interrupts
     );
+}
+
+/// Whether `robot` holds `node` from the others.
+fn keeps(core: &mut FleetCore, robot: &RobotInput, node: &str) -> bool {
+    let inputs = std::slice::from_ref(robot);
+    core.read_spots(inputs);
+    let (_, holds) = core.progress_and_holds(inputs);
+    let held = holds.nodes.get(node);
+    held.is_some_and(|held| held.contains(&robot.robot_id))
+}
+
+/// A robot at `A` sent to `N`, its answer still to come, and the work called off and gone
+/// from memory meanwhile.
+fn sent_and_forgotten() -> (FleetCore, RobotInput, Uuid) {
+    let mut core = OwnMoveCrossed::core();
+    let (mission, task) = nav_mission_to("N");
+    let work = mission.id().as_uuid();
+    core.submit_mission(mission).unwrap();
+    let robot = Uuid::new_v4();
+    let mut at_a = handed_over(input(robot, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
+    let sent = tick(&mut core, std::slice::from_ref(&at_a)).dispatches;
+    assert_eq!(sent[0].task_uuid, task);
+    at_a.available = false;
+    core.set_awaited_answers([(task, robot)].into());
+    assert_eq!(core.cancel_mission(work).unwrap(), [(robot, task)]);
+    core.retire_finished(&[]);
+    assert!(core.find_task(task).is_none(), "gone from memory");
+    tick(&mut core, std::slice::from_ref(&at_a));
+    assert!(keeps(&mut core, &at_a, "N"), "its answer is out");
+    assert!(core.route_of(robot).is_none(), "it is let drive no further");
+    core.set_awaited_answers([].into());
+    (core, at_a, task)
+}
+
+/// Work called off before its answer is in may be gone from memory by the time the answer
+/// is, or is given up on. Its robot may drive the way it was sent all the same: the way is
+/// kept until the robot is heard without the work, and no longer, whatever it does next.
+#[test]
+fn the_way_of_work_gone_from_memory_is_kept_until_its_robot_is_heard_without_it() {
+    for answered in ["taken", "never"] {
+        let (mut core, at_a, task) = sent_and_forgotten();
+        let robot = at_a.robot_id;
+        if answered == "taken" {
+            core.confirm_dispatch(task, robot);
+        } else {
+            core.dispatch_unanswered(task, robot);
+        }
+        assert!(keeps(&mut core, &at_a, "N"), "{answered}: it may drive");
+        let on_it = RobotInput {
+            settling: true,
+            reported_task: Some(task),
+            reported_executing: Some(task),
+            ..at_a.clone()
+        };
+        let heard = tick(&mut core, std::slice::from_ref(&on_it));
+        assert!(stop_sent(&heard, robot, task), "{answered}: {heard:?}");
+        assert!(keeps(&mut core, &on_it, "N"), "{answered}: it drives");
+        for _ in 0..2 {
+            tick(&mut core, std::slice::from_ref(&at_a));
+        }
+        assert!(!keeps(&mut core, &at_a, "N"), "{answered}: it is off it");
+    }
+}
+
+/// The same for a robot that never had the work: heard steadily since the dispatch went
+/// unanswered, it says so.
+#[test]
+fn the_way_of_work_gone_from_memory_is_let_go_once_its_robot_never_had_it() {
+    let (mut core, at_a, task) = sent_and_forgotten();
+    core.dispatch_unanswered(task, at_a.robot_id);
+    let doubted = RobotInput {
+        settling: true,
+        ..at_a.clone()
+    };
+    for heard in [&at_a, &doubted, &doubted] {
+        tick(&mut core, std::slice::from_ref(heard));
+        assert!(keeps(&mut core, heard, "N"), "not heard steadily since");
+    }
+    for _ in 0..2 {
+        tick(&mut core, std::slice::from_ref(&at_a));
+    }
+    assert!(!keeps(&mut core, &at_a, "N"));
+}
+
+/// Work called off between a robot's answer that it takes it and the first report it makes
+/// after: its latest report names no task and is from before. The way is kept, and the
+/// robot not taken for one that lost the work, for as long as no later report is in. It
+/// does not matter whether it drives by releases: one that does not has all of the route.
+#[test]
+fn a_report_from_before_the_answer_does_not_say_the_robot_is_off_the_work() {
+    for by_release in [true, false] {
+        let mut core = OwnMoveCrossed::core();
+        let (mission, task) = nav_mission_to("N");
+        let work = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let mut at_a = full_fidelity(robot, 0.0);
+        if by_release {
+            at_a = handed_over(at_a, CONTRACT_VERSION, &[]);
+        }
+        tick(&mut core, std::slice::from_ref(&at_a));
+        assert_eq!(core.releases.contains_key(&robot), by_release);
+        core.confirm_dispatch(task, robot);
+        core.cancel_mission(work).unwrap();
+        at_a.available = false;
+        let answered = RobotInput {
+            reported_task: Some(task),
+            answered: Some(task),
+            ..at_a.clone()
+        };
+        for _ in 0..3 {
+            assert!(released_over(&mut core, 1, std::slice::from_ref(&answered)).is_empty());
+            assert!(keeps(&mut core, &answered, "N"), "{by_release}");
+            let other = Uuid::new_v4();
+            let sees = std::slice::from_ref(&answered);
+            assert!(!core.may_send_own_move(robot, other, sees), "{by_release}");
+        }
+        let since = RobotInput {
+            answered: None,
+            ..answered
+        };
+        let let_go = released_over(&mut core, 1, std::slice::from_ref(&since));
+        assert_eq!(let_go, [(robot, task)], "{by_release}: it is off it");
+        assert!(!keeps(&mut core, &since, "N"), "{by_release}");
+    }
+}
+
+/// An answer that finds its work called off or unknown leaves no route behind that would
+/// be let on, and keeps the way the robot has set off on. A second send of that work which
+/// did not go out says nothing of the first: the way is kept.
+#[test]
+fn work_taken_that_is_no_longer_wanted_keeps_its_way_and_no_route() {
+    for known in [true, false] {
+        let mut core = OwnMoveCrossed::core();
+        let (mission, mut task) = nav_mission_to("N");
+        let work = mission.id().as_uuid();
+        core.submit_mission(mission).unwrap();
+        let robot = Uuid::new_v4();
+        let at_a = handed_over(input(robot, 0.0, 0.0, true), CONTRACT_VERSION, &[]);
+        tick(&mut core, std::slice::from_ref(&at_a));
+        core.cancel_mission(work).unwrap();
+        if !known {
+            task = Uuid::new_v4();
+            core.route_heads.get_mut(&robot).expect("a route").task = task;
+        }
+        core.confirm_dispatch(task, robot);
+        assert!(core.route_of(robot).is_none(), "{known}");
+        assert!(keeps(&mut core, &at_a, "N"), "{known}: it has set off");
+        core.dispatch_not_taken(task, robot);
+        assert!(keeps(&mut core, &at_a, "N"), "{known}: on the first send");
+    }
 }

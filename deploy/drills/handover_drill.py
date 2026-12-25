@@ -171,8 +171,9 @@ LANE_MOVE_S = 480
 BACK_OFF_S = 180
 RUN3_MODELS = "handover-pause.toml,handover-pause.toml"
 # How long the drill waits after the stack starts afresh before drawing the
-# layout, s: past the fleet's 60 s window for claiming its moves back.
-CLAIM_WINDOW_S = 75
+# layout, s: past the fleet's window for claiming its moves back, which is
+# FLEET_RECOVERY_CLAIM_S, 120 s unless set.
+CLAIM_WINDOW_S = 135
 # Run 4: the slow lane's dead end CONDUIT-01 is put at, and the wait node W2,
 # where it starts and is carried off to, each with where it stands, m. W2 lies
 # outside the work area and off every way the scene drives: a robot off the
