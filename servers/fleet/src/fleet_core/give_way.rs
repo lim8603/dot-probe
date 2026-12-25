@@ -5,7 +5,8 @@ use super::{
     BTreeMap, BTreeSet, FIELD_STOP_PUSH_AFTER_MS, FieldAhead, FleetCore, GiveWay, HashMap, HashSet,
     HeldBy, HeldInTheWay, Interrupt, InterruptIntent, LadenYield, NODE_AT_SLACK_M, ParkMove, Reach,
     ReportedAlarm, RobotInput, RobotTaskEvent, RouteNode, RouteProgress, STOPPED_AFTER_MS,
-    TaskState, Uuid, WaitKind, WorldContext, YieldRank, body_reach, stands_in, stands_still,
+    TaskState, Uuid, WaitKind, WorldContext, YieldRank, alarm_params, body_reach, stands_in,
+    stands_still,
 };
 
 /// How far ahead (m) of a robot stopped on its protective field a robot is
@@ -725,7 +726,8 @@ impl FleetCore {
                 } else {
                     tracing::warn!(%robot, %task, %node, ?ring, "a robot traffic holds stands in the protective field of the robot it waits for: it gives way off the others' ways");
                 }
-                self.note_course_change(input, Some(task));
+                let why = Self::why_gives_way(robot, &node, &ring, inputs);
+                self.change_route(input, task, why);
                 self.yield_cancels.insert(task, GiveWay { node, off });
                 cancels.push(InterruptIntent {
                     robot_id: robot,
@@ -740,6 +742,22 @@ impl FleetCore {
         }
         self.rings_with_no_way_aside = stood;
         cancels
+    }
+
+    /// Why `robot` gives way at `node`: to the others of `ring`, as
+    /// [`ROUTE_CHANGED_CODE`](super::ROUTE_CHANGED_CODE) is worded.
+    fn why_gives_way(
+        robot: Uuid,
+        node: &str,
+        ring: &[Uuid],
+        inputs: &[RobotInput],
+    ) -> BTreeMap<String, String> {
+        let others: Vec<Uuid> = ring.iter().copied().filter(|r| *r != robot).collect();
+        alarm_params([
+            ("variant", "gives_way".to_owned()),
+            ("node", node.to_owned()),
+            ("holders", Self::names_of(&others, inputs)),
+        ])
     }
 
     /// The first of `ranked` with a place to give way to that its move would set
