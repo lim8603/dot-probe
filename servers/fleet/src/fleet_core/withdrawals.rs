@@ -542,9 +542,9 @@ impl FleetCore {
     }
 
     /// The upstream withdraws, for `cause`, an order of which some of `missions` are held
-    /// already: what is held stays so, not to be resumed, until its robot is off the work
-    /// ([`Self::end_withdrawn_holds`]), and the rest of the order is taken away. Returns
-    /// the cancels to deliver.
+    /// already: what is held stays so, not to be resumed, until its robot is off the work with
+    /// nothing aboard ([`Self::end_withdrawn_holds`]) or a person settles it, and the rest of
+    /// the order is taken away. Returns the cancels to deliver.
     pub(super) fn withdraw_held(
         &mut self,
         missions: &[MissionId],
@@ -571,9 +571,10 @@ impl FleetCore {
     }
 
     /// Ends the held orders the upstream has withdrawn since ([`Self::withdraw_held`]) that
-    /// no robot is at any more, their payload where it is by now. A payload its robot took
-    /// on in a pick it did not finish is remembered aboard, as one it finished taking on is.
-    /// Returns the interrupts to deliver.
+    /// no robot is at any more and none has the payload of ([`may_be_aboard`]). One whose
+    /// robot may carry it stays held, its alarm with it: that the work is not wanted says
+    /// nothing of where the payload is to go, which is for a person to settle. Returns the
+    /// interrupts to deliver.
     ///
     /// Every hold is asked after, withdrawn or not: the upstream may withdraw one in the very
     /// tick its robot is first heard off the step, with how that ended still to come.
@@ -585,7 +586,7 @@ impl FleetCore {
             let still = matches!(heard, Heard::Nothing | Heard::OnIt);
             let word_to_come = std::mem::replace(&mut hold.word_to_come, still);
             let settled = matches!(heard, Heard::NeverMore) || !word_to_come;
-            if hold.withdrawn && !still && settled {
+            if hold.withdrawn && !still && settled && !may_be_aboard(hold, inputs) {
                 over.insert(*mission);
             }
         }
@@ -610,26 +611,13 @@ impl FleetCore {
             .collect();
         let mut interrupts = Vec::new();
         for (order, external_id, missions) in orders {
-            let holds: Vec<(MissionId, Hold)> = missions
+            let holds: Vec<Hold> = missions
                 .iter()
-                .filter_map(|m| Some((*m, self.held.remove(m)?)))
+                .filter_map(|m| self.held.remove(m))
                 .collect();
-            let took_on = |mission: MissionId| {
-                use crate::payload_hold::{hands_over, starts_laden};
-                let mission = self.missions.of_id(mission);
-                mission.is_some_and(|m| hands_over(m) && !starts_laden(m))
-            };
-            let aboard: Vec<Uuid> = holds
-                .iter()
-                .filter(|(m, hold)| hold.judgement == PayloadJudgement::Present && took_on(*m))
-                .map(|(_, hold)| hold.robot)
-                .collect();
-            let place = holds.into_iter().next().map(|(_, hold)| hold.place);
+            let place = holds.into_iter().next().map(|hold| hold.place);
             let cause = EndReason::UpstreamCancel;
             interrupts.extend(self.end_cancelled(order, &external_id, missions, cause, place));
-            for robot in aboard {
-                self.remember_payload(robot, true, Some(order.as_uuid()), false);
-            }
         }
         interrupts
     }
@@ -777,6 +765,23 @@ fn cancel(robot_id: Uuid, task_id: Uuid) -> InterruptIntent {
         robot_id,
         interrupt: Interrupt::CancelTask { task_id },
     }
+}
+
+/// Whether the payload `hold` is for is, or may be, aboard its robot. Where the fleet does not
+/// know, a load sensor that reads empty says that it is not.
+fn may_be_aboard(hold: &Hold, inputs: &[RobotInput]) -> bool {
+    let reads_empty = || {
+        let mut heard = inputs
+            .iter()
+            .filter(|i| i.robot_id == hold.robot && !i.silent);
+        heard.any(|i| i.reported_load == Some(false))
+    };
+    !hold.robot.is_nil()
+        && match hold.judgement {
+            PayloadJudgement::Present => true,
+            PayloadJudgement::Unknown => !reads_empty(),
+            PayloadJudgement::Absent => false,
+        }
 }
 
 /// Whether the place `input`'s robot gives says that it moves.

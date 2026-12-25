@@ -642,7 +642,7 @@ impl FleetCore {
                 Err(e) => tracing::warn!("cancellation poll failed: {e}"),
             }
         }
-        // A second withdrawal of a carried order ends its hold without a person, so the
+        // A second withdrawal of a held order may end its hold without a person, so the
         // same one arriving twice in a tick (restored and sent again) must count once.
         let mut once = HashSet::new();
         asked.retain(|external_id| once.insert(external_id.clone()));
@@ -749,7 +749,7 @@ impl FleetCore {
     /// robots while any may have some of it ([`Self::wait_for_robots`]), and ended
     /// otherwise. Returns the interrupts to deliver. One that waits already stays as it
     /// is, but that the upstream's word is carried out with it. So does one held already,
-    /// until its robot is off the work ([`Self::end_withdrawn_holds`]).
+    /// until its robot is off the work with nothing aboard ([`Self::end_withdrawn_holds`]).
     pub(super) fn withdraw_order(
         &mut self,
         order_id: OrderId,
