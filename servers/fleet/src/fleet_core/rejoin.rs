@@ -269,6 +269,9 @@ impl FleetCore {
     /// told to stop rather than drive it on once back on automatic, onto a node
     /// the fleet no longer holds for it.
     ///
+    /// One whose rejoin waits for the ledger (see [`Self::hold_for_ledger`]) stands
+    /// meanwhile, and its alarm with it.
+    ///
     /// Policy TP-18.
     pub(super) fn judge_rejoins(&mut self, inputs: &[RobotInput]) {
         let now = self.clock.sim_time_ms();
@@ -309,7 +312,13 @@ impl FleetCore {
             self.withdraw_rejoin(robot, task);
         }
         let busy = self.busy_robots();
-        let mut rejoining: HashSet<Uuid> = self.rejoin_moves.keys().copied().collect();
+        let waits = |robot: &Uuid| self.held_for_ledger.contains_key(robot);
+        let mut rejoining: HashSet<Uuid> = self
+            .rejoin_moves
+            .keys()
+            .filter(|robot| !waits(robot))
+            .copied()
+            .collect();
         let candidates: Vec<(Uuid, String)> = inputs
             .iter()
             .filter(|i| !rejoining.contains(&i.robot_id))

@@ -538,6 +538,30 @@ impl FleetCore {
         self.dispatch_not_taken(task, robot);
     }
 
+    /// Lets go the fleet's own moves [held for the ledger](Self::hold_for_ledger) once the
+    /// fleet stops: nothing of them is out, and the stop would wait for them. A move out of
+    /// the way of another robot stays: the stop waits for the work of that one.
+    pub(super) fn let_held_moves_go_on_stop(&mut self) {
+        if !self.stopping {
+            return;
+        }
+        let makes_way = |robot: &Uuid| {
+            let wait = self.wait_moves.get(robot);
+            wait.is_some_and(|wait| !wait.keeps_off_ends)
+        };
+        let held = self.held_for_ledger.iter();
+        let mut robots: Vec<Uuid> = held
+            .filter(|(robot, held)| self.is_own_task(**robot, held.task) && !makes_way(robot))
+            .map(|(robot, _)| *robot)
+            .collect();
+        robots.sort_unstable();
+        for robot in robots {
+            tracing::info!(%robot, "a move of the fleet's own that waits for the ledger is let go: the fleet stops");
+            self.held_for_ledger.remove(&robot);
+            self.let_own_moves_go(robot);
+        }
+    }
+
     /// Lets go of what stood for work [held for the ledger](Self::hold_for_ledger): the tick
     /// has decided anew, or no more work goes out.
     pub fn forget_held_for_ledger(&mut self) {
@@ -667,6 +691,13 @@ impl FleetCore {
                             .get(&robot)
                             .filter(|(task, _, _)| self.own_drive(robot, *task).is_some())
                             .cloned()
+                    })
+                    // Stands as it was handed over while the move waits for the ledger.
+                    .or_else(|| {
+                        let held = self.held_for_ledger.get(&robot)?;
+                        let way = held.way.as_ref();
+                        let way = way.filter(|_| self.is_own_task(robot, held.task))?;
+                        Some((held.task, way.route.clone(), way.sent.clone()))
                     });
                 let (route, route_sent) = match route {
                     Some((task, nodes, sent)) => (Some((task, nodes)), sent),

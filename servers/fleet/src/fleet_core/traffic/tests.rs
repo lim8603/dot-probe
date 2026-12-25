@@ -2933,3 +2933,34 @@ fn a_robot_on_another_contract_is_sent_only_on_a_route_no_other_holds() {
         assert_eq!(holds.holders_of(node, other), [older], "{node}");
     }
 }
+
+/// A robot that drives on a release for a task the fleet does not hold, or one another robot
+/// has, is a person's to see to. Until it stands, what it may still drive is its own.
+#[test]
+fn a_zone_ahead_of_a_robot_on_work_the_fleet_does_not_hold_is_not_given_to_another() {
+    for others in [false, true] {
+        let (mut core, other, crossing) = line_crossed_in_a_zone();
+        let robot = Uuid::new_v4();
+        let (mission, theirs) = nav_mission_to("N9");
+        core.submit_mission(mission).unwrap();
+        core.task_robot.insert(theirs, Uuid::new_v4());
+        let task = if others { theirs } else { Uuid::new_v4() };
+        let what = core.reported_task_variant(robot, task);
+        assert_eq!(what, Some(if others { "taken" } else { "unknown" }));
+        let mut at = releasing(robot, 4.5, 5, task);
+        at.release = Some(ReleaseHeld::dispatched(7));
+        at.drive.speed = 1.0;
+
+        let verdicts = core.gate_traffic(&[at.clone(), crossing.clone()]);
+        assert!(
+            released(&verdicts, other).is_empty(),
+            "{what:?}: let into a zone the robot may drive on into: {verdicts:?}"
+        );
+
+        at.reported_executing = None;
+        at.release = None;
+        at.drive.speed = 0.0;
+        let verdicts = core.gate_traffic(&[at, crossing]);
+        assert_eq!(released(&verdicts, other), [(1, 1)], "{what:?}: it stands");
+    }
+}

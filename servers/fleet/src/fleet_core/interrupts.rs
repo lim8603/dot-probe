@@ -437,10 +437,12 @@ impl FleetCore {
     }
 
     /// Lets go the fleet's own moves nothing will ever be heard of: of a robot people took
-    /// off the roster, and of one that did not come back after a restart.
+    /// off the roster, of one that did not come back after a restart, and those a stop
+    /// finds not sent yet.
     pub(super) fn settle_own_moves_unheard(&mut self, inputs: &[RobotInput]) {
         self.let_go_moves_of_robots_gone(inputs);
         self.settle_restored_own_moves(inputs);
+        self.let_held_moves_go_on_stop();
     }
 
     /// Lets go the fleet's own moves a restart read back (a charge cycle, a
@@ -525,7 +527,7 @@ impl FleetCore {
     /// Lets go every own move of `robot` and what hangs on them: the charger its
     /// charge cycle holds, the cancels out on their tasks and the route held or
     /// kept for them.
-    fn let_own_moves_go(&mut self, robot: Uuid) {
+    pub(super) fn let_own_moves_go(&mut self, robot: Uuid) {
         let mut tasks: Vec<Uuid> = [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
             .iter()
             .filter_map(|moves| moves.get(&robot).map(|m| m.task))

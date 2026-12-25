@@ -1346,3 +1346,94 @@ fn a_robot_that_may_drive_unanswered_work_is_sent_nothing_over_it() {
         }
     }
 }
+
+/// A core with a move of the fleet's own of `kind` decided for a robot at M, off that node
+/// for a rejoin, and held back for the ledger; with the robot and the move's task.
+fn held_for_the_ledger(kind: &str) -> (FleetCore, RobotInput, Uuid) {
+    let mut core = core_with_a_branch();
+    let robot = Uuid::new_v4();
+    match kind {
+        "park" => drop(core.park_moves.insert(robot, move_to("N", false))),
+        "wait" | "out of the way" => {
+            let wait = ParkMove {
+                keeps_off_ends: kind == "wait",
+                ..move_to("N", false)
+            };
+            core.wait_moves.insert(robot, wait);
+        }
+        "rejoin" => drop(core.rejoin_moves.insert(robot, move_to("M", false))),
+        _ => {}
+    }
+    let y = if kind == "rejoin" { 0.6 } else { 0.0 };
+    let at = RobotInput {
+        battery: if kind == "charge" { 0.2 } else { 1.0 },
+        theta: std::f64::consts::FRAC_PI_2,
+        ..handed_over(
+            input(robot, 10.0, y, true),
+            CONTRACT_VERSION,
+            &[capability::CHARGE_CONTACTOR],
+        )
+    };
+    let sent = tick(&mut core, std::slice::from_ref(&at)).dispatches;
+    let [sent] = sent.as_slice() else {
+        panic!("{kind}: {sent:?}")
+    };
+    let task = sent.task_uuid;
+    core.set_awaited_answers([(task, robot)].into());
+    let offered = own_move_row(&core, robot);
+    core.set_awaited_answers([].into());
+    core.hold_for_ledger(task, robot);
+    assert_eq!(core.route_of(robot), None, "{kind}: nobody drives it yet");
+    assert_eq!(
+        own_move_row(&core, robot),
+        offered,
+        "{kind}: what the ledger was handed stands, or a late one never has it"
+    );
+    (core, at, task)
+}
+
+/// What the ledger is told of the fleet's own moves of `robot`.
+fn own_move_row(core: &FleetCore, robot: Uuid) -> Option<serde_json::Value> {
+    let mut rows = core.fleet_state_rows().into_iter();
+    rows.find(|row| row.robot_id == robot && row.kind == "own_move")
+        .map(|row| row.body)
+}
+
+/// A move of the fleet's own held back for the ledger is decided again under the same task.
+/// Once the fleet stops none is that the stop would only wait for: a robot is moved out of
+/// the way of another all the same, whose work the stop waits for.
+#[test]
+fn a_move_held_back_for_the_ledger_goes_out_later_and_not_once_the_fleet_stops() {
+    for kind in ["park", "wait", "out of the way", "charge", "rejoin"] {
+        for stops in [false, true] {
+            let (mut core, at, task) = held_for_the_ledger(kind);
+            let goes = !stops || kind == "out of the way";
+            if stops {
+                core.begin_stop(false);
+            }
+            let sent = tick(&mut core, std::slice::from_ref(&at)).dispatches;
+            let again = sent.iter().any(|d| d.task_uuid == task);
+            assert_eq!(again, goes, "{kind}: {sent:?}");
+            if !goes {
+                assert!(sent.is_empty(), "{kind}: {sent:?}");
+                assert!(!core.busy_robots().contains(&at.robot_id), "{kind}");
+                assert!(core.swap_blockers().is_empty(), "{kind}");
+            }
+        }
+    }
+}
+
+/// A robot off the network whose rejoin waits for the ledger stands, and its alarm says so
+/// until the rejoin goes out.
+#[test]
+fn a_robot_whose_rejoin_waits_for_the_ledger_stands_under_its_alarm() {
+    let (mut core, at, task) = held_for_the_ledger("rejoin");
+    let robot = at.robot_id;
+    let sent = tick(&mut core, std::slice::from_ref(&at)).dispatches;
+    assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    core.forget_held_for_ledger();
+    core.confirm_dispatch(task, robot);
+    tick(&mut core, std::slice::from_ref(&at));
+    assert!(!alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+}
