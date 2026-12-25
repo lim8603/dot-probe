@@ -762,6 +762,10 @@ impl FleetCore {
     /// away. A charge trip is sent round the same way: the robot keeps its
     /// charger and drives to it again on a route kept off them, and letting
     /// the trip go is no failed charge (see [`Self::charge_trip_sent_round`]).
+    /// A robot that waits for zones alone is sent round them only where one in
+    /// them has stopped where it cannot drive on (see
+    /// [`Self::stopped_in_its_zones`]). A robot that has stopped itself is sent
+    /// nowhere.
     /// A robot is not sent round again at the node where the fleet last
     /// changed its course until it has stood there
     /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]), and one
@@ -777,19 +781,18 @@ impl FleetCore {
         for (robot, what) in waited_for {
             self.node_wait_since.entry(robot).or_insert((what, now));
         }
-        let mut held: Vec<Uuid> = self.node_waits.keys().copied().collect();
+        let mut held: Vec<Uuid> = self
+            .node_waits
+            .keys()
+            .chain(self.traffic_waits.keys())
+            .filter(|robot| !self.has_stopped(**robot))
+            .copied()
+            .collect();
         held.sort_unstable();
-        let stood_on: HashSet<String> = self
-            .world
-            .as_ref()
-            .map(|world| {
-                inputs
-                    .iter()
-                    .filter_map(|i| world.node_at(i.position.0, i.position.1))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        held.dedup();
+        let stood_on = self.nodes_stood_on(inputs);
+        // A way round a robot that leads up to one that has stopped is none.
+        let stopped = self.kept_by_all_stopped(inputs);
         let mut cancels = Vec::new();
         for robot in held {
             let Some(off) = self.standing_in_the_way(robot, inputs) else {
@@ -798,12 +801,13 @@ impl FleetCore {
             // A robot it waits for, or one of its ring, already being sent
             // round, this tick or with the cancel still unanswered, frees the
             // way once it goes: sending this one too would only stir the ring.
+            // One that has stopped does not go, whatever was asked of it.
             let ring = self.traffic_rings.get(&robot).into_iter().flatten();
-            if self.node_waits[&robot]
-                .holders
+            if self
+                .holders_of_wait(robot)
                 .iter()
                 .chain(ring.filter(|member| **member != robot))
-                .any(|other| self.being_sent_round(*other, &cancels))
+                .any(|other| !self.has_stopped(*other) && self.being_sent_round(*other, &cancels))
             {
                 continue;
             }
@@ -851,6 +855,7 @@ impl FleetCore {
                 continue;
             }
             keep_off.extend(off);
+            keep_off.extend(stopped.iter().cloned());
             let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
             let way_round = self
                 .world
@@ -869,7 +874,18 @@ impl FleetCore {
             });
         }
         self.note_zone_waits_in_rings(inputs, &cancels);
+        self.find_stuck_behind_stopped(inputs);
         cancels
+    }
+
+    /// The nodes the robots in `inputs` stand at.
+    fn nodes_stood_on(&self, inputs: &[RobotInput]) -> HashSet<String> {
+        let world = self.world.as_ref();
+        inputs
+            .iter()
+            .filter_map(|i| world?.node_at(i.position.0, i.position.1))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// What each robot traffic holds waits for: the node it is held short of, or

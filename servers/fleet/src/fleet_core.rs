@@ -747,6 +747,12 @@ const SAME_NODE_CHANGE_AFTER_MS: u64 = 60_000;
 /// walking past clears it in about as long; an idle robot never does.
 const FIELD_STOP_PUSH_AFTER_MS: u64 = 10_000;
 
+/// How long (sim ms) a robot that cannot drive on by itself stands before those
+/// behind it go round it: a stop released at once, or a link that drops for a
+/// moment, is over by then, and turning robots off their way for it would cost
+/// them more than the wait.
+const STOPPED_AFTER_MS: u64 = 10_000;
+
 /// How long (sim ms) a robot's key must have been on automatic before the
 /// fleet moves it back onto the network: the person who drove it by hand has
 /// time to step away. A robot first heard on automatic waits as long, as one
@@ -2396,6 +2402,13 @@ pub struct FleetCore {
     /// The robots [`FleetCore::reroute_blocked`] found this tick held by
     /// robots in their way with no way round them.
     no_way_round: HashSet<Uuid>,
+    /// Since when (sim ms) each robot has stood where it cannot drive on by
+    /// itself. See [`FleetCore::cannot_drive_on`].
+    stopped_since: HashMap<Uuid, u64>,
+    /// The robots [`FleetCore::reroute_blocked`] found last held, with no way
+    /// round, by a robot that has stopped or by one of these, each with the nodes
+    /// to keep off so as to go round it and all it stands behind.
+    stuck_behind_stopped: HashMap<Uuid, BTreeSet<String>>,
     /// The rings [`FleetCore::give_way`] found this tick with no robot that
     /// can give way: none moves first, so each robot's stall alarm stands at
     /// once, not once the drive-stall limit has passed.

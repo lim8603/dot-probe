@@ -120,6 +120,8 @@ impl FleetCore {
             giving_way: HashMap::new(),
             aside_moves: HashMap::new(),
             no_way_round: HashSet::new(),
+            stopped_since: HashMap::new(),
+            stuck_behind_stopped: HashMap::new(),
             rings_with_no_way_aside: BTreeSet::new(),
             take_backs: HashMap::new(),
             stood_in_the_way: HashMap::new(),
