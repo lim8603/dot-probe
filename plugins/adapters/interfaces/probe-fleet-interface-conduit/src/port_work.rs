@@ -132,7 +132,8 @@ impl PortWork {
             own_load: Some(self.loaded),
             drive: self.drive_report,
             transfer: self.transfer_report,
-            emergency_stop: false,
+            full_stop: false,
+            mode: probe_handshake::Mode::Automatic,
             charge_contactor: None,
         };
         let out = self.executor.step(&inputs, &mut self.events);

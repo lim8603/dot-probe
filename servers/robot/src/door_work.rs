@@ -201,7 +201,8 @@ impl DoorWork {
                 progress: p.progress,
             }),
             transfer: None,
-            emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            full_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            mode: crate::port_work::mode_of(sensed.duty.mode),
             charge_contactor: None,
         };
         self.events.clear();

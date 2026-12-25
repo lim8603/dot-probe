@@ -79,8 +79,8 @@ use probe_fleet_interface::equipment::{
 };
 use probe_fleet_interface::{AnnouncedDrive, Kinematics};
 use probe_handshake::{
-    ActionFailure, DriveTo, Event, Executor, Inputs, Progress, Report, StepAction, TransferCommand,
-    dispatch,
+    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Progress, Report, StepAction,
+    TransferCommand, dispatch,
 };
 use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
@@ -89,8 +89,8 @@ use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, St
 use probe_robot::steer_check::{SteerOutcome, SteerUnconfirmed};
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotRunState,
-    WorkStage,
+    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotFaultState, RobotModeState,
+    RobotRunState, WorkStage,
 };
 use probe_runtime::attachment_runtime::{Answered, AttachmentCommand, AttachmentEnds};
 use probe_runtime::config::ForkSection;
@@ -930,7 +930,8 @@ impl PortWork {
                 id: t.order,
                 progress: t.progress,
             }),
-            emergency_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            full_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            mode: mode_of(sensed.duty.mode),
             charge_contactor: sensed.charge_contactor,
         }
     }
@@ -2050,6 +2051,17 @@ fn approach(dock: &Dock, at: Pose, model: &DockingModel) -> Option<Waypoint> {
             speed_limit: None,
         })
     })
+}
+
+/// Who moves the robot in `mode`, for the handshake executor.
+pub(crate) const fn mode_of(mode: RobotModeState) -> Mode {
+    if mode.is_automatic() {
+        Mode::Automatic
+    } else if mode.is_taken_over() {
+        Mode::People
+    } else {
+        Mode::Unknown
+    }
 }
 
 /// Whether `pose` stands at `goal` within `tolerance`; anywhere does without one.

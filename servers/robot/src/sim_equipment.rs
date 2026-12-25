@@ -525,7 +525,8 @@ mod tests {
                     own_load: Some(false),
                     drive,
                     transfer: None,
-                    emergency_stop: false,
+                    full_stop: false,
+                    mode: probe_handshake::Mode::Automatic,
                     charge_contactor: Some(self.charge_closed()),
                 };
                 let out = executor.step(&inputs, &mut events);

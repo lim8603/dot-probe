@@ -319,6 +319,7 @@ impl SimRobot {
             pose: CONTACT,
             duty: DutySample {
                 run: RobotRunState::Idle,
+                mode: probe_robot::RobotModeState::Automatic,
                 ..DutySample::START
             },
             loaded,
