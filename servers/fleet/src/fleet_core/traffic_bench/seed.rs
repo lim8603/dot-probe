@@ -1282,6 +1282,56 @@ fn the_gap_between_two_bodies_is_the_nearest_of_their_sides() {
     }
 }
 
+/// Two robots of one zone that wait for each other are counted once each time they come
+/// to, only where one of them came into the zone out of a dock.
+#[test]
+fn a_ring_of_waits_round_one_out_of_a_dock_is_counted() {
+    let site = Site::small();
+    let (zone, nodes) = site
+        .seed
+        .zones
+        .iter()
+        .find_map(|z| {
+            let inside = |n: &&RouteNode| z.polygon.contains_point(n.position.x, n.position.y);
+            let nodes: Vec<&RouteNode> = site.seed.nodes.iter().filter(inside).take(2).collect();
+            (nodes.len() == 2).then_some((z.id.clone(), nodes))
+        })
+        .expect("a zone round two nodes");
+    for out_of_a_dock in [true, false] {
+        let mut walkers = pick(&site, 0).walkers;
+        walkers.truncate(2);
+        for (walker, node) in walkers.iter_mut().zip(&nodes) {
+            walker.bot.at.clone_from(&node.id);
+        }
+        walkers[0].at_port = out_of_a_dock.then_some(AtPort::Working(0));
+        let mut core = site.core(&walkers);
+        let ring: Vec<Uuid> = walkers.iter().map(|w| w.bot.id).collect();
+        let mut course = Course::default();
+        for (tick, waits) in [(0, true), (1, true), (2, false), (3, true)] {
+            course.tick = tick;
+            core.traffic_rings.clear();
+            if waits {
+                core.traffic_rings.insert(ring[0], ring.clone());
+                core.traffic_rings.insert(ring[1], ring.clone());
+            }
+            course.note_shared(&core, &site, &walkers);
+            course.note_faced(&core, &walkers);
+        }
+        let counted: Vec<(u32, u32)> = course
+            .faced
+            .iter()
+            .filter(|((of, _), _)| *of == zone)
+            .map(|(_, faced)| (faced.times, faced.ticks))
+            .collect();
+        let expected = if out_of_a_dock {
+            vec![(2, 3)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(counted, expected, "out of a dock: {out_of_a_dock}");
+    }
+}
+
 /// Drives the numbers `PROBE_DRIVES` names (`from..to`) on the seed at
 /// `PROBE_SEED_DIR`, `PROBE_DRIVE_THREADS` at a time, and writes a line of JSON for
 /// each to `PROBE_DRIVE_OUT`. With `PROBE_DRIVE_LOG`, a directory, each drive that did
