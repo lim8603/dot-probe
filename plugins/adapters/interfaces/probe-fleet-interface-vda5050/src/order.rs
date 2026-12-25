@@ -782,14 +782,19 @@ impl OrderBook {
     }
 
     /// Whether `state`'s robot drives an order of this id by another way: one sent before
-    /// under the same task and try, which got there after all.
+    /// under the same task and try, which got there after all. What is left of the two may
+    /// be the same: then so is all the robot has yet to drive.
     #[must_use]
     pub fn goes_another_way_in(&self, state: &State) -> bool {
+        let (nodes, links) = (&self.route.nodes, &self.route.links);
         state.order_id == self.id
-            && state.node_states.iter().any(|left| {
-                let node = self.route.nodes.get((left.sequence_id / 2) as usize);
+            && (state.node_states.iter().any(|left| {
+                let node = nodes.get((left.sequence_id / 2) as usize);
                 node.is_none_or(|node| node.id != left.node_id)
-            })
+            }) || state.edge_states.iter().any(|left| {
+                let link = links.get((left.sequence_id / 2) as usize);
+                link.is_none_or(|link| link.id != left.edge_id)
+            }))
     }
 
     /// Reads a report and says what became of the order.

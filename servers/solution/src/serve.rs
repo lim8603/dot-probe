@@ -187,10 +187,26 @@ fn mount_console(app: axum::Router) -> axum::Router {
 /// The files of `dir`, and its `index.html` for any other path. A browser that takes gzip is
 /// sent the `.gz` the console's build leaves beside a file: the first screen is a third of
 /// the size, and nothing is compressed while serving. One without a `.gz` goes out as it is.
+///
+/// Under `/assets` are the files a build names by their content. A console opened before an
+/// update may ask for one that is gone, and is told so.
 fn serve_console(app: axum::Router, dir: &std::path::Path) -> axum::Router {
+    use axum::http::{HeaderValue, header};
+    use axum::response::Response;
     use tower_http::services::{ServeDir, ServeFile};
     let index = ServeFile::new(dir.join("index.html")).precompressed_gzip();
-    app.fallback_service(ServeDir::new(dir).precompressed_gzip().fallback(index))
+    let assets = ServeDir::new(dir.join("assets")).precompressed_gzip();
+    let console = axum::Router::new()
+        .nest_service("/assets", assets)
+        .fallback_service(ServeDir::new(dir).precompressed_gzip().fallback(index))
+        .layer(axum::middleware::map_response(
+            |mut answer: Response| async move {
+                let depends_on = HeaderValue::from_static("accept-encoding");
+                answer.headers_mut().insert(header::VARY, depends_on);
+                answer
+            },
+        ));
+    app.fallback_service(console)
 }
 
 /// Open the inbound gRPC surface agents use.
@@ -406,6 +422,35 @@ mod tests {
         let kind = said(header::CONTENT_TYPE).unwrap_or_default();
         let body = answer.into_body().collect().await.unwrap().to_bytes();
         (encoding, kind, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    /// A cache on the way must not hand one browser's encoding to another. A build's file that
+    /// is gone is said to be gone: the index in its place would be run as a script.
+    #[tokio::test]
+    async fn the_console_says_what_its_answer_depends_on_and_what_is_gone() {
+        let dir = std::env::temp_dir().join(format!("probe-console-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        for name in ["index.html", "assets/app.js", "assets/app.js.gz"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        let app = serve_console(axum::Router::new(), &dir);
+        for (path, status) in [
+            ("/assets/app.js", StatusCode::OK),
+            ("/fleet/alarms", StatusCode::OK),
+            ("/assets/of-an-older-build.js", StatusCode::NOT_FOUND),
+        ] {
+            for takes in ["gzip", "identity"] {
+                let request = Request::get(path)
+                    .header(header::ACCEPT_ENCODING, takes)
+                    .body(Body::empty())
+                    .unwrap();
+                let answer = app.clone().oneshot(request).await.unwrap();
+                assert_eq!(answer.status(), status, "{path}");
+                let vary = answer.headers().get(header::VARY);
+                assert_eq!(vary.unwrap(), "accept-encoding", "{path}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The console goes out compressed to a browser that takes it, by the name and type of

@@ -1656,6 +1656,23 @@ fn an_order_sent_again_by_another_way_is_not_taken_for_the_first() {
     assert!(said.is_none(), "{said:?}");
 }
 
+/// Past where the two ways part, only the end they share is left of the nodes. The edge the
+/// robot is on still tells them apart.
+#[test]
+fn another_way_is_told_by_its_edge_past_where_the_two_part() {
+    let mut bench = Bench::ready();
+    let _ = bench.dispatch(&task(&["A", "B", "C"], 2));
+    let taken = bench.orders().remove(0);
+    bench.pass(ANSWER_WITHIN);
+    bench.pass(ANSWER_WITHIN);
+    let receipt = bench.dispatch(&task(&["A", "D", "C"], 2));
+    assert_eq!(bench.orders()[0].order_id, taken.order_id);
+    bench.hold(&taken, 2);
+    assert_eq!(reason(receipt), ROUTE_DIFFERS);
+    let said = bench.report().held_route.and_then(|held| held.route);
+    assert!(said.is_none(), "{said:?}");
+}
+
 /// The robot would drive into the dock before the equipment let it: such work is refused,
 /// and it is not said to have the signals, whatever the roster gives it.
 #[test]
