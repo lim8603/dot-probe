@@ -139,5 +139,7 @@ wasm32 clippy 추가는 타깃 설치를 전제로 하므로 따로 판단합니
 숨은 피처 여덟을 `dep:` 로 닫았다. 피처 키 37 → 29 · `cargo tree --features wasm` 은 두 크레이트 모두 그대로 · `.wasm` 은 크기가 같고 바이트의 차례만 다름 · 커널 일치 시험 통과 · `--features getrandom` 은 이제 거절된다.
 
 ## 8. 248-3 에서 할 것
-- `gates.py` 에 두 줄: `cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings`(출하 조합을 로컬 게이트가 한 번도 빌드하지 않는다) · `cargo test -p probe-solution-server --features test-support --test test_support_gate --test world_packs`.
-- 빌드 표를 실물(패키지 59 · 피처 25)에 맞추고 §6-4 의 둘을 고친다.
+- (끝 · #632) `gates.py` 에 두 줄 `clippy-fleet-shipped` · `test-solution-support`: `cargo clippy -p probe-fleet-server --features serve --all-targets -- -D warnings`(출하 조합을 로컬 게이트가 한 번도 빌드하지 않는다) · `cargo test -p probe-solution-server --features test-support --test test_support_gate --test world_packs`.
+- (끝 · #632) 빌드 표를 실물에 맞춤.
+- 남음 = 바이너리 14 개를 빌드 표대로 빌드하고 스택과 e2e 서버가 뜨는지 봄(묶음 끝의 게이트와 함께).
+- **실기 빌드의 `reflector`(Pulse 의 답 · #632)**: 반사판 측위는 Must 요구라 필요한 쪽이 맞다. 다만 지금 맵은 코드에 적힌 임시 표식 셋이라, 켜면 로봇이 가짜 맵으로 위치를 계산할 수 있다. 그래서 실기 칸은 맵을 읽는 코드가 생길 때 바꾸고, 그때 임시 표식을 없애 맵이 없으면 기동을 거절하게 한다. 게이트에는 `clippy-robot-reflector` 를 더했다.

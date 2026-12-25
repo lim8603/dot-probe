@@ -184,17 +184,17 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 | `solution-serve` (`probe-solution-server`) | `insecure-plaintext` (현장 = 없음 · TLS) | 로컬 스택 · 판의 Solution(8080 · 에이전트 27420 · 관제 신호 27421) | 메인 |
 | `solution-serve-test` (같은 패키지) | `test-support,insecure-plaintext` | **e2e 전용** — 강제 삭제 경로가 있다(`solution-serve` 로는 e2e 셋업이 일부러 멈춘다 · §4) | Lux · 메인 |
 | `solution-migrate` · `solution-seed` · `solution-sign-package` | 없음 | 스키마 · 시드 · 패키지 서명(로컬 스택이 `sign-package` 를 함께 빌드) | 메인 · `solution-sign-package` 는 Lux 도(e2e DB 에 녹화 재생 맵을 넣을 때 `seed_reference.py` 가 서명 — 키 = e2e 고정 개인키 시드 · Lux 의 `storages/` 에만 · #441) |
-| `solution-openapi` · `fleet-openapi` | 없음 · `serve` | `servers/<svc>/openapi.json` → `npm run gen:api[:fleet]`(§4 「openapi 재생성」) | 메인(아래 생성물 규칙) |
+| `solution-openapi` · `fleet-openapi` | 없음 | `servers/<svc>/openapi.json` → `npm run gen:api[:fleet]`(§4 「openapi 재생성」) | 메인(아래 생성물 규칙) |
 | `fleet-serve` (`probe-fleet-server`) | `serve,insecure-plaintext` · 판 = `--release` | 관제 | 메인 |
 | `agent-serve` (`probe-agent-server`) | `serve,insecure-plaintext` | 에이전트 | 메인 |
 | `order-sim-serve` (`probe-order-sim-server`) | `serve,insecure-plaintext,dev-schedule` | 판의 주문 발생기(파일 스케줄) | 메인 |
 | `robot-sim-serve` (`probe-robot-sim-server`) | `insecure-plaintext` · 판 = `--release` | 판의 가상 로봇 N 대 | 메인 · Pulse |
-| `robot-serve` (`probe-robot-server`) | 기본 = `reflector,virtual` · 실기 = `--no-default-features` | 로봇 서버 · RT PC | Pulse |
+| `robot-serve` (`probe-robot-server`) | 기본 = `reflector,virtual` · 실기 = `--no-default-features`(측위 전략도 함께 빠진다 · 반사판 맵을 현장 데이터에서 읽게 되면 `--no-default-features --features reflector` 로 바꾼다 · 이월 B14) | 로봇 서버 · RT PC | Pulse |
 | `conduit-robot` (`probe-fleet-interface-conduit`) | 없음 | 이중화 드릴(`deploy/drills/r8_redundancy.py`) | 메인 |
 | `probe-cert-issue` (`probe-tls`) | 기본 = `issue` | 로컬 인증서 발급 | 모두 |
 | wasm `probe-world` (`wasm-pack` · `wasm32-unknown-unknown` · `--release`) | `wasm` | `client/src/wasm/probe-world/`(커밋 · ADR-096) ← `npm run gen:wasm` | 메인(아래 생성물 규칙) |
 
-**라이브러리 피처**(바이너리를 직접 만들지 않는 것): `probe-world` `seeded-protocols`(핸드셰이크 · conduit · 가상 PIO · 로봇 · robot-sim 이 켬) · `openapi` · `wasm` · `probe-event` `wasm` · `probe-runtime` `test-support`(로봇 서버 시험) · `probe-fleet-server` `test-support` · `probe-tls` `grpc` · `issue` · conduit `embedded-broker`(관제가 켬). 게이트의 피처 조합 = `gates.py` — 기본 · `--all-features` clippy 둘 · 로봇 `--no-default-features` clippy · 관제 · 에이전트 시험 `serve,insecure-plaintext`.
+**라이브러리 피처**(바이너리를 직접 만들지 않는 것): `probe-world` `seeded-protocols`(핸드셰이크 · conduit · 가상 PIO · 로봇 · robot-sim 이 켬) · `openapi` · `wasm` · `probe-event` `wasm` · `probe-runtime` `test-support`(로봇 서버 시험) · `probe-fleet-server` `test-support` · `probe-tls` `grpc` · `issue` · conduit 과 VDA5050 의 `embedded-broker`(관제가 켬) · `probe-rest` `axum`(서버가 켬) · `probe-fleet-interface` `openapi`. 피처마다 켜는 곳과 끄면 빠지는 것 = [TASK-248.md](tasks/TASK-248.md) §6. 게이트의 피처 조합 = `gates.py` — 기본 · `--all-features` clippy 둘 · 관제 `serve`(출하 조합 · 평문 없음) clippy · 로봇 `--no-default-features` clippy 둘(`reflector` 없이 · 있이) · 관제 · 에이전트 시험 `serve,insecure-plaintext` · Solution `test-support` 의 시험 둘.
 
 **생성물 규칙(누가 다시 만드는가)** — 서버 계약(REST · wasm 소스)을 바꾼 **메인이 같은 커밋에서** `openapi.json` · `client/src/api/generated*.ts` · `client/src/wasm/probe-world/` 를 다시 만든다. Lux 는 생성물을 고치지 않고, 계약이 필요하면 메인에 요청한다(TASK-246). 그래서 Lux 좌석이 빌드하는 Rust 는 e2e 용 `solution-serve-test` 와 e2e DB 시드용 `solution-sign-package` 둘이다(피처 없음 · 같은 패키지).
 
@@ -207,7 +207,7 @@ docker compose exec timescale psql -U probe -d postgres -c 'CREATE DATABASE prob
 | Lux | `D:\GitHub\lim8603\dot-probe-lux\target` | 0 | 15 GB(`solution-serve-test` 하나) |
 | WSL 클론 | `~/…/target` | — | 20 GB(§3-3) |
 
-- 한 Windows 안에서 좌석끼리 `CARGO_TARGET_DIR` 을 함께 쓰지 않는다 — 소스 경로가 달라 산출물이 겹치지 않고(크기는 그대로) 빌드 잠금만 서로 기다린다.
+- **작업 트리(worktree)끼리 `CARGO_TARGET_DIR` 을 함께 쓰지 않는다** — 저장소 크레이트의 산출물 이름은 어느 트리에서나 같고 소스 경로도 상대 경로로 적힌다. cargo 는 파일 시각만 보고 새것인지 정하므로, **다른 트리의 소스로 만든 시험이 그대로 돌아 거짓 초록이나 거짓 빨강이 난다**(#632 에 확인). 서브에이전트에 준 트리 · 옛 커밋을 돌리는 임시 트리도 저마다 자기 `target/` 을 쓰고, 트리를 지울 때 함께 지운다. 의심되면 `cargo clean --workspace`.
 - **측정 창(메인 판 · Pulse 지연 · RT 측정) 동안 Lux 는 무거운 실행(cargo · vite · tsc · eslint · vitest · e2e · 브라우저 · npm)을 하지 않는다** — `client/` 의 `.ts` · `.tsx` 편집 · 읽기 · git 브랜치 · 커밋은 된다(편집과 증분 타입 검사는 짧은 순간 부하 · 이 호스트 32 코어 · Master #439 「클라이언트 수정은 메인 흐름과 별개로」) · `.rs` 쓰기는 그대로 금지 · 창의 시작 · 끝은 메인이 「멈춤」 · 「재개」로 알린다(#439). 메인 · Pulse 의 빌드도 측정 창에는 하지 않는다.
 - **측정 창에는 어느 좌석도 `.rs` 파일을 어디에도 쓰지 않는다** — 스크래치패드 초안도 편집기가 열어 rust-analyzer · cargo check 가 돌고 호스트 전체가 늦어진다(#388 에 스크래치패드 `.rs` 로 RT 초과 2). 그동안은 문서 · 설계만, 코드 초안은 측정이 끝난 뒤에 쓴다.
 
@@ -270,7 +270,7 @@ powershell -ExecutionPolicy Bypass -File deploy/doctor.ps1
 | 자리 | 언제 | 무엇 |
 |---|---|---|
 | **WSL 전체 = 기본 게이트**(§3-3) | 코드 변경마다 · 병합을 모은 뒤 한 번 | `gates.py` 전부 + 워크스페이스 + 로봇 no-default clippy + wasm |
-| **Windows 서버 게이트** | 같은 때 나란히(DB 가 다르다) | `gates.py --only clippy,clippy-all-features,test-solution,test-agent,test-fleet` + `cargo test -p probe-system --no-fail-fast` + e2e(화면 · Solution 변경 때) — Windows 전용 코드(`cfg(windows)`)는 이 크레이트들과 바이너리 몇 곳뿐이고 바이너리는 clippy 가 컴파일한다 |
+| **Windows 서버 게이트** | 같은 때 나란히(DB 가 다르다) | `gates.py --only clippy,clippy-all-features,clippy-fleet-shipped,test-solution,test-solution-support,test-agent,test-fleet` + `cargo test -p probe-system --no-fail-fast` + e2e(화면 · Solution 변경 때) — Windows 전용 코드(`cfg(windows)`)는 이 크레이트들과 바이너리 몇 곳뿐이고 바이너리는 clippy 가 컴파일한다 |
 | **Windows 전체** | OS 에 민감한 변경(경로 · 프로세스 · 서비스 · 레지스트리 · 파일시스템 · 개행) · `Cargo.lock` · `rust-toolchain.toml` 변경 때만 | `gates.py` 전부 + 워크스페이스 |
 | CI 정기(2주) | CLAUDE.md §CI | 세 OS |
 
