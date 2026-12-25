@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#629)** — 분석 끝 · 곡선 끝의 방향을 커널에 물음 · 남은 조각 = 063-2 |
+| 상태 | **In Progress (#632)** — 분석 끝 · 곡선 끝의 방향을 커널에 물음 · 063-2 의 바인딩 `4ab903ed1` · 남음 = 콘솔의 사본 둘(Lux) |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux · 커널의 바인딩과 `gen:wasm` = Forge |
 | 근거 | [ADR-112](../../03_design_artifacts/adrs/ADR-112.md) D1(같은 판정은 커널 하나) · Master 12-25 「상세 분석을 하고 닫는다」 |
@@ -22,7 +22,7 @@
 
 ## 2. 조각
 
-- **063-2** — Forge: `core/probe-world/src/wasm.rs` 에 `polygonContains` · 꼭짓점이 없는 다각형은 `contains_point` 가 거짓으로 답함 · `npm run gen:wasm`(TASK-248 S1 과 한 번에). Lux: 콘솔의 사본 둘을 지우고 그것을 부른다. 확인 = 단위 · 지도와 편집기의 e2e. 끝나면 Done.
+- **063-2** — Forge 의 몫은 끝(`4ab903ed1` · `polygonContains(vertices, x, y)` · `vertices` 는 `[x0, y0, x1, y1, …]` 로 편 `Float64Array` · 꼭짓점이 없으면 거짓). Lux: 콘솔의 사본 둘을 지우고 그것을 부른다. 확인 = 단위 · 지도와 편집기의 e2e. 끝나면 Done.
 
 ## 3. 확인하지 못한 것
 
