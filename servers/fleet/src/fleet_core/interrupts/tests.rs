@@ -1,17 +1,22 @@
 use super::super::tests::{
     back_without, cancellation_of, cancelled_by_robot, charge_core, charge_input, core_with_world,
-    door_core_sent_to_b, door_graph, event_names, full_fidelity, held_for_update, input,
-    moves_sent, nav_mission_to, on_its_way, order_state, push_core, released_over, sent_across,
-    sent_to, stop_sent, task_mismatch, through_the_ledger, transport_past_the_pickup,
-    with_upstream,
+    door_core_sent_to_b, door_graph, event_names, finished, full_fidelity, handed_over,
+    held_for_update, input, moves_sent, nav_mission_to, node, on_its_way, order_state, push_core,
+    released_over, sent_across, sent_to, stop_sent, task_mismatch, through_the_ledger, tick,
+    transport_past_the_pickup, two_way, with_upstream,
 };
 use super::super::{
-    BTreeSet, CancelKind, ChargeStage, DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, FleetCore,
-    Interrupt, OrderState, RobotInput, RobotRunState, TASK_MISMATCH_CODE, TickDecision, Uuid,
-    order_alarm,
+    BTreeSet, CancelKind, ChargeStage, DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, FleetCore, HashMap,
+    Interrupt, OrderState, ParkMove, RobotInput, RobotRunState, TASK_MISMATCH_CODE, TaskState,
+    TickDecision, Uuid, order_alarm,
 };
-use probe_fleet_interface::RobotTaskEvent;
+use probe_charger::StubCharger;
+use probe_fleet_interface::{CONTRACT_VERSION, RobotTaskEvent, capability};
 use probe_host_interface::HostCancelKind;
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::RouteGraph;
 
 /// Work whose dispatch had no answer is held for its robot until the robot
 /// is heard: it may have taken it with the answer lost, and given to
@@ -153,6 +158,185 @@ fn work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily() {
     let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
     assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
     assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
+}
+
+/// No answer to a move of the fleet's own says nothing of whether its robot drives it:
+/// the way stays held, and another robot is not let onto it. The move is sent again
+/// until it is answered.
+#[test]
+fn a_move_of_the_fleets_own_keeps_its_way_though_no_answer_comes() {
+    let nodes = vec![
+        node("A", 0.0, 0.0),
+        node("M", 10.0, 0.0),
+        node("B", 20.0, 0.0),
+        node("C", 10.0, 10.0),
+    ];
+    let links = [
+        two_way("AM", "A", "M"),
+        two_way("MB", "M", "B"),
+        two_way("MC", "M", "C"),
+    ];
+    let graph = RouteGraph::from_nodes_and_links(nodes, &links.concat());
+    for kind in ["park", "wait", "rejoin", "charge"] {
+        let mut core = FleetCore::new(
+            Box::new(GreedyScheduler::new()),
+            Box::new(AstarRouter::new(graph.clone())),
+            Box::new(BasicTrafficManager::new()),
+        )
+        .with_world(graph.clone(), Vec::new())
+        .with_charger(Box::new(StubCharger::new("dock", (10.0, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+        let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let sent_to_m = ParkMove {
+            task: Uuid::new_v4(),
+            node: "M".to_owned(),
+            accepted: false,
+            keeps_off_ends: false,
+        };
+        match kind {
+            "park" => drop(core.park_moves.insert(robot, sent_to_m)),
+            "wait" => drop(core.wait_moves.insert(robot, sent_to_m)),
+            "rejoin" => drop(core.rejoin_moves.insert(robot, sent_to_m)),
+            _ => {}
+        }
+        let charge = kind == "charge";
+        let mover = RobotInput {
+            battery: if charge { 0.2 } else { 1.0 },
+            ..handed_over(
+                input(robot, 0.0, 0.0, charge),
+                CONTRACT_VERSION,
+                &[capability::CHARGE_CONTACTOR],
+            )
+        };
+        let across = handed_over(input(other, 20.0, 0.0, true), CONTRACT_VERSION, &[]);
+        let robots = [mover.clone(), across.clone()];
+        let sent = tick(&mut core, &robots).dispatches;
+        let ours = sent.iter().find(|d| d.robot_id == robot).expect("a move");
+        let way = core.route_of(robot).expect("a way").to_vec();
+        assert_eq!(core.releases[&robot].until, way.len() - 1, "{kind}: let go");
+        let (work, onto_m) = nav_mission_to("C");
+        core.submit_mission(work).unwrap();
+        let sent = tick(&mut core, &robots).dispatches;
+        assert!(sent.iter().any(|d| d.robot_id == other), "{kind}: {sent:?}");
+        core.confirm_dispatch(onto_m, other);
+        assert_eq!(core.releases[&other].until, 0, "{kind}: M is the move's");
+
+        core.dispatch_unanswered(ours.task_uuid, robot);
+        assert_eq!(core.route_of(robot), Some(way.as_slice()), "{kind}");
+        let across = RobotInput {
+            available: false,
+            reported_task: Some(onto_m),
+            reported_executing: Some(onto_m),
+            ..across
+        };
+        let again = tick(&mut core, &[mover, across]).dispatches;
+        assert_eq!(core.releases[&other].until, 0, "{kind}: let onto M");
+        assert!(
+            again.iter().any(|d| d.task_uuid == ours.task_uuid),
+            "{kind}: sent again: {again:?}"
+        );
+    }
+}
+
+/// An order withdrawn while its robot's answer to the dispatch is still to come: the
+/// robot may have the work, so it is told to stop, and its answer takes up nothing.
+#[test]
+fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
+    for answered in ["taken", "never", "refused"] {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-W");
+        let robot = Uuid::new_v4();
+        let idle = input(robot, 0.0, 0.0, true);
+        let task = tick(&mut core, std::slice::from_ref(&idle)).dispatches[0].task_uuid;
+        core.set_awaited_answers(HashMap::from([(task, robot)]));
+        host.cancel("MES-W");
+        let waiting = input(robot, 0.0, 0.0, false);
+        let withdrawn = tick(&mut core, std::slice::from_ref(&waiting));
+        assert!(
+            stop_sent(&withdrawn, robot, task),
+            "{answered}: {withdrawn:?}"
+        );
+        assert!(core.route_of(robot).is_some(), "it may be driving");
+
+        core.begin_tick(std::slice::from_ref(&waiting));
+        core.set_awaited_answers(HashMap::new());
+        match answered {
+            "taken" => core.confirm_dispatch(task, robot),
+            "never" => core.dispatch_unanswered(task, robot),
+            _ => core.refuse_dispatch(task, robot, "busy"),
+        }
+        core.finish_tick();
+        let took_nothing_up = |core: &FleetCore| {
+            assert_eq!(core.find_task(task).unwrap().state(), TaskState::Pending);
+            assert!(core.task_robot.is_empty(), "{answered}");
+            assert!(core.mission_robot.is_empty(), "{answered}");
+        };
+        took_nothing_up(&core);
+        let held = core.route_of(robot).is_some();
+        assert_eq!(held, answered == "never", "{answered}");
+
+        if answered != "refused" {
+            // Heard on it after all: told to stop whatever became of the first word.
+            let on_it = RobotInput {
+                reported_task: Some(task),
+                reported_executing: Some(task),
+                ..waiting
+            };
+            let heard = tick(&mut core, std::slice::from_ref(&on_it));
+            assert!(stop_sent(&heard, robot, task), "{answered}: {heard:?}");
+            took_nothing_up(&core);
+            assert!(core.route_of(robot).is_none(), "{answered}");
+        }
+        let (next, next_task) = nav_mission_to("M");
+        core.submit_mission(next).unwrap();
+        let sent = tick(&mut core, &[idle]).dispatches;
+        assert!(sent.iter().any(|d| d.task_uuid == next_task), "{answered}");
+    }
+}
+
+/// The same for the leg that carries the payload: the order is held for a person, its
+/// robot is told to stop, and its answer sets it off on nothing.
+#[test]
+fn an_answer_after_a_carried_order_was_withdrawn_leaves_it_held() {
+    for answered in ["taken", "never"] {
+        let mut core = core_with_world();
+        let host = with_upstream(&mut core, "MES-W");
+        let robot = Uuid::new_v4();
+        let pickup = tick(&mut core, &[input(robot, 0.0, 0.0, true)]).dispatches[0].task_uuid;
+        core.confirm_dispatch(pickup, robot);
+        let delivery = tick(&mut core, &[finished(robot, 10.0, pickup)]).dispatches[0].task_uuid;
+        core.set_awaited_answers(HashMap::from([(delivery, robot)]));
+        host.cancel("MES-W");
+        let waiting = input(robot, 10.0, 0.0, false);
+        let withdrawn = tick(&mut core, std::slice::from_ref(&waiting));
+        assert_eq!(core.held().len(), 1);
+        assert!(
+            stop_sent(&withdrawn, robot, delivery),
+            "{answered}: {withdrawn:?}"
+        );
+        assert!(core.route_of(robot).is_some(), "it may be driving");
+
+        core.begin_tick(std::slice::from_ref(&waiting));
+        core.set_awaited_answers(HashMap::new());
+        if answered == "taken" {
+            core.confirm_dispatch(delivery, robot);
+        } else {
+            core.dispatch_unanswered(delivery, robot);
+        }
+        core.finish_tick();
+        let on_it = RobotInput {
+            reported_task: Some(delivery),
+            reported_executing: Some(delivery),
+            ..waiting
+        };
+        let heard = tick(&mut core, &[on_it]);
+        assert!(stop_sent(&heard, robot, delivery), "{answered}: {heard:?}");
+        let state = core.find_task(delivery).unwrap().state();
+        assert_eq!(state, TaskState::Cancelled, "{answered}");
+        assert!(core.task_robot.is_empty(), "{answered}");
+        assert!(core.route_of(robot).is_none(), "{answered}");
+        assert_eq!(core.held().len(), 1, "{answered}");
+    }
 }
 
 /// A robot moved aside that has turned for the move is not called back for

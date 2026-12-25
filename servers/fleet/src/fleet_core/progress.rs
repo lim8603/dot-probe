@@ -752,10 +752,11 @@ impl FleetCore {
         }
 
         // The task the robot is on now: pin it and mark it in-progress so it is
-        // not re-offered. Only for a task the fleet still holds and no other
+        // not re-offered. Only for a task the fleet still holds and wants, and no other
         // robot is pinned to.
         if let Some(task_uuid) = executing
             && self.mission_of_task(task_uuid).is_some()
+            && !self.is_called_off(task_uuid)
             && self
                 .task_robot
                 .get(&task_uuid)
@@ -781,7 +782,8 @@ impl FleetCore {
         // legs). Gap-fill only — never moves a binding already pinned.
         if let Some(mission_uuid) = mission {
             let mission_id = MissionId::from_uuid(mission_uuid);
-            if self.missions.iter().any(|m| m.id() == mission_id)
+            let mut missions = self.missions.iter();
+            if missions.any(|m| m.id() == mission_id && !m.state().is_terminal())
                 && !self.mission_robot.contains_key(&mission_id)
             {
                 self.mission_robot.insert(mission_id, robot_id);

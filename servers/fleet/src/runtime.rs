@@ -3851,6 +3851,7 @@ impl FleetRuntime {
         &mut self,
         mission_uuid: Uuid,
     ) -> Result<(), crate::FleetDomainError> {
+        self.tell_awaited_answers();
         for (robot, task) in self.core.cancel_mission(mission_uuid)? {
             let command_tx = self
                 .handles
