@@ -344,7 +344,7 @@
 | TASK-265 | VDA5050 2차 (중계 · 지도 배포 · 구역 · 자유 주행) | MS-006 | INT-003 | Forge + Pulse + Lux + Sage | **Planned (#611)** — 공개 뒤 · TASK-142 Done 이 앞 조건 | TASK-142 | 상세 = [TASK-265](tasks/TASK-265.md) · 1차 = [TASK-142](tasks/TASK-142.md) |
 | TASK-266 | 관제 화면에서 문제 로봇이 먼저 보이게 (지도 알람 표시 · 알람 묶기 · 첫 화면 로딩) | MS-007 | INT-005 | Lux + Forge + Sage | **In Progress (#621)** — S0 · S1 · S2 · S4 · S5 끝(S3 = 이미 되는 일이라 하지 않음 · 그리기 p95 +0.5 – 0.9 ms 를 Master 가 받아들임 → 되돌리는 일 = TASK-267) · S6 = 고침 · 측정 · 서버의 gzip 확인 끝 · `forge/first-load` 에 둘을 합침 · 다음 = 합친 콘솔의 e2e 전체 → develop → 독립 리뷰 | — | Master 12-25 「권고대로 작업하면 되겠다」 · 알람이 난 로봇이 지도에서 구별되지 않음 · 상세 = [TASK-266.md](tasks/TASK-266.md) |
 | TASK-267 | 관제 지도 그리기 성능 되돌리기 (300 대 · 알람 표시를 둔 채) | MS-007 | INT-005 | Lux + Forge + Sage | **Planned (#621)** — 다음 = S0 어디에 시간이 드는지 재기 | TASK-266 merge | Master 12-25 「성능개선 TASK 만들어서 … 스캐쥴 잡아달라」 · 합격선 = 그리기 p95 가 TASK-266 앞보다 0.2 ms 안 · 건너뛴 프레임 +0.5 %p 안 · 상세 = [TASK-267](tasks/TASK-267.md) |
-| TASK-268 | 비상정지를 누가 걸고 누가 풀었는지 남기기 | MS-005 | INT-002 | Forge + Lux + Pulse + Sage | **Planned (#621)** — 다음 = S0(계약 칸과 기록 모양) · TASK-142 의 독립 리뷰 뒤 | TASK-142 독립 리뷰 | Master 12-25 「주체를 기록하는쪽이 좋겠지?」 · 단계로 나누지 않음 · 관제에서 푸는 일은 결정 대기 · 상세 = [TASK-268](tasks/TASK-268.md) |
+| TASK-268 | 비상정지의 주체를 남기고, 관제가 건 것은 관제에서 푼다 | MS-005 | INT-002 | Forge + Lux + Pulse + Sage | **Planned (#621)** — 다음 = S0(계약 칸과 기록 모양) · TASK-142 의 독립 리뷰 뒤 | TASK-142 독립 리뷰 | Master 12-25 「주체를 기록하는쪽이 좋겠지?」 · 단계로 나누지 않음 · 관제에서 해제 → 재개 두 단계(「승인」) · 상세 = [TASK-268](tasks/TASK-268.md) |
 
 - 묶음 머리 행: 마일스톤 = `MS-NNN — 이름`, 그 안의 단계 = `MS-NNN · Phase N — 이름`. #135 뒤에 등재한 Task 는 번호 순 한 묶음이다.
 - `관련 Milestone` · `관련 Intent`: 여럿이면 ` · ` 로 잇는다. 마일스톤이 없으면 `미배정` · `횡단` · `—`.
