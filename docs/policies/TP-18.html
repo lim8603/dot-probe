@@ -115,7 +115,7 @@ var steps=[
  function(){return draw(t("N2가 1 m 안과 A의 뒤쪽 30° 안에 있는 장면","N2 is within 1 m and within 30 degrees behind A"),
    reach()+wedge(P)+R(P,"a","A",180))}],
 [["잠시 기다리고 자리를 잡습니다","Wait, then reserve the spot"],
- ["자동으로 바꾼 지 10초가 지나야 합니다. 움직이던 사람이 비켜설 시간입니다. 그리고 N2와 옆 지점이 비었으면 N2를 잡습니다.","Ten seconds must have passed since the switch to automatic, so the person who drove it can step away. Then, if N2 and the spots beside it are free, N2 is reserved."],
+ ["자동으로 바꾼 지 10초가 지나야 합니다. 수동으로 움직이던 사람이 비켜설 시간입니다. 그리고 N2와 옆 지점이 비었으면 N2를 잡습니다.","Ten seconds must have passed since the switch to automatic, so the person who drove it can step away. Then, if N2 and the spots beside it are free, N2 is reserved."],
  function(){return draw(t("관제가 N2를 잡고 10초를 기다리는 장면","The fleet manager reserves N2 and waits ten seconds"),
    S.resv("N2","a")+R(P,"a","A",180,{wait:1})+note(P,-20,-34,"10초","10 s"))}],
 [["돌지 않고 곡선으로 들어갑니다","It curves in without turning on the spot"],
