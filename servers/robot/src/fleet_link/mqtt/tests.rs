@@ -1466,6 +1466,89 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
     runtime.block_on(process.shutdown()).unwrap();
 }
 
+/// Past a door the robot drives on only on automatic: off it, it waits on its task and
+/// sends the runtime no path, and a path the runtime refused as the switch turned is
+/// sent again. The link reads the switch and the runtime's events through the test, which
+/// shows it the switch turned only as the refusal comes.
+#[test]
+fn past_a_door_the_robot_waits_for_automatic_and_drives_on() {
+    use crate::fleet_link::tests::{Offer as _, door, ready, row, through_doors};
+    use probe_device::SwitchPosition::{Automatic, Manual};
+    use probe_robot::{RobotModeState, RuntimeEvent};
+    use probe_runtime::control_thread::DutySample;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = match link.offer(&through_doors(
+        &["B", "C", "D"],
+        &[door("door-1", "B", "C", "RF")],
+        &on.0,
+    )) {
+        crate::fleet_link::Dispatch::Take(job) => *job,
+        other => panic!("expected the task taken, got {other:?}"),
+    };
+    let leg = &job.doors[0];
+    link.piece(job.run, Uuid::new_v4(), leg.through_route_of.clone());
+    link.begin_door(job.run).unwrap();
+    assert!(link.door_passed(job.run));
+
+    let mut feed = feed_of(&process, Keeps::default());
+    let mut actual = process.async_handle.duty_rx.clone();
+    let read = tokio::sync::watch::Sender::new(*actual.borrow());
+    feed.duty = read.subscribe();
+    let (relay, relayed) = tokio::sync::broadcast::channel(64);
+    feed.events = relayed;
+    let seat = seat_on(link, feed);
+    let mut events = process.async_handle.subscribe_events();
+    let turn = |position| process.async_handle.set_operating_switch(position).unwrap();
+
+    let task = runtime.block_on(async {
+        // The runtime is off automatic before the link reads it: it refuses the path.
+        turn(Manual);
+        let off = |d: &DutySample| !d.mode.is_automatic();
+        actual.wait_for(off).await.unwrap();
+        let mut unsettled = None;
+        let drive = seat.drive_past_door(job.run, leg, &mut unsettled);
+        let refusals = std::cell::Cell::new(0);
+        let relaying = async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if matches!(event, RuntimeEvent::NavigationRefused { .. }) {
+                    refusals.set(refusals.get() + 1);
+                    read.send_modify(|d| d.mode = RobotModeState::Manual);
+                }
+                let _ = relay.send(event);
+            }
+        };
+        let turning = async {
+            read.subscribe().wait_for(off).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            turn(Automatic);
+            actual.wait_for(|d| d.mode.is_automatic()).await.unwrap();
+            read.send_modify(|d| d.mode = RobotModeState::Automatic);
+            actual.wait_for(|d| d.task.is_some()).await.unwrap().task
+        };
+        let task = async {
+            tokio::select! {
+                ended = drive => panic!("ended on the way: {:?}", ended.map_err(|e| e.error)),
+                () = relaying => unreachable!(),
+                task = turning => task,
+            }
+        };
+        let task = tokio::time::timeout(Duration::from_secs(20), task).await;
+        assert_eq!(refusals.get(), 1, "no path is sent off automatic");
+        task
+    });
+    assert!(task.expect("the robot drives on").is_some());
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
 /// A path the robot's own emergency stop ended says so: named as dropped, the
 /// fleet would count it as the robot failing its work when it hears of it late.
 #[test]

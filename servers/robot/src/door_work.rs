@@ -20,6 +20,10 @@
 //!   the pass. A path the runtime gives up on itself, a leg it cannot drive or a
 //!   stray from it, fails the pass at once, and so does a stop on a task the robot
 //!   has left: no one wants it through the door any more.
+//! - **Off automatic** the robot stands on the path it drives and goes on once it is
+//!   back; a path not sent yet waits, and one the runtime refused as the switch turned is
+//!   sent again. The pass stage's time stands still meanwhile, and in the door the lines
+//!   stay up.
 //! - **Alarms**: a stage that outlasts its time raises its `PIO_TIMEOUT_DOOR_NN`; a
 //!   run that ends in front of the door or past it, its lines down, settles them;
 //!   one that halts inside raises `PIO_HALTED_IN_DOOR`, and its lines stay up until
@@ -109,7 +113,8 @@ struct Pass {
     take_up: TakeUp,
     /// The waypoint of the route through the door the robot last drove toward.
     leg: usize,
-    /// An emergency stop dropped the path; it is sent again once the robot may
+    /// An emergency stop dropped the path, or the runtime refused it for the switch,
+    /// turned while it waited in the command queue; it is sent again once the robot may
     /// drive.
     stopped: bool,
     progress: Progress,
@@ -201,7 +206,7 @@ impl DoorWork {
                 progress: p.progress,
             }),
             transfer: None,
-            full_stop: sensed.duty.fault == RobotFaultState::EmergencyStop,
+            full_stop: !sensed.duty.fault.is_clear(),
             mode: crate::port_work::mode_of(sensed.duty.mode),
             charge_contactor: None,
         };
@@ -260,8 +265,9 @@ impl DoorWork {
     }
 
     /// Follows the drive through: done once the runtime completes it, failed once it
-    /// refuses or gives the path up, waiting while an emergency stop holds the robot,
-    /// and sent again along the leg the robot stands on once it may drive.
+    /// refuses or gives the path up, waiting while an emergency stop or its operating
+    /// switch holds the robot, and sent again along the leg the robot stands on once it
+    /// may drive.
     fn watch_pass(&mut self, sensed: &DoorSensed<'_>, commands: &mut DoorCommands) {
         let now = sensed.now_ms;
         let through = &self.through;
@@ -274,9 +280,12 @@ impl DoorWork {
         };
         let duty = &sensed.duty;
         if sensed.dropped.contains(&pass.path) {
-            pass.progress = Progress::Failed(ActionFailure::Blocked);
-            pass.may_run = false;
-            return;
+            if pass.take_up == TakeUp::TakenUp || duty.mode.is_automatic() {
+                pass.progress = Progress::Failed(ActionFailure::Blocked);
+                pass.may_run = false;
+                return;
+            }
+            pass.stopped = true;
         }
         if sensed.completed.contains(&pass.path) {
             pass.progress = Progress::Done;

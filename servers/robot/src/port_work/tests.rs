@@ -138,6 +138,9 @@ struct SimRobot {
     refuses_aloud: bool,
     /// The runtime takes no path up and says nothing of it.
     never_takes_paths: bool,
+    /// A fault takes the robot as it reaches the end of a path to here along x, ahead
+    /// of the path's completion.
+    faults_at_x: Option<f64>,
     /// The runtime takes each path up and lets it go for a stop before it is seen.
     drops_paths_unseen: bool,
     stopped: Vec<Uuid>,
@@ -337,6 +340,7 @@ impl SimRobot {
             stages: Vec::new(),
             refuses_aloud: false,
             never_takes_paths: false,
+            faults_at_x: None,
             drops_paths_unseen: false,
             stopped: Vec::new(),
             queue_ms: 0,
@@ -673,7 +677,9 @@ impl SimRobot {
                 self.duty.task = None;
                 self.duty.run = RobotRunState::Idle;
             }
-            Some((id, _)) if self.refuses_aloud => self.dropped.push(id),
+            Some((id, _)) if self.refuses_aloud || !self.duty.mode.is_automatic() => {
+                self.dropped.push(id);
+            }
             Some(_) if self.never_takes_paths => {}
             Some((id, _)) if self.drops_paths_unseen => self.stopped.push(id),
             Some((id, waypoints)) => {
@@ -711,7 +717,9 @@ impl SimRobot {
     }
 
     fn advance(&mut self) {
-        if self.work_held && self.path.is_some() {
+        if !self.duty.mode.is_automatic() {
+            // The path stays the robot's, which stands where it is.
+        } else if self.work_held && self.path.is_some() {
             self.held_at.push(self.pose);
         } else if let Some((id, goal, left)) = self.path {
             if left == 0 && self.stops_short {
@@ -733,6 +741,18 @@ impl SimRobot {
                 if self.retries_miss {
                     self.missed.push(id);
                 }
+            } else if left == 0
+                && self
+                    .faults_at_x
+                    .take_if(|x| (goal.x - *x).abs() < 1e-9)
+                    .is_some()
+            {
+                self.pose = goal;
+                self.path = None;
+                self.duty.task = None;
+                self.duty.run = RobotRunState::Idle;
+                self.duty.fault = probe_robot::RobotFaultState::Fault;
+                self.stopped.push(id);
             } else if left == 0 {
                 self.pose = goal;
                 if (goal.x - DOCK.0).abs() < 1e-9 {
@@ -1136,8 +1156,7 @@ fn without_a_tolerance_a_dropped_dock_path_is_no_completion_wherever_the_robot_r
         to: probe_handshake::DriveTo::Dock,
         path: Uuid::new_v4(),
         since: 0,
-        taken_up: true,
-        late_told: false,
+        take_up: super::TakeUp::TakenUp,
         may_run: true,
         progress: probe_handshake::Progress::Running,
     });
@@ -1359,6 +1378,7 @@ fn a_port_another_robot_is_working_answers_nothing_and_the_second_robot_moves_no
 
 mod charge;
 mod fork;
+mod taken_over;
 
 impl SimLift {
     /// One cycle of the lift; returns its mode. A transfer move that ends moves the
