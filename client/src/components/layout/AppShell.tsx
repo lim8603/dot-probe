@@ -1,7 +1,9 @@
 import { Suspense } from 'react';
-import { Box, Toolbar } from '@mui/material';
-import { Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Box, Button, Toolbar } from '@mui/material';
+import { useTranslation } from 'react-i18next';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAppSelector } from '../../app/hooks';
+import ErrorBoundary from '../ErrorBoundary';
 import AppTopBar from './AppTopBar';
 import Breadcrumb from './Breadcrumb';
 import { isFullScreenPath } from './navConfig';
@@ -11,9 +13,11 @@ import StatusBar from './StatusBar';
 /**
  * App shell layout: app bar, SideNav, breadcrumb, main outlet and status bar; a full-screen editor
  * gets the window alone (see `isFullScreenPath`). The whole shell sits behind login; per-route
- * permissions are left to each route's ProtectedRoute.
+ * permissions are left to each route's ProtectedRoute. A screen that fails leaves the shell standing, so
+ * the monitor stays one click away.
  */
 export default function AppShell() {
+  const { t } = useTranslation();
   const status = useAppSelector((s) => s.auth.status);
   const navCollapsed = useAppSelector((s) => s.ui.navCollapsed);
   const location = useLocation();
@@ -25,9 +29,19 @@ export default function AppShell() {
   if (isFullScreenPath(location.pathname)) {
     return (
       <Box component="main" sx={{ height: '100vh', overflow: 'hidden' }}>
-        <Suspense fallback={null}>
-          <Outlet />
-        </Suspense>
+        <ErrorBoundary
+          inset
+          place={location.pathname}
+          exit={
+            <Button component={Link} to="/fleet">
+              {t('error.toMonitor')}
+            </Button>
+          }
+        >
+          <Suspense fallback={null}>
+            <Outlet />
+          </Suspense>
+        </ErrorBoundary>
       </Box>
     );
   }
@@ -58,9 +72,11 @@ export default function AppShell() {
           <Breadcrumb />
           <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
             {/* A screen still being fetched leaves its place empty; the shell stays. */}
-            <Suspense fallback={null}>
-              <Outlet />
-            </Suspense>
+            <ErrorBoundary inset place={location.pathname}>
+              <Suspense fallback={null}>
+                <Outlet />
+              </Suspense>
+            </ErrorBoundary>
           </Box>
         </Box>
       </Box>
