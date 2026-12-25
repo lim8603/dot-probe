@@ -60,6 +60,10 @@ pub(super) const LAST_PLACE: &str = "last_place";
 struct LastPlace {
     x: f64,
     y: f64,
+    /// It is the robot's own word, not believed when it was written: kept from the others as
+    /// any, and nothing a later word of the robot is measured by.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unsure: bool,
 }
 
 /// The kind of row holding what the fleet remembers of a robot's last
@@ -325,7 +329,10 @@ impl FleetCore {
             .places_kept
             .iter()
             .filter(|(robot, _)| !self.driving_on.contains(robot))
-            .filter_map(|(robot, &(x, y))| row(*robot, LAST_PLACE, &LastPlace { x, y }));
+            .filter_map(|(robot, &(x, y))| {
+                let unsure = self.places_unsure.contains(robot);
+                row(*robot, LAST_PLACE, &LastPlace { x, y, unsure })
+            });
         let charges = self
             .charge_memories()
             .into_iter()
@@ -369,6 +376,9 @@ impl FleetCore {
     /// than [`NODE_AT_SLACK_M`]: a robot that stands still says a little else in each
     /// report, and its row would be written anew every tick. That much off, a robot
     /// that stopped where it arrived still reads as at its node.
+    ///
+    /// One at the robot's word alone stays that until the robot is believed: a report that
+    /// gives no place, or none at all since a restart, says nothing for it.
     pub(super) fn keep_places(&mut self, inputs: &[RobotInput]) {
         self.driving_on = inputs
             .iter()
@@ -387,9 +397,9 @@ impl FleetCore {
                 continue;
             };
             let robot = input.robot_id;
-            if input.placing.unsure.is_none() {
+            if input.place_now().is_some() {
                 self.places_unsure.remove(&robot);
-            } else if !self.places_kept.contains_key(&robot) {
+            } else if input.placing.unsure.is_some() && !self.places_kept.contains_key(&robot) {
                 self.places_unsure.insert(robot);
             }
             let kept = self.places_kept.entry(robot).or_insert((x, y));
@@ -538,6 +548,30 @@ impl FleetCore {
         self.dispatch_not_taken(task, robot);
     }
 
+    /// Lets go the fleet's own moves [held for the ledger](Self::hold_for_ledger) once the
+    /// fleet stops: nothing of them is out, and the stop would wait for them. A move out of
+    /// the way of another robot stays: the stop waits for the work of that one.
+    pub(super) fn let_held_moves_go_on_stop(&mut self) {
+        if !self.stopping {
+            return;
+        }
+        let makes_way = |robot: &Uuid| {
+            let wait = self.wait_moves.get(robot);
+            wait.is_some_and(|wait| !wait.keeps_off_ends)
+        };
+        let held = self.held_for_ledger.iter();
+        let mut robots: Vec<Uuid> = held
+            .filter(|(robot, held)| self.is_own_task(**robot, held.task) && !makes_way(robot))
+            .map(|(robot, _)| *robot)
+            .collect();
+        robots.sort_unstable();
+        for robot in robots {
+            tracing::info!(%robot, "a move of the fleet's own that waits for the ledger is let go: the fleet stops");
+            self.held_for_ledger.remove(&robot);
+            self.let_own_moves_go(robot);
+        }
+    }
+
     /// Lets go of what stood for work [held for the ledger](Self::hold_for_ledger): the tick
     /// has decided anew, or no more work goes out.
     pub fn forget_held_for_ledger(&mut self) {
@@ -667,6 +701,13 @@ impl FleetCore {
                             .get(&robot)
                             .filter(|(task, _, _)| self.own_drive(robot, *task).is_some())
                             .cloned()
+                    })
+                    // Stands as it was handed over while the move waits for the ledger.
+                    .or_else(|| {
+                        let held = self.held_for_ledger.get(&robot)?;
+                        let way = held.way.as_ref();
+                        let way = way.filter(|_| self.is_own_task(robot, held.task))?;
+                        Some((held.task, way.route.clone(), way.sent.clone()))
                     });
                 let (route, route_sent) = match route {
                     Some((task, nodes, sent)) => (Some((task, nodes)), sent),
@@ -727,9 +768,13 @@ impl FleetCore {
                 // Kept until the robot says where it is, however long that takes: with
                 // no restart, its place would be kept as long.
                 LAST_PLACE => match serde_json::from_value::<LastPlace>(row.body) {
-                    Ok(LastPlace { x, y }) => {
-                        let own_word = self.places_unsure.remove(&robot);
-                        if own_word || !self.places_kept.contains_key(&robot) {
+                    Ok(LastPlace { x, y, unsure }) => {
+                        if !self.places_kept.contains_key(&robot) {
+                            self.places_kept.insert(robot, (x, y));
+                            if unsure {
+                                self.places_unsure.insert(robot);
+                            }
+                        } else if !unsure && self.places_unsure.remove(&robot) {
                             self.places_kept.insert(robot, (x, y));
                         }
                     }

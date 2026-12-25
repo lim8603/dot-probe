@@ -2,10 +2,10 @@
 //! hands out.
 
 use super::{
-    Arc, ClockReading, DispatchIntent, EndReason, EventLog, FleetCore, HashSet, HeldOutcome,
-    InitIntent, InterruptIntent, Lap, LeftWaiting, MissionId, MissionState, Phase, ProbeEvent,
-    Retirement, RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes,
-    UpdateReadySignal, Uuid,
+    Arc, ClockReading, DispatchIntent, EndReason, EventLog, FleetCore, HeldOutcome, InitIntent,
+    InterruptIntent, Lap, LeftWaiting, MissionId, MissionState, Phase, ProbeEvent, Retirement,
+    RobotInput, TERMINAL_ORDER_RETENTION, TaskState, TickDecision, TickTimes, UpdateReadySignal,
+    Uuid,
 };
 
 impl FleetCore {
@@ -130,6 +130,17 @@ impl FleetCore {
         interrupts
     }
 
+    /// Settles the work taken away and the held work by what this tick's reports say of it,
+    /// and ends the orders the upstream withdrew that nothing is left to wait for. A held
+    /// robot's load is read first: it says where the payload of an order ending now is.
+    /// Returns the interrupts to deliver.
+    fn settle_work_taken_away(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut interrupts = self.settle_withdrawals(inputs);
+        self.learn_load_of_holds(inputs);
+        interrupts.extend(self.end_withdrawn_holds(inputs));
+        interrupts
+    }
+
     /// Decision half of a tick (ADR-015): advance the clock, fold robot
     /// events into the mission domain (Reconcile), arbitrate per-hop traffic for
     /// robots already en route, then allocate ready tasks to available robots
@@ -199,8 +210,7 @@ impl FleetCore {
         self.apply_task_events(inputs);
         self.fail_tripped_robots_work(inputs);
         let mut stop_interrupts = self.end_updates_on_stop();
-        stop_interrupts.extend(self.settle_withdrawals(inputs));
-        self.learn_load_of_holds(inputs);
+        stop_interrupts.extend(self.settle_work_taken_away(inputs));
         let resumed = self.watch_holds(inputs);
         self.signal_order_holds();
         lap.end(Phase::CoreEvents);
@@ -252,7 +262,7 @@ impl FleetCore {
         // A robot charged and idle on its charger leaves it, as the site says,
         // after work had its turn: one called back for work takes the work, not
         // another move.
-        let given: HashSet<Uuid> = dispatches.iter().map(|d| d.robot_id).collect();
+        let given = self.robots_given(&dispatches);
         let lap = Lap::start(self.tick_times.as_ref());
         self.forget_course_changes(inputs);
         self.push_idle_blockers(inputs, &given);

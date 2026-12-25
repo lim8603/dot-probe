@@ -136,14 +136,19 @@ impl Bench {
             && self.now >= at
         {
             self.taking_up = None;
-            self.driving = Some((path, 100));
-            self.duty.task = Some(path);
-            self.duty.path = Some((path, 1));
-            self.duty.run = RobotRunState::Navigating;
+            if self.duty.mode.is_automatic() {
+                self.driving = Some((path, 100));
+                self.duty.task = Some(path);
+                self.duty.path = Some((path, 1));
+                self.duty.run = RobotRunState::Navigating;
+            } else {
+                self.dropped.push(path);
+            }
         }
-        // The robot stands still while a stop or a shut door holds it.
+        // The robot stands still while a stop, a shut door or its switch holds it.
         if let Some((path, left)) = &mut self.driving
             && self.duty.fault == RobotFaultState::None
+            && self.duty.mode.is_automatic()
             && !commands.door_not_open
         {
             *left = left.saturating_sub(1);
@@ -271,6 +276,103 @@ fn an_emergency_stop_in_the_door_holds_the_lines_and_drives_on_after_the_reset()
     let again = &bench.sent[1];
     assert_eq!(again.len(), 2, "from the leg the robot stood on");
     assert_eq!(again[0].from, Some((0.0, 0.0)), "driven on along its link");
+}
+
+/// Longer than any stage of the standard door may take, in ms.
+const AWAY_MS: u64 = 600_000;
+
+/// Goes on with the switch away for [`AWAY_MS`], the robot sent nowhere meanwhile, then
+/// on automatic to the end.
+fn back_later(work: &mut DoorWork, bench: &mut Bench, told: &str) -> DoorCommands {
+    let until = bench.now + AWAY_MS;
+    while bench.now < until {
+        let waiting = bench.cycle(work);
+        assert_eq!(waiting.finished, None, "{told}");
+        assert!(waiting.navigate.is_none(), "{told}");
+    }
+    bench.duty.mode = RobotModeState::Automatic;
+    let end = bench.run_until(work, |_| false);
+    assert!(
+        bench.seen.iter().all(|c| c.stage_timeout.is_none()),
+        "{told}: no stage timed out"
+    );
+    end
+}
+
+/// Off automatic the robot waits, before the door or in it, and goes on once it is
+/// back, however long that takes. One that stands in the door keeps it open.
+#[test]
+fn a_switch_off_automatic_only_delays_the_drive_through() {
+    for mode in [RobotModeState::Manual, RobotModeState::Unknown] {
+        let told = format!("{mode:?}, in front of the door");
+        let mut work = start();
+        let mut bench = Bench::new(None);
+        bench.duty.mode = mode;
+        let end = back_later(&mut work, &mut bench, &told);
+        assert_eq!(end.finished, Some(Ok(())), "{told}");
+        assert_eq!(bench.sent, vec![through()], "{told}");
+
+        let told = format!("{mode:?}, in the door");
+        let mut work = start();
+        let mut bench = Bench::new(None);
+        bench.run_until(&mut work, |c| c.navigate.is_some());
+        bench.cycle(&mut work);
+        bench.duty.mode = mode;
+        assert_eq!(bench.cycle(&mut work).pio.lines & HOLD, HOLD, "{told}");
+        let end = back_later(&mut work, &mut bench, &told);
+        assert_eq!(end.finished, Some(Ok(())), "{told}");
+        assert_eq!(bench.sent, vec![through()], "{told}: driven on, not again");
+    }
+}
+
+/// A switch turned while the path waits in the runtime's queue has the runtime refuse
+/// it: it is sent again, whole, once the robot is back on automatic.
+#[test]
+fn a_path_refused_for_the_switch_is_sent_again_on_automatic() {
+    for mode in [RobotModeState::Manual, RobotModeState::Unknown] {
+        let told = format!("{mode:?}");
+        let mut work = start();
+        let mut bench = Bench::new(None);
+        bench.take_up_ms = 3 * CYCLE_MS;
+        bench.run_until(&mut work, |c| c.navigate.is_some());
+        bench.duty.mode = mode;
+        let end = back_later(&mut work, &mut bench, &told);
+        assert_eq!(end.finished, Some(Ok(())), "{told}");
+        assert_eq!(bench.sent, vec![through(); 2], "{told}");
+    }
+}
+
+/// One the robot left meanwhile is not sent again.
+#[test]
+fn a_path_refused_for_the_switch_on_a_task_the_robot_left_is_not_sent_again() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.take_up_ms = 3 * CYCLE_MS;
+    bench.run_until(&mut work, |c| c.navigate.is_some());
+    bench.duty.mode = RobotModeState::Manual;
+    bench.left = true;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert!(end.finished.unwrap().is_err());
+    assert_eq!(bench.sent.len(), 1);
+}
+
+/// A fault that stops the robot in the door shows the door the robot's error signal, as
+/// an emergency stop does.
+#[test]
+fn a_fault_in_the_door_raises_the_robots_error_signal() {
+    let plan = probe_handshake::dispatch::door_plan(&door()).unwrap();
+    let error = plan.roles.robot_error;
+    assert_ne!(error, 0, "the door's protocol has the robot's error signal");
+    for fault in [RobotFaultState::EmergencyStop, RobotFaultState::Fault] {
+        let mut work = start();
+        let mut bench = Bench::new(None);
+        bench.run_until(&mut work, |c| c.navigate.is_some());
+        bench.cycle(&mut work);
+        bench.duty.fault = fault;
+        let shown = plan.to_lines(bench.cycle(&mut work).pio.lines);
+        assert_eq!(shown & (error | HOLD), error | HOLD, "{fault:?}");
+    }
 }
 
 /// Sends the robot in, and lets its path go for `stop` before a cycle saw it in the

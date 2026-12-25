@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HeldOutcome, Interrupt,
-    InterruptIntent, Mission, MissionId, PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId,
-    TaskState, capability, stands_still,
+    CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet, HeldOutcome, Hold,
+    Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement, PayloadPlace,
+    RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, stands_still,
 };
 use crate::place_check::PlaceMotion;
 
@@ -503,10 +503,7 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         let for_ms = |since: u64| now.saturating_sub(since);
         let input = inputs.iter().find(|i| i.robot_id == out.robot);
-        let awaited_since = self.unheard_since_restart.get(&out.robot).copied();
-        let past_the_wait = |since: u64| for_ms(since) >= self.claim_window_ms;
-        let unlisted = input.is_none() && awaited_since.flatten().is_some_and(past_the_wait);
-        if self.is_gone(out.robot, input) || unlisted {
+        if self.never_says(out.robot, input) {
             return Heard::NeverMore;
         }
         let Some(input) = input.filter(|i| i.heard && !i.silent) else {
@@ -531,6 +528,132 @@ impl FleetCore {
             Heard::WithoutIt
         } else {
             Heard::Nothing
+        }
+    }
+
+    /// Whether nothing more will be heard of `robot`, as `input` has it: people took it off
+    /// the roster, or it was not heard since a restart and no roster names it.
+    fn never_says(&self, robot: Uuid, input: Option<&RobotInput>) -> bool {
+        let now = self.clock.sim_time_ms();
+        let awaited_since = self.unheard_since_restart.get(&robot).copied();
+        let past_the_wait = |since: u64| now.saturating_sub(since) >= self.claim_window_ms;
+        let unlisted = input.is_none() && awaited_since.flatten().is_some_and(past_the_wait);
+        self.is_gone(robot, input) || unlisted
+    }
+
+    /// The upstream withdraws, for `cause`, an order of which some of `missions` are held
+    /// already: what is held stays so, not to be resumed, until its robot is off the work
+    /// ([`Self::end_withdrawn_holds`]), and the rest of the order is taken away. Returns
+    /// the cancels to deliver.
+    pub(super) fn withdraw_held(
+        &mut self,
+        missions: &[MissionId],
+        cause: EndReason,
+    ) -> Vec<InterruptIntent> {
+        let stage = self.stage_of(missions);
+        let outcome = HeldOutcome::Cancelled { stage };
+        let mut interrupts = Vec::new();
+        for mission in self.live_of(missions) {
+            if !self.held.contains_key(&mission) {
+                match self.try_hold(mission, cause, outcome) {
+                    Some(pairs) => interrupts.extend(pairs.into_iter().map(|(r, t)| cancel(r, t))),
+                    None => interrupts.extend(self.take_away_alone(mission, cause)),
+                }
+            }
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.withdrawn = true;
+                if !matches!(hold.outcome, HeldOutcome::Cancelled { .. }) {
+                    hold.outcome = outcome;
+                }
+            }
+        }
+        interrupts
+    }
+
+    /// Ends the held orders the upstream has withdrawn since ([`Self::withdraw_held`]) that
+    /// no robot is at any more, their payload where it is by now. A payload its robot took
+    /// on in a pick it did not finish is remembered aboard, as one it finished taking on is.
+    /// Returns the interrupts to deliver.
+    pub(super) fn end_withdrawn_holds(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        if !self.held.values().any(|hold| hold.withdrawn) {
+            return Vec::new();
+        }
+        let mut held = std::mem::take(&mut self.held);
+        let mut over: HashSet<MissionId> = HashSet::new();
+        for (mission, hold) in held.iter_mut().filter(|(_, hold)| hold.withdrawn) {
+            let heard = self.hear_of_held(*mission, hold.robot, inputs);
+            let still = matches!(heard, Heard::Nothing | Heard::OnIt);
+            let word_to_come = std::mem::replace(&mut hold.word_to_come, still);
+            if !still && (matches!(heard, Heard::NeverMore) || !word_to_come) {
+                over.insert(*mission);
+            }
+        }
+        self.held = held;
+        // The last received first, as `settle_withdrawals` ends them.
+        let orders: Vec<(OrderId, String, Vec<MissionId>)> = self
+            .orders
+            .records()
+            .iter()
+            .rev()
+            .map(|r| (r.order().id(), r.external_id(), r.missions()))
+            .filter(|(_, _, missions)| {
+                let live = self.live_of(missions);
+                !live.is_empty() && live.iter().all(|m| over.contains(m))
+            })
+            .map(|(order, external_id, missions)| {
+                (order, external_id.to_owned(), missions.to_vec())
+            })
+            .collect();
+        let mut interrupts = Vec::new();
+        for (order, external_id, missions) in orders {
+            let holds: Vec<(MissionId, Hold)> = missions
+                .iter()
+                .filter_map(|m| Some((*m, self.held.remove(m)?)))
+                .collect();
+            let took_on = |mission: MissionId| {
+                use crate::payload_hold::{hands_over, starts_laden};
+                let mission = self.missions.of_id(mission);
+                mission.is_some_and(|m| hands_over(m) && !starts_laden(m))
+            };
+            let aboard: Vec<Uuid> = holds
+                .iter()
+                .filter(|(m, hold)| hold.judgement == PayloadJudgement::Present && took_on(*m))
+                .map(|(_, hold)| hold.robot)
+                .collect();
+            let place = holds.into_iter().next().map(|(_, hold)| hold.place);
+            let cause = EndReason::UpstreamCancel;
+            interrupts.extend(self.end_cancelled(order, &external_id, missions, cause, place));
+            for robot in aboard {
+                self.remember_payload(robot, true, Some(order.as_uuid()), false);
+            }
+        }
+        interrupts
+    }
+
+    /// What `inputs` say of `robot`, which `mission` is held for: whether it may still be at
+    /// a step it was told to stop, or have one whose dispatch it has yet to answer.
+    fn hear_of_held(&self, mission: MissionId, robot: Uuid, inputs: &[RobotInput]) -> Heard {
+        if self.may_be_had(mission) {
+            return Heard::OnIt;
+        }
+        // Held for no robot, as an order put aside before any took it.
+        if robot.is_nil() {
+            return Heard::WithoutIt;
+        }
+        let input = inputs.iter().find(|i| i.robot_id == robot);
+        if self.never_says(robot, input) {
+            return Heard::NeverMore;
+        }
+        let Some(input) = input.filter(|i| i.heard && !i.silent && !i.settling) else {
+            return Heard::Nothing;
+        };
+        let of_it = |task| self.mission_of_task(task) == Some(mission);
+        if input.said_on().is_some_and(of_it) {
+            Heard::OnIt
+        } else if self.may_work_unsaid(input) {
+            Heard::Nothing
+        } else {
+            Heard::WithoutIt
         }
     }
 

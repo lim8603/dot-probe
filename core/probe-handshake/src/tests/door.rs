@@ -12,7 +12,8 @@ use super::{equipment_step, pinned};
 use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, Outputs, PAUSE_LIMIT_MS, Phase, Report,
+    ActionFailure, Cause, DriveTo, Event, Executor, Inputs, Mode, Outputs, PAUSE_LIMIT_MS, Phase,
+    Report,
 };
 use crate::plan::{Direction, Plan, PlanError, StepAction};
 use crate::{DoorCause, Progress, SimDoor};
@@ -104,7 +105,8 @@ impl Bench {
             own_load: None,
             drive: self.drive,
             transfer: None,
-            emergency_stop: self.estop,
+            full_stop: self.estop,
+            mode: Mode::Automatic,
             charge_contactor: None,
         };
         let out = executor.step(&inputs, &mut self.events);

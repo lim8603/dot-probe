@@ -108,7 +108,8 @@ pub struct Roles {
     pub pause: u8,
     /// The equipment's error signal: the handshake fails at once.
     pub error: u8,
-    /// The robot's error signal, raised while the robot is in an emergency stop.
+    /// The robot's error signal, raised while the robot is stopped until a person
+    /// clears it, and once people take it over with a payload changing hands.
     pub robot_error: u8,
     /// The charger's output signal: on while it delivers power.
     pub charging: u8,

@@ -254,7 +254,8 @@ impl FleetCore {
 
     /// Notes since when each robot's key has been on automatic, forgets the
     /// refused rejoins of robots that can set off again and the rejoins of
-    /// robots no longer on automatic or in service, and finds the robots the
+    /// robots no longer on automatic, tripped, or taken out of service before they
+    /// took them, and finds the robots the
     /// fleet brings back onto the network (see [`Self::rejoin_to`]). One whose
     /// node another robot holds, or one beside it, or whose way to the node
     /// enters a zone kept from it, is not: it waits under the alarm until the way
@@ -267,6 +268,9 @@ impl FleetCore {
     /// ended, so a robot still holding it, as one turned to manual does, is
     /// told to stop rather than drive it on once back on automatic, onto a node
     /// the fleet no longer holds for it.
+    ///
+    /// One whose rejoin waits for the ledger (see [`Self::hold_for_ledger`]) stands
+    /// meanwhile, and its alarm with it.
     ///
     /// Policy TP-18.
     pub(super) fn judge_rejoins(&mut self, inputs: &[RobotInput]) {
@@ -292,19 +296,29 @@ impl FleetCore {
         let dropped: Vec<(Uuid, Uuid)> = self
             .rejoin_moves
             .iter()
-            .filter(|(robot, _)| {
-                !inputs
-                    .iter()
-                    .any(|i| i.robot_id == **robot && i.automatic && !i.tripped)
+            .filter(|(robot, rejoin)| {
+                let kept_out = !rejoin.accepted
+                    && self.sent_unanswered(rejoin.task).is_none()
+                    && !self.overrides.robot_available(**robot);
+                kept_out
+                    || !inputs
+                        .iter()
+                        .any(|i| i.robot_id == **robot && i.automatic && !i.tripped)
             })
             .map(|(robot, rejoin)| (*robot, rejoin.task))
             .collect();
         for (robot, task) in dropped {
-            tracing::info!(%robot, %task, "a rejoin is dropped: the robot is off automatic or tripped");
+            tracing::info!(%robot, %task, "a rejoin is dropped: the robot is off automatic, tripped or out of service");
             self.withdraw_rejoin(robot, task);
         }
         let busy = self.busy_robots();
-        let mut rejoining: HashSet<Uuid> = self.rejoin_moves.keys().copied().collect();
+        let waits = |robot: &Uuid| self.held_for_ledger.contains_key(robot);
+        let mut rejoining: HashSet<Uuid> = self
+            .rejoin_moves
+            .keys()
+            .filter(|robot| !waits(robot))
+            .copied()
+            .collect();
         let candidates: Vec<(Uuid, String)> = inputs
             .iter()
             .filter(|i| !rejoining.contains(&i.robot_id))
@@ -382,6 +396,7 @@ impl FleetCore {
             || self.routes.contains_key(&input.robot_id)
             || busy.contains(&input.robot_id)
             || self.rejoin_refused.contains(&input.robot_id)
+            || !self.overrides.robot_available(input.robot_id)
             || world.can_set_off(input)
         {
             return None;

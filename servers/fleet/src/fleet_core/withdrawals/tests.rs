@@ -774,7 +774,7 @@ fn an_order_that_waits_for_its_robot_waits_through_a_swap_a_stop_and_a_quarantin
             "stop" => assert!(sent.core.begin_stop(true).is_empty()),
             _ => {
                 let order = sent.core.orders()[0].order().id().as_uuid();
-                assert_eq!(sent.core.quarantine_order(order), 0);
+                assert_eq!(sent.core.quarantine_order(order).0, 0);
             }
         }
         sent.hears(&unheard(robot, task));

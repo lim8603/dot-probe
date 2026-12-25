@@ -1,14 +1,14 @@
 use super::super::tests::{
     back_without, cancellation_of, cancelled_by_robot, charge_core, charge_input, core_with_world,
     door_core_sent_to_b, door_graph, event_names, finished, full_fidelity, handed_over,
-    held_for_update, input, moves_sent, nav_mission_to, node, on_its_way, order_state, push_core,
-    released_over, sent_across, sent_to, stop_sent, task_mismatch, through_the_ledger, tick,
-    transport_past_the_pickup, two_way, with_upstream,
+    handshake_report, held_for_update, input, loader, moves_sent, nav_mission_to, node, on_its_way,
+    order_state, push_core, released_over, sent_across, sent_to, steps_order, stop_sent,
+    task_mismatch, through_the_ledger, tick, transport_past_the_pickup, two_way, with_upstream,
 };
 use super::super::{
     BTreeSet, CancelKind, ChargeStage, DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, FleetCore, HashMap,
-    Interrupt, OrderState, ParkMove, RobotInput, RobotRunState, TASK_MISMATCH_CODE, TaskState,
-    TickDecision, Uuid, order_alarm,
+    Interrupt, OrderState, ParkMove, PayloadPlace, RobotInput, RobotRunState, TASK_MISMATCH_CODE,
+    TaskState, TickDecision, Uuid, order_alarm,
 };
 use probe_charger::StubCharger;
 use probe_fleet_interface::{CONTRACT_VERSION, RobotTaskEvent, capability};
@@ -158,6 +158,75 @@ fn work_held_for_a_robot_heard_again_waits_until_it_is_heard_steadily() {
     let d = core.begin_tick(&[on_it, input(other, 0.0, 0.0, true)]);
     assert!(d.dispatches.iter().all(|d| d.task_uuid != task));
     assert_eq!(core.task_robot.get(&task), Some(&robot), "it took it");
+}
+
+/// A robot that says how work ended whose dispatch it never answered took that work: it
+/// ended as it says. Left unread, a pick that failed with the payload on the robot would go
+/// out again to a robot thought to be empty.
+#[test]
+fn a_failure_of_work_whose_dispatch_had_no_answer_is_the_end_of_it() {
+    use probe_fleet_interface::equipment::{PayloadHolder, TransferPhase};
+    use probe_host_interface::HostStepKind::{Drop, Pick};
+    for restarted in [false, true] {
+        let mut core = core_with_world();
+        let _host = steps_order(&mut core, "MES-H", vec![(Pick, "M"), (Drop, "B")]);
+        let robot = Uuid::new_v4();
+        let drive = tick(&mut core, &[loader(robot, 0.0)]).dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, robot);
+        let mut there = finished(robot, 10.0, drive);
+        there.capabilities = loader(robot, 10.0).capabilities;
+        let pick = tick(&mut core, &[there]).dispatches[0].task_uuid;
+        core.dispatch_unanswered(pick, robot);
+        if restarted {
+            let snapshot = through_the_ledger(&core, &[loader(robot, 10.0)]);
+            core = core_with_world();
+            core.restore(snapshot);
+            let unheard = RobotInput {
+                heard: false,
+                ..loader(robot, 10.0)
+            };
+            tick(&mut core, &[unheard]);
+        }
+
+        let mut back = loader(robot, 10.0);
+        back.settling = !restarted;
+        back.task_events.push(RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: robot,
+            task_id: pick,
+            error: probe_fleet_interface::HANDSHAKE.into(),
+            handshake: Some(handshake_report(TransferPhase::After, PayloadHolder::Robot)),
+            attempt: 1,
+        });
+        tick(&mut core, &[back]);
+        let decision = tick(&mut core, &[loader(robot, 10.0)]);
+        assert!(decision.dispatches.is_empty(), "{:?}", decision.dispatches);
+        let hold = core.held().values().next().expect("held for a person");
+        assert_eq!(hold.place, PayloadPlace::OnRobot { robot }, "{restarted}");
+    }
+}
+
+/// How an earlier try of the work ended says nothing of the one whose dispatch had no answer.
+#[test]
+fn a_failure_of_an_earlier_try_is_no_answer_to_the_dispatch_out() {
+    let robot = Uuid::new_v4();
+    let mut core = core_with_world();
+    let (mission, task) = nav_mission_to("B");
+    core.submit_mission(mission).unwrap();
+    core.confirm_dispatch(task, robot);
+    core.goes_again(robot, task);
+    let sent = tick(&mut core, &[input(robot, 0.0, 0.0, true)]).dispatches;
+    assert_eq!((sent[0].task_uuid, sent[0].spec.attempt), (task, 2));
+    core.dispatch_unanswered(task, robot);
+
+    let mut says = cancelled_by_robot(robot, task);
+    says.settling = true;
+    let first = says.task_events.last_mut().expect("its word");
+    if let RobotTaskEvent::TaskFailed { attempt, .. } = first {
+        *attempt = 1;
+    }
+    tick(&mut core, &[says]);
+    assert_eq!(core.sent_unanswered(task), Some(robot), "still awaited");
 }
 
 /// A robot on a move of the fleet's own from A over M to N, let go to its end, and

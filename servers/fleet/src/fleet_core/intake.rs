@@ -642,8 +642,8 @@ impl FleetCore {
                 Err(e) => tracing::warn!("cancellation poll failed: {e}"),
             }
         }
-        // A second withdrawal of a carried order settles its hold, so the same
-        // one arriving twice in a tick (restored and sent again) must count once.
+        // A second withdrawal of a carried order ends its hold without a person, so the
+        // same one arriving twice in a tick (restored and sent again) must count once.
         let mut once = HashSet::new();
         asked.retain(|external_id| once.insert(external_id.clone()));
         // The last received first: what a drop puts down is told by what came before
@@ -748,7 +748,8 @@ impl FleetCore {
     /// Withdraw a live order: held if its robot may carry the payload, waiting for its
     /// robots while any may have some of it ([`Self::wait_for_robots`]), and ended
     /// otherwise. Returns the interrupts to deliver. One that waits already stays as it
-    /// is, but that the upstream's word is carried out with it.
+    /// is, but that the upstream's word is carried out with it. So does one held already,
+    /// until its robot is off the work ([`Self::end_withdrawn_holds`]).
     pub(super) fn withdraw_order(
         &mut self,
         order_id: OrderId,
@@ -780,26 +781,19 @@ impl FleetCore {
         if self.all_withdrawn(&missions) {
             return Vec::new();
         }
-        // Already held: the upstream no longer wants the work, so the order ends
-        // as withdrawn and where the payload went is the upstream's to handle.
-        let settled: Vec<PayloadPlace> = missions
-            .iter()
-            .filter_map(|m| self.held.remove(m))
-            .map(|hold| hold.place)
-            .collect();
-        if settled.is_empty() {
-            let stage = self.stage_of(&missions);
-            if let Some(interrupts) =
-                self.hold_order(&missions, cause, HeldOutcome::Cancelled { stage })
-            {
-                return interrupts;
-            }
-            if let Some(interrupts) = self.wait_for_robots(&missions, cause) {
-                return interrupts;
-            }
+        if missions.iter().any(|m| self.held.contains_key(m)) {
+            return self.withdraw_held(&missions, cause);
         }
-        let place = settled.into_iter().next();
-        self.end_cancelled(order_id, external_id, missions, cause, place)
+        let stage = self.stage_of(&missions);
+        if let Some(interrupts) =
+            self.hold_order(&missions, cause, HeldOutcome::Cancelled { stage })
+        {
+            return interrupts;
+        }
+        if let Some(interrupts) = self.wait_for_robots(&missions, cause) {
+            return interrupts;
+        }
+        self.end_cancelled(order_id, external_id, missions, cause, None)
     }
 
     /// End an order as cancelled for `cause`, its missions with it, and tell the upstream,

@@ -577,7 +577,7 @@ impl FleetCore {
                 }
                 // The cycle stands, its drive sent once the robot may go (see
                 // `send_charge_drive`).
-                Some(Unsent::NotYet) => {
+                Some(Unsent::NotYet | Unsent::Refused) => {
                     self.charge_assignments.insert(input.robot_id, assignment);
                     return;
                 }
@@ -1446,7 +1446,7 @@ impl FleetCore {
                 self.drop_unrouted_charge(robot_id, &assignment.charger, &why);
                 return None;
             }
-            Some(Unsent::NotYet) => return None,
+            Some(Unsent::NotYet | Unsent::Refused) => return None,
             None => {}
         }
         Some(DispatchIntent {

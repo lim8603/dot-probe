@@ -687,14 +687,23 @@ impl FleetCore {
             && self.overrides.robot_available(input.robot_id)
     }
 
-    /// Whether the fleet has work out with `robot`: a task it accepted that
-    /// has not ended, or one taken away that it may still have. Such a robot is
-    /// not free, whatever its last report says:
-    /// a report a frame behind the acceptance still reads idle, and work
-    /// decided for it then would take over the route it drives.
+    /// Whether the fleet has work out with `robot` (see [`Self::robots_with_work_out`]).
     pub(super) fn has_work_out(&self, robot: Uuid) -> bool {
-        self.task_robot.values().any(|bound| *bound == robot)
-            || self.robots_withdrawn_from().any(|had| had == robot)
+        self.robots_with_work_out().any(|has| has == robot)
+    }
+
+    /// The robots with a task they accepted that has not ended, one they have yet to answer
+    /// for, or one taken away that they may still have, in no order. Such a robot is
+    /// not free, whatever its last report says: a report a frame behind the acceptance
+    /// still reads idle, one that moves may leave its work out, and work decided for it then
+    /// would take over the route it drives.
+    pub(super) fn robots_with_work_out(&self) -> impl Iterator<Item = Uuid> {
+        self.task_robot
+            .values()
+            .chain(self.unanswered.values())
+            .chain(self.awaited_answers.values())
+            .copied()
+            .chain(self.robots_withdrawn_from())
     }
 
     /// What `input`'s robot can do as work asks for it: what it may use now,

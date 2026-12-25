@@ -25,6 +25,24 @@
 //! - **After the transfer** the payload has arrived; a failure is reported, with
 //!   the lines held while the robot is still docked.
 //!
+//! # The robot out of automatic
+//!
+//! The robot drives only on automatic, and a switch turned away for a while ends no
+//! work: a drive in, out or through waits for automatic, the step's clock stopped, and
+//! so does the first step past the docking. From there until the payload has arrived
+//! the equipment may be moving it, so:
+//!
+//! - **People turning the switch** ([`Mode::People`]) make an operating error: every
+//!   motor of the robot follows their input from then on, and it cannot finish the
+//!   transfer. It stops its device and raises its error signal at once, over the
+//!   lines it holds, for the equipment to stop by, and the run ends as a failure
+//!   during the transfer, whatever the load sensors read.
+//! - **A switch that cannot be read** ([`Mode::Unknown`]) is nobody's hand on the
+//!   robot: the transfer goes on to its end.
+//!
+//! A charge ends on people's hands as [`Executor::stop_charge_for_people`] says. See
+//! ADR-018 and ADR-085.
+//!
 //! The executor stops nothing itself: it only says the payload is moving, and the
 //! safety thread, which watches the PIO link at its own rate, stops the robot when
 //! the link drops in that window.
@@ -245,6 +263,19 @@ pub struct Report {
     pub progress: Progress,
 }
 
+/// Who moves the robot, as its operating switch reads. See ADR-018.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The robot itself.
+    Automatic,
+    /// People: every motor of it follows their input, and no drive or transfer of the
+    /// robot's own goes on.
+    People,
+    /// The switch cannot be read. Nobody is known to have taken the robot over, and it
+    /// starts no drive.
+    Unknown,
+}
+
 /// What the robot knows on one cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inputs {
@@ -266,8 +297,11 @@ pub struct Inputs {
     pub drive: Option<Report>,
     /// The latest report about a transfer order.
     pub transfer: Option<Report>,
-    /// The robot is in an emergency stop.
-    pub emergency_stop: bool,
+    /// The robot is stopped until a person clears it: in an emergency stop, or for a
+    /// critical fault.
+    pub full_stop: bool,
+    /// Who moves the robot.
+    pub mode: Mode,
     /// The robot's charge contactor reads closed (`true`) or open; `None` when the
     /// robot has none.
     pub charge_contactor: Option<bool>,
@@ -499,6 +533,10 @@ enum Release {
 
 /// Runs one handshake. See the module documentation.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact of the run"
+)]
 pub struct Executor {
     plan: Plan,
     state: State,
@@ -527,8 +565,14 @@ pub struct Executor {
     release: Release,
     /// See [`hold_departure`](Self::hold_departure).
     departure_held: bool,
-    /// What the hold has done to the step in progress.
+    /// What the robot's own wait has done to the step in progress.
     held: HeldStep,
+    /// Only [`hold_departure`](Self::hold_departure) kept the run from driving out or
+    /// ending on this cycle.
+    departing: bool,
+    /// People took the robot over with the payload changing hands: its error signal
+    /// stays up.
+    taken_over: bool,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
     /// What the run has seen of a door it passes.
@@ -580,6 +624,8 @@ impl Executor {
             release: Release::DriveOut,
             departure_held: false,
             held: HeldStep::default(),
+            departing: false,
+            taken_over: false,
             asked: None,
             door: DoorSeen::default(),
             returned: (None, 0),
@@ -726,7 +772,7 @@ impl Executor {
         if self.driving(inputs) {
             bits &= !self.plan.roles.robot_mirror;
         }
-        if inputs.emergency_stop && self.peer.is_some() {
+        if (inputs.full_stop || self.taken_over) && self.peer.is_some() {
             bits |= self.plan.roles.robot_error;
         }
         let lines = if self.peer.is_some() {
@@ -740,6 +786,7 @@ impl Executor {
     /// [`Executor::step`], before telling whether the lines changed.
     fn advance(&mut self, inputs: &Inputs, events: &mut Vec<Event>) -> Outputs {
         self.held.cycle(inputs.now_ms);
+        self.departing = false;
         let seen = self.see(inputs);
         self.watch_load(inputs, seen);
         self.note_touch(inputs, seen);
@@ -942,6 +989,68 @@ impl Executor {
         }
     }
 
+    /// Waits on the charger for the robot's own check there, the step's clock stopped.
+    fn wait_to_depart(&mut self) {
+        self.held.now = true;
+        self.departing = true;
+    }
+
+    /// Whether the robot may set off or drive on this cycle; off automatic it waits,
+    /// the step's clock stopped.
+    fn may_drive(&mut self, inputs: &Inputs) -> bool {
+        let automatic = inputs.mode == Mode::Automatic;
+        self.held.now |= !automatic;
+        automatic
+    }
+
+    /// Whether the transfer device is done and the robot's load sensor reads the goal.
+    /// A robot without one, at equipment that trades no signals, has nothing to read
+    /// and trusts the upstream; with signals it is no robot to hand a payload to.
+    fn landed(&self, inputs: &Inputs) -> bool {
+        self.transfer_progress(inputs) == Some(Progress::Done)
+            && self.plan.direction.is_some_and(|d| {
+                inputs
+                    .own_load
+                    .map_or(!self.plan.signalled(), |loaded| loaded != d.loaded_before())
+            })
+    }
+
+    /// Whether the payload may be changing hands in step `index`: past the docking the
+    /// equipment may move it on the robot's lines alone, before the robot's own device
+    /// runs, and until it has landed either side may.
+    fn hands_over(&self, inputs: &Inputs, index: usize) -> bool {
+        let first = self.plan.dock_index(self.branch).map(|dock| dock + 1);
+        let first = first.or_else(|| self.plan.action_index(StepAction::Transfer, self.branch));
+        self.plan.direction.is_some()
+            && self.carry != Carry::Arrived
+            && first.is_some_and(|first| index >= first)
+            && !self.landed(inputs)
+    }
+
+    /// Ends the run for people who took the robot over in step `index` with the payload
+    /// changing hands: the device is told to stop, the error signal goes up over the
+    /// lines as they are, and the failure is one during the transfer whatever the load
+    /// sensors read, as nobody has seen the payload to its place.
+    fn stop_for_people(
+        &mut self,
+        inputs: &Inputs,
+        seen: Seen,
+        index: usize,
+        events: &mut Vec<Event>,
+    ) {
+        if self
+            .transfer
+            .is_some_and(|order| order.kind == TransferCommand::Run)
+        {
+            self.order_transfer(TransferCommand::Stop);
+        }
+        self.taken_over = true;
+        self.carry = Carry::Moving;
+        let failure = self.failure(inputs, seen, index, Cause::RobotAction);
+        events.push(Event::TransferFault(failure.cause));
+        self.halt(failure, events);
+    }
+
     fn order_drive(&mut self, to: DriveTo) {
         self.drive = Some(Order {
             id: self.next_id,
@@ -1032,6 +1141,9 @@ impl Executor {
             .step(index, self.branch)
             .expect("the step in progress exists");
 
+        if inputs.mode == Mode::People && self.hands_over(inputs, index) {
+            return self.stop_for_people(inputs, seen, index, events);
+        }
         if seen.link_up && seen.bits & self.plan.roles.error != 0 {
             return self.fail(inputs, seen, index, Cause::Interlock, events);
         }
@@ -1144,13 +1256,16 @@ impl Executor {
                             }
                             return self.fail(inputs, seen, index, failed.cause(), events);
                         }
-                        Some(Progress::Running) | None => ready = false,
+                        Some(Progress::Running) | None => {
+                            ready = false;
+                            self.may_drive(inputs);
+                        }
                     }
                 } else {
                     // The robot's own check on the charger goes first.
                     if action == StepAction::Undock && self.departure_held {
                         ready = false;
-                        self.held.now = true;
+                        self.wait_to_depart();
                     }
                     if ready && action == StepAction::Undock {
                         if self.release == Release::People
@@ -1166,7 +1281,10 @@ impl Executor {
                         }
                     }
                     let drives = !(action == StepAction::Undock && self.release == Release::Stayed);
-                    if ready && drives {
+                    // A docking may find the robot docked already, which takes no
+                    // drive: whoever carries the order out waits with one that does.
+                    let sets_off = drives && action == StepAction::Undock;
+                    if ready && drives && (!sets_off || self.may_drive(inputs)) {
                         if action == StepAction::Dock {
                             self.away = true;
                             self.order_drive(DriveTo::Dock);
@@ -1194,11 +1312,16 @@ impl Executor {
                         Some(Progress::Failed(failed)) => {
                             return self.fail(inputs, seen, index, failed.cause(), events);
                         }
-                        Some(Progress::Running) | None => ready = false,
+                        Some(Progress::Running) | None => {
+                            ready = false;
+                            self.may_drive(inputs);
+                        }
                     }
                 } else if ready {
-                    self.order_drive(DriveTo::Pass);
-                    acted = true;
+                    if self.may_drive(inputs) {
+                        self.order_drive(DriveTo::Pass);
+                        acted = true;
+                    }
                     ready = false;
                 }
             }
@@ -1218,6 +1341,13 @@ impl Executor {
         if !ready {
             return;
         }
+        // The step after the docking may have the equipment move the payload.
+        if step.action == Some(StepAction::Dock)
+            && self.plan.direction.is_some()
+            && !self.may_drive(inputs)
+        {
+            return;
+        }
 
         let next = index + 1;
         if at_fork {
@@ -1227,7 +1357,7 @@ impl Executor {
             // The robot's own check on the charger holds the end as it holds the
             // drive out.
             if self.departure_held {
-                self.held.now = true;
+                self.wait_to_depart();
                 return;
             }
             return self.finish(Ok(()), events);
@@ -1244,25 +1374,14 @@ impl Executor {
 
     /// Whether the robot may enter `next`: what its action waits for before its
     /// signals rise has happened. Orders the charge contactor on the way.
-    ///
-    /// A transfer is done once the device is and the robot's load sensor reads the
-    /// goal. A robot without one, at equipment that trades no signals, has nothing
-    /// to read and trusts the upstream; with signals it is no robot to hand a
-    /// payload to.
     fn gate_open(&mut self, next: Step, inputs: &Inputs, seen: Seen) -> bool {
         match next.action {
             Some(StepAction::TransferDone) => {
-                let device_done = self.transfer_progress(inputs) == Some(Progress::Done);
-                let signalled = self.plan.signalled();
-                let at_goal = self.plan.direction.is_some_and(|d| {
-                    inputs
-                        .own_load
-                        .map_or(!signalled, |loaded| loaded != d.loaded_before())
-                });
-                if device_done && at_goal {
+                let landed = self.landed(inputs);
+                if landed {
                     self.carry = Carry::Arrived;
                 }
-                device_done && at_goal
+                landed
             }
             Some(StepAction::ChargeConnect) => {
                 if !(seen.link_up && next.matches(seen.bits)) {
@@ -1304,7 +1423,7 @@ impl Executor {
             self.finish(Ok(()), events);
         } else if self.contact == Contact::Apart {
             let failure = self.failure(inputs, seen, index, Cause::RobotAction);
-            self.back_out(failure, Then::Stop, inputs.now_ms);
+            self.back_out(inputs, failure, Then::Stop);
         } else {
             self.wind = Wind::Stopped { drive };
             self.state = State::WindDown {
@@ -1355,7 +1474,7 @@ impl Executor {
                     return true;
                 }
                 let failure = self.failure(inputs, seen, index, Cause::RobotAction);
-                self.back_out(failure, Then::Stop, inputs.now_ms);
+                self.back_out(inputs, failure, Then::Stop);
             }
             State::Retreat { failure, since, .. } => {
                 self.state = State::Retreat {
@@ -1377,15 +1496,21 @@ impl Executor {
     }
 
     /// Drives back to the entry node, if the robot may stand away from it, and
-    /// then does `then`.
-    fn back_out(&mut self, failure: Failure, then: Then, now: u64) {
+    /// then does `then`. Off automatic the drive in is called off and the way back
+    /// waits, in [`Self::retreat`].
+    fn back_out(&mut self, inputs: &Inputs, failure: Failure, then: Then) {
+        self.held = HeldStep::default();
         if self.away {
-            self.order_drive(DriveTo::EntryNode);
+            if self.may_drive(inputs) {
+                self.order_drive(DriveTo::EntryNode);
+            } else {
+                self.drive = None;
+            }
         }
         self.state = State::Retreat {
             failure,
             then,
-            since: now,
+            since: inputs.now_ms,
         };
     }
 
@@ -1428,7 +1553,7 @@ impl Executor {
             let next = disconnect + 1;
             if next >= self.plan.len(None) {
                 if self.departure_held {
-                    self.held.now = true;
+                    self.wait_to_depart();
                 } else {
                     self.finish(Ok(()), events);
                 }
@@ -1503,7 +1628,7 @@ impl Executor {
                     } else {
                         Then::Fail
                     };
-                    self.back_out(failure, then, inputs.now_ms);
+                    self.back_out(inputs, failure, then);
                 }
                 // Dropped here, the lines would let the door close on the robot.
                 // The drive through is withdrawn: the robot stays where it stands.
@@ -1574,7 +1699,7 @@ impl Executor {
                     && self.at_start(inputs, seen)
                     && self.retries_used < self.plan.retries;
                 let then = if retry { Then::Retry } else { Then::Fail };
-                self.back_out(failure, then, inputs.now_ms);
+                self.back_out(inputs, failure, then);
             }
         }
     }
@@ -1588,7 +1713,15 @@ impl Executor {
         events: &mut Vec<Event>,
     ) {
         if self.away {
-            match self.drive_progress(inputs) {
+            let progress = self.drive_progress(inputs);
+            let over = matches!(progress, Some(Progress::Done | Progress::Failed(_)));
+            if !over && !self.may_drive(inputs) {
+                return;
+            }
+            if self.drive.is_none() {
+                return self.order_drive(DriveTo::EntryNode);
+            }
+            match progress {
                 Some(Progress::Done) => self.away = false,
                 Some(Progress::Failed(_)) => {
                     self.state = State::Halted;
@@ -1597,7 +1730,9 @@ impl Executor {
                 }
                 Some(Progress::Running) | None => {
                     if inputs.now_ms
-                        >= since.saturating_add(self.plan.retreat_timeout_ms(self.branch))
+                        >= since
+                            .saturating_add(self.plan.retreat_timeout_ms(self.branch))
+                            .saturating_add(self.held.ms(inputs.now_ms))
                     {
                         events.push(Event::TimedOut(failure.step));
                         self.state = State::Halted;
@@ -1804,7 +1939,7 @@ impl Executor {
                 && self.state != State::Finished
                 && !(action == Some(StepAction::Undock) && acted),
             paused,
-            departing: self.held.now,
+            departing: self.departing,
             door_shut: self.door.shut,
             charger_live: self.charger_live(inputs.now_ms),
         }
@@ -1838,12 +1973,13 @@ struct DoorSeen {
     shut: bool,
 }
 
-/// What the robot's own check on the charger has done to the step in progress: it
-/// stops the step's clock while it holds the run, as the equipment's pause does,
-/// for the step then waits on the robot, not the equipment.
+/// What a wait of the robot's own has done to the step in progress: for its check on
+/// the charger, or for its operating switch to read automatic. It stops the step's
+/// clock while it holds the run, as the equipment's pause does, for the step then
+/// waits on the robot, not the equipment.
 #[derive(Debug, Clone, Copy, Default)]
 struct HeldStep {
-    /// The hold kept the run from driving out or ending on this cycle.
+    /// The robot kept the run waiting on this cycle.
     now: bool,
     /// How long it held the step before, in ms.
     total_ms: u64,

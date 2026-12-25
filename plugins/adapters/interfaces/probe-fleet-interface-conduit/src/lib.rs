@@ -103,6 +103,23 @@ mod hub;
 #[cfg(feature = "embedded-broker")]
 pub use hub::{ConduitHub, HubConduitAdapter};
 
+/// Takes the messages `eventloop` had read when its connection failed, in the order they
+/// came. Call it on every failed poll, and handle them before polling again.
+///
+/// Messages read together with the connection's end stay queued in the event loop, which
+/// hands them out only after it has connected again: a robot would first report itself
+/// without the task an old fleet had just sent it, and a fleet starting over would give
+/// that task to another robot. See ADR-051.
+pub fn read_before_the_end(eventloop: &mut EventLoop) -> Vec<rumqttc::Publish> {
+    std::mem::take(&mut eventloop.state.events)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Incoming(Packet::Publish(message)) => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Build the wire [`pb::DispatchRequest`] from a [`TaskSpec`].
 ///
 /// This carries the full mission fidelity a flat VDA5050 Order cannot (ADR-052
@@ -433,6 +450,16 @@ impl FailureGate {
             pb::robot_event::Event::TaskFailed(failed) => self.pass(robot_id, failed),
             pb::robot_event::Event::RouteReport(report) => route_report_from_pb(robot_id, report),
         }
+    }
+
+    /// Notes that the robot runs `task_id`. One that does not number its tries and failed
+    /// that task before is on another try of it, whose failure is a new one.
+    pub(crate) fn note_running(&self, task_id: &str) {
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        last.take_if(|(task, attempt)| *attempt == 0 && task == task_id);
     }
 
     /// The port's event for `msg`, unless this failure was passed on already.
@@ -2027,6 +2054,9 @@ impl MqttConduitRobot {
                     }
                     Ok(_) => {}
                     Err(_) => {
+                        for p in read_before_the_end(&mut eventloop) {
+                            reactor.on_publish(&p.topic, &p.payload).await;
+                        }
                         // Broker gone — the fleet restarting or handing over to its
                         // pair. Do not exit: rumqttc reconnects on the next poll, to
                         // the next broker when there are two, and the ConnAck arm
@@ -3473,6 +3503,95 @@ mod mqtt_tracer {
             }
         });
         (port, taken)
+    }
+
+    /// Takes a robot's connection on `stream` until it ends: accepts it, acknowledges what
+    /// it subscribes to and tells `heard` every packet.
+    fn accept_robot(mut stream: std::net::TcpStream, heard: &mpsc::Sender<Packet>) {
+        use std::io::{Read as _, Write as _};
+        stream.write_all(&[0x20, 2, 0, 0]).unwrap();
+        let mut said: Vec<u8> = Vec::new();
+        let mut chunk = [0; 4096];
+        while let Ok(count @ 1..) = stream.read(&mut chunk) {
+            said.extend_from_slice(&chunk[..count]);
+            let mut left = said.as_slice().into();
+            while let Ok(packet) = Packet::read(&mut left, MAX_PACKET_BYTES) {
+                if let Packet::Subscribe(asked) = &packet {
+                    let [high, low] = asked.pkid.to_be_bytes();
+                    let count = u8::try_from(asked.filters.len()).unwrap();
+                    let mut suback = vec![0x90, 2 + count, high, low];
+                    suback.resize(suback.len() + usize::from(count), 1);
+                    let _ = stream.write_all(&suback);
+                }
+                let _ = heard.send(packet);
+            }
+            said = left.to_vec();
+        }
+    }
+
+    /// A broker that sends `last` once `go` says so and ends the connection with it, so a
+    /// robot reads both at once, then takes the robot's next dial. Returns its port and what
+    /// the robot sends on that second connection.
+    fn broker_ending_with(
+        last: rumqttc::Publish,
+        go: mpsc::Receiver<()>,
+    ) -> (u16, mpsc::Receiver<Packet>) {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (heard, hearing) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut first, _) = listener.accept().unwrap();
+            let taken = first.try_clone().unwrap();
+            std::thread::spawn(move || accept_robot(taken, &mpsc::channel().0));
+            go.recv().unwrap();
+            let mut bytes = [].as_slice().into();
+            last.write(&mut bytes).unwrap();
+            first.write_all(&bytes).unwrap();
+            first.shutdown(std::net::Shutdown::Write).unwrap();
+
+            let (second, _) = listener.accept().unwrap();
+            accept_robot(second, &heard);
+        });
+        (port, hearing)
+    }
+
+    /// The stand-in takes a dispatch that comes with the end of its connection before it
+    /// dials again, as a robot does: its answer goes out ahead of its announcement.
+    #[test]
+    fn a_dispatch_read_with_the_connections_end_is_answered_before_the_next_announcement() {
+        let robot_id = Uuid::new_v4();
+        let dispatch = pb::DispatchRequest {
+            task_id: Uuid::new_v4().to_string(),
+            task_type: "navigate".into(),
+            ..Default::default()
+        };
+        let mut last = rumqttc::Publish::new(
+            cmd_topic(robot_id),
+            QoS::AtLeastOnce,
+            dispatch.encode_to_vec(),
+        );
+        last.pkid = 1;
+        let (go, gone) = mpsc::channel();
+        let (port, hearing) = broker_ending_with(last, gone);
+        let boot = tokio::runtime::Runtime::new().unwrap();
+        boot.block_on(MqttConduitRobot::new(robot_id).serve("127.0.0.1".to_owned(), port))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        go.send(()).unwrap();
+
+        let told = [ack_topic(robot_id), announce_topic(robot_id)];
+        let first = loop {
+            let packet = hearing
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the robot is back");
+            if let Packet::Publish(p) = packet
+                && told.contains(&p.topic)
+            {
+                break p.topic;
+            }
+        };
+        assert_eq!(first, told[0]);
     }
 
     /// A robot whose first dial the broker drops dials again and connects.

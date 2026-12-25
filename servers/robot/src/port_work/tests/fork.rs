@@ -9,10 +9,14 @@ use std::sync::atomic::Ordering;
 use probe_fleet_interface::equipment::{
     ContactOffset, EquipmentStep, HandshakeCause, TransferDirection, TransferPhase,
 };
+use probe_robot::RobotModeState;
 use probe_world::protocol::PinnedProtocol;
 
 use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, PortWork, SENSE_WAIT_MS};
-use super::{CONTACT, DOCK, PortSpec, SimLift, SimRobot, drawn_dock, port, seeded_bodies, step};
+use super::{
+    CONTACT, CYCLE_MS, DOCK, GIVE_UP_MS, PortSpec, SimLift, SimRobot, drawn_dock, port,
+    seeded_bodies, step,
+};
 
 /// The port's load surface above the floor at its contact node, in mm.
 const SURFACE_MM: i32 = 1_200;
@@ -239,10 +243,83 @@ fn a_port_without_its_offset_or_too_low_for_the_fork_is_refused_before_anything_
     assert_eq!(start(&low), Ok(()), "lifts it to the up end-stop");
 }
 
+/// A person turning the switch on the way in stops the lift with the robot. Back on
+/// automatic the lift goes to its height from wherever people left it, and the robot
+/// drives on only once it is there: near the contact node a lift still short would end
+/// the work.
+#[test]
+fn a_person_turning_the_switch_on_the_way_in_stops_the_lift_until_automatic() {
+    let [transfer, _, _] = seeded_bodies();
+    let spec = port(transfer, true);
+    let at_once = FORK;
+    let waits = Fork {
+        leave_within_mm: Some(0),
+        ..FORK
+    };
+    for (fork, by_hand, device_lag_ms) in [
+        (at_once, None, 0),
+        (at_once, Some(0), 3 * CYCLE_MS),
+        (waits, Some(700), 0),
+    ] {
+        let told = format!(
+            "leaves within {:?}, by hand {by_hand:?}",
+            fork.leave_within_mm
+        );
+        let mut robot = forked(&spec, false, fork, 100);
+        robot.glides = true;
+        robot.path_cycles = 15;
+        robot.device_lag_ms = device_lag_ms;
+        let mut work = robot.begin(&fork_step(&spec, TransferDirection::Receive), 0);
+        let mut faulted = false;
+        let mut now = 0;
+        let mut turned = None;
+        let mut stood = None;
+        let result = loop {
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            let lift = robot.lift.unwrap();
+            match turned {
+                None if robot.path.is_some() && lift.mm >= 500 => {
+                    turned = Some(now);
+                    robot.duty.mode = RobotModeState::Manual;
+                }
+                // The cycle that sees the switch tells the lift, which stands once it has
+                // taken that up.
+                Some(at) if now <= at + CYCLE_MS + device_lag_ms => {
+                    stood = Some((lift.mm, robot.pose));
+                }
+                Some(at) if now < at + 60_000 => {
+                    assert!(robot.work_held, "{told}: held ahead of automatic");
+                    assert_eq!(Some((lift.mm, robot.pose)), stood, "{told}: both stand");
+                }
+                Some(at) if now == at + 60_000 => {
+                    if let Some(mm) = by_hand {
+                        let lift = robot.lift.as_mut().unwrap();
+                        (lift.mm, lift.target) = (mm, mm);
+                    }
+                    robot.duty.mode = RobotModeState::Automatic;
+                }
+                Some(at) if now > at && lift.mm < UNDER && !robot.loaded => {
+                    assert_eq!(robot.pose, stood.unwrap().1, "{told}: the robot waits");
+                }
+                _ => {}
+            }
+            now += CYCLE_MS;
+            assert!(now < GIVE_UP_MS, "{told}: the handshake did not end");
+        };
+
+        assert_eq!(result, Ok(()), "{told}");
+        assert!(turned.is_some() && robot.loaded, "{told}");
+        assert_eq!(robot.lift_orders, [UNDER, UNDER, OVER], "{told}");
+        assert!(robot.stage_timeouts.is_empty(), "{told}");
+    }
+}
+
 // ── At a rack that trades no signals ───────────────────────────────────
 
 /// A rack keeping the standard transfer without signals, holding a payload or not.
-fn rack(material: bool) -> PortSpec {
+pub(super) fn rack(material: bool) -> PortSpec {
     const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
     let body =
         probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap();

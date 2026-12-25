@@ -223,8 +223,8 @@ impl FleetCore {
     /// Settles the course change an ending in `event`, one of `input`'s
     /// robot's reports, answers (see [`Self::settle_course_change`]), and says
     /// whether the report is spent here: an earlier try's report dropped, word of work
-    /// taken away, or the answer to a cancel the fleet sent to end work, to go round a door
-    /// or robots in the way, or to give way.
+    /// taken away, word of work another robot has, or the answer to a cancel the fleet
+    /// sent to end work, to go round a door or robots in the way, or to give way.
     pub(super) fn take_answer(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
         if matches!(
             event,
@@ -243,6 +243,7 @@ impl FleetCore {
         self.is_stale_failure(event)
             || self.take_withdrawn_event(input.robot_id, event)
             || self.take_late_event(input.robot_id, event)
+            || self.is_of_anothers(input.robot_id, event)
             || self.is_cancel_answer(event)
             || self.detour_door(input, event)
             || self.reroute_answer(input, event)
@@ -437,10 +438,12 @@ impl FleetCore {
     }
 
     /// Lets go the fleet's own moves nothing will ever be heard of: of a robot people took
-    /// off the roster, and of one that did not come back after a restart.
+    /// off the roster, of one that did not come back after a restart, and those a stop
+    /// finds not sent yet.
     pub(super) fn settle_own_moves_unheard(&mut self, inputs: &[RobotInput]) {
         self.let_go_moves_of_robots_gone(inputs);
         self.settle_restored_own_moves(inputs);
+        self.let_held_moves_go_on_stop();
     }
 
     /// Lets go the fleet's own moves a restart read back (a charge cycle, a
@@ -525,7 +528,7 @@ impl FleetCore {
     /// Lets go every own move of `robot` and what hangs on them: the charger its
     /// charge cycle holds, the cancels out on their tasks and the route held or
     /// kept for them.
-    fn let_own_moves_go(&mut self, robot: Uuid) {
+    pub(super) fn let_own_moves_go(&mut self, robot: Uuid) {
         let mut tasks: Vec<Uuid> = [&self.park_moves, &self.wait_moves, &self.rejoin_moves]
             .iter()
             .filter_map(|moves| moves.get(&robot).map(|m| m.task))
@@ -600,7 +603,9 @@ impl FleetCore {
     /// link quiet for less than the offline threshold it says nothing of a
     /// dispatch still on its way, and the work given to another would run
     /// twice. Nor does it count while the robot may be on the work and not say so
-    /// ([`Self::may_work_unsaid`]). Being on the work counts whenever the robot is heard.
+    /// ([`Self::may_work_unsaid`]). Being on the work counts whenever the robot is heard,
+    /// and so does its word of how the work ended: it took it, and the tick goes on to
+    /// read that end like any other.
     ///
     /// Work a restart read back waits for its robot to connect and report again, however
     /// long that takes: as with no restart, only the robot can say it does not have it.
@@ -610,6 +615,17 @@ impl FleetCore {
             let input = inputs.iter().find(|i| i.robot_id == *robot);
             if self.is_gone(*robot, input) {
                 heard.push((*task, *robot, false));
+                continue;
+            }
+            let ended = |event: &RobotTaskEvent| {
+                matches!(
+                    event,
+                    RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+                ) && event.task_id() == *task
+                    && !self.is_stale_failure(event)
+            };
+            if input.is_some_and(|i| i.task_events.iter().any(ended)) {
+                heard.push((*task, *robot, true));
                 continue;
             }
             // What stands for a robot until its first report says nothing.

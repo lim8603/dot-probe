@@ -22,7 +22,7 @@ pub mod sim;
 
 pub use convert::ConvertError;
 pub use executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Order, Outputs, Payload,
+    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Mode, Order, Outputs, Payload,
     Phase, Progress, Report, TransferCommand,
 };
 pub use plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};

@@ -11,8 +11,8 @@ use super::{TICK_MS, equipment_step, pinned};
 use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
-    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Phase, Progress,
-    Report, TransferCommand,
+    ActionFailure, Cause, DriveTo, Event, Executor, Failure, Inputs, Mode, Outputs, Phase,
+    Progress, Report, TransferCommand,
 };
 use crate::plan::{Direction, Plan, StepAction};
 
@@ -95,7 +95,8 @@ fn run(direction: TransferDirection, retries: u8, script: Script) -> Run {
             own_load: script.sensor.then_some(loaded),
             drive,
             transfer: transfer.map(|(r, _)| r),
-            emergency_stop: false,
+            full_stop: false,
+            mode: Mode::Automatic,
             charge_contactor: None,
         };
         let out = ex.step(&input, &mut events);

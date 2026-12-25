@@ -14,7 +14,8 @@ use super::{TICK_MS, equipment_step, pinned};
 use crate::convert::ConvertError;
 use crate::dispatch;
 use crate::executor::{
-    ANSWER_ROUND_TRIP_MS, Cause, DriveTo, Event, Executor, Failure, Inputs, Outputs, Phase, Report,
+    ANSWER_ROUND_TRIP_MS, Cause, DriveTo, Event, Executor, Failure, Inputs, Mode, Outputs, Phase,
+    Report,
 };
 use crate::plan::{Direction, Plan, PlanError};
 use crate::{Progress, Scenario, SimCharger, StepAction};
@@ -178,7 +179,8 @@ impl Bench {
             own_load: Some(false),
             drive: self.drive,
             transfer: None,
-            emergency_stop: false,
+            full_stop: false,
+            mode: Mode::Automatic,
             charge_contactor: Some(self.closed),
         };
         let out = executor.step(&inputs, &mut self.events);
@@ -792,7 +794,8 @@ fn against_simulated(executor: &mut Executor, charger: &mut SimCharger, stop: bo
             own_load: Some(false),
             drive,
             transfer: None,
-            emergency_stop: false,
+            full_stop: false,
+            mode: Mode::Automatic,
             charge_contactor: Some(closed),
         };
         let out = executor.step(&inputs, &mut events);

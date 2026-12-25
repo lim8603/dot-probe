@@ -40,9 +40,9 @@ use probe_fleet_interface_conduit::{
     STATE_HEARTBEAT, ack_topic, announce_topic, chain_fetch_limit, chain_reply, cmd_topic,
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_event, failed_reply, init_topic, interrupt_ack_topic,
-    interrupt_topic, load_aboard_from_pb, pb, refused_reply, robot_mqtt_options,
-    route_report_event, state_topic, sync_topic, unsupported_reply, written_reply,
-    wrong_controller_reply,
+    interrupt_topic, load_aboard_from_pb, pb, read_before_the_end, refused_reply,
+    robot_mqtt_options, route_report_event, state_topic, sync_topic, unsupported_reply,
+    written_reply, wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -1421,15 +1421,62 @@ impl Seat {
         Ok(())
     }
 
-    /// Drives take `run` along the route past the door of `leg`. Returns whether the
-    /// robot drove it to its end; `false` once it left the take on the way. Holds
-    /// `unsettled` from the start, for the path's end the worker is to act on.
+    /// Whether the robot is on automatic: off it the runtime refuses every path.
+    fn on_automatic(&self) -> bool {
+        self.feed.duty.borrow().mode.is_automatic()
+    }
+
+    /// Waits, standing, until the robot is on automatic, whoever or whatever took it off.
+    /// Returns `false` once the robot left take `run` instead.
+    async fn wait_automatic(&self, run: Run) -> bool {
+        let mut cycle = tokio::time::interval(DRIVE_CYCLE);
+        while self.link().on(run) {
+            if self.on_automatic() {
+                return true;
+            }
+            cycle.tick().await;
+        }
+        false
+    }
+
+    /// Drives take `run` along the route past the door of `leg`, once the robot is on
+    /// automatic: a switch turned away ends no work. Returns whether the robot drove it
+    /// to its end; `false` once it left the take on the way. Holds `unsettled` while the
+    /// path is out, for the path's end the worker is to act on. See ADR-018.
     async fn drive_past_door(
         &self,
         run: Run,
         leg: &DoorLeg,
         unsettled: &mut Option<Unsettled>,
     ) -> Result<bool, Ending> {
+        loop {
+            if !self.on_automatic() {
+                *unsettled = None;
+                if !self.wait_automatic(run).await {
+                    return Ok(false);
+                }
+            }
+            match self.send_past_door(run, leg, unsettled).await {
+                Ok(Driven::Completed { .. }) => {
+                    self.link().path_driven(run);
+                    return Ok(true);
+                }
+                Ok(Driven::Left) => return Ok(false),
+                // Refused for the switch, turned as the path went out.
+                Err(PATH_REFUSED) if !self.on_automatic() => {}
+                Err(e) => return Err(Ending::of(e)),
+            }
+        }
+    }
+
+    /// Sends the route past the door of `leg` as one path for take `run` and watches it
+    /// to its end.
+    async fn send_past_door(
+        &self,
+        run: Run,
+        leg: &DoorLeg,
+        unsettled: &mut Option<Unsettled>,
+    ) -> Result<Driven, &'static str> {
         let path = Uuid::new_v4();
         *unsettled = self.unsettled();
         let order = self.order.lock().await;
@@ -1438,7 +1485,7 @@ impl Seat {
             // A cancel taken once the door was passed ended the task with the robot
             // standing: nothing is left to drive.
             if !link.on(run) {
-                return Ok(false);
+                return Ok(Driven::Left);
             }
             link.piece(run, path, leg.then_route_of.clone());
             link.released_of(&leg.then_route_of)
@@ -1452,12 +1499,12 @@ impl Seat {
             released,
         };
         if self.feed.control.send(start).await.is_err() {
-            return Err(Ending::of(PATH_REFUSED));
+            return Err(PATH_REFUSED);
         }
         drop(order);
         self.report();
         let marker = self.feed.dock_marker.as_ref();
-        match watch_path(
+        watch_path(
             &self.link,
             &self.feed.duty,
             events,
@@ -1467,14 +1514,6 @@ impl Seat {
             unsettled,
         )
         .await
-        {
-            Ok(Driven::Completed { .. }) => {
-                self.link().path_driven(run);
-                Ok(true)
-            }
-            Ok(Driven::Left) => Ok(false),
-            Err(e) => Err(Ending::of(e)),
-        }
     }
 
     /// Drops the PIO lines a door pass left up inside the door once a person has
@@ -1971,6 +2010,10 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
     let receiving = Arc::clone(&seat);
     tokio::spawn(async move {
         let topics = Topics::of(robot);
+        let received = |p: rumqttc::Publish| {
+            receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
+            let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
+        };
         let mut next = 1 % addrs.len();
         loop {
             let polled = eventloop.poll().await;
@@ -1985,13 +2028,14 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                     let _ = inbox.send(Inbound::Connected);
                 }
                 Ok(Event::Incoming(Packet::Publish(_))) if closing => {}
-                Ok(Event::Incoming(Packet::Publish(p))) => {
-                    receiving.stop_on_receipt(&topics, &p.topic, &p.payload);
-                    let _ = inbox.send(Inbound::Publish(p.topic, p.payload.to_vec()));
-                }
+                Ok(Event::Incoming(Packet::Publish(p))) => received(p),
                 Ok(_) => {}
                 Err(e) => {
                     tracing::debug!("fleet link: broker unreachable: {e}");
+                    // Ahead of the drop, as they came.
+                    read_before_the_end(&mut eventloop)
+                        .into_iter()
+                        .for_each(received);
                     if up.send_replace(false) {
                         let _ = inbox.send(Inbound::Dropped(Instant::now()));
                     }

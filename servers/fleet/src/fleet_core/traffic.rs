@@ -1876,18 +1876,28 @@ impl FleetCore {
         said_next_for(input, head.task).filter(|_| head.is_the_robots(input))
     }
 
-    /// Whether `input`'s robot drives a release of its live work or of the
-    /// fleet's own move on a route the fleet does not hold, as a restored
-    /// drive the ledger kept no route of: what it may still drive is known only
-    /// by how many nodes it says it holds. See ADR-051.
+    /// Whether `input`'s robot drives a release on a route the fleet does not hold, as a
+    /// restored drive the ledger kept no route of: what it may still drive is known only
+    /// by how many nodes it says it holds. So for work the fleet does not hold, or another
+    /// robot has: until it stands, it drives on all the same. See ADR-051.
     pub(super) fn drives_unheld_release(&self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
+        let kept = self.unheard_ways.get(&robot).map(|way| way.task);
         !self.routes.contains_key(&robot)
-            && input.reported_executing.is_some_and(|task| {
-                self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
-            })
+            && input
+                .reported_executing
+                .is_some_and(|task| kept != Some(task) || self.on_live_work(input))
             && (drives_by_release(input) || awaits_boot_announce(input))
             && input.release.is_some()
+    }
+
+    /// Whether the task `input`'s robot says it runs is one the fleet has out with it, of an
+    /// order or its own.
+    pub(super) fn on_live_work(&self, input: &RobotInput) -> bool {
+        let robot = input.robot_id;
+        input.reported_executing.is_some_and(|task| {
+            self.task_robot.get(&task) == Some(&robot) || self.is_own_task(robot, task)
+        })
     }
 
     /// Whether `input`'s robot drives restored work on a release with no route
@@ -2107,13 +2117,17 @@ impl FleetCore {
         self.taken_off.remove(&robot);
     }
 
-    /// The robots a way or work is held for with no word from them, in no order.
+    /// The robots a way or work is held for with no word from them, or whose word a held
+    /// order the upstream withdrew waits for, in no order.
     pub fn robots_held_for(&self) -> impl Iterator<Item = Uuid> {
+        let withdrawn_since = self.held.values().filter(|hold| hold.withdrawn);
+        let withdrawn_since = withdrawn_since.map(|hold| hold.robot);
         self.unheard_ways
             .keys()
             .chain(self.unanswered.values())
             .copied()
             .chain(self.robots_withdrawn_from())
+            .chain(withdrawn_since)
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.

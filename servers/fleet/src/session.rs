@@ -230,9 +230,11 @@ impl RobotSession {
     }
 
     /// A person has seen to where the robot says it is (see
-    /// [`PlaceCheck::trust_again`]).
+    /// [`PlaceCheck::trust_again`]). The snapshot says so before the robot's next report, which
+    /// may be a while off: read from it till then, the doubt would be taken up again.
     pub fn trust_place(&mut self) {
         self.place_check.trust_again(clock::now());
+        self.snapshot.placing.doubt = None;
     }
 
     /// When a state report last came in, on the monotonic clock.
@@ -716,6 +718,36 @@ mod tests {
             event_rx: Mutex::new(Some(event_rx)),
         };
         (RobotSession::new(Box::new(port)), event_tx, state_tx)
+    }
+
+    /// A person releases a robot that says nothing meanwhile: that they were to see to it is
+    /// gone at once. Where it stands is not known any better for that.
+    #[test]
+    fn a_doubt_a_person_released_is_gone_with_no_report_since() {
+        let (mut session, _events, states) = session();
+        let run_state = probe_fleet_interface::RobotRunState::Idle;
+        let state = RobotStateUpdated::new(session.robot_id(), 5.0, 0.0, 0.0, run_state);
+        states.send(state).unwrap();
+        session.reconcile();
+        let doubt = crate::place_check::PlaceDoubt {
+            variant: "jumped",
+            from: (0.0, 0.0),
+            to: (5.0, 0.0),
+            times: 3,
+            lasting: true,
+        };
+        let known = Known {
+            doubt: Some(doubt.clone()),
+            ..Known::default()
+        };
+        session.was_on(known, Duration::from_mins(1));
+        assert_eq!(session.snapshot().placing.doubt, Some(doubt));
+
+        session.trust_place();
+        session.reconcile();
+        assert_eq!(session.snapshot().placing.doubt, None);
+        assert!(!session.snapshot().localized, "its place is to hold first");
+        assert_eq!(session.snapshot().placing.unsure, Some((5.0, 0.0)));
     }
 
     /// The robot's answer that it takes a task is its last word until a report it made after
