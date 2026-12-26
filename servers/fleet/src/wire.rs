@@ -2311,7 +2311,8 @@ pub enum BootPhase {
     /// refused it as behind or as started again without hearing the active
     /// fleet since. A failover could lose commits, so a person promotes it; the
     /// pair has no automatic failover until the other fleet is heard again.
-    /// See ADR-081.
+    /// Also one that would not take over as the pair is set: its lease length
+    /// is not the active fleet's, or its ledger takes no write. See ADR-081.
     StandbyManual,
     /// Waiting for its solution's handover: robots report, nothing is assigned,
     /// and orders are refused `UNAVAILABLE` for the upstream to resend.
@@ -2381,6 +2382,31 @@ pub struct FleetRunStatus {
     /// How long the oldest of them has waited, in ms. `null` when none is
     /// waiting or no stream is copied to.
     pub oldest_unsent_order_event_age_ms: Option<u64>,
+    /// The settings of its redundant pair this run started on.
+    pub pair_settings: RunningPairSettings,
+}
+
+/// The settings of its redundant pair a fleet runs on, read from its environment as it
+/// started: those saved in Solution reach it with its next install, so the two differ
+/// until then, and for good when the host's agent is too old to pass them on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct RunningPairSettings {
+    /// Automatic failover; `off` for a single fleet.
+    pub ha: probe_fleet_interface::pair_settings::HaMode,
+    /// Where the pair keeps its ledger; `null` for a single fleet, which has no use for it.
+    pub ha_db: Option<probe_fleet_interface::pair_settings::HaDb>,
+    /// How long its lease lasts after a renewal, seconds; `null` for a single fleet.
+    pub lease_ttl_secs: Option<u32>,
+}
+
+impl From<Option<probe_fleet_interface::pair_settings::PairSettings>> for RunningPairSettings {
+    fn from(settings: Option<probe_fleet_interface::pair_settings::PairSettings>) -> Self {
+        Self {
+            ha: settings.map_or(probe_fleet_interface::pair_settings::HaMode::Off, |s| s.ha),
+            ha_db: settings.map(|s| s.ha_db),
+            lease_ttl_secs: settings.map(|s| s.lease_ttl_secs),
+        }
+    }
 }
 
 /// `alarms` counted by grade, keyed by each grade's wire name, every grade
@@ -2414,6 +2440,22 @@ pub fn alarms_by_grade<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `/status` says the settings a pair runs on, and of a single fleet only that it is
+    /// one: it reads neither of the other two.
+    #[test]
+    fn the_running_pair_settings_are_those_the_run_started_on() {
+        use probe_fleet_interface::pair_settings::PairSettings;
+        let said = |settings| serde_json::to_value(RunningPairSettings::from(settings)).unwrap();
+        assert_eq!(
+            said(PairSettings::read(Some("builtin"), Some("replicated"), Some("15")).unwrap()),
+            serde_json::json!({ "ha": "builtin", "ha_db": "replicated", "lease_ttl_secs": 15 })
+        );
+        assert_eq!(
+            said(None),
+            serde_json::json!({ "ha": "off", "ha_db": null, "lease_ttl_secs": null })
+        );
+    }
     use probe_event::types::{EventEnvelope, SimTime};
     use probe_fleet_interface::{
         EmergencyStopRelease, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,

@@ -429,7 +429,8 @@ async fn the_other_fleets_vote_keeps_the_lease_while_the_witness_is_down() {
     assert_eq!(
         pair.votes.standing(Instant::now(), terms().ttl),
         Standing::HearsActive {
-            host: "this".to_owned()
+            host: "this".to_owned(),
+            lease_differs: false,
         },
         "the other fleet hears the beat, so it does not claim"
     );

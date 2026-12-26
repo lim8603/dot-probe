@@ -5007,6 +5007,7 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
                 .as_ref()
                 .and_then(|lag| lag.oldest_unsent_age())
                 .map(|age| u64::try_from(age.as_millis()).unwrap_or(u64::MAX)),
+            pair_settings: crate::lease::running_settings().into(),
         })
         .into_response(),
     )
@@ -8066,6 +8067,7 @@ pub async fn serve_standby_status(
                 estop_latch_unread: false,
                 unsent_order_events: None,
                 oldest_unsent_order_event_age_ms: None,
+                pair_settings: crate::lease::running_settings().into(),
             })
             .into_response(),
         )

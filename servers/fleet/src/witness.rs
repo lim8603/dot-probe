@@ -29,38 +29,10 @@ use crate::ledger::Ledger;
 use crate::pair::Peers;
 use crate::replication::SyncGuard;
 
-/// `FLEET_HA_DB`: whether the pair shares one ledger database or keeps two.
-pub const ENV_HA_DB: &str = "FLEET_HA_DB";
+pub use probe_fleet_interface::pair_settings::{ENV_HA_DB, HaDb};
 
 /// `FLEET_PAIR_ID`: the pair as Solution knows it (`/fleet-pairs`).
 pub const ENV_PAIR_ID: &str = "FLEET_PAIR_ID";
-
-/// Where a pair keeps its ledger.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HaDb {
-    /// One database both fleets reach: the lease is a row in it (ADR-081 D7).
-    Shared,
-    /// A database per host, replicated synchronously: the lease is at Solution.
-    Replicated,
-}
-
-impl HaDb {
-    /// Reads `FLEET_HA_DB`: unset or `shared` is [`HaDb::Shared`].
-    ///
-    /// # Errors
-    ///
-    /// Any other value than `shared` or `replicated`.
-    pub fn from_env_value(raw: Option<&str>) -> Result<Self, String> {
-        match raw.map(str::trim) {
-            None | Some("") => Ok(Self::Shared),
-            Some(v) if v.eq_ignore_ascii_case("shared") => Ok(Self::Shared),
-            Some(v) if v.eq_ignore_ascii_case("replicated") => Ok(Self::Replicated),
-            Some(v) => Err(format!(
-                "{ENV_HA_DB}=`{v}`: expected `shared` or `replicated`"
-            )),
-        }
-    }
-}
 
 /// Solution's witness for one pair, as this fleet reaches it.
 #[derive(Clone, Debug)]
@@ -545,15 +517,5 @@ mod tests {
         assert_eq!(desk.to_acknowledge(), [1]);
         desk.acknowledged(&[1]);
         assert!(desk.to_acknowledge().is_empty());
-    }
-
-    #[test]
-    fn a_pair_shares_its_ledger_unless_asked() {
-        assert_eq!(HaDb::from_env_value(None), Ok(HaDb::Shared));
-        assert_eq!(
-            HaDb::from_env_value(Some(" Replicated ")),
-            Ok(HaDb::Replicated)
-        );
-        assert!(HaDb::from_env_value(Some("two")).is_err());
     }
 }

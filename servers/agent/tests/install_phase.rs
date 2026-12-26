@@ -41,6 +41,10 @@ use probe_agent_server::trust::TrustedKeys;
 
 /// Port the installed copy opens the lower axis on. When unset it returns at once.
 const PORT_ENV: &str = "PROBE_AGENT_INSTALL_TEST_PORT";
+/// File the installed copy writes [`SET_ENV`] to as it was started with it, when set.
+const SAID_ENV: &str = "PROBE_AGENT_INSTALL_TEST_SAID";
+/// The value the overrides of these tests set.
+const SET_ENV: &str = "FLEET_HA";
 /// How long the copy lingers. It leaves on its own even if a test never reaches the stop.
 const LINGER_SECS: u64 = 60;
 /// Package name this suite installs.
@@ -53,6 +57,9 @@ fn serve_lower_axis() {
     let Ok(port) = std::env::var(PORT_ENV) else {
         return;
     };
+    if let Ok(said) = std::env::var(SAID_ENV) {
+        std::fs::write(said, std::env::var(SET_ENV).unwrap_or_default()).expect("say the value");
+    }
     let port: u16 = port.parse().expect("peer port");
     let runtime = tokio::runtime::Runtime::new().expect("child runtime");
     runtime.block_on(async move {
@@ -181,6 +188,7 @@ fn command(release_id: &str, basis: pb::SafetyBasis, port: u16) -> pb::InstallCo
             .into_iter()
             .collect(),
         safety_basis: basis as i32,
+        instance_overrides: std::collections::HashMap::default(),
     }
 }
 
@@ -756,4 +764,189 @@ async fn an_install_of_a_release_that_is_not_staged_is_refused_up_front() {
         "{}",
         status.message()
     );
+}
+
+/// Runs one install whose command carries `values` and `overrides`, and returns how it
+/// ended with the states it went through.
+async fn install_with(
+    host: &Host,
+    release_id: &str,
+    values: &[(&str, &str)],
+    overrides: &[(&str, &str)],
+) -> (
+    Result<install::Installed, InstallError>,
+    Vec<pb::InstallState>,
+) {
+    let map = |of: &[(&str, &str)]| {
+        of.iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    };
+    let mut command = command(release_id, pb::SafetyBasis::HumanAtSite, 0);
+    command.instance_config = map(values);
+    command.instance_overrides = map(overrides);
+    let (tx, drain) = sink();
+    let ended = install::run(
+        &host.store,
+        &trusted(),
+        &host.supervisor,
+        &host.install_root,
+        &BTreeMap::new(),
+        &command,
+        &tx,
+    )
+    .await;
+    drop(tx);
+    (ended, drain.await.expect("drain"))
+}
+
+/// What the ledger holds of the program's values.
+fn held(host: &Host) -> BTreeMap<String, String> {
+    host.supervisor
+        .registry()
+        .get(PACKAGE)
+        .expect("entry")
+        .env
+        .clone()
+}
+
+/// The value the running copy was started with, as it wrote it.
+async fn said(path: &Path) -> String {
+    for _ in 0..150 {
+        if let Ok(value) = std::fs::read_to_string(path) {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the copy wrote nothing to {}", path.display());
+}
+
+/// An update that overrides one value sets it for the program and in the ledger, and
+/// leaves the host's other values as they were.
+#[tokio::test]
+async fn an_override_is_laid_over_the_hosts_values() {
+    let host = host("override");
+    let port = free_port().await.to_string();
+    let out = temp("override-said").join("said");
+    let at = out.to_string_lossy().into_owned();
+    let release = release_zip(port.parse().unwrap());
+    let values = [(PORT_ENV, port.as_str()), (SAID_ENV, at.as_str())];
+
+    let first = stage(&host.store, "1.0.0", &release);
+    let (ended, _) = install_with(&host, &first, &values, &[(SET_ENV, "external")]).await;
+    ended.expect("first install");
+    assert_eq!(
+        said(&out).await,
+        "external",
+        "over the command's own values"
+    );
+
+    std::fs::remove_file(&out).expect("forget");
+    let second = stage(&host.store, "2.0.0", &release);
+    let (ended, _) = install_with(&host, &second, &[], &[(SET_ENV, "builtin")]).await;
+    ended.expect("update");
+    assert_eq!(said(&out).await, "builtin", "the program got it");
+    let expected: BTreeMap<_, _> = values
+        .iter()
+        .chain(&[(SET_ENV, "builtin")])
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    assert_eq!(
+        held(&host),
+        expected,
+        "the ledger holds all that was applied"
+    );
+
+    let _ = host.supervisor.stop(PACKAGE).await;
+}
+
+/// The version already current takes a changed value: the program is started again on it
+/// from the same files. A command that changes nothing is still refused.
+#[tokio::test]
+async fn the_current_version_is_started_again_on_a_changed_value() {
+    let host = host("override-same");
+    let port = free_port().await.to_string();
+    let out = temp("override-same-said").join("said");
+    let at = out.to_string_lossy().into_owned();
+    let release = release_zip(port.parse().unwrap());
+    let values = [(PORT_ENV, port.as_str()), (SAID_ENV, at.as_str())];
+    let id = stage(&host.store, "1.0.0", &release);
+    let (ended, _) = install_with(&host, &id, &values, &[]).await;
+    ended.expect("first install");
+    let site = host.install_root.join(PACKAGE);
+    let pointer = std::fs::read_to_string(site.join("current.json")).expect("pointer");
+    let mark = site.join("versions").join("1.0.0").join("kept.txt");
+    std::fs::write(&mark, "written since the install").expect("mark");
+
+    std::fs::remove_file(&out).expect("forget");
+    let (ended, states) = install_with(&host, &id, &[], &[(SET_ENV, "builtin")]).await;
+    ended.expect("the same version with a new value");
+    assert_eq!(said(&out).await, "builtin");
+    assert_eq!(
+        held(&host).get(SET_ENV).map(String::as_str),
+        Some("builtin")
+    );
+    assert_eq!(held(&host).get(PORT_ENV), Some(&port));
+    assert!(mark.exists(), "the version's folder is not unpacked again");
+    assert_eq!(
+        std::fs::read_to_string(site.join("current.json")).expect("pointer"),
+        pointer,
+        "no version came or went"
+    );
+    assert_eq!(states.last(), Some(&pb::InstallState::InstallCompleted));
+
+    let (ended, _) = install_with(&host, &id, &[], &[(SET_ENV, "builtin")]).await;
+    let err = ended.expect_err("nothing to change");
+    assert!(
+        err.to_string().contains("already the current version"),
+        "{err}"
+    );
+
+    let _ = host.supervisor.stop(PACKAGE).await;
+}
+
+/// An install that does not come up goes back to the values from before it, whether it
+/// was a new version or only a new value.
+#[tokio::test]
+async fn a_failed_install_goes_back_to_the_values_before_its_overrides() {
+    let host = host("override-back");
+    let port = free_port().await.to_string();
+    let out = temp("override-back-said").join("said");
+    let at = out.to_string_lossy().into_owned();
+    let release = release_zip(port.parse().unwrap());
+    let values = [
+        (PORT_ENV, port.as_str()),
+        (SAID_ENV, at.as_str()),
+        (SET_ENV, "off"),
+    ];
+    let first = stage(&host.store, "1.0.0", &release);
+    let (ended, _) = install_with(&host, &first, &values, &[]).await;
+    ended.expect("first install");
+    let before = held(&host);
+
+    let broken = build_zip(
+        Some(&manifest_json(port.parse().unwrap(), "missing-binary")),
+        &[("readme.txt", b"no executable here".to_vec())],
+    );
+    let second = stage(&host.store, "2.0.0", &broken);
+    // The copy answers on no port: the version is the same and only the value fails it.
+    let mute = [(SET_ENV, "builtin"), (PORT_ENV, "0")];
+    for (id, overrides) in [(&second, &mute[..1]), (&first, &mute[..])] {
+        std::fs::remove_file(&out).expect("forget");
+        let (ended, states) = install_with(&host, id, &[], overrides).await;
+        ended.expect_err("it does not come up");
+        assert!(states.contains(&pb::InstallState::InstallRollingBack));
+        assert_eq!(held(&host), before, "the ledger holds the old values");
+        let mut back = said(&out).await;
+        for _ in 0..150 {
+            if back == "off" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            back = said(&out).await;
+        }
+        assert_eq!(back, "off", "the program runs on the old values");
+    }
+
+    let _ = host.supervisor.stop(PACKAGE).await;
 }

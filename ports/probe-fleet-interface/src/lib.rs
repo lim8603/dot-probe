@@ -12,6 +12,7 @@ pub mod equipment;
 pub mod error;
 pub mod handover;
 pub mod link_report;
+pub mod pair_settings;
 pub mod policy;
 pub mod pose;
 pub mod robot_settings;

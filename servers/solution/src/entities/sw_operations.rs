@@ -34,6 +34,7 @@ use uuid::Uuid;
 use crate::agent_client::{ControlClient, Target, connect, resolve};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult, Refusal};
+use crate::fleet_pair_settings;
 use crate::message_codes as codes;
 use crate::page::json_with_etag;
 
@@ -369,12 +370,14 @@ impl From<InstallBreak> for ApiError {
 /// would drift when a protocol field changes. The two paths differ only in the safety basis:
 /// whether a person just looked at the machine (`HumanAtSite`) or the control plane parked it
 /// somewhere safe and holds its task assignment (`FleetPrepared`). The caller therefore supplies
-/// that value and the instance configuration.
+/// that value and the overrides.
 ///
 /// `Stage` only transfers bytes and does not install (it runs even while a robot works). Only
 /// `Install` requires the safety condition (ADR-048), and `safety_basis` says who established
 /// the control-plane part of it. Progress is not forwarded. An install counts only once the
 /// agent's frame says it completed, and does from then on, even when the stream breaks after it.
+///
+/// The host keeps the values it has for the program; `overrides` are the ones laid over them.
 ///
 /// # Errors
 ///
@@ -383,7 +386,7 @@ pub(crate) async fn stage_and_install(
     client: &mut ControlClient,
     artifact_id: Uuid,
     safety_basis: pb::SafetyBasis,
-    instance_config: std::collections::HashMap<String, String>,
+    overrides: std::collections::HashMap<String, String>,
 ) -> Result<(), InstallBreak> {
     // Download. Hash, signature and name are left empty: the stream carries them from the
     // ledger, and if the command filled them the agent would compare the two and refuse any
@@ -431,8 +434,9 @@ pub(crate) async fn stage_and_install(
         envelope: None,
         release_id: artifact_id.to_string(),
         manifest: None,
-        instance_config,
+        instance_config: std::collections::HashMap::default(),
         safety_basis: safety_basis as i32,
+        instance_overrides: overrides,
     });
     let installing = tokio::time::timeout(STREAM_QUIET_LIMIT, install)
         .await
@@ -755,7 +759,9 @@ async fn force_stop_one(
 /// not the control plane.
 ///
 /// This is slow: an artifact can be up to 256 MiB and the transfer completes inside this request.
-/// The agent refuses to install the version that is already current on that host.
+/// The agent refuses to install the version that is already current on that host, unless the
+/// program is a fleet of a redundant pair whose saved settings differ from those the host has:
+/// it is then started again on them.
 #[utoipa::path(
     post, path = "/api/v1/sw-instances/{id}/install",
     params(("id" = Uuid, Path, description = "Id of an install on the target host")),
@@ -791,15 +797,23 @@ async fn install_one(
         ));
     };
 
+    // A fleet of a redundant pair takes the pair's saved settings with it.
+    let pair = fleet_pair_settings::outgoing(&state.pool, &target.agent_id, artifact_id).await?;
+
     // Both phases go through the function shared with the signal-triggered installer. This path's
-    // safety basis is `HumanAtSite`, and no instance configuration is sent.
+    // safety basis is `HumanAtSite`.
     stage_and_install(
         &mut client,
         artifact_id,
         pb::SafetyBasis::HumanAtSite,
-        std::collections::HashMap::default(),
+        pair.as_ref()
+            .map(|pair| pair.variables.clone())
+            .unwrap_or_default(),
     )
     .await?;
+    if let Some(pair) = pair {
+        pair.record(&state.pool).await?;
+    }
 
     // No ledger row is written here. Health frames update only rows already on the ledger (a
     // report of software the ledger does not know is logged, not inserted), so observing again
