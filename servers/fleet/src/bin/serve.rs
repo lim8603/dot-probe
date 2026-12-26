@@ -1770,6 +1770,11 @@ fn tell_refusal(reason: &str, detail: &str) {
             "fleet: STANDBY CANNOT TAKE OVER — its FLEET_LEASE_TTL_SECS differs from the \
              active fleet's; the two fleets of a pair must run one lease length"
         ),
+        "other_host_set_differently" => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER — the pair's saved settings have not reached the \
+             other host, or it was given others: its fleet may be driving the robots on a lease \
+             of its own; install them on the other host too"
+        ),
         "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
         other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
     }

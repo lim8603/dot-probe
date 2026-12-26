@@ -343,12 +343,13 @@ pub fn vote(
 }
 
 /// The witness's refusals that a person settles, by promoting this standby where a failover
-/// could lose commits, or by setting both fleets to one lease length: the standby does not
-/// take the lease on its own.
-pub const PERSON_PROMOTES: [&str; 3] = [
+/// could lose commits, or by giving both fleets the same settings: the standby does not take
+/// the lease on its own.
+pub const PERSON_PROMOTES: [&str; 4] = [
     "standby_behind",
     "standby_unconfirmed",
     "lease_length_differs",
+    "other_host_set_differently",
 ];
 
 /// Whether a standby that reads the ledger may take the lease on its own, as
