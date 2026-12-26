@@ -5,10 +5,10 @@ use super::{
     DEFAULT_DRIVE_STALL_TIMEOUT_MS, DEFAULT_LOW_SOC, DEFAULT_MAX_LIVE_ORDERS,
     DEFAULT_OFF_GRAPH_SIZE_FACTOR, DEFAULT_OFF_GRAPH_TOLERANCE_M, DEFAULT_PARK_LIMIT_M,
     DEFAULT_SW_UPDATE_TIMEOUT_MS, DEFAULT_TARGET_SOC, DEFAULT_TICK_DT_MS, DeterminismLevel,
-    EventLog, FleetCore, GradeTimes, HandoverTracker, HashMap, HashSet, HostInterfacePort, Mission,
-    MissionBook, OrderManager, PayloadFacts, PlannerPort, Retirement, SchedulerPort, SimClock,
-    SitePolicy, TemplateRegistry, TrafficPort, UnstartedOnStop, Uuid, WORK_FROM_CHARGE_SOC,
-    congestion,
+    EventLog, FleetCore, GradeTimes, HandoverTracker, HashMap, HashSet, HostInterfacePort,
+    LinkNotes, Mission, MissionBook, OrderManager, PayloadFacts, PlannerPort, Retirement,
+    SchedulerPort, SimClock, SitePolicy, TemplateRegistry, TrafficPort, UnstartedOnStop, Uuid,
+    WORK_FROM_CHARGE_SOC, congestion,
 };
 
 impl FleetCore {
@@ -179,6 +179,8 @@ impl FleetCore {
                 crate::comms_config::DEFAULT_DANGER_AFTER.as_millis(),
             )
             .unwrap_or(u64::MAX),
+            link_notes: LinkNotes::default(),
+            signals: HashMap::new(),
             silent_since: HashMap::new(),
             unroutable: HashSet::new(),
             behind_idle: HashMap::new(),
@@ -435,6 +437,12 @@ impl FleetCore {
     /// [`COMMS_LOST_CODE`] alarm turns Danger.
     pub fn set_comms_danger_after_ms(&mut self, after_ms: u64) {
         self.comms_danger_after_ms = after_ms;
+    }
+
+    /// From where on a robot's signal is weak, and how long before [`LINK_WEAK_CODE`]
+    /// stands for it.
+    pub const fn set_link_notes(&mut self, notes: LinkNotes) {
+        self.link_notes = notes;
     }
 
     /// The site's payload-hold options: the lowest evidence accepted that a

@@ -163,6 +163,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         carried_off: false,
         heard: snapshot.reported,
         link: LinkMarks::default(),
+        signal: None,
         tripped: session.consecutive_failures() >= DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
         battery: snapshot.known_battery(),
         battery_said: snapshot.health.battery.is_some() && !snapshot.charge_old,

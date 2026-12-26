@@ -12,7 +12,8 @@ use probe_fleet_interface::{
 use uuid::Uuid;
 
 use crate::clock;
-use crate::link_drops::{LINK_DROP_GAP, LinkDrop};
+use crate::comms_config::LinkNotes;
+use crate::link_drops::LinkDrop;
 use crate::place_check::{Known, PlaceCheck, Said, Stretch};
 use crate::robot_handover::next_announcement;
 use crate::snapshot::RobotSnapshot;
@@ -90,6 +91,8 @@ pub struct RobotSession {
     /// How often the link was put in doubt, and how far it was heard steadily
     /// since. See [`LinkMarks`].
     link: LinkMarks,
+    /// A gap in the reports this long or longer is a link drop.
+    link_drop_gap: Duration,
     /// Gaps in the reports since the last [`Self::take_link_drops`].
     link_drops: Vec<LinkDrop>,
     place_check: PlaceCheck,
@@ -155,6 +158,7 @@ impl RobotSession {
             unsteady: false,
             steady_from: None,
             link: LinkMarks::default(),
+            link_drop_gap: Duration::from_secs(LinkNotes::default().link_drop_gap_secs),
             link_drops: Vec::new(),
             place_check: PlaceCheck::default(),
         }
@@ -438,7 +442,13 @@ impl RobotSession {
         events
     }
 
-    /// Records a link drop when `state` ends a gap of [`LINK_DROP_GAP`] or more
+    /// Sets how long a gap in the reports is a link drop, for the gaps that end
+    /// from now on.
+    pub const fn set_link_drop_gap(&mut self, gap: Duration) {
+        self.link_drop_gap = gap;
+    }
+
+    /// Records a link drop when `state` ends a gap of `link_drop_gap` or more
     /// since the report before, with where and how the robot was last heard;
     /// called before `state` is folded in, while the snapshot still holds that.
     /// A gap marks a spot on the map: one of a robot that never said where it
@@ -449,7 +459,7 @@ impl RobotSession {
             return;
         };
         let gap = clock::since(heard);
-        if gap < LINK_DROP_GAP {
+        if gap < self.link_drop_gap {
             return;
         }
         let gap_ms = i64::try_from(gap.as_millis()).unwrap_or(i64::MAX);
@@ -1363,6 +1373,9 @@ mod tests {
         );
     }
 
+    /// The link-drop gap of a site that set none.
+    const DROP_GAP: Duration = Duration::from_secs(3);
+
     /// A report after a gap of the link-drop gap or more records a drop from
     /// where and how the robot was last heard to where it is heard again; a
     /// shorter gap records none.
@@ -1390,7 +1403,8 @@ mod tests {
         session.reconcile();
         assert!(session.take_link_drops().is_empty(), "no gap");
 
-        session.last_heard = Instant::now().checked_sub(LINK_DROP_GAP + Duration::from_millis(500));
+        let past = |gap: Duration| Instant::now().checked_sub(gap + Duration::from_millis(500));
+        session.last_heard = past(DROP_GAP);
         states.send(at(6.0, -65)).unwrap();
         session.reconcile();
         let drops = session.take_link_drops();
@@ -1398,13 +1412,22 @@ mod tests {
         let drop = &drops[0];
         assert_eq!(drop.robot_id, robot);
         assert_eq!((drop.from, drop.to), ((2.0, 0.0), (6.0, 0.0)));
-        assert!(drop.duration >= LINK_DROP_GAP);
+        assert!(drop.duration >= DROP_GAP);
         assert_eq!(
             drop.link_before.as_ref().and_then(|l| l.signal_dbm),
             Some(-70),
             "the link as last heard before the gap"
         );
         assert!(session.take_link_drops().is_empty(), "taken once");
+
+        // The site counts a longer gap.
+        session.set_link_drop_gap(2 * DROP_GAP);
+        for (gap, drops) in [(DROP_GAP, 0), (2 * DROP_GAP, 1)] {
+            session.last_heard = past(gap);
+            states.send(at(7.0, -65)).unwrap();
+            session.reconcile();
+            assert_eq!(session.take_link_drops().len(), drops, "{gap:?}");
+        }
     }
 
     /// A gap is marked where the robot last said it stood, not at the origin it
@@ -1416,7 +1439,7 @@ mod tests {
         let mut hears = |x: f64, localized: bool| {
             session.last_heard = session
                 .last_heard
-                .and_then(|at| at.checked_sub(LINK_DROP_GAP + Duration::from_millis(500)));
+                .and_then(|at| at.checked_sub(DROP_GAP + Duration::from_millis(500)));
             let run = probe_fleet_interface::RobotRunState::Idle;
             let mut state = RobotStateUpdated::new(robot, x, 0.0, 0.0, run);
             state.localized = localized;

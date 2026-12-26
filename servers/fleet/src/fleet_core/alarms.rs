@@ -6,10 +6,11 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    MISMATCH_CODE, Mission, MissionId, PAYLOAD_MISMATCH_CODE, POSITION_IMPLAUSIBLE_CODE,
-    PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput,
-    SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid,
-    WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
+    LINK_WEAK_CODE, LinkMedium, MISMATCH_CODE, Mission, MissionId, PAYLOAD_MISMATCH_CODE,
+    POSITION_IMPLAUSIBLE_CODE, PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE, Readiness,
+    ReportedAlarm, RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, SignalWatch,
+    UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WEAK_LINK_MARGIN_DB, WireAlarmCategory,
+    WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -359,6 +360,12 @@ impl FleetCore {
         }
     }
 
+    /// Judges how each robot is heard: whether at all, and how strongly.
+    pub(super) fn watch_links(&mut self, inputs: &[RobotInput]) {
+        self.detect_comms_lost(inputs);
+        self.detect_weak_links(inputs);
+    }
+
     /// Raises [`COMMS_LOST_CODE`] for every silent robot and clears it for every
     /// robot heard from again steadily. One still settling keeps the alarm as it
     /// stands, so a link flickering at the threshold does not raise and clear it
@@ -462,6 +469,111 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
+    }
+
+    /// Raises [`LINK_WEAK_CODE`] for each robot whose reports said a signal below the
+    /// threshold of its kind of link for as long as the site set, and clears it once one
+    /// says more than [`WEAK_LINK_MARGIN_DB`] above it. In between it stays as it stands.
+    /// While it stands it names the signal and the place of the latest weak report.
+    ///
+    /// A robot that said no signal is not judged. One that stops saying it, as an adapter
+    /// that cannot be read does now and then, is judged as before for that same time. One
+    /// silent, or not yet heard steadily again, has its comms alarm instead.
+    fn detect_weak_links(&mut self, inputs: &[RobotInput]) {
+        let now = self.clock.sim_time_ms();
+        let after_ms = self.link_notes.weak_after_secs.saturating_mul(1_000);
+        let lasts = |since: u64| now.saturating_sub(since) >= after_ms;
+        self.signals
+            .retain(|robot, _| inputs.iter().any(|i| i.robot_id == *robot));
+        for input in inputs {
+            let (robot, source) = (input.robot_id, input.robot_id.to_string());
+            let heard = input.handover.heard_count;
+            let last = self.signals.get(&robot).copied();
+            if !input.heard || input.silent || input.settling {
+                self.signals.remove(&robot);
+                self.stand_alarm(LINK_WEAK_CODE, &source, None);
+                continue;
+            }
+            if last.is_some_and(|last| last.heard == heard) {
+                continue;
+            }
+            let Some((medium, dbm)) = input.signal else {
+                let Some(last) = last else { continue };
+                let since = last.unsaid_since.unwrap_or(now);
+                if lasts(since) {
+                    self.signals.remove(&robot);
+                    self.stand_alarm(LINK_WEAK_CODE, &source, None);
+                } else {
+                    let unsaid_since = Some(since);
+                    let watch = SignalWatch {
+                        heard,
+                        unsaid_since,
+                        ..last
+                    };
+                    self.signals.insert(robot, watch);
+                }
+                continue;
+            };
+            // On another kind of link the signal reads on another scale.
+            let last = last.filter(|last| last.medium == medium);
+            if last.is_none() {
+                self.stand_alarm(LINK_WEAK_CODE, &source, None);
+            }
+            let threshold = match medium {
+                LinkMedium::Cellular => self.link_notes.weak_cellular_dbm,
+                LinkMedium::Wifi | LinkMedium::Unknown => self.link_notes.weak_wifi_dbm,
+            };
+            let weak_since =
+                (dbm < threshold).then(|| last.and_then(|last| last.weak_since).unwrap_or(now));
+            if weak_since.is_some_and(lasts) {
+                let alarm = self.weak_link_alarm(input, medium, dbm, threshold);
+                self.stand_alarm(LINK_WEAK_CODE, &source, Some(alarm));
+            } else if dbm > threshold.saturating_add(WEAK_LINK_MARGIN_DB) {
+                self.stand_alarm(LINK_WEAK_CODE, &source, None);
+            }
+            let watch = SignalWatch {
+                heard,
+                medium,
+                weak_since,
+                unsaid_since: None,
+            };
+            self.signals.insert(robot, watch);
+        }
+    }
+
+    /// [`LINK_WEAK_CODE`] for `input`'s robot, naming the node nearest it.
+    fn weak_link_alarm(
+        &self,
+        input: &RobotInput,
+        medium: LinkMedium,
+        dbm: i32,
+        threshold: i32,
+    ) -> Alarm {
+        let world = self.world.as_ref();
+        let near = input
+            .place()
+            .and_then(|(x, y)| world?.nearest_node_id(x, y))
+            .unwrap_or("-");
+        let variant = match medium {
+            LinkMedium::Cellular => "cellular",
+            LinkMedium::Wifi | LinkMedium::Unknown => "wifi",
+        };
+        Alarm::new(
+            LINK_WEAK_CODE,
+            AlarmGrade::Warning,
+            "the robot's wireless signal is weak where it is — it goes on working, but may drop \
+             out of contact there; check the access point or base station that covers the place, \
+             and the robot's antenna if the signal is weak everywhere",
+            input.robot_id.to_string(),
+            self.clock.sim_time_ms(),
+        )
+        .with_recovery(AlarmRecovery::Auto)
+        .with_params(alarm_params([
+            ("variant", variant.to_owned()),
+            ("node", near.to_owned()),
+            ("signal_dbm", dbm.to_string()),
+            ("threshold_dbm", threshold.to_string()),
+        ]))
     }
 
     /// The first and the last node of the way a restart keeps for `input`'s robot, not heard

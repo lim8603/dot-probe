@@ -39,14 +39,16 @@ export interface paths {
         };
         /**
          * `GET /config/comms` — how long a robot may stay silent before it reads as
-         *     offline or its alarm turns Danger, the restart claim window and the new-place
-         *     wait, with the accepted ranges. Any access token reads.
+         *     offline or its alarm turns Danger, the restart claim window, the new-place
+         *     wait and what is noted of a robot's wireless link, with the accepted ranges.
+         *     Any access token reads.
          */
         get: operations["config_comms_get_doc"];
         /**
          * `PUT /config/comms` — set the offline threshold, the danger threshold, the
-         *     restart claim window and the new-place wait. Administrator and above only;
-         *     saved to the fleet database first, then applied on the next poll.
+         *     restart claim window, the new-place wait and what is noted of a robot's
+         *     wireless link. Administrator and above only; saved to the fleet database
+         *     first, then applied on the next poll.
          */
         put: operations["config_comms_put_doc"];
         post?: never;
@@ -1275,8 +1277,9 @@ export interface components {
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
          *     a robot may stay silent before it reads as offline, how long one may stay
          *     silent holding work before its alarm turns Danger, how long a restarted fleet
-         *     waits for a robot it has not heard, and how long a robot is heard before a
-         *     place nothing speaks for is believed, with the accepted ranges.
+         *     waits for a robot it has not heard, how long a robot is heard before a place
+         *     nothing speaks for is believed, and what the fleet notes of a robot's wireless
+         *     link, with the accepted ranges.
          */
         CommsSettings: {
             /**
@@ -1292,6 +1295,11 @@ export interface components {
              * @description The danger threshold a fleet runs with when none was saved, in minutes.
              */
             default_danger_after_mins: number;
+            /**
+             * Format: int64
+             * @description The link-drop gap a fleet runs with when none was saved, in seconds.
+             */
+            default_link_drop_gap_secs: number;
             /**
              * Format: int64
              * @description The new-place wait of a fleet whose host and administrator set none, in
@@ -1311,9 +1319,38 @@ export interface components {
             default_restart_claim_secs: number;
             /**
              * Format: int64
+             * @description The wait before the weak-signal alarm of a fleet when none was saved, in
+             *     seconds.
+             */
+            default_weak_after_secs: number;
+            /**
+             * Format: int32
+             * @description The cellular threshold a fleet runs with when none was saved, in dBm.
+             */
+            default_weak_cellular_dbm: number;
+            /**
+             * Format: int32
+             * @description The Wi-Fi threshold a fleet runs with when none was saved, in dBm.
+             */
+            default_weak_wifi_dbm: number;
+            /**
+             * Format: int64
+             * @description Seconds between two reports of a robot from which on the gap is recorded as
+             *     a link drop, with where the robot was. Never longer than
+             *     `offline_after_secs`.
+             */
+            link_drop_gap_secs: number;
+            /**
+             * Format: int64
              * @description Longest accepted danger threshold, in minutes.
              */
             max_danger_after_mins: number;
+            /**
+             * Format: int64
+             * @description Longest accepted link-drop gap, in seconds; `offline_after_secs` bounds it
+             *     too.
+             */
+            max_link_drop_gap_secs: number;
             /**
              * Format: int64
              * @description Longest accepted new-place wait, in seconds.
@@ -1331,9 +1368,29 @@ export interface components {
             max_restart_claim_secs: number;
             /**
              * Format: int64
+             * @description Longest accepted wait before the weak-signal alarm, in seconds.
+             */
+            max_weak_after_secs: number;
+            /**
+             * Format: int32
+             * @description Strongest accepted cellular threshold, in dBm.
+             */
+            max_weak_cellular_dbm: number;
+            /**
+             * Format: int32
+             * @description Strongest accepted Wi-Fi threshold, in dBm.
+             */
+            max_weak_wifi_dbm: number;
+            /**
+             * Format: int64
              * @description Shortest accepted danger threshold, in minutes.
              */
             min_danger_after_mins: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted link-drop gap, in seconds.
+             */
+            min_link_drop_gap_secs: number;
             /**
              * Format: int64
              * @description Shortest accepted new-place wait, in seconds.
@@ -1349,6 +1406,21 @@ export interface components {
              * @description Shortest accepted claim window, in seconds.
              */
             min_restart_claim_secs: number;
+            /**
+             * Format: int64
+             * @description Shortest accepted wait before the weak-signal alarm, in seconds.
+             */
+            min_weak_after_secs: number;
+            /**
+             * Format: int32
+             * @description Weakest accepted cellular threshold, in dBm.
+             */
+            min_weak_cellular_dbm: number;
+            /**
+             * Format: int32
+             * @description Weakest accepted Wi-Fi threshold, in dBm.
+             */
+            min_weak_wifi_dbm: number;
             /**
              * Format: int64
              * @description The new-place wait in seconds: how long a robot is heard before the fleet
@@ -1373,6 +1445,24 @@ export interface components {
              *     range only when the host set it so (`FLEET_RECOVERY_CLAIM_S`).
              */
             restart_claim_secs: number;
+            /**
+             * Format: int64
+             * @description Seconds a signal stays weak before the alarm.
+             */
+            weak_after_secs: number;
+            /**
+             * Format: int32
+             * @description A cellular signal (RSRP) below this is weak, in dBm, as `weak_wifi_dbm`.
+             */
+            weak_cellular_dbm: number;
+            /**
+             * Format: int32
+             * @description A Wi-Fi signal (RSSI) below this is weak, in dBm. A robot that stays weak
+             *     for `weak_after_secs` raises its `robot_link_weak` alarm, which clears more
+             *     than 5 dB above this. The alarm only tells: no robot is stopped, slowed or
+             *     sent elsewhere for it.
+             */
+            weak_wifi_dbm: number;
         };
         /** @description `PUT /config/comms` request body. */
         CommsUpdate: {
@@ -1382,6 +1472,14 @@ export interface components {
              *     Left out, the threshold stays as it is.
              */
             danger_after_mins?: number | null;
+            /**
+             * Format: int64
+             * @description New link-drop gap in seconds, within the range the `GET` reports. Left out,
+             *     it stays as it is. Longer than the offline threshold it would run beside, a
+             *     new or a kept one refuses the whole change
+             *     (`fleet.link_drop_gap_over_offline`).
+             */
+            link_drop_gap_secs?: number | null;
             /**
              * Format: int64
              * @description New new-place wait in seconds, within the range the `GET` reports; robots
@@ -1401,6 +1499,24 @@ export interface components {
              *     the host set, at later starts too. Left out, the window stays as it is.
              */
             restart_claim_secs?: number | null;
+            /**
+             * Format: int64
+             * @description New wait before the weak-signal alarm in seconds, within the range the `GET`
+             *     reports. Left out, it stays as it is.
+             */
+            weak_after_secs?: number | null;
+            /**
+             * Format: int32
+             * @description New cellular weak-signal threshold in dBm, within the range the `GET`
+             *     reports. Left out, it stays as it is.
+             */
+            weak_cellular_dbm?: number | null;
+            /**
+             * Format: int32
+             * @description New Wi-Fi weak-signal threshold in dBm, within the range the `GET` reports.
+             *     Left out, it stays as it is.
+             */
+            weak_wifi_dbm?: number | null;
         };
         /**
          * @description Which console order a `POST /orders` body carries, one per tab of the
@@ -2094,7 +2210,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.link_drop_gap_over_offline" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**

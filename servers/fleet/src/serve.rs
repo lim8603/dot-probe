@@ -6652,9 +6652,12 @@ fn retention_settings_body(
 fn comms_settings_body(comms: &crate::comms_config::CommsConfig) -> crate::wire::CommsSettings {
     use crate::comms_config::{
         DEFAULT_DANGER_AFTER, DEFAULT_NEW_PLACE_WAIT, DEFAULT_OFFLINE_AFTER, DEFAULT_RESTART_CLAIM,
-        MAX_DANGER_AFTER_MINS, MAX_NEW_PLACE_WAIT_SECS, MAX_OFFLINE_AFTER, MAX_RESTART_CLAIM_SECS,
-        MIN_DANGER_AFTER_MINS, MIN_NEW_PLACE_WAIT_SECS, MIN_OFFLINE_AFTER, MIN_RESTART_CLAIM_SECS,
+        DROP_GAP_RANGE, LinkNotes, MAX_DANGER_AFTER_MINS, MAX_NEW_PLACE_WAIT_SECS,
+        MAX_OFFLINE_AFTER, MAX_RESTART_CLAIM_SECS, MIN_DANGER_AFTER_MINS, MIN_NEW_PLACE_WAIT_SECS,
+        MIN_OFFLINE_AFTER, MIN_RESTART_CLAIM_SECS, WEAK_AFTER_RANGE, WEAK_CELLULAR_RANGE,
+        WEAK_WIFI_RANGE,
     };
+    let (link, unset) = (comms.link_notes(), LinkNotes::default());
     crate::wire::CommsSettings {
         offline_after_secs: comms.offline_after_secs(),
         min_offline_after_secs: MIN_OFFLINE_AFTER.as_secs(),
@@ -6672,6 +6675,22 @@ fn comms_settings_body(comms: &crate::comms_config::CommsConfig) -> crate::wire:
         min_new_place_wait_secs: MIN_NEW_PLACE_WAIT_SECS,
         max_new_place_wait_secs: MAX_NEW_PLACE_WAIT_SECS,
         default_new_place_wait_secs: DEFAULT_NEW_PLACE_WAIT.as_secs(),
+        weak_wifi_dbm: link.weak_wifi_dbm,
+        min_weak_wifi_dbm: *WEAK_WIFI_RANGE.start(),
+        max_weak_wifi_dbm: *WEAK_WIFI_RANGE.end(),
+        default_weak_wifi_dbm: unset.weak_wifi_dbm,
+        weak_cellular_dbm: link.weak_cellular_dbm,
+        min_weak_cellular_dbm: *WEAK_CELLULAR_RANGE.start(),
+        max_weak_cellular_dbm: *WEAK_CELLULAR_RANGE.end(),
+        default_weak_cellular_dbm: unset.weak_cellular_dbm,
+        weak_after_secs: link.weak_after_secs,
+        min_weak_after_secs: *WEAK_AFTER_RANGE.start(),
+        max_weak_after_secs: *WEAK_AFTER_RANGE.end(),
+        default_weak_after_secs: unset.weak_after_secs,
+        link_drop_gap_secs: link.link_drop_gap_secs,
+        min_link_drop_gap_secs: *DROP_GAP_RANGE.start(),
+        max_link_drop_gap_secs: *DROP_GAP_RANGE.end(),
+        default_link_drop_gap_secs: unset.link_drop_gap_secs,
     }
 }
 
@@ -6689,9 +6708,52 @@ async fn config_comms_get_handler(
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 
+/// Whether each threshold of `update` that stands alone is within its range, or why not.
+/// The link settings are judged with the kept ones ([`link_notes_after`]).
+fn check_comms_update(update: &crate::wire::CommsUpdate) -> Result<(), String> {
+    use crate::comms_config as limits;
+    limits::check_secs(update.offline_after_secs).map_err(|e| e.to_string())?;
+    if let Some(mins) = update.danger_after_mins {
+        limits::check_danger_mins(mins).map_err(|e| e.to_string())?;
+    }
+    if let Some(secs) = update.restart_claim_secs {
+        limits::check_restart_claim_secs(secs).map_err(|e| e.to_string())?;
+    }
+    if let Some(secs) = update.new_place_wait_secs {
+        limits::check_new_place_wait_secs(secs).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The link settings a change of the comms settings leads to: its own over the
+/// `kept` ones, judged with what stays as it is, since a shorter offline threshold
+/// alone may leave the kept gap longer than it. `Err` holds the refusal.
+fn link_notes_after(
+    update: &crate::wire::CommsUpdate,
+    kept: crate::comms_config::LinkNotes,
+) -> Result<crate::comms_config::LinkNotes, AxumResponse> {
+    use crate::comms_config::{LinkNotes, LinkNotesRefused};
+    let link = LinkNotes {
+        weak_wifi_dbm: update.weak_wifi_dbm.unwrap_or(kept.weak_wifi_dbm),
+        weak_cellular_dbm: update.weak_cellular_dbm.unwrap_or(kept.weak_cellular_dbm),
+        weak_after_secs: update.weak_after_secs.unwrap_or(kept.weak_after_secs),
+        link_drop_gap_secs: update.link_drop_gap_secs.unwrap_or(kept.link_drop_gap_secs),
+    };
+    link.check(update.offline_after_secs).map_err(|e| {
+        let body = match e {
+            LinkNotesRefused::GapOverOffline { .. } => {
+                ErrorBody::coded(codes::LINK_DROP_GAP_OVER_OFFLINE, e.to_string())
+            }
+            LinkNotesRefused::OutOfRange { .. } => ErrorBody::new(e.to_string()),
+        };
+        refuse(StatusCode::BAD_REQUEST, body)
+    })?;
+    Ok(link)
+}
+
 /// Serve `PUT /config/comms` — set the offline threshold and, when given, the
-/// danger threshold, the claim window and the new-place wait. Administrator and
-/// above only.
+/// danger threshold, the claim window, the new-place wait and the link settings.
+/// Administrator and above only.
 ///
 /// The value is saved to the fleet database before it applies, so a pair's
 /// standby takes over with it and a failed save changes nothing. A fleet whose
@@ -6718,26 +6780,8 @@ async fn config_comms_put_handler(
         Ok(body) => body,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
-    if let Err(e) = crate::comms_config::check_secs(update.offline_after_secs) {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
-    }
-    if let Some(Err(e)) = update
-        .danger_after_mins
-        .map(crate::comms_config::check_danger_mins)
-    {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
-    }
-    if let Some(Err(e)) = update
-        .restart_claim_secs
-        .map(crate::comms_config::check_restart_claim_secs)
-    {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
-    }
-    if let Some(Err(e)) = update
-        .new_place_wait_secs
-        .map(crate::comms_config::check_new_place_wait_secs)
-    {
-        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
+    if let Err(why) = check_comms_update(&update) {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(why));
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
@@ -6760,18 +6804,24 @@ async fn config_comms_put_handler(
             danger_after_mins: state.run.comms.danger_after_mins(),
             restart_claim_secs: state.run.comms.saved_restart_claim_secs(),
             new_place_wait_secs: state.run.comms.saved_new_place_wait_secs(),
+            link: state.run.comms.link_notes(),
         }),
         Err(refused) => return refused,
     };
     let danger_after_mins = update.danger_after_mins.unwrap_or(kept.danger_after_mins);
     let restart_claim_secs = update.restart_claim_secs.or(kept.restart_claim_secs);
     let new_place_wait_secs = update.new_place_wait_secs.or(kept.new_place_wait_secs);
+    let link = match link_notes_after(&update, kept.link) {
+        Ok(link) => link,
+        Err(refused) => return refused,
+    };
     if let Some(ledger) = ledger {
         let stored = crate::fleet_settings::StoredComms {
             offline_after_secs: update.offline_after_secs,
             danger_after_mins,
             restart_claim_secs,
             new_place_wait_secs,
+            link,
         };
         if let Err(e) =
             crate::fleet_settings::save(&ledger, crate::fleet_settings::COMMS, &stored).await
@@ -6797,6 +6847,7 @@ async fn config_comms_put_handler(
         .run
         .comms
         .apply_saved_new_place_wait(new_place_wait_secs);
+    let _ = state.run.comms.apply_link_notes(link);
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 

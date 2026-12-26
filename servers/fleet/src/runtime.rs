@@ -42,7 +42,7 @@ use uuid::Uuid;
 use probe_event::EventLog;
 use probe_fleet_interface::capability::{self, Channel};
 use probe_fleet_interface::{
-    AdapterAck, Capabilities, InitRobot, Interrupt, RobotFaultState, RobotModeState,
+    AdapterAck, Capabilities, InitRobot, Interrupt, LinkMedium, RobotFaultState, RobotModeState,
     RobotTaskEvent, TaskSpec,
 };
 use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
@@ -820,6 +820,9 @@ impl RobotActor {
         self.tend_pose();
         self.session
             .set_new_place_after(self.comms.new_place_wait());
+        self.session.set_link_drop_gap(Duration::from_secs(
+            self.comms.link_notes().link_drop_gap_secs,
+        ));
         let events = self.session.reconcile();
         self.session
             .judge_silence(clock::now(), self.comms.offline_after());
@@ -4394,6 +4397,10 @@ impl FleetRuntime {
                     carried_off,
                     heard: report.snapshot.reported,
                     link: report.link,
+                    signal: report.snapshot.link.as_ref().and_then(|sample| {
+                        let known = sample.medium != LinkMedium::Unknown;
+                        Some((sample.medium, sample.signal_dbm?)).filter(|_| known)
+                    }),
                     tripped: report.consecutive_failures >= self.threshold,
                     battery: report.snapshot.known_battery(),
                     battery_said: report.snapshot.health.battery.is_some()
@@ -4572,6 +4579,7 @@ impl FleetRuntime {
         self.core.set_comms_danger_after_ms(
             u64::try_from(self.comms.danger_after().as_millis()).unwrap_or(u64::MAX),
         );
+        self.core.set_link_notes(self.comms.link_notes());
         self.core
             .set_restart_claim_window_ms(self.comms.restart_claim_ms());
         self.apply_live_limits();
@@ -5615,6 +5623,7 @@ mod tests {
             settling: false,
             carried_off: false,
             link: crate::session::LinkMarks::default(),
+            signal: None,
             tripped: false,
             battery: 1.0,
             battery_said: true,
@@ -5733,6 +5742,7 @@ mod tests {
             settling: false,
             carried_off: false,
             link: crate::session::LinkMarks::default(),
+            signal: None,
             tripped: false,
             battery: 1.0,
             battery_said: true,

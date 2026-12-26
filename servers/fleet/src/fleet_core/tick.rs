@@ -190,7 +190,7 @@ impl FleetCore {
         self.try_swap_world(inputs);
         self.read_spots(inputs);
         self.detect_off_network(inputs);
-        self.detect_comms_lost(inputs);
+        self.watch_links(inputs);
         self.signal_readiness(inputs);
         self.signal_breakers(inputs);
         part.end(Phase::ReportsPlaces);

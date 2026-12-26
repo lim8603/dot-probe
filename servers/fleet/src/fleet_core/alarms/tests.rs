@@ -1,14 +1,14 @@
 use super::super::alarms::{to_domain_alarm, utc_offset_text};
 use super::super::tests::{
-    cancels, cleared, clocked, comms_lost_alarm, core_with_world, detour_core, driving_to_c, input,
-    nav_mission_to, noted, off_graph_alarm, refusing, silent, standing, stop_sent, task_mismatch,
-    through_the_ledger, with_upstream,
+    cancels, cleared, clocked, comms_lost_alarm, core_with_world, detour_core, driving_to_c,
+    event_names, input, nav_mission_to, noted, off_graph_alarm, refusing, silent, standing,
+    stop_sent, task_mismatch, through_the_ledger, with_upstream,
 };
 use super::super::{
     AlarmGrade, AlarmOrigin, BREAKER_TRIPPED_CODE, BTreeMap, CLOCK_OFF_CODE, DEFAULT_TICK_DT_MS,
-    FleetCore, MISMATCH_CODE, Overrides, ProbeEvent, ReportedAlarm, RobotFaultState, RobotInput,
-    SWITCHED_OFF_PASSED_CODE, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, Uuid,
-    WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery,
+    FleetCore, LINK_WEAK_CODE, LinkMedium, LinkNotes, MISMATCH_CODE, Overrides, ProbeEvent,
+    ReportedAlarm, RobotFaultState, RobotInput, SWITCHED_OFF_PASSED_CODE, SYSTEM_RESET_CODE,
+    SYSTEM_RESET_REFUSED_CODE, Uuid, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery,
 };
 
 /// A robot's alarm keeps the class the robot gave it on its way to the panel,
@@ -768,4 +768,216 @@ fn untaken_counters_counts_from_a_failed_count_are_marked_stale() {
         ..backlog
     });
     assert_eq!(stale_of(&core).as_deref(), Some("true"));
+}
+
+/// The next report of `robot`, over `medium` with a signal of `dbm`.
+fn over_link(last: &mut RobotInput, signal: Option<(LinkMedium, i32)>) -> RobotInput {
+    last.handover.heard_count += 1;
+    last.signal = signal;
+    last.clone()
+}
+
+/// Has `core` hear `robot` once each second for `secs` seconds with `signal`.
+fn hears_for(
+    core: &mut FleetCore,
+    robot: &mut RobotInput,
+    signal: Option<(LinkMedium, i32)>,
+    secs: u64,
+) {
+    for _ in 0..secs * 1_000 / DEFAULT_TICK_DT_MS {
+        core.begin_tick(&[over_link(robot, signal)]);
+    }
+}
+
+/// A signal below its link's threshold for the time the site set stands one Warning
+/// that names the link, the signal and the place; it holds within the margin and
+/// clears above it. A shorter dip raises none, and nothing is asked of the robot.
+#[test]
+fn a_signal_weak_for_a_while_stands_a_warning_until_it_is_clear_of_the_threshold() {
+    for (medium, threshold, variant) in [
+        (LinkMedium::Wifi, -75, "wifi"),
+        (LinkMedium::Cellular, -110, "cellular"),
+    ] {
+        let id = Uuid::new_v4();
+        let mut core = core_with_world();
+        let mut robot = input(id, 0.0, 0.0, true);
+        let said = |dbm: i32| Some((medium, dbm));
+
+        hears_for(&mut core, &mut robot, said(threshold - 1), 9);
+        hears_for(&mut core, &mut robot, said(threshold), 1);
+        hears_for(&mut core, &mut robot, said(threshold - 1), 9);
+        assert!(
+            standing(&core, LINK_WEAK_CODE, id).is_none(),
+            "{variant}: dips"
+        );
+
+        hears_for(&mut core, &mut robot, said(threshold - 1), 2);
+        let alarm = standing(&core, LINK_WEAK_CODE, id).expect("weak for ten seconds");
+        assert_eq!(alarm.grade, AlarmGrade::Warning);
+        assert_eq!(alarm.params["variant"], variant);
+        assert_eq!(alarm.params["signal_dbm"], (threshold - 1).to_string());
+        assert_eq!(alarm.params["threshold_dbm"], threshold.to_string());
+        assert_eq!(alarm.params["node"], "A");
+
+        hears_for(&mut core, &mut robot, said(threshold + 5), 20);
+        assert!(
+            standing(&core, LINK_WEAK_CODE, id).is_some(),
+            "{variant}: in the margin"
+        );
+        let raised = event_names(&core)
+            .iter()
+            .filter(|name| **name == "AlarmRaised")
+            .count();
+        assert_eq!(raised, 1, "{variant}: raised once");
+        hears_for(&mut core, &mut robot, said(threshold + 6), 1);
+        assert!(
+            standing(&core, LINK_WEAK_CODE, id).is_none(),
+            "{variant}: clear of it"
+        );
+    }
+}
+
+/// A robot that says no signal is not judged. One that leaves it out for a moment is
+/// judged as before, and its alarm goes once it has not said it for as long as the
+/// alarm took to stand. On another kind of link the count starts anew.
+#[test]
+fn a_signal_not_said_raises_nothing_and_ends_the_alarm_only_after_a_while() {
+    let id = Uuid::new_v4();
+    let mut core = core_with_world();
+    let mut robot = input(id, 0.0, 0.0, true);
+    hears_for(&mut core, &mut robot, None, 30);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_none(), "never said");
+
+    let weak = Some((LinkMedium::Wifi, -85));
+    hears_for(&mut core, &mut robot, weak, 6);
+    hears_for(&mut core, &mut robot, None, 1);
+    hears_for(&mut core, &mut robot, weak, 6);
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_some(),
+        "one report short"
+    );
+    hears_for(&mut core, &mut robot, None, 9);
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_some(),
+        "not said for a while"
+    );
+    hears_for(&mut core, &mut robot, None, 3);
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_none(),
+        "said no more"
+    );
+
+    hears_for(&mut core, &mut robot, weak, 11);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_some());
+    let cellular = Some((LinkMedium::Cellular, -115));
+    hears_for(&mut core, &mut robot, cellular, 9);
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_none(),
+        "another link"
+    );
+    hears_for(&mut core, &mut robot, cellular, 2);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_some());
+}
+
+/// The last report of a robot that has gone quiet says nothing new, however long it is
+/// read: the alarm neither comes of it nor stands beside the comms alarm. Heard again,
+/// the robot is judged once its reports come steadily.
+#[test]
+fn a_robot_out_of_contact_has_its_comms_alarm_and_no_weak_signal_beside_it() {
+    let id = Uuid::new_v4();
+    let mut core = core_with_world();
+    let mut robot = input(id, 0.0, 0.0, true);
+    let weak = Some((LinkMedium::Wifi, -85));
+    let tick = |core: &mut FleetCore, robot: &RobotInput, secs: u64| {
+        for _ in 0..secs * 1_000 / DEFAULT_TICK_DT_MS {
+            core.begin_tick(std::slice::from_ref(robot));
+        }
+    };
+    hears_for(&mut core, &mut robot, weak, 1);
+    tick(&mut core, &robot, 30);
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_none(),
+        "one report is no while"
+    );
+
+    hears_for(&mut core, &mut robot, weak, 11);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_some());
+    robot.silent = true;
+    robot.available = false;
+    tick(&mut core, &robot, 1);
+    assert!(comms_lost_alarm(&core, id).is_some());
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_none(),
+        "the comms alarm says it"
+    );
+
+    robot.silent = false;
+    robot.settling = true;
+    hears_for(&mut core, &mut robot, weak, 20);
+    assert!(comms_lost_alarm(&core, id).is_some());
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_none(),
+        "still settling"
+    );
+    robot.settling = false;
+    hears_for(&mut core, &mut robot, weak, 11);
+    assert!(comms_lost_alarm(&core, id).is_none());
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_some());
+}
+
+/// A fleet started again holds no weak-signal alarm of the run before: the robot has it
+/// again once its reports to this run said a weak signal for as long.
+#[test]
+fn a_weak_signal_alarm_does_not_outlive_a_restart() {
+    let id = Uuid::new_v4();
+    let weak = Some((LinkMedium::Wifi, -85));
+    let mut core = core_with_world();
+    let mut robot = input(id, 0.0, 0.0, true);
+    hears_for(&mut core, &mut robot, weak, 11);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_some());
+
+    let kept = through_the_ledger(&core, std::slice::from_ref(&robot));
+    let mut next = core_with_world();
+    next.restore(kept);
+    let registered = RobotInput {
+        heard: false,
+        signal: None,
+        ..robot.clone()
+    };
+    next.begin_tick(&[registered]);
+    assert!(
+        standing(&next, LINK_WEAK_CODE, id).is_none(),
+        "not heard yet"
+    );
+    hears_for(&mut next, &mut robot, weak, 9);
+    assert!(
+        standing(&next, LINK_WEAK_CODE, id).is_none(),
+        "counted anew"
+    );
+    hears_for(&mut next, &mut robot, weak, 2);
+    assert!(standing(&next, LINK_WEAK_CODE, id).is_some());
+}
+
+/// The thresholds and the time are the site's, read on the next report.
+#[test]
+fn the_weak_signal_alarm_goes_by_what_the_site_set() {
+    let id = Uuid::new_v4();
+    let mut core = core_with_world();
+    let mut robot = input(id, 0.0, 0.0, true);
+    let said = Some((LinkMedium::Wifi, -70));
+    hears_for(&mut core, &mut robot, said, 20);
+    assert!(
+        standing(&core, LINK_WEAK_CODE, id).is_none(),
+        "above the default"
+    );
+    core.set_link_notes(LinkNotes {
+        weak_wifi_dbm: -65,
+        weak_after_secs: 3,
+        ..LinkNotes::default()
+    });
+    hears_for(&mut core, &mut robot, said, 4);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_some());
+    core.set_link_notes(LinkNotes::default());
+    hears_for(&mut core, &mut robot, Some((LinkMedium::Wifi, -69)), 1);
+    assert!(standing(&core, LINK_WEAK_CODE, id).is_none());
 }
