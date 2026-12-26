@@ -75,6 +75,7 @@ mod ledger;
 mod random;
 mod robot;
 mod scenes;
+mod scenes_between_nodes;
 mod scenes_by_hand;
 mod scenes_elsewhere;
 mod scenes_estop;

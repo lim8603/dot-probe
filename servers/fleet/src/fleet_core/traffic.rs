@@ -1135,6 +1135,9 @@ impl FleetCore {
                     holds.take_standing(node, robot, world);
                 }
             }
+            if let Some((from, to)) = self.link_set_off_on(input) {
+                holds.take_link_onto(from, to, robot, &world.lanes);
+            }
             // With no route to read, a robot at no node is on a link: one stopped
             // there, or one whose task was taken back mid-link and still drives
             // on to stop. Holding nothing, it would be driven through.
@@ -1240,6 +1243,48 @@ impl FleetCore {
         way.route.first().filter(|_| !past_first).cloned()
     }
 
+    /// The link `input`'s robot set off on to the first node of its way, where it may still be
+    /// on it and no place tells (see [`RouteHead::behind`]). `None` once it says that it
+    /// drives to a later node, and for one with a place, which shows the link it is on.
+    pub(super) fn link_set_off_on(&self, input: &RobotInput) -> Option<(&str, &str)> {
+        if input.place().is_some() {
+            return None;
+        }
+        let robot = input.robot_id;
+        let (behind, route, next) = if let Some(route) = self.routes.get(&robot) {
+            let head = self.route_heads.get(&robot)?;
+            (&head.behind, route, self.said_next(input))
+        } else {
+            let way = self.unheard_ways.get(&robot)?;
+            (&way.behind, &way.route, said_next_for(input, way.task))
+        };
+        let past_first = next.is_some_and(|next| next > 0);
+        let behind = behind.as_deref().filter(|_| !past_first)?;
+        Some((behind, route.first()?))
+    }
+
+    /// The nodes of its way `input`'s robot may still be at or drive to: of the route held
+    /// for it, or of the way kept for it (see [`UnheardWay`]), from the one before the node
+    /// it says it drives to next, and from the first where it does not say.
+    fn way_left(&self, input: &RobotInput) -> &[String] {
+        let robot = input.robot_id;
+        let (route, until, next) = if let Some(route) = self.routes.get(&robot) {
+            let last = route.len().saturating_sub(1);
+            let release = self
+                .releases
+                .get(&robot)
+                .filter(|_| drives_by_release(input));
+            let until = release.map_or(last, |release| release.until.min(last));
+            (route, until, self.said_next(input))
+        } else if let Some(way) = self.unheard_ways.get(&robot) {
+            (&way.route, way.until, said_next_for(input, way.task))
+        } else {
+            return &[];
+        };
+        let from = next.map_or(0, |next| next.saturating_sub(1)).min(until);
+        route.get(from..=until).unwrap_or_default()
+    }
+
     /// The zones among `zones` that `input`'s robot may not be sent into now, each
     /// with the other robots standing in it or let into it as traffic, work and
     /// moves of this tick left them; empty where traffic lets it into all of them.
@@ -1319,40 +1364,22 @@ impl FleetCore {
     /// - on a release of a route the fleet does not hold, all it could reach
     ///   (see [`Self::unheld_reach`]);
     /// - not heard from when its task ended, the rest of the way it was let
-    ///   drive (see [`UnheardWay`]);
+    ///   drive (see [`UnheardWay`]), and the link it set off on to come onto that way
+    ///   (see [`Self::link_set_off_on`]);
     /// - still moving on a link, as one whose task was taken back mid-link
     ///   and that drives on to stop, that link. Once it stands it holds only
     ///   where it is: a robot left standing on a link for long would
     ///   otherwise close every zone the link enters;
     /// - on a route and never yet heard to say where it stands, all it was let
-    ///   drive of that route.
+    ///   drive of that route, and the link it set off on.
     pub(super) fn may_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
-        let robot = input.robot_id;
-        if let Some(route) = self.routes.get(&robot) {
-            if input.place().is_some() {
-                return Vec::new();
-            }
-            let last = route.len().saturating_sub(1);
-            let until = self
-                .releases
-                .get(&robot)
-                .filter(|_| drives_by_release(input))
-                .map_or(last, |release| release.until.min(last));
-            let from = self
-                .said_next(input)
-                .map_or(0, |next| next.saturating_sub(1))
-                .min(until);
-            return links_along(route.get(from..=until).unwrap_or_default());
+        if self.routes.contains_key(&input.robot_id) && input.place().is_some() {
+            return Vec::new();
         }
         let mut links = self.unheld_reach(input, world);
-        if let Some(way) = self.unheard_ways.get(&robot) {
-            let from = said_next_for(input, way.task)
-                .map_or(0, |next| next.saturating_sub(1))
-                .min(way.until);
-            links.extend(links_along(
-                way.route.get(from..=way.until).unwrap_or_default(),
-            ));
-        }
+        let set_off_on = self.link_set_off_on(input);
+        links.extend(set_off_on.map(|(from, to)| (from.to_owned(), to.to_owned())));
+        links.extend(links_along(self.way_left(input)));
         if self.moves(input)
             && let Some(spot) = self.spot_of(input, world)
             && spot.node.is_none()
@@ -1986,7 +2013,10 @@ impl FleetCore {
         sent: RouteSent,
     ) {
         let hash = sent.hash(&route);
-        self.unheard_ways.remove(&robot_id);
+        let kept = self.unheard_ways.remove(&robot_id);
+        let same =
+            |way: &UnheardWay| way.task == task && way.attempt == attempt && way.route == route;
+        let behind = kept.filter(same).and_then(|way| way.behind);
         match self.world.as_ref() {
             Some(world) => self.route_known.insert(robot_id, world.knows(&route)),
             None => self.route_known.remove(&robot_id),
@@ -1999,6 +2029,7 @@ impl FleetCore {
                 from: from.into().map(|(x, y)| [x, y]),
                 past_first: false,
                 heard: true,
+                behind,
                 attempt,
                 sent,
                 hash,
@@ -2162,6 +2193,7 @@ impl FleetCore {
             let release = self.releases.get(&robot_id);
             let way = UnheardWay {
                 task: head.task,
+                behind: head.behind.clone(),
                 route: route.clone(),
                 until: release.map_or(last, |release| release.until.min(last)),
                 attempt: head.attempt,

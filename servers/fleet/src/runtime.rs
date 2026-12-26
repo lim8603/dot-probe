@@ -2336,14 +2336,15 @@ impl FleetRuntime {
     /// the tick's dispatches go out: a robot may be heard on its way soon after.
     fn tell_ways(&mut self) {
         for handle in &mut self.handles {
-            let way = self.core.way_let(handle.robot_id).unwrap_or_default();
-            if handle.way_told == way {
+            let way = self.core.way_let(handle.robot_id);
+            if way.clone().eq(handle.way_told.iter().map(String::as_str)) {
                 continue;
             }
-            let floor = self.core.stretches_of(way);
+            let way: Vec<String> = way.map(str::to_owned).collect();
+            let floor = self.core.stretches_of(&way);
             // With no world in yet the way lies nowhere: told once one is.
             if way.is_empty() || !floor.is_empty() {
-                handle.way_told = way.to_vec();
+                handle.way_told = way;
                 handle.way_tx.send_replace(floor);
             }
         }

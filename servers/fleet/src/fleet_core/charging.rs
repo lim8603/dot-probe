@@ -675,6 +675,7 @@ impl FleetCore {
                     .flat_map(UnheardWay::driven)
                     .map(String::as_str),
             )
+            .chain(self.link_set_off_on(input).map(|(from, _)| from))
     }
 
     /// The cycle has its robot on the charger: power is asked for and the cycle

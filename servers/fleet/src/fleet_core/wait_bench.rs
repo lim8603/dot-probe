@@ -699,6 +699,7 @@ fn frame_inputs(
                     from: Some([at.0, at.1]),
                     past_first: true,
                     heard: true,
+                    behind: None,
                     attempt: 0,
                     sent: RouteSent::default(),
                     hash: String::new(),

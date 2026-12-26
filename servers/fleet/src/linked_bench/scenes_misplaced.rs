@@ -79,7 +79,7 @@ async fn both_known(first: Arc<dyn BenchRobot>, log: Arc<Log>) -> (Bench, VdaRob
 }
 
 /// The grade and variant of the alarm that `robot`'s word on its place does not add up.
-fn accused(bench: &Bench, robot: Uuid) -> Option<(AlarmGrade, String)> {
+pub(super) fn accused(bench: &Bench, robot: Uuid) -> Option<(AlarmGrade, String)> {
     let run = bench.run.as_ref().expect("a fleet runs");
     let robot = robot.to_string();
     let mut alarms = run.fleet.active_alarms();
@@ -440,7 +440,7 @@ async fn a_robot_that_waits_goes_by_the_wait_as_it_is_changed() {
 }
 
 /// The last the fleet heard of `robot`: whether it is heard on before its place is believed.
-fn settling(bench: &Bench, robot: Uuid) -> bool {
+pub(super) fn settling(bench: &Bench, robot: Uuid) -> bool {
     let run = bench.run.as_ref().expect("a fleet runs");
     let live = run.fleet.robot_snapshots();
     let live = live.iter().find(|s| s.robot_id == robot);
