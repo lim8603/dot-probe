@@ -677,6 +677,31 @@ async fn every_mutation_route_enforces_its_role_tier() {
     }
 }
 
+/// The robot alarm catalog is read as the robot models are: by every role, and by nobody
+/// who is not logged in.
+#[tokio::test]
+async fn the_robot_alarm_catalog_is_read_by_every_role() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let mut readers = vec![(None, StatusCode::UNAUTHORIZED)];
+    for role in ["Operator", "Manager", "Administrator", "Developer"] {
+        let token = common::role_token(&fx, &format!("alarms-{role}"), role).await;
+        readers.push((Some(token), StatusCode::OK));
+    }
+    for path in ["/api/v1/robot-alarm-catalog", "/api/v1/robot-models"] {
+        for (token, expected) in &readers {
+            let opts = common::Opts {
+                token: token.as_deref(),
+                ..common::Opts::default()
+            };
+            let reply = common::request(&fx.app, "GET", path, None, opts).await;
+            assert_eq!(reply.status, *expected, "{path}: {}", reply.body);
+        }
+    }
+}
+
 /// A user's activity trail (failed logins, role changes) is readable by its owner
 /// and by Administrator and above; anyone else gets 403.
 #[tokio::test]

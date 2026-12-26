@@ -3607,6 +3607,7 @@ dependencies = [
  "probe-motion",
  "probe-proto",
  "probe-rest",
+ "probe-robot",
  "probe-robot-server",
  "probe-router-astar",
  "probe-runtime",

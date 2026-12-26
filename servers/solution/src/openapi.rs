@@ -19,9 +19,9 @@ use crate::entities::{
     agent_discovery, audit, batch, capabilities, drive_limits, equipment_kinds, equipment_types,
     equipments, fleet_pairs, gate_catalog, host_clocks, job_templates, map_versions, maps,
     organizations, overlays, payload_instances, payload_tags, payloads, promotion_gates, protocols,
-    reference_sheet, robot_instances, robot_models, robot_settings, settings, simulation_jobs,
-    solution_overrides, solutions, sw_autostart, sw_instances, sw_operations, sw_packages,
-    sw_releases, sw_update_signals, users, work_instruction_packs, world_packs,
+    reference_sheet, robot_alarm_catalog, robot_instances, robot_models, robot_settings, settings,
+    simulation_jobs, solution_overrides, solutions, sw_autostart, sw_instances, sw_operations,
+    sw_packages, sw_releases, sw_update_signals, users, work_instruction_packs, world_packs,
 };
 
 /// Aggregated component schemas for every master-data entity.
@@ -144,6 +144,11 @@ use crate::entities::{
         probe_fleet_interface::robot_settings::names::SettingPath,
         probe_fleet_interface::robot_settings::names::SettingRefusalReason,
         probe_fleet_interface::AlarmGrade,
+        probe_fleet_interface::AlarmCategory,
+        robot_alarm_catalog::RobotAlarmCatalog,
+        robot_alarm_catalog::RobotAlarm,
+        robot_alarm_catalog::AlarmHeld,
+        robot_alarm_catalog::AlarmChoice,
         payload_instances::PayloadInstance,
         payload_instances::UpsertPayloadInstance,
         payload_instances::BatchPayloadInstances,

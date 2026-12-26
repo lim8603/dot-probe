@@ -53,6 +53,62 @@ pub const fn robot_grade(grade: FleetGrade) -> AlarmGrade {
     }
 }
 
+/// `grade` as a fleet names it.
+#[must_use]
+pub const fn fleet_grade(grade: AlarmGrade) -> FleetGrade {
+    match grade {
+        AlarmGrade::Caution => FleetGrade::Caution,
+        AlarmGrade::Warning => FleetGrade::Warning,
+        AlarmGrade::Danger => FleetGrade::Danger,
+        AlarmGrade::Emergency => FleetGrade::Emergency,
+        AlarmGrade::Critical => FleetGrade::Critical,
+    }
+}
+
+/// Why a fleet does not set an alarm as it likes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// It belongs to the safety sensors or the brake: a fleet sets nothing of it.
+    SafetyBound,
+    /// It stops the robot: a fleet only raises it.
+    Stop,
+    /// It pauses the robot: a fleet neither lowers it nor makes the pause later or softer.
+    Pause,
+    /// The robot ends its charge on it: a fleet does not lower it below a warning, nor
+    /// make it later.
+    EndsCharge,
+    /// Every robot raises it at once when the fleet restarts: a fleet raises it no further
+    /// than a warning.
+    LinkLost,
+}
+
+/// What keeps a fleet from setting `code` as it likes, on a robot that grades by `own`;
+/// `None` when nothing does. It is the reason to show a person: [`refused`] judges.
+///
+/// `code` is not a retired one, which a fleet cannot name at all.
+#[must_use]
+pub fn held(own: &AlarmTable, code: AlarmCode) -> Option<Held> {
+    let grade = own.grade(code).max(code.spec().grade);
+    if is_safety_bound(code) {
+        Some(Held::SafetyBound)
+    } else if grade.is_full_stop() {
+        Some(Held::Stop)
+    } else if grade >= HELD_FROM {
+        Some(Held::Pause)
+    } else if ends_charge(own, code) {
+        Some(Held::EndsCharge)
+    } else if code == codes::FLEET_LINK_LOST {
+        Some(Held::LinkLost)
+    } else {
+        None
+    }
+}
+
+/// Whether the robot ends a charge on `code`, as on a cell's voltage above its limit.
+fn ends_charge(own: &AlarmTable, code: AlarmCode) -> bool {
+    own.stops_charge(&ActiveAlarms::of(&[code])).is_some()
+}
+
 /// What of `set` a robot that grades by `own`, its model file's table, does not take from
 /// a fleet, and why; empty when it takes it. A code is taken or refused whole.
 ///
@@ -69,8 +125,7 @@ pub fn refused(own: &AlarmTable, set: &AlarmSetting) -> Vec<SettingRefused> {
     }
     let held = own.grade(code);
     let grade = set.grade.map(robot_grade);
-    // The robot ends a charge on it, as on a cell's voltage above its limit.
-    let ends_charge = own.stops_charge(&ActiveAlarms::of(&[code])).is_some();
+    let ends_charge = ends_charge(own, code);
     let lowered = grade.is_some_and(|grade| {
         let stands = held.max(code.spec().grade) >= HELD_FROM;
         grade < held && (stands || (ends_charge && grade < AlarmGrade::Warning))
@@ -159,6 +214,31 @@ mod tests {
 
     fn whys(own: &AlarmTable, set: &AlarmSetting) -> Vec<String> {
         refused(own, set).into_iter().map(|r| r.reason).collect()
+    }
+
+    /// A person is told why an alarm is held exactly where something of it is refused.
+    #[test]
+    fn an_alarm_is_held_exactly_where_something_of_it_is_refused() {
+        use FleetGrade::{Caution, Critical, Danger, Emergency, Warning};
+        let catalog = AlarmTable::catalog();
+        for spec in CATALOG.iter().filter(|s| s.clears != Clears::Retired) {
+            let raised = catalog.with_grade(spec.code, AlarmGrade::Danger);
+            for own in [catalog, raised] {
+                let taken = [Caution, Warning, Danger, Emergency, Critical]
+                    .map(|grade| refused(&own, &graded(spec.code, grade)).is_empty());
+                let later = AlarmSetting {
+                    debounce_ms: Some(1_000),
+                    ..setting(spec.name)
+                };
+                let free = taken == [true; 5] && refused(&own, &later).is_empty();
+                let why = held(&own, spec.code);
+                assert_eq!(why.is_none(), free, "{spec:?}");
+                if why == Some(Held::SafetyBound) {
+                    assert_eq!(taken, [false; 5], "{spec:?}");
+                }
+            }
+            assert_eq!(robot_grade(fleet_grade(spec.grade)), spec.grade);
+        }
     }
 
     /// Over the whole catalog: no grade a fleet sets ends up milder than the robot's own

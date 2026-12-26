@@ -5,7 +5,10 @@
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::collections::BTreeSet;
+
 use axum::http::StatusCode;
+use probe_robot::alarm::{CATALOG, Clears};
 use probe_solution_server::fleet_client::own_roster;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -201,7 +204,7 @@ async fn every_wrong_value_is_named_in_one_answer() {
             "battery_temperature": {
                 "warning_c": 50, "danger_c": 51, "emergency_c": 60, "low_c": -10
             },
-            "alarms": { "codes": [{ "code": "MOTOR_STALL", "debounce_ms": 90_000 }] },
+            "alarms": { "codes": [{ "code": "IMU_COMM_LOSS", "debounce_ms": 90_000 }] },
             "precise_drive": { "depart_urad": 87_266 },
         }),
     )
@@ -223,7 +226,7 @@ async fn every_wrong_value_is_named_in_one_answer() {
         let all = answer["refused"].as_array().unwrap();
         all.iter().find(|r| r["path"] == path).unwrap().clone()
     };
-    assert_eq!(of("alarms.codes.debounce_ms")["code"], "MOTOR_STALL");
+    assert_eq!(of("alarms.codes.debounce_ms")["code"], "IMU_COMM_LOSS");
     assert_eq!(of("unknown")["name"], "panel.colour");
     assert_eq!(answer["reason_code"], "robot_model.settings_refused");
     assert_eq!(answer["reason_params"]["count"], "7");
@@ -240,6 +243,146 @@ async fn every_wrong_value_is_named_in_one_answer() {
         [("settings".to_owned(), "out_of_range".to_owned())]
     );
     assert_eq!(held(&fx, id).await, before);
+}
+
+/// What a robot would refuse of its alarms is refused at the save, by the same rule, and
+/// nothing that came with it is stored.
+#[tokio::test]
+async fn an_alarm_is_set_only_as_a_robot_takes_it() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (id, _) = model(&fx, "alarms", 45).await;
+    let before = json!({ "panel": { "long_press_ms": 6_000 } });
+    save(&fx, id, &before).await;
+    let with = |codes: Vec<Value>| json!({ "panel": { "long_press_ms": 7_000 }, "alarms": { "codes": codes } });
+    let named = |answer: &Value| -> BTreeSet<(String, String, String)> {
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let refused = answer["refused"].as_array().unwrap().iter();
+        let refused = refused.map(|r| (text(&r["code"]), text(&r["path"]), text(&r["reason"])));
+        refused.collect()
+    };
+
+    let wrong = [
+        // A stop lowered.
+        (
+            json!({ "code": "BATTERY_SOC_EMERGENCY", "grade": "Danger" }),
+            &[("alarms.codes.grade", "stop_lowered")][..],
+        ),
+        // A pause lowered, made later and out of its limit: each value is named once.
+        (
+            json!({ "code": "LOCALIZATION_LOST", "grade": "Warning", "debounce_ms": 90_000 }),
+            &[
+                ("alarms.codes.grade", "safety_bound"),
+                ("alarms.codes.debounce_ms", "out_of_range"),
+            ],
+        ),
+        (
+            json!({ "code": "BATTERY_TEMP_DANGER", "debounce_ms": 1 }),
+            &[("alarms.codes.debounce_ms", "safety_bound")],
+        ),
+        // The brake and the safety sensors, whatever is set of them.
+        (
+            json!({ "code": "BRAKE_FAULT", "grade": "Emergency" }),
+            &[("alarms.codes", "safety_bound")],
+        ),
+        (
+            json!({ "code": "SAFETY_FIELD_SW_PROTECTIVE", "resume_hold_ms": 5_000 }),
+            &[("alarms.codes", "safety_bound")],
+        ),
+        // A warning the robot ends its charge on.
+        (
+            json!({ "code": "BMS_CELL_OV_WARNING", "grade": "Caution" }),
+            &[("alarms.codes.grade", "safety_bound")],
+        ),
+        (
+            json!({ "code": "FLEET_LINK_LOST", "grade": "Emergency" }),
+            &[("alarms.codes.grade", "out_of_range")],
+        ),
+        (
+            json!({ "code": "NO_SUCH_ALARM", "grade": "Danger" }),
+            &[("alarms.codes", "unknown_alarm")],
+        ),
+        (
+            json!({ "code": "PIO_TIMEOUT", "grade": "Danger" }),
+            &[("alarms.codes", "unknown_alarm")],
+        ),
+    ];
+    let mut all = BTreeSet::new();
+    for (alarm, why) in &wrong {
+        let (status, answer) = save(&fx, id, &with(vec![alarm.clone()])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{alarm}");
+        let code = alarm["code"].as_str().unwrap();
+        let why: BTreeSet<_> = why
+            .iter()
+            .map(|(path, reason)| (code.to_owned(), (*path).to_owned(), (*reason).to_owned()))
+            .collect();
+        assert_eq!(named(&answer), why, "{alarm}");
+        assert_eq!(answer["refused"].as_array().unwrap().len(), why.len());
+        all.extend(why);
+    }
+    let codes = wrong.iter().map(|(alarm, _)| alarm.clone()).collect();
+    let (_, answer) = save(&fx, id, &with(codes)).await;
+    assert_eq!(named(&answer), all, "all in one answer");
+    assert_eq!(held(&fx, id).await, before, "nothing of it is stored");
+
+    // Raised, and a pause made sooner or longer, goes through.
+    let taken = with(vec![
+        json!({ "code": "BATTERY_SOC_EMERGENCY", "grade": "Critical" }),
+        json!({ "code": "LOCALIZATION_LOST", "stop": "immediate", "resume_hold_ms": 5_000 }),
+    ]);
+    let (status, saved) = save(&fx, id, &taken).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(held(&fx, id).await, taken);
+}
+
+/// Over the whole catalog: a grade the catalog offers is saved, and one it does not is
+/// refused.
+#[tokio::test]
+async fn the_grades_the_alarm_catalog_offers_are_the_grades_that_are_saved() {
+    let Some(fx) = fixture().await else {
+        return;
+    };
+    let (id, _) = model(&fx, "offered", 45).await;
+    let (status, catalog) = send(&fx.app, "GET", "/api/v1/robot-alarm-catalog", None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let listed = catalog["alarms"].as_array().unwrap();
+    let known: Vec<&str> = listed.iter().map(|a| a["code"].as_str().unwrap()).collect();
+    let raised = CATALOG.iter().filter(|spec| spec.clears != Clears::Retired);
+    assert_eq!(known, raised.map(|spec| spec.name).collect::<Vec<_>>());
+
+    for grade in ["Caution", "Warning", "Danger", "Emergency", "Critical"] {
+        let offered: BTreeSet<&str> = listed
+            .iter()
+            .filter(|alarm| {
+                let choices = alarm["choices"].as_array().unwrap();
+                choices.iter().any(|choice| choice["grade"] == grade)
+            })
+            .map(|alarm| alarm["code"].as_str().unwrap())
+            .collect();
+        let all: BTreeSet<&str> = CATALOG.iter().map(|spec| spec.name).collect();
+        let graded = |codes: &BTreeSet<&str>| {
+            let codes: Vec<Value> = codes
+                .iter()
+                .map(|code| json!({ "code": code, "grade": grade }))
+                .collect();
+            json!({ "alarms": { "codes": codes } })
+        };
+        let (status, answer) = save(&fx, id, &graded(&all)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{grade}");
+        let refused: BTreeSet<&str> = answer["refused"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["code"].as_str().unwrap())
+            .collect();
+        let left_out: BTreeSet<&str> = all.difference(&offered).copied().collect();
+        assert_eq!(refused, left_out, "{grade}");
+
+        let (status, saved) = save(&fx, id, &graded(&offered)).await;
+        assert_eq!(status, StatusCode::OK, "{grade}: {saved}");
+        assert_eq!(held(&fx, id).await, graded(&offered), "{grade}");
+    }
 }
 
 /// The departure angle and the heading deviation are saved apart, and neither save may

@@ -803,7 +803,8 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | 본문 | `{ "settings": { … } }`. **통째로 바꾼다**: 없는 값은 「정하지 않음」이다. `settings` 를 빠뜨린 본문은 422 |
 | 응답 | `settings` · `limits[]`(`path` · `min` · `max`) · `defaults`(파일에도 없을 때 로봇이 쓰는 값 · 설정과 같은 모양) · `updated_at`. 단위는 칸 이름의 끝(ms · µm · µrad …). `defaults` 에 없는 값 = 파일이 반드시 가진 값(포크의 대기와 여유) 또는 없으면 판정하지 않는 값(도킹) |
 | 동시 편집 | `If-Match` 가 다르면 412. **버전은 로봇 모델의 것과 하나다**: 모델을 저장하면 설정의 ETag 도 바뀌고, 그 반대도 같다(출발 각도와 이탈 한도가 서로 묶여 있음) |
-| 틀린 값 | 422 `robot_model.settings_refused` + `refused[]`(아래의 이름표) — 모르는 키 · 다른 타입 · 범위 · 차례 · 한 쌍을 **한 번에 모두** 말하고 아무것도 저장하지 않는다 |
+| 틀린 값 | 422 `robot_model.settings_refused` + `refused[]`(아래의 이름표) — 모르는 키 · 다른 타입 · 범위 · 차례 · 한 쌍 · 로봇이 받지 않을 알람 설정을 **한 번에 모두** 말하고 아무것도 저장하지 않는다 |
+| 알람 | 로봇과 같은 규칙(`fleet_alarms::refused`)으로 판정한다. 고를 수 있는 것은 `GET /robot-alarm-catalog` 가 말한다: 알람마다 `held`(묶인 까닭 `safety_bound` · `stop` · `pause` · `ends_charge` · `link_lost` · 없음 = 자유)와 `choices[]`(고를 수 있는 등급마다 함께 정할 수 있는 값). 은퇴한 코드는 싣지 않는다. 기준은 서버가 빌드될 때의 카탈로그이고, 최종 판정은 로봇이다 |
 | 로봇 모델의 저장(`PUT /robot-models/{id}`) | 설정을 건드리지 않는다. 방향 이탈 한도를 저장된 출발 각도 이하로 좁히면 422 `robot_model.heading_deviation_within_departure`(값 `depart` · `least`, 도) |
 
 **로봇이 어떻게 받았나** — 관제 `GET /robots/{id}/settings`(로그인한 누구나)
@@ -920,6 +921,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/robot-models/{id}` | 모델 상세 (Capability 포함) |
 | PUT | `/api/v1/robot-models/{id}` | 모델 수정 |
 | GET · PUT | `/api/v1/robot-models/{id}/robot-settings` | 모델이 로봇에 정하는 설정(§4.9) |
+| GET | `/api/v1/robot-alarm-catalog` | 로봇 알람마다 기본값 · 고를 수 있는 등급과 값 · 묶인 까닭(§4.9) |
 | DELETE | `/api/v1/robot-models/{id}` | 모델 삭제 |
 | POST | `/api/v1/robot-models/{id}/instances` | 로봇 인스턴스 생성 |
 | GET | `/api/v1/robot-models/{id}/instances` | 인스턴스 목록 |
