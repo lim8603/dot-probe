@@ -28,6 +28,7 @@ pub enum ActionKind {
     StateRequest,
     FactsheetRequest,
     ClearInstantActions,
+    InitializePosition,
 }
 
 /// Where an action may be asked for.
@@ -43,8 +44,10 @@ struct Spec {
     scopes: &'static [Scope],
     /// The blocking types it may have on a node.
     on_node: &'static [BlockingType],
-    /// Key and JSON type of each parameter, all optional.
+    /// Key and JSON type of each parameter.
     parameters: &'static [(&'static str, &'static str)],
+    /// Whether every parameter must be given, or each may be left out.
+    needs_all: bool,
     pause_allowed: bool,
     cancel_allowed: bool,
 }
@@ -65,6 +68,14 @@ const TRANSFER: &[(&str, &str)] = &[
     ("height", "NUMBER"),
 ];
 
+const PLACE: &[(&str, &str)] = &[
+    ("x", "NUMBER"),
+    ("y", "NUMBER"),
+    ("theta", "NUMBER"),
+    ("mapId", "STRING"),
+    ("lastNodeId", "STRING"),
+];
+
 const fn transfer(kind: ActionKind, name: &'static str) -> Spec {
     Spec {
         kind,
@@ -72,6 +83,7 @@ const fn transfer(kind: ActionKind, name: &'static str) -> Spec {
         scopes: &[Scope::Node],
         on_node: STANDING,
         parameters: TRANSFER,
+        needs_all: false,
         pause_allowed: true,
         cancel_allowed: false,
     }
@@ -84,6 +96,7 @@ const fn charging(kind: ActionKind, name: &'static str) -> Spec {
         scopes: &[Scope::Instant, Scope::Node],
         on_node: ANY,
         parameters: &[],
+        needs_all: false,
         pause_allowed: false,
         cancel_allowed: true,
     }
@@ -100,12 +113,13 @@ const fn instant(
         scopes: &[Scope::Instant],
         on_node: &[],
         parameters,
+        needs_all: false,
         pause_allowed: false,
         cancel_allowed: false,
     }
 }
 
-const ACTIONS: [Spec; 10] = [
+const ACTIONS: [Spec; 11] = [
     transfer(ActionKind::Pick, "pick"),
     transfer(ActionKind::Drop, "drop"),
     charging(ActionKind::StartCharging, "startCharging"),
@@ -120,6 +134,10 @@ const ACTIONS: [Spec; 10] = [
     instant(ActionKind::StateRequest, "stateRequest", &[]),
     instant(ActionKind::FactsheetRequest, "factsheetRequest", &[]),
     instant(ActionKind::ClearInstantActions, "clearInstantActions", &[]),
+    Spec {
+        needs_all: true,
+        ..instant(ActionKind::InitializePosition, "initializePosition", PLACE)
+    },
 ];
 
 /// Whether `name` is an action of these robots.
@@ -147,6 +165,7 @@ pub const fn runs(kind: ActionKind) -> bool {
             | ActionKind::CancelOrder
             | ActionKind::StartCharging
             | ActionKind::StopCharging
+            | ActionKind::InitializePosition
     )
 }
 
@@ -180,6 +199,13 @@ pub fn usable(action: &Action, scope: Scope, robot: &RobotConfig) -> Result<Acti
         if !fits {
             return Err(format!("{name}: {key} is of the wrong type"));
         }
+    }
+    let missing = spec
+        .parameters
+        .iter()
+        .find(|(key, _)| spec.needs_all && action.parameter(key).is_none());
+    if let Some((key, _)) = missing {
+        return Err(format!("{name}: no {key}"));
     }
     if let Some(device) = action.parameter("loadHandlingDevice")
         && device != LOAD_POSITION
@@ -361,7 +387,7 @@ fn described(spec: &Spec) -> Value {
             Scope::Node => "NODE",
         }).collect::<Vec<_>>(),
         "actionParameters": spec.parameters.iter().map(|(key, kind)| json!({
-            "key": key, "valueDataType": kind, "isOptional": true,
+            "key": key, "valueDataType": kind, "isOptional": !spec.needs_all,
         })).collect::<Vec<_>>(),
         "blockingTypes": blocking,
         "pauseAllowed": spec.pause_allowed,

@@ -16,7 +16,7 @@ use probe_fleet_interface_conduit::{
     state_topic,
 };
 use probe_robot::ActiveAlarms;
-use probe_robot::alarm::codes::FLEET_LINK_LOST;
+use probe_robot::alarm::codes::{self, FLEET_LINK_LOST};
 
 /// How long a test waits for what must come.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -636,6 +636,19 @@ impl Standing {
             .block_on(self.seat.on_interrupt(&cancel.encode_to_vec()));
     }
 
+    /// Asks the robot `asked` under an id of its own, and returns the answer.
+    fn asked(&mut self, mut asked: pb::InterruptRequest) -> pb::InterruptAck {
+        asked.request_id = Uuid::new_v4().to_string();
+        self.runtime
+            .block_on(self.seat.on_interrupt(&asked.encode_to_vec()));
+        queued(&mut self.eventloop)
+            .into_iter()
+            .filter(|(topic, _)| *topic == interrupt_ack_topic(self.robot))
+            .map(|(_, payload)| pb::InterruptAck::decode(payload.as_slice()).unwrap())
+            .find(|ack| ack.request_id == asked.request_id)
+            .expect("an answer")
+    }
+
     /// Waits until the seat told the fleet that `task` ended, and returns why.
     fn why_ended(&mut self, task: Uuid) -> String {
         let (events, task) = (event_topic(self.robot), task.to_string());
@@ -657,6 +670,92 @@ impl Standing {
     fn end(self) {
         self.runtime.block_on(self.process.shutdown()).unwrap();
     }
+}
+
+/// The robot judges a place a person gives by the pose its runtime has now.
+#[test]
+fn a_place_a_person_gives_is_set_against_the_robots_own_pose() {
+    let mut robot = Standing::new();
+    let map = robot.on.map.clone();
+    let place = |x: f64, theta: f64| pb::InterruptRequest {
+        kind: pb::InterruptKind::SetPose.into(),
+        pose_x_m: Some(x),
+        pose_y_m: Some(0.0),
+        pose_theta_rad: Some(theta),
+        pose_map: Some(map.clone()),
+        ..pb::InterruptRequest::default()
+    };
+    assert!(robot.asked(place(0.5, 0.2)).accepted);
+    let refused = robot.asked(place(3.0, 0.1));
+    assert_eq!(
+        (refused.reason.as_str(), refused.pose_off_mm),
+        ("pose_too_far", Some(3_000))
+    );
+    assert_eq!(refused.pose_off_mrad, Some(100));
+    let motion = robot.process.async_handle.motion_rx.clone();
+    assert!(motion.borrow().pose.x.abs() < 1e-9, "it keeps to its own");
+    robot.end();
+}
+
+/// Stopped by the fleet and released by it, the robot stands held, with no stop left,
+/// and takes work without setting off; it drives on the fleet's resume. A stop with
+/// another cause beside it is refused and stays.
+#[test]
+fn a_released_stop_leaves_the_robot_standing_until_a_resume() {
+    use probe_robot::RobotFaultState;
+    use probe_runtime::control_thread::DutySample;
+    let mut robot = Standing::new();
+    let ask = |robot: &mut Standing, kind: pb::InterruptKind| {
+        let answer = robot.asked(pb::InterruptRequest {
+            kind: kind.into(),
+            ..pb::InterruptRequest::default()
+        });
+        (answer.accepted, answer.reason)
+    };
+    let becomes = |robot: &Standing, what: &str, is: fn(&DutySample) -> bool| {
+        let duty = robot.process.async_handle.duty_rx.clone();
+        until(what, || is(&duty.borrow()));
+    };
+    let taken = (true, String::new());
+
+    assert_eq!(ask(&mut robot, pb::InterruptKind::EmergencyStop), taken);
+    becomes(&robot, "stopped", |d| {
+        d.fault == RobotFaultState::EmergencyStop
+    });
+    assert_eq!(ask(&mut robot, pb::InterruptKind::ReleaseStop), taken);
+    becomes(&robot, "released", |d| {
+        d.fault == RobotFaultState::None && d.held
+    });
+    let alarms = robot.process.async_handle.alarms_rx.clone();
+    until("no stop is left", || {
+        let raised = alarms.borrow();
+        !raised.contains(codes::ESTOP_REQUESTED) && !raised.contains(codes::STOP_LATCHED)
+    });
+
+    // Work is judged by what the fleet was last told, and no heartbeat runs here.
+    robot.seat.report();
+    let dispatch = drive(Uuid::new_v4(), Uuid::new_v4(), &robot.on).encode_to_vec();
+    robot.runtime.block_on(robot.seat.on_dispatch(&dispatch));
+    becomes(&robot, "on the task", |d| d.task.is_some());
+    std::thread::sleep(Duration::from_millis(500));
+    let motion = robot.process.async_handle.motion_rx.clone();
+    assert!(motion.borrow().pose.x.abs() < 1e-9, "nothing moves yet");
+    assert_eq!(ask(&mut robot, pb::InterruptKind::Resume), taken);
+    until("the robot drives", || motion.borrow().pose.x > 0.1);
+
+    assert_eq!(ask(&mut robot, pb::InterruptKind::EmergencyStop), taken);
+    let control = &robot.seat.feed.control;
+    control.report_work_fault(probe_runtime::safety_thread::WorkFault::LegDeviated);
+    becomes(&robot, "stopped by both", |d| d.stopped_by.is_some());
+    assert_eq!(
+        ask(&mut robot, pb::InterruptKind::ReleaseStop),
+        (false, "fault".to_owned())
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    becomes(&robot, "stopped still", |d| {
+        d.fault == RobotFaultState::EmergencyStop && !d.held
+    });
+    robot.end();
 }
 
 /// A robot stopped by its own emergency stop as its path starts ends the task by it,

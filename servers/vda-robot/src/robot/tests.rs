@@ -1182,6 +1182,78 @@ fn an_action_the_robot_lacks_is_in_no_factsheet_and_is_refused() {
     );
 }
 
+fn initialize(id: &str, (x, y, theta): (f64, f64, f64), map: &str) -> Value {
+    let mut a = action(id, "initializePosition", "NONE");
+    a["actionParameters"] = json!([
+        { "key": "x", "value": x },
+        { "key": "y", "value": y },
+        { "key": "theta", "value": theta },
+        { "key": "mapId", "value": map },
+        { "key": "lastNodeId", "value": "A" },
+    ]);
+    a
+}
+
+#[test]
+fn a_lost_robot_finds_itself_only_by_a_place_near_its_own() {
+    let mut r = robot("start_lost = true");
+    let s = state(&r);
+    assert_eq!(s["mobileRobotPosition"]["localized"], false);
+    assert_eq!(errors(&r)[0].0, "LOCALIZATION_ERROR");
+    assert_eq!(errors(&r)[0].1, "FATAL");
+    send(&mut r, &order("o1", 0, &three()));
+    assert_eq!(errors(&r)[1].0, "START_NODE_OUT_OF_RANGE");
+
+    for (id, place, map) in [
+        ("far", (9.0, 0.0, 0.0), "m"),
+        ("turned", (0.0, 0.0, 3.0), "m"),
+        ("map", (0.0, 0.0, 0.0), "other"),
+    ] {
+        instant(&mut r, &initialize(id, place, map));
+        r.tick(DT);
+        assert_eq!(status_of(&r, id), "FAILED");
+        let s = state(&r);
+        assert_eq!(s["mobileRobotPosition"]["localized"], false, "{id}");
+    }
+
+    instant(&mut r, &initialize("near", (1.0, -0.5, 0.3), "m"));
+    let s = state(&r);
+    assert_eq!(status_of(&r, "near"), "FINISHED");
+    assert_eq!(s["mobileRobotPosition"]["localized"], true);
+    assert_eq!(
+        s["mobileRobotPosition"]["x"], 0.0,
+        "where it measures itself"
+    );
+    assert_eq!(s["lastNodeId"], "A");
+    assert!(errors(&r).iter().all(|e| e.0 != "LOCALIZATION_ERROR"));
+    send(&mut r, &order("o1", 0, &three()));
+    until(&mut r, "done", Robot::idle);
+    assert!(near(&r, 4.0, 4.0));
+}
+
+#[test]
+fn a_robot_that_knows_its_place_refuses_one_far_from_it() {
+    let mut r = robot("");
+    send(&mut r, &order("o1", 0, &three()));
+    until(&mut r, "moving", |r| r.v > 0.5);
+    let here = (r.x, 0.0, 0.0);
+    instant(&mut r, &initialize("moving", here, "m"));
+    assert_eq!(status_of(&r, "moving"), "FAILED");
+    until(&mut r, "done", Robot::idle);
+    r.tick(DT);
+    let facing = r.theta;
+    for (id, x, took) in [("near", 4.4, "FINISHED"), ("far", 7.0, "FAILED")] {
+        instant(&mut r, &initialize(id, (x, 4.0, facing), "m"));
+        assert_eq!(status_of(&r, id), took);
+        assert!(near(&r, 4.0, 4.0));
+        assert_eq!(state(&r)["mobileRobotPosition"]["localized"], true);
+    }
+    let mut half = initialize("half", (4.0, 4.0, 0.0), "m");
+    half["actionParameters"].as_array_mut().unwrap().pop();
+    instant(&mut r, &half);
+    assert_eq!(status_of(&r, "half"), "FAILED");
+}
+
 #[test]
 fn a_battery_drains_driving_and_fills_charging() {
     let mut r = robot("start_charge = 99.0\ncharge_per_second = 1.0\ndrain_per_metre = 0.5");

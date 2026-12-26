@@ -32,6 +32,8 @@ const ON_NODE_M: f64 = 0.05;
 const FACING_RAD: f64 = 0.01;
 /// The largest step in heading the robot drives through without stopping, rad.
 const SMOOTH_RAD: f64 = 0.02;
+/// How far off its heading an `initializePosition` may be, rad.
+const FINDS_ITSELF_WITHIN_RAD: f64 = std::f64::consts::FRAC_PI_4;
 /// Slowest it drives while it has somewhere to go, m/s.
 const CREEP_MPS: f64 = 0.05;
 /// It asks for more base with less than this left of it, m.
@@ -43,6 +45,7 @@ const TRANSFER_FAILED: &str = "TRANSFER_FAILED";
 const CHARGING_FAILED: &str = "CHARGING_FAILED";
 const BATTERY_LOW: &str = "BATTERY_LOW";
 const BATTERY_EMPTY: &str = "BATTERY_EMPTY";
+const NOT_LOCALIZED: &str = "LOCALIZATION_ERROR";
 const NOT_AVAILABLE: &str = "MOBILE_ROBOT_NOT_AVAILABLE";
 const INVALID_INSTANT_ACTION: &str = "INVALID_INSTANT_ACTION";
 
@@ -152,6 +155,9 @@ pub struct Robot {
     /// The `cancelOrder` actions under way.
     canceling: Vec<String>,
 
+    /// Whether the robot does not know where it is.
+    lost: bool,
+
     mode: OperatingMode,
     /// The mode that clears the order the robot is on its way to, which it does not
     /// report yet.
@@ -200,7 +206,7 @@ impl Robot {
             jobs: VecDeque::new(),
             action_states: Vec::new(),
             instant_action_states: Vec::new(),
-            errors: Vec::new(),
+            errors: config.start_lost.then(not_localized).into_iter().collect(),
             coming: VecDeque::new(),
             refusals: config.refuses.clone(),
             paused: false,
@@ -209,6 +215,7 @@ impl Robot {
             panel_holds: false,
             pause_changed_s: 0.0,
             canceling: Vec::new(),
+            lost: config.start_lost,
             mode: config.operating_mode,
             leaving_for: None,
             person_s: 0.0,
@@ -300,7 +307,11 @@ impl Robot {
         self.errors.retain(|e| {
             matches!(
                 e.error_type,
-                INVALID_INSTANT_ACTION | NOT_AVAILABLE | BATTERY_LOW | BATTERY_EMPTY
+                INVALID_INSTANT_ACTION
+                    | NOT_AVAILABLE
+                    | NOT_LOCALIZED
+                    | BATTERY_LOW
+                    | BATTERY_EMPTY
             ) || (!new && e.error_type == TRANSFER_FAILED)
         });
         self.order_update_id = order.order_update_id;
@@ -363,7 +374,7 @@ impl Robot {
             }
             None => first.node_id == self.last_node_id && self.since_last_node <= ON_NODE_M,
         };
-        if there {
+        if there && !self.lost {
             Ok(())
         } else {
             Err(refusal(
@@ -764,8 +775,59 @@ impl Robot {
                     .retain(|s| !s.action_status.ended());
                 ActionStatus::Finished
             }
+            ActionKind::InitializePosition => match self.find_itself(action) {
+                Ok(()) => ActionStatus::Finished,
+                Err(why) => self.refuse(action, why),
+            },
             ActionKind::Pick | ActionKind::Drop => ActionStatus::Failed,
         }
+    }
+
+    /// Checks the place an `initializePosition` gives against what the robot sees from
+    /// where it stands. A place near enough has it localized. It says where it measures
+    /// itself then, which is the place given to within what a person can point.
+    ///
+    /// # Errors
+    /// Why it does not take the place. A lost robot stays lost.
+    fn find_itself(&mut self, action: &Action) -> Result<(), String> {
+        let number = |key: &str| {
+            action
+                .parameter(key)
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::NAN)
+        };
+        let text = |key: &str| {
+            action
+                .parameter(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
+        if text("mapId") != self.config.start.map {
+            return Err(format!("the robot is not on map {}", text("mapId")));
+        }
+        if !self.stands() {
+            return Err("the robot is moving".to_owned());
+        }
+        let off = (number("x") - self.x).hypot(number("y") - self.y);
+        let turned = normalize_angle(number("theta") - self.theta).abs();
+        let near = off <= self.config.finds_itself_within_m && turned <= FINDS_ITSELF_WITHIN_RAD;
+        if !near {
+            return Err(if self.lost {
+                "the robot does not recognize the place".to_owned()
+            } else {
+                format!("the robot is {off:.2} m from there, turned {turned:.2} rad off")
+            });
+        }
+        self.lost = false;
+        self.clear_error(NOT_LOCALIZED);
+        // Under an order only the nodes traversed change it.
+        if self.idle() {
+            text("lastNodeId").clone_into(&mut self.last_node_id);
+            self.last_node_sequence_id = 0;
+            self.since_last_node = 0.0;
+            self.reached_at = [self.x, self.y];
+        }
+        Ok(())
     }
 
     fn instant(&mut self, action: &Action, status: ActionStatus) {
@@ -915,6 +977,7 @@ impl Robot {
     /// about to be, in a mode that runs none, or stopped by an error of its own.
     fn held(&self) -> bool {
         self.paused
+            || self.lost
             || self.stopping_for_pause()
             || !self.runs_orders()
             || self
@@ -1284,6 +1347,12 @@ impl Robot {
     /// The state message that carries `events`, read off the robot just now.
     #[must_use]
     pub fn state(&self, header: Header, events: Events) -> State {
+        // One that is lost says some place, which nobody may trust.
+        let (x, y, theta) = if self.lost {
+            (0.0, 0.0, 0.0)
+        } else {
+            (self.x, self.y, self.theta)
+        };
         let backwards = self.hand_to.is_none() && self.plans.front().is_some_and(|p| p.backwards);
         State {
             header,
@@ -1293,11 +1362,11 @@ impl Robot {
             },
             events,
             mobile_robot_position: MobileRobotPosition {
-                x: self.x,
-                y: self.y,
-                theta: self.theta,
+                x,
+                y,
+                theta,
                 map_id: self.config.start.map.clone(),
-                localized: true,
+                localized: !self.lost,
             },
             velocity: Velocity {
                 vx: if backwards { -self.v } else { self.v },
@@ -1325,6 +1394,15 @@ fn off_heading(at: &NodePosition, facing: f64) -> Option<f64> {
     let off = normalize_angle(at.theta? - facing);
     let allowed = at.allowed_deviation_theta.unwrap_or(0.0).max(FACING_RAD);
     (off.abs() > allowed).then_some(off)
+}
+
+fn not_localized() -> Error {
+    error(
+        NOT_LOCALIZED,
+        ErrorLevel::Fatal,
+        "the robot does not know where it is",
+        &[],
+    )
 }
 
 fn reported(action: &Action, action_status: ActionStatus) -> ActionState {

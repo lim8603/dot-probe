@@ -1027,7 +1027,8 @@ enum InterruptKind {
   // TaskFailed{error: "cancelled"}. A task the robot is not on is already gone.
   CANCEL_TASK = 1;
   // Stop now and abandon any task (TaskFailed{error: "emergency_stop"}). The robot
-  // reports an Emergency-grade alarm until it is released at the vehicle.
+  // reports an Emergency-grade alarm until a RELEASE_STOP or a person at the vehicle
+  // releases it.
   EMERGENCY_STOP = 2;
   // Hold still without leaving the task (an operator's pause; traffic holds a
   // robot by the release instead).
@@ -1075,16 +1076,20 @@ message InterruptAck {
   // with text whatever it is.
   //
   // SET_POSE: "pose_too_far" = the robot knows where it is and the place is too far
-  // from there, by its own measure; "pose_other_map" = not the map it uses;
+  // from there, or turned too far, by its own measure (`pose_off_mm` and
+  // `pose_off_mrad`); "pose_other_map" = not the map it uses;
   // "pose_while_driving"; "pose_not_supported" = its localization takes no place
   // from outside; "pose_invalid" = a field is missing or is no number.
   //
-  // RELEASE_STOP, what still keeps the robot stopped: "estop_input" = a wired
+  // RELEASE_STOP, what else keeps the robot stopped: "estop_input" = a wired
   // emergency stop; "hw_protective" = the hardware's protective stop; "fault" =
-  // anything else that is cleared at the robot.
+  // anything else that is cleared at the robot. Each counts until a person resets it
+  // there, a button already let go too.
   string reason = 3;
-  // "pose_too_far" only: how far the place is from where the robot is, mm.
+  // "pose_too_far" only, both together: how far the place is from where the robot is,
+  // mm, and how far its heading is from the robot's, mrad from 0 to 3142.
   optional uint32 pose_off_mm = 4;
+  optional uint32 pose_off_mrad = 5;
 }
 
 // A task the robot ended without completing it.

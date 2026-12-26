@@ -28,7 +28,7 @@ use crate::steer_check::{
     SteerCheck, SteerCheckReport, SteerCheckSpec, SteerOutcome, SteerUnconfirmed,
 };
 use crate::types::{
-    AlarmGrade, DriveMethod, KinematicsModel, RobotVelocity, VelocityCommand, Waypoint,
+    AlarmGrade, DriveMethod, KinematicsModel, Pose, RobotVelocity, VelocityCommand, Waypoint,
     WheelVelocities,
 };
 use crate::vibration_band::{BandCrossing, Crossing, Reach, held_below, out_of_bands};
@@ -314,6 +314,18 @@ pub(crate) enum ResetPhase {
     Requested,
 }
 
+/// What stops the robot fully beside a stop software asked for: each is let go at the
+/// robot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopCause {
+    /// A wired emergency stop.
+    EstopInput,
+    /// The protective stop of the hardware.
+    HwProtective,
+    /// Any other cause.
+    Fault,
+}
+
 /// How a person moves the robot off its path, as its wheels read it: less is the
 /// wheels' own rest, not a move.
 const MOVED_M: f64 = 0.01;
@@ -337,6 +349,12 @@ struct Hands {
     off_path: bool,
     /// People took the robot over, and it has not been back on automatic since.
     taken_over: bool,
+    /// The robot was found elsewhere than it was driven, and its path is not judged
+    /// from there yet.
+    carried: bool,
+    /// The pose is where a person says the robot is, or where it is carried past, not
+    /// where it was found: no path is judged by it.
+    unplaced: bool,
 }
 
 /// Who holds the robot still on its path. Each lets go of its own hold only.
@@ -409,6 +427,9 @@ pub struct RobotRuntime {
     pub(crate) pending_events: Vec<RuntimeEvent>,
     /// A person's alarm reset waits for the first safety cycle sampled after it.
     pub(crate) reset: ResetPhase,
+    /// The alarms that called for a full stop since the last reset settled, those gone
+    /// since too, beside software's own request and the latches.
+    stop_causes: ActiveAlarms,
     pub(crate) alarm_table: AlarmTable,
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
@@ -581,6 +602,7 @@ impl RobotRuntime {
             fleet_cap: (0, None),
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             reset: ResetPhase::Settled,
+            stop_causes: ActiveAlarms::NONE,
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
             pause: SafetyPause::default(),
@@ -652,8 +674,8 @@ impl RobotRuntime {
     /// Whether the robot holds its task but stands off the path it was given for it,
     /// moved there by a person: it stands until it is given another path, is put back
     /// on the one it holds, or its task ends. Judged as the operating switch comes
-    /// back to automatic and as more of the path is released, not while a person has
-    /// the robot. See ADR-018.
+    /// back to automatic, as the robot is found elsewhere than it was driven and as
+    /// more of the path is released, not while a person has the robot. See ADR-018.
     #[must_use]
     pub fn awaits_route(&self) -> bool {
         self.hands.off_path && self.current_task_id.is_some()
@@ -743,6 +765,25 @@ impl RobotRuntime {
     #[must_use]
     pub fn theta(&self) -> f64 {
         self.odometry.theta()
+    }
+
+    /// Moves the pose by what the wheels drifted, as the localization measured it.
+    /// The robot drives on from there.
+    pub fn correct_pose(&mut self, pose: Pose) {
+        self.odometry.reset_position(pose.x, pose.y, pose.theta);
+    }
+
+    /// Puts the robot at `pose`, where it did not drive by itself: carried there, or
+    /// its pose lost and found again. The path it holds is judged from there as after
+    /// a person moved it on manual, and it warns before it next sets off. Not `found`,
+    /// the pose is a person's word for where to look, or where it is as it is still
+    /// carried: the robot then stands, its path unjudged, until it is put where it was
+    /// found. See ADR-011 and ADR-018.
+    pub fn relocate(&mut self, pose: Pose, found: bool) {
+        self.odometry.reset_position(pose.x, pose.y, pose.theta);
+        self.hands.carried = true;
+        self.hands.unplaced = !found;
+        self.start_warning.warn_next();
     }
 
     #[must_use]
@@ -1292,6 +1333,7 @@ impl RobotRuntime {
         self.path_command = None;
         self.hands = Hands {
             taken_over: self.hands.taken_over,
+            unplaced: self.hands.unplaced,
             ..Hands::default()
         };
         self.path_from = (self.odometry.x(), self.odometry.y());
@@ -1375,8 +1417,37 @@ impl RobotRuntime {
             return;
         };
         self.latch_critical(alarms);
+        self.note_stop_causes(alarms);
         if self.stop_rises_to(due) {
             self.stop_and_latch(due);
+        }
+    }
+
+    fn note_stop_causes(&mut self, alarms: &ActiveAlarms) {
+        for code in alarms.iter() {
+            let own = [codes::ESTOP_REQUESTED, codes::STOP_LATCHED].contains(&code);
+            if !own && self.alarm_table.grade(code).is_full_stop() {
+                self.stop_causes.raise(code);
+            }
+        }
+    }
+
+    /// What keeps the robot stopped beside a stop software asked for, the worst to
+    /// walk up to first; `None` when nothing does. A cause that is gone counts until a
+    /// reset: whoever pressed the button on the robot lets it go there. See ADR-088.
+    #[must_use]
+    pub fn stopped_by(&self) -> Option<StopCause> {
+        if self.fault.is_clear() {
+            return None;
+        }
+        if self.stop_causes.contains(codes::INTERLOCK_ESTOP_INPUT) {
+            Some(StopCause::EstopInput)
+        } else if self.stop_causes.contains(codes::SAFETY_FIELD_HW_PROTECTIVE) {
+            Some(StopCause::HwProtective)
+        } else if !self.stop_causes.is_empty() || self.fault == RobotFaultState::Fault {
+            Some(StopCause::Fault)
+        } else {
+            None
         }
     }
 
@@ -1486,6 +1557,8 @@ impl RobotRuntime {
             false,
             &mut residual,
         );
+        self.stop_causes = ActiveAlarms::NONE;
+        self.note_stop_causes(&residual);
         match self.full_stop_due(&residual) {
             Some(RobotFaultState::EmergencyStop) => {
                 if estop {
@@ -2090,6 +2163,7 @@ impl RobotRuntime {
         let alarm = self.alarm_table.worst(&active);
         self.grade = alarm;
         self.brake_release_wanted = false;
+        self.note_stop_causes(&active);
         if let Some(due) = self.full_stop_due(&active) {
             self.latch_critical(&active);
             if self.stop_rises_to(due) {
@@ -2199,15 +2273,17 @@ impl RobotRuntime {
     fn slows_to_stand(&self) -> bool {
         !self.mode.is_automatic()
             || self.hands.off_path
+            || self.hands.unplaced
             || self.holds.fleet
             || self.holds.work
             || self.cancel_when_still.is_some()
     }
 
-    /// Judges where a person left the robot, once it is back on automatic, or as more
-    /// of the path it was moved off is released: on its path, or off it to wait for
-    /// another. Returns whether the path is the robot's to drive this tick; off
-    /// automatic it never is, and is judged in no way.
+    /// Judges where a person left the robot, once it is back on automatic, where it was
+    /// found after it was carried, or as more of the path it was moved off is
+    /// released: on its path, or off it to wait for another. Returns whether the path
+    /// is the robot's to drive this tick; off automatic, or not found yet, it never
+    /// is, and is judged in no way.
     fn has_path_back(&mut self) -> bool {
         let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
         if !self.mode.is_automatic() {
@@ -2217,8 +2293,13 @@ impl RobotRuntime {
             }
             return false;
         }
-        if std::mem::take(&mut self.hands.away) {
-            let moved = self.hands.off_path
+        if self.hands.unplaced {
+            return false;
+        }
+        let carried = std::mem::take(&mut self.hands.carried);
+        if std::mem::take(&mut self.hands.away) || carried {
+            let moved = carried
+                || self.hands.off_path
                 || self.hands.stood.is_some_and(|(sx, sy, st)| {
                     (x - sx).hypot(y - sy) > MOVED_M
                         || crate::kinematics::delta_theta(st, theta).abs() > MOVED_RAD
@@ -2248,8 +2329,10 @@ impl RobotRuntime {
         if self.cancel_after_turn.is_some() {
             // A cancel waits only for the turn: no leg is taken up meanwhile.
             let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
-            // Off automatic the turn is a person's to finish.
-            let by_hand = !self.mode.is_automatic() && velocity.is_stopped();
+            // Off automatic the turn is a person's to finish, and one the robot was
+            // carried out of has no end.
+            let by_hand =
+                (!self.mode.is_automatic() || self.hands.carried) && velocity.is_stopped();
             if by_hand || self.path_follower.turn_finished(x, y, theta) {
                 self.drop_task();
                 return true;
@@ -3114,6 +3197,39 @@ mod tests {
         assert!(!rt.active_alarms().contains(codes::STOP_LATCHED));
     }
 
+    /// A button pressed on the robot counts until a reset there, let go or not; a stop
+    /// software asked for is nobody's at the robot.
+    #[test]
+    fn what_stopped_the_robot_beside_software_is_known_until_a_reset() {
+        let mut rt = make_runtime();
+        tick_under(&mut rt, &[codes::ESTOP_REQUESTED]);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        for _ in 0..5 {
+            tick_under(&mut rt, &[codes::ESTOP_REQUESTED]);
+            assert_eq!(rt.stopped_by(), None);
+        }
+        for (code, cause) in [
+            (codes::SAFETY_FIELD_OVERSPEED, StopCause::Fault),
+            (codes::SAFETY_FIELD_HW_PROTECTIVE, StopCause::HwProtective),
+            (codes::INTERLOCK_ESTOP_INPUT, StopCause::EstopInput),
+        ] {
+            tick_under(&mut rt, &[codes::ESTOP_REQUESTED, code]);
+            tick_under(&mut rt, &[codes::ESTOP_REQUESTED]);
+            assert_eq!(rt.stopped_by(), Some(cause));
+        }
+        reset_under(&mut rt, &ActiveAlarms::NONE);
+        assert_eq!(rt.stopped_by(), None);
+        tick_under(&mut rt, &[codes::BMS_INTERNAL_FAULT]);
+        tick_under(&mut rt, &[]);
+        reset_under(&mut rt, &ActiveAlarms::NONE);
+        tick_under(&mut rt, &[]);
+        assert_eq!(
+            rt.stopped_by(),
+            Some(StopCause::Fault),
+            "for a restart to clear"
+        );
+    }
+
     /// A fault standing does not hide an emergency stop that comes after it.
     #[test]
     fn an_emergency_after_a_fault_raises_the_axis_to_an_emergency_stop() {
@@ -3251,6 +3367,36 @@ mod tests {
                 "cancelled first: {cancelled_first}"
             );
             assert_eq!(rt.run_state(), RobotRunState::Idle);
+        }
+    }
+
+    /// Carried off its path, the robot says so and stands; carried along it, it goes on
+    /// from there after a warning. Put where a person says it is, it does neither until
+    /// it is found.
+    #[test]
+    fn a_carried_robot_has_its_path_judged_from_where_it_is_found() {
+        for (found_at, off_path) in [
+            (Pose::new(5.0, 0.0, 0.0), false),
+            (Pose::new(5.0, 9.0, 0.0), true),
+        ] {
+            let mut rt = make_runtime();
+            let task = under_way(&mut rt, 0.5);
+            rt.relocate(Pose::new(2.0, 30.0, 1.0), false);
+            for _ in 0..200 {
+                rt.tick(20);
+            }
+            assert!(rt.stands() && !rt.awaits_route(), "nothing is judged yet");
+            assert_eq!(rt.current_task(), Some(task));
+            let stood = (rt.x(), rt.y());
+
+            rt.relocate(found_at, true);
+            for _ in 0..200 {
+                rt.tick(20);
+            }
+            assert_eq!(rt.awaits_route(), off_path, "from {stood:?}");
+            assert_eq!(rt.current_task(), Some(task));
+            let moved = (rt.x() - found_at.x).hypot(rt.y() - found_at.y);
+            assert_eq!(moved > 0.1, !off_path, "moved {moved} m");
         }
     }
 
