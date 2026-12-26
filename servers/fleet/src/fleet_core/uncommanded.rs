@@ -8,9 +8,11 @@
 //! with the alarm. A robot that does not say its mode says neither.
 
 use super::traffic::{said_next_for, said_speed};
+use super::world::joins_links;
 use super::{
-    AlarmCode, BTreeMap, FleetCore, HOLD_RESEND_EVERY_MS, Interrupt, InterruptIntent, LinkShape,
-    RobotInput, STANDING_MPS, TASK_MISMATCH_CODE, Uuid, alarm_params, stands_still,
+    AlarmCode, BTreeMap, ChargeStage, ENDED_TASK_GRACE_MS, FleetCore, HOLD_RESEND_EVERY_MS,
+    Interrupt, InterruptIntent, LinkShape, RobotInput, STANDING_MPS, TASK_MISMATCH_CODE, Uuid,
+    alarm_params, stands_still,
 };
 use crate::drive_shadow::ON_LINK_M;
 use crate::place_check::PlaceMotion;
@@ -48,6 +50,10 @@ const STANDS_AFTER_MS: u64 = 60_000;
 /// by, made between two reports of one that goes slower than it says it stands.
 const SET_RIGHT_M: f64 = 0.2;
 
+/// How far (m) a robot comes along its link between two looks that count as under way: past
+/// what the place of one that stands wavers by.
+const COMES_ALONG_M: f64 = 0.05;
+
 /// The watch on one robot with no order of the fleet's.
 #[derive(Debug, Clone)]
 pub(super) struct Uncommanded {
@@ -74,6 +80,12 @@ struct DrivesOut {
     along: f64,
     /// Until when (sim ms) it may still move for that.
     until: u64,
+    /// How far (m) along the link it was as it last counted as coming along; `None` before
+    /// its place was first seen on it.
+    came: Option<f64>,
+    /// Until when (sim ms) it may name the work with no person called; 0 before it came
+    /// along at all.
+    names_until: u64,
 }
 
 impl DrivesOut {
@@ -81,6 +93,11 @@ impl DrivesOut {
     /// its way to the end of the link it has time from now on; off that way, or off the
     /// work, what is left of the time to stand in. While its place does not tell it has the
     /// time the rest of the link takes at the speed it last said there.
+    ///
+    /// It names the work with cause while it comes along. Held up short of the end it has
+    /// [`STOPPING_GRACE_MS`] more; at the end, or off the way, what any has to let the work
+    /// go: to stand by the node with it is no way of driving out the link. One that sets
+    /// off from where it stands on a link stops there too, and has no cause to drive it out.
     fn takes(&mut self, input: &RobotInput, executing: Option<Uuid>, now: u64) {
         let stands_by = now + GRACE_MS;
         if executing != Some(self.task) {
@@ -93,9 +110,21 @@ impl DrivesOut {
         let (off, along) = self.link.place(x, y);
         if off > ON_LINK_M || along < self.along - MOVED_M {
             self.until = self.until.min(stands_by);
+            self.names_until = self.names_until.min(now + ENDED_TASK_GRACE_MS);
             return;
         }
         self.along = self.along.max(along);
+        let came = *self.came.get_or_insert(along);
+        if along - came >= COMES_ALONG_M && !joins_links(input) {
+            self.came = Some(along);
+            let at_the_end = self.link.length - along <= ON_LINK_M;
+            self.names_until = now
+                + if at_the_end {
+                    ENDED_TASK_GRACE_MS
+                } else {
+                    STOPPING_GRACE_MS
+                };
+        }
         let mps = said_speed(input).filter(|mps| *mps >= STANDING_MPS);
         let left_s = mps.map_or(0.0, |mps| (self.link.length - along).max(0.0) / mps);
         #[allow(
@@ -118,6 +147,8 @@ struct Seen {
 struct Moves {
     /// How long (sim ms) it has gone on for, and how far (m) by its speed.
     for_ms: u64,
+    /// For how much of that (sim ms) its place went on and it said that it drives.
+    said_ms: u64,
     far: f64,
     /// When (sim ms) it was last seen to.
     last: u64,
@@ -184,28 +215,31 @@ impl Uncommanded {
             return None;
         };
         let was = std::mem::replace(&mut seen.at, at);
-        let long = match motion {
-            PlaceMotion::Stands => {
-                let lately = |m: &&mut Moves| now.saturating_sub(m.last) < STANDS_AFTER_MS;
-                match self.moves.as_mut().filter(lately) {
-                    Some(moves) => moves.goes_on = false,
-                    None => self.starts_from(Some(at)),
-                }
-                return None;
+        if motion == PlaceMotion::Stands {
+            let lately = |m: &&mut Moves| now.saturating_sub(m.last) < STANDS_AFTER_MS;
+            match self.moves.as_mut().filter(lately) {
+                Some(moves) => moves.goes_on = false,
+                None => self.starts_from(Some(at)),
             }
-            PlaceMotion::Moves => MOVES_FOR_MS,
-            PlaceMotion::MovesUnsaid => MOVES_UNSAID_FOR_MS,
-        };
+            return None;
+        }
         let step = (at.0 - was.0, at.1 - was.1);
         let moves = self.moves.get_or_insert(Moves::from(now));
-        if moves.goes_on || step.0.hypot(step.1) < SET_RIGHT_M {
-            moves.for_ms += now.saturating_sub(moves.last);
-        } else {
+        // A small step after it stood is a move from here on: the time it stood is no part
+        // of it.
+        if moves.goes_on {
+            let ms = now.saturating_sub(moves.last);
+            moves.for_ms += ms;
+            if motion == PlaceMotion::Moves {
+                moves.said_ms += ms;
+            }
+        } else if step.0.hypot(step.1) >= SET_RIGHT_M {
             seen.from = (seen.from.0 + step.0, seen.from.1 + step.1);
         }
         (moves.last, moves.goes_on) = (now, true);
         let far = (at.0 - seen.from.0).hypot(at.1 - seen.from.1);
-        (far >= MOVED_M && moves.for_ms >= long).then_some(far)
+        let long = moves.said_ms >= MOVES_FOR_MS || moves.for_ms >= MOVES_UNSAID_FOR_MS;
+        (far >= MOVED_M && long).then_some(far)
     }
 
     /// Takes in that the robot, whose place does not tell, says it drives at `mps`, or that
@@ -236,6 +270,7 @@ impl Moves {
     const fn from(now: u64) -> Self {
         Self {
             for_ms: 0,
+            said_ms: 0,
             far: 0.0,
             last: now,
             goes_on: false,
@@ -248,8 +283,8 @@ impl FleetCore {
     /// a charge cycle or a move of the fleet's own, or work sent whose answer has not
     /// come. After a restart, work waiting for its robot to claim it counts too.
     ///
-    /// Work the fleet called off is no order once the cancel is out: the grace is what the
-    /// robot has to end it in. Nor is any for one that drives on without a word of it
+    /// Work the fleet called off, a drive to a charger too, is no order once the cancel is
+    /// out: the grace is what the robot has to end it in. Nor is any for one that drives on without a word of it
     /// ([`Self::drives_unsaid_for_long`]).
     fn has_order(&self, input: &RobotInput) -> bool {
         let robot = input.robot_id;
@@ -267,7 +302,9 @@ impl FleetCore {
                 .task_robot
                 .iter()
                 .any(|(task, to)| *to == robot && stands(*task))
-            || self.charge_assignments.contains_key(&robot)
+            || self.charge_assignments.get(&robot).is_some_and(|cycle| {
+                cycle.stage == ChargeStage::Releasing || stands(cycle.nav_task)
+            })
             || own_moves.any(|moves| moves.get(&robot).is_some_and(|own| stands(own.task)))
             || answers.any(|(_, to)| *to == robot)
             || self
@@ -306,6 +343,15 @@ impl FleetCore {
             self.uncommanded.remove(&robot);
         }
         stray
+    }
+
+    /// Whether `robot`, told to stop `task`, still drives out the link it was on then, so
+    /// that it names the work with cause.
+    pub(super) fn names_as_it_drives_out(&self, robot: Uuid, task: Uuid) -> bool {
+        let watch = self.uncommanded.get(&robot);
+        watch
+            .and_then(|watch| watch.drives_out.as_ref())
+            .is_some_and(|out| out.task == task && self.clock.sim_time_ms() < out.names_until)
     }
 
     /// Whether the alarm that `robot` moved with no order stands and the robot is not held for
@@ -424,6 +470,8 @@ impl FleetCore {
             link: link?.clone(),
             along: 0.0,
             until: 0,
+            came: None,
+            names_until: 0,
         })
     }
 

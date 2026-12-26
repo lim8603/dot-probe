@@ -495,7 +495,8 @@ impl FleetCore {
     /// the other half of taking a robot's report back (ADR-051). The same live
     /// task, or none: nothing to do. Work that ended: the robot is told to stop,
     /// once, and one heard keeping it past [`ENDED_TASK_GRACE_MS`] is for a
-    /// person. A task the fleet does not hold, or one pinned to another robot:
+    /// person, unless it drives out the link it was on
+    /// ([`Self::names_as_it_drives_out`]). A task the fleet does not hold, or one pinned to another robot:
     /// a person's (`robot_task_mismatch`); the robot stays out of assignment
     /// while it reports a task.
     ///
@@ -547,7 +548,10 @@ impl FleetCore {
                     let since = told.since;
                     let grace = self.stop_grace_ms(robot_id, task);
                     match since {
-                        Some(since) if now_ms.saturating_sub(since) > grace => {
+                        Some(since)
+                            if now_ms.saturating_sub(since) > grace
+                                && !self.names_as_it_drives_out(robot_id, task) =>
+                        {
                             (Some("ended_kept"), None)
                         }
                         _ => (None, None),
