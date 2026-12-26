@@ -106,6 +106,29 @@ async fn the_previous_versions_statements_still_run_on_a_ledger_this_build_migra
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A fleet from before a stop could be one robot's reads the last one alone, and one from
+/// before an order's destination could change delivers to the first. Neither may take this
+/// ledger over; this build reads it.
+#[tokio::test]
+async fn a_fleet_that_would_misread_the_stops_or_the_orders_is_kept_off() {
+    use probe_fleet_server::ledger::Compat;
+
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    let needs: i64 = sqlx::query_scalar("SELECT min_reader FROM ledger.compat")
+        .fetch_one(ledger.pool())
+        .await
+        .unwrap();
+    let reads = ledger.compat().await.unwrap();
+    ledger.pool().close().await;
+    scratch.drop_now().await;
+    let knows_both = 26;
+    assert!(needs >= knows_both, "{needs}");
+    assert_eq!(reads, Compat::Readable);
+}
+
 /// Terms short enough for a test: the lease lasts one second.
 fn quick_terms() -> probe_fleet_server::lease::LeaseTerms {
     probe_fleet_server::lease::LeaseTerms::for_ttl(std::time::Duration::from_secs(1))

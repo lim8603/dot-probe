@@ -162,6 +162,7 @@ fn stored_stops(latch: &EstopLatch) -> Stored {
         cause: stop.cause.clone(),
         since_ms: stop.since_ms,
         released: stop.released.clone(),
+        robots: stop.robots.clone(),
     });
     Stored {
         stops: stops.collect(),
@@ -329,6 +330,12 @@ impl Bench {
     /// to it. The steps and their order are the server's own at a boot and an
     /// `InitFleet`, with the fleet ticking between them.
     async fn start_fleet(&mut self) {
+        self.start_fleet_and(None).await;
+    }
+
+    /// [`Self::start_fleet`]; with `early` the stored emergency stops are read before the
+    /// fleet knows of any robot, and `early` is done to them then.
+    async fn start_fleet_and(&mut self, early: Option<&dyn Fn(&EstopLatch)>) {
         assert!(self.run.is_none(), "one fleet at a time");
         self.log.note("--- the fleet starts");
         let mut fleet = FleetRuntime::new(
@@ -349,6 +356,10 @@ impl Bench {
         fleet.retire_on_commit();
         self.run = Some(Run { fleet, host });
         self.tick().await;
+        if let Some(early) = early {
+            early(&self.read_stops());
+            self.tick().await;
+        }
 
         self.fleet().ready_for_service().expect("takes a solution");
         self.name_robots();
@@ -368,13 +379,19 @@ impl Bench {
         self.fleet().apply_policy(policy);
         self.tick().await;
         self.fleet().begin_service(SOLUTION).expect("serves");
-        if stops_to_read {
+        if stops_to_read && early.is_none() {
             Box::pin(self.pass(STOPS_READ_AFTER)).await;
-            let stops = std::mem::take(&mut self.stops);
-            let latch = self.fleet().estop_latch();
-            latch.restore(stops);
-            latch.mark_read();
+            self.read_stops();
         }
+    }
+
+    /// Has the fleet read the stops its database holds.
+    fn read_stops(&mut self) -> Arc<EstopLatch> {
+        let stops = std::mem::take(&mut self.stops);
+        let latch = self.fleet().estop_latch();
+        latch.restore(stops);
+        latch.mark_read();
+        latch
     }
 
     /// Hands the fleet the roster of the solution.

@@ -11,7 +11,7 @@ use axum::response::{IntoResponse as _, Response};
 use uuid::Uuid;
 
 use super::{WsState, administrator_required, refuse, token_refused, with_cors};
-use crate::estop_latch::{LatchCause, Person, ResumeRefused, StopScope};
+use crate::estop_latch::{LatchCause, Person, ReleaseRefused, ResumeRefused, StopScope};
 use crate::estop_live::{ReleaseEstop, RobotStopped};
 use crate::message_codes as codes;
 use probe_rest::ErrorBody;
@@ -91,16 +91,17 @@ pub(super) async fn release_handler(
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string())),
     };
     let released = state.run.estop_latch.release(stop, by.clone());
-    match released {
+    let (status, code, e) = match released {
         Ok(()) => {
             tracing::warn!(?stop, sub = %by.sub, role = %by.role, "emergency stop released");
-            with_cors(StatusCode::OK.into_response())
+            return with_cors(StatusCode::OK.into_response());
         }
-        Err(e) => refuse(
-            StatusCode::CONFLICT,
-            ErrorBody::coded(codes::NO_ESTOP_LATCHED, e.to_string()),
-        ),
-    }
+        Err(e @ ReleaseRefused::NotEngaged) => (StatusCode::CONFLICT, codes::NO_ESTOP_LATCHED, e),
+        Err(e @ ReleaseRefused::Unread) => {
+            (StatusCode::SERVICE_UNAVAILABLE, codes::ESTOP_UNREAD, e)
+        }
+    };
+    refuse(status, ErrorBody::coded(code, e.to_string()))
 }
 
 /// `POST /estop/resume` — lets the robots of every released stop go on, each when it finds it

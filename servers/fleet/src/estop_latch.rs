@@ -193,6 +193,9 @@ pub struct Stop {
     pub since_ms: u64,
     /// Who released it; `None` while it is in force.
     pub released: Option<Deed>,
+    /// The robots of the fleet since it was set, by this run or one before; empty on a stop
+    /// of one robot. Each may stand by it, also one this run has not been named yet.
+    pub robots: BTreeSet<Uuid>,
     /// Its place among the stops this run knows of, from 1: the later the higher.
     number: u64,
 }
@@ -229,6 +232,8 @@ pub struct LatchState {
     /// The last resume.
     pub resumed: Option<Deed>,
     /// The robots resumed and not seen free of the stop since, each with that stop's number.
+    /// One that never comes back stays here, and holds up nobody: the next stop of it ends
+    /// that, as its going on does.
     owed: BTreeMap<Uuid, u64>,
     /// The number of the last stop.
     last: u64,
@@ -278,12 +283,36 @@ impl LatchState {
         self.last += 1;
         self.last
     }
+
+    /// Notes that each stop of the whole fleet is one of `robots` too, and returns the change
+    /// to keep, if any.
+    fn reach(&mut self, robots: &BTreeSet<Uuid>) -> Option<LatchWrite> {
+        let mut stops = Vec::new();
+        let mut reached = BTreeSet::new();
+        for stop in &mut self.stops {
+            if stop.scope == StopScope::Fleet && !robots.is_subset(&stop.robots) {
+                reached.extend(robots.difference(&stop.robots));
+                stop.robots.extend(robots);
+                stops.push(stop.id);
+            }
+        }
+        (!stops.is_empty()).then(|| LatchWrite::Reached {
+            stops,
+            robots: reached.into_iter().collect(),
+        })
+    }
 }
 
-/// No stop is in force, or not the one named.
+/// Why nothing is released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("no emergency stop is latched")]
-pub struct NotEngaged;
+pub enum ReleaseRefused {
+    /// No stop is in force, or not the one named.
+    #[error("no emergency stop is latched")]
+    NotEngaged,
+    /// None that this run knows of, and the stored stops are not read yet.
+    #[error("the stored emergency stops are not read yet")]
+    Unread,
+}
 
 /// Why the fleet is not resumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -302,6 +331,11 @@ pub enum ResumeRefused {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LatchWrite {
     Stopped(Stop),
+    /// These stops are those robots' too.
+    Reached {
+        stops: Vec<Uuid>,
+        robots: Vec<Uuid>,
+    },
     Released {
         stops: Vec<Uuid>,
         by: Deed,
@@ -319,6 +353,7 @@ pub enum LatchWrite {
 /// What a person or a solution did, for the operations history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LatchAct {
+    /// The stop as it is set, or with another person who stopped what it stops already.
     Stopped(Stop),
     /// The stop as it is released, with who released it.
     Released(Stop),
@@ -345,6 +380,7 @@ pub struct StoredStop {
     pub cause: LatchCause,
     pub since_ms: u64,
     pub released: Option<Deed>,
+    pub robots: BTreeSet<Uuid>,
 }
 
 /// The stops, shared by the fast path, every robot actor, the tick and the REST
@@ -450,7 +486,11 @@ impl EstopLatch {
 
     /// Notes that `robot` is one of the fleet's.
     pub fn add_robot(&self, robot: Uuid) {
+        let mut state = self.lock();
         lock(&self.robots).insert(robot);
+        if let Some(reached) = state.reach(&BTreeSet::from([robot])) {
+            self.keep(reached);
+        }
     }
 
     /// Whether `robot` is one of the fleet's.
@@ -460,13 +500,26 @@ impl EstopLatch {
     }
 
     /// Sets a stop, and returns its id and whether it is new: one of the same scope in
-    /// force already stands as it is, with its first cause.
+    /// force already stands as it is, with its first cause. Another person who stops it is
+    /// told to the history with that stop.
     pub fn stop(&self, scope: StopScope, cause: LatchCause, by: StoppedBy) -> (Uuid, bool) {
         let mut state = self.lock();
         let same = state.in_force().find(|stop| stop.scope == scope);
         if let Some(stop) = same {
+            if by.kind == StopActorKind::Person && by != stop.by {
+                let joined = Stop {
+                    by,
+                    cause,
+                    ..stop.clone()
+                };
+                lock(&self.acts).push(LatchAct::Stopped(joined));
+            }
             return (stop.id, false);
         }
+        let robots = match scope {
+            StopScope::Fleet => lock(&self.robots).clone(),
+            StopScope::Robot(_) => BTreeSet::new(),
+        };
         let stop = Stop {
             id: Uuid::new_v4(),
             scope,
@@ -474,6 +527,7 @@ impl EstopLatch {
             cause,
             since_ms: now_ms(),
             released: None,
+            robots,
             number: state.next_number(),
         };
         let id = stop.id;
@@ -488,8 +542,8 @@ impl EstopLatch {
     /// explicit act. Nobody moves for it.
     ///
     /// # Errors
-    /// [`NotEngaged`] when none such is in force.
-    pub fn release(&self, id: Option<Uuid>, by: Person) -> Result<(), NotEngaged> {
+    /// Why not: see [`ReleaseRefused`].
+    pub fn release(&self, id: Option<Uuid>, by: Person) -> Result<(), ReleaseRefused> {
         let mut state = self.lock();
         let deed = Deed {
             by,
@@ -504,7 +558,11 @@ impl EstopLatch {
             }
         }
         if stops.is_empty() {
-            return Err(NotEngaged);
+            return Err(if self.is_unread() {
+                ReleaseRefused::Unread
+            } else {
+                ReleaseRefused::NotEngaged
+            });
         }
         state.released = Some(deed.clone());
         self.keep(LatchWrite::Released { stops, by: deed });
@@ -512,7 +570,8 @@ impl EstopLatch {
     }
 
     /// Lets the robots of every released stop go on, on a person's explicit act. A robot
-    /// whose own stop is still in force stands on, and keeps nobody else from going.
+    /// whose own stop is still in force stands on, and keeps nobody else from going. One the
+    /// fleet has not been named yet goes on once it comes, if it stands by one of them.
     ///
     /// # Errors
     /// Why not: see [`ResumeRefused`].
@@ -528,7 +587,11 @@ impl EstopLatch {
                 ResumeRefused::NotReleased
             });
         }
-        let robots = lock(&self.robots).clone();
+        let mut robots = lock(&self.robots).clone();
+        for stop in &state.stops {
+            robots.extend(&stop.robots);
+            robots.extend(stop.scope.robot());
+        }
         let mut owed = Vec::new();
         for robot in robots {
             if let Stage::Released(number) = state.stage_of(robot) {
@@ -579,11 +642,16 @@ impl EstopLatch {
                 cause: stop.cause,
                 since_ms: stop.since_ms,
                 released: stop.released,
+                robots: stop.robots,
                 number,
             });
         }
         earlier.append(&mut state.stops);
         state.stops = earlier;
+        let robots = lock(&self.robots).clone();
+        if let Some(reached) = state.reach(&robots) {
+            self.keep(reached);
+        }
         for robot in stored.owed {
             let number = state.next_number();
             state.owed.entry(robot).or_insert(number);

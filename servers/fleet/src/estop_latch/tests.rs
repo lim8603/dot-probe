@@ -39,6 +39,7 @@ fn stored(scope: StopScope, released: Option<Deed>) -> Stored {
             cause: LatchCause::Unknown,
             since_ms: 7,
             released,
+            robots: BTreeSet::from([A, B]),
         }],
         ..Stored::default()
     }
@@ -101,9 +102,10 @@ fn a_release_ends_the_stop_and_only_the_resume_the_hold() {
     assert_eq!(latch.stage_of(A), Stage::Stopped(1));
     assert_eq!(latch.resume(admin()), Err(ResumeRefused::NotReleased));
 
-    assert_eq!(latch.release(Some(Uuid::nil()), admin()), Err(NotEngaged));
+    let none = Err(ReleaseRefused::NotEngaged);
+    assert_eq!(latch.release(Some(Uuid::nil()), admin()), none);
     latch.release(Some(id), admin()).expect("in force");
-    assert_eq!(latch.release(None, admin()), Err(NotEngaged), "already");
+    assert_eq!(latch.release(None, admin()), none, "already");
     assert!(!latch.is_engaged());
     assert_eq!(latch.stage_of(A), Stage::Released(1));
     assert!(latch.holds() && latch.holds_robot(A));
@@ -245,6 +247,7 @@ fn every_change_is_kept_in_order() {
                 ("resumed", stops)
             }
             LatchWrite::WentOn(robot) => ("went on", vec![robot]),
+            LatchWrite::Reached { .. } => panic!("no robot came"),
         });
         latch.kept(number);
     }
@@ -278,4 +281,43 @@ fn what_was_done_is_told_once() {
         .collect();
     assert_eq!(told, ["fleet", "robot", "released", "released", "resumed"]);
     assert_eq!(latch.take_acts(), []);
+}
+
+/// A robot's own stop is released and resumed before the robot is one of the fleet's, as when
+/// a restarted fleet has read its stops and no roster yet: once it is, it is still to go on.
+#[test]
+fn a_robot_that_comes_after_the_resume_is_still_to_go_on() {
+    let latch = EstopLatch::default();
+    latch.restore(stored(StopScope::Robot(A), None));
+    latch.release(None, admin()).unwrap();
+    latch.resume(admin()).unwrap();
+    latch.add_robot(A);
+    latch.add_robot(B);
+    assert_eq!(latch.stage_of(A), Stage::Resumed(1));
+    assert_eq!(latch.stage_of(B), Stage::Clear);
+}
+
+/// Another person who stops what is stopped already is told to the history with that stop. The
+/// one who set it, pressing again, is not.
+#[test]
+fn everyone_who_stops_is_told() {
+    let latch = latch();
+    let first = stop_one(&latch, A);
+    stop_one(&latch, A);
+    let another = Person {
+        sub: "u2".into(),
+        role: "operator".into(),
+    };
+    let (cause, by) = (LatchCause::RobotStoppedByPerson, another.into());
+    let (id, new) = latch.stop(StopScope::Robot(A), cause, by);
+    assert_eq!((id, new), (first, false));
+    let told: Vec<_> = latch
+        .take_acts()
+        .into_iter()
+        .map(|act| match act {
+            LatchAct::Stopped(stop) => (stop.id, stop.by.sub.unwrap()),
+            act => panic!("{act:?}"),
+        })
+        .collect();
+    assert_eq!(told, [(first, "u1".to_owned()), (first, "u2".to_owned())]);
 }
