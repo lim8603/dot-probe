@@ -4,13 +4,20 @@
 use super::{
     BTreeMap, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport,
     FleetCore, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure, HashSet,
-    HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, MissionId, NAVIGATE, OrderId,
-    OrderIntent, OrderStatusReport, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect,
-    RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState,
-    TransferDirection, Uuid,
+    HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, Interrupt, InterruptIntent,
+    Mission, MissionId, NAVIGATE, OrderId, OrderIntent, OrderStatusReport, PayloadJudgement,
+    PayloadPlace, ProbeEvent, Redirect, RobotFaultState, RobotInput, RobotTaskEvent, Settlement,
+    StepKind, Task, TaskId, TaskState, TransferDirection, Uuid,
 };
 
 impl FleetCore {
+    /// Has held `mission` be held for `cause` instead.
+    #[cfg(test)]
+    pub(crate) fn hold_for(&mut self, mission: Uuid, cause: EndReason) {
+        let hold = self.held.get_mut(&MissionId::from_uuid(mission));
+        hold.expect("it is held").cause = cause;
+    }
+
     /// The missions held because their robot may carry the payload.
     #[must_use]
     pub fn held(&self) -> &BTreeMap<MissionId, Hold> {
@@ -54,11 +61,16 @@ impl FleetCore {
         // Its order not wanted any more, one whose payload the upstream gave another
         // destination ends the way it was held for as well.
         let wound_up = self.winding_up.get(&mission_id).cloned();
+        let given = wound_up.is_some();
         let before = redirect.map(|r| r.hold).or(wound_up);
-        // Nor is it wanted any more for having been sent on, by the upstream or a person.
-        let withdrawn = before
-            .as_ref()
-            .is_some_and(|hold| hold.withdrawn || hold.cause == EndReason::UpstreamCancel);
+        // Nor is it wanted any more for having been sent on, by the upstream or a person. One
+        // whose withdrawal was refused is wanted still, whatever stops it.
+        let withdrawn = before.as_ref().is_some_and(|hold| {
+            hold.withdrawn || hold.cause == EndReason::UpstreamCancel && !hold.waits_for_place()
+        });
+        // Where its payload goes is said for as long as nothing new takes the work away.
+        let place_given = outcome == HeldOutcome::MissionFailed
+            && (given || before.as_ref().is_some_and(|hold| hold.place_given));
         let (cause, outcome) = match before {
             Some(hold) if outcome == HeldOutcome::MissionFailed => {
                 // One that waited for where its payload is to go waits for that again.
@@ -90,6 +102,7 @@ impl FleetCore {
                 since_ms: self.clock.sim_time_ms(),
                 resumable: false,
                 withdrawn,
+                place_given,
                 word_to_come: false,
             },
         );
@@ -101,6 +114,48 @@ impl FleetCore {
         self.report_held(&external_id, order_id, cause, place);
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
+    }
+
+    /// Holds each mission whose robot has its payload aboard, or may, and people took off the
+    /// roster and is not heard any more ([`Self::is_gone`]). It would wait for that robot for
+    /// good, and keep the others off its way; held, a person settles where the payload is, or
+    /// has the work go on once the robot is back. Held as work a robot came back without is.
+    /// Returns the cancels to deliver.
+    pub(super) fn hold_work_of_robots_gone(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> Vec<InterruptIntent> {
+        if self.taken_off.is_empty() {
+            return Vec::new();
+        }
+        let input_of = |robot: Uuid| inputs.iter().find(|i| i.robot_id == robot);
+        let work = self.missions.iter().filter(|m| !m.state().is_terminal());
+        let work = work.map(Mission::id).filter(|m| {
+            !self.held.contains_key(m)
+                && !self.withdrawn.contains_key(m)
+                && self
+                    .mission_robot
+                    .get(m)
+                    .is_some_and(|robot| self.is_gone(*robot, input_of(*robot)))
+        });
+        let work: Vec<MissionId> = work.collect();
+        let mut interrupts = Vec::new();
+        for mission in work {
+            let (cause, outcome) = (EndReason::RestoredUnclaimed, HeldOutcome::MissionFailed);
+            let Some(pairs) = self.try_hold(mission, cause, outcome) else {
+                continue;
+            };
+            tracing::warn!(%mission, "a robot taken off the roster is not heard any more: the payload it may carry is for a person to see to");
+            interrupts.extend(
+                pairs
+                    .into_iter()
+                    .map(|(robot_id, task_id)| InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::CancelTask { task_id },
+                    }),
+            );
+        }
+        interrupts
     }
 
     /// The robot that carries, or may carry, the payload of `mission`, with whether it is
@@ -252,6 +307,7 @@ impl FleetCore {
                     since_ms,
                     resumable: false,
                     withdrawn: false,
+                    place_given: false,
                     word_to_come: false,
                 },
             );
@@ -301,7 +357,7 @@ impl FleetCore {
                     place: (&hold.place).into(),
                     since_ms: hold.since_ms,
                     resumable: hold.resumable,
-                    can_resume: hold.outcome == HeldOutcome::MissionFailed,
+                    can_resume: hold.may_go_on(),
                     can_redirect: self.redirect_leg(*mission).is_some(),
                 })
             })
@@ -337,11 +393,14 @@ impl FleetCore {
     }
 
     /// A person has a held mission go on: the same robot carries on from the leg that
-    /// stopped. Returns the robot, whose circuit breaker the caller clears.
+    /// stopped. An order not wanted any more goes on where the upstream has said since that
+    /// its payload goes, and ends there as it would have when it was held. Returns the
+    /// robot, whose circuit breaker the caller clears.
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held;
-    /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue.
+    /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue, with no
+    /// word since of where its payload goes.
     pub fn resume_held(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
         let robot = self.go_on(mission)?;
         // To its own destination, whatever was to stop it before.
@@ -354,15 +413,12 @@ impl FleetCore {
         let Some(first) = missions.first() else {
             return Err(HoldError::NotHeld);
         };
-        if missions
-            .iter()
-            .any(|m| self.held[m].outcome != HeldOutcome::MissionFailed)
-        {
+        if missions.iter().any(|m| !self.held[m].may_go_on()) {
             return Err(HoldError::NotResumable);
         }
         let robot = self.held[first].robot;
         let order_id = self.order_of_mission(mission).map(OrderId::from_uuid);
-        self.run_again(&missions);
+        self.go_on_to_the_place_given(&missions);
         if let Some(order_id) = order_id {
             self.report_running_again(order_id);
         }
@@ -370,31 +426,49 @@ impl FleetCore {
         Ok(robot)
     }
 
-    /// Put held missions back to work: out of `held`, and every task not done
-    /// back to `Pending` for the same robot.
-    pub(super) fn run_again(&mut self, missions: &[MissionId]) {
-        let mut spent = Vec::new();
-        for &mission_id in missions {
-            self.held.remove(&mission_id);
-            let Some(mission) = self.missions.of_id_mut(mission_id) else {
-                continue;
-            };
-            let stopped: Vec<TaskId> = mission
-                .dag()
-                .tasks()
-                .iter()
-                .filter(|t| t.state() != TaskState::Completed)
-                .map(Task::id)
-                .collect();
-            for task_id in stopped {
-                if let Some(task) = mission.dag_mut().task_mut(task_id) {
-                    task.go_again();
-                }
-                spent.push(task_id.as_uuid());
+    /// [`Self::run_again`] to where the payloads of `missions` go. An order not wanted any
+    /// more still ends as it would have: [`Self::winding_up`] keeps that.
+    pub(super) fn go_on_to_the_place_given(&mut self, missions: &[MissionId]) {
+        for mission in missions {
+            if let Some(hold) = self.held.get(mission)
+                && hold.outcome != HeldOutcome::MissionFailed
+            {
+                self.winding_up.insert(*mission, hold.clone());
             }
         }
-        for task in spent {
-            self.forget_task_notes(task);
+        self.run_again(missions);
+    }
+
+    /// Put held missions back to work: out of `held`, and every task not done
+    /// back to `Pending` for the same robot.
+    ///
+    /// A drive that went out goes out again under a new name. The robot may have come to its
+    /// end as it was stopped, and says so late, or lists it as done for good; it stands
+    /// elsewhere since. Any other step keeps its name: a payload picked up or put down, or
+    /// work done, is so whenever the robot says it, and is not to be done twice.
+    fn run_again(&mut self, missions: &[MissionId]) {
+        for &mission in missions {
+            self.held.remove(&mission);
+            let tasks = self.missions.of_id(mission).map(|m| m.dag().tasks());
+            let tasks = tasks.into_iter().flatten();
+            let stopped: Vec<(TaskId, Option<Task>)> = tasks
+                .filter(|t| t.state() != TaskState::Completed)
+                .map(|t| {
+                    let went_out = t.state() != TaskState::Pending || t.attempt() > 1;
+                    let anew = went_out && t.task_type() == NAVIGATE;
+                    (t.id(), anew.then(|| t.anew()))
+                })
+                .collect();
+            for (task, anew) in stopped {
+                self.forget_task_notes(task.as_uuid());
+                if let Some(anew) = anew {
+                    self.replace_task(mission, task, anew);
+                } else if let Some(mission) = self.missions.of_id_mut(mission)
+                    && let Some(task) = mission.dag_mut().task_mut(task)
+                {
+                    task.go_again();
+                }
+            }
         }
     }
 
@@ -551,19 +625,14 @@ impl FleetCore {
         place: PayloadPlace,
         delivered: bool,
     ) {
-        let Hold {
-            outcome,
-            cause,
-            robot,
-            withdrawn,
-            ..
-        } = self.held[&missions[0]];
-        let outcome = if self.held[&missions[0]].waits_for_place() {
+        let hold = &self.held[&missions[0]];
+        let (robot, reason) = (hold.robot, hold.end_reason());
+        let outcome = if hold.waits_for_place() {
             HeldOutcome::Cancelled {
                 stage: CancelKind::InFlight,
             }
         } else {
-            outcome
+            hold.outcome
         };
         for mission in missions {
             self.held.remove(mission);
@@ -571,10 +640,8 @@ impl FleetCore {
         let ending = Ending {
             reason: Some(if delivered {
                 EndReason::SettledByPerson
-            } else if withdrawn {
-                EndReason::UpstreamCancel
             } else {
-                cause
+                reason
             }),
             place,
             equipment: None,

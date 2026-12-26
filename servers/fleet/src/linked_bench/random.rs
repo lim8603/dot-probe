@@ -413,7 +413,7 @@ impl Play {
                     Event::Submit(order) => self.bench.submit(*order),
                     Event::Withdraw(number) => self.withdraw_one(number),
                     Event::SendElsewhere(number, place) => {
-                        self.send_one_elsewhere(number, place).await;
+                        self.send_one_elsewhere(number, place);
                     }
                     Event::CutFleet(place, gone) => armed = Some((place, gone, clock::now())),
                     Event::LoseReach(robot, time) => {
@@ -582,7 +582,7 @@ impl Play {
 
     /// Not to where the payload comes from: the witness could not tell that it was fetched
     /// there from that it was brought there.
-    async fn send_one_elsewhere(&mut self, number: usize, place: usize) {
+    fn send_one_elsewhere(&mut self, number: usize, place: usize) {
         let open = self.bench.ledger.under_way(&[]);
         let open: Vec<(String, String)> = open
             .iter()
@@ -598,7 +598,7 @@ impl Play {
         let (order, from) = &open[number % open.len()];
         let to = self.places[place % self.places.len()].clone();
         if to != *from {
-            let _ = self.bench.send_elsewhere(order, &to).await;
+            let _ = self.bench.send_elsewhere(order, &to);
         }
     }
 

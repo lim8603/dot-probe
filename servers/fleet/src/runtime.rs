@@ -135,6 +135,11 @@ pub trait DispatchGate: Send {
         false
     }
 
+    /// Whether the ledger holds `order` as it was last handed over.
+    fn holds(&self, _order: Uuid) -> bool {
+        self.keeps_up()
+    }
+
     /// The orders among `stamps` whose rows [`settle`](Self::settle) is to be
     /// handed: every one, unless the gate remembers the stamp each order was
     /// last handed over under and asks only for those that moved.
@@ -2479,12 +2484,13 @@ impl FleetRuntime {
         self.core.change_priority(order, to, by, request)
     }
 
-    /// Change where an order takes its payload. One that was held goes on by it, and its
-    /// robot's circuit breaker is cleared. See [`FleetCore::change_destination`].
+    /// Change where an order takes its payload. A robot on its way with it turns off once the
+    /// ledger holds the change, and a circuit breaker that tripped stands: the upstream is
+    /// not the person who has seen to the robot. See [`FleetCore::change_destination`].
     ///
     /// # Errors
     /// See [`crate::fleet_core::DestinationRefusal`].
-    pub async fn change_destination(
+    pub fn change_destination(
         &mut self,
         order: &crate::fleet_core::OrderKey,
         to: &str,
@@ -2493,9 +2499,7 @@ impl FleetRuntime {
         self.tell_awaited_answers();
         let inputs = self.robot_states();
         let change = self.core.change_destination(order, to, request, &inputs)?;
-        if let Some(robot) = change.went_on {
-            self.reset_breaker(robot).await;
-        }
+        self.core.turn_once_written(change.order);
         Ok(change)
     }
 
@@ -4342,6 +4346,7 @@ impl FleetRuntime {
         } else {
             self.core.order_ledger_rows_of(&inputs, &wanted)
         };
+        self.core.note_turns_handed_over();
         crate::fleet_core::LedgerOffer {
             stamps,
             rows,
@@ -4611,6 +4616,7 @@ impl FleetRuntime {
         self.tell_awaited_answers();
         self.judge_stops(&inputs);
         self.let_go_unserved();
+        self.tell_turns_written(ledger.as_deref());
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();
@@ -4682,6 +4688,17 @@ impl FleetRuntime {
             allocations: decision.allocations,
             dispatched,
             missions_completed,
+        }
+    }
+
+    /// Tells the core which orders sent elsewhere the ledger holds by now; every one where
+    /// there is no ledger to hold them.
+    fn tell_turns_written<G: DispatchGate>(&mut self, ledger: Option<&G>) {
+        if let Some(ledger) = ledger {
+            self.core.note_turns_written(|order| ledger.holds(order));
+        } else {
+            self.core.note_turns_handed_over();
+            self.core.note_turns_written(|_| true);
         }
     }
 
@@ -8250,6 +8267,32 @@ mod tests {
             .settle_held(mission, &crate::payload_hold::Settlement::Unknown)
             .expect("held");
         assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
+    }
+
+    /// A tripped breaker is a person's to clear: a new destination has it stand, whatever its
+    /// order was held for.
+    #[tokio::test]
+    async fn a_new_destination_leaves_the_robots_breaker() {
+        use crate::payload_hold::EndReason;
+
+        for held_for in [EndReason::CircuitBreaker, EndReason::DeadlineExceeded] {
+            let (mut core, _host, carrier, mission) = crate::fleet_core::tests::held_transport();
+            core.hold_for(mission, held_for);
+            let order = core.order_of_mission(mission).expect("its order");
+            let mut runtime = runtime();
+            *runtime.core = core;
+            runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+                StubAdapterConfig::new(carrier, nav_caps(), 7),
+            ))));
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+            let (tx, mut rx) = mpsc::channel(4);
+            runtime.handles[0].command_tx = tx;
+
+            let key = crate::fleet_core::OrderKey::Id(order);
+            let change = runtime.change_destination(&key, "A", Some("r-1"));
+            assert!(change.expect("taken").changed);
+            assert!(rx.try_recv().is_err(), "{held_for:?}: nothing is sent");
+        }
     }
 
     /// A robot whose place is not believed until a person has seen to it.

@@ -2056,9 +2056,10 @@ mod tests {
                 j.report(order, StatusUpdate::plain(OrderProgress::Completed));
             }
             j.change_answered(&due[0], answer);
-            // The one that is to go on after all.
+            // Those that are to go on after all.
             for on in j.changes_due(0, Some("P-9")) {
-                assert_eq!((order, on.destination.as_str()), ("o1", "P-4"));
+                assert!(["o1", "o2"].contains(&order), "{order}");
+                assert_eq!(on.destination, "P-4");
                 j.change_answered(&on, ChangeAnswer::Accepted);
             }
         }

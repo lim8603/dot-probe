@@ -1371,7 +1371,7 @@ fn apply_priority_command(
 
 /// Change where an order takes its payload and hand the change to the ledger writer, to
 /// commit with the order's row.
-async fn apply_destination_command(
+fn apply_destination_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
     outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
@@ -1386,9 +1386,7 @@ async fn apply_destination_command(
     else {
         return;
     };
-    let done = runtime
-        .change_destination(&order, &to, request.as_deref())
-        .await;
+    let done = runtime.change_destination(&order, &to, request.as_deref());
     if let (Ok(change), Some(outbox), Some(ActRecord { done, .. })) = (&done, outbox, record) {
         // As for a priority already in effect: heard only once the ledger holds it.
         let did = change.changed || change.went_on.is_some();
@@ -1811,7 +1809,7 @@ async fn apply_command(
             apply_settle_command(runtime, command, outbox);
         }
         command @ ServerCommand::ChangeDestination { .. } => {
-            apply_destination_command(runtime, command, outbox).await;
+            apply_destination_command(runtime, command, outbox);
         }
         command @ (ServerCommand::ReleaseBreaker { .. } | ServerCommand::SendPose { .. }) => {
             apply_robot_act(runtime, command).await;
@@ -2138,9 +2136,17 @@ fn external_id_conflict() -> SubmitOrderResponse {
     }
 }
 
-/// The longest `message_id` a priority request may carry: the order's row keeps
-/// the newest of them, and a UUID takes 36.
+/// The longest `message_id` a request about an order may carry: the ledger keeps
+/// them with the order, and a UUID takes 36.
 const MAX_MESSAGE_ID: usize = 64;
+
+/// Refuses a `message_id` longer than [`MAX_MESSAGE_ID`].
+fn message_id_fits(message_id: &str) -> Result<(), Status> {
+    if message_id.len() > MAX_MESSAGE_ID {
+        return Err(Status::invalid_argument("message_id is too long"));
+    }
+    Ok(())
+}
 
 /// The priority an order asks for, normal when it names none.
 ///
@@ -2692,6 +2698,7 @@ impl OrderService for OrderGrpc {
         // and once per run, as a second withdrawal ends a hold the first one
         // put on the order.
         let message_id = req.envelope.as_ref().map_or("", |e| e.message_id.as_str());
+        message_id_fits(message_id)?;
         let open = match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
@@ -2855,7 +2862,8 @@ impl From<NotUnderWay> for DestinationRefusal {
 
 impl AskedChange {
     /// Waits until the change of `order` is written: like an order, it is acknowledged only
-    /// then. It is in effect all the same, and the same request again waits for it.
+    /// then. The core has it all the same, though no robot turns or is sent by it before, and
+    /// the same request again waits for it.
     async fn written(self, order: Uuid) -> Result<(), Status> {
         if recorded_status(self.recorded, order).await == StatusCode::OK {
             Ok(())
@@ -2897,14 +2905,16 @@ impl OrderGrpc {
         let request = envelope
             .map(|envelope| envelope.message_id)
             .filter(|id| !id.is_empty());
-        if request.as_ref().is_some_and(|id| id.len() > MAX_MESSAGE_ID) {
-            return Err(Status::invalid_argument("message_id is too long"));
-        }
+        message_id_fits(request.as_deref().unwrap_or_default())?;
         let ledger = match self.intake.current() {
             crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
                 return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
             }
             crate::ledger::Intake::Volatile => None,
+            // Refused at once, as an order is: the core would take a change that nothing keeps.
+            crate::ledger::Intake::Ledger(ledger) if ledger.health().is_down() => {
+                return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
+            }
             crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         };
         let system = probe_host_interface::HostInterfacePort::system(&self.host);

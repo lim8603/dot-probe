@@ -519,7 +519,7 @@ fn held_missions_doc() {}
         (status = 202, description = "Carried out, but the ledger has not recorded it yet; the record follows once it does"),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "The mission is not held", body = ErrorBody),
-        (status = 409, description = "Withdrawn or overdue: settle it instead", body = ErrorBody),
+        (status = 409, description = "Withdrawn or overdue, with no word of where its payload goes: settle it instead", body = ErrorBody),
         (status = 503, description = "The fleet loop is not running", body = ErrorBody)
     )
 )]

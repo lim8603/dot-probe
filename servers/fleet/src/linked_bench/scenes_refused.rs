@@ -29,7 +29,16 @@ pub(super) async fn loaded(is_ours: bool, policy: &'static str) -> (Bench, Arc<d
 }
 
 /// [`loaded`] on `site`, which has the nodes of [`line_with_a_spur`].
-pub(super) async fn loaded_on(mut site: Site, is_ours: bool) -> (Bench, Arc<dyn BenchRobot>) {
+pub(super) async fn loaded_on(site: Site, is_ours: bool) -> (Bench, Arc<dyn BenchRobot>) {
+    // People load and unload ours.
+    loaded_with(site, is_ours, is_ours).await
+}
+
+async fn loaded_with(
+    mut site: Site,
+    is_ours: bool,
+    by_people: bool,
+) -> (Bench, Arc<dyn BenchRobot>) {
     let log = Log::new();
     let at = (-5.0, 0.0);
     let robot: Arc<dyn BenchRobot> = if is_ours {
@@ -53,8 +62,7 @@ pub(super) async fn loaded_on(mut site: Site, is_ours: bool) -> (Bench, Arc<dyn 
         HostOrderStep::new(HostStepKind::Pick, "M"),
         HostOrderStep::new(HostStepKind::Drop, "D"),
     ];
-    // People load and unload ours.
-    let steps = if is_ours { Vec::new() } else { steps };
+    let steps = if by_people { Vec::new() } else { steps };
     bench.submit(HostOrder::new("T-1", "M", "D", "pallet").with_steps(steps));
     bench
         .until(PATIENCE, "the payload is on its way", |_| {
@@ -138,6 +146,50 @@ async fn a_robot_that_is_to_wait_does_at_the_wait_node() {
                 .until(PATIENCE, "it is done", |b| b.is_completed("T-1"))
                 .await;
             assert_eq!(bench.ledger.refusals_of("T-1"), 1);
+        }
+    }
+}
+
+/// Out of reach as its order is withdrawn, the robot comes to the end of its drive, and goes to
+/// the wait node once it is heard again. It takes the payload back to where it goes, by a person
+/// or by the upstream's word, and the order ends only there: that it was there once says nothing
+/// of where the payload is by now.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_came_there_unheard_and_waits_takes_the_payload_there_again() {
+    const POLICY: &str = r#"{"payload_hold": {"on_cancel": "refuse_wait"}}"#;
+    for is_ours in [true, false] {
+        for by_the_upstream in [false, true] {
+            let mut site = line_with_a_spur();
+            site.policy = POLICY;
+            let (mut bench, robot) = loaded_with(site, is_ours, true).await;
+            let near = |_: &Bench| robot.standing().0 > 19.0;
+            bench.until(PATIENCE, "it is nearly there", near).await;
+            robot.lose_reach();
+            bench.withdraw("T-1");
+            bench.pass(Duration::from_secs(8)).await;
+            assert!(is_at(&robot, (20.0, 0.0)), "{:?}", robot.standing());
+            robot.regain_reach();
+            bench
+                .until(PATIENCE, "it stands at the wait node", |_| {
+                    is_at(&robot, WAITS_AT)
+                })
+                .await;
+            bench.pass(Duration::from_secs(5)).await;
+            let held = bench.held();
+            assert_eq!(held.len(), 1);
+            if by_the_upstream {
+                let sent = bench.send_elsewhere("T-1", "D");
+                sent.expect("it waits for that");
+            } else {
+                let mission = held[0].mission_id.parse().expect("a mission's id");
+                let went_on = bench.fleet().resume_held(mission).await;
+                went_on.expect("it is held");
+            }
+            bench
+                .until(PATIENCE, "it is done", |b| b.is_completed("T-1"))
+                .await;
+            let at = robot.standing();
+            assert!(is_at(&robot, (20.0, 0.0)), "{is_ours}: done at {at:?}");
         }
     }
 }

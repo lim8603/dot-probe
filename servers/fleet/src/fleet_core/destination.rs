@@ -2,8 +2,10 @@
 //!
 //! The change is judged as the destination of a new order is, and carried out by the robot
 //! that has the payload: one on its way there turns off where any course may be changed, and
-//! one held with the payload goes on. The payload is put down by the new place's own
-//! handshake, unlike one a person sends on ([`FleetCore::redirect_held`]). See ADR-035.
+//! one held with the payload for a word of the upstream's goes on. Held for anything else it
+//! stands, and goes there once a person has it go on. The payload is put down by the new
+//! place's own handshake, unlike one a person sends on ([`FleetCore::redirect_held`]). See
+//! ADR-035.
 
 use std::collections::BTreeSet;
 
@@ -29,8 +31,8 @@ pub struct DestinationChange {
     pub to: String,
     /// Whether it goes elsewhere than before.
     pub changed: bool,
-    /// The robot that was held with the payload and goes on by this, whose circuit breaker
-    /// the caller clears.
+    /// The robot that was held with the payload and goes on by this. One whose circuit
+    /// breaker is tripped is given no work until a person clears that.
     pub went_on: Option<Uuid>,
 }
 
@@ -40,8 +42,8 @@ pub enum DestinationRefusal {
     /// No such order.
     #[error("no such order")]
     Unknown,
-    /// Accepted, and still on its way in, or the fleet has yet to be told of its site after a
-    /// restart: the same request does once it is.
+    /// Accepted, and still on its way in, or the fleet has yet to be told of its site or to
+    /// hear the robot that has the payload after a restart: the same request does once it is.
     #[error("the order is not taken in yet: send the change again")]
     NotTakenIn,
     /// It has ended.
@@ -91,10 +93,12 @@ impl FleetCore {
     ///
     /// Before the payload is aboard the robot goes on with what it does, and takes it to `to`
     /// after. A robot on its way with it turns off as soon as its course may be changed
-    /// ([`Self::turn_to_new_destinations`]). One held with it goes on; an order that is not
-    /// wanted any more then ends as it would have when it was held, its payload at `to`.
-    /// Naming the destination the order has changes nothing, but that a robot which waits for
-    /// a word of where the payload is to go has it by that and goes on.
+    /// ([`Self::turn_to_new_destinations`]). One held with it for a word of the upstream's
+    /// ([`Hold::waits_for_the_upstream`]) goes on; an order that is not wanted any more then
+    /// ends as it would have when it was held, its payload at `to`. Held for anything else,
+    /// the order takes the change and stands until a person has it go on. Naming the
+    /// destination the order has changes nothing, but that a robot which waits for a word of
+    /// where the payload is to go has it by that and goes on.
     ///
     /// `request` names the request, if anything does. One carried out before is not carried
     /// out again: what changed since stands.
@@ -163,28 +167,34 @@ impl FleetCore {
         let to = world
             .canonical_place(to, self.site.order_targets)
             .to_owned();
-        let delivery = self
-            .delivery_of(mission)
-            .ok_or(DestinationRefusal::NotOneDrop)?;
+        // Where a person has sent the payload since is where it goes.
+        if self.redirects.contains_key(&mission) {
+            return Err(DestinationRefusal::NotOneDrop);
+        }
         let mut change = self.goes_there_already(order);
         change.changed = change.from != to;
         let hold = self.held.get(&mission);
         // To an order held for something else, the destination it has says nothing of that.
-        if !change.changed && !hold.is_some_and(awaits_place) {
+        let waits = hold.is_some_and(|hold| self.goes_by_the_upstream(hold));
+        if !change.changed && !waits {
             self.to_wait.remove(&mission);
+            if let Some(hold) = self.held.get_mut(&mission) {
+                hold.place_given |= hold.withdrawn;
+            }
             return Ok(change);
         }
-        // One kept apart since the fleet kept dying with it is for a person to look at,
-        // wherever its payload is.
-        if hold.is_some_and(|hold| {
-            hold.judgement != PayloadJudgement::Present || hold.cause == EndReason::RestartSuspect
-        }) {
+        if hold.is_some_and(|hold| hold.judgement != PayloadJudgement::Present) {
             return Err(DestinationRefusal::NotConfirmedAboard);
         }
-        if self.is_put_down(mission, delivery, inputs) {
-            return Err(DestinationRefusal::HandoverStarted);
+        match self.delivery_of(mission) {
+            Some(delivery) if self.is_put_down(mission, delivery, inputs) => {
+                return Err(DestinationRefusal::HandoverStarted);
+            }
+            Some(delivery) => self.judge_destination(mission, delivery, &to, inputs)?,
+            // Whatever is left of it, it goes on as it was to.
+            None if !change.changed => {}
+            None => return Err(DestinationRefusal::NotOneDrop),
         }
-        self.judge_destination(mission, delivery, &to, inputs)?;
 
         if change.changed {
             tracing::info!(%order, from = change.from, to, "the upstream sends the payload of an order elsewhere");
@@ -198,6 +208,7 @@ impl FleetCore {
         }
         change.to = to;
         self.to_wait.remove(&mission);
+        self.end_overdue_if_it_is(order, mission);
         change.went_on = self.goes_on_there(order, mission);
         if change.changed && !self.aim(mission) {
             self.to_turn.insert(mission);
@@ -205,15 +216,44 @@ impl FleetCore {
         Ok(change)
     }
 
-    /// Has `mission` of `order`, if it is held, go on. An order that is not wanted any more
-    /// still ends as it would have: [`Self::winding_up`] keeps that. Returns the robot.
-    fn goes_on_there(&mut self, order: OrderId, mission: MissionId) -> Option<Uuid> {
-        let hold = self.held.get(&mission)?.clone();
-        let robot = hold.robot;
+    /// Has the order of `mission`, held before its payload outstayed its limit, end as one
+    /// that did: the change came after, and the limit is not to hold the work once more.
+    fn end_overdue_if_it_is(&mut self, order: OrderId, mission: MissionId) {
+        let overdue = self.orders.overdue(self.clock.sim_time_ms());
+        let Some((_, external_id, _)) = overdue.into_iter().find(|(id, ..)| *id == order) else {
+            return;
+        };
+        let Some(hold) = self.held.get_mut(&mission) else {
+            return;
+        };
         if hold.outcome != HeldOutcome::MissionFailed {
-            self.winding_up.insert(mission, hold);
+            return;
         }
-        self.run_again(&[mission]);
+        hold.outcome = HeldOutcome::DeadlineExceeded;
+        if hold.waits_for_the_upstream() {
+            hold.cause = EndReason::DeadlineExceeded;
+            self.note_overdue(order, &external_id);
+        }
+    }
+
+    /// Whether a word of the upstream's has the work of `hold` go on. Not while the solution
+    /// stops, unless the stop waits for what is held: its robots are to stand.
+    fn goes_by_the_upstream(&self, hold: &Hold) -> bool {
+        hold.waits_for_the_upstream() && (!self.stopping || self.stop_waits_on_held)
+    }
+
+    /// Has `mission` of `order` go on if it is held for the upstream, and returns its robot.
+    /// Held for anything else, a person may have it go on there.
+    fn goes_on_there(&mut self, order: OrderId, mission: MissionId) -> Option<Uuid> {
+        let goes = self.goes_by_the_upstream(self.held.get(&mission)?);
+        let hold = self.held.get_mut(&mission)?;
+        let robot = hold.robot;
+        if !goes {
+            hold.place_given = true;
+            tracing::info!(%mission, %robot, cause = ?hold.cause, "a held mission has a new destination, and stands until a person has it go on");
+            return None;
+        }
+        self.go_on_to_the_place_given(&[mission]);
         self.report_running_again(order);
         tracing::info!(%mission, %robot, "a held mission goes on by the upstream's word of where its payload goes");
         Some(robot)
@@ -296,10 +336,13 @@ impl FleetCore {
         let robot = self.mission_robot.get(&mission);
         let input = robot.and_then(|robot| inputs.iter().find(|i| i.robot_id == *robot));
         let can = if robot.is_some() {
+            // Not heard since a restart, nothing tells what it can do and where it is.
+            let input = input.filter(|input| input.heard);
+            let input = input.ok_or(DestinationRefusal::NotTakenIn)?;
             // It was judged for the rest as it took the work.
             order.steps.drain(..order.steps.len().saturating_sub(1));
             let asks = Self::asks_of(world, &order);
-            input.is_none_or(|input| self.meets(&asks, input))
+            self.meets(&asks, input)
         } else {
             let asks = Self::asks_of(world, &order);
             inputs.is_empty() || inputs.iter().any(|i| self.meets(&asks, i))
@@ -395,7 +438,6 @@ impl FleetCore {
                 && drop.is_none_or(|t| t.target() == Some(&to));
         }
         let new = drive_to(&node, spec.extra_json.as_ref());
-        let new_id = new.id().as_uuid();
         let stands_there = match (drive, drop) {
             (Some(drive), _) => !is_open(drive) && drive.target() == Some(&node),
             (None, Some(drop)) => stand_before(dag, drop) == Some(&node),
@@ -403,14 +445,13 @@ impl FleetCore {
         };
         let went_out = drive.is_some_and(|t| t.state() != TaskState::Pending || t.attempt() > 1);
         let drive = drive.map(|t| (t.id(), is_open(t)));
-        let mut replaced = None;
+        if let Some((drive, true)) = drive.filter(|_| went_out && !stands_there) {
+            self.replace_task(mission, drive, new.clone());
+        }
         self.missions.change_tasks(mission, |dag| {
             match (drive, delivery.drop) {
                 _ if stands_there => {}
-                (Some((drive, true)), _) if went_out => {
-                    dag.replace(drive, new);
-                    replaced = Some(drive.as_uuid());
-                }
+                (Some((_, true)), _) if went_out => {}
                 (Some((drive, true)), _) => {
                     if let Some(drive) = dag.task_mut(drive) {
                         drive.retarget(node);
@@ -431,24 +472,25 @@ impl FleetCore {
             self.reroutes.remove(&task.as_uuid());
             self.refusals.remove(&task.as_uuid());
         }
-        if let Some(old) = replaced {
-            self.note_replaced(old, new_id);
-        }
         true
     }
 
-    /// Notes that the drive `old`, which went out, is replaced by `new`: a robot still on it
-    /// is told to stop, and what the fleet had noted for the work goes on for `new`.
-    fn note_replaced(&mut self, old: Uuid, new: Uuid) {
-        if let Some(doors) = self.door_detours.remove(&old) {
-            self.door_detours.insert(new, doors);
+    /// Puts `new` in the place of the drive `old` of `mission`, which went out (see
+    /// [`TaskDag::replace`]): a robot still on it is told to stop, and what the fleet had
+    /// noted for the work goes on for `new`.
+    pub(super) fn replace_task(&mut self, mission: MissionId, old: TaskId, new: Task) {
+        let (gone, again) = (old.as_uuid(), new.id().as_uuid());
+        self.missions
+            .change_tasks(mission, |dag| dag.replace(old, new));
+        if let Some(doors) = self.door_detours.remove(&gone) {
+            self.door_detours.insert(again, doors);
         }
-        for held in self.giving_way.values_mut().filter(|held| **held == old) {
-            *held = new;
+        for held in self.giving_way.values_mut().filter(|held| **held == gone) {
+            *held = again;
         }
-        self.read_back.remove(&old);
-        self.forget_task_notes(old);
-        self.note_ended_tasks([old]);
+        self.read_back.remove(&gone);
+        self.forget_task_notes(gone);
+        self.note_ended_tasks([gone]);
     }
 
     /// Whether `task`, as it is called, went out for a mission before another took its place:
@@ -492,6 +534,32 @@ impl FleetCore {
         self.sent_unanswered(task.id().as_uuid()).is_some()
     }
 
+    /// Has the robots with `order`'s payload drive on until the ledger holds where that goes
+    /// now ([`Self::note_turns_written`]). Turned off before, a fleet that ends then leaves
+    /// one that no record sends there, and an upstream with no answer.
+    pub fn turn_once_written(&mut self, order: Uuid) {
+        let missions = self.orders.missions_of(OrderId::from_uuid(order)).iter();
+        let turning = missions.filter(|m| self.to_turn.contains(m));
+        self.turns_unwritten.extend(turning.map(|m| (*m, false)));
+    }
+
+    /// Notes that the orders as they are now are handed to the ledger.
+    pub fn note_turns_handed_over(&mut self) {
+        for handed_over in self.turns_unwritten.values_mut() {
+            *handed_over = true;
+        }
+    }
+
+    /// Notes which orders the ledger holds as they were last handed over.
+    pub fn note_turns_written(&mut self, holds: impl Fn(Uuid) -> bool) {
+        let mut turns = std::mem::take(&mut self.turns_unwritten);
+        turns.retain(|mission, handed_over| {
+            let order = self.order_of_mission(mission.as_uuid());
+            self.to_turn.contains(mission) && !(*handed_over && order.is_none_or(&holds))
+        });
+        self.turns_unwritten = turns;
+    }
+
     /// Turns each robot whose payload is to go elsewhere than it drives ([`Self::to_turn`])
     /// off that drive, which then goes out again to where the payload goes now. Returns the
     /// cancels to deliver.
@@ -512,6 +580,9 @@ impl FleetCore {
             let over = self.live_of(&[mission]).is_empty() || self.withdrawn.contains_key(&mission);
             if over || self.aim(mission) {
                 self.to_turn.remove(&mission);
+                continue;
+            }
+            if self.turns_unwritten.contains_key(&mission) {
                 continue;
             }
             let drive = self.delivery_of(mission).and_then(|d| d.drive);
@@ -558,22 +629,12 @@ impl FleetCore {
             place.unwrap_or(PayloadPlace::Unknown)
         };
         let ending = Ending {
-            reason: Some(if hold.withdrawn {
-                EndReason::UpstreamCancel
-            } else {
-                hold.cause
-            }),
+            reason: Some(hold.end_reason()),
             place,
             equipment: noted.and_then(|e| e.equipment),
         };
         self.close_withdrawn_or_overdue(order, hold.outcome, Some(hold.robot), &ending);
     }
-}
-
-/// Whether what `hold` keeps waits for the upstream to say where its payload goes: it asked
-/// to withdraw the order, and was refused or had it held.
-fn awaits_place(hold: &Hold) -> bool {
-    hold.cause == EndReason::UpstreamCancel || hold.withdrawn
 }
 
 fn has_replaced(mission: &Mission, task: TaskId) -> bool {

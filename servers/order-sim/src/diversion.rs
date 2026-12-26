@@ -91,6 +91,12 @@ impl DestinationRefusal {
     pub const fn may_clear(self) -> bool {
         matches!(self, Self::NotTakenIn | Self::NotConfirmedAboard)
     }
+
+    /// Whether it is that the payload cannot go there, the order under way as before: it can
+    /// still go on to where it was to.
+    const fn is_of_the_place(self) -> bool {
+        matches!(self, Self::Unavailable | Self::NoRoute | Self::NotOneDrop)
+    }
 }
 
 /// Refused changes of a destination per reason, cumulative over the run.
@@ -278,7 +284,7 @@ impl OpenOrder {
     /// Takes in what came of `request`. `None` while it is to be sent again, and for a
     /// request that only had the payload go on to where it was going.
     ///
-    /// A place that does not take the payload is not asked for again, and the fleet is told
+    /// A place the payload cannot go to is not asked for again, and the fleet is told
     /// to go on to where the payload was to go. For a robot that goes on by itself that
     /// changes nothing; one that waits for a word would stand there until a person came.
     pub(crate) fn hear_answer(
@@ -309,8 +315,8 @@ impl OpenOrder {
         };
         if waiting.is_some() {
             self.diversion = None;
-            let no_place = Settled::Refused(Some(DestinationRefusal::Unavailable));
-            if settled == no_place && !request.goes_on {
+            let elsewhere = matches!(settled, Settled::Refused(Some(why)) if why.is_of_the_place());
+            if elsewhere && !request.goes_on {
                 self.ask(To::On, 0);
             }
         }
@@ -395,7 +401,7 @@ mod tests {
     /// Only what may clear is asked for again; each other reason ends it at the first answer.
     #[test]
     fn only_a_refusal_that_may_clear_is_asked_again() {
-        for why in [UnknownOrder, Ended, NoRoute, HandoverStarted, NotOneDrop] {
+        for why in [UnknownOrder, Ended, HandoverStarted] {
             let mut order = refused();
             let answer = ChangeAnswer::Refused(Some(why));
             let (settled, sent) = ask_until_settled(&mut order, answer);
@@ -432,21 +438,26 @@ mod tests {
         }
     }
 
-    /// An origin that only hands payloads out does not take one back. The fleet is told once
-    /// to go on to where the payload was to go, which is no change and is not counted.
+    /// An origin that only hands payloads out does not take one back, on a site of one-way
+    /// links no way may lead there, and an order of several steps cannot be sent elsewhere.
+    /// The fleet is told once to go on to where the payload was to go, which is no change and
+    /// is not counted.
     #[test]
-    fn a_place_that_does_not_take_the_payload_has_it_go_on() {
-        let mut order = refused();
-        let back = order.request_due(0, None).expect("due");
-        let no = ChangeAnswer::Refused(Some(Unavailable));
-        let settled = order.hear_answer(&back, no);
-        assert_eq!(settled, Some(Settled::Refused(Some(Unavailable))));
+    fn a_payload_that_cannot_go_elsewhere_goes_on() {
+        for why in [Unavailable, NoRoute, NotOneDrop] {
+            let mut order = refused();
+            let back = order.request_due(0, None).expect("due");
+            let no = ChangeAnswer::Refused(Some(why));
+            let settled = order.hear_answer(&back, no);
+            assert_eq!(settled, Some(Settled::Refused(Some(why))));
 
-        let on = order.request_due(0, None).expect("due at once");
-        assert_eq!(on.destination, "P-4");
-        assert_ne!(on.message_id, back.message_id);
-        assert_eq!(order.hear_answer(&on, no), None);
-        assert_eq!(order.request_due(u64::MAX, None), None, "asked once");
+            let on = order.request_due(0, None).expect("due at once");
+            assert_eq!(on.destination, "P-4", "{why:?}");
+            assert!(on.goes_on);
+            assert_ne!(on.message_id, back.message_id);
+            assert_eq!(order.hear_answer(&on, no), None);
+            assert_eq!(order.request_due(u64::MAX, None), None, "asked once");
+        }
     }
 
     /// A robot that waits once a withdrawal is refused does so for each: the one refused after
