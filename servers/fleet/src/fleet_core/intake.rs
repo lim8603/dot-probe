@@ -663,8 +663,8 @@ impl FleetCore {
 
     /// Drain the upstream's cancellations and act on them (ADR-034).
     ///
-    /// One of an order whose payload is, or may be, aboard a robot is refused unless the
-    /// site has it taken ([`Self::refuse_withdrawal`]); any other withdraws the order.
+    /// One of an order whose payload is, or may be, aboard a robot is refused unless it is
+    /// to be taken ([`Self::on_cancel_of`]); any other withdraws the order.
     ///
     /// Returns the `CancelTask` interrupts the I/O layer must deliver — a
     /// withdrawn order whose robots keep driving is not withdrawn.
@@ -717,12 +717,15 @@ impl FleetCore {
             let payload = self.payload_kept_by(&missions);
             if let Some((judgement, place)) = payload {
                 if self.awaiting_handover {
-                    // Whether it is refused is the site's to say, which the handover brings.
+                    // Whether it is refused is for its payload's type or the site to say,
+                    // and the handover brings both.
                     self.waiting_withdrawals.extend(requests);
                     continue;
                 }
-                if self.site.on_cancel != LadenCancel::AcceptHold {
-                    self.refuse_withdrawal(order_id, &missions, &requests, judgement, &place);
+                let on_cancel = self.on_cancel_of(order_id);
+                if on_cancel != LadenCancel::AcceptHold {
+                    let payload = (judgement, &place);
+                    self.refuse_withdrawal(order_id, &missions, &requests, payload, on_cancel);
                     continue;
                 }
             }

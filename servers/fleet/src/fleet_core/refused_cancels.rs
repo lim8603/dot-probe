@@ -2,14 +2,15 @@
 //! robots that wait after one for a word of where the payload is to go.
 //!
 //! Taking the withdrawal would leave a loaded robot with nowhere to take the payload to.
-//! What becomes of the robot is the site's choice ([`LadenCancel`]). See ADR-035.
+//! What becomes of the robot is chosen for the payload's type, or else for the site
+//! ([`LadenCancel`]). See ADR-035.
 
 use super::interrupts::LetsGo;
 use super::{
     EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState,
     HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, MissionId, NAVIGATE, OrderId,
-    OrderStatusReport, PayloadJudgement, PayloadPlace, RobotInput, Task, TaskState, Uuid,
-    WAIT_RETRY_MS,
+    OrderIntent, OrderStatusReport, PayloadJudgement, PayloadPlace, RobotInput, Task, TaskState,
+    Uuid, WAIT_RETRY_MS,
 };
 use probe_host_interface::{HostCancelRefusal, HostCancelRefusalReason};
 
@@ -27,19 +28,36 @@ enum Turn {
 }
 
 impl FleetCore {
+    /// What becomes of a withdrawal of `order` while its payload is aboard: as the payload's
+    /// type says, or else the site. Asked as each withdrawal is judged: one refused before
+    /// keeps what was made of it.
+    pub(super) fn on_cancel_of(&self, order: OrderId) -> LadenCancel {
+        let mut records = self.orders.records().iter();
+        let of_type = records.find(|r| r.order().id() == order).and_then(|r| {
+            match &r.order().spec().intent {
+                OrderIntent::Transport { payload_type, .. } => {
+                    self.payload_facts.on_cancel(payload_type)
+                }
+                _ => None,
+            }
+        });
+        of_type.unwrap_or(self.site.on_cancel)
+    }
+
     /// Refuses `requests`, the upstream's withdrawals of an order whose payload is, or may
-    /// be, aboard a robot as `judgement` says, at `place`. Each is answered with a status of
-    /// its own.
+    /// be, aboard a robot, as `payload` says of it and of where it is. Each is answered with
+    /// a status of its own.
     ///
-    /// Nothing goes to the robot here: under [`LadenCancel::RefuseWait`] those of `missions`
-    /// that carry are noted, and stop once they can ([`Self::hold_those_to_wait`]).
+    /// Nothing goes to the robot here: where `on_cancel` is [`LadenCancel::RefuseWait`],
+    /// those of `missions` that carry are noted, and stop once they can
+    /// ([`Self::hold_those_to_wait`]).
     pub(super) fn refuse_withdrawal(
         &mut self,
         order_id: OrderId,
         missions: &[MissionId],
         requests: &[HostWithdrawal],
-        judgement: PayloadJudgement,
-        place: &PayloadPlace,
+        (judgement, place): (PayloadJudgement, &PayloadPlace),
+        on_cancel: LadenCancel,
     ) {
         let reason = if judgement == PayloadJudgement::Present {
             HostCancelRefusalReason::PayloadAboard
@@ -52,7 +70,7 @@ impl FleetCore {
         for request in requests {
             self.report_cancel_refused(order_id, missions, request, reason, place.clone());
         }
-        if self.site.on_cancel == LadenCancel::RefuseWait {
+        if on_cancel == LadenCancel::RefuseWait {
             let carry = missions.iter().copied();
             let carry = carry.filter(|m| self.payload_of(*m).is_some());
             // Where a person sent a payload on to is where it goes.

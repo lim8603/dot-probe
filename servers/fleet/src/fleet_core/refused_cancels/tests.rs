@@ -768,6 +768,98 @@ fn a_restored_withdrawal_waits_for_the_sites_word() {
     }
 }
 
+/// Has the solution declare the payload the order carries, its type saying `on_cancel`.
+fn declare(core: &mut FleetCore, on_cancel: Option<LadenCancel>) {
+    use crate::payload_fit::{DeclaredPayload, PayloadFacts};
+    let pallet = DeclaredPayload {
+        on_cancel,
+        ..DeclaredPayload::default()
+    };
+    core.set_payload_facts(PayloadFacts {
+        declared: Some([("pallet".to_owned(), pallet)].into()),
+        ..PayloadFacts::default()
+    });
+}
+
+/// What became of the last withdrawal: `None` while the robot has it neither refused nor
+/// taken.
+fn done_with(run: &Run, told: &[OrderStatusReport]) -> Option<LadenCancel> {
+    let refused = told.iter().any(|t| t.cancel_refusal.is_some());
+    let waits = !run.core.to_wait.is_empty() || run.core.held().len() == 1;
+    match (refused, waits) {
+        (true, true) => Some(LadenCancel::RefuseWait),
+        (true, false) => Some(LadenCancel::RefuseContinue),
+        (false, true) => Some(LadenCancel::AcceptHold),
+        (false, false) => None,
+    }
+}
+
+/// The type of the payload says what becomes of a withdrawal while it is aboard, whatever
+/// the site says; one that says nothing leaves it to the site.
+#[test]
+fn a_payload_types_word_stands_above_the_sites() {
+    for site in LadenCancel::ALL {
+        let of_type = LadenCancel::ALL.into_iter().map(Some);
+        for of_type in of_type.chain([None]) {
+            let mut run = Run::new(site);
+            declare(&mut run.core, of_type);
+            run.until("navigate", 2);
+            let (_, told) = run.withdraw("m-1");
+            let expected = Some(of_type.unwrap_or(site));
+            assert_eq!(done_with(&run, &told), expected, "{site:?}, {of_type:?}");
+        }
+    }
+}
+
+/// Each withdrawal is judged by what the type says as it is judged. A robot that is to wait
+/// for one refused before does so still, though the type would have it go on by then.
+#[test]
+fn a_type_changed_since_leaves_a_refused_withdrawal_as_it_was() {
+    let mut run = Run::new(LadenCancel::RefuseContinue);
+    declare(&mut run.core, Some(LadenCancel::RefuseWait));
+    run.until("pick", 1);
+    let (_, told) = run.withdraw("m-1");
+    assert_eq!(told[0].cancel_refusal, Some(refusal("m-1", MAY_BE)));
+    declare(&mut run.core, None);
+    run.does_it();
+    run.sets_off_to_wait();
+    run.stands_held_at_the_wait_node();
+
+    let mut run = Run::new(LadenCancel::AcceptHold);
+    declare(&mut run.core, Some(LadenCancel::RefuseContinue));
+    run.until("navigate", 2);
+    let (_, told) = run.withdraw("m-1");
+    assert_eq!(done_with(&run, &told), Some(LadenCancel::RefuseContinue));
+    declare(&mut run.core, None);
+    let (_, told) = run.withdraw("m-2");
+    assert_eq!(done_with(&run, &told), Some(LadenCancel::AcceptHold));
+}
+
+/// A withdrawal no tick had judged before a restart is judged by what the payload's type
+/// says once the handover has brought it.
+#[test]
+fn a_restored_withdrawal_is_judged_by_the_payload_types_word() {
+    for of_type in LadenCancel::ALL {
+        let mut run = Run::new(LadenCancel::default());
+        run.until("navigate", 2);
+        let input = run.input();
+        let mut snapshot = through_the_ledger(&run.core, &[input]);
+        snapshot.withdrawals = vec![HostWithdrawal::new(ORDER, "m-1")];
+        while run.heard.try_recv().is_ok() {}
+        run.core = core_of(LadenCancel::default(), true);
+        run.core.set_host(Box::new(run.host.clone()));
+        run.core.await_handover();
+        run.core.restore(snapshot);
+        run.tick();
+        assert!(run.hears().is_empty(), "not judged yet");
+        declare(&mut run.core, Some(of_type));
+        run.core.end_handover();
+        run.tick();
+        let told = run.hears();
+        assert_eq!(done_with(&run, &told), Some(of_type), "{told:?}");
+    }
+}
+
 /// A robot stopped short of its drop has a drive back to it to do first, and none that is
 /// done is done twice.
 #[test]

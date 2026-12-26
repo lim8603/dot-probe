@@ -75,6 +75,27 @@ pub enum LadenCancel {
     AcceptHold,
 }
 
+impl LadenCancel {
+    /// Every choice, in the order a person is offered them.
+    pub const ALL: [Self; 3] = [Self::RefuseContinue, Self::RefuseWait, Self::AcceptHold];
+
+    /// The word it is written as.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RefuseContinue => "refuse_continue",
+            Self::RefuseWait => "refuse_wait",
+            Self::AcceptHold => "accept_hold",
+        }
+    }
+
+    /// The choice `word` writes, or `None` for a word that names none.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.as_str() == word)
+    }
+}
+
 /// What an order may call a place by: the contract with the upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -630,6 +651,18 @@ mod tests {
         "stop": {"unstarted": "hold"},
         "restart": {"quarantine": "off"}
     }"#;
+
+    /// A payload type carries the choice as a bare word, outside the document: it is the
+    /// document's own.
+    #[test]
+    fn a_laden_cancel_is_the_same_word_outside_the_document() {
+        for choice in LadenCancel::ALL {
+            assert_eq!(serde_json::json!(choice), choice.as_str());
+            assert_eq!(LadenCancel::from_word(choice.as_str()), Some(choice));
+        }
+        assert_eq!(LadenCancel::from_word("refuse"), None);
+        assert_eq!(LadenCancel::from_word(""), None);
+    }
 
     #[test]
     fn nothing_set_is_the_defaults() {
