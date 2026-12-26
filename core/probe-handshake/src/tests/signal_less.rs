@@ -22,7 +22,7 @@ const TRANSFER_MS: u64 = 200;
 const LIMIT_MS: u64 = 1_000_000;
 
 /// The standard transfer without signals, as the Solution seeds it.
-fn signal_less_body() -> ProtocolBody {
+pub(super) fn signal_less_body() -> ProtocolBody {
     const SEED: &str = probe_world::seeded::SOLUTION_MIGRATIONS;
     probe_world::protocol::seeded_body(SEED, "Probe standard signal-less transfer").unwrap()
 }

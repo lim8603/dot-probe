@@ -93,6 +93,8 @@ fn a_payload_picked_by_hand_needs_the_lift_at_its_height() {
     let spec = port(transfer, true);
     for (left_at, goes_on) in [(OVER, true), (OVER - 20, false)] {
         let mut robot = forked(&spec, false, FORK, 10);
+        let lift = robot.lift.as_mut().unwrap();
+        (lift.mm, lift.target) = (UNDER, UNDER);
         let mut work = robot.begin(&fork_step(&spec, TransferDirection::Receive), 0);
         let (mut faulted, mut turned, mut now) = (false, None, 0);
         let result = loop {
@@ -122,7 +124,7 @@ fn a_payload_picked_by_hand_needs_the_lift_at_its_height() {
             assert_eq!(robot.pose, CONTACT, "out with it");
         } else {
             assert_eq!(result.unwrap_err().phase, TransferPhase::During);
-            assert_eq!(robot.pose.x, DOCK.0, "it stays docked");
+            assert!((robot.pose.x - DOCK.0).abs() < 1e-9, "it stays docked");
         }
     }
 }

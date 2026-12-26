@@ -4540,6 +4540,10 @@
               "$ref": "#/components/schemas/Stage"
             },
             "description": "Stages every run passes through. On a one-way protocol this is the\nwhole handshake; on a bidirectional one it is the shared opening, which\ncarries no action."
+          },
+          "taken_over": {
+            "$ref": "#/components/schemas/TakenOver",
+            "description": "What a person taking the robot over during a transfer makes of it. Left out, it\nis an error."
           }
         }
       },
@@ -7716,6 +7720,14 @@
             "minimum": 0
           }
         }
+      },
+      "TakenOver": {
+        "type": "string",
+        "description": "What a transfer makes of a person who turns the robot's key away from automatic\nwhile the payload changes hands. See ADR-085.",
+        "enum": [
+          "error",
+          "wait"
+        ]
       },
       "TargetDeviceType": {
         "type": "string",

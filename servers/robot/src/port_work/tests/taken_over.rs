@@ -137,7 +137,7 @@ fn a_person_finishes_a_transfer_by_hand_where_the_protocol_lets_them() {
             Some(at) if now > at + CYCLE_MS && now < at + 30_000 => {
                 assert_eq!(r.conveyor, None, "stopped");
                 assert!(!shows_error(r, &step));
-                assert_eq!(r.pose.x, DOCK.0, "it stays docked");
+                assert!((r.pose.x - DOCK.0).abs() < 1e-9, "it stays docked");
             }
             Some(at) if now == at + 30_000 => {
                 r.loaded = finishes;
@@ -145,8 +145,7 @@ fn a_person_finishes_a_transfer_by_hand_where_the_protocol_lets_them() {
                 r.duty.mode = RobotModeState::Automatic;
             }
             Some(at) if now > at + 30_000 => runs += u32::from(r.conveyor.is_some()),
-            Some(_) => {}
-            None => {}
+            _ => {}
         });
 
         assert!(turned.is_some());

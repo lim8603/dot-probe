@@ -7,7 +7,7 @@
 
 use probe_device::pio::PioAddressError;
 use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
-use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole};
+use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole, TakenOver};
 
 use probe_fleet_interface::equipment::{
     EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
@@ -657,6 +657,29 @@ fn a_ports_pause_limit_in_its_protocol_times_a_pause_out_at_it() {
     let mut ex = Executor::new(plan_with(None), 0).unwrap();
     world.run(&mut ex, HOUR);
     assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
+}
+
+/// The robot waits for a person to finish a transfer where the protocol says so and the
+/// two trade signals. A protocol over no medium never has it wait, whatever it says.
+#[test]
+fn only_a_signalled_protocol_that_says_so_waits_for_people() {
+    let [transfer, _, _] = seeded_bodies();
+    let signal_less = signal_less::signal_less_body();
+    for (body, medium, signalled) in [(transfer, "RF", true), (signal_less, "NONE", false)] {
+        for taken_over in [TakenOver::Error, TakenOver::Wait] {
+            let body = ProtocolBody {
+                taken_over,
+                ..body.clone()
+            };
+            let step = equipment_step(Some(pinned(body, medium)), TransferDirection::Receive);
+            let plan = dispatch::plan_for(&step).unwrap().unwrap();
+            assert_eq!(
+                plan.waits_for_people,
+                signalled && taken_over == TakenOver::Wait,
+                "{medium} {taken_over:?}"
+            );
+        }
+    }
 }
 
 /// A pause the robot sees end only once it has lasted the port's limit times the
