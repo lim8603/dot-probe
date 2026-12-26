@@ -3717,7 +3717,9 @@
       "slot_payloads_missing": "装载位引用的部分载荷类型已不存在——请重新选择",
       "system_undeletable": "通用系统型号不能删除",
       "in_use": "有 {{count}} 台机器人使用此型号——请先删除或更换型号",
-      "assigned": "该型号分配在 {{count}} 个解决方案中——请先从机器人分配中移除"
+      "assigned": "该型号分配在 {{count}} 个解决方案中——请先从机器人分配中移除",
+      "settings_refused": "有 {{count}} 项设置无法保存：{{names}}",
+      "heading_deviation_within_departure": "航向偏差限值必须不小于 {{least}}°——该型号的设置允许机器人偏离航向 {{depart}}° 出发"
     },
     "settings": {
       "prefix_too_long": "编号前缀最多 {{max}} 个字符"

@@ -3717,7 +3717,9 @@
       "slot_payloads_missing": "적재 칸이 가리키는 운반물 가운데 지워진 것이 있습니다 — 적재 칸의 운반물을 다시 고르세요",
       "system_undeletable": "범용 기본 로봇 모델은 지울 수 없습니다",
       "in_use": "로봇 {{count}}대가 이 모델을 씁니다 — 로봇을 먼저 지우거나 모델을 바꾸세요",
-      "assigned": "솔루션 {{count}}곳에 배정된 모델입니다 — 솔루션의 로봇 배정에서 먼저 빼세요"
+      "assigned": "솔루션 {{count}}곳에 배정된 모델입니다 — 솔루션의 로봇 배정에서 먼저 빼세요",
+      "settings_refused": "저장할 수 없는 설정이 {{count}}개 있습니다: {{names}}",
+      "heading_deviation_within_departure": "방향 이탈 한도는 {{least}}° 이상이어야 합니다 — 이 모델의 설정에서 로봇이 {{depart}}° 까지 틀어진 채 출발할 수 있습니다"
     },
     "settings": {
       "prefix_too_long": "번호 접두어는 {{max}}자까지입니다"

@@ -192,6 +192,11 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("POST", "/robot-models", Tier::Administrator),
     ("PUT", "/robot-models/{id}", Tier::Administrator),
     ("DELETE", "/robot-models/{id}", Tier::Administrator),
+    (
+        "PUT",
+        "/robot-models/{id}/robot-settings",
+        Tier::Administrator,
+    ),
     // Simulation job domain (ADR-043). Mutations sit in the Administrator tier;
     // the domain's *reads* are additionally gated to the same roles by
     // `require_simulation_domain`, stricter than this sweep checks and covered by
