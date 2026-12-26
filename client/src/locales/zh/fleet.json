@@ -182,7 +182,7 @@
       "VDA5050_PAUSED_AT_ROBOT": "机器人处于只能由人工解除的暂停状态。可能是有人在机器人上设置，也可能是在与管控失联期间设置 — 确认安全后请在机器人上解除暂停",
       "VDA5050_PAUSED_AT_ROBOT_unsaid": "机器人不报告自身是否处于暂停状态。与管控失联期间它处于暂停中，可能是人员设置的 — 确认安全后，请在机器人上解除暂停，并将模式钥匙转到手动再转回自动",
       "VDA5050_PAUSE_NOT_TAKEN": "交通管理要求机器人停住，但机器人未接受暂停。管控会继续请求 — 请确认机器人是否接受 startPause",
-      "VDA5050_REPORTS_RARELY": "机器人声明其状态报告之间至少间隔 {{seconds}} 秒。报告如此稀少的机器人会阻挡后面的机器人，因此不分配任务 — 请将机器人的最小报告间隔（minimumStateInterval）设为小于 10 秒",
+      "VDA5050_REPORTS_RARELY": "机器人声明其状态报告之间至少间隔 {{seconds}} 秒。间隔期间可能被判定为通信中断，或阻挡后面的机器人，因此不分配任务 — 请将机器人的最小报告间隔（minimumStateInterval）设为小于 {{limit}} 秒。若该间隔小于 10 秒，也可以将管控设置中的「通信中断判定」设为长于该间隔",
       "BATTERY_SOC_DANGER": "电池电量处于危险区间",
       "BATTERY_TEMP_DANGER": "电池电芯温度处于危险区间",
       "BMS_COMMUNICATION_LOST": "与 BMS 的通信中断（数据按最坏情况处理）",
@@ -350,6 +350,9 @@
       "off_graph_not_localized": "机器人的位置已超过 {{limit_s}} 秒无法确定 — 机器人未能定位，或其报告的位置不合理而未被采信。已分配的任务暂时等待，也不再分配新任务。请在机器人上重新定位；若仍无法恢复，请检查原因。在路径网络内确认位置后自动解除",
       "robot_comms_lost": "机器人的报告已中断 — 请检查其电源和网络。其作业将保留到机器人恢复，也不会派其他机器人前往其最后停留的位置。若已将机器人移出现场，请在解决方案的机器人分配中移除它",
       "robot_comms_lost_way_kept": "管控重新启动后一直没有收到该机器人的报告 — 无法得知其行驶到何处，因此不会派其他机器人进入其行驶路径（{{from}} → {{to}}）的任何一段。请检查其电源和网络。若已将机器人移出现场，请在解决方案的机器人分配中移除它，路径随即释放",
+      "robot_link_weak": "机器人所在位置的无线信号较弱（{{signal_dbm}} dBm，阈值 {{threshold_dbm}} dBm，最近节点 {{node}}）— 机器人继续工作，但在该处可能断开通信。请检查覆盖该处的无线设备。信号比阈值好 5 dB 以上时自动解除",
+      "robot_link_weak_wifi": "机器人所在位置的 Wi-Fi 信号较弱（{{signal_dbm}} dBm，阈值 {{threshold_dbm}} dBm，最近节点 {{node}}）— 机器人继续工作，但在该处可能断开通信。请检查覆盖该处的无线 AP 是否开启、是否有新的遮挡物。若各处都弱，请检查机器人的无线设备和天线。信号比阈值好 5 dB 以上时自动解除",
+      "robot_link_weak_cellular": "机器人所在位置的蜂窝（5G）信号较弱（{{signal_dbm}} dBm，阈值 {{threshold_dbm}} dBm，最近节点 {{node}}）— 机器人继续工作，但在该处可能断开通信。请检查覆盖该处的基站设备。若各处都弱，请检查机器人的调制解调器和天线。信号比阈值好 5 dB 以上时自动解除",
       "robot_system_reset_refused": "机器人未接受在面板上请求的系统重置，也未说明原因 — 请检查机器人后再次长按重置按钮",
       "robot_system_reset_refused_moving": "机器人正在移动，未接受系统重置 — 请在机器人停下后再次长按重置按钮",
       "robot_system_reset_refused_automatic_with_nothing_to_recover": "机器人处于自动运行且没有可恢复的故障，未接受系统重置 — 请将模式钥匙转到维护（或手动）后再次长按；此时将停止为其分配任务",
@@ -363,6 +366,7 @@
       "robot_clock_off_error": "机器人时钟与管控相差 {{offset_ms}} ms，不再分配新任务 — 其报告和记录的时间不可信。机器人主机的时间同步校准后自动解除",
       "robot_utc_offset_mismatch": "机器人的时区（UTC{{robot}}）与管控主机（UTC{{fleet}}）不同 — 机器人日志中的本地时间会相应偏差。请设置机器人的时区。不影响任务分配",
       "robot_capability_missing": "机器人未申报花名册中的装配能力（{{capabilities}}）— 需要这些能力的任务不分配给它。请装配或更正花名册",
+      "robot_load_type_unlisted": "机器人声明可处理的运载物（{{listed}}）中缺少该型号可装载的运载物（{{payloads}}）— 缺少的运载物的任务不会分配给此机器人，其他任务照常分配。请在机器人的 factsheet（loadSets）中加入该名称，或修正机器人型号装载位可接受的运载物",
       "robot_not_announced": "机器人已启动但未及时申报，管控无法得知其所用协议与装配能力 — 需要装配能力的任务等待，已恢复的任务不作判断。请检查机器人的代理及其与管控的连接。申报到达后自动解除",
       "robot_route_unconfirmed": "管控未能确认机器人持有的路径 — 管控不掌握路径的行驶会先原地停住，再取消并按新路径重新派发。请检查机器人的代理与布局。机器人持有与管控相同的路径或放下作业后自动解除",
       "robot_route_unconfirmed_no_answer": "管控已询问机器人持有的路径，但未及时收到相符的回答 — 该行驶先原地停住，待机器人停在可重新出发的位置时取消并按新路径重新派发。请检查机器人的代理及其与管控的连接。机器人持有与管控相同的路径或放下作业后自动解除",
@@ -1508,7 +1512,8 @@
     "comms": {
       "label": "通信中断判定",
       "note": "机器人在这段时间内没有报告即变为 Offline 并发出报警。其持有的作业保留到机器人恢复",
-      "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
+      "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒",
+      "order": "不能少于「断线记录间隔」的 {{limit}} 秒。"
     },
     "commsDanger": {
       "label": "持有作业时断联危险",
@@ -1539,7 +1544,7 @@
       "label": "时钟偏差停止投入",
       "note": "偏差超过此值并持续 3 分钟时，不再分配新任务。不能小于报警阈值",
       "range": "默认 {{default}} ms · {{min}} ms 到 {{max}} ms",
-      "order": "必须不小于报警阈值 {{warn}} ms。"
+      "order": "必须不小于报警阈值 {{limit}} ms。"
     },
     "takeLimit": {
       "label": "布局接收等待时间",
@@ -1581,6 +1586,27 @@
       "note": "用于型号中没有尺寸的机器人",
       "range": "默认 {{default}} m · {{min}} m 到 {{max}} m"
     },
+    "weakWifi": {
+      "label": "Wi-Fi 弱信号阈值",
+      "note": "机器人的 Wi-Fi 信号（RSSI）持续弱于此值时发出警告报警。仅作提示，不会让机器人停车或减速。信号比此值好 5 dB 以上时报警解除。越接近 0 信号越强",
+      "range": "默认 {{default}} dBm · {{min}} dBm 到 {{max}} dBm"
+    },
+    "weakCellular": {
+      "label": "蜂窝（5G）弱信号阈值",
+      "note": "机器人的蜂窝信号（RSRP）持续弱于此值时发出警告报警。仅作提示，不会让机器人停车或减速。信号比此值好 5 dB 以上时报警解除。越接近 0 信号越强",
+      "range": "默认 {{default}} dBm · {{min}} dBm 到 {{max}} dBm"
+    },
+    "weakAfter": {
+      "label": "弱信号持续时间",
+      "note": "信号弱于阈值并持续此时间后发出报警。短暂变弱不提示",
+      "range": "默认 {{default}} 秒 · {{min}} 秒到 {{max}} 秒"
+    },
+    "linkDropGap": {
+      "label": "断线记录间隔",
+      "note": "机器人的报告中断达到此时间后又恢复时，将该位置记录为无线断线处。仅作记录，不发出报警。不能长于「通信中断判定」",
+      "range": "默认 {{default}} 秒 · {{min}} 秒到 {{max}} 秒",
+      "order": "不能超过「通信中断判定」的 {{limit}} 秒。"
+    },
     "unit": {
       "days": "天",
       "hours": "小时",
@@ -1590,7 +1616,8 @@
       "ms": "ms",
       "orders": "单",
       "times": "倍",
-      "metres": "m"
+      "metres": "m",
+      "dBm": "dBm"
     },
     "decrease": "{{name}} 减 {{step}}",
     "increase": "{{name}} 加 {{step}}",
@@ -1621,7 +1648,8 @@
       "intake": "订单接收",
       "alarms": "报警阈值",
       "layoutRollout": "布局切换",
-      "robotClock": "机器人时钟"
+      "robotClock": "机器人时钟",
+      "wirelessLink": "无线链路"
     },
     "inEffect": "当前值 {{applied}} {{unit}}"
   },
@@ -1657,6 +1685,7 @@
       "ledger_not_reached": "订单台账未启用或无法连接 — 请检查管控数据库",
       "database_not_reached": "无法连接管控数据库，设置未保存 — 请检查数据库后重新保存",
       "setting_not_saved": "设置保存失败，未做任何更改 — 请重新保存",
+      "link_drop_gap_over_offline": "「断线记录间隔」不能长于「通信中断判定」— 请缩短记录间隔或延长判定时间后重新保存",
       "retention_not_saved": "保留期限已在本次运行中生效，但未能保存 — 请重新保存",
       "retention_not_saved_for_pair": "保留期限已在本机生效，但未为冗余对保存 — 请检查管控数据库后重新保存",
       "recording_off": "未配置记录功能，无法使用回放和保留设置",

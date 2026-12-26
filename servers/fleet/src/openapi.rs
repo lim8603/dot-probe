@@ -217,8 +217,9 @@ fn config_retention_get_doc() {}
 fn config_retention_put_doc() {}
 
 /// `GET /config/comms` — how long a robot may stay silent before it reads as
-/// offline or its alarm turns Danger, the restart claim window and the new-place
-/// wait, with the accepted ranges. Any access token reads.
+/// offline or its alarm turns Danger, the restart claim window, the new-place
+/// wait and what is noted of a robot's wireless link, with the accepted ranges.
+/// Any access token reads.
 #[utoipa::path(
     get,
     path = "/config/comms",
@@ -380,8 +381,9 @@ fn config_layout_rollout_get_doc() {}
 fn config_layout_rollout_put_doc() {}
 
 /// `PUT /config/comms` — set the offline threshold, the danger threshold, the
-/// restart claim window and the new-place wait. Administrator and above only;
-/// saved to the fleet database first, then applied on the next poll.
+/// restart claim window, the new-place wait and what is noted of a robot's
+/// wireless link. Administrator and above only; saved to the fleet database
+/// first, then applied on the next poll.
 #[utoipa::path(
     put,
     path = "/config/comms",

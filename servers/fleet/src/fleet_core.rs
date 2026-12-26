@@ -29,7 +29,7 @@ use probe_fleet_interface::equipment::{HandshakeCause, HandshakeFailure};
 use probe_fleet_interface::{
     AboardPayload, AlarmCategory as WireAlarmCategory, AlarmGrade as WireAlarmGrade,
     AlarmRecovery as WireAlarmRecovery, Capabilities, CapabilityId, ContactOffset, DoorPass,
-    EquipmentStep, HeldRoute, HeldRouteReport, Interrupt, Kinematics, LoadAboard,
+    EquipmentStep, HeldRoute, HeldRouteReport, Interrupt, Kinematics, LinkMedium, LoadAboard,
     REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReclaimAction, ReclaimVerdict, ReleaseHeld,
     ReportedAlarm, RobotAnnounce, RobotFaultState, RobotRunState, RobotTaskEvent, TaskBinding,
     TaskSpec, TransferDirection, capability,
@@ -50,6 +50,7 @@ use probe_world::{
 };
 use uuid::Uuid;
 
+use crate::comms_config::LinkNotes;
 use crate::dock_fit::{self, Dock};
 use crate::drive_shadow::{
     Along, LinkBy, LinkKey, ON_LINK_M, Place, index_places, links_by_near, on_the_way, places,
@@ -895,6 +896,29 @@ const STRANDED_ON_LINK_CODE: &str = "robot_stranded_on_link";
 /// It clears on its own with the next report.
 const COMMS_LOST_CODE: &str = "robot_comms_lost";
 
+/// A robot's wireless signal has been weak for a while, by the site's threshold for
+/// its kind of link. It only tells where the coverage is thin: nothing the fleet
+/// decides reads the signal. It clears once the signal is above the threshold by
+/// [`WEAK_LINK_MARGIN_DB`], or the robot is out of contact, which its comms alarm
+/// says. See ADR-110.
+pub const LINK_WEAK_CODE: &str = "robot_link_weak";
+
+/// How far above its threshold a signal must be before [`LINK_WEAK_CODE`] clears, dB,
+/// so one at the threshold does not raise and clear it again and again.
+pub const WEAK_LINK_MARGIN_DB: i32 = 5;
+
+/// What the reports of one robot say of its signal, as [`LINK_WEAK_CODE`] is judged.
+#[derive(Debug, Clone, Copy)]
+struct SignalWatch {
+    /// How many reports were read by now: a report is judged once.
+    heard: u64,
+    medium: LinkMedium,
+    /// Since when (sim ms) each report said a signal below the threshold.
+    weak_since: Option<u64>,
+    /// Since when (sim ms) no report said a signal.
+    unsaid_since: Option<u64>,
+}
+
 /// A robot announced a conduit contract version this fleet gives no work to.
 /// It clears once the robot announces one it does. See ADR-088.
 pub const CONTRACT_UNSUPPORTED_CODE: &str = "robot_contract_unsupported";
@@ -912,6 +936,11 @@ pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
 /// list. Work that needs it is not given to the robot until the roster or the
 /// robot is put right.
 pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
+
+/// A robot lists the loads it handles, and a payload its model takes by the roster is
+/// not among them. Work with that payload is not given to it, other work is, until its
+/// list or the model's slots are put right.
+pub const LOAD_TYPE_UNLISTED_CODE: &str = "robot_load_type_unlisted";
 
 /// A robot that names its boot has not announced that boot within
 /// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS). It clears once
@@ -1512,6 +1541,10 @@ pub struct RobotInput {
     /// Doubts on the robot's link and how far it was heard steadily since,
     /// readable however long ago the doubt was.
     pub link: crate::session::LinkMarks,
+    /// The kind of link the latest report came over and its signal (dBm), as the robot
+    /// read them; `None` when it said either of them not. Only alarms are read from it.
+    /// See ADR-110.
+    pub signal: Option<(LinkMedium, i32)>,
     /// Whether the circuit breaker has tripped this robot (excluded from dispatch).
     pub tripped: bool,
     /// The last state of charge the robot said (0.0–1.0), `NaN` before it ever
@@ -2743,6 +2776,10 @@ pub struct FleetCore {
     /// How long (sim ms) a robot may stay silent holding work before its
     /// [`COMMS_LOST_CODE`] alarm turns Danger.
     comms_danger_after_ms: u64,
+    /// What the fleet notes of a robot's wireless link.
+    link_notes: LinkNotes,
+    /// The signal of each robot heard steadily that said one lately.
+    signals: HashMap<Uuid, SignalWatch>,
     /// When (sim ms) each robot went silent, until it is heard steadily again.
     silent_since: HashMap<Uuid, u64>,
     /// Drives held back last tick for want of a route, so each is logged once

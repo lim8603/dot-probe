@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use probe_fleet_server::FleetRuntime;
 use probe_fleet_server::clock_tolerance_config::ClockToleranceConfig;
-use probe_fleet_server::comms_config::CommsConfig;
+use probe_fleet_server::comms_config::{CommsConfig, LinkNotes};
 use probe_fleet_server::drive_stall_config::DriveStallConfig;
 use probe_fleet_server::fleet_settings::{
     self, StoredClockTolerance, StoredComms, StoredDriveStall, StoredLayoutRollout,
@@ -464,6 +464,82 @@ async fn the_layout_rollout_reads_for_anyone_and_changes_for_an_administrator() 
     assert_eq!((rollout.take_limit_s(), rollout.fetches_at_once()), (60, 4));
 }
 
+/// The link settings travel with the comms ones: each may be set alone, a value out
+/// of its range is refused by name, and so is a change that leaves the link-drop gap
+/// longer than the offline threshold, whichever of the two it moves.
+#[tokio::test]
+async fn the_link_settings_are_set_and_refused_with_the_comms_settings() {
+    let comms = Arc::new(CommsConfig::default());
+    let port = serve(Intake::Volatile, Arc::clone(&comms)).await;
+    let admin = token_as("Administrator");
+    let put = async |json: &str| request(port, "PUT", json, Some(&admin)).await;
+
+    let (status, body) = put(r#"{"offline_after_secs":10,"weak_wifi_dbm":-70}"#).await;
+    assert_eq!(status, 200, "{body}");
+    for said in [
+        r#""weak_wifi_dbm":-70"#,
+        r#""min_weak_wifi_dbm":-90"#,
+        r#""max_weak_wifi_dbm":-50"#,
+        r#""default_weak_wifi_dbm":-75"#,
+        r#""weak_cellular_dbm":-110"#,
+        r#""weak_after_secs":10"#,
+        r#""link_drop_gap_secs":3"#,
+    ] {
+        assert!(body.contains(said), "{said}: {body}");
+    }
+    let (status, body) = put(
+        r#"{"offline_after_secs":10,"weak_cellular_dbm":-105,"weak_after_secs":30,"link_drop_gap_secs":6}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let set = LinkNotes {
+        weak_wifi_dbm: -70,
+        weak_cellular_dbm: -105,
+        weak_after_secs: 30,
+        link_drop_gap_secs: 6,
+    };
+    assert_eq!(comms.link_notes(), set, "what is left out stays");
+
+    for (json, why) in [
+        (
+            r#"{"offline_after_secs":10,"weak_wifi_dbm":-20}"#,
+            "weak_wifi_dbm must be between -90 and -50",
+        ),
+        (
+            r#"{"offline_after_secs":10,"weak_cellular_dbm":-150}"#,
+            "weak_cellular_dbm must be between -130 and -80",
+        ),
+        (
+            r#"{"offline_after_secs":10,"weak_after_secs":0}"#,
+            "weak_after_secs must be between 3 and 300",
+        ),
+        (
+            r#"{"offline_after_secs":10,"link_drop_gap_secs":11}"#,
+            "fleet.link_drop_gap_over_offline",
+        ),
+        // An older console sends the threshold alone: the kept gap would outlast it.
+        (
+            r#"{"offline_after_secs":5}"#,
+            "fleet.link_drop_gap_over_offline",
+        ),
+    ] {
+        let (status, body) = put(json).await;
+        assert_eq!(status, 400, "{json}: {body}");
+        assert!(body.contains(why), "{json}: {body}");
+    }
+    assert_eq!(comms.link_notes(), set, "refusals change nothing");
+    assert_eq!(comms.offline_after_secs(), 10);
+}
+
+/// A row saved before the link settings existed reads as their defaults.
+#[test]
+fn a_comms_row_without_link_settings_reads_as_their_defaults() {
+    let old = r#"{"offline_after_secs":25,"danger_after_mins":5,"restart_claim_secs":null,"new_place_wait_secs":90}"#;
+    let read: StoredComms = serde_json::from_str(old).expect("an old row");
+    assert_eq!(read.new_place_wait_secs, Some(90));
+    assert_eq!(read.link, LinkNotes::default());
+}
+
 /// A fleet whose database is configured but not reached cannot keep the value,
 /// so it does not take it.
 #[tokio::test]
@@ -522,6 +598,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
             danger_after_mins: 5,
             restart_claim_secs: None,
             new_place_wait_secs: None,
+            link: LinkNotes::default(),
         }),
         "a window nobody set is not saved"
     );
@@ -1033,6 +1110,12 @@ async fn a_change_in_part_keeps_what_another_run_saved(ledger: &Ledger, dir: &Pa
         danger_after_mins: 15,
         restart_claim_secs: Some(600),
         new_place_wait_secs: Some(90),
+        link: LinkNotes {
+            weak_wifi_dbm: -68,
+            weak_cellular_dbm: -100,
+            weak_after_secs: 20,
+            link_drop_gap_secs: 5,
+        },
     };
     let network = StoredNetwork {
         off_graph_size_factor: Some(2.0),
@@ -1081,6 +1164,7 @@ async fn a_change_in_part_keeps_what_another_run_saved(ledger: &Ledger, dir: &Pa
     assert_eq!(run.comms.danger_after_mins(), 15, "it goes by them too");
     assert_eq!(run.comms.new_place_wait_secs(), 90);
     assert_eq!(run.comms.saved_restart_claim_secs(), Some(600));
+    assert_eq!(run.comms.link_notes(), comms.link);
 
     let saved = fleet_settings::load(ledger, fleet_settings::NETWORK).await;
     let expected = StoredNetwork {
@@ -1124,6 +1208,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
             danger_after_mins: 12,
             restart_claim_secs: None,
             new_place_wait_secs: None,
+            link: LinkNotes::default(),
         },
     )
     .await

@@ -2393,6 +2393,44 @@ fn a_robot_that_reports_rarely_is_given_no_work() {
     }
 }
 
+/// Where the fleet takes a robot for lost sooner than after ten seconds, one that leaves as
+/// long between two reports is lost and back again and again. It is given no work there and
+/// its alarm names the limit, from its next report and without connecting again. A longer
+/// threshold takes no robot that reports more rarely than every ten seconds.
+#[test]
+fn how_rarely_a_robot_may_report_goes_by_when_the_fleet_takes_it_for_lost() {
+    let limit = |offline_after: u64, seconds: f64| {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["protocolLimits"] = json!({
+                "timing": {"minimumOrderInterval": 0.0, "minimumStateInterval": seconds},
+            });
+        });
+        bench.say();
+        bench.init(|_| {});
+        bench.out.clear();
+        let threshold = Duration::from_secs(offline_after);
+        bench.link.set_offline_after(threshold);
+        bench.say();
+        let robot = bench.report();
+        let alarm = robot.alarms.iter().find(|a| a.code == REPORTS_RARELY);
+        let limit = alarm.map(|alarm| alarm.params["limit"].clone());
+        let answer = bench.dispatch(&task(&["A", "B"], 1));
+        assert_eq!(bench.orders().is_empty(), limit.is_some());
+        if limit.is_some() {
+            assert_eq!(reason(answer), REPORTS_RARELY);
+        }
+        limit
+    };
+    assert_eq!(limit(10, 5.0), None);
+    assert_eq!(limit(3, 5.0).as_deref(), Some("3"));
+    assert_eq!(limit(3, 2.0), None);
+    assert_eq!(limit(5, 5.0).as_deref(), Some("5"), "as long is too long");
+    assert_eq!(limit(60, 30.0).as_deref(), Some("10"));
+    assert_eq!(limit(60, 9.0), None);
+}
+
 /// The fleet called an order off and stopped before it heard that the robot had let it go.
 /// The next run is told: it holds the work until it is, and fails the order when nobody
 /// says anything of it.
@@ -3909,5 +3947,216 @@ fn a_robot_that_drives_on_to_its_next_node_with_a_cancel_is_not_named() {
             named,
             "took it: {took}, drives: {drives}"
         );
+    }
+}
+
+/// A robot whose factsheet asks for `seconds` between two order messages.
+fn paced(seconds: f64) -> Bench {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet_with(&["order.edges.trajectory"], |sheet| {
+        sheet["protocolLimits"] = json!({
+            "timing": {"minimumOrderInterval": seconds, "minimumStateInterval": 0.0},
+        });
+    });
+    bench.say();
+    bench.init(|_| {});
+    bench.out.clear();
+    bench
+}
+
+/// The robot says how far apart the orders sent to it must be, and updates are among them.
+/// One released sooner waits, and what is released meanwhile goes out with it.
+#[test]
+fn an_update_waits_out_the_robots_least_interval_and_takes_all_released_by_then() {
+    let mut bench = paced(3.0);
+    let work = task(&["A", "B", "C", "D"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.pass(Duration::from_secs(1));
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&release(&work, 2, 2)));
+    bench.say();
+    assert!(bench.orders().is_empty(), "a second after the order");
+    bench.pass(Duration::from_secs(1));
+    assert!(bench.interrupt(&release(&work, 3, 3)));
+    bench.pass(Duration::from_millis(900));
+    assert!(bench.orders().is_empty(), "still too soon");
+    bench.pass(Duration::from_millis(100));
+    let updates = bench.orders();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].order_update_id, 1);
+    let released = updates[0].nodes.iter().filter(|n| n.released).count();
+    assert_eq!(released, 3, "to the end of the second release");
+
+    // Lost, it goes out again no sooner than that either.
+    bench.pass(AGAIN_AFTER);
+    assert!(bench.orders().is_empty());
+    bench.pass(Duration::from_secs(1));
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// The next order keeps the interval from the last message of the one before, and the
+/// robot has its time to answer from when it goes out.
+#[test]
+fn the_next_order_waits_out_the_interval_and_is_waited_for_from_then() {
+    let mut bench = paced(8.0);
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.pass(Duration::from_secs(1));
+    bench.hold(&order, 2);
+    assert_eq!(bench.report().completed_tasks, [Uuid::from_u128(7)]);
+
+    let mut next = task(&["B", "C"], 1);
+    next.task_id = Uuid::from_u128(8);
+    let mut receipt = bench.dispatch(&next);
+    assert!(bench.orders().is_empty(), "a second after the order before");
+    bench.pass(Duration::from_secs(7));
+    let order = bench.orders().remove(0);
+    bench.pass(Duration::from_secs(9));
+    let answer = receipt.try_take_at(bench.now.at);
+    assert!(answer.is_none(), "it has had nine seconds, not sixteen");
+    bench.hold(&order, 0);
+    let answer = receipt.try_take_at(bench.now.at).expect("an answer");
+    assert!(answer.unwrap().is_accepted());
+}
+
+/// The interval is of orders. What stops a robot is asked for as an instant action, at once
+/// and as often as of any robot, however long the interval and however fresh the last order.
+#[test]
+fn a_stop_a_pause_and_a_cancel_do_not_wait_for_the_order_interval() {
+    let asked = |interrupt: &Interrupt| {
+        let mut bench = paced(30.0);
+        let work = task(&["A", "B", "C"], 1);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        // An update waits, which must keep nothing back either.
+        assert!(bench.interrupt(&release(&work, 2, 2)));
+        assert!(bench.interrupt(interrupt));
+        let at_once: BTreeSet<String> = bench.instants().into_iter().map(|(a, _)| a).collect();
+        bench.pass(AGAIN_AFTER);
+        let again: BTreeSet<String> = bench.instants().into_iter().map(|(a, _)| a).collect();
+        for action in &at_once {
+            assert!(
+                again.contains(action),
+                "{interrupt:?}: {action} not told again: {again:?}"
+            );
+        }
+        assert!(
+            bench.orders().is_empty(),
+            "the update is not what it waited for"
+        );
+        at_once
+    };
+    let task_id = Uuid::from_u128(7);
+    let names = |actions: &[&str]| actions.iter().map(|a| (*a).to_owned()).collect();
+    let stop: BTreeSet<String> = names(&["cancelOrder", "startPause"]);
+    assert_eq!(asked(&Interrupt::EmergencyStop), stop);
+    let pause: BTreeSet<String> = names(&["startPause"]);
+    assert_eq!(asked(&Interrupt::Pause), pause);
+    let cancel: BTreeSet<String> = names(&["cancelOrder"]);
+    assert_eq!(asked(&Interrupt::CancelTask { task_id }), cancel);
+}
+
+/// The answer of a robot that lists the loads `sets`, with a pick and a drop that take the
+/// parameters `takes`, to `kind` of work with a pallet, and the parameters it went out with.
+fn hands_over(
+    kind: &str,
+    sets: &[&str],
+    takes: &[&str],
+    extra: Value,
+) -> (Option<String>, BTreeMap<String, Value>) {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet_with(&[], |sheet| {
+        let keys = |keys: &[&str]| -> Vec<Value> {
+            let keys = keys.iter();
+            keys.map(|k| json!({"key": k, "valueDataType": "STRING"}))
+                .collect()
+        };
+        let sets: Vec<Value> = sets
+            .iter()
+            .map(|kind| json!({"setName": kind, "loadType": kind}))
+            .collect();
+        sheet["loadSpecification"] = json!({ "loadSets": sets });
+        for action in 0..2 {
+            sheet["protocolFeatures"]["mobileRobotActions"][action]["actionParameters"] =
+                json!(keys(takes));
+        }
+    });
+    bench.say();
+    bench.init(|_| {});
+    let mut work = task(&["A", "B"], 1);
+    work.task_type = kind.to_owned();
+    work.equipment = Some(contact("B"));
+    work.payload = Some("pallet".to_owned());
+    if !extra.is_null() {
+        work = work.with_param(probe_fleet_interface::HOST_EXTRA_KEY, extra);
+    }
+    let answer = bench.dispatch(&work);
+    let orders = bench.orders();
+    let Some(order) = orders.first() else {
+        return (Some(reason(answer)), BTreeMap::new());
+    };
+    let action = &order.nodes.last().unwrap().actions[0];
+    let given = action.action_parameters.iter();
+    let given = given.map(|p| (p.key.clone(), p.value.clone())).collect();
+    (None, given)
+}
+
+/// A robot that lists the loads it handles is told the type of the one it picks up or puts
+/// down, where its action takes that. One that lists none is told as before.
+#[test]
+fn a_pick_and_a_drop_name_a_load_the_robot_lists() {
+    let takes = ["stationName", "loadType"];
+    for kind in ["pick", "drop"] {
+        let (_, given) = hands_over(kind, &["EPAL", "pallet"], &takes, Value::Null);
+        assert_eq!(given["loadType"], "pallet", "{kind}");
+        let (_, given) = hands_over(kind, &[], &takes, Value::Null);
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["stationName"], "{kind}");
+        let (_, given) = hands_over(kind, &["pallet"], &["stationName"], Value::Null);
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["stationName"], "{kind}");
+    }
+    let own = json!({"loadType": "EPAL-2"});
+    let (_, given) = hands_over("pick", &["pallet"], &takes, own);
+    assert_eq!(given["loadType"], "EPAL-2", "the upstream's word stands");
+}
+
+/// A pick of a load the robot does not list is refused by name. A drop is not: the payload
+/// is aboard and has to come off, whatever the robot lists by now.
+#[test]
+fn a_pick_of_a_load_the_robot_does_not_list_is_refused_and_a_drop_is_not() {
+    let takes = ["stationName", "loadType"];
+    let (why, _) = hands_over("pick", &["EPAL"], &takes, Value::Null);
+    assert!(why.expect("a refusal").contains("`pallet`"));
+    let (why, given) = hands_over("drop", &["EPAL"], &takes, Value::Null);
+    assert_eq!(why, None);
+    assert!(!given.contains_key("loadType"));
+}
+
+/// A factsheet whose list of loads is not of the standard's shape is read for the rest: the
+/// robot works on as one that lists none.
+#[test]
+fn a_list_of_loads_that_cannot_be_read_costs_the_robot_no_work() {
+    for loads in [
+        Value::Null,
+        json!({"loadSets": null}),
+        json!({"loadSets": [{"setName": "S"}]}),
+        json!([]),
+    ] {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["loadSpecification"] = loads.clone();
+            sheet["protocolFeatures"]["mobileRobotActions"][0]["actionParameters"] = Value::Null;
+        });
+        bench.say();
+        bench.init(|_| {});
+        let mut pick = task(&["A", "B"], 1);
+        pick.task_type = "pick".into();
+        pick.payload = Some("pallet".into());
+        let _ = bench.dispatch(&pick);
+        assert_eq!(bench.orders().len(), 1, "{loads}");
     }
 }

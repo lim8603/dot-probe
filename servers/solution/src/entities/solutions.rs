@@ -667,11 +667,11 @@ async fn create(
         body.fleet_sw_instance_id,
         body.fleet_backup_sw_instance_id,
     )?;
-    validate_assignments(&state, &body.robot_assignments).await?;
     if let Some(version_id) = body.map_version_id {
         check_map_version(&state, body.map_id, version_id).await?;
     }
     let mut tx = state.pool.begin().await?;
+    validate_assignments(&mut tx, &body.robot_assignments).await?;
     crate::solution_fleets::lock(&mut tx).await?;
     crate::solution_fleets::check_live_reserved(
         &mut tx,
@@ -970,7 +970,6 @@ async fn update(
         ("job_template_ids", &body.job_template_ids),
         ("payload_ids", &body.payload_ids),
     ])?;
-    validate_assignments(&state, &body.robot_assignments).await?;
     // Re-pinning moves only the background version and must stay within the
     // solution's own map. See ADR-067.
     if body.map_version_id.is_some()
@@ -990,6 +989,7 @@ async fn update(
         )?;
     }
     let mut tx = state.pool.begin().await?;
+    validate_assignments(&mut tx, &body.robot_assignments).await?;
     crate::solution_fleets::lock(&mut tx).await?;
     check_fleet_save(&mut tx, id, &body).await?;
     let row = sqlx::query_as::<_, Solution>(
@@ -1144,7 +1144,8 @@ async fn set_assignments(
 ) -> ApiResult<Response> {
     require_solution_write(&user)?;
     let expected = expected_version(&headers)?;
-    validate_assignments(&state, &body.robot_assignments).await?;
+    let mut tx = state.pool.begin().await?;
+    validate_assignments(&mut tx, &body.robot_assignments).await?;
     let row = sqlx::query_as::<_, Solution>(
         "UPDATE solutions SET
             robot_assignments = $2, version = version + 1, updated_at = now()
@@ -1155,8 +1156,9 @@ async fn set_assignments(
     .bind(id)
     .bind(&body.robot_assignments)
     .bind(expected)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     match row {
         Some(row) => {
             crate::fleet_client::resync_running_solutions(
@@ -1263,7 +1265,10 @@ async fn set_fleet(
 /// exist and belong to that model; anything else would persist silently and only
 /// fail at fleet sync. The retired `count` form is refused: it never named a unit,
 /// so it commissioned nothing.
-async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> {
+///
+/// `conn` is the transaction that saves the rows: the robots they name are locked
+/// until it ends, so none is deleted or moved to another model in between.
+async fn validate_assignments(conn: &mut sqlx::PgConnection, value: &Value) -> ApiResult<()> {
     let Some(rows) = value.as_array() else {
         return Err(ApiError::Validation(
             "robot_assignments must be an array".to_owned(),
@@ -1281,7 +1286,7 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
         let model_exists: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM robot_models WHERE id = $1)")
                 .bind(model_id)
-                .fetch_one(&state.pool)
+                .fetch_one(&mut *conn)
                 .await?;
         if !model_exists {
             return Err(ApiError::Validation(format!(
@@ -1317,10 +1322,10 @@ async fn validate_assignments(state: &AppState, value: &Value) -> ApiResult<()> 
             .collect::<ApiResult<Vec<Uuid>>>()?;
         // One read for the row's robots, however many it names; judged in its order.
         let models: HashMap<Uuid, Uuid> = sqlx::query_as::<_, (Uuid, Uuid)>(
-            "SELECT id, model_id FROM robot_instances WHERE id = ANY($1)",
+            "SELECT id, model_id FROM robot_instances WHERE id = ANY($1) FOR KEY SHARE",
         )
         .bind(&ids)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await?
         .into_iter()
         .collect();

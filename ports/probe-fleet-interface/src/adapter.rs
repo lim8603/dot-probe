@@ -1,5 +1,5 @@
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
@@ -331,6 +331,11 @@ pub trait FleetInterfacePort: Send + Sync {
             "this robot carries no counters commands".to_owned(),
         )))
     }
+
+    /// How long the fleet lets the robot stay silent before it takes it for lost, told
+    /// before the robot is first judged and again whenever it changes. An adapter whose
+    /// robot names how often it reports judges that by it; the default leaves it.
+    fn set_offline_after(&mut self, _offline_after: Duration) {}
 
     /// Whether the robot can be told where it stands ([`send_pose`](Self::send_pose));
     /// `None` where only asking it would show.

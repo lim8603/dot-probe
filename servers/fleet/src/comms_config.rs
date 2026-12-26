@@ -1,8 +1,9 @@
 //! How long a robot may stay silent before the fleet takes it as offline, how
 //! long one may stay silent holding work before its alarm turns Danger, how
 //! long a restarted fleet waits for a robot it has not heard (the restart claim
-//! window), and how long a robot is heard before a place nothing speaks for is
-//! believed (the new-place wait).
+//! window), how long a robot is heard before a place nothing speaks for is
+//! believed (the new-place wait), and what the fleet notes of a robot's wireless
+//! link ([`LinkNotes`]).
 //!
 //! An administrator changes them from the console while the fleet runs, and the
 //! robot Actors and the tick loop read them on their next pass, so a change
@@ -18,8 +19,12 @@
 //! The value is persisted in the fleet's own database, which a redundant pair
 //! replicates, so the fleet that takes over judges by the same value.
 
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 /// Silence a robot is allowed before it reads as offline, unless an
 /// administrator has set another.
@@ -166,6 +171,118 @@ pub fn check_new_place_wait_secs(secs: u64) -> Result<(), NewPlaceWaitOutOfRange
     }
 }
 
+/// What the fleet notes of a robot's wireless link: from where on its signal is
+/// weak, and how long a gap in its reports is a link drop. Reported and mapped
+/// only: no robot is stopped, slowed or sent elsewhere for them. See ADR-110.
+///
+/// Saved and sent under these names; one left out of a saved row, as in one from
+/// before it existed, reads as its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkNotes {
+    /// A Wi-Fi signal (RSSI) below this is weak, dBm.
+    pub weak_wifi_dbm: i32,
+    /// A cellular signal (RSRP) below this is weak, dBm.
+    pub weak_cellular_dbm: i32,
+    /// How long a signal stays weak before its alarm, seconds.
+    pub weak_after_secs: u64,
+    /// A gap between two reports this long or longer is a link drop, seconds.
+    /// Never longer than the offline threshold, so a short drop, which takes no
+    /// robot offline, still marks its spot.
+    pub link_drop_gap_secs: u64,
+}
+
+impl Default for LinkNotes {
+    fn default() -> Self {
+        Self {
+            weak_wifi_dbm: -75,
+            weak_cellular_dbm: -110,
+            weak_after_secs: 10,
+            link_drop_gap_secs: 3,
+        }
+    }
+}
+
+/// The Wi-Fi thresholds accepted, dBm. Below them a robot loses its access point
+/// before it could say so; above them every place on a floor would be weak.
+pub const WEAK_WIFI_RANGE: RangeInclusive<i32> = -90..=-50;
+
+/// The cellular thresholds accepted, dBm, chosen as [`WEAK_WIFI_RANGE`].
+pub const WEAK_CELLULAR_RANGE: RangeInclusive<i32> = -130..=-80;
+
+/// How long a signal may be asked to stay weak, seconds. Under a few reports a
+/// robot passing a pillar would raise an alarm.
+pub const WEAK_AFTER_RANGE: RangeInclusive<u64> = 3..=300;
+
+/// The link-drop gaps accepted, seconds. The state heartbeat comes each second,
+/// so a gap under two would count every late frame.
+pub const DROP_GAP_RANGE: RangeInclusive<u64> = 2..=MAX_OFFLINE_AFTER.as_secs();
+
+/// Why [`LinkNotes`] are refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LinkNotesRefused {
+    #[error("{field} must be between {min} and {max}, got {got}")]
+    OutOfRange {
+        field: &'static str,
+        min: i64,
+        max: i64,
+        got: i64,
+    },
+    /// A robot would be offline before its silence counted as a drop.
+    #[error(
+        "link_drop_gap_secs ({gap}) must not be longer than offline_after_secs ({offline_after}): \
+         shorten the gap or lengthen the offline threshold"
+    )]
+    GapOverOffline { gap: u64, offline_after: u64 },
+}
+
+impl LinkNotes {
+    /// Checks each value against its accepted range, and the link-drop gap
+    /// against the offline threshold it is used with.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkNotesRefused`] for the first value that does not fit.
+    pub fn check(&self, offline_after_secs: u64) -> Result<(), LinkNotesRefused> {
+        within("weak_wifi_dbm", self.weak_wifi_dbm, &WEAK_WIFI_RANGE)?;
+        within(
+            "weak_cellular_dbm",
+            self.weak_cellular_dbm,
+            &WEAK_CELLULAR_RANGE,
+        )?;
+        within("weak_after_secs", self.weak_after_secs, &WEAK_AFTER_RANGE)?;
+        within(
+            "link_drop_gap_secs",
+            self.link_drop_gap_secs,
+            &DROP_GAP_RANGE,
+        )?;
+        if self.link_drop_gap_secs > offline_after_secs {
+            return Err(LinkNotesRefused::GapOverOffline {
+                gap: self.link_drop_gap_secs,
+                offline_after: offline_after_secs,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Refuses `got` outside `range`, naming it as the console does.
+fn within<T>(field: &'static str, got: T, range: &RangeInclusive<T>) -> Result<(), LinkNotesRefused>
+where
+    T: PartialOrd + Copy + TryInto<i64>,
+{
+    if range.contains(&got) {
+        return Ok(());
+    }
+    let wide = |value: T| value.try_into().unwrap_or(i64::MAX);
+    Err(LinkNotesRefused::OutOfRange {
+        field,
+        min: wide(*range.start()),
+        max: wide(*range.end()),
+        got: wide(got),
+    })
+}
+
 /// The live thresholds, shared by the REST surface that writes them and the
 /// robot Actors and tick loop that read them.
 #[derive(Debug)]
@@ -178,6 +295,7 @@ pub struct CommsConfig {
     new_place_wait_ms: AtomicU64,
     /// The new-place wait saved from the console; 0 when none was.
     saved_new_place_wait_secs: AtomicU64,
+    link_notes: RwLock<LinkNotes>,
 }
 
 impl Default for CommsConfig {
@@ -189,6 +307,7 @@ impl Default for CommsConfig {
             saved_restart_claim_secs: AtomicU64::new(0),
             new_place_wait_ms: AtomicU64::new(duration_ms(DEFAULT_NEW_PLACE_WAIT)),
             saved_new_place_wait_secs: AtomicU64::new(0),
+            link_notes: RwLock::default(),
         }
     }
 }
@@ -343,6 +462,30 @@ impl CommsConfig {
             .store(duration_ms(wait), Ordering::Relaxed);
     }
 
+    /// What the fleet notes of a robot's link now.
+    #[must_use]
+    pub fn link_notes(&self) -> LinkNotes {
+        *self
+            .link_notes
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies `notes` at once, beside the offline threshold in force: the robot
+    /// Actors and the tick loop use them from their next pass.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkNotesRefused`] as [`LinkNotes::check`]; nothing changes then.
+    pub fn apply_link_notes(&self, notes: LinkNotes) -> Result<(), LinkNotesRefused> {
+        notes.check(self.offline_after_secs())?;
+        *self
+            .link_notes
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = notes;
+        Ok(())
+    }
+
     /// Sets the threshold without the range check, for tests that need a robot
     /// to go offline faster than any site would allow.
     #[doc(hidden)]
@@ -398,6 +541,65 @@ mod tests {
             );
         }
         assert_eq!(config.danger_after_mins(), 1);
+    }
+
+    /// A value outside its range is refused by the name the console sends it under,
+    /// and so is a gap longer than the silence that takes a robot offline.
+    #[test]
+    fn link_notes_keep_to_their_ranges_and_the_gap_to_the_offline_threshold() {
+        let config = CommsConfig::default();
+        let usual = LinkNotes::default();
+        assert_eq!(config.link_notes(), usual);
+        let refused = [
+            (
+                LinkNotes {
+                    weak_wifi_dbm: -91,
+                    ..usual
+                },
+                "weak_wifi_dbm must be between -90 and -50, got -91",
+            ),
+            (
+                LinkNotes {
+                    weak_cellular_dbm: -79,
+                    ..usual
+                },
+                "weak_cellular_dbm must be between -130 and -80, got -79",
+            ),
+            (
+                LinkNotes {
+                    weak_after_secs: 2,
+                    ..usual
+                },
+                "weak_after_secs must be between 3 and 300, got 2",
+            ),
+            (
+                LinkNotes {
+                    link_drop_gap_secs: 1,
+                    ..usual
+                },
+                "link_drop_gap_secs must be between 2 and 300, got 1",
+            ),
+        ];
+        for (notes, why) in refused {
+            let refusal = config.apply_link_notes(notes).expect_err(why);
+            assert_eq!(refusal.to_string(), why);
+        }
+        let gap = |link_drop_gap_secs| LinkNotes {
+            link_drop_gap_secs,
+            ..usual
+        };
+        assert_eq!(
+            config.apply_link_notes(gap(11)),
+            Err(LinkNotesRefused::GapOverOffline {
+                gap: 11,
+                offline_after: 10
+            })
+        );
+        assert_eq!(config.link_notes(), usual, "refusals change nothing");
+        config
+            .apply_link_notes(gap(10))
+            .expect("as long as the threshold");
+        assert_eq!(config.link_notes().link_drop_gap_secs, 10);
     }
 
     #[test]

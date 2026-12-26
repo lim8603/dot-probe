@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Cut, HOLDS_WHEN_WITHDRAWN, Log, PAST_THE_WINDOW, SOLUTION, Site};
+use super::{Bench, Cut, HOLDS_WHEN_WITHDRAWN, Log, PAST_THE_WINDOW, SOLUTION, Site, TICK};
 use crate::clock;
 use crate::fleet_core::tests::{link, node, two_way};
 
@@ -284,6 +284,35 @@ async fn a_payload_goes_on_with_its_robot_through_a_fleet_restart() {
             .await;
         assert!(stands_at(&carrier, (20.0, 0.0)), "{:?}", carrier.standing());
         assert!(carrier.events().loads.is_empty(), "it is off the robot");
+    }
+}
+
+/// A robot whose factsheet lists the loads it handles is told with the pick and the drop
+/// which it is: it says so of what it has aboard. One that lists none is told nothing of it.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_lists_its_loads_is_told_which_it_picks_up() {
+    for (more, told) in [("load_types = [\"pallet\"]", Some("pallet")), ("", None)] {
+        let log = Log::new();
+        let spec = VdaSpec {
+            more,
+            ..VdaSpec::new("VDA-01", (-5.0, 0.0))
+        };
+        let robot = VdaRobot::new(&spec, &log);
+        let mut bench = Bench::new(line_with_a_spur(), vec![Arc::new(robot.clone())], log);
+        bench.start_fleet().await;
+        let steps = vec![step(HostStepKind::Pick, "M"), step(HostStepKind::Drop, "D")];
+        bench.submit(HostOrder::new("T-1", "M", "D", "pallet").with_steps(steps));
+        bench
+            .until(PATIENCE, "the payload is taken up", |_| {
+                !robot.events().loads.is_empty()
+            })
+            .await;
+        assert_eq!(robot.events().loads[0].load_type.as_deref(), told);
+        bench
+            .until(PATIENCE, "the payload is where it goes", |b| {
+                b.is_completed("T-1")
+            })
+            .await;
     }
 }
 
@@ -826,4 +855,114 @@ async fn a_restarted_fleet_keeps_the_crossing_a_robot_drives_over() {
 async fn a_restarted_fleet_keeps_the_crossing_whenever_it_starts() {
     let gone: Vec<u64> = (0..14).collect();
     restarted_over_the_crossing(&gone).await;
+}
+
+/// Nodes `N0` to `N11` in a line, `apart` metres from each other, driven one way, and a way
+/// back round to the first.
+fn line_with_a_way_back(apart: f64) -> Site {
+    let mut site = line_of(12, apart);
+    site.links = (0..11)
+        .map(|i| link(&format!("L{i}"), &format!("N{i}"), &format!("N{}", i + 1)))
+        .collect();
+    let end = 11.0 * apart;
+    let back = [node("R1", end, -10.0), node("R0", 0.0, -10.0)];
+    site.nodes.extend(back);
+    let round = [("N11", "R1"), ("R1", "R0"), ("R0", "N0")];
+    let round = round.map(|(a, b)| link(&format!("{a}{b}"), a, b));
+    site.links.extend(round);
+    site
+}
+
+/// What the way down a line of twelve nodes cost a robot.
+struct Drove {
+    took: Duration,
+    /// How often it stood on its way with some of it still ahead, and how long in all.
+    stands: u32,
+    stood: Duration,
+}
+
+/// Has a robot that asks for `interval_s` between two orders drive down a line of nodes
+/// `apart` metres from each other: to its end, or, `led`, most of the way behind a
+/// robot that asks for no interval and sets off two nodes ahead of it.
+async fn down_the_line(interval_s: f64, apart: f64, led: bool) -> Drove {
+    let log = Log::new();
+    let more = format!("minimum_order_interval_s = {interval_s:.1}");
+    let spec = VdaSpec {
+        more: Box::leak(more.into_boxed_str()),
+        ..VdaSpec::new("VDA-01", (0.0, 0.0))
+    };
+    let robot = VdaRobot::new(&spec, &log);
+    let leader = VdaRobot::new(&VdaSpec::new("VDA-02", (2.0 * apart, 0.0)), &log);
+    let mut robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(robot.clone())];
+    if led {
+        robots.push(Arc::new(leader));
+    }
+    let mut bench = Bench::new(line_with_a_way_back(apart), robots, log);
+    bench.start_fleet().await;
+    let to = |order: &str, end: &str, serial: &str| {
+        HostOrder::moving(order, end).pinned_to(Some(serial.to_owned()))
+    };
+    if led {
+        bench.submit(to("O-2", "N11", "VDA-02"));
+    }
+    bench.submit(to("O-1", if led { "N8" } else { "N11" }, "VDA-01"));
+    bench
+        .until(PATIENCE, "the robot sets off", |_| robot.events().driving)
+        .await;
+    let set_off = clock::now();
+    let (mut stands, mut stood, mut drove) = (0, Duration::ZERO, true);
+    while !bench.is_completed("O-1") {
+        if clock::since(set_off) >= PATIENCE {
+            bench.fail("it does not arrive");
+        }
+        bench.tick().await;
+        let now = robot.events();
+        if !now.driving && !now.node_states.is_empty() {
+            stands += u32::from(drove);
+            stood += TICK;
+        }
+        drove = now.driving;
+    }
+    let least = Duration::from_secs_f64(interval_s);
+    let got = robot.orders_got();
+    for (one, next) in got.iter().zip(got.iter().skip(1)) {
+        let apart = next.duration_since(*one);
+        assert!(apart >= least, "two orders {apart:?} apart, not {least:?}");
+    }
+    Drove {
+        took: clock::since(set_off),
+        stands,
+        stood,
+    }
+}
+
+/// A robot is sent no two orders closer than its factsheet asks, alone or behind another,
+/// and comes to the end of its way all the same.
+#[tokio::test(start_paused = true)]
+async fn the_least_order_interval_is_kept_and_the_way_driven_to_its_end() {
+    for interval_s in [1.0, 3.0] {
+        for led in [false, true] {
+            down_the_line(interval_s, 5.0, led).await;
+        }
+    }
+}
+
+/// Measures what the interval costs a robot: a release that waits lets it stand at the end
+/// of the one before.
+#[tokio::test(start_paused = true)]
+#[ignore = "a measurement, read from its output"]
+async fn what_the_least_order_interval_costs_on_the_way() {
+    for led in [false, true] {
+        for apart in [2.0, 5.0, 10.0] {
+            for interval_s in [0.0, 1.0, 3.0, 5.0, 10.0] {
+                let drove = down_the_line(interval_s, apart, led).await;
+                println!(
+                    "led {led:5}  links {apart:4.1} m  interval {interval_s:4.1} s  drives {:5.1} s  stands {:2} times, {:4.1} s",
+                    drove.took.as_secs_f64(),
+                    drove.stands,
+                    drove.stood.as_secs_f64()
+                );
+            }
+        }
+    }
 }

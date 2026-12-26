@@ -12,8 +12,8 @@ export interface CrudConfirmDeleteDialogProps<
    * serial number or similar.
    */
   targetName?: (row: T) => string;
-  /** What deleting this row brings about beyond the row itself, if anything. */
-  warning?: (row: T) => string | undefined;
+  /** Called when the delete failed, with why; a view that can say what to do about it does so here. */
+  onRefused?: (row: T, error: unknown) => void;
 }
 
 /**
@@ -23,20 +23,24 @@ export interface CrudConfirmDeleteDialogProps<
 export default function CrudConfirmDeleteDialog<
   T extends { id: string; updated_at: string },
   TUpsert,
->({ edit, targetName, warning }: CrudConfirmDeleteDialogProps<T, TUpsert>) {
+>({ edit, targetName, onRefused }: CrudConfirmDeleteDialogProps<T, TUpsert>) {
   const row = edit.deleting?.row;
   const name = row
     ? (targetName?.(row) ?? (row as { name?: string }).name ?? '')
     : '';
 
+  const confirm = async () => {
+    const error = await edit.confirmDelete();
+    if (row && error !== undefined) onRefused?.(row, error);
+  };
+
   return (
     <ConfirmDeleteDialog
       open={edit.deleting !== null}
       targetName={name}
-      onConfirm={() => void edit.confirmDelete()}
+      onConfirm={() => void confirm()}
       onClose={edit.closeDelete}
       deleting={edit.removing}
-      warning={row ? warning?.(row) : undefined}
     />
   );
 }

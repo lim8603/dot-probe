@@ -66,6 +66,22 @@ const CONFIG: HeldConfig = {
     min_new_place_wait_secs: 30,
     max_new_place_wait_secs: 600,
     default_new_place_wait_secs: 60,
+    weak_wifi_dbm: -75,
+    min_weak_wifi_dbm: -90,
+    max_weak_wifi_dbm: -50,
+    default_weak_wifi_dbm: -75,
+    weak_cellular_dbm: -110,
+    min_weak_cellular_dbm: -130,
+    max_weak_cellular_dbm: -80,
+    default_weak_cellular_dbm: -110,
+    weak_after_secs: 10,
+    min_weak_after_secs: 3,
+    max_weak_after_secs: 300,
+    default_weak_after_secs: 10,
+    link_drop_gap_secs: 3,
+    min_link_drop_gap_secs: 2,
+    max_link_drop_gap_secs: 300,
+    default_link_drop_gap_secs: 3,
   },
   'sw-update': { timeout_mins: 20, min_timeout_mins: 5, max_timeout_mins: 240, default_timeout_mins: 20 },
   'drive-stall': { timeout_s: 30, min_timeout_s: 10, max_timeout_s: 600, default_timeout_s: 30 },
@@ -201,6 +217,30 @@ describe('readSettings', () => {
     expect(readSettings(CONFIG, { clockWarn: '6000', clockError: '6000' }).problems).toEqual({});
   });
 
+  /** The fleet refuses the pair whichever of the two was changed, so the changed one says so. */
+  it('holds a link-drop gap past the offline threshold, at the field that was changed', () => {
+    expect(readSettings(CONFIG, { linkDropGap: '11' }).problems).toEqual({ linkDropGap: 'order' });
+    expect(readSettings(CONFIG, { linkDropGap: '10' }).problems).toEqual({});
+    const long = { ...CONFIG, comms: { ...CONFIG.comms, link_drop_gap_secs: 8 } };
+    expect(readSettings(long, { offline: '7' }).problems).toEqual({ offline: 'order' });
+    expect(readSettings(long, { offline: '7', linkDropGap: '9' }).problems).toEqual({ linkDropGap: 'order' });
+    // Both in one save, as the fleet judges them together.
+    expect(readSettings(long, { offline: '7', linkDropGap: '7' }).updates).toEqual([
+      { part: 'comms', body: { offline_after_secs: 7, link_drop_gap_secs: 7 } },
+    ]);
+    // One that is no number is told as that.
+    expect(readSettings(long, { offline: '' }).problems).toEqual({ offline: 'range' });
+  });
+
+  it('reads a value below zero, and holds one typed without its minus sign', () => {
+    expect(readSettings(CONFIG, { weakWifi: '-80' }).updates).toEqual([
+      { part: 'comms', body: { offline_after_secs: 10, weak_wifi_dbm: -80 } },
+    ]);
+    for (const weakWifi of ['80', '-', '-91', '-49', '-75.5']) {
+      expect(readSettings(CONFIG, { weakWifi }).problems, weakWifi).toEqual({ weakWifi: 'range' });
+    }
+  });
+
   it('names the periods a save shortens, as their records are deleted', () => {
     const { deletes } = readSettings(CONFIG, { hist: '60', rec: '12', orderRetention: '30' });
     expect(deletes.map((d) => [d.field.key, d.from, d.to])).toEqual([
@@ -223,6 +263,14 @@ describe('steppers and typed text', () => {
     expect(stepped(CONFIG, { offGraphFactor: '0.8' }, field('offGraphFactor'), -1)).toBe('0.7');
     expect(stepped(CONFIG, {}, field('maxLiveOrders'), 1)).toBe('210');
     expect(stepped(CONFIG, { danger: '60' }, field('danger'), 1)).toBe('60');
+  });
+
+  it('step a value below zero up towards zero, within its range, and from the default where it is no number', () => {
+    expect(stepped(CONFIG, {}, field('weakWifi'), 1)).toBe('-74');
+    expect(stepped(CONFIG, {}, field('weakWifi'), -1)).toBe('-76');
+    expect(stepped(CONFIG, { weakWifi: '-90' }, field('weakWifi'), -1)).toBe('-90');
+    expect(stepped(CONFIG, { weakWifi: '-75.5' }, field('weakWifi'), 1)).toBe('-75');
+    expect(stepped(CONFIG, { weakWifi: '-' }, field('weakWifi'), 1)).toBe('-74');
   });
 
   it('drop only the saved part from what was typed', () => {

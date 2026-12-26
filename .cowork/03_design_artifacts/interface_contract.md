@@ -1123,6 +1123,10 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | 〃 | `world_swap_park_limit_m` | 레이아웃 교체 앞에 쉬는 로봇을 새 길로 옮길 최대 거리(지금 길의 길이) | 1 – 100 m · 10 | `FLEET_WORLD_SWAP_PARK_LIMIT_M` | 다음 틱 |
 | `/config/comms` | `new_place_wait_secs` | 처음 보는 자리를 믿기까지 듣는 시간(ADR-103). 그동안 일을 받지 않는다 | 30 – 600 초 · 60 | `FLEET_NEW_PLACE_WAIT_S` | 로봇의 다음 보고 · 기다리는 중인 로봇도 |
 | 〃 | `restart_claim_secs` | 다시 켜진 관제가 들리지 않는 로봇을 기다리는 시간(ADR-051) | 30 – 1800 초 · 120 | `FLEET_RECOVERY_CLAIM_S` | 다음 틱 · 도는 기다림도 |
+| 〃 | `weak_wifi_dbm` | Wi-Fi 신호(RSSI)가 이보다 약하면 약전계로 본다(ADR-110 D4). `weak_after_secs` 넘게 이어지면 `robot_link_weak` 경고가 서고, 이 값보다 5 dB 넘게 세지면 내려간다. 알리기만 한다 — 로봇을 세우거나 늦추거나 돌리지 않는다 | -90 – -50 dBm · -75 | — | 로봇의 다음 보고 |
+| 〃 | `weak_cellular_dbm` | 셀룰러 신호(RSRP)의 같은 기준 | -130 – -80 dBm · -110 | — | 로봇의 다음 보고 |
+| 〃 | `weak_after_secs` | 약한 신호가 이만큼 이어지면 경고 | 3 – 300 초 · 10 | — | 로봇의 다음 보고 |
+| 〃 | `link_drop_gap_secs` | 두 보고 사이가 이만큼 벌어지면 끊김 사건으로 기록(`ledger.link_drops`). `offline_after_secs` 보다 길면 저장 전체를 거절한다(`400` `fleet.link_drop_gap_over_offline` · 끊김 판정만 줄여 보내도 같다) | 2 – 300 초 · 3 | — | 로봇의 다음 보고 |
 
 `/config/network` 와 `/config/comms` 의 위 칸, `/config/retention` 의 `order_retention_days` 는 빼고 보내면 그대로다.
 

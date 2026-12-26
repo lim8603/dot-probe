@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, watch};
 
 use crate::clock_tolerance_config::ClockToleranceConfig;
-use crate::comms_config::CommsConfig;
+use crate::comms_config::{CommsConfig, LinkNotes};
 use crate::drive_stall_config::DriveStallConfig;
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::ledger::{Intake, Ledger};
@@ -77,6 +77,9 @@ pub struct StoredComms {
     /// [`restart_claim_secs`](Self::restart_claim_secs).
     #[serde(default)]
     pub new_place_wait_secs: Option<u64>,
+    /// What the fleet notes of a robot's link.
+    #[serde(flatten)]
+    pub link: LinkNotes,
 }
 
 fn default_danger_after_mins() -> u64 {
@@ -367,6 +370,9 @@ pub async fn restore(
             }
             comms.apply_saved_restart_claim(saved.restart_claim_secs);
             comms.apply_saved_new_place_wait(saved.new_place_wait_secs);
+            if let Err(e) = comms.apply_link_notes(saved.link) {
+                tracing::warn!("fleet settings: saved link settings refused ({e})");
+            }
             true
         }
         Ok(None) => true,

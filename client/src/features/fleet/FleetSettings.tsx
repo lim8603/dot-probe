@@ -10,7 +10,9 @@ import { fleetFailureOf, type FleetFailure } from './fleetRest';
 import { isRecordingOff } from './fleetRewind';
 import {
   CONFIG_PARTS,
+  ORDERED_AGAINST,
   SETTING_COLUMNS,
+  SETTING_FIELDS,
   appliedOf,
   boundsOf,
   readSettings,
@@ -183,6 +185,13 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       : String(applied);
   };
 
+  /** Why a field out of order with another cannot be saved, naming the other's value. */
+  const orderText = (held: HeldConfig, key: keyof typeof ORDERED_AGAINST): string => {
+    const against = SETTING_FIELDS.find((f) => f.key === ORDERED_AGAINST[key])!;
+    const limit = textOf(held, typed, against).trim();
+    return t(key === 'offline' ? 'fleetSettings.comms.order' : `fleetSettings.${key}.order`, { limit });
+  };
+
   // One setting per row: its name on the left (what it does and its range on hover), the stepper on
   // the right. The line under it appears only when there is something to say now: the value cannot
   // be saved, or it differs from the one in effect.
@@ -196,7 +205,7 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
     const locked = !canEdit[field.part];
     const invalid =
       problem === 'order'
-        ? t('fleetSettings.clockError.order', { warn: Number(typed.clockWarn ?? held['clock-tolerance'].warn_ms) })
+        ? orderText(held, field.key as keyof typeof ORDERED_AGAINST)
         : max === Infinity
           ? t('fleetSettings.invalid')
           : t(field.decimal ? 'fleetSettings.invalidNumber' : 'fleetSettings.invalidRange', { min, max });
@@ -232,11 +241,12 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
               error={problem !== undefined}
               placeholder={field.emptyable ? t('fleetSettings.auto', { value: def }) : undefined}
               onChange={(e) => type(field, e.target.value)}
-              sx={{ width: 120 }}
+              sx={{ width: 144 }}
               slotProps={{
                 htmlInput: {
                   ...RIGHT_INPUT.htmlInput,
-                  inputMode: field.decimal ? 'decimal' : 'numeric',
+                  // The number keypads of some devices have no minus sign.
+                  inputMode: min < 0 ? 'text' : field.decimal ? 'decimal' : 'numeric',
                   'aria-label': label,
                   'data-settings-field': field.key,
                 },

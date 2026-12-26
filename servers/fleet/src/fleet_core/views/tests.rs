@@ -1,17 +1,21 @@
 use super::super::tests::{
-    any_robot, charge_core, charge_input, core_with_world, ending_of, ends, event_names,
-    fail_handover, handshake_report, input, laden_core, link, loader, loads_sent, node,
-    payload_facts, pinned_steps_order, refusal, roll_robot, run_dispatches, square_zone,
-    step_state, steps_order, transport_order, with_serial, with_upstream, withdrawn_mid,
-    work_wait_core,
+    announcing, any_robot, charge_core, charge_input, core_with_world, ending_of, ends,
+    event_names, fail_handover, handshake_report, input, laden_core, link, loader, loads_sent,
+    named, node, payload_facts, pinned_steps_order, refusal, roll_robot, run_dispatches,
+    square_zone, standing, step_state, steps_order, transport_order, with_serial, with_upstream,
+    withdrawn_mid, work_wait_core,
 };
 use super::super::{
-    FleetCore, FleetPersistSnapshot, HandshakeFailure, HostOrderState, Interrupt, InterruptIntent,
-    LoadAboard, PayloadBusy, PayloadJudgement, PayloadMark, PayloadPlace, RobotInput, RouteGraph,
-    Settlement, SitePolicy, TaskState, Uuid, WorkDone,
+    AlarmGrade, FleetCore, FleetPersistSnapshot, HandshakeFailure, HostOrderState, Interrupt,
+    InterruptIntent, LOAD_TYPE_UNLISTED_CODE, LoadAboard, PayloadBusy, PayloadFacts,
+    PayloadJudgement, PayloadMark, PayloadPlace, RobotInput, RouteGraph, Settlement, SitePolicy,
+    TaskState, Uuid, WorkDone,
 };
+use crate::host_queue::QueuedHost;
 use probe_fleet_interface::RobotTaskEvent;
-use probe_host_interface::{HostEndReason, HostPayloadLocation, HostRejectionReason};
+use probe_host_interface::{
+    HostEndReason, HostOrder, HostPayloadLocation, HostRejectionReason, HostSystem,
+};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -584,6 +588,82 @@ fn a_transport_goes_only_to_a_robot_that_carries_its_payload() {
     }
     assert!(!decision.dispatches.is_empty(), "the work went out");
     assert!(decision.dispatches.iter().all(|d| d.robot_id == carrier));
+}
+
+/// `robot` having announced that it handles `loads`, or nothing of which.
+fn listing(robot: RobotInput, loads: Option<&[&str]>) -> RobotInput {
+    let mut robot = announcing(robot, "b1");
+    robot.handover.report.boot_id = Some("b1".into());
+    robot.handover.report.handover_boot_id = Some("b1".into());
+    let loads = loads.map(|loads| loads.iter().map(|load| (*load).to_owned()).collect());
+    let announce = robot.handover.announce.as_mut();
+    announce.expect("announced").load_types = loads;
+    robot
+}
+
+/// A robot that lists the loads it handles is given no work with another, whatever its model
+/// takes by the roster: the work passes over it, and its alarm names the payload left out.
+/// Its list put right, the alarm goes.
+#[test]
+fn work_with_a_load_the_robot_does_not_list_goes_to_another() {
+    for (loads, takes_it) in [
+        (Some(&["roll"][..]), false),
+        (Some(&["roll", "pallet"][..]), true),
+        (None, true),
+    ] {
+        let mut core = core_with_world();
+        core.set_payload_facts(payload_facts());
+        let _host = with_upstream(&mut core, "MES-PALLET");
+        let near = listing(any_robot(0.0), loads);
+        let far = named("R-FAR", 19.0);
+        let (near_id, far_id) = (near.robot_id, far.robot_id);
+        let robots = [near, far];
+        let mut went = None;
+        for _ in 0..4 {
+            let decision = core.begin_tick(&robots);
+            went = went.or(decision.dispatches.first().map(|d| d.robot_id));
+            core.finish_tick();
+        }
+        let whose = if takes_it { near_id } else { far_id };
+        assert_eq!(went, Some(whose), "{loads:?}");
+        let alarm = standing(&core, LOAD_TYPE_UNLISTED_CODE, near_id);
+        assert_eq!(alarm.is_none(), takes_it, "{loads:?}");
+        if let Some(alarm) = alarm {
+            assert_eq!(alarm.grade, AlarmGrade::Warning);
+            assert_eq!(alarm.params["payloads"], "pallet");
+            assert_eq!(alarm.params["listed"], "roll");
+        }
+
+        let [near, far] = robots;
+        core.begin_tick(&[listing(near, Some(&["pallet", "roll"])), far]);
+        assert!(standing(&core, LOAD_TYPE_UNLISTED_CODE, near_id).is_none());
+    }
+}
+
+/// An order that names the robot does not go to it either: it would drive to the port and
+/// refuse the pick there. A payload no solution declares is held to the list as well.
+#[test]
+fn an_order_for_a_robot_that_does_not_list_its_load_waits() {
+    for facts in [payload_facts(), PayloadFacts::default()] {
+        for (loads, goes) in [(&["roll"][..], false), (&["pallet"][..], true)] {
+            let mut core = core_with_world();
+            core.set_payload_facts(facts.clone());
+            let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+            core.set_host(Box::new(host.clone()));
+            let order = HostOrder::new("MES-PALLET", "M", "B", "pallet");
+            host.submit(order.pinned_to(Some("R-ANY".to_owned())));
+            let robot = listing(any_robot(0.0), Some(loads));
+            let mut sent = 0;
+            for _ in 0..4 {
+                sent += core
+                    .begin_tick(std::slice::from_ref(&robot))
+                    .dispatches
+                    .len();
+                core.finish_tick();
+            }
+            assert_eq!(sent > 0, goes, "{loads:?}");
+        }
+    }
 }
 
 /// Zones whose edges meet where a robot crosses are entered together: it

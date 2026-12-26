@@ -961,6 +961,7 @@ impl Link {
             contract_version: CONTRACT_VERSION,
             model: self.identity.model.clone(),
             capabilities: self.identity.capabilities.clone(),
+            load_types: None,
             announced_at_ms: wall_ms,
             drive: self.identity.docking.announced(),
             hardware: Some(self.identity.hardware),

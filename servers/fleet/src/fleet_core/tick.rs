@@ -125,6 +125,7 @@ impl FleetCore {
         signals.extend(self.watch_software_updates());
         for dispatch in dispatches.iter_mut() {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
+            dispatch.spec.payload = self.payload_handled_by(&dispatch.spec);
         }
         part.end(Phase::AfterRest);
         interrupts
@@ -190,7 +191,7 @@ impl FleetCore {
         self.try_swap_world(inputs);
         self.read_spots(inputs);
         self.detect_off_network(inputs);
-        self.detect_comms_lost(inputs);
+        self.watch_links(inputs);
         self.signal_readiness(inputs);
         self.signal_breakers(inputs);
         part.end(Phase::ReportsPlaces);

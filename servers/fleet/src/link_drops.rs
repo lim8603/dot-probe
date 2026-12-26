@@ -19,11 +19,6 @@ use uuid::Uuid;
 #[cfg(feature = "serve")]
 use crate::ledger::Ledger;
 
-/// A gap between two reports this long or longer is a link drop. Shorter than
-/// the offline threshold so a short drop, which takes no robot offline, still
-/// marks its spot.
-pub const LINK_DROP_GAP: Duration = Duration::from_secs(3);
-
 /// How often drops the ledger did not take are tried again.
 pub const RETRY_EVERY: Duration = Duration::from_secs(30);
 

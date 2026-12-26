@@ -3633,6 +3633,22 @@ const COMMS = {
   min_new_place_wait_secs: 30,
   max_new_place_wait_secs: 600,
   default_new_place_wait_secs: 60,
+  weak_wifi_dbm: -75,
+  min_weak_wifi_dbm: -90,
+  max_weak_wifi_dbm: -50,
+  default_weak_wifi_dbm: -75,
+  weak_cellular_dbm: -110,
+  min_weak_cellular_dbm: -130,
+  max_weak_cellular_dbm: -80,
+  default_weak_cellular_dbm: -110,
+  weak_after_secs: 10,
+  min_weak_after_secs: 3,
+  max_weak_after_secs: 300,
+  default_weak_after_secs: 10,
+  link_drop_gap_secs: 3,
+  min_link_drop_gap_secs: 2,
+  max_link_drop_gap_secs: 300,
+  default_link_drop_gap_secs: 3,
 };
 
 /** `GET /config/retention` at the fleet's defaults. */
@@ -3890,9 +3906,17 @@ test('monitor view - fleet settings keep each value that was an environment vari
     await expect(field('offline')).toBeVisible();
   };
   await open();
-  // All of it shows without scrolling, which is why the dialog has two columns.
+  // All of it shows without scrolling, which is why the dialog has two columns. On a screen too low
+  // for that the fields scroll, and the title and the buttons stay.
   const content = page.locator('.MuiDialogContent-root');
-  expect(await content.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+  const past = () => content.evaluate((el) => el.scrollHeight - el.clientHeight);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect.poll(past).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(past).toBeGreaterThan(0);
+  await field('linkDropGap').scrollIntoViewIfNeeded();
+  await expect(save).toBeInViewport();
+  await expect(dialog.getByText(ko.fleetSettings.title, { exact: true })).toBeInViewport();
 
   // Empty means the guard follows the robots: the field shows what that gives now.
   await expect(field('maxLiveOrders')).toHaveValue('');
@@ -3905,6 +3929,10 @@ test('monitor view - fleet settings keep each value that was an environment vari
     ['offGraphDistance', '0.8', 'network', { off_graph_tolerance_m: 0.8 }],
     ['worldSwapPark', '25', 'network', { world_swap_park_limit_m: 25 }],
     ['newPlaceWait', '90', 'comms', { offline_after_secs: 10, new_place_wait_secs: 90 }],
+    ['weakWifi', '-80', 'comms', { offline_after_secs: 10, weak_wifi_dbm: -80 }],
+    ['weakCellular', '-105', 'comms', { offline_after_secs: 10, weak_cellular_dbm: -105 }],
+    ['weakAfter', '20', 'comms', { offline_after_secs: 10, weak_after_secs: 20 }],
+    ['linkDropGap', '5', 'comms', { offline_after_secs: 10, link_drop_gap_secs: 5 }],
   ];
   for (const [key, value, part, body] of cases) {
     puts.length = 0;
@@ -3921,6 +3949,18 @@ test('monitor view - fleet settings keep each value that was an environment vari
   await open();
   for (const [key, value] of cases) await expect(field(key)).toHaveValue(value);
   await expect(field('restartClaim')).toHaveValue('120');
+
+  // The gap kept above may not be longer than the offline threshold: whichever of the two is
+  // changed says so and holds the save.
+  const { comms, linkDropGap } = ko.fleetSettings;
+  await field('offline').fill('4');
+  await expect(dialog.getByText(comms.order.replace('{{limit}}', '5'))).toBeVisible();
+  await expect(save).toBeDisabled();
+  await field('offline').fill('10');
+  await field('linkDropGap').fill('11');
+  await expect(dialog.getByText(linkDropGap.order.replace('{{limit}}', '10'))).toBeVisible();
+  await expect(save).toBeDisabled();
+  await field('linkDropGap').fill('5');
 
   // Emptied again, the guard goes back to following the robots, and that is sent as a choice.
   puts.length = 0;
@@ -4032,7 +4072,7 @@ test('monitor view - fleet settings set the robot clock thresholds, the warning 
   // A warning past the error locks save and says why on the error row.
   await warn.fill('6000');
   await expect(save).toBeDisabled();
-  await expect(page.getByText(ko.fleetSettings.clockError.order.replace('{{warn}}', '6000'))).toBeVisible();
+  await expect(page.getByText(ko.fleetSettings.clockError.order.replace('{{limit}}', '6000'))).toBeVisible();
 
   // Both go in one PUT even when one changed.
   await warn.fill('2000');

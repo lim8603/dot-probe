@@ -41,7 +41,7 @@ use crate::order::{
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
-use crate::work::{CHARGE, instant, task_actions};
+use crate::work::{CHARGE, PICK, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
@@ -61,6 +61,10 @@ const STOP_WITHIN: Duration = Duration::from_secs(5);
 /// How long a robot is heard with no stop asked for until one it has not taken is given
 /// up. The fleet asks each second for as long as it wants a robot it hears stopped.
 const STOP_LAPSES: Duration = Duration::from_secs(5);
+/// The longest a robot may leave between two reports and be given work, wherever the fleet
+/// takes one quiet for longer than that for lost only later: on its way it learns of each
+/// release as late as it reports, and holds up those behind it.
+const REPORTS_APART_AT_MOST: Duration = Duration::from_secs(10);
 /// How long a robot may go unheard before the pause it is found in is taken for a
 /// person's: one may have ended traffic's and set another meanwhile. A shorter break is
 /// a dead spot, and calling a person for each would stop the site.
@@ -78,6 +82,9 @@ const CLEAR_AFTER: usize = 10;
 const CLEAR_ANYWAY: usize = 100;
 /// Finished tasks the robot's reports go on naming.
 const FINISHED_KEPT: usize = 8;
+/// The longest time between two orders that a robot is granted, whatever its factsheet
+/// says: with a longer one every robot behind it would stand that long at each release.
+const ORDERS_APART_AT_MOST: Duration = Duration::from_mins(1);
 
 /// The robot takes no work: its factsheet, which says what it can do, has not come.
 pub const NO_FACTSHEET: &str = "VDA5050_NO_FACTSHEET";
@@ -140,11 +147,6 @@ pub enum Out {
 
 /// The robot's answer to a dispatch, or that there is none.
 type Answer = Result<AdapterAck, AdapterError>;
-
-/// Whether the robot, asked for its state, may still be unheard as long as one that is gone.
-fn reports_rarely(facts: &Facts) -> bool {
-    facts.min_state_interval >= UNHEARD.as_secs_f64()
-}
 
 /// The way `task` has the robot drive, from where it stands.
 fn way_of(task: &TaskSpec, state: &State, layout: &Layout, facts: &Facts) -> Result<Route, Answer> {
@@ -267,6 +269,8 @@ pub struct RobotLink {
     robot_id: Uuid,
     /// The serial the robot is entered under.
     serial: String,
+    /// How long the fleet lets the robot stay silent before it takes it for lost.
+    offline_after: Duration,
     /// Stands for the robot's boot, which the standard does not tell: one for the
     /// life of this channel. A robot that restarted shows it by the order it lost.
     boot_id: String,
@@ -363,6 +367,9 @@ pub struct RobotLink {
     called_off: Option<String>,
 
     orders_sent: u32,
+    /// When the last order or update went to the robot, or the first report of one of a run
+    /// before came in: when that one went is not told.
+    ordered_at: Option<Instant>,
     instants_sent: u32,
     actions_made: u64,
 }
@@ -382,6 +389,7 @@ impl RobotLink {
         Self {
             robot_id,
             serial: serial.into(),
+            offline_after: REPORTS_APART_AT_MOST,
             // In the order of the fleet's runs, which the robot's list does not tell.
             boot_id: Uuid::now_v7().to_string(),
             untold_boots: 0,
@@ -434,9 +442,25 @@ impl RobotLink {
             given: None,
             called_off: None,
             orders_sent: 0,
+            ordered_at: None,
             instants_sent: 0,
             actions_made: 0,
         }
+    }
+
+    /// The fleet lets the robot stay silent for `offline_after`, from now on.
+    pub const fn set_offline_after(&mut self, offline_after: Duration) {
+        self.offline_after = offline_after;
+    }
+
+    /// The time between two reports from which on a robot is given no work: asked for its
+    /// state, it may still be unheard as long as one that is gone.
+    fn too_far_apart(&self) -> Duration {
+        self.offline_after.min(REPORTS_APART_AT_MOST)
+    }
+
+    fn reports_rarely(&self, facts: &Facts) -> bool {
+        facts.min_state_interval >= self.too_far_apart().as_secs_f64()
     }
 
     // --- what the robot says -----------------------------------------------------
@@ -562,6 +586,7 @@ impl RobotLink {
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {
             tracing::info!(robot = %self.serial, %task, "an order taken up from the robot's report");
+            self.ordered_at.get_or_insert(now.at);
             self.job = Some(Job {
                 task,
                 attempt,
@@ -1164,14 +1189,18 @@ impl RobotLink {
 
     // --- what the fleet asks -----------------------------------------------------
 
-    /// Sends `task` as an order. The answer comes once the robot says it holds the
-    /// order or refuses it.
+    /// Sends `task` as an order, once the robot takes another ([`Self::order_wait`]). The
+    /// answer comes once the robot says it holds the order or refuses it.
     pub fn dispatch(&mut self, task: &TaskSpec, now: Now) -> (DispatchReceipt, Vec<Out>) {
         let mut out = Vec::new();
-        let receipt = match self.take_task(task, now) {
+        let wait = self.order_wait(now);
+        let answer_by = now.at + wait + ANSWER_WITHIN;
+        let receipt = match self.take_task(task, answer_by) {
             Ok(Some(answer)) => {
-                self.send_order(now, &mut out);
-                DispatchReceipt::due(answer, now.at + ANSWER_WITHIN)
+                if wait.is_zero() {
+                    self.send_order(now, &mut out);
+                }
+                DispatchReceipt::due(answer, answer_by)
             }
             Ok(None) => DispatchReceipt::answered(Ok(AdapterAck::Accepted)),
             Err(answer) => DispatchReceipt::answered(answer),
@@ -1195,18 +1224,19 @@ impl RobotLink {
             return Err(refused(EMERGENCY_STOP));
         }
         let facts = self.facts.as_ref().ok_or_else(|| refused(NO_FACTSHEET))?;
-        if reports_rarely(facts) {
+        if self.reports_rarely(facts) {
             return Err(refused(REPORTS_RARELY));
         }
         Ok((state, facts))
     }
 
-    /// Takes `task` up as the order to send, and says where its answer will come;
-    /// `None` when the robot has it already. `Err` holds the answer to give instead.
+    /// Takes `task` up as the order to send, which the robot is to answer by `answer_by`, and
+    /// says where its answer will come; `None` when the robot has it already. `Err` holds the
+    /// answer to give instead.
     fn take_task(
         &mut self,
         task: &TaskSpec,
-        now: Now,
+        answer_by: Instant,
     ) -> Result<Option<mpsc::Receiver<Answer>>, Answer> {
         let (state, facts) = self.ready_for_work()?;
         let hash = route_hash(
@@ -1243,7 +1273,17 @@ impl RobotLink {
         if task.starts_on_link || task.released_beyond_mm > 0 {
             return Err(refused("a VDA5050 order starts and ends on a node"));
         }
-        let actions = task_actions(task).map_err(|e| refused(&e.to_string()))?;
+        // A payload aboard is put down whatever the robot lists by now.
+        if let Some(kind) = task.payload.as_deref()
+            && task.task_type == PICK
+            && !facts.handles(kind)
+        {
+            return Err(refused(&format!(
+                "the robot's factsheet lists no load of type `{kind}`"
+            )));
+        }
+        let names_load = |kind: &str| facts.takes_load_type(&task.task_type, kind);
+        let actions = task_actions(task, names_load).map_err(|e| refused(&e.to_string()))?;
         if let Some(action) = actions.iter().find(|a| !facts.does_on_node(&a.action_type)) {
             return Err(refused(&format!(
                 "the robot's factsheet lists no action `{}` on a node",
@@ -1285,7 +1325,7 @@ impl RobotLink {
             releases: Vec::new(),
             sent_at: None,
             answer: Some(answer),
-            answer_by: now.at + ANSWER_WITHIN,
+            answer_by,
             ending: None,
             ending_since: None,
             leaving_since: None,
@@ -1479,13 +1519,14 @@ impl RobotLink {
         }
     }
 
-    /// Whether the robot is to be told again to give its order up.
+    /// Whether the robot is to be told again to give its order up. That is an instant action,
+    /// which the interval the robot asks for between orders does not hold back.
     fn cancel_due(&self, now: Now) -> bool {
         self.job.as_ref().is_some_and(|job| {
             let after = if job.order.cancel_refused() {
                 CANCEL_WITHIN
             } else {
-                self.order_pace()
+                AGAIN_AFTER
             };
             job.ending.is_some()
                 && job
@@ -1629,11 +1670,15 @@ impl RobotLink {
             self.send_cancel(now, &mut out);
         } else if let Some(job) = &self.job
             && job.ending.is_none()
-            && due(job.sent_at, self.order_pace())
-            && job.order.awaits_word()
-            && (job.order.taken() || now.at < job.answer_by)
+            && self.order_wait(now).is_zero()
         {
-            self.send_order(now, &mut out);
+            if !job.order.awaits_word() {
+                // What was released while the robot took no other order.
+                self.go_on(now, &mut out);
+            } else if due(job.sent_at, AGAIN_AFTER) && (job.order.taken() || now.at < job.answer_by)
+            {
+                self.send_order(now, &mut out);
+            }
         }
         self.given.take_if(|given| given.is_lost(now.at));
         let again = self.given.as_mut();
@@ -1644,11 +1689,16 @@ impl RobotLink {
         out
     }
 
-    /// How long between two sends of an order: no less than the robot asks for.
-    fn order_pace(&self) -> Duration {
-        self.facts.as_ref().map_or(AGAIN_AFTER, |facts| {
-            Duration::from_secs_f64(facts.min_order_interval.min(60.0)).max(AGAIN_AFTER)
-        })
+    /// How long yet until the robot takes another order message, by the interval it asks for
+    /// between two: a new order, an update and one told again are each one. Instant actions,
+    /// by which it is stopped, paused and told to give an order up, are none.
+    fn order_wait(&self, now: Now) -> Duration {
+        let (Some(facts), Some(last)) = (&self.facts, self.ordered_at) else {
+            return Duration::ZERO;
+        };
+        let most = ORDERS_APART_AT_MOST.as_secs_f64();
+        let apart = Duration::from_secs_f64(facts.min_order_interval.min(most));
+        apart.saturating_sub(now.at.saturating_duration_since(last))
     }
 
     /// How long between two requests for the robot's state: no less than it asks for.
@@ -1755,9 +1805,10 @@ impl RobotLink {
         }
     }
 
-    /// Sends the next update if the fleet released more, or gives the order up where
-    /// it cannot be told more.
+    /// Sends the next update if the fleet released more and the robot takes another order by
+    /// now ([`Self::order_wait`]), or gives the order up where it cannot be told more.
     fn go_on(&mut self, now: Now, out: &mut Vec<Out>) {
+        let takes_order = self.order_wait(now).is_zero();
         let Some(job) = self.job.as_mut() else {
             return;
         };
@@ -1765,7 +1816,7 @@ impl RobotLink {
             if job.sent_at.is_none() {
                 self.send_cancel(now, out);
             }
-        } else if job.order.advance() {
+        } else if takes_order && job.order.advance() {
             self.send_order(now, out);
         } else if job.order.cannot_grow() && self.active.is_some() && self.facts.is_some() {
             tracing::warn!(robot = %self.serial, task = %job.task, "the way of an order taken up from the robot is not known: it is called off");
@@ -1805,6 +1856,7 @@ impl RobotLink {
         };
         let order = job.order.message(header);
         job.sent_at = Some(now.at);
+        self.ordered_at = Some(now.at);
         if let Ok(payload) = serde_json::to_vec(&order) {
             self.orders_sent = self.orders_sent.wrapping_add(1);
             out.push(Out::Order(payload));
@@ -1966,15 +2018,18 @@ impl RobotLink {
                 &[("map", &layout.reference().map)],
             );
         }
-        if let Some(facts) = self.facts.as_ref().filter(|f| reports_rarely(f)) {
+        if let Some(facts) = self.facts.as_ref().filter(|f| self.reports_rarely(f)) {
             raise(
                 REPORTS_RARELY,
                 true,
-                "the robot leaves so long between two reports that it would hold up the robots behind it, so it is given no work - shorten its minimumStateInterval",
-                &[(
-                    "seconds",
-                    &format!("{:.0}", facts.min_state_interval.ceil()),
-                )],
+                "the robot leaves so long between two reports that the fleet takes it for lost in between, or that it would hold up the robots behind it, so it is given no work - shorten its minimumStateInterval, or lengthen the fleet's offline threshold if that is shorter still",
+                &[
+                    (
+                        "seconds",
+                        &format!("{:.0}", facts.min_state_interval.ceil()),
+                    ),
+                    ("limit", &self.too_far_apart().as_secs().to_string()),
+                ],
             );
         }
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;

@@ -38,6 +38,8 @@ import { actionColumnWidth, fitColumns, useElementWidth } from './useElementWidt
 import CountChip from '../../components/CountChip';
 import PickField from '../../components/master/PickField';
 import RobotCountersDialog from './RobotCountersDialog';
+import RobotDeleteBlockedDialog from './RobotDeleteBlockedDialog';
+import { livePlacements, placementsOf, placementsRefusing, type Placement } from './robotPlacements';
 
 type RobotModel = components['schemas']['RobotModel'];
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -99,11 +101,6 @@ const POSE_FIELDS = [
 /** Columns dropped first on a narrow card, in order: capabilities, position, organization. */
 const NARROW_DROP = ['capabilities_override', 'seed_pose', 'organization_id'];
 
-interface Placement {
-  solution_id: string;
-  solution_name: string;
-  lifecycle: string;
-}
 interface InstalledSoftware {
   package_name: string;
   version: string;
@@ -184,13 +181,6 @@ function PoseHelpLine({ control }: { control: Control<InstanceFormValues> }) {
   );
 }
 
-function placementsOf(row: RobotInstance): Placement[] {
-  return Array.isArray(row.placements)
-    ? (row.placements as unknown[]).filter(
-        (p): p is Placement => typeof p === 'object' && p !== null && typeof (p as Placement).solution_id === 'string',
-      )
-    : [];
-}
 function softwareOf(row: RobotInstance): InstalledSoftware[] {
   return Array.isArray(row.software)
     ? (row.software as unknown[]).filter(
@@ -358,6 +348,23 @@ export default function RobotInstancePanel({
     [form],
   );
   const edit = useCrudEditDialog<RobotInstance, UpsertRobotInstance>(crud, resetForm);
+  // The row says that a live solution holds the robot, so no delete is asked for then. That a running
+  // simulation does shows only when the server refuses; the row is read again at that point, as the
+  // robot may have been assigned since.
+  const [refused, setRefused] = useState<{ row: RobotInstance; solutions: Placement[] } | null>(null);
+  const onDeleteRefused = async (row: RobotInstance, error: unknown) => {
+    if (!placementsRefusing(error, row)) return;
+    const now = await crud.getForEdit(row.id).then((read) => read.data, () => row);
+    const solutions = placementsRefusing(error, now) ?? [];
+    if (solutions.length > 0) setRefused({ row: now, solutions });
+  };
+  const closeDelete = () => {
+    setRefused(null);
+    edit.closeDelete();
+  };
+  const deletingRow = edit.deleting?.row;
+  const heldLive = deletingRow ? livePlacements(deletingRow) : [];
+  const deleteBlocked = refused ?? (deletingRow && heldLive.length > 0 ? { row: deletingRow, solutions: heldLive } : null);
   const orgs = useOrganizations();
   const orgLabel = useOrganizationLabel(orgs.byId);
   // Solutions the edited instance is placed in, the node combo's source (empty while adding).
@@ -693,14 +700,19 @@ export default function RobotInstancePanel({
         </Box>
       </CrudEditFormDialog>
 
-      <CrudConfirmDeleteDialog
-        edit={edit}
-        targetName={(row) => row.serial_number}
-        // Deleting takes the robot out of the running fleet too, as taking it off the solution does.
-        warning={(row) =>
-          placementsOf(row).some((p) => p.lifecycle === 'live') ? t('robots.instances.deleteAssigned') : undefined
-        }
-      />
+      {deleteBlocked ? (
+        <RobotDeleteBlockedDialog
+          serial={deleteBlocked.row.serial_number}
+          solutions={deleteBlocked.solutions}
+          onClose={closeDelete}
+        />
+      ) : (
+        <CrudConfirmDeleteDialog
+          edit={edit}
+          targetName={(row) => row.serial_number}
+          onRefused={(row, error) => void onDeleteRefused(row, error)}
+        />
+      )}
 
       {countersOf && (
         <RobotCountersDialog key={countersOf.id} robot={countersOf} onClose={() => setCountersOf(null)} />

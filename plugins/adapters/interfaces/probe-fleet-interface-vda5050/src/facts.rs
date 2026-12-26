@@ -9,7 +9,7 @@ use probe_motion::drive_limits::Axes;
 use uuid::Uuid;
 
 use crate::messages::{Factsheet, Support};
-use crate::work::{START_CHARGING, STOP_CHARGING};
+use crate::work::{LOAD_TYPE, START_CHARGING, STOP_CHARGING};
 
 /// How far off a link's axis (mrad) a robot is taken to hold its heading: the
 /// factsheet has no field for it. Five degrees, as our own models announce.
@@ -28,6 +28,10 @@ pub struct Facts {
     reads: HashSet<String>,
     /// The actions the robot does, each with where it may be asked for.
     actions: HashMap<String, Vec<String>>,
+    /// The actions that take the type of the load they handle.
+    names_load: HashSet<String>,
+    /// The types of the loads the robot handles; `None` when it lists none.
+    load_types: Option<Vec<String>>,
     /// How many nodes of an order the robot takes; `None` when it names no limit.
     pub most_nodes: Option<u32>,
     /// The most instant actions its list may have.
@@ -61,6 +65,15 @@ impl Facts {
         let held = most("state.nodeStates")
             .into_iter()
             .chain(most("state.edgeStates"));
+        let mut listed: Vec<String> = sheet
+            .load_specification
+            .load_sets
+            .iter()
+            .map(|set| set.load_type.clone())
+            .filter(|kind| !kind.is_empty())
+            .collect();
+        listed.sort();
+        listed.dedup();
         let by_edges = most("order.edges").map(|edges| edges.saturating_add(1));
         Self {
             model: sheet.type_specification.series_name.clone(),
@@ -85,6 +98,13 @@ impl Facts {
                 .iter()
                 .map(|a| (a.action_type.clone(), a.action_scopes.clone()))
                 .collect(),
+            names_load: features
+                .mobile_robot_actions
+                .iter()
+                .filter(|a| a.action_parameters.iter().any(|p| p.key == LOAD_TYPE))
+                .map(|a| a.action_type.clone())
+                .collect(),
+            load_types: Some(listed).filter(|listed| !listed.is_empty()),
             most_instants: most("state.instantActionStates"),
             most_nodes: most("order.nodes")
                 .into_iter()
@@ -128,6 +148,21 @@ impl Facts {
         self.does_on_node(START_CHARGING) && self.does_at_once(STOP_CHARGING)
     }
 
+    /// Whether the robot handles loads of `kind`, as far as it says which it handles.
+    #[must_use]
+    pub fn handles(&self, kind: &str) -> bool {
+        let listed = self.load_types.as_ref();
+        listed.is_none_or(|listed| listed.iter().any(|one| one == kind))
+    }
+
+    /// Whether `action` is to name the load of `kind` it handles: the robot lists the type,
+    /// and the parameter with the action. The standard has it refuse an action with one it
+    /// does not list.
+    #[must_use]
+    pub fn takes_load_type(&self, action: &str, kind: &str) -> bool {
+        self.load_types.is_some() && self.handles(kind) && self.names_load.contains(action)
+    }
+
     fn does(&self, action: &str, scope: &str) -> bool {
         self.actions
             .get(action)
@@ -163,6 +198,7 @@ impl Facts {
             // that needs them: it would drive into the dock before it exchanged any, where
             // ADR-094 D5 has a robot wait at the entry for the equipment's leave.
             unsaid: vec![capability::PAYLOAD_PRESENCE_DETECTION.to_owned()],
+            load_types: self.load_types.clone(),
             announced_at_ms: now_ms,
             drive: self.kinematics.map(|kinematics| AnnouncedDrive {
                 kinematics,

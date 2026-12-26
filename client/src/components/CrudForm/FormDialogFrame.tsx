@@ -1,5 +1,6 @@
 import type { FormEventHandler, ReactNode } from 'react';
 import {
+  Box,
   Button,
   CircularProgress,
   Dialog,
@@ -77,7 +78,13 @@ export default function FormDialogFrame({
 
   return (
     <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth={narrow ? 'xs' : wide ? 'md' : 'sm'} fullWidth>
-      <form onSubmit={onSubmit} noValidate>
+      {/* A flex column in the dialog's own, so a long form scrolls between the title and the buttons. */}
+      <Box
+        component="form"
+        onSubmit={onSubmit}
+        noValidate
+        sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+      >
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span>
             <span>{title}</span>
@@ -122,7 +129,7 @@ export default function FormDialogFrame({
             </Tooltip>
           </Stack>
         </DialogActions>
-      </form>
+      </Box>
     </Dialog>
   );
 }

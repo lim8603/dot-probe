@@ -523,6 +523,12 @@ pub struct TaskSpec {
     /// drives by it where its own load sensor says nothing. See ADR-099.
     #[serde(default, skip_serializing_if = "LoadAboard::is_unknown")]
     pub load: LoadAboard,
+    /// The payload type a pick takes on or a drop puts down, by the order's word. `None`
+    /// for other work, and for an order that names none. A VDA5050 adapter names it to the
+    /// robot; a conduit dispatch leaves it out, as [`load`](Self::load) carries what is
+    /// aboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<String>,
 }
 
 /// What a robot carries as a task starts, as far as the fleet knows. See
@@ -608,6 +614,7 @@ impl TaskSpec {
             starts_on_link: false,
             rejoin: false,
             load: LoadAboard::Unknown,
+            payload: None,
         }
     }
 

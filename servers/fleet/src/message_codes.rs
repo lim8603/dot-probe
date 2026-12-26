@@ -67,6 +67,8 @@ pub const LEDGER_NOT_REACHED: &str = "fleet.ledger_not_reached";
 pub const DATABASE_NOT_REACHED: &str = "fleet.database_not_reached";
 /// A setting could not be saved; nothing changed.
 pub const SETTING_NOT_SAVED: &str = "fleet.setting_not_saved";
+/// The link-drop gap would be longer than the offline threshold beside it.
+pub const LINK_DROP_GAP_OVER_OFFLINE: &str = "fleet.link_drop_gap_over_offline";
 /// Retention applies for this run but could not be saved.
 pub const RETENTION_NOT_SAVED: &str = "fleet.retention_not_saved";
 /// Retention applies on this host but not on the other of the pair.
@@ -108,6 +110,7 @@ pub const ALL: &[&str] = &[
     LEDGER_NOT_REACHED,
     DATABASE_NOT_REACHED,
     SETTING_NOT_SAVED,
+    LINK_DROP_GAP_OVER_OFFLINE,
     RETENTION_NOT_SAVED,
     RETENTION_NOT_SAVED_FOR_PAIR,
     RECORDING_OFF,

@@ -129,6 +129,8 @@ struct Body {
     starts_at: (f64, f64),
     /// The places it was given, by the ids they came under.
     places_given: Vec<String>,
+    /// When each order and update got to it.
+    orders_got: Vec<Instant>,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -181,6 +183,7 @@ impl VdaRobot {
                 moved_at: 0.0,
                 starts_at: (x, y),
                 places_given: Vec::new(),
+                orders_got: Vec::new(),
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -200,6 +203,11 @@ impl VdaRobot {
     /// How many places it was given, each counted once however often it was told.
     pub(super) fn places_given(&self) -> usize {
         self.body().places_given.len()
+    }
+
+    /// When each order and update got to it, told again or not.
+    pub(super) fn orders_got(&self) -> Vec<Instant> {
+        self.body().orders_got.clone()
     }
 
     /// Loses its place on the map: it goes on saying all but its position.
@@ -601,6 +609,7 @@ impl Body {
     fn robot_hears(&mut self, message: &Message) {
         let mut text: Value = serde_json::from_slice(&message.payload).expect("a message");
         if message.topic == "order" {
+            self.orders_got.push(clock::now());
             let nodes = text["nodes"].as_array().expect("nodes");
             let way: Vec<String> = nodes
                 .iter()
@@ -764,6 +773,11 @@ impl FleetInterfacePort for VdaPort {
     fn release_stop(&mut self) -> Result<ReleaseReceipt, AdapterError> {
         let taken = ReleaseReceipt::answered(ReleaseAnswer::Taken);
         self.at_link(|link, now| (taken, link.release_stop(now)))
+    }
+
+    fn set_offline_after(&mut self, offline_after: Duration) {
+        // A run being let go has nobody to tell.
+        let _ = self.at_link(|link, _| (link.set_offline_after(offline_after), Vec::new()));
     }
 
     fn takes_pose(&self) -> Option<bool> {

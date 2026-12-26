@@ -743,7 +743,12 @@
         "seedAllOrNone": "Fill in all of x, y and heading — or none"
       },
       "unplaced": "Unassigned",
-      "deleteAssigned": "This robot is assigned to a live solution — delete it only once it is cleared off the floor. Once a deleted robot goes quiet, the fleet counts its place as empty and sends other robots there. Cancel the order it is on as well: its way stays closed until then.",
+      "deleteBlocked": {
+        "title": "This robot cannot be deleted now",
+        "solutions": "Assigned in",
+        "live": "Once the robot is off the floor, take it out of the live solution's robot assignments first.",
+        "running": "Stop the solution, or take the robot out of its robot assignments first."
+      },
       "morePlacements": "+{{count}} more",
       "noSoftware": "No software installed",
       "softwareLink": "Manage in Software",
@@ -3921,6 +3926,7 @@
       "already_this_model": "The unit already points at this model",
       "kind_mismatch": "A swap keeps the kind — \"{{name}}\" is of another kind",
       "updates_unfinished": "This robot has {{count}} unfinished software update(s) — finish them in the update history first",
+      "assigned": "The robot is assigned in {{count}} live or running solution(s) ({{names}}) — take it out of their robot assignments first, and out of a live one only once it is off the floor",
       "counters_refused": "The robot refused the request: {{reason}}"
     },
     "sw_package": {

@@ -18,7 +18,11 @@ export type FieldKey =
   | 'offGraphFactor'
   | 'offGraphDistance'
   | 'clockWarn'
-  | 'clockError';
+  | 'clockError'
+  | 'weakWifi'
+  | 'weakCellular'
+  | 'weakAfter'
+  | 'linkDropGap';
 
 /** One setting of the dialog, and where it stands in the fleet's contract. */
 export interface SettingField {
@@ -28,7 +32,7 @@ export interface SettingField {
   part: FleetConfigPart;
   /** The value's name in the part; its bounds and default are named after it. */
   name: string;
-  unit: 'days' | 'hours' | 'minutes' | 'seconds' | 'ms' | 'robots' | 'orders' | 'times' | 'metres';
+  unit: 'days' | 'hours' | 'minutes' | 'seconds' | 'ms' | 'robots' | 'orders' | 'times' | 'metres' | 'dBm';
   /** How far one press of a stepper moves the value. */
   step: number;
   /** Takes a fraction; the others are whole numbers. */
@@ -79,7 +83,7 @@ const clockBounds =
     def: config['clock-tolerance'][def],
   });
 
-export type SectionKey = 'records' | 'intake' | 'layoutRollout' | 'alarms' | 'robotClock';
+export type SectionKey = 'records' | 'intake' | 'layoutRollout' | 'alarms' | 'robotClock' | 'wirelessLink';
 
 /** The dialog's fields: two columns of sections, each field in the order it is shown. */
 export const SETTING_COLUMNS: readonly (readonly { section: SectionKey; fields: readonly SettingField[] }[])[] = [
@@ -138,6 +142,15 @@ export const SETTING_COLUMNS: readonly (readonly { section: SectionKey; fields: 
           decimal: true,
           onlyChanged: true,
         },
+      ],
+    },
+    {
+      section: 'wirelessLink',
+      fields: [
+        { key: 'weakWifi', part: 'comms', name: 'weak_wifi_dbm', unit: 'dBm', step: 1, onlyChanged: true },
+        { key: 'weakCellular', part: 'comms', name: 'weak_cellular_dbm', unit: 'dBm', step: 1, onlyChanged: true },
+        { key: 'weakAfter', part: 'comms', name: 'weak_after_secs', unit: 'seconds', step: 1, onlyChanged: true },
+        { key: 'linkDropGap', part: 'comms', name: 'link_drop_gap_secs', unit: 'seconds', step: 1, onlyChanged: true },
       ],
     },
   ],
@@ -219,6 +232,16 @@ export const SETTING_COLUMNS: readonly (readonly { section: SectionKey; fields: 
 
 export const SETTING_FIELDS: readonly SettingField[] = SETTING_COLUMNS.flat().flatMap((s) => s.fields);
 
+/**
+ * Fields the fleet refuses for how they stand to another of the same part, and that other. Of the
+ * wireless pair either may be the one a person changed, so each has words that name the other.
+ */
+export const ORDERED_AGAINST = {
+  clockError: 'clockWarn',
+  linkDropGap: 'offline',
+  offline: 'linkDropGap',
+} as const satisfies Partial<Record<FieldKey, FieldKey>>;
+
 function partOf(config: HeldConfig, field: SettingField): Record<string, number | null> | null {
   return config[field.part] as unknown as Record<string, number | null> | null;
 }
@@ -249,11 +272,11 @@ function valueOf(text: string, field: SettingField): number | null {
   return Number(trimmed);
 }
 
-/** The text after one press of a stepper; an empty field starts from the value it stands for. */
+/** The text after one press of a stepper; one that holds no number starts from the default. */
 export function stepped(config: HeldConfig, typed: Typed, field: SettingField, direction: 1 | -1): string {
   const { min, max, def } = boundsOf(config, field);
   const typedValue = valueOf(textOf(config, typed, field), field) ?? def;
-  const from = Number.isFinite(typedValue) ? typedValue : 0;
+  const from = Number.isFinite(typedValue) ? typedValue : def;
   // A step of 0.1 must not show the binary remainder of the sum.
   const next = Math.round((from + direction * field.step) * 1000) / 1000;
   if (field.decimal) return String(Math.min(max, Math.max(min, next)));
@@ -267,7 +290,7 @@ export type PartUpdate = { [P in FleetConfigPart]: { part: P; body: FleetConfigU
 
 export interface SettingsReading {
   changed: ReadonlySet<FieldKey>;
-  /** Why a field holds the save: outside its range, or a clock warning past the error. */
+  /** Why a field holds the save: outside its range, or out of order with another (`ORDERED_AGAINST`). */
   problems: Partial<Record<FieldKey, 'range' | 'order'>>;
   /** What a save sends, one per part with a change; meant for sending only without `problems`. */
   updates: PartUpdate[];
@@ -309,6 +332,16 @@ export function readSettings(config: HeldConfig, typed: Typed): SettingsReading 
     Number(values.get('clockWarn')) > Number(values.get('clockError'))
   ) {
     problems.clockError = 'order';
+  }
+  // It refuses a link-drop gap past the offline threshold too, a kept gap as well as a new one, so
+  // the field that was changed says so.
+  if (
+    (changed.has('linkDropGap') || changed.has('offline')) &&
+    !problems.linkDropGap &&
+    !problems.offline &&
+    Number(values.get('linkDropGap')) > Number(values.get('offline'))
+  ) {
+    problems[changed.has('linkDropGap') ? 'linkDropGap' : 'offline'] = 'order';
   }
   const updates = CONFIG_PARTS.flatMap((part) => {
     const fields = SETTING_FIELDS.filter((f) => f.part === part);

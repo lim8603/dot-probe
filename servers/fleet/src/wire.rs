@@ -1943,8 +1943,9 @@ pub struct RetentionUpdate {
 /// `GET /config/comms` response (also what a successful `PUT` echoes): how long
 /// a robot may stay silent before it reads as offline, how long one may stay
 /// silent holding work before its alarm turns Danger, how long a restarted fleet
-/// waits for a robot it has not heard, and how long a robot is heard before a
-/// place nothing speaks for is believed, with the accepted ranges.
+/// waits for a robot it has not heard, how long a robot is heard before a place
+/// nothing speaks for is believed, and what the fleet notes of a robot's wireless
+/// link, with the accepted ranges.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct CommsSettings {
     /// Seconds without a report before a robot reads as offline.
@@ -1993,6 +1994,45 @@ pub struct CommsSettings {
     /// The new-place wait of a fleet whose host and administrator set none, in
     /// seconds.
     pub default_new_place_wait_secs: u64,
+    /// A Wi-Fi signal (RSSI) below this is weak, in dBm. A robot that stays weak
+    /// for `weak_after_secs` raises its `robot_link_weak` alarm, which clears more
+    /// than 5 dB above this. The alarm only tells: no robot is stopped, slowed or
+    /// sent elsewhere for it.
+    pub weak_wifi_dbm: i32,
+    /// Weakest accepted Wi-Fi threshold, in dBm.
+    pub min_weak_wifi_dbm: i32,
+    /// Strongest accepted Wi-Fi threshold, in dBm.
+    pub max_weak_wifi_dbm: i32,
+    /// The Wi-Fi threshold a fleet runs with when none was saved, in dBm.
+    pub default_weak_wifi_dbm: i32,
+    /// A cellular signal (RSRP) below this is weak, in dBm, as `weak_wifi_dbm`.
+    pub weak_cellular_dbm: i32,
+    /// Weakest accepted cellular threshold, in dBm.
+    pub min_weak_cellular_dbm: i32,
+    /// Strongest accepted cellular threshold, in dBm.
+    pub max_weak_cellular_dbm: i32,
+    /// The cellular threshold a fleet runs with when none was saved, in dBm.
+    pub default_weak_cellular_dbm: i32,
+    /// Seconds a signal stays weak before the alarm.
+    pub weak_after_secs: u64,
+    /// Shortest accepted wait before the weak-signal alarm, in seconds.
+    pub min_weak_after_secs: u64,
+    /// Longest accepted wait before the weak-signal alarm, in seconds.
+    pub max_weak_after_secs: u64,
+    /// The wait before the weak-signal alarm of a fleet when none was saved, in
+    /// seconds.
+    pub default_weak_after_secs: u64,
+    /// Seconds between two reports of a robot from which on the gap is recorded as
+    /// a link drop, with where the robot was. Never longer than
+    /// `offline_after_secs`.
+    pub link_drop_gap_secs: u64,
+    /// Shortest accepted link-drop gap, in seconds.
+    pub min_link_drop_gap_secs: u64,
+    /// Longest accepted link-drop gap, in seconds; `offline_after_secs` bounds it
+    /// too.
+    pub max_link_drop_gap_secs: u64,
+    /// The link-drop gap a fleet runs with when none was saved, in seconds.
+    pub default_link_drop_gap_secs: u64,
 }
 
 /// `PUT /config/comms` request body.
@@ -2014,6 +2054,24 @@ pub struct CommsUpdate {
     /// set, at later starts too. Left out, the wait stays as it is.
     #[serde(default)]
     pub new_place_wait_secs: Option<u64>,
+    /// New Wi-Fi weak-signal threshold in dBm, within the range the `GET` reports.
+    /// Left out, it stays as it is.
+    #[serde(default)]
+    pub weak_wifi_dbm: Option<i32>,
+    /// New cellular weak-signal threshold in dBm, within the range the `GET`
+    /// reports. Left out, it stays as it is.
+    #[serde(default)]
+    pub weak_cellular_dbm: Option<i32>,
+    /// New wait before the weak-signal alarm in seconds, within the range the `GET`
+    /// reports. Left out, it stays as it is.
+    #[serde(default)]
+    pub weak_after_secs: Option<u64>,
+    /// New link-drop gap in seconds, within the range the `GET` reports. Left out,
+    /// it stays as it is. Longer than the offline threshold it would run beside, a
+    /// new or a kept one refuses the whole change
+    /// (`fleet.link_drop_gap_over_offline`).
+    #[serde(default)]
+    pub link_drop_gap_secs: Option<u64>,
 }
 
 /// `GET /config/intake` response (also what a successful `PUT` echoes): how many
