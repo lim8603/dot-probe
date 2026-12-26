@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#645)** — 지금 = S0(서버는 받는데 화면만 없는 여덟 · Lux) · 묶음 2 |
+| 상태 | **In Progress (#649)** — S0 끝 · 지금 = S1(서버는 검수 끝 · 화면 칸은 Lux · 함께 합침) |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(콘솔) + Forge(관제 · Solution · 계약) + Pulse(로봇) · 검증 = Sage |
 | 근거 | Master 12-26 「옵션(설정)으로 하자고 했는데 화면에서 못고르면 무슨 그게 설정이야. 이전에도 그렇게 옵션, 설정으로 하자고 했는데 화면에 없는것들 전수 조사해서 lux가 표현할 수 있게 만들어」 |
@@ -59,9 +59,23 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 | 가상 주문을 처음부터 고르게 낼지 | `ORDER_SIM_START` | 시뮬레이션 화면 |
 | 관제 자동 전환 · DB 배치 · 넘겨받기까지의 시간 | `FLEET_HA` · `FLEET_HA_DB` · `FLEET_LEASE_TTL_SECS` | 솔루션의 「이중화」. 켜지기 전에 읽는 값이라 **설치 때 넘기는 길**(설치본마다의 값 `instance_config` · 에이전트는 받는데 Solution 이 늘 비워 보냄)을 먼저 잇는다 |
 
+**만든 것과 화면이 쓸 칸**(`forge/console-settings` · 읽기 = 로그인한 누구나 · 저장 = 관리자 · 최소 · 최대 · 기본은 응답의 `min_…` · `max_…` · `default_…`):
+
+| 경로 | 칸 | 단위 · 범위 · 기본 | 알릴 것 |
+|---|---|---|---|
+| `/config/retention` | `order_retention_days` | 일 · 7 – 3650 · 90 | 줄이면 다음 청소(최대 한 시간 뒤)에 지난 주문이 지워지고 되돌릴 수 없음 |
+| `/config/intake` | `max_live_orders` | 건 · 10 – 5000 · 비움(`null`) = 로봇의 두 배, 최소 200 | 반드시 보냄(`null` 도 고른 값) · 비운 칸에는 `default_max_live_orders` 를 보임 |
+| `/config/network` | `off_graph_size_factor` · `off_graph_tolerance_m` · `world_swap_park_limit_m` | 배 · 0.5 – 3.0 · 1.5 / m · 0.3 – 3.0 · 1.0 / m · 1 – 100 · 10 | 뺀 칸은 그대로 |
+| `/config/comms` | `new_place_wait_secs` | 초 · 30 – 600 · 60 | 뺀 칸은 그대로 |
+| `/api/v1/settings/{key}` | `auth.max_failed_logins` · `auth.lock_duration_secs` · `auth.access_ttl_secs` · `auth.refresh_ttl_secs` | 번 · 3 – 20 · 5 / 초 · 60 – 86400 · 900 / 초 · 300 – 3600 · 900 / 초 · 7200 – 2592000 · 604800 | 응답의 `range` · 저장한 적 없으면 `updated_at` 이 `null` · 이미 나간 토큰과 이미 잠긴 계정은 그대로 |
+
+값을 바꾼 칸만 보낸다: 보낸 값은 서버의 환경 변수를 대신한다. 아직 = `ORDER_SIM_START` 와 이중화의 셋.
+
 경로 비용(`FLEET_ROUTE_BY` · `FLEET_PIVOT_*` · `FLEET_STEER_*` · `FLEET_BUSY_*`)은 지금처럼 보이기만 한다(TASK-252 S0). ADR-109 의 「관제 옵션」 문장을 그에 맞춘다.
 
 ## 6. S2 — 로봇 모델의 값 (계약을 넓혀 한 번에)
+
+**계약 = [TASK-272_S2_contract.md](../../03_design_artifacts/design_notes/TASK-272_S2_contract.md)**(#649): 값 30 개와 알람마다의 속성 여섯 · 묶음마다 거절 · 받은 값은 파일의 값 위에 덮고 로봇의 디스크에 둠 · 받을 줄 안다고 말한 로봇에만 보냄 · 일곱 차례로 나눔. 먼저 = 계약과 공통 타입(Forge · TASK-269 의 관제 고침이 합쳐진 뒤).
 
 지금은 로봇 PC 의 파일에만 있다. 관제가 로봇에 넘기는 것은 이탈 한도와 주행 값뿐이다.
 
@@ -97,4 +111,7 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 ## 9. 기록
 
 - (#645) 등재.
+- (#645) S0 끝(여덟 · develop). 길을 내주는 노드 수 N 을 설정으로 되살림(Master 「설정으로 두고 기본값 3」 · `traffic.release_nodes` · 서버는 `forge/release-nodes` · 화면 칸은 Lux).
+- (#649) S2 의 계약을 정함. 물은 것 하나 = 일시정지 알람을 콘솔에서 감속으로 낮출 수 있게 할지.
+- (#649) S1 서버의 검수 끝. Lux 가 S0 에서 찾은 서버의 결함 넷(취소 추첨의 씨앗 · 예약 하나를 저장하면 모두 다시 셈 · 검색 시간의 한도 · 검색 주소의 설명)을 같은 가지에서 고침.
 - (#645) 줄 전체를 바꾸는 저장 본문을 모두 세니 값이 지워지던 곳은 운반물의 노출 한도와 S4 의 로봇 모델 셋뿐이다. 저장 본문의 타입이 계약의 칸을 모두 이름으로 적게 해(`client/src/api/everyField.ts`) 빠뜨리면 tsc 가 실패한다.

@@ -7,6 +7,8 @@ use std::path::Path;
 #[path = "../../tests/support/schema.rs"]
 mod schema;
 
+mod hands;
+
 const DT: f64 = 0.05;
 
 /// A robot at the origin facing +x on map `m`, with `more` keys in its roster.

@@ -1011,6 +1011,12 @@ message InterruptRequest {
   // RELEASE only: the route's name (HeldRoute.hash) of the route `released_until`
   // counts in. A robot that holds another route for the task drops the release.
   string route_hash = 9;
+  // SET_POSE only, all four together: where a person says the robot stands, in the
+  // map `pose_map` (LayoutRef.map).
+  optional double pose_x_m = 10;
+  optional double pose_y_m = 11;
+  optional double pose_theta_rad = 12;
+  optional string pose_map = 13;
 }
 
 enum InterruptKind {
@@ -1046,12 +1052,39 @@ enum InterruptKind {
   // waited for: the fleet asks again until the answer comes. Sent only to a robot
   // whose state carries held_route (ADR-113).
   SAY_ROUTE = 7;
+  // A person says where the robot stands (`pose_x_m` and the three after it). The
+  // robot decides whether to take it: one that knows where it is refuses a place too
+  // far from there, one that does not looks for itself around the place given.
+  // Accepted says the place was taken, not that the robot found itself:
+  // RobotState.localized says that. See ADR-011.
+  SET_POSE = 8;
+  // Let go of the emergency stop a software request raised (the alarm
+  // ESTOP_REQUESTED) and stand on under a PAUSE: RobotState.paused is true from then
+  // on, and the robot moves only after a RESUME, when it finds it safe. A robot with
+  // no such stop accepts and stands as well. One that another cause keeps stopped
+  // refuses, says which, and changes nothing. The hold does not outlive a RejoinAck:
+  // a fleet that has not resumed yet says `paused` in it. See ADR-088.
+  RELEASE_STOP = 9;
 }
 
 message InterruptAck {
   string request_id = 1;  // the request this answers
   bool accepted = 2;
-  string reason = 3;      // set when accepted = false
+  // Set when accepted = false. For SET_POSE and RELEASE_STOP one of the codes below,
+  // for the other kinds text for people. A robot that does not know the kind answers
+  // with text whatever it is.
+  //
+  // SET_POSE: "pose_too_far" = the robot knows where it is and the place is too far
+  // from there, by its own measure; "pose_other_map" = not the map it uses;
+  // "pose_while_driving"; "pose_not_supported" = its localization takes no place
+  // from outside; "pose_invalid" = a field is missing or is no number.
+  //
+  // RELEASE_STOP, what still keeps the robot stopped: "estop_input" = a wired
+  // emergency stop; "hw_protective" = the hardware's protective stop; "fault" =
+  // anything else that is cleared at the robot.
+  string reason = 3;
+  // "pose_too_far" only: how far the place is from where the robot is, mm.
+  optional uint32 pose_off_mm = 4;
 }
 
 // A task the robot ended without completing it.

@@ -759,6 +759,7 @@ impl Body {
             request_id: asked.request_id.clone(),
             accepted: reason.is_none(),
             reason: reason.unwrap_or_default(),
+            pose_off_mm: None,
         }
     }
 

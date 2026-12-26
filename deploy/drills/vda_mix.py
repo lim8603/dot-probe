@@ -61,6 +61,8 @@ BEHAVIOURS = {
     "stops_at_nodes": "cancels_at_node = true",
     "no_curves": "trajectories = false",
     "hides_charge": "hide_charge = true",
+    "intervened": 'person = { takes_over_after_s = 600.0, gives_back_after_s = 30.0, mode = "INTERVENED" }',
+    "manual": 'person = { takes_over_after_s = 600.0, gives_back_after_s = 30.0, mode = "MANUAL" }',
 }
 
 ENTRY = re.compile(r"^\s*\[\[robots\]\]\s*$")

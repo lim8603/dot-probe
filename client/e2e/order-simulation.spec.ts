@@ -551,6 +551,120 @@ test('order sim picker - a waiting simulation opens on its reservations, edited 
   expect(saved).toMatchObject({ paused: true, period_secs: 300 });
 });
 
+test('order sim settings - a publish limit, dictated steps, the cancel share and the seed are saved and read back, and nothing beside them changes', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const token = await apiToken(request);
+  const auth = { headers: { authorization: `Bearer ${token}` } };
+  const draftName = 'e2e-sim-settings-draft';
+  cleanup.track('solutions', draftName);
+  await cleanup.reclaim();
+  const solutions = (await (await request.get('/api/v1/solutions?page_size=1', auth)).json()) as {
+    items: { map_id: string }[];
+  };
+  const post = async (path: string, data?: Record<string, unknown>) => {
+    const res = await request.post(`/api/v1${path}`, { ...auth, data });
+    expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
+    return (await res.json().catch(() => null)) as { id: string };
+  };
+  const solutionId = (await post('/solutions', { name: draftName, map_id: solutions.items[0].map_id })).id;
+  const jobId = (await post('/simulation-jobs', { solution_id: solutionId, name: 'e2e-scenario', rate: 3 })).id;
+  await post(`/simulation-jobs/${jobId}/activate`);
+  await post(`/simulation-jobs/${jobId}/reservations`, {
+    name: 'e2e-steps',
+    origin: 'N-WH-N',
+    destination: 'N-SHIP',
+    payload_type: 'pallet',
+    period_secs: 300,
+    extra_json: { lot: 'L-1' },
+  });
+  const storedRow = async () =>
+    ((await (await request.get(`/api/v1/simulation-jobs/${jobId}/reservations`, auth)).json()) as Record<string, unknown>[])[0];
+  const storedJob = async () => (await (await request.get(`/api/v1/simulation-jobs/${jobId}`, auth)).json()) as unknown;
+
+  await page.route(/\/api\/v1\/solutions\?/, (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: solutionId, name: draftName, lifecycle: 'draft', state: 'Created', map_id: 'm', sim_order_sw_instance_id: SIM_A.id }],
+        page: 0,
+        page_size: 100,
+        total: 1,
+      },
+    }),
+  );
+  await page.route('**/state', (route) => route.abort('connectionrefused'));
+  await page.goto('/simulation/orders');
+  await page.getByRole('combobox', { name: sim.picker.pick }).click();
+  await page.getByRole('option', { name: draftName }).click();
+  const detail = page.getByTestId('reservation-detail');
+  const edit = detail.getByRole('button', { name: sim.detail.edit, exact: true });
+  const save = page.getByRole('button', { name: sim.dialog.save, exact: true });
+  const dialog = page.getByRole('dialog');
+  const target = (n: number) => dialog.getByRole('combobox', { name: `${n}단계 대상` });
+  const kind = async (n: number, name: string) => {
+    await dialog.getByRole('combobox', { name: `${n}단계 종류` }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+
+  await page.locator('[data-reservation="e2e-steps"]').click();
+  await expect(detail.getByText(sim.steps.planned)).toBeVisible();
+  await edit.click();
+  await dialog.getByLabel(sim.dialog.limit).fill('0');
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel(sim.dialog.limit).fill('5');
+  await dialog.getByRole('combobox', { name: sim.steps.title }).click();
+  await page.getByRole('option', { name: sim.steps.dictated }).click();
+  // Dictating starts from the haul the fleet would plan.
+  await expect(target(1)).toHaveValue('N-WH-N');
+  await expect(target(2)).toHaveValue('N-SHIP');
+  await dialog.getByRole('button', { name: sim.steps.add }).click();
+  await expect(save).toBeDisabled();
+  await target(3).fill('N-WAIT');
+  await kind(3, sim.steps.kind.work_instruction);
+  await dialog.getByRole('button', { name: '3단계 위로' }).click();
+  await expect(dialog.getByText(sim.steps.dropFirst)).toHaveCount(0);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+
+  const steps = [
+    { kind: 'pick', target: 'N-WH-N' },
+    { kind: 'work_instruction', target: 'N-WAIT' },
+    { kind: 'drop', target: 'N-SHIP' },
+  ];
+  expect(await storedRow()).toMatchObject({ limit: 5, steps, extra_json: { lot: 'L-1' }, period_secs: 300 });
+  await expect(detail.getByText('받기 N-WH-N → 작업 지시 N-WAIT → 놓기 N-SHIP')).toBeVisible();
+
+  // Opened again it holds what was saved, and says what the fleet would make of a drop put first.
+  await edit.click();
+  await expect(dialog.getByLabel(sim.dialog.limit)).toHaveValue('5');
+  await expect(target(2)).toHaveValue('N-WAIT');
+  await dialog.getByRole('button', { name: '1단계 삭제' }).click();
+  await expect(dialog.getByText(sim.steps.dropFirst)).toBeVisible();
+  await dialog.getByRole('combobox', { name: sim.steps.title }).click();
+  await page.getByRole('option', { name: sim.steps.planned }).click();
+  await dialog.getByLabel(sim.dialog.limit).fill('');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await storedRow()).toMatchObject({ limit: null, steps: [], extra_json: { lot: 'L-1' } });
+
+  // The settings of the whole scenario stand on the line of all reservations.
+  await page.locator('[data-reservation="__all"]').click();
+  await edit.click();
+  await dialog.getByLabel(sim.settings.cancelRate).fill('101');
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel(sim.settings.cancelRate).fill('12.5');
+  await dialog.getByLabel(sim.settings.seed).fill('42');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(detail.getByText('12.5%')).toBeVisible();
+  expect(await storedJob()).toMatchObject({ name: 'e2e-scenario', rate: 3, cancel_rate: 0.125, seed: 42 });
+  await edit.click();
+  await expect(dialog.getByLabel(sim.settings.cancelRate)).toHaveValue('12.5');
+  await expect(dialog.getByLabel(sim.settings.seed)).toHaveValue('42');
+});
+
 /** One run row of `/state`, for scenes that need their own list. */
 function runRow(name: string, over: Record<string, unknown> = {}) {
   return {
