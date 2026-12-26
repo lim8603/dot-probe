@@ -610,7 +610,8 @@ impl RobotLink {
     /// Whether a person may have taken the robot over by the time of `state`, so that an
     /// order it let go of itself is one it cleared for that. It says so now or did in the
     /// state before; it names no last node, as one moved by hand; or it was unheard so long
-    /// that the switch may have been turned and turned back.
+    /// that the switch may have been turned and turned back, whether the order had been heard
+    /// of before or was taken in that time.
     fn may_be_taken_over(&self, state: &State, now: Now) -> bool {
         let last = self.state.as_ref();
         let same_order = last.is_some_and(|last| last.order_id == state.order_id);
@@ -619,7 +620,7 @@ impl RobotLink {
         by_hand(state)
             || last.is_some_and(by_hand)
             || moved && (same_order || last.is_none())
-            || same_order && self.unheard(now)
+            || last.is_some() && self.unheard(now)
     }
 
     /// Counts that the robot may have restarted between its last state and `state`, which

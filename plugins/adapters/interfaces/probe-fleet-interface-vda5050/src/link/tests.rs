@@ -2368,6 +2368,25 @@ fn an_order_cleared_for_a_person_has_not_failed() {
     }
 }
 
+/// The robot took an order, went out of reach before it said so, and is first heard with it
+/// once it has cleared it. After long, a person may have had it meanwhile, as with an order it
+/// was heard on.
+#[test]
+fn an_order_taken_and_cleared_out_of_reach_has_not_failed() {
+    for (secs, taken_over) in [(15, true), (25, true), (5, false)] {
+        let mut bench = Bench::ready();
+        let _ = bench.dispatch(&task(&["A", "B", "C"], 2));
+        let order = bench.orders().remove(0);
+        bench.pass(Duration::from_secs(secs));
+        bench.state["orderId"] = json!(order.order_id);
+        bench.state["lastNodeId"] = json!("A");
+        bench.state["lastNodeSequenceId"] = json!(0);
+        bench.clear_order();
+        let why = if taken_over { TAKEN_OVER } else { PATH_DROPPED };
+        assert_eq!(bench.failure(), why, "unheard for {secs} s");
+    }
+}
+
 /// What the robot says went wrong with its order as a person turns its key: until it stands
 /// it says neither that it is on manual nor that the order is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
