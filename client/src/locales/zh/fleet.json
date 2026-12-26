@@ -325,6 +325,7 @@
       "fleet_unreadable_orders": "此管控版本无法读取 {{count}} 个未完成订单，未予执行 — 请检查：{{orders}}",
       "fleet_failover": "活动管控已从主机 {{from}} 转移到主机 {{to}} — 无活动管控约 {{idle_secs}} 秒 · 接管订单 {{taken_over}} 个 · 异常等待 {{held}} 个 · 未被认领而失败 {{failed}} 个",
       "fleet_standby_lost": "主机 {{host}} 上的活动管控在没有同步备库的情况下运行 — 提交仅存在于此主机，该对不会自动切换",
+      "fleet_ledger_shared": "主机 {{other_host}} 上的另一个管控正在使用与主机 {{host}} 的管控相同的账本运行，两个管控同时驱动机器人 — 请停止其中一个，并将两台主机的自动切换设为相同",
       "fleet_db_rejoined": "主机 {{host}} 上的旧主库已作为备库重新加入（{{how}}）— 切换后丢弃了 {{bytes}} 字节 WAL（仅为未获提交确认的写入）",
       "fleet_db_rejoined_person": "主机 {{host}} 上的成对数据库需要人工处理 — 保留哪一方的写入不会自动决定：{{detail}}",
       "fleet_db_rejoined_failed": "主机 {{host}} 上的数据库未能作为备库重新加入 — 在人工处理之前该对无保护运行：{{detail}}",

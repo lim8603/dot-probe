@@ -1688,6 +1688,8 @@ export interface components {
              *     waiting or no stream is copied to.
              */
             oldest_unsent_order_event_age_ms?: number | null;
+            /** @description The settings of its redundant pair this run started on. */
+            pair_settings: components["schemas"]["RunningPairSettings"];
             /** @description Boot phase. */
             phase: components["schemas"]["BootPhase"];
             /**
@@ -1783,6 +1785,16 @@ export interface components {
          * @enum {string}
          */
         GiveWayTo: "wait_node" | "free_node";
+        /**
+         * @description Where a pair keeps its ledger.
+         * @enum {string}
+         */
+        HaDb: "shared" | "replicated";
+        /**
+         * @description How a fleet stands in a redundant pair.
+         * @enum {string}
+         */
+        HaMode: "off" | "external" | "builtin";
         /** @description People's acts on held orders alike. */
         HeldActCount: {
             /** @description `resumed` · `settled` · `redirected`. */
@@ -3187,6 +3199,21 @@ export interface components {
             pivots: components["schemas"]["DriveTimesBody"];
             /** @description A robot that steers. */
             steers: components["schemas"]["DriveTimesBody"];
+        };
+        /**
+         * @description The settings of its redundant pair a fleet runs on, read from its environment as it
+         *     started: those saved in Solution reach it with its next install, so the two differ
+         *     until then, and for good when the host's agent is too old to pass them on.
+         */
+        RunningPairSettings: {
+            /** @description Automatic failover; `off` for a single fleet. */
+            ha: components["schemas"]["HaMode"];
+            ha_db?: null | components["schemas"]["HaDb"];
+            /**
+             * Format: int32
+             * @description How long its lease lasts after a renewal, seconds; `null` for a single fleet.
+             */
+            lease_ttl_secs?: number | null;
         };
         /** @description A robot's self check as the console shows it. */
         SelfCheckLive: {

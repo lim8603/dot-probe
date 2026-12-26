@@ -49,7 +49,13 @@ pub enum Standing {
     /// Nothing heard yet, and not for a lease length since it began listening.
     Listening,
     /// The active beats: this fleet gives it its vote.
-    HearsActive { host: String },
+    HearsActive {
+        host: String,
+        /// It holds its lease for another length than this fleet would: the witness gives
+        /// the lapsed lease of one to a fleet of its own length only, so this fleet would
+        /// not take over.
+        lease_differs: bool,
+    },
     /// Silent for a lease length, but the last beat said this host's database
     /// was not a synchronous standby: a failover could lose commits.
     Behind { host: String },
@@ -73,6 +79,7 @@ impl State {
         match &self.heard {
             Some(h) if recent(h.at, ttl.max(h.ttl)) => Standing::HearsActive {
                 host: h.host.clone(),
+                lease_differs: h.ttl != ttl,
             },
             None if recent(self.since, ttl) => Standing::Listening,
             Some(h) if h.standby_db != pb::StandbyDb::Synchronous => Standing::Behind {
@@ -335,15 +342,21 @@ pub fn vote(
     }
 }
 
-/// The witness's refusals that a person settles: a failover could lose
-/// commits, so the standby does not take the lease on its own.
-pub const PERSON_PROMOTES: [&str; 2] = ["standby_behind", "standby_unconfirmed"];
+/// The witness's refusals that a person settles, by promoting this standby where a failover
+/// could lose commits, or by setting both fleets to one lease length: the standby does not
+/// take the lease on its own.
+pub const PERSON_PROMOTES: [&str; 3] = [
+    "standby_behind",
+    "standby_unconfirmed",
+    "lease_length_differs",
+];
 
 /// Whether a standby that reads the ledger may take the lease on its own, as
 /// the phase its `/status` shows.
 ///
 /// It may not while the other fleet is silent and its last beat called this
-/// host's database behind, nor once the witness refused a claim for a reason
+/// host's database behind, nor while the active fleet holds its lease for another length
+/// than this one would, nor once the witness refused a claim for a reason
 /// in [`PERSON_PROMOTES`] — until the other fleet is heard again or the witness
 /// refuses for another reason. A witness that does not answer says nothing
 /// either way. Shared by the wait's judgement and its refusal handler, hence
@@ -360,7 +373,15 @@ impl StandbyWatch {
     pub fn phase(&self, standing: Option<&Standing>) -> BootPhase {
         match standing {
             Some(Standing::Behind { .. }) => BootPhase::StandbyManual,
-            Some(Standing::HearsActive { .. } | Standing::Listening) => {
+            Some(Standing::HearsActive { lease_differs, .. }) => {
+                self.left_to_a_person.store(false, Ordering::Relaxed);
+                if *lease_differs {
+                    BootPhase::StandbyManual
+                } else {
+                    BootPhase::Standby
+                }
+            }
+            Some(Standing::Listening) => {
                 self.left_to_a_person.store(false, Ordering::Relaxed);
                 BootPhase::Standby
             }
@@ -426,6 +447,7 @@ mod tests {
         );
         let hears = Standing::HearsActive {
             host: "host-a".to_owned(),
+            lease_differs: false,
         };
         assert_eq!(votes.standing(at(21), TTL), hears);
         assert_eq!(votes.standing(at(22), TTL), Standing::Quiet);
@@ -443,6 +465,7 @@ mod tests {
         assert!(votes.answer(&long, t0).granted);
         let hears = Standing::HearsActive {
             host: "host-a".to_owned(),
+            lease_differs: true,
         };
         assert_eq!(
             votes.standing(t0 + TTL * 2, TTL),
@@ -507,6 +530,7 @@ mod tests {
 
         let hears = Standing::HearsActive {
             host: "host-a".to_owned(),
+            lease_differs: false,
         };
         assert_eq!(votes.begin_claim(at(13), TTL), hears, "the beat was heard");
         assert!(
@@ -572,6 +596,7 @@ mod tests {
         let watch = StandbyWatch::default();
         let hears = Standing::HearsActive {
             host: "a".to_owned(),
+            lease_differs: false,
         };
         for reason in PERSON_PROMOTES {
             assert_eq!(watch.refused(reason), Some(BootPhase::StandbyManual));
@@ -593,6 +618,30 @@ mod tests {
                 "heard again, the next claim is judged anew"
             );
         }
+    }
+
+    /// Two fleets on two lease lengths do not fail over, and the standby shows it while the
+    /// other one still runs — not first when it is needed.
+    #[test]
+    fn a_standby_on_another_lease_length_shows_it_would_not_take_over() {
+        let pair = Uuid::new_v4();
+        let votes = PairVotes::new(pair, "host-b".to_owned());
+        let watch = StandbyWatch::default();
+        let now = Instant::now();
+        assert!(
+            votes
+                .answer(&beat(pair, pb::StandbyDb::Synchronous), now)
+                .granted
+        );
+        let same = votes.standing(now, TTL);
+        assert_eq!(watch.phase(Some(&same)), BootPhase::Standby);
+        let other = votes.standing(now, TTL * 2);
+        assert_eq!(watch.phase(Some(&other)), BootPhase::StandbyManual);
+        assert_eq!(
+            watch.refused("lease_length_differs"),
+            Some(BootPhase::StandbyManual),
+            "the witness said so"
+        );
     }
 
     #[test]
