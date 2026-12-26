@@ -65,6 +65,17 @@ export type Permission =
    */
   | 'fleet:configRetention'
   /**
+   * Changing how many live orders the fleet holds before it refuses new ones. Administrator and
+   * above, matching the fleet server's `role_at_least_administrator`. Every role reads it.
+   */
+  | 'fleet:configIntake'
+  /**
+   * Changing how far a robot may stand from the route network, and how far an idle one may be moved
+   * before a world swap. Administrator and above, matching the fleet server's
+   * `role_at_least_administrator`. Every role reads it.
+   */
+  | 'fleet:configNetwork'
+  /**
    * Changing how urgent an order waiting for a robot is. Manager and above, matching the fleet
    * server's gate on `POST /orders/{id}/priority`. Everyone sees the priority. See ADR-114.
    */
@@ -174,6 +185,8 @@ const MINIMUM_ROLE: Record<Permission, Role> = {
   'solution:promote': 'administrator',
   'simulation:read': 'administrator',
   'fleet:configRetention': 'administrator',
+  'fleet:configIntake': 'administrator',
+  'fleet:configNetwork': 'administrator',
   'fleet:configComms': 'administrator',
   'fleet:configSwUpdate': 'administrator',
   'fleet:configDriveStall': 'administrator',

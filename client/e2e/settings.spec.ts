@@ -55,6 +55,72 @@ test('the prefix default in settings prefills the batch add dialog', async ({ pa
   }
 });
 
+/** The values are server-wide, so each goes back to its default; the lock count is never lowered. */
+test('sign-in has its own category: each value is kept after reopening, in the unit it is shown in', async ({ page, request }) => {
+  const token = await apiToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token}` } };
+  const defaults: Record<string, number> = {
+    'auth.max_failed_logins': 5,
+    'auth.lock_duration_secs': 900,
+    'auth.access_ttl_secs': 900,
+    'auth.refresh_ttl_secs': 604_800,
+  };
+  const restore = async () => {
+    for (const [key, value] of Object.entries(defaults)) {
+      expect((await request.put(`/api/v1/settings/${key}`, { ...auth, data: { value } })).ok()).toBe(true);
+    }
+  };
+  const saved = async () => {
+    const rows = (await (await request.get('/api/v1/settings', auth)).json()) as { key: string; value: unknown }[];
+    return Object.fromEntries(rows.filter((r) => r.key in defaults).map((r) => [r.key, r.value]));
+  };
+  await restore();
+  try {
+    await page.goto('/settings');
+    const save = page.getByRole('button', { name: '저장' });
+    const note = page.locator('[data-settings-note]');
+    const field = (name: string) => page.locator(`[data-settings-login-field="${name}"]`);
+    await page.locator('[data-settings-category="login"]').click();
+    await expect(field('maxFailedLogins')).toHaveValue('5');
+    await expect(field('lockDuration')).toHaveValue('15');
+    await expect(field('accessTtl')).toHaveValue('15');
+    await expect(field('refreshTtl')).toHaveValue('168');
+
+    // Outside the range the field says which it is, and the other category names where it is held.
+    await field('accessTtl').fill('61');
+    await expect(page.getByText('5부터 60까지의 정수여야 합니다')).toBeVisible();
+    await expect(save).toBeDisabled();
+    await page.locator('[data-settings-category="general"]').click();
+    await expect(note).toHaveText('로그인 — 로그인 설정이 허용 범위를 벗어났습니다');
+    await page.locator('[data-settings-category="login"]').click();
+
+    // One alone leaves the other three as they were.
+    await field('accessTtl').fill('20');
+    await save.click();
+    await expect(save).toBeDisabled();
+    await expect.poll(saved).toEqual({ ...defaults, 'auth.access_ttl_secs': 1200 });
+
+    await field('maxFailedLogins').fill('8');
+    await field('lockDuration').fill('30');
+    await field('refreshTtl').fill('24');
+    await save.click();
+    await expect(save).toBeDisabled();
+    await page.reload();
+    await expect(field('maxFailedLogins')).toHaveValue('8');
+    await expect(field('lockDuration')).toHaveValue('30');
+    await expect(field('accessTtl')).toHaveValue('20');
+    await expect(field('refreshTtl')).toHaveValue('24');
+    expect(await saved()).toEqual({
+      'auth.max_failed_logins': 8,
+      'auth.lock_duration_secs': 1800,
+      'auth.access_ttl_secs': 1200,
+      'auth.refresh_ttl_secs': 86_400,
+    });
+  } finally {
+    await restore();
+  }
+});
+
 test('time sync sits in its own category: the source, the NTP servers and the tolerances share one save with General', async ({
   page,
   request,

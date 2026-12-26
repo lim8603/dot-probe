@@ -115,6 +115,29 @@ test('policy form - how long an order waits for its next priority is asked only 
   await expect(row(page, 'orders.raise_after_s')).toContainText('600');
 });
 
+test('policy form - how many nodes ahead a way is let on is kept, from 1 to 10', async ({ page, request, cleanup }) => {
+  const name = 'e2e-policy-release';
+  cleanup.track('solutions', name);
+  await cleanup.reclaim();
+  const { id, stored } = await seedDraft(request, name, { traffic: { laden: 'holds' } });
+  await openPolicies(page, id);
+  const nodes = row(page, 'traffic.release_nodes');
+  await expect(nodes).toContainText('3 노드');
+
+  await page.getByTestId('detail-edit').click();
+  await typeNumber(page, 'traffic.release_nodes', '11');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(nodes.locator('[data-policy-note="invalid"]')).toHaveText(words.invalid.releaseNodes);
+  expect(await stored()).toEqual({ traffic: { laden: 'holds' } });
+  await typeNumber(page, 'traffic.release_nodes', '5');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  expect(await stored()).toEqual({ traffic: { laden: 'holds', release_nodes: 5 } });
+
+  await openPolicies(page, id);
+  await expect(nodes).toContainText('5 노드');
+});
+
 test('policy form - an urgent order cuts a charge short only above the charge start', async ({ page, request, cleanup }) => {
   const name = 'e2e-policy-urgent';
   cleanup.track('solutions', name);

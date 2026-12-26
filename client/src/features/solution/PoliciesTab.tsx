@@ -73,7 +73,8 @@ export default function PoliciesTab({
       case 'soc':
         return `${Math.round(Number(value) * 1000) / 10} ${t('detail.policies.unit.percent')}`;
       case 'seconds':
-        return `${value} ${t('detail.policies.unit.seconds')}`;
+      case 'nodes':
+        return `${value} ${t(`detail.policies.unit.${option.input.kind}`)}`;
     }
   };
 
@@ -101,13 +102,14 @@ export default function PoliciesTab({
       );
     }
     const soc = option.input.kind === 'soc';
+    const unit = option.input.kind === 'soc' ? 'percent' : option.input.kind;
     return (
       <Box sx={{ width: INPUT_WIDTH }}>
         <NumberField
           value={soc ? Number(value) * 100 : Number(value)}
           // An emptied field goes back to the default rather than to nothing.
           onCommit={(next) => onChange(option.key, next === null ? option.def : soc ? next / 100 : next)}
-          unit={soc ? t('detail.policies.unit.percent') : t('detail.policies.unit.seconds')}
+          unit={t(`detail.policies.unit.${unit}`)}
           readOnly={false}
           ariaLabel={label}
           testId={`policy-${option.key}`}

@@ -1349,7 +1349,7 @@
     "readFailed": "无法读取管控设置：{{detail}}",
     "noSession": "没有用于管控的登录信息 — 请重新登录。",
     "loading": "加载中…",
-    "scope": "该值因管控视图而异。当前修改的是「{{solution}}」背后的管控服务器。",
+    "scope": "「{{solution}}」的管控",
     "scopeFallback": "当前管控视图",
     "history": {
       "label": "运营状态历史保留",
@@ -1364,57 +1364,78 @@
     "comms": {
       "label": "通信中断判定",
       "note": "机器人在这段时间内没有报告即变为 Offline 并发出报警。其持有的作业保留到机器人恢复",
-      "invalid": "必须为 {{min}} 到 {{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
     },
     "commsDanger": {
       "label": "持有作业时断联危险",
       "note": "持有作业（作业 · 移动 · 已许可的行驶区段）的机器人报告中断超过此时间时，通信中断报警升为危险。管控不会把该作业和区段转交给其他机器人，等待人员判断",
-      "range": "默认 {{default}} 分钟 · {{min}}~{{max}} 分钟",
-      "invalid": "必须是 {{min}}~{{max}} 之间的整数。"
+      "range": "默认 {{default}} 分钟 · {{min}}~{{max}} 分钟"
     },
     "restartClaim": {
       "label": "重启后等待机器人的时间",
       "note": "管控重启后，在此时间内等待尚未报告的机器人。超过后，该机器人原先持有的作业将以失败结束，或保留到人员确认为止。平时没有影响。保存后，对正在等待的机器人也立即生效",
-      "invalid": "必须是 {{min}} 到 {{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}} 秒到 {{max}} 秒"
     },
     "swUpdate": {
       "label": "软件更新结果时限",
       "note": "为软件更新停在服务点的机器人在此时间内未收到结果时发出报警。机器人在原地等待人员处理",
-      "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 分钟 · {{min}}~{{max}} 分钟"
     },
     "driveStall": {
       "label": "行驶停滞监视时间",
       "note": "持有移动任务的机器人在此时间内未移动(含交通等待)时报警。在设备处作业期间,以及出现故障或拒绝作业的报警期间不计",
-      "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
     },
     "clockWarn": {
       "label": "时钟偏差报警",
       "note": "机器人时钟与管控时钟偏差超过此值时报警，仍继续分配任务。管控测得的值包含帧的传输时间",
-      "invalid": "必须是 {{min}} 到 {{max}} 之间的整数。",
       "range": "默认 {{default}} ms · {{min}} ms 到 {{max}} ms"
     },
     "clockError": {
       "label": "时钟偏差停止投入",
       "note": "偏差超过此值并持续 3 分钟时，不再分配新任务。不能小于报警阈值",
-      "invalid": "必须是 {{min}} 到 {{max}} 之间的整数。",
       "range": "默认 {{default}} ms · {{min}} ms 到 {{max}} ms",
       "order": "必须不小于报警阈值 {{warn}} ms。"
     },
     "takeLimit": {
       "label": "布局接收等待时间",
       "note": "切换到新布局时等待已连接机器人接收新布局的最长时间。在此时间内未接收的机器人会发出警告报警,接收之前不再分配新任务",
-      "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 秒 · {{min}}~{{max}} 秒"
     },
     "fetchesAtOnce": {
       "label": "同时接收的机器人数",
       "note": "一次接收新布局的机器人数量。无线网络繁忙时调低;机器人多导致切换缓慢时调高",
-      "invalid": "必须是 {{min}}~{{max}} 之间的整数。",
       "range": "默认 {{default}} 台 · {{min}}~{{max}} 台"
+    },
+    "orderRetention": {
+      "label": "已结束订单保留",
+      "note": "管控保留已结束订单的期限。超过期限的订单每小时删除一次",
+      "range": "默认 {{default}} 天 · {{min}} 天到 {{max}} 天"
+    },
+    "maxLiveOrders": {
+      "label": "可持有订单数",
+      "note": "未结束的订单达到此数量时拒绝新订单。已接收的订单保持不变。留空时自动取机器人数量的两倍（至少 200 单）",
+      "range": "当前自动值 {{default}} 单 · {{min}} 单到 {{max}} 单"
+    },
+    "worldSwapPark": {
+      "label": "切换前机器人移动距离",
+      "note": "切换布局前，将空闲机器人移到新布局路线上的最大距离。更远的机器人不移动，直接切换",
+      "range": "默认 {{default}} m · {{min}} m 到 {{max}} m"
+    },
+    "newPlaceWait": {
+      "label": "陌生位置确认时间",
+      "note": "机器人出现在管控未知的位置时，在此时间内继续接收位置报告后才予以采信，期间不分配新任务。保存后，对正在等待的机器人也立即生效",
+      "range": "默认 {{default}} 秒 · {{min}} 秒到 {{max}} 秒"
+    },
+    "offGraphFactor": {
+      "label": "偏离路线距离",
+      "note": "机器人离路线超过此距离时报警，并且不分配任务。为机器人长边的倍数",
+      "range": "默认 {{default}} 倍 · {{min}} 倍到 {{max}} 倍"
+    },
+    "offGraphDistance": {
+      "label": "偏离路线距离（尺寸未知）",
+      "note": "用于型号中没有尺寸的机器人",
+      "range": "默认 {{default}} m · {{min}} m 到 {{max}} m"
     },
     "unit": {
       "days": "天",
@@ -1422,11 +1443,23 @@
       "seconds": "秒",
       "minutes": "分钟",
       "robots": "台",
-      "ms": "ms"
+      "ms": "ms",
+      "orders": "单",
+      "times": "倍",
+      "metres": "m"
     },
     "decrease": "{{name}} 减 {{step}}",
     "increase": "{{name}} 加 {{step}}",
     "invalid": "必须为大于等于 1 的整数。",
+    "invalidRange": "必须是 {{min}} 到 {{max}} 之间的整数。",
+    "invalidNumber": "必须是 {{min}} 到 {{max}} 之间的数字。",
+    "auto": "自动 {{value}}",
+    "shrink": {
+      "title": "删除过期记录",
+      "body": "早于缩短后期限的记录将被删除，且无法恢复。",
+      "change": "{{from}} {{unit}} → {{to}} {{unit}}",
+      "save": "删除并保存"
+    },
     "boundary": {
       "label": "「今天」边界",
       "value": "每日 00:00 · 服务器时区 {{offset}}",
@@ -1441,6 +1474,7 @@
     "save": "保存",
     "section": {
       "records": "记录保留",
+      "intake": "订单接收",
       "alarms": "报警阈值",
       "layoutRollout": "布局切换",
       "robotClock": "机器人时钟"

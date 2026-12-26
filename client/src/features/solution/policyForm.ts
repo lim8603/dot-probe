@@ -20,6 +20,7 @@ export type PolicyKey =
   | 'work.when_done'
   | 'traffic.laden'
   | 'traffic.give_way_to'
+  | 'traffic.release_nodes'
   | 'traffic.reroute_after_s'
   | 'traffic.speed_cap'
   | 'order_targets'
@@ -33,12 +34,13 @@ export type PolicyKey =
 
 /**
  * How an option is entered: one of a closed set of words, a state of charge (stored 0 – 1, shown
- * as a percentage) or whole seconds, from 0 unless a range is given.
+ * as a percentage), whole seconds, from 0 unless a range is given, or a whole number of route nodes.
  */
 export type PolicyInput =
   | { kind: 'choice'; options: readonly string[] }
   | { kind: 'soc' }
-  | { kind: 'seconds'; range?: { min: number; max: number } };
+  | { kind: 'seconds'; range?: { min: number; max: number } }
+  | { kind: 'nodes'; range: { min: number; max: number } };
 
 export interface PolicyOption {
   key: PolicyKey;
@@ -77,6 +79,7 @@ export const POLICY_GROUPS: readonly { group: PolicyGroup; options: readonly Pol
       { key: 'work.when_done', input: choice('wait_node', 'stay'), def: 'wait_node' },
       { key: 'traffic.laden', input: choice('gives_way', 'holds'), def: 'gives_way' },
       { key: 'traffic.give_way_to', input: choice('free_node', 'wait_node'), def: 'free_node' },
+      { key: 'traffic.release_nodes', input: { kind: 'nodes', range: { min: 1, max: 10 } }, def: 3 },
       { key: 'traffic.reroute_after_s', input: { kind: 'seconds' }, def: 0 },
       { key: 'traffic.speed_cap', input: choice('off', 'on'), def: 'off' },
     ],
@@ -136,6 +139,7 @@ function fits(option: PolicyOption, value: unknown): value is string | number {
       return typeof value === 'string' && option.input.options.includes(value);
     case 'soc':
     case 'seconds':
+    case 'nodes':
       return typeof value === 'number' && Number.isFinite(value);
   }
 }
@@ -209,10 +213,11 @@ export function policyToSave(stored: unknown, values: PolicyValues): Doc {
 }
 
 /** What is wrong with one option's value, as a translation key under `detail.policies.invalid`. */
-export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds' | 'raiseSeconds' | 'aboveStart';
+export type PolicyProblem = 'range' | 'belowTarget' | 'wholeSeconds' | 'raiseSeconds' | 'releaseNodes' | 'aboveStart';
 
 /** The problem that says what an option's range is. */
 function rangeProblem(input: PolicyInput): PolicyProblem {
+  if (input.kind === 'nodes') return 'releaseNodes';
   if (input.kind !== 'seconds') return 'range';
   return input.range ? 'raiseSeconds' : 'wholeSeconds';
 }
@@ -238,7 +243,7 @@ export function policyProblems(values: PolicyValues): Partial<Record<PolicyKey, 
     if (option.input.kind === 'soc' && (typeof value !== 'number' || value < 0 || value > 1)) {
       problems[option.key] = 'range';
     }
-    if (option.input.kind === 'seconds') {
+    if (option.input.kind === 'seconds' || option.input.kind === 'nodes') {
       const { min, max } = option.input.range ?? { min: 0, max: Infinity };
       if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
         problems[option.key] = rangeProblem(option.input);

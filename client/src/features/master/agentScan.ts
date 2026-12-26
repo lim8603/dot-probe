@@ -16,7 +16,7 @@ export interface ScanDraft {
 
 export const EMPTY_SCAN: ScanDraft = { targets: '', port: '', windowSecs: '', mdns: 'server' };
 
-/** Bounds of the wait, in seconds. The server has none, and the request stays open for the whole wait. */
+/** Bounds of the wait, in seconds, as the server keeps them: the request stays open for the whole wait. */
 export const WINDOW_SECS = { min: 0.1, max: 30 } as const;
 
 export interface ScanReading {

@@ -55,5 +55,5 @@ test('settings: the ? in the same spot right of the title opens the same drawer'
   await page.getByRole('button', { name: '페이지 안내' }).click();
   const body = page.getByTestId('page-guide-body');
   await expect(body.getByText('무엇을 정하나')).toBeVisible();
-  await expect(body.getByText('관제 보존 값과 다르다')).toBeVisible();
+  await expect(body.getByText('관제 보관 값과 다르다')).toBeVisible();
 });

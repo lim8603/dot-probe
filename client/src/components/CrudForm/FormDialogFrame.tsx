@@ -41,6 +41,8 @@ export interface FormDialogFrameProps {
   submitColor?: 'primary' | 'warning' | 'error';
   /** Add dialog with only a few fields: 440 wide (form dialogs are 560). */
   narrow?: boolean;
+  /** Two columns of fields: 900 wide. */
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -67,13 +69,14 @@ export default function FormDialogFrame({
   submitWhy,
   submitColor = 'primary',
   narrow = false,
+  wide = false,
   children,
 }: FormDialogFrameProps) {
   const { t } = useTranslation('common');
   const dimmed = contentDimmed ?? busy;
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth={narrow ? 'xs' : 'sm'} fullWidth>
+    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth={narrow ? 'xs' : wide ? 'md' : 'sm'} fullWidth>
       <form onSubmit={onSubmit} noValidate>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span>

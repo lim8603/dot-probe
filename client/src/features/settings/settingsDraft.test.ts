@@ -20,6 +20,16 @@ const values = {
   'batch.default_prefix.equipment': 'EQ-',
   'batch.default_prefix.payload': 'PL-',
   'gate.charger_ratio': 0.3,
+  'auth.max_failed_logins': 5,
+  'auth.lock_duration_secs': 900,
+  'auth.access_ttl_secs': 1000,
+  'auth.refresh_ttl_secs': 604_800,
+};
+const ranges = {
+  'auth.max_failed_logins': { min: 3, max: 20, default: 5 },
+  'auth.lock_duration_secs': { min: 60, max: 86_400, default: 900 },
+  'auth.access_ttl_secs': { min: 300, max: 3600, default: 900 },
+  'auth.refresh_ttl_secs': { min: 7200, max: 2_592_000, default: 604_800 },
 };
 const clocks = { source: 'ntp', ntp_servers: ['10.0.0.1'], warn_ms: 1000, error_ms: 5000, stale_after_ms: 180_000, hosts: [] };
 
@@ -76,6 +86,33 @@ describe('settings draft', () => {
     expect(blockersOf({ ...base, prefixes: { ...base.prefixes, 'batch.default_prefix.robot': ' ' } }, base)).toEqual([
       { category: 'general', reason: 'prefixEmpty' },
     ]);
+  });
+
+  it('shows the sign-in times in minutes and hours and sends them in seconds, each alone', () => {
+    const base = draftOf(values, clocks);
+    expect(Object.values(base.login)).toEqual(['5', '15', '16.67', '168']);
+    const typed = { 'auth.max_failed_logins': '3', 'auth.lock_duration_secs': '30', 'auth.access_ttl_secs': '10', 'auth.refresh_ttl_secs': '24' };
+    const sent = { 'auth.max_failed_logins': 3, 'auth.lock_duration_secs': 1800, 'auth.access_ttl_secs': 600, 'auth.refresh_ttl_secs': 86_400 };
+    for (const [key, text] of Object.entries(typed)) {
+      const draft = { ...base, login: { ...base.login, [key]: text } };
+      expect(blockersOf(draft, base, ranges), key).toEqual([]);
+      expect(changesOf(draft, base)).toEqual([{ key, value: sent[key as keyof typeof sent] }]);
+    }
+  });
+
+  /** The host may hold a time that is no whole number of minutes; left alone it locks nothing. */
+  it('holds the save for a sign-in setting typed outside its range, not for one the host set', () => {
+    const base = draftOf(values, clocks);
+    expect(blockersOf(base, base, ranges)).toEqual([]);
+    const held = [{ category: 'login', reason: 'login' }];
+    for (const [key, bad] of [
+      ['auth.max_failed_logins', '2'],
+      ['auth.lock_duration_secs', '1441'],
+      ['auth.access_ttl_secs', '7.5'],
+      ['auth.refresh_ttl_secs', ''],
+    ]) {
+      expect(blockersOf({ ...base, login: { ...base.login, [key]: bad } }, base, ranges), key).toEqual(held);
+    }
   });
 
   it('takes a tolerance as a whole number of milliseconds up to an hour', () => {
