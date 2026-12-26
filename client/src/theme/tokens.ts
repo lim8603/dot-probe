@@ -10,7 +10,7 @@ export type Themed<T = string> = Readonly<Record<ThemeId, T>>;
 export const color = {
   primary: { light: '#1565C0', dark: '#42A5F5' },
   'primary-light': { light: '#42A5F5', dark: '#42A5F5' },
-  'primary-dark': { light: '#0D47A1', dark: '#0D47A1' },
+  'primary-dark': { light: '#0D47A1', dark: '#1E88E5' },
   secondary: { light: '#00796B', dark: '#26A69A' },
   success: { light: '#2E7D32', dark: '#66BB6A' },
   warning: { light: '#F57C00', dark: '#FFB74D' },

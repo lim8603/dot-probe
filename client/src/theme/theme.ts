@@ -140,6 +140,9 @@ function palette(mode: ThemeId) {
   const c = (name: keyof typeof color) => color[name][mode];
   return {
     mode,
+    // How far MUI darkens `main` for the hover fill of a colour that names no `dark` (error, success). Dark
+    // mode writes dark words on light fills, where MUI's own 0.3 leaves red at 2.95:1.
+    ...(mode === 'dark' ? { tonalOffset: { light: 0.2, dark: 0.08 } } : {}),
     primary: {
       main: c('primary'),
       light: c('primary-light'),
