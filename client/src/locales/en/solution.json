@@ -3330,6 +3330,80 @@
       "usedBy": "Solutions on this pair",
       "none": "None"
     },
+    "role": {
+      "active": "Active",
+      "standby": "Standby",
+      "standbyManual": "Standby · will not take over",
+      "stopped": "Stopped",
+      "unknown": "Unknown"
+    },
+    "settings": {
+      "title": "Failover settings",
+      "saved": "Saved",
+      "runs": {
+        "main": "Main runs on",
+        "backup": "Backup runs on"
+      },
+      "reading": "Reading",
+      "unknown": "Unknown",
+      "never": "None",
+      "differs": "Differs from the saved value",
+      "seconds": "s",
+      "secs": "{{secs}} s",
+      "ha": {
+        "label": "Automatic failover",
+        "hint": "Has the other fleet take over when the active one is lost. With “By the fleets” both run and settle which is active; with “Site's product” the site's failover product or a person starts and stops them.",
+        "off": "Off",
+        "builtin": "By the fleets",
+        "external": "Site's product"
+      },
+      "ha_db": {
+        "label": "Databases",
+        "hint": "“One shared” has both fleets use one database; “One each” keeps one on each host, replicated synchronously.",
+        "shared": "One shared",
+        "replicated": "One each"
+      },
+      "lease": {
+        "label": "Time to take over",
+        "hint": "How long the other fleet waits after the active one is lost. Nothing drives the robots meanwhile."
+      },
+      "later": "Saving does not change the fleets that run. The settings apply when a fleet is installed on both hosts.",
+      "neverLine": "Nothing was saved, so each fleet runs on its host's own settings file.",
+      "applied": "Both fleets run on the saved settings.",
+      "appliedOff": "One fleet runs alone, as saved. Leave the other one stopped.",
+      "untold": "A fleet does not answer, so whether they run on the saved settings is not known.",
+      "ignored": "The install ended, yet the fleet on {{hosts}} runs on other settings than those saved. An agent of an old version does not pass them on — update the agent on that host, then install the fleet again.",
+      "bothActive": "Both fleets answer as active and may drive the robots together — stop one of them."
+    },
+    "rollout": {
+      "title": "The saved settings are not applied yet",
+      "risk": "Start when the line may stand still, and install on both hosts in one go. If the main host goes down while only one of them has the settings, the backup does not take over until the main host is back.",
+      "riskOn": "Under way. If the main host goes down before this ends, the backup does not take over until the main host is back — go on and finish the steps left.",
+      "riskOff": "Start when the line may stand still, and go through to the end. Once the standby is stopped, nothing takes over if the active fleet is lost.",
+      "activeUntold": "Which fleet is active could not be told. Check first that the fleets answer.",
+      "stop": "Stop both fleets: {{hosts}}",
+      "stopUntold": "Stop both fleets",
+      "stopStandby": "Stop the standby fleet: {{hosts}}",
+      "stopStandbyUntold": "Stop the standby fleet",
+      "install": "Install the fleet on {{hosts}}",
+      "installUntold": "Install the fleet on the active one's host",
+      "leaveStopped": "Leave the fleet on {{hosts}} stopped",
+      "leaveStoppedUntold": "Leave the standby fleet stopped",
+      "done": "Done",
+      "stopGo": "Stop {{host}}",
+      "installGo": "Go to install"
+    },
+    "stop": {
+      "title": "Stop the fleet on {{host}}",
+      "body": "If this fleet drives the robots, they stop. Only when the pair runs with failover and the other fleet can take over does that one drive on.",
+      "failed": "It was not stopped: {{reason}}"
+    },
+    "installing": {
+      "restarts": "Installing starts the fleet on {{host}} again, also one that was stopped.",
+      "carries": "The saved failover settings are applied with it. The version it runs now may be picked again.",
+      "stopOther": "Stop the fleet on {{other}}",
+      "stopped": "The fleet on {{other}} is stopped. Try again now."
+    },
     "add": {
       "title": "Add fleet pair",
       "submit": "Add",
@@ -3665,6 +3739,10 @@
             "title": "Holder · standby DB",
             "body": "The holder is the host with the lease now. The standby DB is the other host's database as the holder last reported it; only a synchronous standby takes over on its own."
           },
+          "settings": {
+            "title": "Failover settings",
+            "body": "Saved settings travel to a host with the next install of its fleet. So what is saved stands beside what runs, and while they differ the order that fits the change is shown. What runs is each fleet's own answer; one that does not answer reads as unknown. Turning failover on or off, or changing the databases, needs fleets stopped first, so that the two never drive the robots together; the install is refused otherwise."
+          },
           "s3": {
             "title": "Removing",
             "body": "A pair cannot be removed while a solution runs on it or its fleet holds the lease. Turn the solution's redundancy off or stop the pair first."
@@ -3913,9 +3991,9 @@
       "used_by_solution": "Solution {{solution}} runs on this pair — turn its redundancy off first",
       "settings_refused": "Set the time to take over between {{min}} and {{max}} seconds",
       "no_installs": "This pair has no fleet installs, so its settings would reach no fleet — choose the two fleets in a solution",
-      "other_running": "The fleet on {{other}} is running, and on these settings the one on {{host}} would drive the robots beside it — stop the fleet on {{other}} first",
-      "other_unknown": "Whether the fleet on {{other}} runs is not known, and on these settings the one on {{host}} could drive the robots beside it — have the agent on {{other}} answer, and stop its fleet first",
-      "under_way": "An install or a start of one of this pair's fleets is under way — try again when it ends"
+      "other_running": "The fleet on {{other}} is running. Starting the one on {{host}} now would have both drive the robots — stop the fleet on {{other}} first",
+      "other_unknown": "Whether the fleet on {{other}} is stopped is not known. If it runs, it and the one on {{host}} would both drive the robots — check that the agent on {{other}} answers, and stop its fleet first",
+      "under_way": "One of this pair's fleets is being installed or started — try again when that ends"
     },
     "simulation": {
       "job_already_active": "This solution already has an active simulation — reload and choose again"

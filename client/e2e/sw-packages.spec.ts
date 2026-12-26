@@ -178,6 +178,103 @@ test('software instance: changing the organization uses the card edit mode and t
   }
 });
 
+test('software instance: installing a fleet of a pair says it starts again, and one refused for the other fleet leads to its stop', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    !(await serverUsesFixtureKey(request)),
+    'server not started with the e2e fixture OTA_PUBLIC_KEY; see the file header',
+  );
+  const token = await developerToken(request);
+  const auth = { headers: { Authorization: `Bearer ${token!}` } };
+  const [host, other] = ['e2e-pair-host-a', 'e2e-pair-host-b'];
+  const seriesId = await createSeries(request, 'e2e-pair-pkg');
+  const made: string[] = [];
+  try {
+    const releaseId = await createRelease(request, seriesId, '1.0.0');
+    const release = (await (await request.get(`/api/v1/sw-releases/${releaseId}`, auth)).json()) as {
+      artifacts: { id: string }[];
+    };
+    for (const name of [host, other]) {
+      const created = await request.post('/api/v1/sw-instances', {
+        ...auth,
+        data: { artifact_id: release.artifacts[0].id, host_name: name, organization_id: null, state: 'Running' },
+      });
+      expect(created.status(), await created.text()).toBe(201);
+      made.push(((await created.json()) as { id: string }).id);
+    }
+    const [main, backup] = made;
+    // The pair and what the hosts answer are held here: no agent runs on either.
+    const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    await page.route('**/api/v1/fleet-pairs', (route) =>
+      route.fulfill(
+        json([{ main_install_id: main, backup_install_id: backup, main_awaits_install: true, backup_awaits_install: false }]),
+      ),
+    );
+    let refused = true;
+    const installs: string[] = [];
+    await page.route('**/api/v1/sw-instances/*/install', (route) => {
+      installs.push(new URL(route.request().url()).pathname.split('/').at(-2)!);
+      const reason_params = { host, other, other_install: backup };
+      return route.fulfill(
+        refused
+          ? json({ error: 'the other fleet runs', reason_code: 'fleet_pair.other_running', reason_params }, 409)
+          : json({ id: main }),
+      );
+    });
+    const controls: string[] = [];
+    await page.route('**/api/v1/sw-instances/*/control', (route) => {
+      const { verb } = route.request().postDataJSON() as { verb: string };
+      controls.push(`${verb} ${new URL(route.request().url()).pathname.split('/').at(-2)!}`);
+      return route.fulfill(json({ id: backup }));
+    });
+
+    await page.goto('/master/sw-packages');
+    await page.getByRole('tab', { name: '설치본', exact: true }).click();
+    await page.getByPlaceholder('호스트 · 개체 이름 · 주소로 찾기').fill(host);
+    await page.getByRole('row').filter({ hasText: host }).click();
+    await page.getByRole('button', { name: '업데이트', exact: true }).click();
+    const says = page.locator('[data-install-restarts]');
+    await expect(says).toContainText(`${host}의 관제를 다시 켭니다. 정지해 둔 관제도 켜집니다`);
+    await expect(says).toContainText('저장한 이중화 설정이 함께 적용됩니다');
+    await page.getByRole('combobox', { name: '버전' }).click();
+    await page.getByRole('option', { name: '1.0.0' }).click();
+    const go = page.getByRole('button', { name: '설치', exact: true });
+    await go.click();
+
+    // Refused, the form stays and the other fleet's stop is at hand; it asks first.
+    const stopOther = page.locator('[data-stop-other-fleet]');
+    await expect(page.getByRole('alert').filter({ has: stopOther })).toContainText('둘이 함께 로봇을 몹니다');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-install.png` });
+    await stopOther.click();
+    const question = page.getByRole('dialog');
+    await expect(question).toContainText(`${other}의 관제 정지`);
+    await expect(question).toContainText('로봇이 멈춥니다');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-stop.png` });
+    expect(controls).toEqual([]);
+    await question.getByRole('button', { name: '정지', exact: true }).click();
+    await expect(question).toHaveCount(0);
+    expect(controls).toEqual([`Stop ${backup}`]);
+    await expect(page.getByText(`${other}의 관제를 정지했습니다`)).toBeVisible();
+
+    refused = false;
+    await go.click();
+    await expect(page.getByText('설치가 끝났습니다.')).toBeVisible();
+    await expect(says).toHaveCount(0);
+    expect(installs).toEqual([main, main]);
+
+    // Its own stop asks as well: the other fleet may not take over.
+    await page.getByRole('button', { name: '정지', exact: true }).click();
+    await expect(question).toContainText(`${host}의 관제 정지`);
+    await question.getByRole('button', { name: '취소' }).click();
+    expect(controls).toHaveLength(1);
+  } finally {
+    for (const id of made) await request.delete(`/api/v1/test-support/sw-instances/${id}`, auth);
+    await dropSeries(request, seriesId);
+  }
+});
+
 test('software instance: a crash loop reads as its glyph, start stands out and stop is closed', async ({
   page,
   request,
