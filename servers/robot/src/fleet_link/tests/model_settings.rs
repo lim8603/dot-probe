@@ -164,6 +164,81 @@ fn a_group_refused_goes_back_to_the_file_and_the_rest_is_taken() {
     );
 }
 
+/// The faces, the fork's room and how a precise leg is driven are what a task was judged
+/// by: set anew on a robot at work they wait for it to end, then the next task is judged,
+/// driven and offered by them. A value of the same groups that nothing was judged by is
+/// taken at once.
+#[test]
+fn what_a_task_was_judged_by_changes_once_the_robot_stands() {
+    let mut link = on_a_model();
+    let (notice, bytes) = layout("F1", 2.0);
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&notice)),
+        ..this_boot()
+    }));
+    link.receive_layout(&notice, &bytes).expect("kept");
+    let first = job(
+        &mut link,
+        &navigate(&task(1), MISSION, &["A", "B"], &notice),
+    );
+    let before = link.announced_drive();
+
+    let sent = model_set(serde_json::json!({
+        "fork": { "under_mm": 10, "wait_ms": 5_000 },
+        "faces": { "transfer_mrad": [3_142], "charge_mrad": [1_571] },
+        "precise_drive": { "creep_mmps": 60, "depart_urad": 40_000 },
+    }));
+    link.take_sync(&pb::SyncRobot {
+        hash: sent.hash(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(settings_to_pb(&sent))),
+        ..sync("e1", 1)
+    })
+    .expect("applied");
+    let answered = report(&link);
+    let waits = |report: &RobotSettingsReport| -> Vec<String> {
+        assert!(
+            report
+                .waiting
+                .iter()
+                .all(|w| w.until == SettingWait::Standing)
+        );
+        report.waiting.iter().map(|w| w.path.clone()).collect()
+    };
+    assert_eq!(answered.refused, []);
+    assert_eq!(
+        waits(&answered),
+        [
+            "fork.under_mm",
+            "faces.transfer_mrad",
+            "faces.charge_mrad",
+            "precise_drive.depart_urad",
+            "precise_drive.creep_mmps",
+        ]
+    );
+    let fork = link.docking().fork.unwrap();
+    assert_eq!((fork.under_mm, fork.wait_ms), (20, 5_000));
+    assert_eq!(answered.in_force.unwrap().fork.unwrap().under_mm, Some(20));
+    assert_eq!(link.announced_drive(), before, "nothing to tell the fleet");
+
+    assert!(link.completed(first.run));
+    let answered = report(&link);
+    assert_eq!(waits(&answered), Vec::<String>::new());
+    assert_eq!(answered.in_force.unwrap().faces, sent.model.faces);
+    assert_eq!(link.docking().fork.unwrap().under_mm, 10);
+    let drive = link.announced_drive().expect("how it drives");
+    assert_eq!(
+        (drive.transfer_sides_mrad, drive.depart_mrad),
+        (vec![3_142], 40)
+    );
+    let next = job(
+        &mut link,
+        &navigate(&task(2), MISSION, &["B", "A"], &notice),
+    );
+    assert_eq!(next.tuning, link.docking().tuning);
+    assert!((next.tuning.creep_mps - 0.06).abs() < 1e-9);
+    assert!((first.tuning.creep_mps - 0.05).abs() < 1e-9, "the default");
+}
+
 /// How long to look for the first pose is asked once a start: a new value waits for the
 /// next, and one that comes back to what this start went by waits no more.
 #[test]
@@ -208,6 +283,7 @@ fn a_robot_started_again_runs_by_the_settings_it_kept_before_it_hears_its_fleet(
         ..model_set(serde_json::json!({
             "docking": { "position_um": 8_000, "heading_urad": 9_000 },
             "faces": { "transfer_mrad": [0, 3_142] },
+            "braking": { "without_regen": true },
         }))
     };
     update(&mut link, &sent, 1);

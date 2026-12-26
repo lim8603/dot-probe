@@ -279,6 +279,13 @@ pub struct Run {
     number: u64,
 }
 
+impl Run {
+    /// A take of `task` yet to be numbered.
+    const fn untaken(task: Uuid) -> Self {
+        Self { task, number: 0 }
+    }
+}
+
 /// A task the robot took up.
 #[derive(Debug, Clone, PartialEq)]
 #[expect(
@@ -299,6 +306,9 @@ pub struct Job {
     pub path: Vec<Waypoint>,
     /// The handshake to run at the end of the path: a pick or a drop.
     pub equipment: Option<EquipmentStep>,
+    /// How the robot drives its legs, as the job was judged by: every path of it is
+    /// driven by the same.
+    pub tuning: probe_robot::LegTuning,
     /// The dock the handshake works the port through, as the layout draws it;
     /// `None` without a handshake.
     pub dock: Option<Dock>,
@@ -774,15 +784,35 @@ impl Link {
         self.settings.model().is_some()
     }
 
-    /// Docks by the tolerance and the fork's wait the model says now. The rest of how
-    /// it docks is as the robot started with.
+    /// Docks as the model says now, by the values that wait for the robot to stand with
+    /// no work too once it does.
     fn dock_by_model(&mut self) {
+        if !self.works() {
+            self.settings.stand();
+        }
         let Some(model) = self.settings.model() else {
             return;
         };
         let model = model.model();
-        self.identity.docking.tolerance = model.dock_tolerance().ok().flatten();
-        self.identity.docking.fork = model.fork().ok().flatten().as_ref().map(Fork::from);
+        let docking = &mut self.identity.docking;
+        docking.tolerance = model.dock_tolerance().ok().flatten();
+        docking.fork = model.fork().ok().flatten().as_ref().map(Fork::from);
+        // Each was checked as the file was read or the setting taken.
+        if let Ok(sides) = model.transfer_sides() {
+            docking.sides = sides;
+        }
+        if let Ok(sides) = model.charge_sides() {
+            docking.charge_sides = sides;
+        }
+        if let Ok(tuning) = model.leg_tuning() {
+            docking.tuning = tuning;
+        }
+    }
+
+    /// How the robot drives, as it announces it: another once its model's faces or its
+    /// departure angle change, which the fleet assigns its docks by.
+    pub(crate) fn announced_drive(&self) -> Option<pb::AnnouncedDrive> {
+        self.announcement(0).drive
     }
 
     /// Takes the settings `sent` under `hash` and adds to `orders` what the robot is to
@@ -1150,9 +1180,13 @@ impl Link {
         next
     }
 
-    /// Switches the fleet's layout on once the robot holds no task. Returns
-    /// whether the layout switched on changed.
+    /// Switches the fleet's layout on once the robot holds no task, and runs by the
+    /// model's values that waited for that. Returns whether the layout switched on
+    /// changed.
     pub fn settle(&mut self) -> bool {
+        if !self.works() {
+            self.dock_by_model();
+        }
         self.layouts.settle(self.works())
     }
 
@@ -1329,19 +1363,17 @@ impl Link {
             self.first_piece(layout.as_ref(), head, msg.starts_on_link)?
         };
         let legs = self.door_legs(layout.as_ref(), route, doors, at_door && msg.starts_on_link)?;
-        let dock = match &equipment {
-            Some(step) => Some(self.dock(layout.as_ref(), step)?),
-            None => None,
-        };
+        let dock = equipment
+            .as_ref()
+            .map(|step| self.dock(layout.as_ref(), step))
+            .transpose()?;
         Ok(Job {
             task_id,
-            run: Run {
-                task: task_id,
-                number: 0,
-            },
+            run: Run::untaken(task_id),
             path_id: Uuid::new_v4(),
             path,
             equipment,
+            tuning: self.identity.docking.tuning,
             dock,
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
@@ -1391,14 +1423,12 @@ impl Link {
         };
         Ok(Job {
             task_id,
-            run: Run {
-                task: task_id,
-                number: 0,
-            },
+            run: Run::untaken(task_id),
             path_id: Uuid::new_v4(),
             route_of: vec![0; path.len()],
             path,
             equipment: None,
+            tuning: self.identity.docking.tuning,
             dock: None,
             leaves: None,
             stays: false,

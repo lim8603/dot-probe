@@ -440,6 +440,14 @@ struct Seat {
     settings_sent: Mutex<Option<pb::RobotSettingsReport>>,
     /// The chain this connection last announced the counters store goes on.
     announced_chain: Mutex<String>,
+    /// How the robot drives as this connection last announced it.
+    announced_drive: Mutex<Option<pb::AnnouncedDrive>>,
+    /// The robot has introduced itself on this connection: before that it is not
+    /// subscribed yet, and the handover an announcement is answered with would be lost.
+    introduced: std::sync::atomic::AtomicBool,
+    /// Held while an announcement is made and queued, so the last one queued, which the
+    /// broker keeps, is the newest.
+    announcing: tokio::sync::Mutex<()>,
     /// The state frame that last went out, by whichever report sent it: a look
     /// for a change compares with it, so a frame an answer sent at once counts as
     /// the fleet's last word as much as one the look sent itself.
@@ -595,6 +603,8 @@ impl Seat {
             .subscribe_many(command_filters(robot).to_vec())
             .await;
         self.announce().await;
+        self.introduced
+            .store(true, std::sync::atomic::Ordering::Release);
         self.report();
         self.publish_settings(true);
         self.publish_counters(true);
@@ -604,9 +614,12 @@ impl Seat {
     }
 
     /// Announces this boot, retained, with the chain the counters store goes on
-    /// now: on every connection, and again when that chain changes, so the fleet
-    /// always holds the controller connected now. See ADR-091.
+    /// now: on every connection, and again when that chain or how the robot drives
+    /// changes, so the fleet always holds the robot as it is now. The fleet answers each
+    /// with a handover, which leaves a task the robot is on and any pause as they are.
+    /// See ADR-091 and ADR-094.
     async fn announce(&self) {
+        let _turn = self.announcing.lock().await;
         let mut announcement = self.link().announcement(wall_ms());
         announcement.software_features = self.software_features();
         if let Some(book) = &self.feed.counters {
@@ -614,6 +627,7 @@ impl Seat {
             announcement.host_id = book.host_id().to_owned();
         }
         lock(&self.announced_chain).clone_from(&announcement.counters_chain_id);
+        lock(&self.announced_drive).clone_from(&announcement.drive);
         let _ = self
             .client
             .publish(
@@ -623,6 +637,23 @@ impl Seat {
                 announcement.encode_to_vec(),
             )
             .await;
+    }
+
+    /// Announces again, on a task of its own, when the robot no longer drives as it last
+    /// announced: its model's faces or departure angle were set anew. A robot off its
+    /// broker announces as it comes back.
+    fn announce_if_drive_changed(self: &Arc<Self>) {
+        if !self.introduced.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        let drive = self.link().announced_drive();
+        if *lock(&self.announced_drive) == drive {
+            return;
+        }
+        // Noted now, so the next look does not announce it once more meanwhile.
+        *lock(&self.announced_drive) = drive;
+        let seat = Arc::clone(self);
+        tokio::spawn(async move { seat.announce().await });
     }
 
     /// Announces again when the chain the counters store goes on is no longer the
@@ -1140,7 +1171,8 @@ impl Seat {
             let events = self.feed.events.resubscribe();
             // Started here, in the order of what the fleet sends, so an interrupt
             // that follows reaches the runtime after the path it acts on.
-            let mut started = true;
+            let tuning = ControlCommand::SetLegTuning(job.tuning);
+            let mut started = self.feed.control.send(tuning).await.is_ok();
             for command in path_commands(&job).into_iter().flatten() {
                 let path = matches!(command, ControlCommand::StartNavigation { .. });
                 let sent = self.feed.control.send(command).await.is_ok();
@@ -2135,6 +2167,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
         counters_sent: Mutex::new(None),
         settings_sent: Mutex::new(None),
         announced_chain: Mutex::new(String::new()),
+        announced_drive: Mutex::new(None),
+        introduced: std::sync::atomic::AtomicBool::new(false),
+        announcing: tokio::sync::Mutex::new(()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
         closing: std::sync::atomic::AtomicBool::new(false),
@@ -2154,6 +2189,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                 _ = beat.tick() => beating.report(),
                 _ = poll.tick() => {
                     beating.drive_by().await;
+                    beating.announce_if_drive_changed();
                     beating.publish_settings(false);
                     beating.publish_counters(false);
                     beating.report_change();
@@ -2199,6 +2235,9 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                     read_before_the_end(&mut eventloop)
                         .into_iter()
                         .for_each(received);
+                    receiving
+                        .introduced
+                        .store(false, std::sync::atomic::Ordering::Release);
                     if up.send_replace(false) {
                         let _ = inbox.send(Inbound::Dropped(Instant::now()));
                     }

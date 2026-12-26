@@ -122,7 +122,7 @@ pub enum ConfigError {
 /// after_charge = ["contactor", "steer"]
 /// every_charges = 1
 ///
-/// [behavior_check.steer]        # optional; left out, each value is its default
+/// [behavior_check.steer]        # optional, "steer" above or not; a value left out is its default
 /// sweep_deg = 10
 /// tolerance_deg = 1
 /// settle_ms = 100
@@ -234,13 +234,18 @@ impl BehaviorCheckSection {
     /// How the robot checks its steering after a charge; `None` when it does not.
     #[must_use]
     pub fn steer_check(&self) -> Option<probe_robot::steer_check::SteerCheckSpec> {
+        self.after_charge
+            .contains(&AfterChargeCheck::Steer)
+            .then(|| self.steer_spec())
+    }
+
+    /// How the steering is checked when it is, whether or not the robot does after a
+    /// charge.
+    fn steer_spec(&self) -> probe_robot::steer_check::SteerCheckSpec {
         use probe_robot::drive::{SteerSwitch, SwitchInput};
-        if !self.after_charge.contains(&AfterChargeCheck::Steer) {
-            return None;
-        }
         let mut spec = probe_robot::steer_check::SteerCheckSpec::default();
         let Some(section) = &self.steer else {
-            return Some(spec);
+            return spec;
         };
         if let Some(deg) = section.sweep_deg {
             spec.sweep_rad = deg.to_radians();
@@ -264,7 +269,7 @@ impl BehaviorCheckSection {
                 to_rad: entry.to_deg.to_radians(),
             })
             .collect();
-        Some(spec)
+        spec
     }
 
     /// Whether the checks after a charge are due once the robot has begun `charges`
@@ -961,18 +966,8 @@ impl ModelConfig {
         config.self_test.check()?;
         if let Some(checks) = &config.behavior_check {
             checks.check()?;
-            if checks.steer.is_some() && !checks.after_charge.contains(&AfterChargeCheck::Steer) {
-                return Err(ConfigError::BehaviorCheck(
-                    "[behavior_check.steer] needs \"steer\" in after_charge",
-                ));
-            }
-            if let Some(spec) = checks.steer_check() {
-                let (model, _) = config.kinematics()?;
-                spec.check(
-                    probe_robot::drive::steering_wheels(model),
-                    config.max_steer_angle()?,
-                )
-                .map_err(ConfigError::BehaviorCheck)?;
+            if checks.steer.is_some() || checks.after_charge.contains(&AfterChargeCheck::Steer) {
+                config.fitting_steer_check()?;
             }
         }
         if let Some(fault) = config.simulation.and_then(|s| s.steer_fault) {
@@ -1051,6 +1046,28 @@ impl ModelConfig {
             Some(s) if (1.0..=60.0).contains(&s) => Ok((s * 1000.0).round() as u64),
             Some(_) => Err(ConfigError::LongPress),
         }
+    }
+
+    /// How this robot checks its steering when it is asked to.
+    ///
+    /// # Errors
+    /// [`ConfigError::BehaviorCheck`] when the check does not fit the drive: it has no
+    /// steering wheel, or the check turns one past its limit. The drive's own errors
+    /// when `[drive]` does not parse.
+    pub fn fitting_steer_check(
+        &self,
+    ) -> Result<probe_robot::steer_check::SteerCheckSpec, ConfigError> {
+        let spec = self
+            .behavior_check
+            .as_ref()
+            .map_or_else(Default::default, BehaviorCheckSection::steer_spec);
+        let (model, _) = self.kinematics()?;
+        spec.check(
+            probe_robot::drive::steering_wheels(model),
+            self.max_steer_angle()?,
+        )
+        .map_err(ConfigError::BehaviorCheck)?;
+        Ok(spec)
     }
 
     /// How long start-up looks for the first pose before it raises an alarm; `None`
@@ -1711,9 +1728,9 @@ to_deg = -5
                 "steering limit",
             ),
             (
-                single,
-                "after_charge = [\"contactor\"]\n[behavior_check.steer]\n",
-                "after_charge",
+                "kinematics = \"Differential\"",
+                "after_charge = []\n[behavior_check.steer]\n",
+                "steering wheels",
             ),
             (
                 single,
@@ -1730,6 +1747,13 @@ to_deg = 2
             let err = steering(drive, checks).unwrap_err();
             assert!(err.to_string().contains(says), "{checks}: {err}");
         }
+        let off = steering(
+            single,
+            "after_charge = []\n[behavior_check.steer]\nsweep_deg = 5\n",
+        )
+        .expect("the switches are the drive's, whether or not it checks");
+        assert_eq!(off.behavior_check.as_ref().unwrap().steer_check(), None);
+        assert!((off.fitting_steer_check().unwrap().sweep_rad - 5_f64.to_radians()).abs() < 1e-9);
     }
 
     #[test]

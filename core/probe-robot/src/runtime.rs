@@ -1099,6 +1099,16 @@ impl RobotRuntime {
         self.path_follower.set_leg_deviation(deviation);
     }
 
+    /// Drives legs with an attitude rule by `tuning` from now on. How far it may stray
+    /// from them stays as [`set_leg_deviation`](Self::set_leg_deviation) set it.
+    pub fn set_leg_tuning(&mut self, tuning: LegTuning) {
+        let deviation = self.path_follower.leg_deviation();
+        self.path_follower.set_leg_tuning(LegTuning {
+            deviation,
+            ..tuning
+        });
+    }
+
     /// Warns of the starts from now on by `config`; a warning under way ends as it
     /// began.
     pub fn set_start_warning(&mut self, config: StartWarningConfig) {
