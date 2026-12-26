@@ -30,6 +30,21 @@ service OrderService {
   // remembers the newest 16 requests of an order while the order is open. An empty
   // id is always a new request; one longer than 64 characters is refused.
   rpc ChangeOrderPriority(ChangeOrderPriorityRequest) returns (ChangeOrderPriorityResponse);
+
+  // Change where an order takes its payload, at any time until the payload is being put
+  // down there: before a robot has it, on the way, or while the order is held with the
+  // payload aboard. No withdrawal need have been refused first. A robot on its way turns
+  // off where its course may be changed, puts the payload down at the new place by that
+  // place's own handshake, and the order ends ORDER_COMPLETED. One whose withdrawal the
+  // fleet took and held ends ORDER_CANCELLED, its payload at the new place.
+  //
+  // The answer is the verdict: once it says accepted, the change is in effect and written
+  // to the order ledger. Refused, nothing of the order changed. Naming the destination the
+  // order has is accepted and changes nothing, but that an order that waits for a word of
+  // where its payload is to go goes on by it. A request sent again after its answer was
+  // lost keeps its `envelope.message_id`, as for ChangeOrderPriority, with which it shares
+  // the 16 requests of an order that the fleet remembers.
+  rpc ChangeOrderDestination(ChangeOrderDestinationRequest) returns (ChangeOrderDestinationResponse);
 }
 
 // ── Enums ───────────────────────────────────────────────────────────
@@ -445,4 +460,46 @@ enum PriorityRefusal {
   PRIORITY_REFUSAL_ASSIGNED = 3;
   // The order is accepted but not taken in yet; send the change again.
   PRIORITY_REFUSAL_NOT_TAKEN_IN = 4;
+}
+
+message ChangeOrderDestinationRequest {
+  probe.common.MessageEnvelope envelope = 1;
+  // The upstream's own identifier, the one it submitted the order under.
+  string external_id = 2;
+  // Where the payload is to go, named as in `SubmitOrderRequest.dest_zone_id`. Required.
+  string destination = 3;
+}
+
+message ChangeOrderDestinationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  // The request is carried out, by this call or an earlier one.
+  bool accepted = 2;
+  // Why not; set iff `accepted` is false.
+  DestinationRefusal refusal = 3;
+}
+
+// Why an order's destination was not changed.
+enum DestinationRefusal {
+  DESTINATION_REFUSAL_UNSPECIFIED = 0;
+  // The fleet holds no order under that identifier from this upstream.
+  DESTINATION_REFUSAL_UNKNOWN_ORDER = 1;
+  // The order has ended, or is ending.
+  DESTINATION_REFUSAL_ENDED = 2;
+  // The order is accepted but not taken in yet, or the fleet has yet to be told of its site
+  // after a restart; send the change again.
+  DESTINATION_REFUSAL_NOT_TAKEN_IN = 3;
+  // The site has no such place now, or the payload cannot be put down there: a port that
+  // only hands payloads out, or one that the robot cannot work. Judged as the destination
+  // of a new order is.
+  DESTINATION_REFUSAL_UNAVAILABLE = 4;
+  // No way leads there from where the robot is.
+  DESTINATION_REFUSAL_NO_ROUTE = 5;
+  // The robot was sent to put the payload down where it was to go, or has.
+  DESTINATION_REFUSAL_HANDOVER_STARTED = 6;
+  // The order is held and it is not known whether the payload is aboard the robot, or it is
+  // for a person to look at first; send the change again once a person has.
+  DESTINATION_REFUSAL_NOT_CONFIRMED_ABOARD = 7;
+  // What is left of the order is not one payload to put down at one place: a job template,
+  // several drops, steps after the drop, no payload, or one a person has sent on elsewhere.
+  DESTINATION_REFUSAL_NOT_ONE_DROP = 8;
 }

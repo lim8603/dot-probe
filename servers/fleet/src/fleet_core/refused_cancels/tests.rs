@@ -21,25 +21,25 @@ use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
 
-const ORDER: &str = "MES-H";
+pub(in crate::fleet_core) const ORDER: &str = "MES-H";
 
 /// One robot at an order it picks up at `P-SRC` (node M) and drops at `P-DST` (node B). It
 /// does what it is sent once the test lets it.
-struct Run {
-    core: FleetCore,
-    host: QueuedHost,
-    robot: Uuid,
+pub(in crate::fleet_core) struct Run {
+    pub(in crate::fleet_core) core: FleetCore,
+    pub(in crate::fleet_core) host: QueuedHost,
+    pub(in crate::fleet_core) robot: Uuid,
     /// Where it stands (m).
-    at: (f64, f64),
+    pub(in crate::fleet_core) at: (f64, f64),
     /// The task it is on, and its kind.
-    on: Option<(Uuid, String)>,
+    pub(in crate::fleet_core) on: Option<(Uuid, String)>,
     /// What it says with its next report.
-    says: Vec<RobotTaskEvent>,
+    pub(in crate::fleet_core) says: Vec<RobotTaskEvent>,
     heard: tokio::sync::broadcast::Receiver<crate::host_queue::Published>,
 }
 
 /// The line A(0) – M(10) – B(20), with W(10, 5) off M: a wait node where `waits`.
-fn floor(waits: bool) -> RouteGraph {
+pub(in crate::fleet_core) fn floor(waits: bool) -> RouteGraph {
     let (line, _) = line_world();
     let mut nodes: Vec<_> = line.nodes().cloned().collect();
     let mut w = node("W", 10.0, 5.0);
@@ -50,13 +50,13 @@ fn floor(waits: bool) -> RouteGraph {
     RouteGraph::from_nodes_and_links(nodes, &links)
 }
 
-fn port(id: &str, node: &str) -> probe_world::Port {
+pub(in crate::fleet_core) fn port(id: &str, node: &str) -> probe_world::Port {
     let mut port = super::super::tests::labelled_port(id, id);
     port.node_id = node.to_owned();
     port
 }
 
-fn core_of(on_cancel: LadenCancel, waits: bool) -> FleetCore {
+pub(in crate::fleet_core) fn core_of(on_cancel: LadenCancel, waits: bool) -> FleetCore {
     let graph = floor(waits);
     let ports = [port("P-SRC", "M"), port("P-DST", "B")];
     let mut core = FleetCore::new(
@@ -74,14 +74,14 @@ fn core_of(on_cancel: LadenCancel, waits: bool) -> FleetCore {
 }
 
 impl Run {
-    fn new(on_cancel: LadenCancel) -> Self {
+    pub(in crate::fleet_core) fn new(on_cancel: LadenCancel) -> Self {
         Self::of(
             core_of(on_cancel, true),
             &[(Pick, "P-SRC"), (Drop, "P-DST")],
         )
     }
 
-    fn of(mut core: FleetCore, steps: &[(HostStepKind, &str)]) -> Self {
+    pub(in crate::fleet_core) fn of(mut core: FleetCore, steps: &[(HostStepKind, &str)]) -> Self {
         let host = QueuedHost::new("mes", HostSystem::Mes);
         core.set_host(Box::new(host.clone()));
         let steps = steps
@@ -100,7 +100,7 @@ impl Run {
         }
     }
 
-    fn input(&mut self) -> RobotInput {
+    pub(in crate::fleet_core) fn input(&mut self) -> RobotInput {
         let on = self.on.as_ref().map(|(task, _)| *task);
         RobotInput {
             position: self.at,
@@ -114,7 +114,7 @@ impl Run {
 
     /// A tick. The robot starts what it is sent, and lets go of a drive it is told to stop;
     /// a pick or drop it goes on with.
-    fn tick(&mut self) -> TickDecision {
+    pub(in crate::fleet_core) fn tick(&mut self) -> TickDecision {
         let input = self.input();
         let decision = tick(&mut self.core, &[input]);
         for stop in &decision.interrupts {
@@ -139,7 +139,7 @@ impl Run {
         decision
     }
 
-    fn fails(
+    pub(in crate::fleet_core) fn fails(
         &mut self,
         task_id: Uuid,
         error: &str,
@@ -156,7 +156,7 @@ impl Run {
     }
 
     /// The robot does what it is on to its end.
-    fn does_it(&mut self) {
+    pub(in crate::fleet_core) fn does_it(&mut self) {
         let (task_id, kind) = self.on.take().expect("it is on something");
         if kind == "navigate" {
             let to = self
@@ -173,7 +173,7 @@ impl Run {
     }
 
     /// Goes on until the robot is on its `nth` step of `kind`, and that is known.
-    fn until(&mut self, kind: &str, nth: usize) {
+    pub(in crate::fleet_core) fn until(&mut self, kind: &str, nth: usize) {
         let mut met = 0;
         let mut last = None;
         for _ in 0..40 {
@@ -195,7 +195,7 @@ impl Run {
     }
 
     /// Goes on until the order has ended, the robot doing all it is sent.
-    fn runs_to_its_end(&mut self) -> OrderStatusReport {
+    pub(in crate::fleet_core) fn runs_to_its_end(&mut self) -> OrderStatusReport {
         for _ in 0..40 {
             if self.on.is_some() {
                 self.tick();
@@ -213,30 +213,33 @@ impl Run {
 
     /// The upstream withdraws the order by `request`. Returns what the tick decided and what
     /// the upstream heard in it.
-    fn withdraw(&mut self, request: &str) -> (TickDecision, Vec<OrderStatusReport>) {
+    pub(in crate::fleet_core) fn withdraw(
+        &mut self,
+        request: &str,
+    ) -> (TickDecision, Vec<OrderStatusReport>) {
         while self.heard.try_recv().is_ok() {}
         self.host.cancel_request(ORDER, request);
         let decision = self.tick();
         (decision, self.hears())
     }
 
-    fn hears(&mut self) -> Vec<OrderStatusReport> {
+    pub(in crate::fleet_core) fn hears(&mut self) -> Vec<OrderStatusReport> {
         std::iter::from_fn(|| self.heard.try_recv().ok())
             .map(|told| told.report)
             .collect()
     }
 
-    fn mission(&self) -> Uuid {
+    pub(in crate::fleet_core) fn mission(&self) -> Uuid {
         self.core.missions()[0].id().as_uuid()
     }
 
     /// Whether the robot is on its way to the wait node.
-    fn goes_to_wait(&self) -> bool {
+    pub(in crate::fleet_core) fn goes_to_wait(&self) -> bool {
         let wait = self.core.wait_moves.get(&self.robot);
         wait.is_some_and(|wait| wait.node == "W")
     }
 
-    fn sets_off_to_wait(&mut self) {
+    pub(in crate::fleet_core) fn sets_off_to_wait(&mut self) {
         for _ in 0..10 {
             if self.goes_to_wait() && self.on.is_some() {
                 return;
@@ -246,7 +249,7 @@ impl Run {
         panic!("it does not go to wait: {:?}", self.core.held());
     }
 
-    fn stands_held_at_the_wait_node(&mut self) {
+    pub(in crate::fleet_core) fn stands_held_at_the_wait_node(&mut self) {
         for _ in 0..6 {
             self.tick();
             if self.goes_to_wait() && self.on.is_some() {
@@ -765,9 +768,10 @@ fn a_restored_withdrawal_waits_for_the_sites_word() {
     }
 }
 
-/// The step a robot stopped short of is open again, and none that is done is done twice.
+/// A robot stopped short of its drop has a drive back to it to do first, and none that is
+/// done is done twice.
 #[test]
-fn only_the_drive_to_the_drop_is_open_again() {
+fn only_a_drive_to_the_drop_is_added() {
     use TaskState::{Completed, Pending};
     let mut run = Run::new(LadenCancel::RefuseWait);
     run.until("navigate", 2);
@@ -779,6 +783,6 @@ fn only_the_drive_to_the_drop_is_open_again() {
         .iter()
         .map(super::Task::state)
         .collect();
-    assert_eq!(states[..2], [Completed, Completed], "{states:?}");
-    assert_eq!(states[2..], [Pending, Pending], "{states:?}");
+    assert_eq!(states[..3], [Completed; 3], "{states:?}");
+    assert_eq!(states[3..], [Pending, Pending], "{states:?}");
 }

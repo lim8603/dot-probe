@@ -37,6 +37,14 @@ struct LedgerBindings<'a> {
     /// ([`FleetCore::to_wait`]). Left out when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     to_wait: Vec<String>,
+    /// The missions whose drive is out to where the payload is not to go any more
+    /// ([`FleetCore::to_turn`]). Left out when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    to_turn: Vec<String>,
+    /// The holds that missions went on from, whose order is not wanted any more
+    /// ([`FleetCore::winding_up`]). Left out when empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    winding_up: BTreeMap<String, &'a Hold>,
     /// Why the order began to end and where its payload was, noted where a
     /// mission of it ended with others still going: no robot reports why
     /// another robot's mission ended. Left out until then.
@@ -189,6 +197,11 @@ impl FleetCore {
             .filter_map(|id| self.withdrawn.get(id).map(|w| (id.to_string(), w)))
             .collect();
         let to_wait = mission_ids.iter().filter(|id| self.to_wait.contains(id));
+        let to_turn = mission_ids.iter().filter(|id| self.to_turn.contains(id));
+        let winding_up = mission_ids
+            .iter()
+            .filter_map(|id| self.winding_up.get(id).map(|hold| (id.to_string(), hold)))
+            .collect();
         LedgerBindings {
             missions,
             tasks,
@@ -197,6 +210,8 @@ impl FleetCore {
             redirects,
             withdrawn,
             to_wait: to_wait.map(MissionId::to_string).collect(),
+            to_turn: to_turn.map(MissionId::to_string).collect(),
+            winding_up,
             ending: self.endings.get(&record.order().id()),
         }
     }
@@ -609,6 +624,9 @@ impl FleetCore {
     /// ends cancelled, as when the upstream withdraws it — in flight when a
     /// robot had any of them.
     pub(super) fn release_cancelled_mission(&mut self, mission_id: MissionId) {
+        if let Some(hold) = self.winding_up.remove(&mission_id) {
+            self.end_wound_up(mission_id, &hold, false);
+        }
         let carrier = self.mission_robot.remove(&mission_id);
         if let Some(robot) = carrier {
             self.note_payload_left(mission_id, robot);

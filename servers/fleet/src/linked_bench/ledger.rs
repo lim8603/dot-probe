@@ -180,6 +180,21 @@ impl MemoryLedger {
         statuses.any(|status| status.external_id == request.external_id && refuses(status, request))
     }
 
+    /// Whether `external_id` is an order that is not finished, taken in by a tick or not.
+    pub(super) fn is_open(&self, external_id: &str) -> bool {
+        self.unfinished().any(|row| row.external_id == external_id)
+    }
+
+    /// Where the row of `external_id`, an order that is not finished, has its payload go;
+    /// `None` until a tick has taken the order in.
+    pub(super) fn destination_of(&self, external_id: &str) -> Option<String> {
+        let row = self
+            .unfinished()
+            .find(|row| row.external_id == external_id)?;
+        let record: crate::order_manager::OrderRecord = serde_json::from_str(&row.record).ok()?;
+        record.order().spec().destination().map(str::to_owned)
+    }
+
     /// How many statuses written refuse a withdrawal of `external_id`.
     pub(super) fn refusals_of(&self, external_id: &str) -> usize {
         let statuses = self.statuses.iter().map(|(_, status)| status);
@@ -337,9 +352,11 @@ impl MemoryLedger {
         let bindings = read(&row.bindings);
         let holds = bindings["holds"].as_object().into_iter().flatten();
         let sent_on = bindings["redirects"].as_object().into_iter().flatten();
+        let winding_up = bindings["winding_up"].as_object().into_iter().flatten();
         let mut holds = holds
             .map(|(_, hold)| hold)
-            .chain(sent_on.map(|(_, on)| &on["hold"]));
+            .chain(sent_on.map(|(_, on)| &on["hold"]))
+            .chain(winding_up.map(|(_, hold)| hold));
         !answered
             && !holds.any(|hold| {
                 let ends_as = &hold["outcome"]["kind"];

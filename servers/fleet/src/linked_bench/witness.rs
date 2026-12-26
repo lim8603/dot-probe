@@ -36,6 +36,8 @@ struct Seen {
     orders: BTreeMap<String, Work>,
     /// By task sent out for an order.
     tasks: HashMap<Uuid, Sent>,
+    /// Those of them a robot has said it finished.
+    done: BTreeSet<Uuid>,
     /// By robot: where it was a step ago.
     was_at: HashMap<Uuid, (f64, f64)>,
     /// The robots people drive by hand, who keep them off the others.
@@ -119,6 +121,27 @@ impl Witness {
         self.seen().orders.insert(order.external_id.clone(), work);
     }
 
+    /// The payload of `order` goes to `id`, at `at`, from here on: what a robot finished
+    /// before put it down nowhere.
+    pub(super) fn goes_to(&self, order: &str, id: &str, at: (f64, f64)) {
+        let mut seen = self.seen();
+        let Seen {
+            orders,
+            tasks,
+            done,
+            ..
+        } = &mut *seen;
+        let work = orders.get_mut(order).expect("an order followed");
+        if work.to.id == id {
+            return;
+        }
+        let id = id.to_owned();
+        work.to = Place { id, at };
+        work.delivered = false;
+        work.put_down = false;
+        tasks.retain(|task, sent| sent.order != order || !done.contains(task));
+    }
+
     /// A person drives `robot` by hand from now on, or no longer: whom it comes near
     /// meanwhile is for that person to see to.
     pub(super) fn excuse(&self, robot: Uuid, by_hand: bool) {
@@ -182,6 +205,13 @@ impl Witness {
         self.seen().orders[order].by_itself
     }
 
+    /// Where the payload of `order` is taken up; `None` for one that carries none.
+    pub(super) fn fetched_from(&self, order: &str) -> Option<String> {
+        let seen = self.seen();
+        let work = seen.orders.get(order)?;
+        work.from.as_ref().map(|from| from.id.clone())
+    }
+
     /// How many times a robot was sent to where the payload of `order` was, by any run.
     pub(super) fn fetches(&self, order: &str) -> usize {
         self.seen().orders[order].fetches
@@ -219,6 +249,12 @@ impl Witness {
         let Some(work) = seen.orders.get_mut(order) else {
             return;
         };
+        if task.task_type == "drop" && work.to.id != place {
+            let to = &work.to.id;
+            let why = format!("robot {robot} is sent to put {order} down at {place}, not at {to}");
+            seen.broken.get_or_insert(why);
+            return;
+        }
         let fetches = work.from.as_ref().is_some_and(|from| from.id == place);
         work.fetches += usize::from(fetches);
         work.sent_to.insert(robot);
@@ -259,6 +295,7 @@ impl Seen {
         let Some(sent) = self.tasks.get(&task) else {
             return;
         };
+        self.done.insert(task);
         let Some(work) = self.orders.get_mut(&sent.order) else {
             return;
         };

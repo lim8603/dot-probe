@@ -5349,7 +5349,14 @@
           },
           "destination": {
             "type": "string",
-            "description": "Drop-off location id."
+            "description": "Drop-off location id: where the order takes its payload now."
+          },
+          "destination_changed_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it went before the upstream last changed the destination. Absent where that\nnever was changed."
           },
           "external_id": {
             "type": "string",

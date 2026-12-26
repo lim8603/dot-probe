@@ -1173,8 +1173,12 @@ pub struct OrderLive {
     pub state: String,
     /// Pickup location id.
     pub origin: String,
-    /// Drop-off location id.
+    /// Drop-off location id: where the order takes its payload now.
     pub destination: String,
+    /// Where it went before the upstream last changed the destination. Absent where that
+    /// never was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_changed_from: Option<String>,
     /// Payload type identifier.
     pub payload_type: String,
     /// How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.

@@ -51,8 +51,16 @@ impl FleetCore {
         {
             task.retarget(original);
         }
-        let (cause, outcome) = match redirect {
-            Some(Redirect { hold, .. }) if outcome == HeldOutcome::MissionFailed => {
+        // Its order not wanted any more, one whose payload the upstream gave another
+        // destination ends the way it was held for as well.
+        let wound_up = self.winding_up.get(&mission_id).cloned();
+        let before = redirect.map(|r| r.hold).or(wound_up);
+        let withdrawn = before.as_ref().is_some_and(|hold| {
+            self.winding_up.contains_key(&mission_id)
+                && (hold.withdrawn || hold.cause == EndReason::UpstreamCancel)
+        });
+        let (cause, outcome) = match before {
+            Some(hold) if outcome == HeldOutcome::MissionFailed => {
                 // One that waited for where its payload is to go waits for that again.
                 let waits = hold.waits_for_place();
                 (if waits { hold.cause } else { cause }, hold.outcome)
@@ -60,6 +68,7 @@ impl FleetCore {
             _ => (cause, outcome),
         };
         let (robot, judgement, place) = self.may_carry(mission_id)?;
+        self.winding_up.remove(&mission_id);
         let record = self.orders.record_of_mission(mission_id)?;
         let order = (record.order().id(), record.external_id().to_owned());
 
@@ -80,10 +89,14 @@ impl FleetCore {
                 outcome,
                 since_ms: self.clock.sim_time_ms(),
                 resumable: false,
-                withdrawn: false,
+                withdrawn,
                 word_to_come: false,
             },
         );
+        if self.to_turn.contains(&mission_id) && self.aim(mission_id) {
+            // Nothing of it is out any more: it goes on to its new destination.
+            self.to_turn.remove(&mission_id);
+        }
         let (order_id, external_id) = order;
         self.report_held(&external_id, order_id, cause, place);
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
@@ -169,7 +182,7 @@ impl FleetCore {
 
     /// Tell the upstream a held order's work runs again, where it was told of
     /// the hold.
-    fn report_running_again(&mut self, order_id: OrderId) {
+    pub(super) fn report_running_again(&mut self, order_id: OrderId) {
         if self.site.exception_report != ExceptionReport::Notify {
             return;
         }
@@ -359,7 +372,7 @@ impl FleetCore {
 
     /// Put held missions back to work: out of `held`, and every task not done
     /// back to `Pending` for the same robot.
-    fn run_again(&mut self, missions: &[MissionId]) {
+    pub(super) fn run_again(&mut self, missions: &[MissionId]) {
         let mut spent = Vec::new();
         for &mission_id in missions {
             self.held.remove(&mission_id);
@@ -851,7 +864,7 @@ impl FleetCore {
     /// timeline as an unheld one's would be, and tell the upstream. The overdue
     /// order's deadline alarm already stood with the hold, so none is raised
     /// here. `carrier` is the robot the hold locked.
-    fn close_withdrawn_or_overdue(
+    pub(super) fn close_withdrawn_or_overdue(
         &mut self,
         order_id: OrderId,
         outcome: HeldOutcome,
