@@ -1793,6 +1793,61 @@ fn the_end_of_a_pause_waits_for_automatic() {
     bench.instant_of("stopPause");
 }
 
+/// Nor is it told again what it did not list before the person took it over, whether it was
+/// on its way then or a pause had taken its place. That goes out, the same, once the key is
+/// back.
+#[test]
+fn an_end_of_a_pause_on_its_way_is_not_told_again_to_a_robot_a_person_has() {
+    for replaced in [false, true] {
+        let (mut bench, _) = held();
+        assert!(bench.interrupt(&Interrupt::Resume));
+        let go = bench.instant_of("stopPause");
+        bench.state["operatingMode"] = json!("MANUAL");
+        bench.say();
+        if replaced {
+            assert!(bench.interrupt(&Interrupt::Pause));
+            assert!(bench.interrupt(&Interrupt::Resume));
+            bench.instants();
+        }
+        bench.stay(CANCEL_WITHIN + Duration::from_secs(1));
+        assert_eq!(pauses(&bench.instants()), [""; 0], "replaced: {replaced}");
+        assert!(!codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+        bench.state["operatingMode"] = json!("AUTOMATIC");
+        bench.say();
+        bench.pass(AGAIN_AFTER);
+        assert_eq!(bench.instant_of("stopPause"), go, "replaced: {replaced}");
+        bench.stay(CANCEL_WITHIN + Duration::from_secs(1));
+        assert!(codes(&bench.report()).contains(PAUSE_NOT_ENDED));
+    }
+}
+
+/// A robot that refused to leave a pause is asked at once when its mode changes: the wait
+/// that its refusals had earned was for the mode it was in.
+#[test]
+fn the_refusals_of_one_mode_do_not_count_in_another() {
+    let (mut bench, _) = held();
+    assert!(bench.interrupt(&Interrupt::Resume));
+    let mut refused = bench.instant_of("stopPause");
+    for _ in 0..4 {
+        bench.lists("stopPause", &refused, "FAILED");
+        bench.say();
+        let asked = |bench: &mut Bench| {
+            bench.stay(Duration::from_secs(1));
+            let mut sent = bench.instants().into_iter();
+            sent.find(|(kind, _)| kind == "stopPause")
+        };
+        let again = (0..60).find_map(|_| asked(&mut bench));
+        refused = again.expect("it is asked again").1;
+    }
+    bench.lists("stopPause", &refused, "FAILED");
+    bench.say();
+    bench.stay(AGAIN_AFTER * 2);
+    assert_eq!(pauses(&bench.instants()), [""; 0], "it refused often");
+    bench.state["operatingMode"] = json!("SEMIAUTOMATIC");
+    bench.stay(AGAIN_AFTER);
+    bench.instant_of("stopPause");
+}
+
 /// Traffic may hold a robot for long, and each request for its state is one more line of
 /// its list. The list is cleared, and the pause is still known for traffic's.
 #[test]

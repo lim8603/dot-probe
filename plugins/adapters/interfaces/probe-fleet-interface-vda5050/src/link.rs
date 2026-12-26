@@ -867,6 +867,15 @@ impl RobotLink {
         if self.let_go && !state.is_paused() && !self.stopped() {
             self.released = false;
         }
+        if !drives_itself(state) {
+            self.go_since = None;
+        }
+    }
+
+    /// Whether `action`, the end of a pause, is to wait: a person has taken the robot over,
+    /// and may stand by it.
+    fn is_kept_by_hand(&self, action: &Action) -> bool {
+        is_for(&action.action_id, GO) && !self.state.as_ref().is_none_or(drives_itself)
     }
 
     /// Whether the end of a pause the robot was asked for last is done.
@@ -931,11 +940,7 @@ impl RobotLink {
         let ours = ends_stop || self.held_by_traffic(state);
         if self.let_go && !self.by_person && !self.in_doubt && ours {
             // A person has taken it over, and may stand by it.
-            if !matches!(
-                state.operating_mode,
-                OperatingMode::Automatic | OperatingMode::SemiAutomatic
-            ) {
-                self.go_since = None;
+            if !drives_itself(state) {
                 return;
             }
             if self.released && !free_to_go(state) {
@@ -1026,7 +1031,12 @@ impl RobotLink {
             && let Some(go) = self.passed_go.take()
         {
             self.told_again = Some((go.action.action_id.clone(), self.actions_made));
-            self.send_pause(go.action, now, out);
+            if self.is_kept_by_hand(&go.action) {
+                // Goes out with the next tick that finds the robot back on its own.
+                self.pause = Some(go);
+            } else {
+                self.send_pause(go.action, now, out);
+            }
         }
         if let Some(state) = self.state.take() {
             self.settle_pause(&state, now, out);
@@ -1577,8 +1587,12 @@ impl RobotLink {
         if let Some(asked) = &self.pause
             && (self.said && !self.unheard(now) || is_for(&asked.action.action_id, STOP))
             && due(Some(asked.sent_at), AGAIN_AFTER)
+            && !self.is_kept_by_hand(&asked.action)
         {
             let action = asked.action.clone();
+            if is_for(&action.action_id, GO) {
+                self.go_since.get_or_insert(now.at);
+            }
             self.pause = Some(Asked {
                 action: action.clone(),
                 sent_at: now.at,
@@ -2104,6 +2118,14 @@ const fn by_hand(state: &State) -> bool {
             | OperatingMode::Intervened
             | OperatingMode::Service
             | OperatingMode::TeachIn
+    )
+}
+
+/// Whether the robot says that it drives as the fleet tells it, rather than a person.
+const fn drives_itself(state: &State) -> bool {
+    matches!(
+        state.operating_mode,
+        OperatingMode::Automatic | OperatingMode::SemiAutomatic
     )
 }
 
