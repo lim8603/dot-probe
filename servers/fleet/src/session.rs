@@ -130,6 +130,8 @@ impl RobotSession {
         let event_rx = port.subscribe_events();
         let announce_rx = port.subscribe_announce();
         let counters_rx = port.subscribe_counters();
+        let mut snapshot = RobotSnapshot::initial(robot_id);
+        snapshot.takes_pose = port.takes_pose();
         let settings_rx = port.subscribe_settings();
         Self {
             port,
@@ -139,7 +141,7 @@ impl RobotSession {
             counters_rx,
             settings_rx,
             settings_report: None,
-            snapshot: RobotSnapshot::initial(robot_id),
+            snapshot,
             consecutive_failures: 0,
             ended_by_fleet: None,
             ended: std::collections::VecDeque::new(),
@@ -358,6 +360,7 @@ impl RobotSession {
             }
         }
         self.snapshot.expire_brief_alarms(clock::now());
+        self.snapshot.takes_pose = self.port.takes_pose();
 
         if let Some(announce_rx) = &self.announce_rx {
             while let Ok(announce) = announce_rx.try_recv() {
@@ -638,6 +641,18 @@ impl RobotSession {
         command: &probe_fleet_interface::CountersCommand,
     ) -> probe_fleet_interface::CountersReceipt {
         self.port.send_counters(command)
+    }
+
+    /// Tell the robot where a person says it stands, without waiting for its answer. See
+    /// [`FleetInterfacePort::send_pose`].
+    ///
+    /// # Errors
+    /// Propagates [`AdapterError`] from the underlying interface.
+    pub fn send_pose(
+        &mut self,
+        given: &probe_fleet_interface::PoseGiven,
+    ) -> Result<probe_fleet_interface::PoseReceipt, AdapterError> {
+        self.port.send_pose(given)
     }
 
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot

@@ -13,8 +13,9 @@
 use std::collections::BTreeMap;
 
 use probe_robot::{
-    AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
-    KinematicsModel, LegTuning, Situation, SpeedGuard, StartWarningConfig, StopMode, TransferSide,
+    AlarmCode, AlarmGrade, AlarmTable, BatteryTemperatureLimits, FieldSet, FieldSetConfig,
+    FieldSetSpec, FieldSizing, KinematicsModel, LegTuning, Situation, SpeedGuard,
+    StartWarningConfig, StopMode, TransferSide,
 };
 use serde::Deserialize;
 
@@ -61,6 +62,10 @@ pub enum ConfigError {
     /// `[self_test]` asks for a step this build cannot carry out.
     #[error("[self_test] {0}")]
     SelfTest(&'static str),
+    /// The `[battery_temperature]` limits, the defaults standing in for any left out,
+    /// are out of range or out of order.
+    #[error("[battery_temperature] {0}")]
+    BatteryTemperature(&'static str),
     /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
     #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
     StartWarning(&'static str),
@@ -302,6 +307,10 @@ pub struct ModelConfig {
     /// The safety scanner's field sets, for a model whose scanner switches them.
     #[serde(default)]
     pub safety_fields: Option<SafetyFieldsSection>,
+    /// The cell temperatures the battery is judged by. Absent, or one left out, takes
+    /// the defaults: 50, 55 and 60 °C, and −10 on the cold side.
+    #[serde(default)]
+    pub battery_temperature: Option<BatteryTemperatureSection>,
     /// The warning before an automatic start after a long standstill. Absent, or a time
     /// left out, takes the defaults: warned after 10 s standing, for 2 s.
     #[serde(default)]
@@ -665,6 +674,30 @@ pub struct DockingSection {
     pub tolerance_rad: f64,
 }
 
+/// `[battery_temperature]`: the cell temperatures the alarms are raised at. The derate
+/// of the drive and what the fleet is told follow them. The battery's own protection is
+/// apart: raising these does not raise the temperature it cuts out at.
+///
+/// ```toml
+/// [battery_temperature]
+/// warning_c = 50
+/// danger_c = 55
+/// emergency_c = 60
+/// low_c = -10
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatteryTemperatureSection {
+    /// At or above this the warning is raised, °C.
+    pub warning_c: Option<f64>,
+    /// At or above this the danger is raised, °C.
+    pub danger_c: Option<f64>,
+    /// At or above this the emergency is raised, °C.
+    pub emergency_c: Option<f64>,
+    /// At or below this the emergency is raised, °C.
+    pub low_c: Option<f64>,
+}
+
 /// `[start_warning]`: how long a standstill calls for the warning before an automatic
 /// start, and how long the robot warns and holds still.
 ///
@@ -942,6 +975,7 @@ impl ModelConfig {
         // A misspelt code must stop the start, not silently keep the default.
         config.alarm_table()?;
         config.field_sets()?;
+        config.battery_temperature()?;
         Ok(config)
     }
 
@@ -1004,6 +1038,26 @@ impl ModelConfig {
             Some(s) if (1.0..=60.0).contains(&s) => Ok((s * 1000.0).round() as u64),
             Some(_) => Err(ConfigError::LongPress),
         }
+    }
+
+    /// The cell temperatures the battery is judged by, the defaults standing in for any
+    /// left out.
+    ///
+    /// # Errors
+    /// [`ConfigError::BatteryTemperature`] when the four are not in order or one is no
+    /// temperature a battery has ([`BatteryTemperatureLimits::new`]).
+    pub fn battery_temperature(&self) -> Result<BatteryTemperatureLimits, ConfigError> {
+        let defaults = BatteryTemperatureLimits::DEFAULT;
+        let Some(section) = &self.battery_temperature else {
+            return Ok(defaults);
+        };
+        BatteryTemperatureLimits::new(
+            section.warning_c.unwrap_or(defaults.warning_c()),
+            section.danger_c.unwrap_or(defaults.danger_c()),
+            section.emergency_c.unwrap_or(defaults.emergency_c()),
+            section.low_c.unwrap_or(defaults.low_c()),
+        )
+        .map_err(ConfigError::BatteryTemperature)
     }
 
     /// The start warning's times, the defaults standing in for any left out.
@@ -2336,6 +2390,38 @@ name = \"r\"
         assert!(
             parse("[robot]\nname = \"r\"\n[curve_drive]\n").is_err(),
             "the limit is written, not assumed"
+        );
+    }
+
+    #[test]
+    fn the_battery_temperatures_are_the_models_and_a_bad_set_stops_the_load() {
+        let model = |section: &str| parse(&format!("[robot]\nname = \"r\"\n{section}"));
+        let limits = |section: &str| model(section).unwrap().battery_temperature().unwrap();
+        assert_eq!(limits(""), BatteryTemperatureLimits::DEFAULT);
+        assert_eq!(
+            limits("[battery_temperature]\nlow_c = -20\n"),
+            BatteryTemperatureLimits::new(50.0, 55.0, 60.0, -20.0).unwrap(),
+            "one named, the rest left at their defaults"
+        );
+        assert_eq!(
+            limits(
+                "[battery_temperature]\nwarning_c = 55\ndanger_c = 60\nemergency_c = 65.5\n\
+                 low_c = -20\n"
+            ),
+            BatteryTemperatureLimits::new(55.0, 60.0, 65.5, -20.0).unwrap()
+        );
+        for bad in ["warning_c = 55", "emergency_c = 140", "low_c = nan"] {
+            assert!(
+                matches!(
+                    model(&format!("[battery_temperature]\n{bad}\n")),
+                    Err(ConfigError::BatteryTemperature(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert!(
+            model("[battery_temperature]\nwarn_c = 50\n").is_err(),
+            "a misspelt key is refused"
         );
     }
 

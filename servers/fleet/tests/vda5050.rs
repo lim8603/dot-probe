@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_vda5050::hub::Vda5050Hub;
-use probe_fleet_server::fleet_core::WorldParts;
+use probe_fleet_server::fleet_core::{PoseRequestState, PoseSender, WorldParts};
 use probe_fleet_server::runtime::WorldInstall;
 use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task, TaskDag};
 use probe_router_astar::AstarRouter;
@@ -198,6 +198,47 @@ async fn a_robot_on_a_bad_link_still_does_its_work() {
     );
     let task = site.drive_to("B");
     site.arrives(task, (20.0, 0.0)).await;
+}
+
+/// A robot that does not know where it is refuses a place that is not its own, in its own
+/// words, and finds itself by one that is: it is given work from then on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_robot_is_sent_its_place_and_works() {
+    let mut site = site("start_lost = true");
+    let robot = site.robot;
+    let ready = site
+        .until(PATIENCE, |fleet, robot| {
+            let robot = snapshot(fleet, robot);
+            robot.reported && robot.pose_blocked().is_none()
+        })
+        .await;
+    assert!(ready, "{:?}", snapshot(&site.fleet, robot).pose_blocked());
+    let mut sent = async |x: f64| {
+        let by = PoseSender {
+            sub: "u-1".to_owned(),
+            role: "Operator".to_owned(),
+        };
+        let sent = site.fleet.send_pose(robot, (x, 0.0, 0.0), by);
+        let sent = sent.unwrap();
+        let over = |fleet: &FleetRuntime, robot| {
+            let request = fleet.pose_request_of(robot).unwrap();
+            request.id == sent && request.answered_ms.is_some()
+        };
+        assert!(site.until(Duration::from_secs(8), over).await);
+        let request = site.fleet.pose_request_of(robot).unwrap().clone();
+        (request, snapshot(&site.fleet, robot).localized)
+    };
+    let (wrong, localized) = sent(20.0).await;
+    assert_eq!(wrong.state, PoseRequestState::Refused);
+    let words = wrong.refused.text.as_deref();
+    assert_eq!(words, Some("the robot does not recognize the place"));
+    assert!(!localized);
+    let (right, _) = sent(0.0).await;
+    assert_eq!(right.state, PoseRequestState::Taken);
+
+    let task = site.drive_to("B");
+    site.arrives(task, (20.0, 0.0)).await;
+    assert!(site.alarms().is_empty(), "{:?}", site.alarms());
 }
 
 /// The standard lets a robot stay quiet for 30 s; the fleet's threshold here is 3.

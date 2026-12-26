@@ -41,6 +41,7 @@ impl FleetCore {
             holds,
             redirects,
             withdrawn,
+            to_wait,
             endings,
             received,
             withdrawals,
@@ -53,11 +54,7 @@ impl FleetCore {
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
         self.restore_payload_memory(laden, confirmed_empty);
-        for external_id in withdrawals {
-            if !self.waiting_withdrawals.contains(&external_id) {
-                self.waiting_withdrawals.push(external_id);
-            }
-        }
+        self.waiting_withdrawals.extend(withdrawals);
         // A deadline is a sim instant of the process that wrote it; this one's
         // clock started over, so it is moved to the same wall instant.
         let now = self.clock_reading();
@@ -120,6 +117,7 @@ impl FleetCore {
             self.held.insert(mission, hold);
         }
         self.redirects.extend(redirects);
+        self.to_wait.extend(to_wait);
         self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()

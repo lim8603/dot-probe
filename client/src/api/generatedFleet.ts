@@ -599,6 +599,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/robots/{id}/pose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /robots/{id}/pose` — a person says where the robot stands, on the map of the
+         *     layout in force. The fleet passes it on and answers at once; whether to take it is the
+         *     robot's to decide (ADR-011). What the robot says rides its frame (`pose_request`) and
+         *     goes into the operations history (`RobotPoseSent`, `RobotPoseAnswered`). A robot is sent
+         *     one place at a time: another takes the place of the one before. A robot that takes none,
+         *     or is not heard, is sent nothing, and its frame says so at once (`refused` with
+         *     `pose_not_supported`, or `no_answer`). Any access token.
+         */
+        post: operations["send_pose_doc"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/robots/{id}/settings": {
         parameters: {
             query?: never;
@@ -1020,6 +1045,21 @@ export interface components {
              * @description Each turn at a zone waited for.
              */
             zone_turn_ms: number;
+        };
+        /**
+         * @description Why the fleet refused the upstream's withdrawal of an order.
+         * @enum {string}
+         */
+        CancelRefusalReason: "payload_aboard" | "payload_may_be_aboard";
+        /** @description The last withdrawal of an order by the upstream that the fleet refused. */
+        CancelRefused: {
+            /**
+             * Format: int64
+             * @description When (wall clock, Unix ms).
+             */
+            at_ms: number;
+            /** @description Why. */
+            reason: components["schemas"]["CancelRefusalReason"];
         };
         /**
          * @description Whether a robot carries a payload now, as the fleet judges it.
@@ -1478,7 +1518,10 @@ export interface components {
              *     that `robot_id` alone would blur (order alarms carry an order id here).
              */
             origin?: string | null;
-            /** @description Values the code is filled with; `None` when it has none. */
+            /**
+             * @description Values the code, or an event with no code the kind, is filled with; `None` when it
+             *     has none.
+             */
             params?: {
                 [key: string]: string;
             } | null;
@@ -1794,6 +1837,12 @@ export interface components {
              */
             max_live_orders: number | null;
         };
+        /**
+         * @description What the fleet does when the upstream withdraws an order whose robot carries, or may
+         *     carry, the payload. An order with nothing aboard is cancelled whatever this says.
+         * @enum {string}
+         */
+        LadenCancel: "refuse_continue" | "refuse_wait" | "accept_hold";
         /**
          * @description Whether a robot carrying a payload gives way to another it faces when
          *     neither can go round. See ADR-103.
@@ -2156,6 +2205,7 @@ export interface components {
              *     should go and check.
              */
             cancel_kind?: string | null;
+            cancel_refusal?: null | components["schemas"]["CancelRefused"];
             /** @description Drop-off location id. */
             destination: string;
             /** @description The upstream system's own identifier. */
@@ -2248,6 +2298,8 @@ export interface components {
             exception_report: components["schemas"]["ExceptionReport"];
             /** @default L2 */
             min_grade: components["schemas"]["EvidenceGrade"];
+            /** @default refuse_continue */
+            on_cancel: components["schemas"]["LadenCancel"];
             /** @default inherit */
             on_stop: components["schemas"]["HeldOnStop"];
         };
@@ -2288,6 +2340,7 @@ export interface components {
              * @default {
              *       "exception_report": "silent",
              *       "min_grade": "L2",
+             *       "on_cancel": "refuse_continue",
              *       "on_stop": "inherit"
              *     }
              */
@@ -2321,6 +2374,75 @@ export interface components {
              */
             work: components["schemas"]["Work"];
         };
+        /**
+         * @description Why a robot cannot be told where it stands.
+         * @enum {string}
+         */
+        PoseBlock: "pose_not_supported" | "offline";
+        /**
+         * @description A place a person sent a robot, and what the robot said to it. Times are Unix ms by the
+         *     clock of the frame's `wall_time_ms`.
+         */
+        PoseRequestLive: {
+            /**
+             * Format: int64
+             * @description When the robot took or refused it; `None` until then, and where it never answered.
+             */
+            answered_ms?: number | null;
+            /** @description User id of who sent it. */
+            by: string;
+            /**
+             * Format: int32
+             * @description How far the place is from where the robot measures itself, mm; with
+             *     `pose_too_far`, where the robot says it.
+             */
+            off_mm?: number | null;
+            /**
+             * Format: int32
+             * @description How far its heading is from the robot's, mrad; likewise.
+             */
+            off_mrad?: number | null;
+            /**
+             * @description Why the robot refused: `pose_too_far`, `pose_other_map`, `pose_while_driving`,
+             *     `pose_not_supported` or `pose_invalid`. `None` where it did not, or says it only in
+             *     `robot_text`.
+             */
+            refusal?: string | null;
+            /**
+             * Format: uuid
+             * @description As `POST /robots/{id}/pose` answered it.
+             */
+            request_id: string;
+            /** @description What the robot wrote as it refused, in its own words. */
+            robot_text?: string | null;
+            /**
+             * Format: int64
+             * @description When it was sent.
+             */
+            sent_ms: number;
+            /** @description Where it stands. */
+            state: components["schemas"]["PoseRequestState"];
+            /**
+             * Format: double
+             * @description rad.
+             */
+            theta: number;
+            /**
+             * Format: double
+             * @description m.
+             */
+            x: number;
+            /**
+             * Format: double
+             * @description m.
+             */
+            y: number;
+        };
+        /**
+         * @description Where a sent place stands.
+         * @enum {string}
+         */
+        PoseRequestState: "sent" | "working" | "taken" | "refused" | "no_answer";
         /** @description How the robot drives a leg with a held heading. See ADR-089. */
         PreciseDriveSettings: {
             /**
@@ -2799,6 +2921,8 @@ export interface components {
              *     rewind frames recorded before this field existed.
              */
             payload_aboard?: boolean | null;
+            pose_blocked?: null | components["schemas"]["PoseBlock"];
+            pose_request?: null | components["schemas"]["PoseRequestLive"];
             redirect?: null | components["schemas"]["RedirectLive"];
             /**
              * Format: uuid
@@ -2874,6 +2998,14 @@ export interface components {
             /** @description Whether the fleet remembers a payload aboard. */
             aboard: boolean;
         };
+        /** @description Answer to `POST /robots/{id}/pose`: the request the robot's frame follows from now on. */
+        RobotPoseSent: {
+            /**
+             * Format: uuid
+             * @description The request.
+             */
+            request_id: string;
+        };
         /**
          * @description `GET /robots/{id}/settings`: what the fleet hands a robot of its model's settings
          *     and what the robot makes of them. A value the robot runs by is the fleet's when it
@@ -2945,6 +3077,27 @@ export interface components {
              *     is not listed.
              */
             steps: components["schemas"]["CheckStepLive"][];
+        };
+        /**
+         * @description `POST /robots/{id}/pose` body: where a person says the robot stands, on the map of the
+         *     layout in force.
+         */
+        SendRobotPose: {
+            /**
+             * Format: double
+             * @description rad.
+             */
+            theta: number;
+            /**
+             * Format: double
+             * @description m.
+             */
+            x: number;
+            /**
+             * Format: double
+             * @description m.
+             */
+            y: number;
         };
         /**
          * @description Where a robot model's setting sits: `group.value`, a group, `drive` for the drive settings, `settings` for all of them, `unknown` for one this server does not know. A value of one alarm code's is under `alarms.codes`.
@@ -5220,6 +5373,78 @@ export interface operations {
                 };
             };
             /** @description The robot has work under way or held: settle that work instead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    send_pose_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The robot's fleet id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendRobotPose"];
+            };
+        };
+        responses: {
+            /** @description On its way to the robot. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RobotPoseSent"];
+                };
+            };
+            /** @description Malformed body: x, y and theta are all needed, as numbers */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such robot in this fleet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet has no layout yet, so there is no map the place would be in */
             409: {
                 headers: {
                     [name: string]: unknown;

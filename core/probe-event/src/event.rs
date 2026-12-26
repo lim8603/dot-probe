@@ -80,6 +80,43 @@ pub enum ProbeEvent {
         state: serde_json::Value,
     },
 
+    /// A person sent the robot where it stands on the map. Whether it takes the place is
+    /// the robot's to decide. See ADR-011.
+    RobotPoseSent {
+        envelope: EventEnvelope,
+        robot_id: String,
+        request_id: String,
+        /// User id of who sent it.
+        by: String,
+        role: String,
+        /// m.
+        x: f64,
+        /// m.
+        y: f64,
+        /// rad.
+        theta: f64,
+    },
+    /// What became of a [`RobotPoseSent`](Self::RobotPoseSent).
+    RobotPoseAnswered {
+        envelope: EventEnvelope,
+        robot_id: String,
+        request_id: String,
+        /// `taken`, `refused` or `no_answer`.
+        state: String,
+        /// Why the robot refused, by its code, where it gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refusal: Option<String>,
+        /// How far the place was from where the robot measures itself, mm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        off_mm: Option<u32>,
+        /// How far its heading was from the robot's, mrad.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        off_mrad: Option<u32>,
+        /// The robot's own words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+
     // ── Traffic ──────────────────────────────────────────────────────
     ZoneEntryGranted {
         envelope: EventEnvelope,
@@ -206,6 +243,8 @@ impl ProbeEvent {
             | Self::TaskCompleted { envelope, .. }
             | Self::TaskFailed { envelope, .. }
             | Self::RobotStateUpdated { envelope, .. }
+            | Self::RobotPoseSent { envelope, .. }
+            | Self::RobotPoseAnswered { envelope, .. }
             | Self::ZoneEntryGranted { envelope, .. }
             | Self::ZoneEntryDenied { envelope, .. }
             | Self::AlarmRaised { envelope, .. }
@@ -249,6 +288,8 @@ impl ProbeEvent {
             | Self::TaskCompleted { .. }
             | Self::TaskFailed { .. }
             | Self::RobotStateUpdated { .. }
+            | Self::RobotPoseSent { .. }
+            | Self::RobotPoseAnswered { .. }
             | Self::ZoneEntryGranted { .. }
             | Self::ZoneEntryDenied { .. }
             | Self::AlarmRaised { .. }
@@ -285,6 +326,8 @@ impl ProbeEvent {
             Self::TaskCompleted { .. } => "TaskCompleted",
             Self::TaskFailed { .. } => "TaskFailed",
             Self::RobotStateUpdated { .. } => "RobotStateUpdated",
+            Self::RobotPoseSent { .. } => "RobotPoseSent",
+            Self::RobotPoseAnswered { .. } => "RobotPoseAnswered",
             Self::ZoneEntryGranted { .. } => "ZoneEntryGranted",
             Self::ZoneEntryDenied { .. } => "ZoneEntryDenied",
             Self::AlarmRaised { .. } => "AlarmRaised",
@@ -374,6 +417,26 @@ mod tests {
                 robot_id: "R1".into(),
                 state: serde_json::json!({"battery": 85}),
             },
+            ProbeEvent::RobotPoseSent {
+                envelope: env(),
+                robot_id: "R1".into(),
+                request_id: "q".into(),
+                by: "u".into(),
+                role: "Operator".into(),
+                x: 1.5,
+                y: -2.0,
+                theta: 0.25,
+            },
+            ProbeEvent::RobotPoseAnswered {
+                envelope: env(),
+                robot_id: "R1".into(),
+                request_id: "q".into(),
+                state: "refused".into(),
+                refusal: Some("pose_too_far".into()),
+                off_mm: Some(2_400),
+                off_mrad: Some(100),
+                text: None,
+            },
             ProbeEvent::ZoneEntryGranted {
                 envelope: env(),
                 robot_id: "R1".into(),
@@ -442,7 +505,7 @@ mod tests {
                 robot_id: Some("R1".into()),
             },
         ];
-        assert_eq!(events.len(), 21, "should cover all 21 variants");
+        assert_eq!(events.len(), 23, "should cover all 23 variants");
         for event in &events {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
@@ -506,6 +569,26 @@ mod tests {
                 envelope: env(),
                 robot_id: "r".into(),
                 state: serde_json::json!({}),
+            },
+            ProbeEvent::RobotPoseSent {
+                envelope: env(),
+                robot_id: "r".into(),
+                request_id: "q".into(),
+                by: "u".into(),
+                role: "Operator".into(),
+                x: 1.5,
+                y: -2.0,
+                theta: 0.25,
+            },
+            ProbeEvent::RobotPoseAnswered {
+                envelope: env(),
+                robot_id: "r".into(),
+                request_id: "q".into(),
+                state: "refused".into(),
+                refusal: Some("pose_too_far".into()),
+                off_mm: Some(2_400),
+                off_mrad: Some(100),
+                text: None,
             },
             ProbeEvent::ZoneEntryGranted {
                 envelope: env(),

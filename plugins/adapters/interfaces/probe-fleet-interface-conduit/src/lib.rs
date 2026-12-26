@@ -79,6 +79,8 @@ pub use handover::{
     layout_to_pb, mode_from_pb, mode_to_pb, report_from_pb, run_state_from_pb, run_state_to_pb,
     settings_from_pb, settings_to_pb, slot_to_pb, sync_from_pb, sync_to_pb,
 };
+mod pose_cmd;
+pub use pose_cmd::PoseReplies;
 mod port_work;
 use port_work::{Outcome, PortWork};
 mod reports;
@@ -878,6 +880,7 @@ pub struct MqttConduitAdapter {
     counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
     /// Counters replies the I/O thread decodes, handed to the command each answers.
     counters_replies: CountersReplies,
+    pose_replies: PoseReplies,
     settings_rx: Mutex<Option<mpsc::Receiver<RobotSettingsReport>>>,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
@@ -1066,6 +1069,7 @@ impl MqttConduitAdapter {
             announce_rx: Mutex::new(Some(streams.announce)),
             counters_rx: Mutex::new(Some(streams.counters)),
             counters_replies: streams.counters_replies,
+            pose_replies: streams.pose_replies,
             settings_rx: Mutex::new(Some(streams.settings)),
             _shutdown: shutdown_tx,
         })
@@ -1143,6 +1147,27 @@ impl FleetInterfacePort for MqttConduitAdapter {
                     payload,
                 )
                 .map_err(|e| AdapterError::NotConnected(format!("counters: {e}")))
+        })
+    }
+
+    fn takes_pose(&self) -> Option<bool> {
+        None
+    }
+
+    fn send_pose(
+        &mut self,
+        given: &probe_fleet_interface::PoseGiven,
+    ) -> Result<probe_fleet_interface::PoseReceipt, AdapterError> {
+        let (client, robot_id) = (&self.client, self.robot_id);
+        self.pose_replies.send(given, |request| {
+            client
+                .try_publish(
+                    interrupt_topic(robot_id),
+                    QoS::AtLeastOnce,
+                    false,
+                    request.encode_to_vec(),
+                )
+                .map_err(|e| AdapterError::NotConnected(format!("pose: {e}")))
         })
     }
 
@@ -3462,6 +3487,37 @@ mod hub_tracer {
             AdapterAck::Rejected { reason } => assert_eq!(reason, "busy: carrying a load"),
             other => panic!("expected the robot's rejection, got {other:?}"),
         }
+    }
+
+    /// The answer to a place given comes on its receipt, and another interrupt sent
+    /// meanwhile gets its own.
+    #[test]
+    fn a_place_given_is_answered_beside_the_other_interrupts() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let _robot = robot_up(MqttConduitRobot::new(robot_id), port);
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        assert_eq!(adapter.takes_pose(), None);
+        let given = probe_fleet_interface::PoseGiven {
+            x: 1.0,
+            y: 2.0,
+            theta: 0.0,
+            map: "floor".to_owned(),
+        };
+        let receipt = adapter.send_pose(&given).unwrap();
+        assert!(adapter.interrupt(&Interrupt::Pause).unwrap().is_accepted());
+        let started = std::time::Instant::now();
+        let answer = loop {
+            if let Some(answer) = receipt.try_next() {
+                break answer;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let refused = probe_fleet_interface::PoseRefused::because(
+            probe_fleet_interface::PoseRefusal::NotSupported,
+        );
+        assert_eq!(answer, probe_fleet_interface::PoseAnswer::Refused(refused));
     }
 
     /// A dispatch no robot answers comes back undelivered within its wait, not

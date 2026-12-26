@@ -326,6 +326,17 @@ pub enum ServerCommand {
         /// The failures in a row it had, or why not.
         reply: oneshot::Sender<Result<u32, crate::runtime::ReleaseBreakerError>>,
     },
+    /// A person says where a robot stands. See ADR-011.
+    SendPose {
+        /// The robot.
+        robot_id: Uuid,
+        /// x and y (m) and heading (rad), on the map of the layout in force.
+        place: (f64, f64, f64),
+        /// Who says so.
+        by: crate::fleet_core::PoseSender,
+        /// The request's id, or why there is none.
+        reply: oneshot::Sender<Result<Uuid, crate::runtime::SendPoseError>>,
+    },
     /// A person saw a door closed on site (ADR-102).
     ConfirmDoorClosed {
         /// The door's placement id.
@@ -1139,6 +1150,7 @@ pub(crate) fn build_update(
                         by: r.by.clone(),
                     }
                 }))
+                .with_pose_request(runtime.pose_request_of(snapshot.robot_id))
         })
         .collect();
 
@@ -1234,6 +1246,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
         cancel_kind: order
             .cancellation()
             .map(|k| crate::order::CancelKind::name(k).to_string()),
+        cancel_refusal: record.cancel_refused(),
     }
 }
 
@@ -1519,6 +1532,24 @@ fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
     }
 }
 
+/// What a person does to one robot: releases it, or says where it stands.
+async fn apply_robot_act(runtime: &mut FleetRuntime, command: ServerCommand) {
+    match command {
+        ServerCommand::ReleaseBreaker { robot_id, reply } => {
+            let _ = reply.send(runtime.release_breaker(robot_id).await);
+        }
+        ServerCommand::SendPose {
+            robot_id,
+            place,
+            by,
+            reply,
+        } => {
+            let _ = reply.send(runtime.send_pose(robot_id, place, by));
+        }
+        _ => {}
+    }
+}
+
 /// Register the sessions a roster connected, all in this tick.
 fn register_robots(
     runtime: &mut FleetRuntime,
@@ -1721,8 +1752,8 @@ async fn apply_command(
         | ServerCommand::ConfirmDoorClosed { .. }) => {
             apply_settle_command(runtime, command, outbox);
         }
-        ServerCommand::ReleaseBreaker { robot_id, reply } => {
-            let _ = reply.send(runtime.release_breaker(robot_id).await);
+        command @ (ServerCommand::ReleaseBreaker { .. } | ServerCommand::SendPose { .. }) => {
+            apply_robot_act(runtime, command).await;
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
         | ServerCommand::DriveLimits { .. }
@@ -2149,6 +2180,7 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
             .equipment_failure
             .as_ref()
             .map(proto_equipment_failure),
+        cancel_refusal: report.cancel_refusal.as_ref().map(proto_cancel_refusal),
     }
 }
 
@@ -2786,6 +2818,23 @@ fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 
     k as i32
 }
 
+/// Map the refusal of a withdrawal onto the proto message.
+fn proto_cancel_refusal(
+    refusal: &probe_host_interface::HostCancelRefusal,
+) -> probe_proto::order::CancelRefusal {
+    use probe_host_interface::HostCancelRefusalReason as R;
+    use probe_proto::order::CancelRefusalReason as P;
+    let reason = match refusal.reason {
+        R::PayloadAboard => P::CancelRefusalPayloadAboard,
+        R::PayloadMayBeAboard => P::CancelRefusalPayloadMayBeAboard,
+        _ => P::CancelRefusalUnspecified,
+    };
+    probe_proto::order::CancelRefusal {
+        message_id: refusal.message_id.clone().unwrap_or_default(),
+        reason: reason as i32,
+    }
+}
+
 /// Map why an order ended onto the proto enum.
 fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 {
     use probe_host_interface::HostEndReason as R;
@@ -3418,7 +3467,10 @@ fn roster_from_configs(
         let longer_mm = config.width_mm.max(config.depth_mm);
         let drive = model_drive(&config)?;
         let body = footprint(&config);
-        let deviation = deviation_limits(config.path_deviation_mm, config.heading_deviation_deg);
+        let deviation = probe_fleet_interface::DeviationLimits::of_model(
+            config.path_deviation_mm,
+            config.heading_deviation_deg,
+        );
         let settings =
             crate::robot_settings::declared_from_wire(config.settings.as_ref(), deviation);
         roster.push(crate::runtime::RobotDeclaration {
@@ -3577,20 +3629,6 @@ fn declared_from_wire(
             })
             .collect(),
     }
-}
-
-/// A model's deviation limits as the robot takes them: the heading turned from
-/// whole degrees into milliradians. `None` unless both are entered.
-fn deviation_limits(
-    path_mm: u32,
-    heading_deg: u32,
-) -> Option<probe_fleet_interface::DeviationLimits> {
-    (path_mm > 0 && heading_deg > 0).then(|| probe_fleet_interface::DeviationLimits {
-        path_mm,
-        // Degrees are at most a few hundred, so the rounded product fits.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        heading_mrad: (f64::from(heading_deg).to_radians() * 1000.0).round() as u32,
-    })
 }
 
 /// The answer for a scope that reports only whether it changed.
@@ -4706,6 +4744,10 @@ pub fn ws_router(
             post(release_breaker_handler).options(orders_preflight),
         )
         .route(
+            "/robots/{id}/pose",
+            post(send_pose_handler).options(orders_preflight),
+        )
+        .route(
             "/missions/{id}/redirect",
             post(redirect_held_handler).options(orders_preflight),
         )
@@ -5447,6 +5489,62 @@ async fn release_breaker_handler(
             StatusCode::CONFLICT,
             ErrorBody::coded(codes::BREAKER_NOT_TRIPPED, e.to_string()),
         ),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `POST /robots/{id}/pose` — a person says where a robot stands, and the fleet passes it
+/// on: whether to take it is the robot's to decide. Any access token, as releasing the
+/// robot's breaker. Answered at once with the request's id; what the robot says to it rides
+/// its frame (`pose_request`) and goes into the operations history. See ADR-011.
+async fn send_pose_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    body: Result<axum::Json<crate::wire::SendRobotPose>, axum::extract::rejection::JsonRejection>,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    let claims = match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) => claims,
+        Err(e) => return token_refused(e),
+    };
+    let place = match body {
+        Ok(axum::Json(place)) => (place.x, place.y, place.theta),
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    };
+    let by = crate::fleet_core::PoseSender {
+        sub: claims.sub.to_string(),
+        role: claims.role,
+    };
+    let (tx, rx) = oneshot::channel();
+    if state
+        .commands
+        .send(ServerCommand::SendPose {
+            robot_id,
+            place,
+            by,
+            reply: tx,
+        })
+        .await
+        .is_err()
+    {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Ok(request_id)) => with_cors(
+            (
+                StatusCode::ACCEPTED,
+                axum::Json(crate::wire::RobotPoseSent { request_id }),
+            )
+                .into_response(),
+        ),
+        Ok(Err(e @ crate::runtime::SendPoseError::UnknownRobot)) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, e.to_string()),
+        ),
+        Ok(Err(e @ crate::runtime::SendPoseError::NoLayout)) => {
+            refuse(StatusCode::CONFLICT, ErrorBody::new(e.to_string()))
+        }
         Err(_) => not_answering("fleet loop is not running"),
     }
 }
@@ -7886,6 +7984,68 @@ mod order_stream_tests {
             seq: None,
         });
         assert!(plain.equipment_failure.is_none());
+    }
+
+    /// The refusal of a withdrawal reaches the upstream with the request it answers and the
+    /// place of the payload, and the console with when it was. Neither shows one where none
+    /// was refused.
+    #[test]
+    fn a_refused_withdrawal_reaches_the_upstream_and_the_console() {
+        use crate::order::{Order, OrderSource, OrderSpec};
+        use crate::order_manager::OrderManager;
+        use probe_host_interface::{
+            HostCancelRefusal, HostCancelRefusalReason as Reason, HostPayloadLocation,
+        };
+        use probe_proto::order::{CancelRefusalReason as Wire, PayloadPlace};
+
+        let plain = report("MES-1", HostOrderState::Processing);
+        let wire = |report: OrderStatusReport| {
+            proto_status(&crate::host_queue::Published { report, seq: None })
+        };
+        assert!(wire(plain.clone()).cancel_refusal.is_none());
+        for (reason, request, says, name) in [
+            (
+                Reason::PayloadAboard,
+                Some("m-1"),
+                Wire::CancelRefusalPayloadAboard,
+                "payload_aboard",
+            ),
+            (
+                Reason::PayloadMayBeAboard,
+                None,
+                Wire::CancelRefusalPayloadMayBeAboard,
+                "payload_may_be_aboard",
+            ),
+        ] {
+            let refusal = HostCancelRefusal::new(request.map(str::to_owned), reason);
+            let refused = plain
+                .clone()
+                .with_ending(None, Some(HostPayloadLocation::Unknown))
+                .with_cancel_refusal(refusal);
+            let told = wire(refused);
+            let refusal = told.cancel_refusal.as_ref().expect("set");
+            assert_eq!(refusal.message_id, request.unwrap_or_default());
+            assert_eq!(refusal.reason(), says);
+            assert_eq!(told.state(), ProtoOrderState::OrderProcessing);
+            assert_eq!(told.end_reason(), ProtoEndReason::Unspecified);
+            let place = told.payload_location.expect("where it is");
+            assert_eq!(place.kind(), PayloadPlace::Unknown);
+
+            let order = Order::new(OrderSource::Mes, OrderSpec::new("A", "B", "pallet"));
+            let id = order.id();
+            let mut orders = OrderManager::new();
+            orders.accept(order, "MES-1", None);
+            let live = |orders: &OrderManager| {
+                let record = orders.records().first().expect("the order");
+                serde_json::to_value(order_live(record)).expect("JSON")
+            };
+            assert!(live(&orders).get("cancel_refusal").is_none());
+            orders.note_cancel_refused(id, reason, 1_700_000_000_000);
+            assert_eq!(
+                live(&orders)["cancel_refusal"],
+                serde_json::json!({ "reason": name, "at_ms": 1_700_000_000_000_u64 })
+            );
+        }
     }
 
     async fn open(

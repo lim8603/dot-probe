@@ -18,7 +18,8 @@ const WALKING_MPS: f64 = 1.0;
 
 impl Robot {
     /// Whether the robot drives and acts by its order.
-    pub(super) fn runs_orders(&self) -> bool {
+    #[must_use]
+    pub fn runs_orders(&self) -> bool {
         self.mode.runs_orders() && self.leaving_for.is_none()
     }
 
@@ -31,38 +32,89 @@ impl Robot {
         self.v <= 0.0 && self.omega.abs() <= 0.0
     }
 
-    /// Has the person of the roster do what it is time for.
+    /// Has a person take the robot over by turning its key to `mode`.
+    pub fn take_over(&mut self, mode: OperatingMode) {
+        self.key_to = None;
+        if self.leaving_for.is_none() {
+            self.turn_key(mode);
+        } else if self.leaving_for != Some(mode) {
+            self.key_to = Some(mode);
+        }
+    }
+
+    /// Has the person who took the robot over drive it straight to `to` once it stands, in
+    /// place of where they were driving it. Nothing with the robot on its own.
+    pub fn drive_to(&mut self, to: Place) {
+        if !self.runs_orders() {
+            self.let_go();
+            self.wanted_at = Some(to);
+        }
+    }
+
+    /// Whether the person still drives the robot, or is about to.
+    #[must_use]
+    pub const fn is_being_driven(&self) -> bool {
+        self.wanted_at.is_some() || self.hand_to.is_some()
+    }
+
+    /// Has the person turn the key back to the mode the robot started in, wherever they
+    /// have it by now. An order the robot is clearing is cleared all the same, and the mode
+    /// that clears it is reported first.
+    pub fn give_back(&mut self) {
+        self.let_go();
+        self.take_over(self.config.operating_mode);
+    }
+
+    /// Ends the person's drive where the robot is.
+    fn let_go(&mut self) {
+        self.wanted_at = None;
+        if self.hand_to.take().is_some() {
+            self.v = 0.0;
+            self.omega = 0.0;
+        }
+    }
+
+    /// Goes on with what a person does at the robot, and has the one of the roster do what
+    /// it is time for.
     pub(super) fn work_person(&mut self, dt: f64) {
         self.person_s += dt;
-        let Some(person) = &self.config.person else {
-            return;
-        };
         if self.leaving_for.is_some() || self.hand_to.is_some() {
             return;
         }
+        if let Some(mode) = self.key_to.take() {
+            self.turn_key(mode);
+            return;
+        }
+        if !self.runs_orders()
+            && self.stands()
+            && let Some(to) = self.wanted_at.take()
+        {
+            self.hand_to = Some(to);
+            return;
+        }
+        let Some(person) = &self.config.person else {
+            return;
+        };
         let due = |after: f64| self.person_s + 1e-9 >= after;
         if self.runs_orders() {
             if due(person.takes_over_after_s) {
                 let mode = person.mode;
                 let turn = self.taken_over % person.drives_to.len().max(1);
-                self.wanted_at = person.drives_to.get(turn).copied();
+                let to = person.drives_to.get(turn).copied();
                 self.taken_over += 1;
                 self.person_s = 0.0;
-                self.turn_key(mode);
+                self.take_over(mode);
+                self.wanted_at = to;
             }
-        } else if self.stands() {
-            if let Some(to) = self.wanted_at.take() {
-                self.hand_to = Some(to);
-            } else if due(person.gives_back_after_s) {
-                self.person_s = 0.0;
-                self.turn_key(self.config.operating_mode);
-            }
+        } else if self.stands() && due(person.gives_back_after_s) {
+            self.person_s = 0.0;
+            self.give_back();
         }
     }
 
-    /// Turns the robot's key to `mode`. A mode that clears the order is reported
+    /// Has the robot go over to `mode`. A mode that clears the order is reported
     /// only once the order is cleared; see section 6.6.7 of the standard.
-    pub(super) fn turn_key(&mut self, mode: OperatingMode) {
+    fn turn_key(&mut self, mode: OperatingMode) {
         if mode.takes_orders() {
             self.mode = mode;
             self.clear_error(NOT_AVAILABLE);

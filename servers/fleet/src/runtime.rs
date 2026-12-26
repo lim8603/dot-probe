@@ -51,6 +51,7 @@ use crate::bundle_shelf::BundleShelf;
 use crate::clock;
 use crate::comms_config::CommsConfig;
 use crate::estop_latch::{EstopLatch, LatchCause};
+use crate::fleet_core::pose_requests::POSE_ANSWER_WITHIN;
 use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
 use crate::intake_config::IntakeConfig;
 use crate::layout_rollout::{LayoutRollout, RobotLayouts, RolloutPlan};
@@ -260,6 +261,16 @@ enum Command {
     Shutdown,
 }
 
+/// A place for a robot's Actor to send it.
+#[derive(Debug, Clone)]
+struct PoseOrder {
+    request: Uuid,
+    given: probe_fleet_interface::PoseGiven,
+    /// Not sent from then on: the fleet waits for no answer by then, and the place says
+    /// where the robot stood, not where it stands.
+    until: Instant,
+}
+
 /// The traffic holds queued to one robot's Actor, shared by the tick that
 /// queues them and the Actor that takes them.
 ///
@@ -348,6 +359,9 @@ pub struct RobotActorHandle {
     /// The way the robot is let drive, for its Actor to check its places against. Not a
     /// command: those wait behind the answer to a dispatch, and the robot's reports do not.
     way_tx: watch::Sender<Vec<Stretch>>,
+    /// The place to send the robot. Not a command either: one takes the place of the one
+    /// before, which may not have been sent yet.
+    pose_tx: watch::Sender<Option<PoseOrder>>,
     /// The nodes of the way last put there.
     way_told: Vec<String>,
     /// Shared with the Actor. See [`TrafficQueued`].
@@ -545,6 +559,12 @@ struct RobotActor {
     command_rx: mpsc::Receiver<Command>,
     /// The way the robot is let drive.
     way_rx: watch::Receiver<Vec<Stretch>>,
+    /// The place to send the robot.
+    pose_rx: watch::Receiver<Option<PoseOrder>>,
+    /// The request the robot was sent last and what it says to it.
+    pose: Option<(Uuid, probe_fleet_interface::PoseReceipt)>,
+    /// What robots say to the places sent them, handed to the tick.
+    pose_answers_tx: mpsc::UnboundedSender<(Uuid, Uuid, probe_fleet_interface::PoseAnswer)>,
     /// Shared with the handle. See [`TrafficQueued`].
     traffic_queued: TrafficQueued,
     /// A counters command sent to the robot is still waiting for its answer.
@@ -765,6 +785,26 @@ impl RobotActor {
         }
     }
 
+    /// Sends the robot the place a person gave last, once, and hands on what it says to it.
+    fn tend_pose(&mut self) {
+        let robot = self.session.robot_id();
+        if self.pose_rx.has_changed().unwrap_or(false) {
+            let order = self.pose_rx.borrow_and_update().clone();
+            self.pose = None;
+            if let Some(order) = order.filter(|order| clock::now() < order.until) {
+                match off_worker(|| self.session.send_pose(&order.given)) {
+                    Ok(receipt) => self.pose = Some((order.request, receipt)),
+                    Err(e) => tracing::warn!(%robot, error = %e, "the place was not sent"),
+                }
+            }
+        }
+        if let Some((request, receipt)) = &self.pose {
+            while let Some(answer) = receipt.try_next() {
+                let _ = self.pose_answers_tx.send((robot, *request, answer));
+            }
+        }
+    }
+
     /// One sub-tick poll: step any in-process sim, drain the sync port channels,
     /// emit safety events on the Fast Path, forward task events, publish report.
     fn poll_once(&mut self) {
@@ -773,6 +813,7 @@ impl RobotActor {
             let way = self.way_rx.borrow_and_update().clone();
             self.session.is_let_drive(way);
         }
+        self.tend_pose();
         self.session
             .set_new_place_after(self.comms.new_place_wait());
         let events = self.session.reconcile();
@@ -906,6 +947,17 @@ pub enum ReleaseBreakerError {
     NotTripped,
 }
 
+/// Why the place a person gives is not taken up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SendPoseError {
+    /// This fleet holds no robot with that id.
+    #[error("no such robot")]
+    UnknownRobot,
+    /// There is no map for the place to be in.
+    #[error("the fleet has no layout yet, so there is no map the place would be in")]
+    NoLayout,
+}
+
 /// A person's act on a held mission, as the runtime carried it out: what it
 /// returned, the mission's order and what had held it, which the ledger
 /// records beside who acted.
@@ -953,6 +1005,8 @@ pub struct FleetRuntime {
     events_rx: mpsc::Receiver<(Uuid, RobotTaskEvent)>,
     undelivered_tx: mpsc::UnboundedSender<(Uuid, Interrupt)>,
     undelivered_rx: mpsc::UnboundedReceiver<(Uuid, Interrupt)>,
+    pose_answers_tx: mpsc::UnboundedSender<(Uuid, Uuid, probe_fleet_interface::PoseAnswer)>,
+    pose_answers_rx: mpsc::UnboundedReceiver<(Uuid, Uuid, probe_fleet_interface::PoseAnswer)>,
     safety_tx: mpsc::Sender<SafetyEvent>,
     safety_log: Arc<Mutex<Vec<SafetyEvent>>>,
     counters_tx: mpsc::Sender<probe_fleet_interface::RobotCounters>,
@@ -1535,6 +1589,8 @@ impl FleetRuntime {
         // already moved the robot's traffic edge. It holds no more than the interrupts
         // that failed since the tick last drained it.
         let (undelivered_tx, undelivered_rx) = mpsc::unbounded_channel();
+        // Unbounded as well: a robot says two things at most to a place sent it.
+        let (pose_answers_tx, pose_answers_rx) = mpsc::unbounded_channel();
         let (safety_tx, safety_rx) = mpsc::channel(SAFETY_BUFFER);
         let safety_log = Arc::new(Mutex::new(Vec::new()));
         let (estop_tx, _) = broadcast::channel(SAFETY_BUFFER);
@@ -1555,6 +1611,8 @@ impl FleetRuntime {
             events_rx,
             undelivered_tx,
             undelivered_rx,
+            pose_answers_tx,
+            pose_answers_rx,
             safety_tx,
             safety_log,
             counters_tx,
@@ -3045,6 +3103,42 @@ impl FleetRuntime {
         Ok(failures)
     }
 
+    /// Sends `robot` the place `(x, y, theta)` a person says it stands at, on the map of the
+    /// layout in force, and returns the request's id. It takes the place of the one before.
+    /// [`Self::pose_request_of`] says what becomes of it, at once where the robot
+    /// [cannot be sent one](RobotSnapshot::pose_blocked).
+    ///
+    /// # Errors
+    /// [`SendPoseError`]; nothing is sent or noted then.
+    pub fn send_pose(
+        &mut self,
+        robot: Uuid,
+        place: (f64, f64, f64),
+        by: crate::fleet_core::PoseSender,
+    ) -> Result<Uuid, SendPoseError> {
+        let mut handles = self.handles.iter();
+        let handle = handles.find(|h| h.robot_id == robot);
+        let handle = handle.ok_or(SendPoseError::UnknownRobot)?;
+        let layout = self.core.layout().ok_or(SendPoseError::NoLayout)?;
+        let (x, y, theta) = place;
+        let map = layout.map.clone();
+        let blocked = handle.latest_report().snapshot.pose_blocked();
+        let request = self.core.note_pose_sent(robot, place, by, blocked);
+        let order = blocked.is_none().then(|| PoseOrder {
+            request,
+            given: probe_fleet_interface::PoseGiven { x, y, theta, map },
+            until: clock::now() + POSE_ANSWER_WITHIN,
+        });
+        handle.pose_tx.send_replace(order);
+        Ok(request)
+    }
+
+    /// See [`FleetCore::pose_request_of`].
+    #[must_use]
+    pub fn pose_request_of(&self, robot: Uuid) -> Option<&crate::fleet_core::PoseRequest> {
+        self.core.pose_request_of(robot)
+    }
+
     /// [`Self::reset_breaker`] for a caller that cannot wait: a full command
     /// queue leaves the breaker as it is and says so.
     fn clear_breaker_now(&self, robot: Uuid) {
@@ -3545,6 +3639,7 @@ impl FleetRuntime {
         let (report_tx, report_rx) = watch::channel(initial);
         let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
         let (way_tx, way_rx) = watch::channel(Vec::new());
+        let (pose_tx, pose_rx) = watch::channel(None);
         let traffic_queued = TrafficQueued::default();
 
         let actor = RobotActor {
@@ -3558,6 +3653,9 @@ impl FleetRuntime {
             link_drops_tx: self.link_drops_tx.clone(),
             command_rx,
             way_rx,
+            pose_rx,
+            pose: None,
+            pose_answers_tx: self.pose_answers_tx.clone(),
             traffic_queued: Arc::clone(&traffic_queued),
             counters_waiting: Arc::default(),
             estop_rx: self.estop_tx.subscribe(),
@@ -3579,6 +3677,7 @@ impl FleetRuntime {
             report_rx,
             command_tx,
             way_tx,
+            pose_tx,
             way_told: Vec::new(),
             traffic_queued,
             join,
@@ -4303,6 +4402,10 @@ impl FleetRuntime {
         while let Ok((robot, interrupt)) = self.undelivered_rx.try_recv() {
             self.core.interrupt_undelivered(robot, &interrupt);
         }
+        while let Ok((robot, request, answer)) = self.pose_answers_rx.try_recv() {
+            self.core.pose_answered(robot, request, answer);
+        }
+        self.core.end_unanswered_poses();
 
         self.watch_boot();
         self.hold_swap_for_layouts();
@@ -6758,8 +6861,6 @@ mod tests {
         }
     }
 
-    /// Robots slow to answer cost a tick one wait, not one each: the tick sends
-    /// every dispatch it decided and then waits for the answers together.
     #[tokio::test]
     async fn a_window_saved_from_the_console_leaves_the_one_a_heard_robot_is_given() {
         let mut runtime = runtime();
@@ -6770,6 +6871,8 @@ mod tests {
         runtime.shutdown().await;
     }
 
+    /// Robots slow to answer cost a tick one wait, not one each: the tick sends
+    /// every dispatch it decided and then waits for the answers together.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_answers_cost_a_tick_one_wait() {
         let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -7722,6 +7825,7 @@ mod tests {
             .1,
             command_tx: mpsc::channel(1).0,
             way_tx: watch::channel(Vec::new()).0,
+            pose_tx: watch::channel(None).0,
             way_told: Vec::new(),
             traffic_queued: TrafficQueued::default(),
             join: tokio::spawn(std::future::pending()),

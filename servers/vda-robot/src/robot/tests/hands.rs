@@ -37,15 +37,15 @@ fn ticks_until(robot: &mut Robot, what: &str, done: impl Fn(&Robot) -> bool) {
 }
 
 fn turn(robot: &mut Robot, to: OperatingMode) {
-    robot.turn_key(to);
+    robot.take_over(to);
     ticks_until(robot, "standing in the mode", |r| {
         r.stands() && r.leaving_for.is_none()
     });
 }
 
 fn drive_to(robot: &mut Robot, x: f64, y: f64) {
-    robot.hand_to = Some(Place { x, y, theta: None });
-    ticks_until(robot, "driven there", |r| r.hand_to.is_none());
+    robot.drive_to(Place { x, y, theta: None });
+    ticks_until(robot, "driven there", |r| !r.is_being_driven());
     assert!(near(robot, x, y));
 }
 
@@ -186,7 +186,7 @@ fn a_robot_turned_to_manual_clears_its_order_once_what_runs_has_ended() {
     let mut r = robot("");
     send(&mut r, &order("o1", 0, &nodes));
     until(&mut r, "picking", |r| status_of(r, "pick") == "RUNNING");
-    r.turn_key(Manual);
+    r.take_over(Manual);
     // The pick cannot be canceled: until it ends the robot says neither that it is
     // in manual nor that its order is gone.
     tick(&mut r);
@@ -278,4 +278,68 @@ fn the_person_of_the_roster_takes_the_robot_over_and_gives_it_back() {
     send(&mut r, &order("o1", 0, &way()));
     ticks_until(&mut r, "done", Robot::idle);
     assert!(near(&r, 20.0, 5.0) && r.taken_over > 2);
+}
+
+#[test]
+fn a_key_turned_back_before_the_order_is_cleared_shows_the_mode_that_clears_it() {
+    let mut nodes = way();
+    nodes[0]["actions"] = json!([action("pick", "pick", "HARD")]);
+    let plain = way();
+    for picking in [false, true] {
+        let mut r = robot("transfer_s = 1.0");
+        send(
+            &mut r,
+            &order("o1", 0, if picking { &nodes } else { &plain }),
+        );
+        until(&mut r, "under way", |r| {
+            r.x > 4.0 || picking && status_of(r, "pick") == "RUNNING"
+        });
+        r.take_over(Manual);
+        tick(&mut r);
+        r.give_back();
+        assert_eq!(mode(&r), Automatic, "its order is not cleared yet");
+        assert!(!r.takes_orders());
+        ticks_until(&mut r, "in manual", |r| mode(r) == Manual);
+        assert!(r.idle() && r.loads.len() == usize::from(picking));
+        tick(&mut r);
+        assert_eq!(mode(&r), Automatic);
+        let at = r.x;
+        pass(&mut r, 5.0);
+        assert!(near(&r, at, 0.0), "it has nothing left to do");
+    }
+}
+
+#[test]
+fn a_robot_given_back_as_it_is_driven_stands_there() {
+    for to in [Intervened, Manual] {
+        let mut r = taken_over("", &way(), to);
+        r.drive_to(Place {
+            x: 9.0,
+            y: 0.0,
+            theta: None,
+        });
+        until(&mut r, "half way there", |r| r.x > 7.0);
+        r.give_back();
+        assert!(!r.is_being_driven() && r.stands());
+        let at = r.x;
+        ticks_until(&mut r, "at an end", Robot::idle);
+        assert_eq!(mode(&r), Automatic);
+        match to {
+            Manual => assert!(near(&r, at, 0.0)),
+            _ => assert!(near(&r, 20.0, 5.0)),
+        }
+    }
+}
+
+#[test]
+fn nobody_drives_a_robot_they_did_not_take_over() {
+    let mut r = robot("");
+    r.drive_to(Place {
+        x: 3.0,
+        y: 0.0,
+        theta: None,
+    });
+    assert!(!r.is_being_driven());
+    pass(&mut r, 5.0);
+    assert!(near(&r, 0.0, 0.0));
 }

@@ -1,4 +1,5 @@
 use crate::alarm::{ActiveAlarms, AlarmCode, codes};
+use crate::battery_temperature::{BatteryTemperatureLimits, DANGER_HYSTERESIS_C};
 use crate::mapping::{raise_bms_alarms, raise_contactor_alarms, raise_interlock_alarms};
 use crate::snapshot::{BatteryStatus, ContactorBankStatus};
 use crate::types::{AlarmGrade, VelocityCommand};
@@ -193,7 +194,7 @@ enum ThermalBand {
     Warning,
     /// Temperature in the danger band (danger ≤ t < emergency on the
     /// high side). Entry is immediate; exit applies a
-    /// [`THERMAL_HYSTERESIS_DELTA_C`] margin on the downward transition
+    /// [`DANGER_HYSTERESIS_C`] margin on the downward transition
     /// into `Warning` to suppress flap near the boundary.
     Danger,
     /// Temperature at or above the high emergency threshold, at or
@@ -201,18 +202,6 @@ enum ThermalBand {
     /// sensor value. No hysteresis — immediate fail-safe.
     Emergency,
 }
-
-/// Hysteresis margin (°C) required below the Danger entry threshold
-/// before the latched band drops from `Danger` back to `Warning`.
-///
-/// Applies only to the downward Danger→Warning transition (ADR-005).
-/// Warning entry, Warning exit (downward), and all Emergency transitions
-/// (entry and exit) are immediate.
-///
-/// Chosen as a fixed 2°C margin rather than a percentage of the
-/// threshold because thermal sensor noise is additive (≈ ±1°C typical)
-/// rather than multiplicative.
-const THERMAL_HYSTERESIS_DELTA_C: f64 = 2.0;
 
 // ── SafetyMonitor ─────────────────────────────────────────────────────
 
@@ -245,24 +234,11 @@ pub struct SafetyMonitor {
     battery_danger_threshold: f64,
     /// `SoC` below which an Emergency alarm is raised.
     battery_emergency_threshold: f64,
-    /// Cell/pack temperature (°C) at or above which a Warning alarm is
-    /// raised (ADR-005). Defaults to `50.0`; battery-model specific values
-    /// are expected to be configured via
-    /// [`set_thermal_thresholds`](Self::set_thermal_thresholds).
-    thermal_warning_c: f64,
-    /// Cell/pack temperature (°C) at or above which a Danger alarm is
-    /// raised. Default `55.0`.
-    thermal_danger_c: f64,
-    /// Cell/pack temperature (°C) at or above which an Emergency alarm
-    /// is raised (high side). Default `60.0`.
-    thermal_emergency_c: f64,
-    /// Cell/pack temperature (°C) at or below which an Emergency alarm
-    /// is raised (low side — sub-zero / below safe charge window).
-    /// Default `-10.0`.
-    thermal_low_emergency_c: f64,
+    /// The cell temperatures the thermal alarms are raised at. See ADR-005.
+    temperature: BatteryTemperatureLimits,
     /// Latched thermal band — retained across ticks so that the
     /// Danger→Warning downward transition can apply
-    /// [`THERMAL_HYSTERESIS_DELTA_C`] without flapping at the boundary.
+    /// [`DANGER_HYSTERESIS_C`] without flapping at the boundary.
     thermal_band: ThermalBand,
     /// Whether software E-Stop is currently active (latched).
     estop_active: bool,
@@ -294,10 +270,7 @@ impl SafetyMonitor {
             battery_warning_threshold: 0.15,
             battery_danger_threshold: 0.08,
             battery_emergency_threshold: 0.03,
-            thermal_warning_c: 50.0,
-            thermal_danger_c: 55.0,
-            thermal_emergency_c: 60.0,
-            thermal_low_emergency_c: -10.0,
+            temperature: BatteryTemperatureLimits::DEFAULT,
             thermal_band: ThermalBand::Healthy,
             estop_active: false,
             critical_fault: false,
@@ -382,81 +355,11 @@ impl SafetyMonitor {
         Ok(())
     }
 
-    /// Current thermal thresholds (°C):
-    /// `(warning, danger, emergency, low_emergency)`.
-    ///
-    /// Matches the axes exposed by
-    /// [`set_thermal_thresholds`](Self::set_thermal_thresholds).
-    #[must_use]
-    pub fn thermal_thresholds(&self) -> (f64, f64, f64, f64) {
-        (
-            self.thermal_warning_c,
-            self.thermal_danger_c,
-            self.thermal_emergency_c,
-            self.thermal_low_emergency_c,
-        )
-    }
-
-    /// Set thermal thresholds (°C) for the thermal classifier.
-    ///
-    /// Defaults follow generic Li-ion / NMC practice (Warning 50 / Danger
-    /// 55 / Emergency 60 / Low Emergency -10). Battery chemistry varies
-    /// (`LiFePO4`, LTO, NMC, solid-state, …) so this is expected to be
-    /// surfaced via UI and tuned per deployment / per battery profile.
-    ///
-    /// Must satisfy all of the following:
-    ///
-    /// - `low_emergency < warning < danger < emergency` (strict ordering
-    ///   of the three-stage high ladder plus the low sentinel).
-    /// - `danger − warning ≥ THERMAL_HYSTERESIS_DELTA_C` — otherwise the
-    ///   Danger recovery exit (`danger − THERMAL_HYSTERESIS_DELTA_C`)
-    ///   would sit at or below the Warning entry, leaving the latch
-    ///   unable to drop from Danger in a range the classifier would
-    ///   otherwise call Warning.
-    /// - No threshold may be `NaN` or non-finite.
-    ///
-    /// On success also clears the latched thermal band so the next
-    /// [`check`](Self::check) re-evaluates against the new thresholds cleanly.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Err(&'static str)` describing the first violated invariant:
-    /// - any threshold is `NaN` or infinite,
-    /// - strict ordering `low_emergency < warning < danger < emergency` is broken,
-    /// - `danger − warning < THERMAL_HYSTERESIS_DELTA_C` (hysteresis gap violated).
-    pub fn set_thermal_thresholds(
-        &mut self,
-        warning: f64,
-        danger: f64,
-        emergency: f64,
-        low_emergency: f64,
-    ) -> Result<(), &'static str> {
-        if !warning.is_finite()
-            || !danger.is_finite()
-            || !emergency.is_finite()
-            || !low_emergency.is_finite()
-        {
-            return Err("thermal thresholds must be finite (no NaN / Inf)");
-        }
-        if !(low_emergency < warning && warning < danger && danger < emergency) {
-            return Err(
-                "must satisfy: low_emergency < warning < danger < emergency (°C, strict ordering)",
-            );
-        }
-        if danger - warning < THERMAL_HYSTERESIS_DELTA_C {
-            return Err(
-                "danger - warning must be >= THERMAL_HYSTERESIS_DELTA_C (2.0 °C) so the \
-                 Danger recovery exit stays above the Warning entry",
-            );
-        }
-        self.thermal_warning_c = warning;
-        self.thermal_danger_c = danger;
-        self.thermal_emergency_c = emergency;
-        self.thermal_low_emergency_c = low_emergency;
-        // Discard stale hysteresis — old-threshold bands are not
-        // comparable with new-threshold bands.
+    /// Raises the thermal alarms at `limits` from now on. The band latched by the old ones
+    /// is let go, and the next [`check`](Self::check) judges the temperature afresh.
+    pub fn set_battery_temperature(&mut self, limits: BatteryTemperatureLimits) {
+        self.temperature = limits;
         self.thermal_band = ThermalBand::Healthy;
-        Ok(())
     }
 
     /// Whether software E-Stop is currently latched active.
@@ -692,6 +595,7 @@ impl SafetyMonitor {
     /// `BmsProtectionFlags::COMMUNICATION_LOST` (→ Danger).
     fn classify_thermal(&mut self, max_cell_temp_c: f32) -> Option<AlarmCode> {
         let temp = f64::from(max_cell_temp_c);
+        let limits = self.temperature;
 
         if !temp.is_finite() {
             self.thermal_band = ThermalBand::Emergency;
@@ -702,11 +606,11 @@ impl SafetyMonitor {
         // low-side emergency sentinel. Most-severe first on the high
         // side so that the `if` chain short-circuits correctly when
         // thresholds are close to each other.
-        let pure = if temp >= self.thermal_emergency_c || temp <= self.thermal_low_emergency_c {
+        let pure = if temp >= limits.emergency_c() || temp <= limits.low_c() {
             ThermalBand::Emergency
-        } else if temp >= self.thermal_danger_c {
+        } else if temp >= limits.danger_c() {
             ThermalBand::Danger
-        } else if temp >= self.thermal_warning_c {
+        } else if temp >= limits.warning_c() {
             ThermalBand::Warning
         } else {
             ThermalBand::Healthy
@@ -715,11 +619,11 @@ impl SafetyMonitor {
         // Hysteresis applies only on the downward Danger → Warning
         // transition. Emergency entry/exit and Warning entry/exit are
         // immediate. The latched band sticks at Danger until the
-        // temperature drops by `THERMAL_HYSTERESIS_DELTA_C` below the
+        // temperature drops by `DANGER_HYSTERESIS_C` below the
         // Danger entry.
         let next = match (self.thermal_band, pure) {
             (ThermalBand::Danger, ThermalBand::Warning | ThermalBand::Healthy)
-                if temp > self.thermal_danger_c - THERMAL_HYSTERESIS_DELTA_C =>
+                if temp > limits.danger_c() - DANGER_HYSTERESIS_C =>
             {
                 ThermalBand::Danger
             }
@@ -731,7 +635,7 @@ impl SafetyMonitor {
             ThermalBand::Healthy => None,
             ThermalBand::Warning => Some(codes::BATTERY_TEMP_WARNING),
             ThermalBand::Danger => Some(codes::BATTERY_TEMP_DANGER),
-            ThermalBand::Emergency if temp <= self.thermal_low_emergency_c => {
+            ThermalBand::Emergency if temp <= limits.low_c() => {
                 Some(codes::BATTERY_TEMP_LOW_EMERGENCY)
             }
             ThermalBand::Emergency => Some(codes::BATTERY_TEMP_HIGH_EMERGENCY),
@@ -1531,7 +1435,7 @@ mod tests {
         );
         assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
         // Step 2: drop to 54 °C (danger − 1 °C, within the 2 °C
-        // hysteresis window of `danger - THERMAL_HYSTERESIS_DELTA_C =
+        // hysteresis window of `danger - DANGER_HYSTERESIS_C =
         // 53.0`). Pure band would be Warning, but the latch must
         // sustain Danger.
         assert_eq!(
@@ -1548,7 +1452,7 @@ mod tests {
         let _ = monitor.check(&battery_with_temp(57.0), &healthy_bank(), false);
         assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
         // Step 2: drop to 52 °C — below `danger (55) -
-        // THERMAL_HYSTERESIS_DELTA_C (2)` = 53, so the latch must
+        // DANGER_HYSTERESIS_C (2)` = 53, so the latch must
         // release to Warning (52 is still ≥ warning=50).
         assert_eq!(
             monitor.check(&battery_with_temp(52.0), &healthy_bank(), false),
@@ -1612,81 +1516,16 @@ mod tests {
     }
 
     #[test]
-    fn set_thermal_thresholds_accepts_lifepo4_profile() {
+    fn new_temperature_limits_let_go_of_the_band_latched_by_the_old_ones() {
         let mut monitor = SafetyMonitor::new();
-        // LiFePO4 typically tolerates higher temperatures than NMC —
-        // test fixture only; actual profile values belong to UI config.
-        monitor
-            .set_thermal_thresholds(55.0, 60.0, 65.0, -20.0)
-            .expect("LiFePO4-style thresholds are monotonic with 5 °C gaps");
-        assert_eq!(monitor.thermal_thresholds(), (55.0, 60.0, 65.0, -20.0));
-        // 57 °C is still Warning under the new thresholds (was Danger
-        // under defaults) — confirms the runtime reconfiguration took
-        // effect.
+        let _ = monitor.check(&battery_with_temp(57.0), &healthy_bank(), false);
+        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
+        let limits = BatteryTemperatureLimits::new(55.0, 60.0, 65.0, -20.0).expect("in order");
+        monitor.set_battery_temperature(limits);
+        assert_eq!(monitor.thermal_band(), ThermalBand::Healthy);
         assert_eq!(
             monitor.check(&battery_with_temp(57.0), &healthy_bank(), false),
             Some(AlarmGrade::Warning),
         );
-    }
-
-    #[test]
-    fn set_thermal_thresholds_rejects_non_monotonic() {
-        let mut monitor = SafetyMonitor::new();
-        // warning ≥ danger breaks strict ordering.
-        assert!(
-            monitor
-                .set_thermal_thresholds(55.0, 55.0, 60.0, -10.0)
-                .is_err()
-        );
-        // low_emergency ≥ warning breaks ordering.
-        assert!(
-            monitor
-                .set_thermal_thresholds(50.0, 55.0, 60.0, 60.0)
-                .is_err()
-        );
-        // Original defaults must still be intact after failed calls.
-        assert_eq!(monitor.thermal_thresholds(), (50.0, 55.0, 60.0, -10.0));
-    }
-
-    #[test]
-    fn set_thermal_thresholds_rejects_narrow_hysteresis_gap() {
-        let mut monitor = SafetyMonitor::new();
-        // danger − warning = 1 °C < THERMAL_HYSTERESIS_DELTA_C (2 °C)
-        // would leave the Danger recovery exit at or below the Warning
-        // entry, blocking the downward transition.
-        assert!(
-            monitor
-                .set_thermal_thresholds(54.0, 55.0, 60.0, -10.0)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn set_thermal_thresholds_rejects_nan_and_inf() {
-        let mut monitor = SafetyMonitor::new();
-        assert!(
-            monitor
-                .set_thermal_thresholds(f64::NAN, 55.0, 60.0, -10.0)
-                .is_err()
-        );
-        assert!(
-            monitor
-                .set_thermal_thresholds(50.0, 55.0, f64::INFINITY, -10.0)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn set_thermal_thresholds_clears_latched_band() {
-        let mut monitor = SafetyMonitor::new();
-        // Latch Danger first.
-        let _ = monitor.check(&battery_with_temp(57.0), &healthy_bank(), false);
-        assert_eq!(monitor.thermal_band(), ThermalBand::Danger);
-        // Reconfiguration must reset the latch so stale hysteresis
-        // state does not carry across threshold semantics.
-        monitor
-            .set_thermal_thresholds(55.0, 60.0, 65.0, -20.0)
-            .expect("valid thresholds");
-        assert_eq!(monitor.thermal_band(), ThermalBand::Healthy);
     }
 }

@@ -12,8 +12,8 @@ use prost::Message as _;
 use uuid::Uuid;
 
 use crate::{
-    CountersReplies, DispatchAcks, FailureGate, announce_from_pb, counters_from_pb, from_pb_state,
-    pb, settings_report_from_pb,
+    CountersReplies, DispatchAcks, FailureGate, PoseReplies, announce_from_pb, counters_from_pb,
+    from_pb_state, pb, settings_report_from_pb,
 };
 
 /// Decodes one robot's reports and passes them to its [`ReportStreams`].
@@ -31,6 +31,7 @@ pub struct RobotReports {
     announce: mpsc::Sender<RobotAnnounce>,
     counters: mpsc::Sender<RobotCounters>,
     counters_replies: CountersReplies,
+    pose_replies: PoseReplies,
     settings: mpsc::Sender<RobotSettingsReport>,
 }
 
@@ -47,6 +48,8 @@ pub struct ReportStreams {
     pub counters: mpsc::Receiver<RobotCounters>,
     /// Hands each counters reply to the command it answers.
     pub(crate) counters_replies: CountersReplies,
+    /// Sends the robot where it stands, and hands its answer to the place given last.
+    pub pose_replies: PoseReplies,
     /// What the robot makes of the settings it was handed.
     pub settings: mpsc::Receiver<RobotSettingsReport>,
 }
@@ -78,6 +81,7 @@ impl RobotReports {
         let (settings, settings_reports) = mpsc::channel();
         let acks = DispatchAcks::default();
         let counters_replies = CountersReplies::default();
+        let pose_replies = PoseReplies::default();
         let reports = Self {
             robot_id,
             state,
@@ -88,6 +92,7 @@ impl RobotReports {
             announce,
             counters,
             counters_replies: counters_replies.clone(),
+            pose_replies: pose_replies.clone(),
             settings,
         };
         let streams = ReportStreams {
@@ -98,6 +103,7 @@ impl RobotReports {
             announce: announces,
             counters: counter_rows,
             counters_replies,
+            pose_replies,
             settings: settings_reports,
         };
         (reports, streams)
@@ -130,7 +136,9 @@ impl RobotReports {
                 }
             }
             "interrupt_ack" => {
-                if let Ok(ack) = pb::InterruptAck::decode(payload) {
+                if let Ok(ack) = pb::InterruptAck::decode(payload)
+                    && !self.pose_replies.deliver(&ack)
+                {
                     let _ = self.interrupt_ack.send(ack);
                 }
             }

@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use probe_host_interface::{HostInterfacePort, HostOrderState, OrderStatusReport};
+use probe_host_interface::{HostInterfacePort, HostOrderState, HostWithdrawal, OrderStatusReport};
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
@@ -329,6 +329,26 @@ pub async fn unreadable(ledger: &Ledger) -> Result<Vec<UnreadableOrder>, sqlx::E
         .collect())
 }
 
+/// SQL: the last refusal of a withdrawal of the order `o`, or NULL. `$1` is
+/// [`EVENT_ORDER_STATUS`].
+const LAST_REFUSAL: &str = "(SELECT r.body->'cancel_refusal' FROM ledger.order_events r \
+     WHERE r.order_id = o.order_id AND r.kind = $1 AND r.body ? 'cancel_refusal' \
+     ORDER BY r.seq DESC LIMIT 1)";
+
+/// [`report_of`] an order's latest status, which carries the last refusal of a
+/// withdrawal of the order (`refused`) where it is not one itself, as the status
+/// kept in memory does.
+fn latest_report_of(
+    order_id: Uuid,
+    mut body: serde_json::Value,
+    refused: Option<serde_json::Value>,
+) -> Option<OrderStatusReport> {
+    if let (Some(refused), Some(body)) = (refused, body.as_object_mut()) {
+        body.entry("cancel_refusal").or_insert(refused);
+    }
+    report_of(order_id, body)
+}
+
 /// A report stored as an event body, or `None` (logged) if it does not parse.
 fn report_of(order_id: Uuid, body: serde_json::Value) -> Option<OrderStatusReport> {
     serde_json::from_value(body)
@@ -354,6 +374,13 @@ pub async fn announce(
     ledger: &Ledger,
     host: &mut QueuedHost,
 ) -> Result<(usize, usize), sqlx::Error> {
+    type Current = (
+        Uuid,
+        String,
+        Option<i64>,
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+    );
     let pool = ledger.pool();
     let host_system = snake_name(&host.system());
 
@@ -378,25 +405,25 @@ pub async fn announce(
         }
     }
 
-    let current: Vec<(Uuid, String, Option<i64>, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT o.order_id, o.external_id, e.seq, e.body \
+    let current: Vec<Current> = sqlx::query_as(&format!(
+        "SELECT o.order_id, o.external_id, e.seq, e.body, {LAST_REFUSAL} \
            FROM ledger.orders o \
            LEFT JOIN LATERAL (SELECT e.seq, e.body FROM ledger.order_events e \
-                               WHERE e.order_id = o.order_id AND e.kind = $2 \
+                               WHERE e.order_id = o.order_id AND e.kind = $1 \
                                ORDER BY e.seq DESC LIMIT 1) e ON true \
-          WHERE o.host_system = $1 AND (o.finished_at IS NULL OR o.order_id = ANY($3)) \
+          WHERE o.host_system = $2 AND (o.finished_at IS NULL OR o.order_id = ANY($3)) \
           ORDER BY o.received_at, o.order_id",
-    )
-    .bind(&host_system)
+    ))
     .bind(EVENT_ORDER_STATUS)
+    .bind(&host_system)
     .bind(&touched)
     .fetch_all(pool)
     .await?;
     let mut announced = 0;
     let mut received = Vec::new();
-    for (order_id, external_id, seq, body) in current {
+    for (order_id, external_id, seq, body, refused) in current {
         if let (Some(seq), Some(body)) = (seq, body) {
-            if let Some(report) = report_of(order_id, body) {
+            if let Some(report) = latest_report_of(order_id, body, refused) {
                 committed.push((seq, report));
                 announced += 1;
             }
@@ -443,34 +470,44 @@ pub async fn status_of(
     host_system: &str,
     external_id: &str,
 ) -> Result<Option<Published>, sqlx::Error> {
-    let row: Option<(Uuid, Option<i64>, Option<serde_json::Value>)> = sqlx::query_as(
-        "SELECT o.order_id, e.seq, e.body \
+    type Row = (
+        Uuid,
+        Option<i64>,
+        Option<serde_json::Value>,
+        Option<serde_json::Value>,
+    );
+    let row: Option<Row> = sqlx::query_as(&format!(
+        "SELECT o.order_id, e.seq, e.body, {LAST_REFUSAL} \
            FROM ledger.orders o \
            LEFT JOIN LATERAL (SELECT e.seq, e.body FROM ledger.order_events e \
-                               WHERE e.order_id = o.order_id AND e.kind = $3 \
+                               WHERE e.order_id = o.order_id AND e.kind = $1 \
                                ORDER BY e.seq DESC LIMIT 1) e ON true \
-          WHERE o.host_system = $1 AND o.external_id = $2 \
+          WHERE o.host_system = $2 AND o.external_id = $3 \
             AND (o.finished_at IS NULL \
                  OR o.finished_at >= now() - make_interval(days => $4)) \
           ORDER BY (o.state <> 'rejected') DESC, o.received_at DESC \
           LIMIT 1",
-    )
+    ))
+    .bind(EVENT_ORDER_STATUS)
     .bind(host_system)
     .bind(external_id)
-    .bind(EVENT_ORDER_STATUS)
     .bind(ledger.retention_arg())
     .fetch_optional(ledger.pool())
     .await?;
-    Ok(row.and_then(|(order_id, seq, body)| match (seq, body) {
-        (Some(seq), Some(body)) => report_of(order_id, body).map(|report| Published {
-            report,
-            seq: Some(seq),
+    Ok(
+        row.and_then(|(order_id, seq, body, refused)| match (seq, body) {
+            (Some(seq), Some(body)) => {
+                latest_report_of(order_id, body, refused).map(|report| Published {
+                    report,
+                    seq: Some(seq),
+                })
+            }
+            _ => Some(Published {
+                report: OrderStatusReport::new(external_id, order_id, HostOrderState::Received, 0),
+                seq: None,
+            }),
         }),
-        _ => Some(Published {
-            report: OrderStatusReport::new(external_id, order_id, HostOrderState::Received, 0),
-            seq: None,
-        }),
-    }))
+    )
 }
 
 /// Whether a status stream may resume after event `seq`: the ledger still holds
@@ -552,7 +589,7 @@ pub async fn restore_at_boot(
 ) -> Result<Restored, sqlx::Error> {
     let system = snake_name(&host.system());
     let (snapshot, unreadable) = load(ledger, &system).await?;
-    let requests = ledger.pending_withdrawal_requests(&system).await?;
+    let requests = snapshot.withdrawals.clone();
     let mut restored = counted(&snapshot, unreadable);
     runtime.restore(snapshot);
     host.withdrawn_before(requests);
@@ -561,18 +598,21 @@ pub async fn restore_at_boot(
 }
 
 /// One attempt of the late restore. `handed` holds the withdrawals an earlier
-/// attempt already gave the tick loop: a tick may have carried one out by
-/// putting the order on hold, and asking again would end that hold.
+/// attempt already gave the tick loop: a tick may have judged one by now, and
+/// asking again would end the hold it put the order on, or judge anew what was
+/// refused.
 async fn restore_through(
     ledger: &Ledger,
     commands: &mpsc::Sender<ServerCommand>,
     host: &mut QueuedHost,
-    handed: &mut HashSet<String>,
+    handed: &mut HashSet<HostWithdrawal>,
 ) -> Result<Restored, RestoreError> {
     let system = snake_name(&host.system());
     let (mut snapshot, unreadable) = load(ledger, &system).await?;
-    let requests = ledger.pending_withdrawal_requests(&system).await?;
-    snapshot.withdrawals.retain(|id| !handed.contains(id));
+    let requests = snapshot.withdrawals.clone();
+    snapshot
+        .withdrawals
+        .retain(|request| !handed.contains(request));
     let withdrawals = snapshot.withdrawals.clone();
     let mut restored = counted(&snapshot, unreadable);
     let (reply, applied) = oneshot::channel();

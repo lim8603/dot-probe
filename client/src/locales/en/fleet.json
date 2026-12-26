@@ -3,13 +3,16 @@
   "seed": {
     "rewindBlocked": "The initial pose cannot be set during rewind",
     "title": "Initial pose",
-    "assign": "Set initial pose",
-    "reassign": "Move initial pose",
+    "stored": "Initial pose on screen",
+    "storedHint": "Where the map draws the robot until it reports its position. It is not sent to the robot.",
+    "place": "Place on the map",
+    "replace": "Place again",
     "clear": "Clear",
     "cancel": "Cancel",
     "hint": {
       "position": "{{robot}} — click where the robot stands",
-      "heading": "{{robot}} — click the direction it faces"
+      "heading": "{{robot}} — click the direction it faces",
+      "review": "{{robot}} — check position and heading"
     },
     "error": {
       "unregistered": "No baseline-data robot matches {{robot}}. Register the robot before setting an initial pose.",
@@ -924,6 +927,42 @@
     "Working": "Working",
     "paused": "Held"
   },
+  "poseSend": {
+    "action": "Send position",
+    "send": "Send",
+    "retake": "Place again",
+    "moving": "Driving · may refuse",
+    "failed": "Not sent · {{reason}}",
+    "rewindBlocked": "Not available during rewind",
+    "blocked": {
+      "pose_not_supported": "Not supported · localize at the robot",
+      "offline": "Offline",
+      "unsaid": "Not available now"
+    },
+    "stage": {
+      "sent": "Position sent · waiting",
+      "working": "Localizing",
+      "finding": "Finding position",
+      "lost": "Not localized · check the robot",
+      "found": "Localized",
+      "refused": "Position refused",
+      "noAnswer": "No answer · send again"
+    },
+    "answer": {
+      "taken": "Taken",
+      "refused": "Refused",
+      "noAnswer": "No answer"
+    },
+    "refusal": {
+      "pose_too_far": "Too far off",
+      "pose_too_far_by": "{{m}} m · {{deg}}° off",
+      "pose_other_map": "Other map",
+      "pose_while_driving": "Driving",
+      "pose_not_supported": "Not supported",
+      "pose_invalid": "Invalid value",
+      "unsaid": "No reason given"
+    }
+  },
   "estop": {
     "Manual": "Release at the vehicle",
     "Remote": "Remote release"
@@ -961,6 +1000,8 @@
     "TaskCompleted": "Task completed",
     "TaskFailed": "Task failed",
     "RobotStateUpdated": "Robot state updated",
+    "RobotPoseSent": "Position sent",
+    "RobotPoseAnswered": "Answer to position sent",
     "ZoneEntryGranted": "Zone entry granted",
     "ZoneEntryDenied": "Zone entry denied",
     "AlarmRaised": "Alarm raised",

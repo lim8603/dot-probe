@@ -20,13 +20,14 @@ use std::time::{Duration, Instant};
 
 use probe_fleet_interface_vda5050::link::PAUSED_AT_ROBOT;
 use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind};
+use probe_vda_robot::message::OperatingMode;
 use probe_world::{RouteLink, RouteNode};
 use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
-use super::vda::{TakenOver, VdaRobot, VdaSpec};
+use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, CLAIM_WINDOW, Cut, Log, Site};
+use super::{Bench, CLAIM_WINDOW, Cut, HOLDS_WHEN_WITHDRAWN, Log, Site};
 use crate::clock;
 use crate::fleet_core::tests::{link, node};
 
@@ -238,6 +239,14 @@ fn goes_round_any(nodes: &[RouteNode], links: &[(String, String)]) -> bool {
     })
 }
 
+/// What becomes of an order withdrawn with its payload aboard: refused, with the robot going
+/// on or waiting where it can stop, the floor having no wait node, or held.
+const POLICIES: [&str; 3] = [
+    "",
+    r#"{"payload_hold": {"on_cancel": "refuse_wait"}}"#,
+    HOLDS_WHEN_WITHDRAWN,
+];
+
 /// How an order stands at the end of a run.
 type Ends = BTreeMap<String, usize>;
 
@@ -263,6 +272,8 @@ struct Play {
 impl Play {
     fn new(dice: &mut Dice) -> Self {
         let log = Log::new();
+        // Off the seed itself, so that it keeps all the rest it had.
+        let policy = POLICIES[usize::try_from(dice.0 % 3).expect("one of three")];
         let (nodes, links) = floor(dice);
         let mut places: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
         dice.shuffle(&mut places);
@@ -294,9 +305,9 @@ impl Play {
                     most_nodes: dice.chance(1, 4).then_some(4),
                     charge: if low { 25.0 } else { 100.0 },
                     taken_over: if i % 2 == 0 {
-                        TakenOver::Manual
+                        OperatingMode::Manual
                     } else {
-                        TakenOver::Intervened
+                        OperatingMode::Intervened
                     },
                     ..VdaSpec::new(names[0], at)
                 };
@@ -337,7 +348,7 @@ impl Play {
         let site = Site {
             nodes,
             links,
-            policy: "",
+            policy,
         };
         let mut bench = Bench::new(site, robots, log);
         bench.chargers.extend(chargers);
@@ -588,6 +599,9 @@ impl Play {
                     *ends.entry(format!("stuck: {codes:?}")).or_default() += 1;
                 }
                 *ends.entry("held".to_owned()).or_default() += held.len();
+                let mut refused = self.bench.asked.keys().cloned().collect::<Vec<_>>();
+                refused.retain(|order| self.bench.is_refused(order));
+                *ends.entry("withdrawal refused".to_owned()).or_default() += refused.len();
                 for told in self.bench.orders.values().flatten() {
                     if told.state.is_final() {
                         *ends.entry(format!("{:?}", told.state)).or_default() += 1;

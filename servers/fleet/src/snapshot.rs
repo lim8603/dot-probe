@@ -255,10 +255,25 @@ pub struct RobotSnapshot {
     /// speed. See ADR-110.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<probe_fleet_interface::LinkSample>,
+    /// Whether the robot can be told where it stands; `None` where only asking it would
+    /// show. The session asks the adapter.
+    #[serde(skip)]
+    pub takes_pose: Option<bool>,
     /// The robot's side of the handover: its announcement and the handover
     /// fields of its latest frame. See ADR-088.
     #[serde(default)]
     pub handover: HandoverInput,
+}
+
+/// Why a robot cannot be told where it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PoseBlock {
+    /// It cannot be told: a person finds its place at the robot.
+    #[serde(rename = "pose_not_supported")]
+    NotSupported,
+    /// The fleet does not hear it.
+    Offline,
 }
 
 impl RobotSnapshot {
@@ -323,6 +338,7 @@ impl RobotSnapshot {
             drive_limits: None,
             field_stand_reach_m: None,
             link: None,
+            takes_pose: None,
             handover: HandoverInput::default(),
         }
     }
@@ -517,6 +533,19 @@ impl RobotSnapshot {
         self.reported_alarms.clone_from(&self.frame_alarms);
         for (alarm, _) in &self.brief_alarms {
             self.reported_alarms.push(alarm.clone());
+        }
+    }
+
+    /// Why the robot cannot be told where it stands now; `None` where it can. Whether it
+    /// is driving is not among them: the robot judges that itself.
+    #[must_use]
+    pub fn pose_blocked(&self) -> Option<PoseBlock> {
+        if self.takes_pose == Some(false) {
+            Some(PoseBlock::NotSupported)
+        } else if self.silent || !self.reported {
+            Some(PoseBlock::Offline)
+        } else {
+            None
         }
     }
 

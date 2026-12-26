@@ -10,6 +10,7 @@ use probe_fleet_interface::{
     TAKEN_OVER,
 };
 use probe_host_interface::HostStepKind;
+use std::collections::BTreeSet;
 
 fn ends(core: &mut FleetCore, mut input: RobotInput, task: Uuid, error: &str) -> RobotInput {
     input.task_events = vec![RobotTaskEvent::TaskFailed {
@@ -210,6 +211,46 @@ fn work_kept_for_a_robot_taken_off_the_roster_goes_to_another() {
     core.robot_taken_off(carrier, 0);
     let decision = core.begin_tick(&[other]);
     assert!(sent(&decision, delivery).is_empty());
+}
+
+/// A robot lets its order go for a person just as the fleet calls that off, and so says
+/// nothing of the cancel. Work the upstream withdrew does not go out again. Work to be sent
+/// round others does, once, as after the cancel it was for.
+#[test]
+fn work_let_go_for_a_person_as_its_cancel_is_out_goes_out_only_if_still_wanted() {
+    let mut core = core_with_world();
+    let host = with_upstream(&mut core, "MES-GONE");
+    let robot = Uuid::new_v4();
+    let free = input(robot, 0.0, 0.0, true);
+    let drive = core.begin_tick(std::slice::from_ref(&free)).dispatches[0].task_uuid;
+    core.confirm_dispatch(drive, robot);
+    core.finish_tick();
+    host.cancel("MES-GONE");
+    let decision = core.begin_tick(&[input(robot, 5.0, 0.0, false)]);
+    assert_eq!(cancelled(&decision, drive), 1);
+    core.finish_tick();
+    let let_go = ends(&mut core, by_hand(robot, 5.0), drive, TAKEN_OVER);
+    core.begin_tick(&[let_go]);
+    core.finish_tick();
+    for _ in 0..3 {
+        let decision = core.begin_tick(std::slice::from_ref(&free));
+        assert!(decision.dispatches.is_empty(), "the upstream withdrew it");
+        core.finish_tick();
+    }
+    let failed = |m: &crate::Mission| m.state() == MissionState::Failed;
+    assert!(!core.missions().iter().any(failed));
+
+    let (mut core, robot, drive) = on_the_way();
+    core.reroute_cancels.insert(drive, BTreeSet::new());
+    let let_go = ends(&mut core, by_hand(robot, 5.0), drive, TAKEN_OVER);
+    core.begin_tick(&[let_go]);
+    core.finish_tick();
+    assert!(
+        !core.cancel_out(drive),
+        "no cancel is left for the next try"
+    );
+    let decision = core.begin_tick(&[input(robot, 10.0, 0.0, true)]);
+    assert_eq!(sent(&decision, drive), [robot]);
 }
 
 /// A robot with work that waits for it stands beside a node, off every way it could set off

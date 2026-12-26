@@ -12,8 +12,8 @@ use std::time::Instant;
 use probe_fleet_interface::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, CountersCommand, CountersReceipt, DispatchReceipt,
-    FleetInterfacePort, Interrupt, RobotCounters, RobotSettingsReport, RobotStateUpdated,
-    RobotTaskEvent, TaskSpec,
+    FleetInterfacePort, Interrupt, PoseGiven, PoseReceipt, RobotCounters, RobotSettingsReport,
+    RobotStateUpdated, RobotTaskEvent, TaskSpec,
 };
 use probe_host_interface::{HostOrder, OrderIntent};
 use uuid::Uuid;
@@ -387,5 +387,13 @@ impl FleetInterfacePort for WatchedPort {
 
     fn send_counters(&mut self, command: &CountersCommand) -> CountersReceipt {
         self.port.send_counters(command)
+    }
+
+    fn takes_pose(&self) -> Option<bool> {
+        self.port.takes_pose()
+    }
+
+    fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
+        self.port.send_pose(given)
     }
 }

@@ -15,8 +15,8 @@ use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
-    CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, RobotCounters,
-    RobotSettingsReport,
+    CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, PoseGiven, PoseReceipt,
+    RobotCounters, RobotSettingsReport,
 };
 use prost::Message as _;
 use rumqttd::local::{LinkRx, LinkTx};
@@ -24,11 +24,11 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    CountersReplies, DispatchAcks, RobotReports, ack_topic, announce_topic, await_interrupt_ack,
-    awaits_ack, cmd_topic, counters_cmd_topic, counters_reply_topic, counters_topic,
-    drop_unawaited_acks, event_topic, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic,
-    not_in_contract, pb, settings_topic, state_topic, sync_to_pb, sync_topic, take_once, tenant,
-    to_pb_dispatch, to_pb_interrupt,
+    CountersReplies, DispatchAcks, PoseReplies, RobotReports, ack_topic, announce_topic,
+    await_interrupt_ack, awaits_ack, cmd_topic, counters_cmd_topic, counters_reply_topic,
+    counters_topic, drop_unawaited_acks, event_topic, init_to_pb, init_topic, interrupt_ack_topic,
+    interrupt_topic, not_in_contract, pb, settings_topic, state_topic, sync_to_pb, sync_topic,
+    take_once, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -158,6 +158,7 @@ impl ConduitHub {
             announce_rx: Mutex::new(Some(streams.announce)),
             counters_rx: Mutex::new(Some(streams.counters)),
             counters_replies: streams.counters_replies,
+            pose_replies: streams.pose_replies,
             settings_rx: Mutex::new(Some(streams.settings)),
         })
     }
@@ -234,6 +235,7 @@ pub struct HubConduitAdapter {
     counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
     /// Counters replies the hub routes here, handed to the command each answers.
     counters_replies: CountersReplies,
+    pose_replies: PoseReplies,
     settings_rx: Mutex<Option<mpsc::Receiver<RobotSettingsReport>>>,
 }
 
@@ -319,6 +321,20 @@ impl FleetInterfacePort for HubConduitAdapter {
         self.counters_replies.send(command, |payload| {
             hub.tx()
                 .publish(counters_cmd_topic(robot_id), payload)
+                .map(|_| ())
+                .map_err(link_lost)
+        })
+    }
+
+    fn takes_pose(&self) -> Option<bool> {
+        None
+    }
+
+    fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
+        let (hub, robot_id) = (&self.hub, self.robot_id);
+        self.pose_replies.send(given, |request| {
+            hub.tx()
+                .publish(interrupt_topic(robot_id), request.encode_to_vec())
                 .map(|_| ())
                 .map_err(link_lost)
         })

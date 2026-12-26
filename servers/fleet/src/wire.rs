@@ -26,8 +26,9 @@ use uuid::Uuid;
 use probe_event::ProbeEvent;
 use probe_fleet_interface::SelfCheck;
 
+use crate::fleet_core::{PoseRequest, PoseRequestState};
 use crate::readiness::{Input, Readiness};
-use crate::snapshot::{NotReady, RobotSnapshot};
+use crate::snapshot::{NotReady, PoseBlock, RobotSnapshot};
 
 /// What a robot is doing, as the console roster groups it.
 ///
@@ -207,6 +208,84 @@ pub struct RobotLive {
     /// Why the fleet gives the robot no new work, for its detail. `None` only
     /// on rewind frames recorded before this field existed. See ADR-088.
     pub intake: Option<IntakeLive>,
+    /// The place a person last sent the robot (`POST /robots/{id}/pose`) and how that
+    /// went; `None` where none was sent since the fleet started. See ADR-011.
+    pub pose_request: Option<PoseRequestLive>,
+    /// Why the robot cannot be sent a place now; `None` where it can. That it is driving
+    /// is not among them: the robot refuses then.
+    pub pose_blocked: Option<PoseBlock>,
+}
+
+/// A place a person sent a robot, and what the robot said to it. Times are Unix ms by the
+/// clock of the frame's `wall_time_ms`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct PoseRequestLive {
+    /// As `POST /robots/{id}/pose` answered it.
+    pub request_id: Uuid,
+    /// m.
+    pub x: f64,
+    /// m.
+    pub y: f64,
+    /// rad.
+    pub theta: f64,
+    /// User id of who sent it.
+    pub by: String,
+    /// When it was sent.
+    pub sent_ms: u64,
+    /// When the robot took or refused it; `None` until then, and where it never answered.
+    pub answered_ms: Option<u64>,
+    /// Where it stands.
+    pub state: PoseRequestState,
+    /// Why the robot refused: `pose_too_far`, `pose_other_map`, `pose_while_driving`,
+    /// `pose_not_supported` or `pose_invalid`. `None` where it did not, or says it only in
+    /// `robot_text`.
+    pub refusal: Option<String>,
+    /// How far the place is from where the robot measures itself, mm; with
+    /// `pose_too_far`, where the robot says it.
+    pub off_mm: Option<u32>,
+    /// How far its heading is from the robot's, mrad; likewise.
+    pub off_mrad: Option<u32>,
+    /// What the robot wrote as it refused, in its own words.
+    pub robot_text: Option<String>,
+}
+
+impl From<&PoseRequest> for PoseRequestLive {
+    fn from(request: &PoseRequest) -> Self {
+        let refused = &request.refused;
+        Self {
+            request_id: request.id,
+            x: request.x,
+            y: request.y,
+            theta: request.theta,
+            by: request.by.clone(),
+            sent_ms: request.sent_ms,
+            answered_ms: request.answered_ms,
+            state: request.state,
+            refusal: refused.refusal.map(|refusal| refusal.code().to_owned()),
+            off_mm: refused.off.map(|off| off.mm),
+            off_mrad: refused.off.map(|off| off.mrad),
+            robot_text: refused.text.clone(),
+        }
+    }
+}
+
+/// `POST /robots/{id}/pose` body: where a person says the robot stands, on the map of the
+/// layout in force.
+#[derive(Clone, Copy, Debug, serde::Deserialize, ToSchema)]
+pub struct SendRobotPose {
+    /// m.
+    pub x: f64,
+    /// m.
+    pub y: f64,
+    /// rad.
+    pub theta: f64,
+}
+
+/// Answer to `POST /robots/{id}/pose`: the request the robot's frame follows from now on.
+#[derive(Clone, Copy, Debug, serde::Serialize, ToSchema)]
+pub struct RobotPoseSent {
+    /// The request.
+    pub request_id: Uuid,
 }
 
 /// What keeps new work from a robot, as the fleet judges its intake.
@@ -543,6 +622,8 @@ impl RobotLive {
                     .as_ref()
                     .map(|announce| announce.contract_version),
             }),
+            pose_request: None,
+            pose_blocked: snapshot.pose_blocked(),
         }
     }
 
@@ -647,6 +728,14 @@ impl RobotLive {
     #[must_use]
     pub fn with_redirect(mut self, redirect: Option<RedirectLive>) -> Self {
         self.redirect = redirect;
+        self
+    }
+
+    /// Attach the place last sent the robot. Builder form for the reason
+    /// [`with_payload_aboard`](Self::with_payload_aboard) is one.
+    #[must_use]
+    pub fn with_pose_request(mut self, request: Option<&PoseRequest>) -> Self {
+        self.pose_request = request.map(Into::into);
         self
     }
 
@@ -761,7 +850,8 @@ pub struct FleetEvent {
     /// code of an `AlarmRaised` frame, or the mission name's code of a mission
     /// frame.
     pub code: Option<String>,
-    /// Values the code is filled with; `None` when it has none.
+    /// Values the code, or an event with no code the kind, is filled with; `None` when it
+    /// has none.
     pub params: Option<BTreeMap<String, String>>,
 }
 
@@ -836,6 +926,49 @@ impl FleetEvent {
             ProbeEvent::RobotStateUpdated { robot_id, .. } => {
                 frame.category = EventCategory::Robot;
                 frame.robot_id = Some(robot_id.clone());
+            }
+
+            ProbeEvent::RobotPoseSent {
+                robot_id,
+                request_id,
+                by,
+                role,
+                x,
+                y,
+                theta,
+                ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.params = Some(params_of([
+                    ("request_id", Some(request_id.clone())),
+                    ("by", Some(by.clone())),
+                    ("role", Some(role.clone())),
+                    ("x", Some(format!("{x:.3}"))),
+                    ("y", Some(format!("{y:.3}"))),
+                    ("theta", Some(format!("{theta:.3}"))),
+                ]));
+            }
+            ProbeEvent::RobotPoseAnswered {
+                robot_id,
+                request_id,
+                state,
+                refusal,
+                off_mm,
+                off_mrad,
+                text,
+                ..
+            } => {
+                frame.category = EventCategory::Robot;
+                frame.robot_id = Some(robot_id.clone());
+                frame.detail.clone_from(text);
+                frame.params = Some(params_of([
+                    ("request_id", Some(request_id.clone())),
+                    ("state", Some(state.clone())),
+                    ("refusal", refusal.clone()),
+                    ("off_mm", off_mm.map(|mm| mm.to_string())),
+                    ("off_mrad", off_mrad.map(|mrad| mrad.to_string())),
+                ]));
             }
 
             ProbeEvent::ZoneEntryGranted {
@@ -947,6 +1080,14 @@ impl FleetEvent {
     }
 }
 
+/// The values an event is told with, those it has.
+fn params_of<const N: usize>(values: [(&str, Option<String>); N]) -> BTreeMap<String, String> {
+    let values = values.into_iter();
+    values
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+        .collect()
+}
+
 /// One active mission, as the console's mission lane lists it.
 #[derive(Clone, Debug, serde::Serialize, ToSchema)]
 pub struct MissionLive {
@@ -1005,6 +1146,10 @@ pub struct OrderLive {
     /// `Cancelled`. Whether missions were already out changes what the operator
     /// should go and check.
     pub cancel_kind: Option<String>,
+    /// The last withdrawal by the upstream that the fleet refused, the payload being, or
+    /// maybe being, aboard a robot. Absent when none was. It stays once the order has ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_refusal: Option<crate::order::CancelRefused>,
 }
 
 /// One zone's live occupancy for the console's occupancy colouring. Only zones
@@ -2586,6 +2731,84 @@ mod tests {
         let live = RobotLive::from_snapshot(&snap, None, false);
         assert_eq!(live.battery, Some(0.05));
         assert_eq!(live.status, RobotStatus::Ready);
+    }
+
+    /// The history tells a place sent and its answer by the names the contract gives them,
+    /// and leaves out what there is none of; the robot's own words are its detail.
+    #[test]
+    fn a_place_sent_and_its_answer_are_told_by_their_values() {
+        let envelope = || {
+            let at = probe_event::SimTime::from_ms(1);
+            probe_event::EventEnvelope::new(at, "fleet")
+        };
+        let sent = FleetEvent::from_event(&ProbeEvent::RobotPoseSent {
+            envelope: envelope(),
+            robot_id: "R1".into(),
+            request_id: "q".into(),
+            by: "u".into(),
+            role: "Operator".into(),
+            x: 1.5,
+            y: -2.0,
+            theta: 0.1,
+        });
+        assert_eq!(sent.kind, "RobotPoseSent");
+        assert_eq!(sent.category, EventCategory::Robot);
+        assert_eq!(sent.robot_id.as_deref(), Some("R1"));
+        assert_eq!(
+            serde_json::to_value(sent.params).unwrap(),
+            serde_json::json!({
+                "request_id": "q", "by": "u", "role": "Operator",
+                "x": "1.500", "y": "-2.000", "theta": "0.100",
+            })
+        );
+
+        let answered = |refusal: Option<&str>, text: Option<&str>| {
+            FleetEvent::from_event(&ProbeEvent::RobotPoseAnswered {
+                envelope: envelope(),
+                robot_id: "R1".into(),
+                request_id: "q".into(),
+                state: "refused".into(),
+                refusal: refusal.map(Into::into),
+                off_mm: refusal.map(|_| 2_400),
+                off_mrad: refusal.map(|_| 100),
+                text: text.map(Into::into),
+            })
+        };
+        let by_code = answered(Some("pose_too_far"), None);
+        assert_eq!(by_code.kind, "RobotPoseAnswered");
+        assert_eq!(by_code.detail, None);
+        assert_eq!(
+            serde_json::to_value(by_code.params).unwrap(),
+            serde_json::json!({
+                "request_id": "q", "state": "refused", "refusal": "pose_too_far",
+                "off_mm": "2400", "off_mrad": "100",
+            })
+        );
+        let in_words = answered(None, Some("no such place"));
+        assert_eq!(in_words.detail.as_deref(), Some("no such place"));
+        assert_eq!(
+            serde_json::to_value(in_words.params).unwrap(),
+            serde_json::json!({"request_id": "q", "state": "refused"})
+        );
+    }
+
+    /// A robot that takes no place says so whether it is heard or not: that does not pass.
+    #[test]
+    fn the_frame_says_why_a_robot_cannot_be_sent_a_place() {
+        let mut snap = snapshot(RobotRunState::Navigating, 0.9);
+        let blocked = |snap: &RobotSnapshot| {
+            let live = RobotLive::from_snapshot(snap, None, false);
+            serde_json::to_value(live).unwrap()["pose_blocked"].clone()
+        };
+        assert!(blocked(&snap).is_null(), "driving, which the robot judges");
+        snap.silent = true;
+        assert_eq!(blocked(&snap), "offline");
+        snap.takes_pose = Some(false);
+        assert_eq!(blocked(&snap), "pose_not_supported");
+        snap.silent = false;
+        assert_eq!(blocked(&snap), "pose_not_supported");
+        let never_heard = RobotSnapshot::initial(Uuid::nil());
+        assert_eq!(blocked(&never_heard), "offline");
     }
 
     /// The fleet's memory and the robot's sensor ride as two fields, so a

@@ -13,6 +13,7 @@ pub mod error;
 pub mod handover;
 pub mod link_report;
 pub mod policy;
+pub mod pose;
 pub mod robot_settings;
 pub mod self_check;
 pub mod state;
@@ -41,6 +42,7 @@ pub use handover::{
     alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
+pub use pose::{PoseAnswer, PoseGiven, PoseOff, PoseReceipt, PoseRefusal, PoseRefused};
 pub use robot_settings::{
     ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting,
 };

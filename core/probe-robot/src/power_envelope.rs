@@ -20,6 +20,7 @@
 //! [`DerateTable`] which maps (`SoC`, max cell temp) to a dimensionless
 //! factor in `[0.0, 1.0]`.
 
+use crate::battery_temperature::BatteryTemperatureLimits;
 use crate::envelope::MotionEnvelope;
 use crate::snapshot::BatteryStatus;
 
@@ -49,43 +50,55 @@ pub const DEFAULT_AMPERES_PER_MPS2: f64 = 20.0;
 /// a returned `0.0` instructs the consumer to full-stop.
 ///
 /// Temperature and `SoC` each yield a factor and the smaller wins; a
-/// temperature in the first two rows returns at once. Thresholds:
+/// temperature in the first two rows returns at once. The temperatures are those the
+/// alarms are raised at ([`BatteryTemperatureLimits`]):
 ///
 /// | Condition | Factor |
 /// |---|---|
-/// | `cell_temp > 60 °C` or `< -10 °C` | `0.0` (+ Emergency) |
-/// | `cell_temp > 55 °C` or `< 0 °C`   | `0.2` (+ Warning)   |
-/// | `cell_temp > 50 °C`               | `0.5`               |
-/// | `cell_temp > 45 °C`               | `0.8`               |
-/// | `soc < 10 %`                      | `0.5`               |
-/// | `soc < 20 %`                      | `0.8`               |
-/// | otherwise                         | `1.0`               |
+/// | above `emergency_c` or below `low_c` | `0.0` |
+/// | above `danger_c` or below 0 °C       | `0.2` |
+/// | above `warning_c`                    | `0.5` |
+/// | above `watch_c`                      | `0.8` |
+/// | `soc < 10 %`                         | `0.5` |
+/// | `soc < 20 %`                         | `0.8` |
+/// | otherwise                            | `1.0` |
 ///
 /// Only the temperature can force `0.0` or `0.2`: thermal damage is less
 /// recoverable than `SoC` depletion.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DerateTable;
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DerateTable {
+    temperature: BatteryTemperatureLimits,
+}
+
+/// Below this the cells give and take less current, whatever cold they bear, °C.
+const COLD_C: f64 = 0.0;
 
 impl DerateTable {
+    #[must_use]
+    pub const fn new(temperature: BatteryTemperatureLimits) -> Self {
+        Self { temperature }
+    }
+
     /// Look up the derate factor for the given `SoC` and worst-case cell
     /// temperature. `soc` is clamped to `[0, 1]` and `max_cell_temp_c`
     /// is taken at face value (NaN coerces to `0.0` factor).
     #[must_use]
-    pub fn lookup(soc: f32, max_cell_temp_c: f32) -> f32 {
+    pub fn lookup(&self, soc: f32, max_cell_temp_c: f32) -> f32 {
         // Fail-safe: NaN temperature → full stop.
         if max_cell_temp_c.is_nan() || soc.is_nan() {
             return 0.0;
         }
         // Temperature — worst-case first.
-        if !(-10.0..=60.0).contains(&max_cell_temp_c) {
+        let (temp, limits) = (f64::from(max_cell_temp_c), self.temperature);
+        if !(limits.low_c()..=limits.emergency_c()).contains(&temp) {
             return 0.0;
         }
-        if !(0.0..=55.0).contains(&max_cell_temp_c) {
+        if !(COLD_C..=limits.danger_c()).contains(&temp) {
             return 0.2;
         }
-        let temp_factor: f32 = if max_cell_temp_c > 50.0 {
+        let temp_factor: f32 = if temp > limits.warning_c() {
             0.5
-        } else if max_cell_temp_c > 45.0 {
+        } else if temp > limits.watch_c() {
             0.8
         } else {
             1.0
@@ -100,22 +113,6 @@ impl DerateTable {
             1.0
         };
         temp_factor.min(soc_factor)
-    }
-
-    /// `true` when the temperature crosses the Emergency (`0.0`)
-    /// threshold — consumers combine this with the main alarm-grade
-    /// derivation.
-    #[must_use]
-    pub fn is_temperature_emergency(max_cell_temp_c: f32) -> bool {
-        max_cell_temp_c.is_finite() && !(-10.0..=60.0).contains(&max_cell_temp_c)
-    }
-
-    /// `true` when the temperature crosses the Warning (`0.2`) band.
-    #[must_use]
-    pub fn is_temperature_warning(max_cell_temp_c: f32) -> bool {
-        max_cell_temp_c.is_finite()
-            && !Self::is_temperature_emergency(max_cell_temp_c)
-            && !(0.0..=55.0).contains(&max_cell_temp_c)
     }
 }
 
@@ -160,13 +157,22 @@ impl Default for PowerEnvelopeConfig {
 #[derive(Debug, Clone, Copy)]
 pub struct PowerEnvelope {
     config: PowerEnvelopeConfig,
+    derate: DerateTable,
 }
 
 impl PowerEnvelope {
     /// Construct with the given configuration.
     #[must_use]
     pub const fn new(config: PowerEnvelopeConfig) -> Self {
-        Self { config }
+        let derate = DerateTable::new(BatteryTemperatureLimits::DEFAULT);
+        Self { config, derate }
+    }
+
+    /// The same, derated by the temperatures the battery's alarms are raised at.
+    #[must_use]
+    pub const fn with_battery_temperature(mut self, limits: BatteryTemperatureLimits) -> Self {
+        self.derate = DerateTable::new(limits);
+        self
     }
 
     /// Compute the envelope for the given battery status.
@@ -184,7 +190,7 @@ impl PowerEnvelope {
     pub fn compute(&self, battery: &BatteryStatus) -> MotionEnvelope {
         let soc = battery.preferred_soc;
         let temp = battery.max_cell_temp_c;
-        let table_factor = DerateTable::lookup(soc, temp);
+        let table_factor = self.derate.lookup(soc, temp);
 
         let linear_accel = match battery.discharge_current_limit_a {
             Some(dcl) if dcl.is_finite() && dcl >= 0.0 && self.config.amperes_per_mps2 > 0.0 => {
@@ -244,68 +250,64 @@ mod tests {
 
     #[test]
     fn derate_full_power_when_healthy() {
-        let f = DerateTable::lookup(0.8, 25.0);
+        let f = DerateTable::default().lookup(0.8, 25.0);
         assert!((f - 1.0).abs() < 1e-6);
     }
 
     #[test]
     fn derate_soc_under_20_percent_caps_at_0_8() {
-        assert!((DerateTable::lookup(0.15, 25.0) - 0.8).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(0.15, 25.0) - 0.8).abs() < 1e-6);
     }
 
     #[test]
     fn derate_soc_under_10_percent_caps_at_0_5() {
-        assert!((DerateTable::lookup(0.05, 25.0) - 0.5).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(0.05, 25.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]
     fn derate_temp_above_45_caps_at_0_8() {
-        assert!((DerateTable::lookup(1.0, 48.0) - 0.8).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(1.0, 48.0) - 0.8).abs() < 1e-6);
     }
 
     #[test]
     fn derate_temp_above_50_caps_at_0_5() {
-        assert!((DerateTable::lookup(1.0, 52.0) - 0.5).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(1.0, 52.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]
     fn derate_temp_above_55_caps_at_0_2() {
-        assert!((DerateTable::lookup(1.0, 57.0) - 0.2).abs() < 1e-6);
-        assert!(DerateTable::is_temperature_warning(57.0));
-        assert!(!DerateTable::is_temperature_emergency(57.0));
+        assert!((DerateTable::default().lookup(1.0, 57.0) - 0.2).abs() < 1e-6);
     }
 
     #[test]
     fn derate_temp_above_60_is_zero_emergency() {
-        assert!(DerateTable::lookup(1.0, 62.0) < 1e-6);
-        assert!(DerateTable::is_temperature_emergency(62.0));
+        assert!(DerateTable::default().lookup(1.0, 62.0) < 1e-6);
     }
 
     #[test]
     fn derate_cold_below_zero_is_warning() {
-        assert!((DerateTable::lookup(1.0, -5.0) - 0.2).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(1.0, -5.0) - 0.2).abs() < 1e-6);
     }
 
     #[test]
     fn derate_cold_below_minus10_is_emergency() {
-        assert!(DerateTable::lookup(1.0, -15.0) < 1e-6);
-        assert!(DerateTable::is_temperature_emergency(-15.0));
+        assert!(DerateTable::default().lookup(1.0, -15.0) < 1e-6);
     }
 
     #[test]
     fn derate_nan_coerces_to_zero() {
-        assert!(DerateTable::lookup(f32::NAN, 25.0) < 1e-6);
-        assert!(DerateTable::lookup(0.5, f32::NAN) < 1e-6);
+        assert!(DerateTable::default().lookup(f32::NAN, 25.0) < 1e-6);
+        assert!(DerateTable::default().lookup(0.5, f32::NAN) < 1e-6);
     }
 
     #[test]
     fn derate_combines_worst_of_soc_and_temp() {
         // soc 0.15 → 0.8, temp 48 → 0.8 → combined 0.8.
-        assert!((DerateTable::lookup(0.15, 48.0) - 0.8).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(0.15, 48.0) - 0.8).abs() < 1e-6);
         // soc 0.05 → 0.5, temp 48 → 0.8 → combined 0.5.
-        assert!((DerateTable::lookup(0.05, 48.0) - 0.5).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(0.05, 48.0) - 0.5).abs() < 1e-6);
         // soc 0.15 → 0.8, temp 52 → 0.5 → combined 0.5.
-        assert!((DerateTable::lookup(0.15, 52.0) - 0.5).abs() < 1e-6);
+        assert!((DerateTable::default().lookup(0.15, 52.0) - 0.5).abs() < 1e-6);
     }
 
     // ── PowerEnvelope ─────────────────────────────────────────────────
