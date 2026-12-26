@@ -46,9 +46,9 @@ use probe_robot::self_check::{
 };
 use probe_robot::snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmFilter, AlarmGrade, AlarmTable, ChargeProgressConfig,
-    ChargeProgressMonitor, HealthDemand, MotionEnvelope, PowerEnvelope, PowerEnvelopeConfig,
-    SocThresholds,
+    ActiveAlarms, AlarmCode, AlarmFilter, AlarmGrade, AlarmTable, BatteryTemperatureLimits,
+    ChargeProgressConfig, ChargeProgressMonitor, HealthDemand, MotionEnvelope, PowerEnvelope,
+    PowerEnvelopeConfig, SocThresholds,
 };
 
 use crate::brake_binding::{self, BrakeFault};
@@ -69,6 +69,9 @@ pub struct SafetyThreadConfig {
     pub battery_danger: f64,
     /// Battery emergency threshold. Default: 0.03.
     pub battery_emergency: f64,
+    /// The cell temperatures the battery's alarms, the derate of the drive and the
+    /// thermal demand all go by.
+    pub battery_temperature: BatteryTemperatureLimits,
     /// Power-envelope configuration — `DCL` conversion factor and the
     /// nominal acceleration caps the fallback table derates from.
     pub power_envelope: PowerEnvelopeConfig,
@@ -93,6 +96,7 @@ impl Default for SafetyThreadConfig {
             battery_warning: 0.15,
             battery_danger: 0.08,
             battery_emergency: 0.03,
+            battery_temperature: BatteryTemperatureLimits::DEFAULT,
             power_envelope: PowerEnvelopeConfig::default(),
             charge_progress: ChargeProgressConfig::default(),
             soc_thresholds: SocThresholds::default(),
@@ -3017,7 +3021,10 @@ fn safety_loop(
             "SafetyThread: invalid battery thresholds — {e}. Using defaults as fail-safe."
         );
     }
-    let power_envelope = PowerEnvelope::new(config.power_envelope);
+    let temperature = config.battery_temperature;
+    monitor.set_battery_temperature(temperature);
+    let power_envelope =
+        PowerEnvelope::new(config.power_envelope).with_battery_temperature(temperature);
     let mut charge_progress = ChargeProgressMonitor::new(config.charge_progress);
     let soc_thresholds = config.soc_thresholds;
     let mut filter = AlarmFilter::new();
@@ -3074,7 +3081,8 @@ fn safety_loop(
             if let Some(fault) = progress_fault {
                 raw.raise(fault.code());
             }
-            let demand = HealthDemand::from_signals(&battery, progress_fault, soc_thresholds);
+            let demand =
+                HealthDemand::from_signals(&battery, progress_fault, soc_thresholds, temperature);
             // The brake's own fault joins before grading, so a brake that cannot
             // hold keeps the engage demand asserted on the next cycle.
             if let Some(code) = inputs.brake_fault().code() {
@@ -5072,6 +5080,57 @@ mod tests {
 
         shutdown.trigger();
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn the_models_temperature_limits_reach_the_alarm_the_derate_and_the_demand() {
+        use probe_robot::alarm::codes;
+
+        // The same temperatures under the defaults and under limits raised by five degrees.
+        let raised = BatteryTemperatureLimits::new(55.0, 60.0, 65.0, -20.0).expect("in order");
+        for (limits, code, factor, at_48) in [
+            (
+                BatteryTemperatureLimits::DEFAULT,
+                codes::BATTERY_TEMP_DANGER,
+                0.2,
+                ThermalDemand::Monitor,
+            ),
+            (
+                raised,
+                codes::BATTERY_TEMP_WARNING,
+                0.5,
+                ThermalDemand::None,
+            ),
+        ] {
+            let shutdown = ShutdownSignal::new();
+            let config = SafetyThreadConfig {
+                battery_temperature: limits,
+                ..SafetyThreadConfig::default()
+            };
+            let mut handle = spawn(config, shutdown.clone());
+            let mut feeds = handle.take_feeds().expect("feeds");
+            let mut feed = |temp: f32| {
+                feeds.set_battery_status(BatteryStatus {
+                    preferred_soc: 0.8,
+                    max_cell_temp_c: temp,
+                    ..BatteryStatus::UNKNOWN
+                });
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+
+            feed(57.0);
+            let snapshot = handle.health_snapshot();
+            assert_eq!(snapshot.representative, Some(code), "{limits:?}");
+            let slowed = handle.motion_envelope().velocity_factor;
+            assert!((slowed - factor).abs() < 1e-6, "{limits:?}: {slowed}");
+            assert_eq!(handle.health_demand().thermal, ThermalDemand::Isolate);
+
+            feed(48.0);
+            assert_eq!(handle.health_demand().thermal, at_48, "{limits:?}");
+
+            shutdown.trigger();
+            handle.join().unwrap();
+        }
     }
 
     /// An idle brake stub, as its device thread would hold it.

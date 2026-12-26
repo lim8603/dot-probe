@@ -309,8 +309,8 @@ pub fn docking_model(config: &ModelConfig) -> Result<DockingModel, Box<dyn std::
 /// whoever supervises the process starts it again on a system reset.
 ///
 /// # Errors
-/// A model whose algorithms, kinematics, alarm table, field sets, start warning,
-/// leg tuning or long press do not assemble.
+/// A model whose algorithms, kinematics, alarm table, battery temperatures, field sets,
+/// start warning, leg tuning or long press do not assemble.
 pub fn spawn_robot(
     config: &ModelConfig,
     robot_id: uuid::Uuid,
@@ -349,6 +349,7 @@ pub fn spawn_robot(
         robot_config = robot_config.with_position(start.x, start.y, start.theta);
     }
     let alarm_table = config.alarm_table()?;
+    let battery_temperature = config.battery_temperature()?;
     let field_sets = config.field_sets()?;
     let start_warning = config.start_warning()?;
     let leg_tuning = config.leg_tuning()?;
@@ -356,6 +357,7 @@ pub fn spawn_robot(
         .with_leg_tuning(leg_tuning)
         .with_control_interval(config.robot.control_interval_ms)
         .with_alarm_table(alarm_table.clone())
+        .with_battery_temperature(battery_temperature)
         .with_brakes_without_regen(config.brakes_without_regen())
         .with_initial_pose(InitialPose::Wait {
             timeout: config
