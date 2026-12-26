@@ -193,6 +193,8 @@ enum AlarmStop { ALARM_STOP_UNSPECIFIED = 0; ALARM_STOP_DECELERATE = 1; ALARM_ST
 - 셈하는 자리는 `ModelConfig` 하나로 한다: `overlaid(&RobotSettings) -> (ModelConfig, Vec<Refused>)`. 그러면 지금의 검사(`start_warning()` · `leg_tuning()` · `fork()` · `alarm_table()`)와 조립이 그대로 쓰인다.
 - **로봇은 받은 설정을 디스크에 둔다**(`settings.pb` · 쓰는 법은 `robot/kept_frontier.rs` 의 `FrontierFile` 을 그대로). 까닭 셋: 첫 위치의 시한은 관제를 만나기 전에 쓰인다 · 관제가 Solution 의 인계 전이면 설정 칸을 비워 보낸다(「쥔 것을 지켜라」 · ADR-088) · 관제가 꺼진 채 켠 로봇이 파일의 값으로 돌아가면 「저장한 값이 이긴다」가 깨진다. 모델 이름이 파일과 다르거나 읽히지 않으면 버리고 파일의 값으로 켠다(기동을 멈추지 않는다).
 - 이탈 한도(1)도 같은 규칙으로 바꾼다. 파일에 칸이 없으므로 거두면 감시가 꺼진다. 명단에 있는 로봇은 승격 검사(`deviation_limits_set`)가 값을 요구하므로, 실제로 꺼지는 것은 명단에서 빠진 로봇이다.
+- **짐을 든 동안 미루는 것은 도킹 값뿐이다**(#656): 포크 여유 · 이재와 충전의 쪽 · 정밀 접근. 짐은 실은 때의 값으로 내린다. 나머지는 짐과 상관없이 §1 의 때에 바뀐다. 로봇을 다시 켜도 같다(#658 · 디스크에 함께 둠).
+- **이탈 한도와 출발 각도는 함께 바뀐다**: 출발 각도가 기다리는 동안에는 앞의 한도를 지킨다. 좁아진 한도만 먼저 들면 로봇이 출발하자마자 이탈로 선다.
 
 ### 2.4 거절과 되말함
 
@@ -217,7 +219,7 @@ message SettingWaiting { string path = 1; SettingWait until = 2; }
 enum SettingWait { SETTING_WAIT_UNSPECIFIED = 0; SETTING_WAIT_STANDING = 1; SETTING_WAIT_NEXT_START = 2; }
 ```
 
-- `reason` 의 낱말(닫힌 목록): `not_fitted`(장치가 없음) · `out_of_range` · `conflicts`(다른 값과의 차례) · `stop_lowered`(정지 등급을 낮춤) · `safety_bound`(안전 센서 · 제동에 묶임) · `unknown_alarm` · `unsupported`(이 로봇의 소프트웨어가 아직 듣지 않음).
+- `reason` 의 낱말(닫힌 목록): `not_fitted`(장치가 없음) · `out_of_range` · `conflicts`(다른 값과의 차례 · 함께 와야 할 값이 빠짐 · 정지 등급에는 줄 수 없는 값) · `stop_lowered`(정지 등급을 낮춤) · `safety_bound`(안전 센서와 제동 · 일시정지 · 충전을 끝내는 경고를 순하게 함) · `unknown_alarm` · `unsupported`(이 로봇의 소프트웨어가 아직 듣지 않음).
 - 관제는 거절이 있으면 그 로봇에 Caution 알람 하나(`robot_settings_refused` · params = `path` · `reason`)를 세운다. 일은 계속 준다(P17). 모두 사라지면 내린다.
 - 토픽을 받는 자리 셋에 더한다: `report_filters`(conduit 어댑터 `src/lib.rs:889`) · `src/hub.rs:68` · `src/reports.rs:148`.
 - 이재 쪽(18)과 출발 각도(24)는 관제가 도크 배정에 쓰는 사실이라, 바뀌면 로봇이 **다시 알린다**(`RobotAnnounce.drive`). 카운터의 사슬이 바뀌면 다시 알리는 선례가 있다(`mqtt.rs:619`).
@@ -284,7 +286,7 @@ Warning 85 가운데 64 는 단계 시한(`PIO_TIMEOUT_RECEIVE · DELIVER · CHA
 - **규칙은 하나다**: `core/probe-robot` 의 `fleet_alarms::refused(표, 설정)`. 로봇과 Solution 이 저마다의 표를 주어 같은 함수를 부른다.
 - **최종 = 로봇.** 자기 파일의 표로 판정한다. 로봇의 버전마다 카탈로그가 다르고, 파일이 등급을 바꿔 두었을 수 있으므로 로봇만이 정확히 안다. 표의 `grade()` 바닥은 그대로 두 번째 겹이다.
 - **Solution = 저장할 때 같은 함수로 422**(#657). `core/probe-robot` 을 보통 의존성으로 쓰고, 빌드할 때의 카탈로그 기본값을 표로 준다. 카탈로그에서 뽑은 파일은 두지 않는다: 규칙과 카탈로그가 한 자리에 있으면 어긋날 일이 없고, 그 크레이트의 의존은 core 와 ports 뿐이다. 까닭은 다른 칸의 거절과 한 답에 모두 담는다.
-- **화면 = `GET /robot-alarm-catalog`.** 알람마다 고를 수 있는 등급과, 등급마다 함께 정할 수 있는 값을 서버가 말한다(그 답도 `refused` 에 물어서 만든다). 화면은 규칙을 다시 적지 않는다. ADR-079 D6(카탈로그가 릴리즈에 딸려 옴)이 서면 표의 출처만 바뀐다.
+- **화면 = `GET /robot-alarm-catalog`.** 알람마다 고를 수 있는 등급과, 등급마다 함께 정할 수 있는 값을 서버가 말한다(그 답도 `refused` 에 물어서 만든다). 화면은 규칙을 다시 적지 않는다. **고른 등급이 로봇을 세우지 않으면(`pauses` 거짓) 정지 방식과 재개 대기를 숨기고 비워서 저장한다**(#658): 서버는 그 값을 받아 주지만 로봇의 움직임은 바뀌지 않는다. 감속도 등급의 것(`grade_slow_permille`)보다 약하게는 받지 않는다. ADR-079 D6(카탈로그가 릴리즈에 딸려 옴)이 서면 표의 출처만 바뀐다.
 - **관제 = 카탈로그를 모른다.** 모양만 보고 나른다. 로봇이 보고한 등급과 「일을 막음」을 그대로 읽는 것은 지금과 같다(ADR-079 D5).
 
 ### 3.4 표를 바꾸는 일이 큰 까닭 (Pulse)
