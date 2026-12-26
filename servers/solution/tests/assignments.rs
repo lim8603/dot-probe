@@ -21,7 +21,6 @@ async fn create_model(app: &Router, tag: &str) -> String {
         "/api/v1/robot-models",
         Some(json!({
             "name": common::name(tag),
-            "robot_type": "AMR",
             "capabilities": [],
             "capability_params": {},
         })),

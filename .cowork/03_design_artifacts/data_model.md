@@ -197,11 +197,8 @@ BC: Solution (INT-001)
 | id | UUID | PK | 로봇 모델 ID |
 | name | VARCHAR(200) | NOT NULL | 모델명 |
 | manufacturer | VARCHAR(200) | NOT NULL | 제조사 |
-| robot_type | VARCHAR(30) | NOT NULL | AGV / AMR / Mobile-Manipulator / Humanoid / Quadruped / Fixed Robot |
 | capabilities | JSONB | NOT NULL, DEFAULT '[]' | HashSet\<CapabilityId\> (ADR-002) |
 | capability_params | JSONB | NOT NULL, DEFAULT '{}' | HashMap\<CapabilityId, Value\> |
-| kinematics_model | VARCHAR(30) | | SingleSteer / Differential / Mecanum |
-| localization_strategy | VARCHAR(30) | | Reflector / SLAM2D / ReflectorSLAMFusion / SLAM3D / VisualSLAM |
 | turning_radius_mm | INTEGER | > 0 | 최소 회전 반경 — 조향식만 (0077 · TASK-165 S2) |
 | runtime_min | INTEGER | > 0 | 만충 가동 시간(분) — 게이트 `battery_swap_enough` (0079 · TASK-165 S4) |
 | charge_time_min | INTEGER | > 0 | 충전 시간(분) — 위와 한 쌍 (0079) |
