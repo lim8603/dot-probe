@@ -846,6 +846,11 @@ pub async fn spawn_fleet() -> (StandIn, String) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fleet");
+    serve_fleet(listener)
+}
+
+/// A stand-in fleet on `listener` and its URL.
+pub fn serve_fleet(listener: tokio::net::TcpListener) -> (StandIn, String) {
     let addr = listener.local_addr().expect("addr");
     let fleet = StandIn::default();
     let served = fleet.clone();
