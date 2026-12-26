@@ -2205,12 +2205,16 @@ impl FleetCore {
     pub fn robots_held_for(&self) -> impl Iterator<Item = Uuid> {
         let withdrawn_since = self.held.values().filter(|hold| hold.withdrawn);
         let withdrawn_since = withdrawn_since.map(|hold| hold.robot);
+        self.robots_waited_for().chain(withdrawn_since)
+    }
+
+    /// The [robots held for](Self::robots_held_for) but by a held order.
+    pub(super) fn robots_waited_for(&self) -> impl Iterator<Item = Uuid> {
         self.unheard_ways
             .keys()
             .chain(self.unanswered.values())
             .copied()
             .chain(self.robots_withdrawn_from())
-            .chain(withdrawn_since)
             .chain(self.kept_waiting().map(|(_, robot)| robot))
     }
 

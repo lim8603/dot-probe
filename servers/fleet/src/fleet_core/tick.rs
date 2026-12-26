@@ -132,12 +132,13 @@ impl FleetCore {
     }
 
     /// Settles the work taken away and the held work by what this tick's reports say of it,
-    /// and ends the orders the upstream withdrew that nothing is left to wait for. A held
-    /// robot's load is read first: it says where the payload of an order ending now is.
-    /// Last the robots that go on turn to where their payloads are to go now. Returns the
-    /// interrupts to deliver.
+    /// holds that of loaded robots that are gone, and ends the orders the upstream withdrew
+    /// that nothing is left to wait for. A held robot's load is read first: it says where the
+    /// payload of an order ending now is. Last the robots that go on turn to where their
+    /// payloads are to go now. Returns the interrupts to deliver.
     fn settle_work_taken_away(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut interrupts = self.settle_withdrawals(inputs);
+        interrupts.extend(self.hold_work_of_robots_gone(inputs));
         self.learn_load_of_holds(inputs);
         interrupts.extend(self.end_withdrawn_holds(inputs));
         interrupts.extend(self.hold_those_to_wait(inputs));

@@ -4,10 +4,10 @@
 use super::{
     BTreeMap, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport,
     FleetCore, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure, HashSet,
-    HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, MissionId, NAVIGATE, OrderId,
-    OrderIntent, OrderStatusReport, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect,
-    RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState,
-    TransferDirection, Uuid,
+    HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, Interrupt, InterruptIntent,
+    Mission, MissionId, NAVIGATE, OrderId, OrderIntent, OrderStatusReport, PayloadJudgement,
+    PayloadPlace, ProbeEvent, Redirect, RobotFaultState, RobotInput, RobotTaskEvent, Settlement,
+    StepKind, Task, TaskId, TaskState, TransferDirection, Uuid,
 };
 
 impl FleetCore {
@@ -114,6 +114,48 @@ impl FleetCore {
         self.report_held(&external_id, order_id, cause, place);
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
+    }
+
+    /// Holds each mission whose robot has its payload aboard, or may, and people took off the
+    /// roster and is not heard any more ([`Self::is_gone`]). It would wait for that robot for
+    /// good, and keep the others off its way; held, a person settles where the payload is, or
+    /// has the work go on once the robot is back. Held as work a robot came back without is.
+    /// Returns the cancels to deliver.
+    pub(super) fn hold_work_of_robots_gone(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> Vec<InterruptIntent> {
+        if self.taken_off.is_empty() {
+            return Vec::new();
+        }
+        let input_of = |robot: Uuid| inputs.iter().find(|i| i.robot_id == robot);
+        let work = self.missions.iter().filter(|m| !m.state().is_terminal());
+        let work = work.map(Mission::id).filter(|m| {
+            !self.held.contains_key(m)
+                && !self.withdrawn.contains_key(m)
+                && self
+                    .mission_robot
+                    .get(m)
+                    .is_some_and(|robot| self.is_gone(*robot, input_of(*robot)))
+        });
+        let work: Vec<MissionId> = work.collect();
+        let mut interrupts = Vec::new();
+        for mission in work {
+            let (cause, outcome) = (EndReason::RestoredUnclaimed, HeldOutcome::MissionFailed);
+            let Some(pairs) = self.try_hold(mission, cause, outcome) else {
+                continue;
+            };
+            tracing::warn!(%mission, "a robot taken off the roster is not heard any more: the payload it may carry is for a person to see to");
+            interrupts.extend(
+                pairs
+                    .into_iter()
+                    .map(|(robot_id, task_id)| InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::CancelTask { task_id },
+                    }),
+            );
+        }
+        interrupts
     }
 
     /// The robot that carries, or may carry, the payload of `mission`, with whether it is

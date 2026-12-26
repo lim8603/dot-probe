@@ -589,10 +589,16 @@ impl FleetCore {
     }
 
     /// Whether the fleet holds nothing for `robot`: no work it has or may have, no move and
-    /// no way it was let drive. Wherever it is, nothing the fleet gave it takes it on.
+    /// no way it was let drive. Wherever it is, nothing the fleet gave it takes it on. Work
+    /// held on it was taken from it, and waits for a person.
     #[must_use]
     pub fn holds_nothing_for(&self, robot: Uuid) -> bool {
-        !self.holds_while_silent(robot, &self.busy_robots())
+        let mut bound = self.mission_robot.iter();
+        let has_work = bound.any(|(m, of)| *of == robot && !self.held.contains_key(m));
+        !has_work
+            && !self.robots_sent_out().contains(&robot)
+            && !self.routes.contains_key(&robot)
+            && !self.robots_waited_for().any(|awaited| awaited == robot)
     }
 
     /// Whether a silent robot still holds something only it may finish or
