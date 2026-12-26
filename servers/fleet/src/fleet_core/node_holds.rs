@@ -978,6 +978,15 @@ impl NodeHolds {
         }
     }
 
+    /// Takes for `robot` the link it may be on from `from` to `to`, and its lane the way it
+    /// drives there. Not `from`: the robot set off past it.
+    pub(super) fn take_link_onto(&mut self, from: &str, to: &str, robot: Uuid, lanes: &Lanes) {
+        self.take_link(from, to, robot);
+        if let Some((lane, way)) = lanes.link(from, to) {
+            self.take_lane(lane, robot, Some(way));
+        }
+    }
+
     /// Takes for `robot` the nodes of `route` from `from` to `to`, the links
     /// between them, and the lanes their links lead onto.
     pub(super) fn take_route(
