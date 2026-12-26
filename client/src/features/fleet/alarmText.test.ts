@@ -635,6 +635,28 @@ describe('alarmSubject', () => {
   });
 });
 
+describe('a robot\'s answer to a position sent to it', () => {
+  const answered = (params: Record<string, string>, detail: string | null = null) =>
+    eventDetail(tOf('ko'), { kind: 'RobotPoseAnswered', params, detail });
+
+  it('says it was taken, refused and why, or not answered', () => {
+    expect(answered({ state: 'taken' })).toBe('받음');
+    expect(answered({ state: 'no_answer' })).toBe('응답 없음');
+    expect(answered({ state: 'refused', refusal: 'pose_other_map' })).toBe('거절 · 다른 지도');
+    expect(answered({ state: 'refused', refusal: 'pose_too_far', off_mm: '2400', off_mrad: '100' })).toBe(
+      '거절 · 2.4 m · 6° 차이',
+    );
+    expect(answered({ state: 'refused', refusal: 'pose_too_far' })).toBe('거절 · 측정값과 차이 큼');
+  });
+
+  it('quotes a robot that gives no code, and a code or a state this console does not know', () => {
+    expect(answered({ state: 'refused' }, 'no such place')).toBe('거절 · no such place');
+    expect(answered({ state: 'refused', refusal: 'pose_new' })).toBe('거절 · pose_new');
+    expect(answered({ state: 'refused' })).toBe('거절 · 까닭 없음');
+    expect(answered({ state: 'queued' }, 'later')).toBe('later');
+  });
+});
+
 describe('rejectionSentence', () => {
   // Every RejectionReason name the fleet sends (servers/fleet/src/order.rs), so a new one shows up here.
   const reasons = [

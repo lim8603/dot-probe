@@ -2513,17 +2513,13 @@ test('monitor view - with no data an empty-state surface appears instead of blan
 });
 
 /**
- * Initial pose gesture.
+ * Placing a robot on the map.
  *
- * The coordinate input form is gone in favour of a gesture on the map. This pins both that
- * the form is gone and that the action appears **only with a robot selected**: the action
- * lives in the popup because that is where the robot is already determined; if that
- * premise broke, a robot ID would have to be asked for somewhere again.
- *
- * Saving is not checked: this spec intercepts the WS, so no master data robot instance
- * matches the frame's serial; that belongs to the real-server check.
+ * A gesture, not a coordinate form, and it appears **only with a robot selected**: the action lives
+ * in the popup because that is where the robot is already determined; if that premise broke, a robot
+ * ID would have to be asked for somewhere again.
  */
-test('monitor view - initial pose is a robot popup -> map gesture, not a form', async ({ page }) => {
+test('monitor view - a position to send is a robot popup -> map gesture, not a form', async ({ page }) => {
   // Only this test moves the robot inside the site. The shared fixture's (10, 20) lies outside
   // the seeded background (10 x 6 m), so the popup sits outside the viewport and cannot be
   // clicked: the popup is anchored to the marker, which is off screen.
@@ -2533,13 +2529,13 @@ test('monitor view - initial pose is a robot popup -> map gesture, not a form', 
 
   // The old coordinate form (robot ID, x, y, theta) must be gone.
   await expect(page.getByLabel('로봇 ID')).toHaveCount(0);
-  // No action before selecting either: "set initial pose" means nothing without a target.
-  await expect(page.getByRole('button', { name: '초기 위치 지정' })).toHaveCount(0);
+  // No action before selecting either: sending a position means nothing without a target.
+  await expect(page.getByRole('button', { name: ko.poseSend.action })).toHaveCount(0);
 
   await page.locator('[data-chip="robot"]').click();
   await rosterRow(page, READY_ROBOT.serial_number).click();
 
-  const assign = page.getByRole('button', { name: '초기 위치 지정' });
+  const assign = page.getByRole('button', { name: ko.poseSend.action });
   await expect(assign).toBeVisible();
   await assign.click();
 
@@ -2579,8 +2575,8 @@ test('monitor view - an unlocalized robot is not placed at the origin and takes 
   const unknown = page.locator('[data-pose-unknown]');
   await expect(unknown).toBeVisible();
   await expect(unknown).toHaveText(ko.popup.poseUnknown);
-  // And initial pose can be started right there.
-  await expect(page.getByRole('button', { name: '초기 위치 지정' })).toBeVisible();
+  // And a position can be sent right there.
+  await expect(page.getByRole('button', { name: ko.poseSend.action })).toBeVisible();
 });
 
 test('monitor view - a localized robot shows its area instead of "pose unknown" (control)', async ({ page }) => {
@@ -2591,7 +2587,7 @@ test('monitor view - a localized robot shows its area instead of "pose unknown" 
   await page.locator('[data-chip="robot"]').click();
   await rosterRow(page, READY_ROBOT.serial_number).click();
 
-  await expect(page.getByRole('button', { name: '초기 위치 지정' })).toBeVisible();
+  await expect(page.getByRole('button', { name: ko.poseSend.action })).toBeVisible();
   await expect(page.locator('[data-pose-unknown]')).toHaveCount(0);
 });
 
@@ -2820,7 +2816,7 @@ test('monitor rewind - a robot of the past is read but not acted on, though its 
   await page.goto('/fleet');
   await page.locator('[data-chip="robot"]').click();
   await rosterRow(page, READY_ROBOT.serial_number).click();
-  const seed = page.getByRole('button', { name: ko.seed.assign });
+  const seed = page.getByRole('button', { name: ko.poseSend.action });
   await expect(seed).toBeEnabled();
   await expect(page.locator('[data-breaker-release]')).toBeEnabled();
 
@@ -2828,7 +2824,7 @@ test('monitor rewind - a robot of the past is read but not acted on, though its 
   await expect(page.locator('[data-rewind-pill]')).toBeVisible();
   await expect(seed).toBeDisabled();
   await seed.locator('..').hover();
-  await expect(page.getByRole('tooltip')).toHaveText(ko.seed.rewindBlocked);
+  await expect(page.getByRole('tooltip')).toHaveText(ko.poseSend.rewindBlocked);
   await expect(page.locator('[data-breaker-release]')).toBeDisabled();
   await page.locator('[data-popup-details]').click();
   await expect(page.locator('[data-override-blocked]')).toHaveText(ko.override.rewindBlocked);
@@ -5177,7 +5173,7 @@ async function pagePoint(page: Page, x: number, y: number): Promise<{ x: number;
   );
 }
 
-test('monitor - a right click or a long press on a robot opens its menu: follow, open the dashboard, set the initial pose', async ({
+test('monitor - a right click or a long press on a robot opens its menu: follow, open the dashboard, send a position', async ({
   page,
   request,
   cleanup,
@@ -5199,7 +5195,7 @@ test('monitor - a right click or a long press on a robot opens its menu: follow,
   await expect(menu).toBeVisible();
   await expect(menu).toContainText(other.serial_number);
   const items = menu.getByRole('menuitem');
-  await expect(items).toHaveText([ko.nav.follow, ko.nav.openDashboard, ko.seed.assign]);
+  await expect(items).toHaveText([ko.nav.follow, ko.nav.openDashboard, ko.poseSend.action]);
   // Measured once the menu has grown open: it opens from a smaller scale.
   await expect.poll(async () => (await items.first().boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: '../storages/e2e/shots/robot-menu.png' });
@@ -5228,8 +5224,8 @@ test('monitor - a right click or a long press on a robot opens its menu: follow,
   await expect(menu).toBeVisible();
   await page.locator('.MuiBackdrop-root').last().dispatchEvent('pointerup', touch);
 
-  // Set the initial pose from the menu: the placing starts for that robot.
-  await menu.getByRole('menuitem', { name: ko.seed.assign }).click();
+  // Send a position from the menu: the placing starts for that robot.
+  await menu.getByRole('menuitem', { name: ko.poseSend.action }).click();
   await expect(page.locator('[data-seed-banner]')).toContainText(other.serial_number);
 });
 
@@ -5406,3 +5402,128 @@ for (const [status, result] of [
     expect(posts).toEqual(['POST']);
   });
 }
+
+// ── A position sent to a robot (ADR-011) ───────────────────────────────
+
+/** Serves frames that change on `send`, and records what the console posts under `path`. */
+async function commandedFleet(page: Page, first: Record<string, unknown>, path: string) {
+  const posts: { path: string; body: unknown }[] = [];
+  const answer: { status: number; body: unknown } = { status: 202, body: { request_id: 'q1' } };
+  const socket: { send?: (message: string) => void } = {};
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket.send = (message) => ws.send(message);
+    ws.send(frame(first));
+  });
+  await page.route(fleetRoute(path), (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    posts.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+    return route.fulfill({ status: answer.status, headers: CORS, contentType: 'application/json', body: JSON.stringify(answer.body) });
+  });
+  return { posts, answer, send: (over: Record<string, unknown>) => socket.send!(frame(over)) };
+}
+
+test('monitor - a position placed on the map is looked over, sent to the robot, and its answer read in the popup', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const live = await seedLiveSolution(request, cleanup);
+  const robot = { ...READY_ROBOT, ...INSIDE_SITE, velocity: 0 };
+  const fleet = await commandedFleet(page, { robots: [robot], events: [] }, 'robots/[^/]+/pose$');
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, robot.serial_number).click();
+  await page.getByRole('button', { name: ko.poseSend.action }).click();
+
+  const banner = page.locator('[data-seed-banner]');
+  const place = async (x: number, y: number) => {
+    // Pressed within a quarter of a second of the last press, the map takes the two for a double click.
+    await page.waitForTimeout(400);
+    const at = await pagePoint(page, x, y);
+    await page.mouse.click(at.x, at.y);
+  };
+  await expect(banner).toContainText('위치를 클릭');
+  await place(6, 2.5);
+  await expect(banner).toContainText('방향을 클릭');
+  await place(6, 4);
+  // Nothing goes to the robot before the person has looked at where it would stand.
+  const send = banner.getByRole('button', { name: ko.poseSend.send });
+  await expect(send).toBeVisible();
+  expect(fleet.posts).toEqual([]);
+
+  await banner.getByRole('button', { name: ko.poseSend.retake }).click();
+  await expect(banner).toContainText('위치를 클릭');
+  await place(6, 3);
+  await expect(banner).toContainText('방향을 클릭');
+  await place(8, 3);
+
+  // A refusal by the fleet itself keeps the position placed, so it can be sent again.
+  fleet.answer.status = 503;
+  fleet.answer.body = { error: 'the fleet is stopping' };
+  await send.click();
+  await expect(banner).toContainText('the fleet is stopping');
+  fleet.answer.status = 202;
+  await send.click();
+  await expect(banner).toHaveCount(0);
+  expect(fleet.posts).toHaveLength(2);
+  const body = fleet.posts[1].body as { x: number; y: number; theta: number };
+  expect(fleet.posts[1].path).toBe(`/robots/${robot.robot_id}/pose`);
+  expect(body.x).toBeCloseTo(6, 0);
+  expect(body.y).toBeCloseTo(3, 0);
+  expect(body.theta).toBeCloseTo(0, 1);
+
+  const now = Date.now();
+  const asked = { request_id: 'q1', ...body, by: 'u1', sent_ms: now, answered_ms: null };
+  const says = async (over: Record<string, unknown>, robotOver: Record<string, unknown>, stage: string, text: string) => {
+    fleet.send({ robots: [{ ...robot, ...robotOver, pose_request: { ...asked, ...over } }], events: [], wall_time_ms: now + 1_000 });
+    const notice = page.locator('[data-pose-request]');
+    await expect(notice).toHaveAttribute('data-pose-request', stage);
+    await expect(notice).toContainText(text);
+  };
+  await says({ state: 'sent' }, {}, 'sent', ko.poseSend.stage.sent);
+  await says(
+    { state: 'refused', refusal: 'pose_too_far', off_mm: 3240, off_mrad: 1571, answered_ms: now + 200 },
+    {},
+    'refused',
+    ko.poseSend.refusal.pose_too_far_by.replace('{{m}}', '3.2').replace('{{deg}}', '90'),
+  );
+  // Taken is not found: that is the robot's own word for its position.
+  await says({ state: 'taken', answered_ms: now + 200 }, { localized: false }, 'finding', ko.poseSend.stage.finding);
+  await says({ state: 'taken', answered_ms: now + 200 }, {}, 'found', ko.poseSend.stage.found);
+
+  // The operations history keeps both: who sent it, and what the robot said.
+  const event = (kind: string, params: Record<string, string>, detail?: string) => ({
+    sim_time_ms: 5_000,
+    kind,
+    category: 'Robot',
+    robot_id: robot.robot_id,
+    params: { request_id: 'q1', ...params },
+    detail: detail ?? null,
+  });
+  await page.route('**/api/v1/users/u-sender', (route) => route.fulfill({ json: { username: 'kim', state: 'Active' } }));
+  await page.locator('[data-chip="all"]').click();
+  fleet.send({
+    robots: [robot],
+    events: [
+      event('RobotPoseSent', { by: 'u-sender', role: 'Operator', x: '6.000', y: '3.000', theta: '0.000' }),
+      event('RobotPoseAnswered', { state: 'refused', refusal: 'pose_too_far', off_mm: '3240', off_mrad: '1571' }),
+      event('RobotPoseAnswered', { state: 'refused' }, 'no such place'),
+      event('RobotPoseAnswered', { state: 'no_answer' }),
+    ],
+  });
+  await expect(page.getByText('kim', { exact: true })).toBeVisible();
+  await expect(page.getByText(`${ko.poseSend.answer.refused} · 3.2 m · 90° 차이`, { exact: true })).toBeVisible();
+  // A robot that gives no code is quoted.
+  await expect(page.getByText(`${ko.poseSend.answer.refused} · no such place`, { exact: true })).toBeVisible();
+  await expect(page.getByText(ko.poseSend.answer.noAnswer, { exact: true })).toBeVisible();
+
+  // A robot that takes none says what to do instead.
+  fleet.send({ robots: [{ ...robot, pose_blocked: 'pose_not_supported' }], events: [] });
+  const action = page.getByRole('button', { name: ko.poseSend.action });
+  await expect(action).toBeDisabled();
+  await action.locator('..').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(ko.poseSend.blocked.pose_not_supported);
+});

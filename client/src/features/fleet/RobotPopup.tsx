@@ -20,6 +20,8 @@ import PayloadSettleDialog from './PayloadSettleDialog';
 import type { PayloadSettleResult, RobotPayload } from './payloadMemory';
 import IntakeSection from './IntakeSection';
 import BreakerSection from './BreakerSection';
+import HintLabel from '../../components/master/HintLabel';
+import PoseRequestNotice from './PoseRequestNotice';
 import { releaseReasons } from './breaker';
 import { popupNotice } from './popupNotice';
 import { intakeView } from './intake';
@@ -81,11 +83,20 @@ export interface RobotPopupProps {
   onOpenHeld?: () => void;
   onClose: () => void;
   /**
-   * Starts setting the initial pose; the button is hidden when omitted (the caller decides RBAC).
+   * Starts placing a position to send to the robot; the button is hidden when omitted.
    *
-   * It lives in the popup because setting an initial pose first requires choosing the robot, which is
-   * exactly the state of having picked it on the map. Typing a robot id into a form would mean typing
-   * coordinates with the map right there.
+   * It lives in the popup because it needs the robot chosen first, which is exactly the state of having
+   * picked it on the map. Typing a robot id into a form would mean typing coordinates with the map
+   * right there.
+   */
+  onSendPose?: () => void;
+  /** Why no position can be sent now; the button stays visible and disabled. */
+  sendPoseBlockedReason?: string;
+  /** The fleet's wall clock, for how long ago a position was sent; `null` hides how it went (rewind). */
+  wallNowMs?: number | null;
+  /**
+   * Starts placing the stored initial pose, which only this screen draws until the robot reports where
+   * it is. It is a detail, apart from sending: the two were easily taken for one another.
    */
   onStartSeeding?: () => void;
   /** Clears a stored seed from the same place. */
@@ -166,6 +177,9 @@ export default function RobotPopup({
   held = null,
   onOpenHeld,
   onClose,
+  onSendPose,
+  sendPoseBlockedReason,
+  wallNowMs = null,
   onStartSeeding,
   onClearSeed,
   hasSeed = false,
@@ -232,6 +246,7 @@ export default function RobotPopup({
     checkInView ? null : t('selfCheck.title'),
     robot.link ? t('link.title') : null,
     loadDriveLimits ? tSolution('driveLimits.live.title') : null,
+    onStartSeeding ? t('seed.stored') : null,
     overrideWired ? t('override.use') : null,
   ].filter((name): name is string => name !== null);
 
@@ -283,6 +298,9 @@ export default function RobotPopup({
                 {standingAlarmSentence(t, alarm, robotName)}
               </Typography>
             </Tooltip>
+          )}
+          {wallNowMs !== null && (
+            <PoseRequestNotice request={robot.poseRequest ?? null} localized={robot.livePose !== null} nowMs={wallNowMs} />
           )}
           {/*
            * Only while an emergency stop is active. The standard names who can release it (VDA5050
@@ -472,6 +490,38 @@ export default function RobotPopup({
                 {robot.link && <LinkSection link={robot.link} />}
                 {/* Keyed apart from the self-check beside it: siblings sharing a key are duplicated on update. */}
                 {loadDriveLimits && <DriveLimitsSection key={`drive-${robot.robotId}`} load={loadDriveLimits} />}
+                {onStartSeeding && (
+                  <Stack direction="row" alignItems="center" spacing={0.75} data-popup-seed>
+                    <Typography component="span" sx={{ fontSize: fs.caption, color: 'text.secondary', flex: 1, minWidth: 0 }}>
+                      <HintLabel label={t('seed.stored')} hint={t('seed.storedHint')} />
+                    </Typography>
+                    <Tooltip title={seedBlockedReason ?? ''}>
+                      <span>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          disabled={seedBusy || seedBlockedReason !== undefined}
+                          onClick={onStartSeeding}
+                          sx={{ fontSize: fs.help, whiteSpace: 'nowrap' }}
+                        >
+                          {t(hasSeed ? 'seed.replace' : 'seed.place')}
+                        </Button>
+                      </span>
+                    </Tooltip>
+                    {hasSeed && onClearSeed && (
+                      <Button
+                        size="small"
+                        color="inherit"
+                        disabled={seedBusy || seedBlockedReason !== undefined}
+                        onClick={onClearSeed}
+                        sx={{ fontSize: fs.help, flex: 'none' }}
+                      >
+                        {t('seed.clear')}
+                      </Button>
+                    )}
+                  </Stack>
+                )}
                 {/*
                  * Enabled is a different axis from the status chip, so it has its own row: what the robot
                  * reports (maintenance, fault) and what a person decided (enabled) stay apart so the
@@ -508,7 +558,7 @@ export default function RobotPopup({
           </>
         )}
       </Box>
-      {(onFollow || onStartSeeding) && (
+      {(onFollow || onSendPose) && (
         <>
           <Divider />
           <Stack spacing={0.75} sx={{ p: 1.5 }}>
@@ -528,31 +578,22 @@ export default function RobotPopup({
                 </span>
               </Tooltip>
             )}
-            {onStartSeeding && (
-              <Tooltip title={seedBlockedReason ?? ''}>
-                <Stack direction="row" spacing={0.75}>
+            {onSendPose && (
+              <Tooltip title={sendPoseBlockedReason ?? ''}>
+                <span>
                   <Button
                     variant="outlined"
                     color="inherit"
                     fullWidth
-                    disabled={seedBusy || seedBlockedReason !== undefined}
+                    disabled={sendPoseBlockedReason !== undefined}
                     startIcon={<SeedIcon sx={{ fontSize: 16 }} />}
-                    onClick={onStartSeeding}
+                    onClick={onSendPose}
+                    data-popup-send-pose
                     sx={{ minHeight: TOUCH, fontSize: fs.label }}
                   >
-                    {t(hasSeed ? 'seed.reassign' : 'seed.assign')}
+                    {t('poseSend.action')}
                   </Button>
-                  {hasSeed && onClearSeed && (
-                    <Button
-                      color="inherit"
-                      disabled={seedBusy || seedBlockedReason !== undefined}
-                      onClick={onClearSeed}
-                      sx={{ minHeight: TOUCH, fontSize: fs.label, flex: 'none' }}
-                    >
-                      {t('seed.clear')}
-                    </Button>
-                  )}
-                </Stack>
+                </span>
               </Tooltip>
             )}
           </Stack>

@@ -1,6 +1,7 @@
 import type { useTranslation } from 'react-i18next';
 
 import { formatDateTime } from '../../lib/dateFormat';
+import { refusalWords } from './poseRequest';
 
 type FleetT = ReturnType<typeof useTranslation<'fleet'>>['t'];
 type Params = Record<string, string> | null | undefined;
@@ -302,8 +303,28 @@ export function rejectionSentence(t: FleetT, reason: string | null | undefined):
 }
 
 /**
- * An event's detail line: a refused order's reason, a mission event's name or an alarm's sentence
- * in the viewer's language, else the event's own detail.
+ * What a robot said to a position sent to it (`RobotPoseAnswered`): taken, refused and why, or no
+ * answer; `null` for a word this console does not know.
+ */
+function poseAnswer(t: FleetT, params: Params, text: string | null | undefined): string | null {
+  const count = (key: string) => (isNumber(params?.[key]) ? Number(params[key]) : null);
+  switch (params?.state) {
+    case 'taken':
+      return t('poseSend.answer.taken');
+    case 'no_answer':
+      return t('poseSend.answer.noAnswer');
+    case 'refused': {
+      const refused = { refusal: params.refusal, off_mm: count('off_mm'), off_mrad: count('off_mrad'), robot_text: text };
+      return `${t('poseSend.answer.refused')} · ${refusalWords(t, refused)}`;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * An event's detail line: a refused order's reason, a robot's answer to a position sent to it, a
+ * mission event's name or an alarm's sentence in the viewer's language, else the event's own detail.
  */
 export function eventDetail(
   t: FleetT,
@@ -311,6 +332,7 @@ export function eventDetail(
   robotName?: (robotId: string) => string | null,
 ): string | null {
   if (event.kind === 'OrderRejected' && event.detail) return rejectionSentence(t, event.detail);
+  if (event.kind === 'RobotPoseAnswered') return poseAnswer(t, event.params, event.detail) ?? event.detail ?? null;
   if (!event.code) return event.detail ?? null;
   return event.kind?.startsWith('Mission')
     ? missionName(t, event.code, event.params, event.detail)
