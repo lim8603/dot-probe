@@ -15,6 +15,8 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import type { AlarmLive, Robot } from './fleetTypes';
+import type { StopAnswer } from './estop';
+import { fleetFailureOf, type FleetFailure } from './fleetRest';
 import type { HeldMission } from './heldApi';
 import OverrideSwitch from './OverrideSwitch';
 import PayloadSettleDialog from './PayloadSettleDialog';
@@ -99,8 +101,10 @@ export interface RobotPopupProps {
   wallNowMs?: number | null;
   /** Stops this robot at once; without it the button is not shown. */
   onEmergencyStop?: () => Promise<void>;
-  /** Why it cannot be stopped from here now (already stopped, rewind). */
+  /** Why it cannot be stopped from here now (rewind). */
   emergencyStopBlockedReason?: string;
+  /** What the robot says to a stop asked of it; `unseen` while the fleet is out of contact. */
+  stopAnswer?: StopAnswer | 'unseen';
   /**
    * Starts placing the stored initial pose, which only this screen draws until the robot reports where
    * it is. It is a detail, apart from sending: the two were easily taken for one another.
@@ -191,6 +195,7 @@ export default function RobotPopup({
   wallNowMs = null,
   onEmergencyStop,
   emergencyStopBlockedReason,
+  stopAnswer = 'none',
   onStartSeeding,
   onClearSeed,
   hasSeed = false,
@@ -222,7 +227,28 @@ export default function RobotPopup({
   const [settling, setSettling] = useState<boolean | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [stopError, setStopError] = useState<string | null>(null);
+  const [stopFailure, setStopFailure] = useState<FleetFailure | null>(null);
+  /** The fleet took the press, and no frame has told of it yet. */
+  const [stopTaken, setStopTaken] = useState(false);
+  // The frame's word replaces what the press was answered with. Contact lost is no word: what to do at
+  // the robot stands then more than ever.
+  const [heardAnswer, setHeardAnswer] = useState(stopAnswer);
+  if (heardAnswer !== stopAnswer) {
+    setHeardAnswer(stopAnswer);
+    if (stopAnswer !== 'unseen') {
+      setStopTaken(false);
+      setStopFailure(null);
+    }
+  }
+  const stopBlocked = emergencyStopBlockedReason ?? (stopAnswer === 'stands' ? t('estopStatus.alreadyStopped') : undefined);
+  const stopNote = ((): { text: string; urgent: boolean } | null => {
+    if (stopBlocked !== undefined) return null;
+    if (stopAnswer === 'unanswered') return { text: t('estopStatus.stopUnanswered'), urgent: true };
+    if (stopFailure?.kind === 'refused') return { text: t('estopStatus.stopFailed', { reason: stopFailure.detail }), urgent: true };
+    if (stopFailure) return { text: t('estopStatus.stopNoAnswer'), urgent: true };
+    if (stopTaken && stopAnswer === 'unseen') return { text: t('estopStatus.stopUnseen'), urgent: true };
+    return stopTaken || stopAnswer === 'asked' ? { text: t('estopStatus.stopAsked'), urgent: false } : null;
+  })();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const foldRef = useRef<HTMLButtonElement | null>(null);
   // Opened in a popup already held to the map's height, the details would grow below the visible
@@ -618,19 +644,21 @@ export default function RobotPopup({
               )}
               {/* Not asked first: the robot stands, which is the safe side, and a question costs the seconds that matter. */}
               {onEmergencyStop && (
-                <Tooltip title={emergencyStopBlockedReason ?? ''}>
+                <Tooltip title={stopBlocked ?? ''}>
                   <span style={{ flex: 1 }}>
                     <Button
                       variant="outlined"
                       color="error"
                       fullWidth
-                      disabled={stopping || emergencyStopBlockedReason !== undefined}
+                      disabled={stopping || stopBlocked !== undefined}
                       startIcon={<StopIcon sx={{ fontSize: 16 }} />}
                       onClick={() => {
                         setStopping(true);
-                        setStopError(null);
+                        setStopFailure(null);
+                        setStopTaken(false);
                         onEmergencyStop()
-                          .catch((err: unknown) => setStopError(err instanceof Error ? err.message : String(err)))
+                          .then(() => setStopTaken(true))
+                          .catch((err: unknown) => setStopFailure(fleetFailureOf(err)))
                           .finally(() => setStopping(false));
                       }}
                       data-popup-estop
@@ -642,9 +670,13 @@ export default function RobotPopup({
                 </Tooltip>
               )}
             </Stack>
-            {stopError && !emergencyStopBlockedReason && (
-              <Typography role="alert" sx={{ fontSize: fs.caption, fontWeight: 600, color: 'error.main' }}>
-                {t('estopStatus.stopFailed', { reason: stopError })}
+            {stopNote && (
+              <Typography
+                role={stopNote.urgent ? 'alert' : 'status'}
+                data-popup-estop-answer
+                sx={{ fontSize: fs.caption, fontWeight: 600, color: stopNote.urgent ? 'error.main' : 'text.secondary' }}
+              >
+                {stopNote.text}
               </Typography>
             )}
           </Stack>

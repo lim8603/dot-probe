@@ -28,6 +28,16 @@ export function heldBecause(t: FleetT, row: HeldMission): string {
 }
 
 /**
+ * Why a row cannot resume. An order withdrawn or overdue since it was held ends as that says, while
+ * its cause goes on naming what stopped it, which would not have kept it from resuming.
+ */
+export function heldNoResume(t: FleetT, row: HeldMission): string {
+  if (row.outcome === 'cancelled' && row.cause !== 'operator_cancel') return heldCause(t, 'upstream_cancel');
+  if (row.outcome === 'deadline_exceeded') return heldCause(t, 'deadline_exceeded');
+  return heldBecause(t, row);
+}
+
+/**
  * What the order is reported as once it ends anywhere but at its own destination. One whose
  * withdrawal was refused ends as the upstream asked, though the row says it would fail.
  */

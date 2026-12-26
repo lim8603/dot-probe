@@ -20,6 +20,11 @@ async function fleetWith(page: Page, theme: string, robot: Record<string, unknow
         if (value && typeof value === 'object' && Array.isArray(value.robots) && 'chargers' in value) {
           Object.assign(value.robots[0], over);
           if (stops !== undefined) value.estop = stops;
+          // Every robot a stop holds says that it stands, as a robot that took it does.
+          const held = (stops as { stops?: Array<{ scope: string; robot_id?: string }> } | null | undefined)?.stops ?? [];
+          for (const r of value.robots) {
+            if (held.some((s) => s.scope === 'fleet' || s.robot_id === r.robot_id)) r.fault = 'EmergencyStop';
+          }
         }
         return value;
       };

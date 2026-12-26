@@ -711,7 +711,8 @@
     "pickWhere": "Pick where the payload is",
     "enterPlace": "Enter the location",
     "resumeLine": "{{robot}} continues from where it stopped.",
-    "resumeLineWaiting": "{{robot}} goes on to its original destination.",
+    "resumeLineWaiting": "{{robot}} goes on to the order's destination.",
+    "resumeLineTo": "{{robot}} goes on to the order's destination, {{destination}}.",
     "resumeLineNoRobot": "Continues from where it stopped · task assignment picks the robot.",
     "causeStillActive": "Cause still active · {{cause}}",
     "failed": "Could not complete — {{reason}}",
@@ -999,7 +1000,7 @@
       "engaged": "Emergency stop",
       "robots": "Emergency stop · {{count}} robot(s)",
       "released": "Released · not resumed",
-      "resuming": "Resuming · {{count}} stopped",
+      "resuming": "Resuming · {{count}} not off yet",
       "unread": "Emergency stop not read"
     },
     "unreadWhy": "The fleet has not read its stored emergency stops yet. No work is assigned or resumed until it has",
@@ -1020,6 +1021,15 @@
     "stopRobot": "Emergency stop",
     "stopFailed": "Not sent · press the button on the robot ({{reason}})",
     "alreadyStopped": "Already stopped",
+    "stageStale": "Last seen · {{stage}}",
+    "staleWhy": "Not connected to the fleet, so what holds now is not known",
+    "unanswered": "{{count}} not answering",
+    "notSaid": "Not known to stand",
+    "stopAsked": "Emergency stop asked · waiting for the robot",
+    "stopUnanswered": "Emergency stop asked · no answer from the robot — press the button on the robot",
+    "stopUnseen": "The fleet took the emergency stop · check on site that the robot stands",
+    "stopNoAnswer": "No answer from the fleet · press the button on the robot",
+    "noAnswer": "No answer from the fleet · it may have been applied, so check the state",
     "rewindBlocked": "Not available during rewind",
     "actor": {
       "person": "person",
@@ -1034,6 +1044,7 @@
       "unknown": "Unknown cause"
     },
     "group": {
+      "unanswered": "No answer {{count}} · press the button on the robot",
       "go": "On site {{count}}",
       "itself": "Resumes by itself {{count}}",
       "offline": "Offline {{count}}"
@@ -1638,6 +1649,8 @@
     },
     "applied": "Applied · no restart · {{stamp}}",
     "saveFailed": "Save failed: {{detail}}",
+    "savedPart": "Changes saved: {{count}} · the rest was not: {{detail}}",
+    "saveSilent": "the control server did not respond",
     "saveNoAnswer": "Save failed — the control server did not respond. Please try again.",
     "fixToSave": "Fix the input to save",
     "unsaved": "Unsaved changes: {{count}}",

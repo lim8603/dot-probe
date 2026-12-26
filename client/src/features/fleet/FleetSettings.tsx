@@ -98,6 +98,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   const [asking, setAsking] = useState(false);
   /** How the last save went; `''` once anything changed after it. */
   const [banner, setBanner] = useState<'' | 'ok' | FleetFailure>('');
+  /** How many of the changes a save that failed had put in force. */
+  const [savedBefore, setSavedBefore] = useState(0);
   const [stamp, setStamp] = useState('');
 
   // Read the current values once on open. Retention answering that recording is off leaves the
@@ -149,27 +151,51 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
 
   const save = async () => {
     setAsking(false);
-    if (held || !reading || !base) return;
+    if (held || !reading || !config || !base) return;
     const token = currentFleetToken();
+    setSavedBefore(0);
     if (!token) {
       setBanner({ kind: 'noSession' });
       return;
     }
     setSaving(true);
-    try {
-      // One part at a time: those saved before a failure are in force, and the rest stays typed.
-      for (const { part, body } of reading.updates) {
-        if (!canEdit[part]) continue;
-        const updated = await putFleetConfig(base, token, part, body);
-        setConfig((cur) => (cur ? { ...cur, [part]: updated } : cur));
-        setTyped((cur) => withoutPart(cur, part));
-      }
+    const applied = () => {
       const now = new Date();
       const two = (n: number) => String(n).padStart(2, '0');
       setStamp(`${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`);
       setBanner('ok');
+    };
+    let inEffect = config;
+    let left = typed;
+    const inForce = (part: FleetConfigPart, value: unknown) => {
+      inEffect = { ...inEffect, [part]: value } as HeldConfig;
+      setConfig(inEffect);
+    };
+    let sending: FleetConfigPart | null = null;
+    try {
+      // One part at a time: those saved before a failure are in force, and the rest stays typed.
+      for (const { part, body } of reading.updates) {
+        if (!canEdit[part]) continue;
+        sending = part;
+        inForce(part, await putFleetConfig(base, token, part, body));
+        left = withoutPart(left, part);
+        setTyped(left);
+      }
+      applied();
     } catch (error) {
-      setBanner(fleetFailureOf(error));
+      // A save whose answer was lost may be in force all the same: the part is read again, and what
+      // is typed counts as not saved only where it still differs.
+      if (sending !== null) {
+        const part = sending;
+        await getFleetConfig(base, token, part).then(
+          (value) => inForce(part, value),
+          () => undefined,
+        );
+      }
+      const unsaved = readSettings(inEffect, left).changed.size;
+      setSavedBefore(changedCount - unsaved);
+      if (unsaved === 0) applied();
+      else setBanner(fleetFailureOf(error));
     } finally {
       setSaving(false);
     }
@@ -303,9 +329,14 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       </Box>
     ) : banner !== '' ? (
       <Box component="span" role="alert" data-settings-save-failed sx={{ color: 'probe.errorText', fontWeight: 700 }}>
-        {banner.kind === 'refused'
-          ? t('fleetSettings.saveFailed', { detail: banner.detail })
-          : t(banner.kind === 'noSession' ? 'fleetSettings.noSession' : 'fleetSettings.saveNoAnswer')}
+        {savedBefore > 0
+          ? t('fleetSettings.savedPart', {
+              count: savedBefore,
+              detail: banner.kind === 'refused' ? banner.detail : t('fleetSettings.saveSilent'),
+            })
+          : banner.kind === 'refused'
+            ? t('fleetSettings.saveFailed', { detail: banner.detail })
+            : t(banner.kind === 'noSession' ? 'fleetSettings.noSession' : 'fleetSettings.saveNoAnswer')}
       </Box>
     ) : changedCount > 0 ? (
       <Box component="span" sx={{ color: anyBad ? 'probe.errorText' : 'text.secondary', fontWeight: 600 }}>

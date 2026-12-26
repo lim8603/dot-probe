@@ -711,7 +711,8 @@
     "pickWhere": "운반물이 있는 곳을 고르세요",
     "enterPlace": "위치를 적으세요",
     "resumeLine": "{{robot}} 이 멈춘 구간부터 이어 갑니다.",
-    "resumeLineWaiting": "{{robot}} 이 원래 목적지로 이어 갑니다.",
+    "resumeLineWaiting": "{{robot}} 이 주문의 목적지로 이어 갑니다.",
+    "resumeLineTo": "{{robot}} 이 주문의 목적지 {{destination}} (으)로 이어 갑니다.",
     "resumeLineNoRobot": "멈춘 구간부터 이어 갑니다 · 로봇은 작업 할당이 정합니다.",
     "causeStillActive": "원인이 아직 남아 있습니다 · {{cause}}",
     "failed": "처리하지 못했습니다 — {{reason}}",
@@ -999,7 +1000,7 @@
       "engaged": "비상정지 중",
       "robots": "비상정지 {{count}}대",
       "released": "해제됨 · 재개 대기",
-      "resuming": "재개 중 · 정지 {{count}}대",
+      "resuming": "재개 중 · 미출발 {{count}}대",
       "unread": "비상정지 확인 안 됨"
     },
     "unreadWhy": "관제가 저장된 비상정지를 아직 읽지 못했습니다. 읽을 때까지 작업 할당과 재개가 멈춥니다",
@@ -1020,6 +1021,15 @@
     "stopRobot": "비상정지",
     "stopFailed": "전송 실패 · 로봇의 비상정지 버튼을 누르세요 ({{reason}})",
     "alreadyStopped": "이미 비상정지 중",
+    "stageStale": "끊기기 전 · {{stage}}",
+    "staleWhy": "관제와 연결이 끊겨 지금 값을 모릅니다",
+    "unanswered": "응답 없음 {{count}}대",
+    "notSaid": "정지 확인 안 됨",
+    "stopAsked": "비상정지 요청함 · 로봇 응답 대기",
+    "stopUnanswered": "비상정지 요청함 · 로봇 응답 없음 — 로봇의 비상정지 버튼을 누르세요",
+    "stopUnseen": "관제가 비상정지를 접수함 · 로봇이 섰는지 현장에서 확인하세요",
+    "stopNoAnswer": "관제 응답 없음 · 로봇의 비상정지 버튼을 누르세요",
+    "noAnswer": "관제 응답 없음 · 이미 적용됐을 수 있으니 상태를 확인하세요",
     "rewindBlocked": "되감기 중에는 보낼 수 없습니다",
     "actor": {
       "person": "사람",
@@ -1034,6 +1044,7 @@
       "unknown": "까닭 모름"
     },
     "group": {
+      "unanswered": "로봇 응답 없음 {{count}} · 로봇의 비상정지 버튼을 누르세요",
       "go": "현장 확인 {{count}}",
       "itself": "자동 재개 {{count}}",
       "offline": "오프라인 {{count}}"
@@ -1638,6 +1649,8 @@
     },
     "applied": "적용됨 · 재시작 불필요 · {{stamp}}",
     "saveFailed": "저장하지 못했습니다: {{detail}}",
+    "savedPart": "변경 {{count}}건은 저장됨 · 나머지는 저장하지 못했습니다: {{detail}}",
+    "saveSilent": "관제 서버가 응답하지 않습니다",
     "saveNoAnswer": "저장하지 못했습니다 — 관제 서버가 응답하지 않습니다. 다시 시도하세요.",
     "fixToSave": "입력값을 고쳐야 저장할 수 있습니다",
     "unsaved": "저장하지 않은 변경 {{count}}건",
