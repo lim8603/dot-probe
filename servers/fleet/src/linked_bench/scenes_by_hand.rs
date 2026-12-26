@@ -11,6 +11,9 @@
 //!
 //! How long the robot stands before it sets off again is its own to judge, and no scene
 //! looks at that.
+//!
+//! One taken off its charger has no work to keep: its charge is over, and it does the next
+//! order that comes.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -532,6 +535,57 @@ async fn it_is_taken_over_where_it_handles_its_payload() {
         }
     }
     assert!(held > 0, "none was taken over in the middle of it");
+}
+
+/// A person takes the robot off its charger, brings it elsewhere and gives it back, with no
+/// fleet to hear of it: none runs, or the robot is out of reach. The robot is not taken to
+/// charge on where it stands now, which would keep every order from it without a word.
+#[tokio::test(start_paused = true)]
+async fn a_robot_taken_off_its_charger_unheard_works_on() {
+    for taken_over in [OperatingMode::Manual, OperatingMode::Intervened] {
+        for fleet_runs in [false, true] {
+            let log = Log::new();
+            let spec = VdaSpec {
+                charge: 25.0,
+                taken_over,
+                ..VdaSpec::new("R-01", (0.0, 0.0))
+            };
+            let robot = VdaRobot::new(&spec, &log);
+            let mut bench = Bench::new(two_aisles(), vec![Arc::new(robot.clone())], log);
+            bench.chargers = vec![("dock".to_owned(), (20.0, 0.0))];
+            bench.knows(&robot);
+            bench.may_accuse = true;
+            bench.start_fleet().await;
+            bench
+                .until(PATIENCE, "it has charged a while", |_| robot.charge() > 0.6)
+                .await;
+            if fleet_runs {
+                robot.lose_reach();
+            } else {
+                bench.cut_fleet();
+            }
+            robot.is_driven_by_hand(true);
+            robot.is_driven_to(OTHER_AISLE);
+            bench
+                .until(PATIENCE, "it is where the person wants it", |_| {
+                    apart(robot.standing(), OTHER_AISLE) < 0.01
+                })
+                .await;
+            robot.is_driven_by_hand(false);
+            bench.pass(GONE).await;
+            if fleet_runs {
+                robot.regain_reach();
+            } else {
+                bench.start_fleet().await;
+            }
+            bench.submit(HostOrder::moving("O-1", "N8"));
+            bench
+                .until(PATIENCE, "it does the next order", |b| {
+                    b.is_completed("O-1")
+                })
+                .await;
+        }
+    }
 }
 
 /// The person has the robot for longer than anything the fleet waits for. Nothing ends its

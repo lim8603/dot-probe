@@ -36,8 +36,8 @@ use crate::messages::{
     Header, InstantActions, OperatingMode, State,
 };
 use crate::order::{
-    LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in, charges_for_order,
-    cut_short_in, cut_short_once_still, finished_in,
+    CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in,
+    charges_for_order, cut_short_in, cut_short_once_still, finished_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
@@ -576,15 +576,17 @@ impl RobotLink {
         if self.job.is_none() && self.given_up.as_ref() != Some(&state.order_id) {
             if let Some(task) = finished_in(state) {
                 self.note_finished(task);
-            } else if let Some((task_id, attempt, told)) = cut_short_in(state)
+            } else if let Some((task_id, attempt, how)) = cut_short_in(state)
                 && !self.finished.contains(&task_id)
             {
                 self.given_up = Some(state.order_id.clone());
                 let called_off = self.called_off.take_if(|id| *id == state.order_id);
                 let error = if self.stopped() {
                     EMERGENCY_STOP
-                } else if told || called_off.is_some() {
+                } else if how == CutShort::Told || called_off.is_some() {
                     CANCELLED
+                } else if let CutShort::Charge(why) = &how {
+                    why
                 } else if taken_over || !called_off_in(state) {
                     // Nobody heard it let the order go. The standard has a robot do that of
                     // itself for a person alone.
