@@ -15,8 +15,9 @@ use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::audit;
 use crate::app::AppState;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::config::{self, AuthConfig};
 use crate::error::{ApiError, ApiResult};
 use crate::message_codes as codes;
@@ -512,10 +513,17 @@ async fn set(
     State(state): State<AppState>,
     Path(key): Path<String>,
     user: AuthUser,
+    ip: ClientIp,
     Json(body): Json<SetSetting>,
 ) -> ApiResult<Json<Setting>> {
     let shape = shape_of(&key).ok_or(ApiError::NotFound)?;
     let value = normalise(shape, &body.value)?;
+    let mut tx = state.pool.begin().await?;
+    let before: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM solution_settings WHERE key = $1 FOR UPDATE")
+            .bind(&key)
+            .fetch_optional(&mut *tx)
+            .await?;
     let row = sqlx::query_as::<_, Setting>(
         "INSERT INTO solution_settings (key, value, updated_by, updated_at)
          VALUES ($1, $2, $3, now())
@@ -526,8 +534,20 @@ async fn set(
     .bind(&key)
     .bind(&value)
     .bind(user.user_id)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    // The one target: a setting is known by its key, which is no id.
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "setting.set",
+        "setting",
+        uuid::Uuid::nil(),
+        serde_json::json!({ "key": key, "before": before, "after": value }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(Json(row.with_range()))
 }
 

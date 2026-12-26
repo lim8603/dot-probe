@@ -224,12 +224,16 @@ fn stopping_entry(port: u16, on_stop: &str, mark: &Path, grace_secs: Option<u32>
 }
 
 fn agent_with(entries: Vec<ManagedEntry>) -> AgentControl {
+    // The data directory is where installs write the ledger back and the agent what it started.
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-lower-axis-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    agent_in(&data_dir, entries)
+}
+
+fn agent_in(data_dir: &Path, entries: Vec<ManagedEntry>) -> AgentControl {
     let registry = Registry::from_entries(entries, Path::new("test")).expect("registry");
     let identity = AgentIdentity::new(Uuid::new_v4(), "test-host".to_owned(), 47412);
-    // The data directory is where installs write the ledger back. This suite runs no
-    // install, so a temporary folder is enough and nothing is written there.
-    let data_dir = std::env::temp_dir().join(format!("probe-agent-lower-axis-{}", Uuid::new_v4()));
-    AgentControl::new(identity, Supervisor::new(registry, &data_dir))
+    AgentControl::new(identity, Supervisor::new(registry, data_dir))
 }
 
 async fn control(agent: &AgentControl, package: &str, verb: pb::ControlVerb) -> pb::ControlAck {
@@ -511,5 +515,114 @@ async fn a_peer_that_outstays_its_grace_is_killed() {
         state_of(&agent, PACKAGE_NAME).await,
         pb::SoftwareState::SoftwareStopped
     );
+    let _ = std::fs::remove_file(&mark);
+}
+
+/// A copy this agent holds no handle to is stopped as one it does: asked what it may do, then
+/// asked to stop cleanly. It makes no difference who started it, as it agrees.
+#[tokio::test]
+async fn a_copy_that_is_not_held_is_asked_to_stop_cleanly() {
+    for by_hand in [false, true] {
+        let port = free_port().await;
+        let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
+        let data_dir = std::env::temp_dir().join(format!("probe-agent-unheld-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&data_dir).expect("data dir");
+        let entry = stopping_entry(port, "exit", &mark, None);
+        let mut child = None;
+        if by_hand {
+            child = Some(
+                std::process::Command::new(&entry.executable)
+                    .args(&entry.args)
+                    .envs(&entry.env)
+                    .spawn()
+                    .expect("spawn by hand"),
+            );
+        } else {
+            let before = agent_in(&data_dir, vec![entry.clone()]);
+            before
+                .supervisor()
+                .start(PACKAGE_NAME)
+                .await
+                .expect("start");
+        }
+        wait_ready(port).await;
+
+        let agent = agent_in(&data_dir, vec![entry]);
+        let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStop).await;
+        let state = state_of(&agent, PACKAGE_NAME).await;
+        let asked = mark.exists();
+        if let Some(mut child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = agent.supervisor().force_stop(PACKAGE_NAME).await;
+        assert!(ack.accepted, "by hand {by_hand}: {}", ack.error_message);
+        assert!(asked, "by hand {by_hand}: it was asked");
+        assert_eq!(
+            state,
+            pb::SoftwareState::SoftwareStopped,
+            "by hand {by_hand}"
+        );
+        let _ = std::fs::remove_file(&mark);
+    }
+}
+
+/// Work in progress holds a stop of a copy this agent holds no handle to just the same.
+#[tokio::test]
+async fn a_copy_that_is_not_held_and_is_at_work_is_not_stopped() {
+    let port = free_port().await;
+    let data_dir = std::env::temp_dir().join(format!("probe-agent-unheld-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let entry = linger_entry(PACKAGE_NAME, port, port, 2);
+    let before = agent_in(&data_dir, vec![entry.clone()]);
+    before
+        .supervisor()
+        .start(PACKAGE_NAME)
+        .await
+        .expect("start");
+    wait_ready(port).await;
+    drop(before);
+
+    let agent = agent_in(&data_dir, vec![entry]);
+    let ack = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlStop).await;
+    let state = state_of(&agent, PACKAGE_NAME).await;
+    let _ = agent.supervisor().force_stop(PACKAGE_NAME).await;
+    assert!(!ack.accepted);
+    assert_eq!(ack.reason_code, "orders_in_flight");
+    assert_eq!(state, pb::SoftwareState::SoftwareRunning);
+}
+
+/// A restart goes on to its end when its caller goes away in the middle of it: cut off, the
+/// program would be neither running nor free to be started.
+#[tokio::test]
+async fn a_restart_whose_caller_went_away_is_carried_out() {
+    let port = free_port().await;
+    let mark = std::env::temp_dir().join(format!("probe-agent-stop-{}", Uuid::new_v4()));
+    let agent = agent_with(vec![stopping_entry(port, "ignore", &mark, Some(1))]);
+    agent.supervisor().start(PACKAGE_NAME).await.expect("start");
+    wait_ready(port).await;
+    let first = agent.supervisor().persisted_pid(PACKAGE_NAME);
+    tokio::select! {
+        _ = control(&agent, PACKAGE_NAME, pb::ControlVerb::ControlRestart) => {
+            panic!("it waits out the grace")
+        }
+        () = async {
+            while !mark.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    let mut now = None;
+    for _ in 0..100 {
+        now = agent.supervisor().persisted_pid(PACKAGE_NAME);
+        if now.is_some() && now != first {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let again = now.is_some() && now != first;
+    let stopped = agent.supervisor().stop(PACKAGE_NAME).await;
+    assert!(again, "it was started again");
+    stopped.expect("and can be stopped");
     let _ = std::fs::remove_file(&mark);
 }

@@ -27,11 +27,11 @@ use crate::install;
 use crate::net::announcement_to_proto;
 use crate::peers::book::PeerBook;
 use crate::peers::client::PeerClient;
-use crate::peers::safety::{PeerAnswer, SafetyDecision, SafetyIntent, decide};
+use crate::peers::safety::{SafetyDecision, SafetyIntent};
 use crate::restart::Verdict;
 use crate::stage;
 use crate::store::ReleaseStore;
-use crate::supervise::{RestartPolicy, SoftwareState, Supervisor};
+use crate::supervise::{Presence, RestartPolicy, SoftwareState, SuperviseError, Supervisor};
 use crate::timesvc;
 use crate::trust::TrustedKeys;
 
@@ -73,6 +73,8 @@ pub struct AgentControl {
     time: std::sync::Arc<dyn timesvc::Backend>,
     /// Packages an install, rollback or run is working on.
     busy: Busy,
+    /// Packages whose turn in the start sequence is still to come.
+    upcoming: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
 /// Packages being worked on, one piece of work each.
@@ -152,7 +154,14 @@ impl AgentControl {
             enrollment: std::sync::Arc::new(Enrollment::in_memory()),
             time: std::sync::Arc::new(timesvc::Unset),
             busy: Busy::default(),
+            upcoming: std::sync::Mutex::default(),
         }
+    }
+
+    fn upcoming(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeSet<String>> {
+        self.upcoming
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Sets where time settings go ([`timesvc::Os`] in the agent binary).
@@ -248,124 +257,81 @@ impl AgentControl {
     ///
     /// The `GetStatus` response and the health frame come from this same function: the two paths
     /// must say the same thing, and split apart one of them would eventually be fixed alone.
+    ///
+    /// A row that says stopped and names no work is taken as final by its readers: nothing runs,
+    /// and this agent will not start it unless it is told to.
     pub async fn managed_snapshot(&self) -> Vec<pb::ManagedSoftware> {
-        // First pass — the state the agent can decide from its own handle plus the
-        // lower axis. `probe` collects the entries still `Unreachable` that this
-        // agent once launched (a persisted pid), so the OS process-list scan runs
-        // once, only on the rare recovery path, not every frame.
-        let mut rows: Vec<ManagedRow> = Vec::new();
-        let mut probe: Vec<(usize, u32, String)> = Vec::new();
+        let mut rows = Vec::new();
         // Read before the ledger and again after: work that ends while the rows are read leaves
-        // them half-way, and a row reported with no work is taken as final.
+        // them half-way.
         let at_start = self.busy.all();
         for entry in self.supervisor.registry().entries() {
-            let mut state = self.supervisor.tracked_state(&entry.package_name).await;
-            // The lower axis earns its keep here. A peer answering `Alive` confirms at that moment
-            // that it runs: the answer itself is evidence (the process exists even with `ready ==
-            // false`), and it outranks our own bookkeeping.
-            //
-            // It applies in two cases. `Unreachable` = started by hand; `Stopped` = someone started
-            // it again after we stopped it (service managers often do). Without asking in the
-            // latter case, the agent would trust its memory of stopping it and report a running
-            // process as dead.
-            if state != SoftwareState::Running
-                && let Some(peer) = self.peers.get(&entry.package_name)
-                && peer.alive().await.is_some()
-            {
-                state = SoftwareState::Running;
-            }
-            // Still `Unreachable` after asking the lower axis, but this agent launched it before (a
-            // persisted pid). It may be running but hung, with the handle lost to an agent restart
-            // rather than the process dying. The OS check is deferred; if the pid's process is
-            // still alive it is `Unresponsive`, which is what force-stop acts on.
-            if state == SoftwareState::Unreachable
-                && let Some(pid) = self.supervisor.persisted_pid(&entry.package_name)
-                && let Some(name) = entry.executable.file_name().and_then(|n| n.to_str())
-            {
-                probe.push((rows.len(), pid, name.to_owned()));
-            }
-            // A program that died and is about to be started again reads as stopped. Naming the
-            // restart keeps a caller from taking it for one that stays down.
-            let work = match at_start.get(&entry.package_name) {
+            let package = &entry.package_name;
+            // Before the slot, which a start fills before the turn is over.
+            let upcoming = self.upcoming().contains(package);
+            let (tracked, starts_again) = self.supervisor.standing(package).await;
+            // What this run of the agent did itself is not the last word: someone may have started
+            // the program by hand, or an earlier run of the agent did. An answer on the lower axis
+            // is evidence that it runs, even with `ready == false`, and one that is there in the
+            // OS and does not answer hangs, which is what a forced stop is for.
+            let state = if tracked == SoftwareState::Running {
+                tracked
+            } else {
+                match self.supervisor.presence_at_a_glance(package).await {
+                    Presence::Held | Presence::Unheld { answers: true, .. } => {
+                        SoftwareState::Running
+                    }
+                    Presence::Unheld { answers: false, .. } => SoftwareState::Unresponsive,
+                    Presence::Gone if tracked == SoftwareState::Unreachable => {
+                        SoftwareState::Stopped
+                    }
+                    Presence::Gone | Presence::Unseen => tracked,
+                }
+            };
+            let work = match at_start.get(package) {
                 Some(work) => work,
-                None if self.supervisor.restart_pending(&entry.package_name).await => "a restart",
+                None if starts_again => "a restart",
+                None if upcoming && tracked == SoftwareState::Unreachable => "a start",
                 None => "",
             };
-            rows.push((
-                entry.package_name.clone(),
-                entry.version.clone(),
-                state,
-                entry.restart,
-                entry.sw_instance_id.clone(),
-                entry.autostart,
-                work,
-            ));
-        }
-
-        // One OS process-table scan for every deferred probe, off the async runtime because it
-        // blocks.
-        if !probe.is_empty() {
-            let matched = tokio::task::spawn_blocking(move || {
-                use probe_system::SystemMonitorPort as _;
-                let mut backend = probe_system::SysinfoBackend::new().ok()?;
-                let hits: Vec<usize> = probe
-                    .into_iter()
-                    .filter(|(_, pid, name)| backend.process_matches(*pid, name).unwrap_or(false))
-                    .map(|(idx, _, _)| idx)
-                    .collect();
-                Some(hits)
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-            for idx in matched {
-                rows[idx].2 = SoftwareState::Unresponsive;
-            }
+            rows.push((entry.clone(), state, work));
         }
 
         rows.into_iter()
-            .map(
-                |(package_name, version, state, restart, sw_instance_id, autostart, work)| {
-                    pb::ManagedSoftware {
-                        restart_policy: policy_to_proto(restart) as i32,
-                        autostart: Some(autostart_to_proto(autostart)),
-                        sw_instance_id: sw_instance_id.unwrap_or_default(),
-                        // Staged but not yet installed. A field separate from the installed version, so a
-                        // reader of the ledger can tell *received but not installed yet*.
-                        staged_version: self
-                            .stage
-                            .as_ref()
-                            .and_then(|ctx| ctx.store.latest_for(&package_name))
-                            .map(|meta| meta.version)
-                            .unwrap_or_default(),
-                        busy_with: if work.is_empty() {
-                            self.busy.work_on(&package_name).to_owned()
-                        } else {
-                            work.to_owned()
-                        },
-                        package_name,
-                        version,
-                        state: state_to_proto(state) as i32,
-                    }
+            .map(|(entry, state, work)| pb::ManagedSoftware {
+                restart_policy: policy_to_proto(entry.restart) as i32,
+                autostart: Some(autostart_to_proto(entry.autostart)),
+                sw_instance_id: entry.sw_instance_id.unwrap_or_default(),
+                // Staged but not yet installed. A field separate from the installed version, so a
+                // reader of the ledger can tell *received but not installed yet*.
+                staged_version: self
+                    .stage
+                    .as_ref()
+                    .and_then(|ctx| ctx.store.latest_for(&entry.package_name))
+                    .map(|meta| meta.version)
+                    .unwrap_or_default(),
+                busy_with: if work.is_empty() {
+                    self.busy.work_on(&entry.package_name).to_owned()
+                } else {
+                    work.to_owned()
                 },
-            )
+                package_name: entry.package_name,
+                version: entry.version,
+                state: state_to_proto(state) as i32,
+            })
             .collect()
     }
 
     /// Asks one package *may I do this now?* and folds the answer into a decision.
     ///
     /// With nobody to ask it is [`SafetyDecision::Proceed`]: declaring the lower axis
-    /// unimplemented is an answer (see the `peers::safety` module docs).
+    /// unimplemented is an answer (see the `peers::safety` module docs), and so is not
+    /// running.
     async fn ask(&self, package_name: &str, intent: SafetyIntent) -> SafetyDecision {
-        let Some(peer) = self.peers.get(package_name) else {
-            return SafetyDecision::Proceed;
-        };
-        let verdict = peer.query_safety(intent, 0).await;
-        decide(&[PeerAnswer {
-            package_name: package_name.to_owned(),
-            verdict,
-        }])
+        match self.peers.get(package_name) {
+            Some(peer) => self.supervisor.clearance(&peer, package_name, intent).await,
+            None => SafetyDecision::Proceed,
+        }
     }
 }
 
@@ -546,18 +512,6 @@ fn policy_from_proto(raw: i32) -> Option<RestartPolicy> {
     }
 }
 
-/// One managed program as a status row: name, version, state, the options Solution owns and
-/// the work this agent has to do on it.
-type ManagedRow = (
-    String,
-    String,
-    SoftwareState,
-    RestartPolicy,
-    Option<String>,
-    AutostartOptions,
-    &'static str,
-);
-
 fn autostart_to_proto(options: AutostartOptions) -> pb::AutostartOptions {
     pb::AutostartOptions {
         enabled: options.enabled,
@@ -605,6 +559,7 @@ impl AgentControl {
             Verdict::CrashLoop => {
                 tracing::error!(%package, code = ?death.code, "agent: crash loop — no more restarts");
                 self.roll_back_on_its_own(package).await;
+                self.supervisor.settle_crash_loop(package).await;
             }
             Verdict::Leave if death.code == Some(0) => {
                 tracing::info!(%package, "agent: ended on its own");
@@ -682,6 +637,12 @@ pub fn spawn_autostart(
         groups = groups.len(),
         "agent: starting programs on its own"
     );
+    control.upcoming().extend(
+        groups
+            .iter()
+            .flatten()
+            .map(|step| step.package_name.clone()),
+    );
     tokio::spawn(async move {
         crate::autostart::run(
             control.as_ref(),
@@ -705,13 +666,21 @@ impl Launcher for AgentControl {
         if self.supervisor.tracked_state(package_name).await != SoftwareState::Unreachable {
             return Some("this agent run has already handled it".to_owned());
         }
-        if let Some(peer) = self.peers.get(package_name)
-            && peer.alive().await.is_some()
-        {
-            return Some("it answers on its lower axis".to_owned());
+        match self.supervisor.presence(package_name).await {
+            Presence::Held => Some("this agent run has already handled it".to_owned()),
+            Presence::Unheld { answers: true, .. } => {
+                Some("it answers on its lower axis".to_owned())
+            }
+            Presence::Unheld { pid, .. } => Some(format!(
+                "the OS process list shows it running as pid {}",
+                pid.unwrap_or_default()
+            )),
+            Presence::Gone | Presence::Unseen => None,
         }
-        let pid = self.supervisor.recorded_process(package_name).await?;
-        Some(format!("the OS process list shows it running as pid {pid}"))
+    }
+
+    fn turn_over(&self, package_name: &str) {
+        self.upcoming().remove(package_name);
     }
 
     async fn start(&self, package_name: &str) -> Result<(), String> {
@@ -1116,13 +1085,20 @@ impl AgentControlService for AgentControl {
             ));
         }
 
-        let outcome = match verb {
-            pb::ControlVerb::ControlStart => self.supervisor.start(&package).await,
-            pb::ControlVerb::ControlStop => self.supervisor.stop(&package).await,
-            pb::ControlVerb::ControlRestart => self.supervisor.restart(&package).await,
-            pb::ControlVerb::ControlForceStop => self.supervisor.force_stop(&package).await,
-            pb::ControlVerb::Unspecified => unreachable!("rejected above"),
-        };
+        // Carried out to its end even if the caller goes away: cut off, a restart would leave the
+        // program stopped and reported as about to start.
+        let (supervisor, name) = (std::sync::Arc::clone(&self.supervisor), package.clone());
+        let outcome: Result<(), SuperviseError> = tokio::spawn(async move {
+            match verb {
+                pb::ControlVerb::ControlStart => supervisor.start(&name).await,
+                pb::ControlVerb::ControlStop => supervisor.stop(&name).await,
+                pb::ControlVerb::ControlRestart => supervisor.restart(&name).await,
+                pb::ControlVerb::ControlForceStop => supervisor.force_stop(&name).await,
+                pb::ControlVerb::Unspecified => unreachable!("rejected above"),
+            }
+        })
+        .await
+        .map_err(|e| Status::internal(format!("the control task failed: {e}")))?;
 
         match outcome {
             Ok(()) => {
