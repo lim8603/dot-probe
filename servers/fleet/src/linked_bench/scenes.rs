@@ -470,6 +470,28 @@ async fn an_order_given_up_unheard_goes_out_again() {
     assert!(stands_at(&blocked, (8.0, 0.0)), "{:?}", blocked.standing());
 }
 
+/// The same with the ledger not told yet why the drive was called off, as with a fleet cut
+/// off in the tick that sent the cancel; the robot lists it still, or was told to clear it.
+#[tokio::test(start_paused = true)]
+async fn an_order_given_up_unheard_goes_out_again_though_the_ledger_does_not_say_why() {
+    for cleared in [false, true] {
+        let (mut bench, blocked, _) = given_up_unheard().await;
+        bench.cut_fleet();
+        bench.ledger.forget(blocked.id(), "cancel_mark");
+        if cleared {
+            blocked.clears_its_list();
+        }
+        bench.pass(GONE).await;
+        bench.start_fleet().await;
+        bench
+            .until(PATIENCE, "both orders are done", |b| {
+                b.is_completed("A-1") && b.is_completed("B-1")
+            })
+            .await;
+        assert!(stands_at(&blocked, (8.0, 0.0)), "{:?}", blocked.standing());
+    }
+}
+
 /// The same, and a person has paused the robot meanwhile. It stands for longer than a
 /// restarted fleet waits for work to be claimed, with nothing more to say of the order.
 #[tokio::test(start_paused = true)]

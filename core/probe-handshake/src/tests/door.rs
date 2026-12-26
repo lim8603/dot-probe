@@ -105,6 +105,7 @@ impl Bench {
             own_load: None,
             drive: self.drive,
             transfer: None,
+            device_at_goal: true,
             full_stop: self.estop,
             mode: Mode::Automatic,
             charge_contactor: None,

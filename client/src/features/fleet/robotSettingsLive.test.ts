@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { textAt } from '../master/robotSettingsForm';
 import type { RobotSettingsLive } from '../master/robotSettingsTypes';
-import { settingRows } from './robotSettingsLive';
+import { settingRows, waitsUntil } from './robotSettingsLive';
 
 const live = (over: Partial<RobotSettingsLive>): RobotSettingsLive => ({
   robot_id: 'r',
@@ -46,6 +46,24 @@ describe('settingRows', () => {
       ['start_up.first_pose_timeout_ms', null, 'next_start'],
       ['start_warning.standstill_ms', null, null],
     ]);
+  });
+
+  it('says how it works at a dock waits for the payload to be off as well', () => {
+    const waiting = (['faces.transfer_mrad', 'fork.under_mm', 'precise_drive.creep_mmps', 'braking.without_regen'] as const).map(
+      (path) => ({ path, name: path, until: 'standing' as const }),
+    );
+    const got = rows({
+      sent: { faces: { transfer_mrad: [1_571] }, fork: { under_mm: 20 }, precise_drive: { creep_mmps: 40 }, braking: { without_regen: true } },
+      in_force: { faces: { transfer_mrad: [0] }, fork: { under_mm: 30 }, precise_drive: { creep_mmps: 50 }, braking: { without_regen: false } },
+      waiting,
+    });
+    expect(got.map((r) => [r.path, r.sent, r.inForce, r.waits && waitsUntil(r, r.waits)])).toEqual([
+      ['braking.without_regen', 'yes', 'no', 'standing'],
+      ['fork.under_mm', '20', '30', 'standing_unloaded'],
+      ['faces.transfer_mrad', '90', '0', 'standing_unloaded'],
+      ['precise_drive.creep_mmps', '40', '50', 'standing_unloaded'],
+    ]);
+    expect(waitsUntil({ path: 'precise_drive' }, 'next_start')).toBe('next_start');
   });
 
   it('reads a refusal of a whole group on each value the model sets of it', () => {

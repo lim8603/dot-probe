@@ -90,13 +90,14 @@ impl std::fmt::Display for SystemReset {
 
 impl std::error::Error for SystemReset {}
 
-/// The runtime stopped without a stop request.
+/// The runtime stopped without a stop request, by itself for the reason it gives.
 #[derive(Debug)]
-struct RuntimeStopped;
+struct RuntimeStopped(Option<String>);
 
 impl std::fmt::Display for RuntimeStopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the robot runtime stopped on its own")
+        f.write_str("the robot runtime stopped on its own")?;
+        self.0.iter().try_for_each(|why| write!(f, ": {why}"))
     }
 }
 
@@ -528,7 +529,8 @@ async fn serve(
 /// The runtime stopped with nobody asking: joins its threads, which have already left
 /// their loops, and ends with [`RuntimeStopped`].
 async fn end_stopped_runtime(process: RobotProcess) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::error!("robot: the runtime stopped on its own — ending the process");
+    let stopped = RuntimeStopped(process.liveness().why_stopped().map(str::to_owned));
+    tracing::error!("{stopped} — ending the process");
     match tokio::time::timeout(DEFAULT_SHUTDOWN_DEADLINE, process.shutdown()).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => tracing::error!("robot: joining the stopped runtime: {e}"),
@@ -537,7 +539,7 @@ async fn end_stopped_runtime(process: RobotProcess) -> Result<(), Box<dyn std::e
             DEFAULT_SHUTDOWN_DEADLINE.as_secs()
         ),
     }
-    Err(RuntimeStopped.into())
+    Err(stopped.into())
 }
 
 /// `--demo`: initialize, raise the lift, watch the attachment mode go Idle → Active →

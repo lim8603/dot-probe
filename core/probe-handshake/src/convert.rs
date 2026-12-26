@@ -23,7 +23,7 @@
 
 use probe_device::pio::PioAddressError;
 use probe_device::{PioAddress, PioPeer};
-use probe_world::protocol::{PinnedProtocol, Signal, SignalRole, Stage, StageAction};
+use probe_world::protocol::{PinnedProtocol, Signal, SignalRole, Stage, StageAction, TakenOver};
 
 use crate::executor::PAUSE_LIMIT_MS;
 use crate::plan::{Branch, Direction, Plan, PlanError, Roles, Step, StepAction};
@@ -259,6 +259,7 @@ impl Plan {
             pause_limit_ms: body
                 .pause_limit_s
                 .map_or(PAUSE_LIMIT_MS, |s| u64::from(s) * 1_000),
+            waits_for_people: body.taken_over == TakenOver::Wait && peer.is_some(),
         };
         plan.hold_close_request();
         plan.check()?;

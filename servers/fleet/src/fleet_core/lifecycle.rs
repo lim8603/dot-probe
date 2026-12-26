@@ -822,15 +822,20 @@ impl FleetCore {
         let unheard = self
             .unheard_ways
             .iter()
-            .map(|(robot, way)| (robot, way.driven()));
-        let unanswered = self.routes.iter().filter(|(robot, _)| {
-            let head = self.route_heads.get(robot);
-            head.is_some_and(|head| self.sent_unanswered(head.task) == Some(**robot))
+            .map(|(robot, way)| (robot, &way.behind, way.driven()));
+        let unanswered = self.routes.iter().filter_map(|(robot, route)| {
+            let head = self.route_heads.get(robot)?;
+            let out = self.sent_unanswered(head.task) == Some(*robot);
+            out.then_some((robot, &head.behind, &route[..]))
         });
+        let drawn_else = |behind: &Option<String>, way: &[String]| {
+            let way: Vec<String> = behind.iter().chain(way).cloned().collect();
+            !reserved.world.draws_the_same(&way, current)
+        };
         unheard
-            .chain(unanswered.map(|(robot, route)| (robot, &route[..])))
-            .filter(|(_, way)| !reserved.world.draws_the_same(way, current))
-            .map(|(robot, _)| *robot)
+            .chain(unanswered)
+            .filter(|(_, behind, way)| drawn_else(behind, way))
+            .map(|(robot, ..)| *robot)
             .collect()
     }
 

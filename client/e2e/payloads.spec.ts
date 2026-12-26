@@ -179,7 +179,7 @@ test('payload type to instance master-detail, tracking gate and type swap', asyn
   await expect(rowByName(page, untracked)).toHaveCount(0);
 });
 
-test('payload type - a save keeps what the screen did not change, and the exposure limit is set and cleared', async ({
+test('payload type - a save keeps what the screen did not change, and the exposure limit and the answer to a cancel are set and cleared', async ({
   page,
   request,
   cleanup,
@@ -216,6 +216,11 @@ test('payload type - a save keeps what the screen did not change, and the exposu
   };
   const before = await stored();
   expect(before.max_exposure_secs).toBe(1800);
+  // Two solutions run and answer alike, so what following the policy means is said.
+  const running = (id: string) => ({ id, name: id, state: 'RunningLive', lifecycle: 'live', policy_json: { payload_hold: { on_cancel: 'refuse_wait' } } });
+  await page.route(/\/api\/v1\/solutions\?/, (route) =>
+    route.fulfill({ json: { items: [running('s1'), running('s2')], page: 0, page_size: 100, total: 2 } }),
+  );
 
   await page.goto('/master/payloads');
   await page.getByPlaceholder('이름으로 검색…').fill(name);
@@ -244,5 +249,22 @@ test('payload type - a save keeps what the screen did not change, and the exposu
   await page.getByTestId('edit-toggle-save').click();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
   await expect(page.getByText('한도 없음', { exact: true })).toBeVisible();
+  expect(await stored()).toEqual({ ...before, max_exposure_secs: null });
+
+  const said = page.getByText('솔루션 정책을 따름 · 지금 정책: 거절하고 서서 새 목적지를 기다림');
+  await expect(said).toBeVisible();
+  expect(await said.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const answer = page.getByRole('combobox', { name: '운반물을 실은 주문의 취소' });
+  const answerWith = async (option: string) => {
+    await page.getByTestId('detail-edit').click();
+    await answer.click();
+    await page.getByRole('option', { name: option }).click();
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('detail-editing')).toBeHidden();
+  };
+  await answerWith('받고, 둘 곳이 정해질 때까지 보류');
+  await expect(page.getByText('받고, 둘 곳이 정해질 때까지 보류')).toBeVisible();
+  expect(await stored()).toEqual({ ...before, max_exposure_secs: null, on_cancel: 'accept_hold' });
+  await answerWith('솔루션 정책을 따름');
   expect(await stored()).toEqual({ ...before, max_exposure_secs: null });
 });

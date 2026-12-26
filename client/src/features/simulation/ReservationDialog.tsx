@@ -12,15 +12,15 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { components } from '../../api/generated';
 import { fetchAllPages } from '../../api/pages';
 import HintLabel from '../../components/master/HintLabel';
 import PickOrTypeField from '../../components/master/PickOrTypeField';
-import { useOverlayDocument } from '../layout/useOverlayDocument';
 import ReservationStepsField from './ReservationStepsField';
 import { plainHaul, stepsBody, stepsOf } from './reservationSteps';
+import { usePlaces } from './usePlaces';
 import type { SimulationReservation, UpsertReservation } from './useScenario';
 import { fs } from '../../theme/tokens';
 
@@ -64,11 +64,7 @@ export default function ReservationDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation('simulation');
-  const overlay = useOverlayDocument(open ? solutionId : undefined);
-  const places = useMemo(
-    () => [...overlay.doc.zones.map((z) => z.id), ...overlay.doc.equipments.map((e) => e.id)],
-    [overlay.doc],
-  );
+  const places = usePlaces(open ? solutionId : undefined);
   const [payloads, setPayloads] = useState<string[]>([]);
   useEffect(() => {
     if (!open) return;

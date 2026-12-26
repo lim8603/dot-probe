@@ -542,8 +542,6 @@
       "createTitle": "Add robot model",
       "editTitle": "Edit robot model",
       "name": "Model name",
-      "manufacturer": "Manufacturer",
-      "type": "Type",
       "capabilities": "Capabilities",
       "capabilityParams": "Capability details",
       "kind": "Robot kind",
@@ -777,6 +775,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "takenOver": {
+      "label": "When a person switches to manual during a transfer",
+      "error": {
+        "name": "End as an error",
+        "then": "The equipment is told of an error and the transfer ends. A person has to clear the payload and reset."
+      },
+      "wait": {
+        "name": "Wait",
+        "then": "The robot's transfer device stops and its signals stay as they are, without telling the equipment. The transfer goes on if a person finishes it by hand and switches back to automatic within the stage's timeout. Late, half done or not done at all, it ends as an error."
+      }
+    },
     "branch": {
       "shared": "Shared opening",
       "title": "Branch · {{name}}",
@@ -1296,7 +1305,8 @@
       "startAndReset": "Start-up and reset",
       "alarms": "Pause and alarms",
       "batteryTemperature": "Battery temperature",
-      "structure": "Model structure"
+      "structure": "Model structure",
+      "preciseDrive": "Precise approach"
     },
     "name": {
       "start_warning-standstill_ms": "Standing time",
@@ -1370,7 +1380,20 @@
       "battery_temperature-danger_c": "Above this cell temperature the robot pauses. Set all four together",
       "battery_temperature-emergency_c": "Above this cell temperature the robot stops. The temperature at which the battery cuts itself off does not change",
       "battery_temperature-low_c": "Below this cell temperature the robot stops. The temperature at which the battery cuts itself off does not change",
-      "braking-without_regen": "Whether the model slows without giving power back to the battery. If it can, the battery's charging limit no longer holds its speed down"
+      "braking-without_regen": "Whether the model slows without giving power back to the battery. If it can, the battery's charging limit no longer holds its speed down",
+      "after_charge-steer": "After a charge the steered wheel is turned to check its steering. A robot without one refuses this value",
+      "fork-under_mm": "The fork goes in and out this far below the load surface. Too little may touch the payload. A robot without a lift refuses this value",
+      "fork-over_mm": "The payload is lifted this far above the load surface. Too little may drag it. A robot without a lift refuses this value",
+      "faces-transfer_mrad": "The sides the transfer devices are on. Front is 0, left is 90, right is -90; separate more than one with commas",
+      "faces-charge_mrad": "The sides the charge contacts are on. Front is 0, left is 90, right is -90; separate more than one with commas",
+      "precise_drive-align_urad": "The heading error is brought down to this before a precise leg. It cannot exceed the departure angle",
+      "precise_drive-depart_urad": "Facing further off than this, the robot turns first and then departs. It must be under the heading error of this model",
+      "precise_drive-approach_zone_mm": "The robot goes slowly from this far before where it stops",
+      "precise_drive-creep_mmps": "The speed in the slow zone",
+      "precise_drive-settle_mmps": "The robot goes no slower than this even right before it stops. It cannot exceed the slow speed",
+      "precise_drive-stop_um": "The robot stops with this much left to where it is to stop",
+      "precise_drive-node_stop_um": "Within this of the middle of a node, the robot counts as standing on it",
+      "precise_drive-arrive_offset_um": "Stopping further off than this counts as a failure"
     },
     "choice": {
       "yes": "Checked",
@@ -1391,20 +1414,23 @@
       "mm": "mm",
       "degrees": "°",
       "charges": "charges",
-      "celsius": "°C"
+      "celsius": "°C",
+      "mmps": "mm/s"
     },
     "value": {
       "seconds": "{{value}} s",
       "mm": "{{value}} mm",
       "degrees": "{{value}}°",
       "charges": "every {{value}} charges",
-      "celsius": "{{value}} °C"
+      "celsius": "{{value}} °C",
+      "mmps": "{{value}} mm/s"
     },
     "invalid": {
       "range": "Must be a number from {{min}} to {{max}}",
       "pair": "Set the distance and the angle together",
       "whole": "Must be a whole number from {{min}} to {{max}}",
-      "four": "Set all four temperatures together"
+      "four": "Set all four temperatures together",
+      "faces": "Must be angles from {{min}} to {{max}}, separated by commas"
     },
     "reason": {
       "not_fitted": "not fitted",
@@ -1426,7 +1452,8 @@
       "unsaid": "Not said yet",
       "until": {
         "standing": "Applies once idle",
-        "next_start": "Applies after restart"
+        "next_start": "Applies after restart",
+        "standing_unloaded": "Applies once idle and unloaded"
       },
       "column": {
         "name": "Name",
@@ -1492,6 +1519,18 @@
         "PIO_TIMEOUT_CHARGE": "A step of the charging signal exchange timed out (all steps)",
         "PIO_TIMEOUT_DOOR": "A step of the door signal exchange timed out (all steps)"
       }
+    },
+    "face": {
+      "front": "Front",
+      "left": "Left",
+      "back": "Back",
+      "right": "Right",
+      "leftBy": "{{deg}}° left",
+      "rightBy": "{{deg}}° right"
+    },
+    "folded": {
+      "set": "{{n}} set",
+      "none": "None set"
     }
   },
   "payloadTags": {
@@ -1550,6 +1589,10 @@
       "volume": "Volume (m³)",
       "maxExposure": "Exposure limit",
       "maxExposureHint": "The fleet ends an order as overdue when it is not done within this time from when it was received. Empty = no limit",
+      "onCancelByPolicy": "Follows the solution policy",
+      "onCancelPolicyNow": "Policy now: {{answer}}",
+      "onCancelPolicyMixed": "Policy now: differs by solution",
+      "onCancelHint": "What to do when the upstream cancels an order while a robot has this payload. An order made from a job template names no payload type, so it always follows the solution policy",
       "seconds": "s",
       "material": "Material",
       "length_mm": "Depth D (mm)",

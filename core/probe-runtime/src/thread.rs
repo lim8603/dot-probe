@@ -1,7 +1,7 @@
 //! Shared threading primitives — heartbeat, shutdown, timing.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use probe_robot::{HealthDemand, MotionEnvelope};
@@ -17,6 +17,8 @@ use crate::tick_stats::TickStats;
 #[derive(Debug, Clone)]
 pub struct ShutdownSignal {
     flag: Arc<AtomicBool>,
+    /// What went wrong, where the threads stop themselves.
+    why: Arc<OnceLock<String>>,
 }
 
 impl ShutdownSignal {
@@ -24,12 +26,22 @@ impl ShutdownSignal {
     pub fn new() -> Self {
         Self {
             flag: Arc::new(AtomicBool::new(false)),
+            why: Arc::default(),
         }
     }
 
     /// Signal all threads to shut down.
     pub fn trigger(&self) {
         self.flag.store(true, Ordering::Release);
+    }
+
+    /// Signals all threads to shut down as nobody asked for, because of `why`. The first
+    /// reason stands, and one that comes once a shutdown is under way is none.
+    pub fn trigger_for(&self, why: String) {
+        if !self.is_triggered() {
+            let _ = self.why.set(why);
+        }
+        self.trigger();
     }
 
     /// Check if shutdown has been requested.
@@ -68,6 +80,13 @@ impl Liveness {
     #[must_use]
     pub fn is_running(&self) -> bool {
         !self.0.is_triggered()
+    }
+
+    /// What went wrong, once the threads stopped on their own; `None` while they run, and
+    /// for a shutdown asked for.
+    #[must_use]
+    pub fn why_stopped(&self) -> Option<&str> {
+        self.0.why.get().map(String::as_str)
     }
 
     /// Resolves once the threads stop, whatever stopped them.

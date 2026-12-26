@@ -28,6 +28,18 @@ const LIMITS: RobotModelSettings['limits'] = [
   { path: 'battery_temperature.danger_c', min: 30, max: 65 },
   { path: 'battery_temperature.emergency_c', min: 30, max: 65 },
   { path: 'battery_temperature.low_c', min: -20, max: 0 },
+  { path: 'fork.under_mm', min: 0, max: 500 },
+  { path: 'fork.over_mm', min: 0, max: 500 },
+  { path: 'faces.transfer_mrad', min: -3_142, max: 3_142 },
+  { path: 'faces.charge_mrad', min: -3_142, max: 3_142 },
+  { path: 'precise_drive.align_urad', min: 1_700, max: 87_000 },
+  { path: 'precise_drive.depart_urad', min: 17_000, max: 524_000 },
+  { path: 'precise_drive.approach_zone_mm', min: 50, max: 2_000 },
+  { path: 'precise_drive.creep_mmps', min: 10, max: 300 },
+  { path: 'precise_drive.settle_mmps', min: 5, max: 100 },
+  { path: 'precise_drive.stop_um', min: 500, max: 20_000 },
+  { path: 'precise_drive.node_stop_um', min: 500, max: 50_000 },
+  { path: 'precise_drive.arrive_offset_um', min: 1_000, max: 50_000 },
 ];
 const field = (path: SettingPath) => SETTING_FIELDS.find((f) => f.path === path)!;
 const save = (stored: ModelSettings, typed: Partial<Record<SettingPath, string>>) =>
@@ -61,6 +73,19 @@ describe('settingsToSave', () => {
       ['start_up.block_work_until_tested', 'yes', { start_up: { block_work_until_tested: true } }],
       ['alarms.resume_hold_ms', '5', { alarms: { resume_hold_ms: 5_000 } }],
       ['braking.without_regen', 'yes', { braking: { without_regen: true } }],
+      ['after_charge.steer', 'yes', { after_charge: { steer: true } }],
+      ['fork.under_mm', '20', { fork: { under_mm: 20 } }],
+      ['fork.over_mm', '0', { fork: { over_mm: 0 } }],
+      ['faces.transfer_mrad', '0, 90', { faces: { transfer_mrad: [0, 1_571] } }],
+      ['faces.charge_mrad', '180', { faces: { charge_mrad: [3_142] } }],
+      ['precise_drive.align_urad', '0.5', { precise_drive: { align_urad: 8_727 } }],
+      ['precise_drive.depart_urad', '5', { precise_drive: { depart_urad: 87_266 } }],
+      ['precise_drive.approach_zone_mm', '250', { precise_drive: { approach_zone_mm: 250 } }],
+      ['precise_drive.creep_mmps', '50', { precise_drive: { creep_mmps: 50 } }],
+      ['precise_drive.settle_mmps', '10', { precise_drive: { settle_mmps: 10 } }],
+      ['precise_drive.stop_um', '2.5', { precise_drive: { stop_um: 2_500 } }],
+      ['precise_drive.node_stop_um', '10', { precise_drive: { node_stop_um: 10_000 } }],
+      ['precise_drive.arrive_offset_um', '5', { precise_drive: { arrive_offset_um: 5_000 } }],
     ];
     for (const [path, typed, settings] of cases) {
       expect(save({}, { [path]: typed }), path).toEqual({ settings, problems: {}, changed: true });
@@ -74,13 +99,15 @@ describe('settingsToSave', () => {
     });
   });
 
-  /** The save replaces everything, so what the card does not show must go back as it was. */
-  it('keeps what the card does not show, and a value left alone as it is stored, not as it is rounded', () => {
+  /** The save replaces everything, so what was not touched must go back as it was. */
+  it('keeps a value left alone as it is stored, not as it is rounded', () => {
     const stored: ModelSettings = {
       start_warning: { standstill_ms: 12_345 },
       after_charge: { contactor: true, steer: true },
       docking: { position_um: 10_000, heading_urad: 20_000 },
       battery_temperature: { warning_c: 50, danger_c: 55, emergency_c: 60, low_c: -10 },
+      faces: { transfer_mrad: [1_570], charge_mrad: [-3_142] },
+      precise_drive: { depart_urad: 100_001 },
       alarms: { codes: [{ code: 'LIFT_HEIGHT_NOT_REACHED', grade: 'Danger' }] },
     };
     expect(save(stored, {})).toEqual({ settings: stored, problems: {}, changed: false });
@@ -106,6 +133,16 @@ describe('settingsToSave', () => {
     for (const end of [heading.min, heading.max]) {
       expect(save({}, { 'docking.position_um': '10', 'docking.heading_urad': String(end) }).problems).toEqual({});
     }
+  });
+
+  it('holds the save for a side that is no angle, and gives the sides emptied back to the robot file', () => {
+    const problem = { 'faces.transfer_mrad': { kind: 'faces', min: -180, max: 180 } };
+    expect(save({}, { 'faces.transfer_mrad': '0, 270' }).problems).toEqual(problem);
+    expect(save({}, { 'faces.transfer_mrad': 'left' }).problems).toEqual(problem);
+    expect(save({}, { 'faces.transfer_mrad': ',' }).problems).toEqual(problem);
+    // Both ways to say straight back are taken, as one side.
+    expect(save({}, { 'faces.transfer_mrad': '180, -180' }).settings).toEqual({ faces: { transfer_mrad: [3_142] } });
+    expect(save({ faces: { transfer_mrad: [0] } }, { 'faces.transfer_mrad': '' }).settings).toEqual({});
   });
 
   it('wants the docking tolerance whole: the distance and the angle, or neither', () => {
@@ -167,11 +204,7 @@ describe('refusedFields', () => {
     expect(refusedFields([ofAlarm], ['IMU_COMM_LOSS'])).toEqual({ problems: {}, alarms: [ofAlarm], elsewhere: [] });
     expect(refusedFields([ofAlarm], [])).toEqual({ problems: {}, alarms: [], elsewhere: [ofAlarm] });
     expect(Object.keys(refusedFields([refusal('docking')])!.problems)).toEqual(['docking.position_um', 'docking.heading_urad']);
-    expect(refusedFields([refusal('faces.charge_mrad')])).toEqual({
-      problems: {},
-      alarms: [],
-      elsewhere: [refusal('faces.charge_mrad')],
-    });
+    expect(refusedFields([refusal('drive')])).toEqual({ problems: {}, alarms: [], elsewhere: [refusal('drive')] });
     expect(refusedFields(undefined)).toBeNull();
   });
 });

@@ -76,11 +76,7 @@ import { type RobotDriveDraft, type RobotDriveErrors, pairChanges, robotDriveBod
 import { NO_ROWS, type PayloadLimits, usePairLimits, usePayloadTags, usePayloads } from './useDriveRows';
 
 type RobotModel = components['schemas']['RobotModel'];
-/** The three left out are stored and read by nothing, so no screen shows or sends them. */
-type UpsertRobotModel = Omit<
-  components['schemas']['UpsertRobotModel'],
-  'kinematics_model' | 'localization_strategy' | 'robot_type'
->;
+type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
 /** What the drive tab edits; `bodyOf` leaves it out and the save fills it in. */
 type DriveFields =
   | 'drive_profile'
@@ -206,7 +202,7 @@ function AcceptedPayloads({ slots, payloads }: { slots: CellArray; payloads: rea
  * Robot master data view: models (reference tier) with their instances.
  *
  * The list holds models. Selecting one opens its card on the right: the factsheet (capability
- * chips, kinematics) and the instances of that model (`RobotInstancePanel`, filtered by
+ * chips, drive) and the instances of that model (`RobotInstancePanel`, filtered by
  * `model_id`). Both tiers reuse the shared CRUD frame.
  *
  * Kind is one combo of seven; the cell array appears only while "multi-load" is on (see ADR-066); drives come

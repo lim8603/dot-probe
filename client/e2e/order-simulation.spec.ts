@@ -116,6 +116,49 @@ test('order sim - all seven reconciliation cells are real values and a count fil
   await expect(log.locator('[data-publication]')).toHaveCount(5);
 });
 
+test('order sim - what came of refused cancels is said with its reasons, and on the order it happened to', async ({ page }) => {
+  const { tally } = orderSimSnapshot();
+  const order = (id: string, over: Record<string, unknown>) =>
+    published(id, '북측 창고', { kind: 'accepted', order_id: id, state: 'processing', ...over });
+  await stubOrderSim(page, {
+    over: {
+      recent: [
+        order('OSIM-A', { cancel_refusal: 'payload_aboard', diverted_to: 'N-WH-N' }),
+        order('OSIM-B', { cancel_refusal: 'payload_may_be_aboard' }),
+        order('OSIM-C', {}),
+      ],
+      tally: {
+        ...tally,
+        cancel_refused: 5,
+        cancel_refused_by: { payload_aboard: 4, payload_may_be_aboard: 1 },
+        destination_changed: 2,
+        destination_refused: 3,
+        destination_refused_by: { ...tally.destination_refused_by, no_route: 2 },
+        destination_unanswered: 1,
+      },
+    },
+  });
+  await page.goto('/simulation/orders');
+
+  const line = (key: string) => page.getByTestId('order-sim-diversions').locator(`[data-diversion="${key}"]`);
+  await expect(line('cancel_refused')).toHaveText('취소 거절5운반물이 로봇에 있음 4 · 운반물이 로봇에 있을 수 있음 1');
+  await expect(line('destination_changed')).toHaveText('목적지 바뀜2');
+  await expect(line('destination_refused')).toHaveText('목적지 변경 거절3경로 없음 2 · 그 밖 1');
+  await expect(line('destination_unanswered')).toHaveText('목적지 변경 답 없음1');
+
+  const row = (id: string) => page.getByTestId('publication-log').locator(`[data-publication="${id}"]`);
+  await expect(row('OSIM-A')).toContainText('취소 거절: 운반물이 로봇에 있음 · 새 목적지 N-WH-N');
+  await expect(row('OSIM-B')).toContainText('취소 거절: 운반물이 로봇에 있을 수 있음');
+  await expect(row('OSIM-C')).not.toContainText('취소 거절');
+});
+
+test('order sim - a run whose cancels were all taken has no line about refused ones', async ({ page }) => {
+  await stubOrderSim(page);
+  await page.goto('/simulation/orders');
+  await expect(page.getByTestId('order-sim-reconcile')).toBeVisible();
+  await expect(page.getByTestId('order-sim-diversions')).toHaveCount(0);
+});
+
 test('order sim - recent publications state the outcome in text (not by colour alone)', async ({ page }) => {
   await stubOrderSim(page);
   await page.goto('/simulation/orders');
@@ -656,13 +699,33 @@ test('order sim settings - a publish limit, dictated steps, the cancel share and
   await expect(save).toBeDisabled();
   await dialog.getByLabel(sim.settings.cancelRate).fill('12.5');
   await dialog.getByLabel(sim.settings.seed).fill('42');
+  const goesTo = dialog.getByRole('combobox', { name: sim.settings.cancelDestination });
+  await expect(goesTo).toHaveAttribute('placeholder', sim.settings.toOrigin);
+  await goesTo.fill('N-WAIT');
+  await dialog.getByRole('combobox', { name: sim.settings.firstFiring }).click();
+  await page.getByRole('option', { name: sim.settings.firing.spread }).click();
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(detail.getByText('12.5%')).toBeVisible();
-  expect(await storedJob()).toMatchObject({ name: 'e2e-scenario', rate: 3, cancel_rate: 0.125, seed: 42 });
+  await expect(detail.getByText('N-WAIT')).toBeVisible();
+  await expect(detail.getByText(sim.settings.firing.spread)).toBeVisible();
+  expect(await storedJob()).toMatchObject({
+    ...{ name: 'e2e-scenario', rate: 3, cancel_rate: 0.125, seed: 42 },
+    ...{ cancel_destination: 'N-WAIT', first_firing: 'spread' },
+  });
   await edit.click();
   await expect(dialog.getByLabel(sim.settings.cancelRate)).toHaveValue('12.5');
   await expect(dialog.getByLabel(sim.settings.seed)).toHaveValue('42');
+  // Emptied, the payload goes back to where its order took it from, and the simulator starts as it is set.
+  await expect(goesTo).toHaveValue('N-WAIT');
+  await goesTo.fill('');
+  await dialog.getByRole('combobox', { name: sim.settings.firstFiring }).click();
+  await page.getByRole('option', { name: sim.settings.firingOwn }).click();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(detail.getByText(sim.settings.toOrigin)).toBeVisible();
+  await expect(detail.getByText(sim.settings.firingOwn)).toBeVisible();
+  expect(await storedJob()).toMatchObject({ cancel_rate: 0.125, seed: 42, cancel_destination: null, first_firing: null });
 });
 
 /** One run row of `/state`, for scenes that need their own list. */

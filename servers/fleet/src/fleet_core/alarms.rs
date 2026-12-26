@@ -377,13 +377,17 @@ impl FleetCore {
     ///
     /// A robot not heard since the fleet was restarted is named too, once the claim window
     /// has passed, if a way or work is held for it: nothing else says who keeps others off
-    /// them. One that only stands where it last did, as one switched off, is not.
+    /// them. One that only stands where it last did, as one switched off, is not. The way is
+    /// the whole route it was sent on, farther than it can have come, so the alarm names it.
+    ///
+    /// A robot people [carried off](RobotInput::carried_off) is named no longer.
     pub(super) fn detect_comms_lost(&mut self, inputs: &[RobotInput]) {
         let now_ms = self.clock.sim_time_ms();
         let code = AlarmCode::new(COMMS_LOST_CODE);
         let lost: HashSet<Uuid> = inputs
             .iter()
             .filter(|i| i.silent || !i.heard && self.held_for_unheard(i.robot_id, now_ms))
+            .filter(|i| !i.carried_off)
             .map(|i| i.robot_id)
             .collect();
         self.silent_since.retain(|robot, _| {
@@ -405,7 +409,7 @@ impl FleetCore {
                     Alarm::new(
                         COMMS_LOST_CODE,
                         AlarmGrade::Danger,
-                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot, cancelled or not; if it cannot come back, take it off the roster once it is safe",
+                        "no report from the robot past the danger threshold while it holds work — its work and the ground it holds go to no other robot, cancelled or not; if it cannot come back, take it off the roster once it is safe and cancel the order it is on",
                         &source,
                         now_ms,
                     )
@@ -422,11 +426,24 @@ impl FleetCore {
                         now_ms,
                     )
                     .with_params(alarm_params([("variant", "system_reset".to_owned())]))
+                } else if let Some((from, to)) = self.ends_of_way_kept(input) {
+                    Alarm::new(
+                        COMMS_LOST_CODE,
+                        AlarmGrade::Warning,
+                        "no report from the robot since the fleet was started — the whole way it was sent on is kept from the others until it is heard; check its power and network, or take it off the roster once it is off the floor",
+                        &source,
+                        now_ms,
+                    )
+                    .with_params(alarm_params([
+                        ("variant", "way_kept".to_owned()),
+                        ("from", from),
+                        ("to", to),
+                    ]))
                 } else {
                     Alarm::new(
                         COMMS_LOST_CODE,
                         AlarmGrade::Warning,
-                        "no report from the robot past the offline threshold — check its power and network; its work waits for it",
+                        "no report from the robot past the offline threshold — check its power and network; its work waits for it, and where it stands is kept from the others until it is heard or is taken off the roster",
                         &source,
                         now_ms,
                     )
@@ -445,6 +462,24 @@ impl FleetCore {
                 self.emit_alarm_transition(t);
             }
         }
+    }
+
+    /// The first and the last node of the way a restart keeps for `input`'s robot, not heard
+    /// since.
+    fn ends_of_way_kept(&self, input: &RobotInput) -> Option<(String, String)> {
+        if input.heard {
+            return None;
+        }
+        let mut way = self.way_let(input.robot_id);
+        let first = way.next()?;
+        Some((first.to_owned(), way.last().unwrap_or(first).to_owned()))
+    }
+
+    /// Whether the fleet holds nothing for `robot`: no work it has or may have, no move and
+    /// no way it was let drive. Wherever it is, nothing the fleet gave it takes it on.
+    #[must_use]
+    pub fn holds_nothing_for(&self, robot: Uuid) -> bool {
+        !self.holds_while_silent(robot, &self.busy_robots())
     }
 
     /// Whether a silent robot still holds something only it may finish or

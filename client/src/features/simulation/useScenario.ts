@@ -168,8 +168,8 @@ export function useScenario(solutionId: string | undefined): ScenarioState {
           rate: job.rate,
           seed: settings.seed,
           cancel_rate: settings.cancel_rate,
-          cancel_destination: job.cancel_destination,
-          first_firing: job.first_firing,
+          cancel_destination: settings.cancel_destination ?? null,
+          first_firing: settings.first_firing ?? null,
         };
         await apiClient.put(`/simulation-jobs/${job.id}`, body, { ifMatch: `"${job.version}"` });
       }),

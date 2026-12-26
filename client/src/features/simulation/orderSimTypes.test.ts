@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   countdown,
+  diversionCounts,
   editableRowAt,
   inFlight,
   inflowByDestination,
@@ -444,5 +445,42 @@ describe('reservation list items', () => {
   it('the period carries its jitter only when there is one', () => {
     expect(periodText(150, 0)).toBe('150s');
     expect(periodText(150, 10)).toBe('150s ±10');
+  });
+});
+
+describe('diversionCounts', () => {
+  const none = { payload_aboard: 0, payload_may_be_aboard: 0 };
+  const refusals = {
+    unknown_order: 0,
+    ended: 1,
+    not_taken_in: 0,
+    unavailable: 0,
+    no_route: 2,
+    handover_started: 0,
+    not_confirmed_aboard: 0,
+    not_one_drop: 0,
+  };
+
+  it('says only what happened, each count with its reasons, largest first', () => {
+    const counts = diversionCounts({
+      ...tally(),
+      cancel_refused: 5,
+      cancel_refused_by: { payload_aboard: 1, payload_may_be_aboard: 4 },
+      destination_changed: 2,
+      destination_refused: 4,
+      destination_refused_by: refusals,
+      destination_unanswered: 0,
+    });
+    expect(counts).toEqual([
+      { key: 'cancel_refused', value: 5, reasons: [['payload_may_be_aboard', 4], ['payload_aboard', 1]], other: 0 },
+      { key: 'destination_changed', value: 2, reasons: [], other: 0 },
+      // One was refused for a reason the simulator does not know.
+      { key: 'destination_refused', value: 4, reasons: [['no_route', 2], ['ended', 1]], other: 1 },
+    ]);
+  });
+
+  it('says nothing of a clean run, nor of a simulator that does not count them', () => {
+    expect(diversionCounts({ ...tally(), cancel_refused: 0, cancel_refused_by: none })).toEqual([]);
+    expect(diversionCounts(tally())).toEqual([]);
   });
 });

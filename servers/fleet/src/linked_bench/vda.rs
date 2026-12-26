@@ -89,6 +89,10 @@ struct Message {
     payload: Vec<u8>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each holds of the robot or not, apart from the others"
+)]
 struct Body {
     robot: Robot,
     most_nodes: Option<usize>,
@@ -114,6 +118,8 @@ struct Body {
     order_lies: (f64, f64),
     /// It leaves its speed out of what it says.
     speed_unsaid: bool,
+    /// It leaves out whether it is paused.
+    pause_unsaid: bool,
     /// How fast it moves by other means than the virtual robot's own drive, m/s.
     moved_at: f64,
     /// Where it stands until it first knows where it is (m): lost, it does not drive, and
@@ -168,6 +174,7 @@ impl VdaRobot {
                 strayed: (0.0, 0.0),
                 order_lies: (0.0, 0.0),
                 speed_unsaid: false,
+                pause_unsaid: false,
                 moved_at: 0.0,
                 starts_at: (x, y),
                 places_given: Vec::new(),
@@ -224,12 +231,22 @@ impl VdaRobot {
         self.body().speed_unsaid = true;
     }
 
+    /// Before the fleet hears it: one that said it once is taken at that.
+    pub(super) fn leaves_out_its_pause(&self) {
+        self.body().pause_unsaid = true;
+    }
+
     /// A person at the robot pauses it, or ends the pause.
     pub(super) fn pause_by_hand(&self, pause: bool) {
         let mut body = self.body();
         let kind = if pause { "startPause" } else { "stopPause" };
         body.note(&format!("has a person at it: {kind}"));
         body.do_itself(kind);
+    }
+
+    /// Clears the instant actions it is through with from its list, as told to.
+    pub(super) fn clears_its_list(&self) {
+        self.body().do_itself("clearInstantActions");
     }
 
     fn body(&self) -> MutexGuard<'_, Body> {
@@ -535,6 +552,10 @@ impl Body {
         if self.speed_unsaid {
             let fields = state.as_object_mut().expect("a state is an object");
             fields.remove("velocity");
+        }
+        if self.pause_unsaid {
+            let fields = state.as_object_mut().expect("a state is an object");
+            fields.remove("paused");
         }
         if self.position_lost {
             let fields = state.as_object_mut().expect("a state is an object");

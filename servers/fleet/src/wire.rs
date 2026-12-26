@@ -28,7 +28,7 @@ use probe_fleet_interface::SelfCheck;
 
 use crate::fleet_core::{PoseRequest, PoseRequestState};
 use crate::readiness::{Input, Readiness};
-use crate::snapshot::{NotReady, PoseBlock, RobotSnapshot};
+use crate::snapshot::{CIRCUIT_BREAKER, NotReady, PoseBlock, RobotSnapshot, UNCOMMANDED};
 
 /// What a robot is doing, as the console roster groups it.
 ///
@@ -656,10 +656,10 @@ impl RobotLive {
     ) -> Self {
         if let Some(intake) = self.intake.as_mut() {
             if tripped {
-                intake.refused.push("circuit_breaker".to_owned());
+                intake.refused.push(CIRCUIT_BREAKER.to_owned());
             }
             if uncommanded {
-                intake.refused.push("uncommanded".to_owned());
+                intake.refused.push(UNCOMMANDED.to_owned());
             }
             if let Some(kind) = own_move {
                 intake.refused.push(format!("fleet_move:{kind}"));

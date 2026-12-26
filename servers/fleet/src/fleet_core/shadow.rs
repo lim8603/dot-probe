@@ -219,11 +219,12 @@ impl FleetCore {
                 // driving that link as its route's first.
                 let from_the_link: Option<Vec<String>> = onto_first
                     .as_ref()
+                    .map(|on| on.link.0.as_str())
+                    .or_else(|| self.link_set_off_on(input).map(|(from, _)| from))
                     .zip(ahead.filter(|ahead| ahead.next == 0))
-                    .map(|(on, ahead)| {
-                        std::iter::once(&on.link.0)
-                            .chain(ahead.route)
-                            .cloned()
+                    .map(|(from, ahead)| {
+                        std::iter::once(from.to_owned())
+                            .chain(ahead.route.iter().cloned())
                             .collect()
                     });
                 let past = usize::from(from_the_link.is_some());

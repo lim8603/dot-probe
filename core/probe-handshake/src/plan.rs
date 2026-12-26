@@ -187,6 +187,10 @@ pub struct Plan {
     /// own limit, or [`PAUSE_LIMIT_MS`](crate::executor::PAUSE_LIMIT_MS) for a port
     /// that sets none. See ADR-085.
     pub pause_limit_ms: u64,
+    /// A person who takes the robot over while the payload changes hands may move it the
+    /// rest of the way, the run waiting; else that ends the run. Without signals it
+    /// always does. See ADR-085.
+    pub waits_for_people: bool,
 }
 
 impl Plan {

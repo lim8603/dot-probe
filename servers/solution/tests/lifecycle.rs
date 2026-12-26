@@ -1207,7 +1207,6 @@ async fn live_definition_is_immutable_except_assignments() {
         "/api/v1/robot-models",
         Some(json!({
             "name": common::name("lifecycle-model"),
-            "robot_type": "AMR",
             "capabilities": [],
             "capability_params": {},
         })),

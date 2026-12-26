@@ -42,7 +42,7 @@ const FINDINGS = {
   payload_mismatch: 'payload',
 } as const satisfies Record<string, IntakeItem>;
 
-const ALARM_PREFIX = 'alarm:';
+export const ALARM_PREFIX = 'alarm:';
 
 /** The items the fleet can say it has no input to judge; the robot's own state is always judged. */
 const JUDGED_ITEMS = ['contract', 'layout', 'clock', 'payload', 'capabilities'] as const;

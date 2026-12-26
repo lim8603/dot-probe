@@ -138,6 +138,278 @@ fn a_person_taking_the_robot_over_stops_a_transfer_and_only_delays_the_rest() {
     }
 }
 
+/// `plan` for equipment whose transfers a person may finish by hand.
+fn waiting_plan(direction: Direction) -> Plan {
+    Plan {
+        waits_for_people: true,
+        ..plan(direction)
+    }
+}
+
+/// What the person leaves of the payload when the robot is back on automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    /// Moved all the way.
+    Moved,
+    /// Where they found it, before the robot's device moved any of it.
+    Untouched,
+    /// Off the one side and not whole on the other: the robot's sensor cannot tell.
+    Halfway,
+    /// Moved, the device not where a transfer leaves it.
+    DeviceElsewhere,
+}
+
+/// A transfer whose device runs as a person turns the switch, and how it went on.
+struct ByHand {
+    world: World,
+    executor: Executor,
+    out: Outputs,
+}
+
+impl ByHand {
+    /// Runs until the device moves the payload, and turns the switch then.
+    fn begun(plan: Plan) -> Self {
+        let mut world = World::new(plan.direction.unwrap(), Script::default());
+        let mut executor = Executor::new(plan, 0).unwrap();
+        let mut out = executor.step(&world.inputs(), &mut world.events);
+        while world.moving.is_none() {
+            world.apply(&out);
+            world.advance();
+            let inputs = world.inputs();
+            out = executor.step(&inputs, &mut world.events);
+            assert!(!executor.is_over(), "{:?}", world.events);
+        }
+        world.mode = Mode::People;
+        let mut run = Self {
+            world,
+            executor,
+            out,
+        };
+        run.cycle(|_| {});
+        run
+    }
+
+    /// One cycle, `with` the inputs changed.
+    fn cycle(&mut self, with: impl Fn(&mut Inputs)) {
+        self.world.apply(&self.out);
+        self.world.advance();
+        let mut inputs = self.world.inputs();
+        with(&mut inputs);
+        self.out = self.executor.step(&inputs, &mut self.world.events);
+    }
+
+    /// The person leaves the payload as `left` says and turns the switch back.
+    fn back(&mut self, left: Left) {
+        if left != Left::Untouched {
+            self.world.on_equipment = !self.world.on_equipment;
+        }
+        self.world.mode = Mode::Automatic;
+        self.cycle(|inputs| match left {
+            Left::Halfway => inputs.own_load = None,
+            Left::DeviceElsewhere => inputs.device_at_goal = false,
+            Left::Moved | Left::Untouched => {}
+        });
+    }
+
+    /// The failure the run ended with, its error signal up over its lines.
+    fn ended_by_people(&self) -> bool {
+        let failure = self.world.finished().and_then(Result::err);
+        failure.is_some_and(|f| (f.phase, f.cause) == (Phase::During, Cause::RobotAction))
+            && self.out.lines & R_ERROR != 0
+            && self.out.lines & !R_ERROR != 0
+    }
+}
+
+/// Where the protocol lets a person finish a transfer by hand, the robot stops its device
+/// and holds its lines with no error signal. Back on automatic with the payload moved it
+/// goes on to the end, its device not run again.
+#[test]
+fn a_transfer_a_person_finishes_by_hand_goes_on_from_there() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let mut run = ByHand::begun(waiting_plan(direction));
+        let held = run.out.lines;
+        for _ in 0..10 {
+            let kind = run.out.transfer.unwrap().kind;
+            assert_eq!(kind, TransferCommand::Stop, "{direction:?}");
+            assert_eq!(run.out.lines, held, "{direction:?}: as they were");
+            assert_eq!(run.out.lines & R_ERROR, 0, "{direction:?}");
+            assert!(
+                run.out.transferring,
+                "{direction:?}: its link is watched on"
+            );
+            assert_eq!(run.world.finished(), None, "{direction:?}");
+            run.cycle(|_| {});
+        }
+        run.back(Left::Moved);
+        assert_eq!(run.world.finished(), None, "{direction:?}");
+        let mut world = run.world;
+        let limit = world.now + HOUR;
+        let out = world.run(&mut run.executor, limit);
+        assert_eq!(world.finished(), Some(Ok(())), "{direction:?}");
+        assert_eq!(world.own_load(), direction == Direction::Receive);
+        assert_eq!(out.transfer.map(|o| o.kind), Some(TransferCommand::Stop));
+        assert!(!timed_out(&world));
+    }
+}
+
+/// Anything but a payload moved all the way ends the run as an operating error as the
+/// switch turns back, and the switch no longer read keeps it waiting.
+#[test]
+fn a_transfer_left_short_by_hand_is_an_error() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        for left in [Left::Untouched, Left::Halfway, Left::DeviceElsewhere] {
+            let mut run = ByHand::begun(waiting_plan(direction));
+            run.world.mode = Mode::Unknown;
+            run.cycle(|_| {});
+            assert_eq!(run.world.finished(), None, "{direction:?}: not back yet");
+            run.back(left);
+            assert!(run.ended_by_people(), "{direction:?}, {left:?}");
+        }
+    }
+}
+
+/// The payload a person moved counts for as long as the robot's sensors read it there. The
+/// switch turned again before the equipment has seen it, and the payload carried off or the
+/// device moved, the run waits for them again and does not end as done. Turned with nothing
+/// touched, it goes on to its end.
+#[test]
+fn a_payload_moved_by_hand_and_taken_off_again_is_not_handed_over() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        for left in [Left::Moved, Left::Untouched, Left::DeviceElsewhere] {
+            let told = format!("{direction:?}, {left:?}");
+            let mut run = ByHand::begun(waiting_plan(direction));
+            let before = run.world.equipment();
+            let unseen = |inputs: &mut Inputs| inputs.pio.as_mut().unwrap().inputs = before;
+            run.world.on_equipment = !run.world.on_equipment;
+            run.world.mode = Mode::Automatic;
+            for _ in 0..3 {
+                run.cycle(unseen);
+                assert_eq!(run.world.finished(), None, "{told}: counted as moved");
+            }
+
+            run.world.mode = Mode::People;
+            let now = |inputs: &mut Inputs| match left {
+                Left::Untouched => inputs.own_load = Some(direction == Direction::Deliver),
+                Left::DeviceElsewhere => inputs.device_at_goal = false,
+                Left::Moved | Left::Halfway => {}
+            };
+            for _ in 0..5 {
+                run.cycle(now);
+                assert_eq!(run.world.finished(), None, "{told}");
+            }
+            run.world.mode = Mode::Automatic;
+            let limit = run.world.now + HOUR;
+            while !run.executor.is_over() && run.world.now < limit {
+                run.cycle(now);
+            }
+            if left == Left::Moved {
+                assert_eq!(run.world.finished(), Some(Ok(())), "{told}");
+            } else {
+                assert!(run.ended_by_people(), "{told}: {:?}", run.world.finished());
+            }
+        }
+    }
+}
+
+/// The person has the time of the step the robot is in and no more. The equipment's error
+/// ends the run at once, and an emergency stop raises the robot's own as ever.
+#[test]
+fn a_person_moving_the_payload_has_the_steps_time() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let mut run = ByHand::begun(waiting_plan(direction));
+        let step = usize::from(run.out.step.unwrap());
+        let ends = run.world.now + plan(direction).steps[step].timeout_ms;
+        while run.world.now + 5 * TICK_MS < ends {
+            run.cycle(|_| {});
+            assert_eq!(run.world.finished(), None, "{direction:?}");
+        }
+        while run.world.now < ends + TICK_MS {
+            run.cycle(|_| {});
+        }
+        assert!(run.ended_by_people(), "{direction:?}");
+        assert!(timed_out(&run.world), "{direction:?}");
+
+        let mut run = ByHand::begun(waiting_plan(direction));
+        run.cycle(|inputs| inputs.pio.as_mut().unwrap().inputs |= super::E_ERROR);
+        let failure = run.world.finished().unwrap().unwrap_err();
+        assert_eq!(
+            (failure.phase, failure.cause),
+            (Phase::During, Cause::Interlock)
+        );
+
+        let mut run = ByHand::begun(waiting_plan(direction));
+        run.world.estop = true;
+        run.cycle(|_| {});
+        assert_eq!(run.out.lines & R_ERROR, R_ERROR, "{direction:?}");
+    }
+}
+
+/// Whatever moment the switch is turned at, a run that waits for people either goes on to
+/// its end or fails as one during the transfer: it never drives out with the payload
+/// between the two, nor runs its device again.
+#[test]
+fn a_switch_turned_at_any_moment_leaves_no_transfer_half_done() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let mut done = 0;
+        for at in 0.. {
+            let mut world = World::new(direction, Script::default());
+            let mut executor = Executor::new(waiting_plan(direction), 0).unwrap();
+            let mut out = executor.step(&world.inputs(), &mut world.events);
+            for _ in 0..at {
+                world.apply(&out);
+                world.advance();
+                let inputs = world.inputs();
+                out = executor.step(&inputs, &mut world.events);
+            }
+            if executor.is_over() {
+                break;
+            }
+            let handing_over = hands_over(direction, &out, &world.inputs());
+            let mut run = ByHand {
+                world,
+                executor,
+                out,
+            };
+            run.world.mode = Mode::People;
+            for _ in 0..5 {
+                run.cycle(|_| {});
+            }
+            if handing_over {
+                run.world.on_equipment = direction == Direction::Deliver;
+            }
+            run.world.mode = Mode::Automatic;
+            let mut runs = 0;
+            let mut last = run.out.transfer.map(|o| o.id);
+            let limit = run.world.now + HOUR;
+            while !run.executor.is_over() && run.world.now < limit {
+                run.cycle(|_| {});
+                if let Some(order) = run.out.transfer
+                    && last.replace(order.id) != Some(order.id)
+                {
+                    runs += u32::from(order.kind == TransferCommand::Run);
+                }
+            }
+            let told = format!(
+                "{direction:?}, turned at cycle {at}: {:?}",
+                run.world.events
+            );
+            match run.world.finished().expect(&told) {
+                Ok(()) => {
+                    assert_eq!(
+                        run.world.own_load(),
+                        direction == Direction::Receive,
+                        "{told}"
+                    );
+                    done += u32::from(handing_over);
+                }
+                Err(failure) => assert_eq!(failure.phase, Phase::During, "{told}"),
+            }
+            assert!(!handing_over || runs == 0, "{told}: run again");
+        }
+        assert!(done > 3, "{direction:?}: {done}");
+    }
+}
+
 /// A switch that cannot be read is nobody's hand on the robot: a transfer under way
 /// goes on to its end, and only the robot's drives wait until it reads automatic.
 #[test]

@@ -4540,6 +4540,10 @@
               "$ref": "#/components/schemas/Stage"
             },
             "description": "Stages every run passes through. On a one-way protocol this is the\nwhole handshake; on a bidirectional one it is the shared opening, which\ncarries no action."
+          },
+          "taken_over": {
+            "$ref": "#/components/schemas/TakenOver",
+            "description": "What a person taking the robot over during a transfer makes of it. Left out, it\nis an error."
           }
         }
       },
@@ -5379,18 +5383,6 @@
             "type": "boolean",
             "description": "A seeded generic model (\"vendor not decided yet\"), one per kind: undeletable,\nand never the target of a swap from a real model. See ADR-069."
           },
-          "kinematics_model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "localization_strategy": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "manufacturer_id": {
             "type": [
               "string",
@@ -5437,13 +5429,6 @@
           "robot_kind": {
             "type": "string",
             "description": "One of [`ROBOT_KINDS`]."
-          },
-          "robot_type": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Optional vendor label; `robot_kind` is the classification."
           },
           "runtime_min": {
             "type": [
@@ -7717,6 +7702,14 @@
           }
         }
       },
+      "TakenOver": {
+        "type": "string",
+        "description": "What a transfer makes of a person who turns the robot's key away from automatic\nwhile the payload changes hands. See ADR-085.",
+        "enum": [
+          "error",
+          "wait"
+        ]
+      },
       "TargetDeviceType": {
         "type": "string",
         "description": "Deployment target label: where the software is meant to run. It does not gate installation.",
@@ -8555,18 +8548,6 @@
             ],
             "format": "int32"
           },
-          "kinematics_model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "localization_strategy": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "manufacturer_id": {
             "type": [
               "string",
@@ -8610,12 +8591,6 @@
           "robot_kind": {
             "type": "string",
             "description": "Defaults to `amr`, the most common kind."
-          },
-          "robot_type": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "runtime_min": {
             "type": [

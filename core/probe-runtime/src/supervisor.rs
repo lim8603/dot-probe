@@ -27,12 +27,18 @@ use crate::thread::{Heartbeat, ShutdownSignal};
 /// How long a late wake logged keeps the next ones out of the log.
 const LATE_LOG_REST: Duration = Duration::from_mins(1);
 
+/// How long a thread may take from its start to its first cycle. A busy host lets a new
+/// thread run late, and until each has run the robot is still starting up and moves
+/// nothing: taken for stalled, it would go down each time it is started on such a host.
+const STARTS_WITHIN: Duration = Duration::from_secs(10);
+
 /// Supervisor configuration.
 #[derive(Debug, Clone)]
 pub struct SupervisorConfig {
     /// How often to check heartbeats (ms). Default: 200.
     pub check_interval_ms: u64,
-    /// How many consecutive stalls before declaring failure. Default: 5.
+    /// How many consecutive stalls of a thread that ran before declaring failure.
+    /// Default: 5.
     pub max_stall_count: u32,
 }
 
@@ -54,6 +60,8 @@ struct MonitoredThread {
     stall_count: u32,
     /// The most beats seen between two checks made on time; `0` before any.
     beats_a_check: u64,
+    /// When a check last found it had beaten; the start before any did.
+    beaten: Instant,
 }
 
 impl MonitoredThread {
@@ -106,6 +114,7 @@ pub fn spawn(
             last_count: u64::MAX,
             stall_count: 0,
             beats_a_check: 0,
+            beaten: Instant::now(),
         })
         .collect();
 
@@ -126,7 +135,7 @@ impl LateWakes {
     /// with the latest among them, those kept back before included; `None` while the
     /// log rests.
     fn take(&mut self, now: Instant, late: Duration) -> Option<(u32, Duration)> {
-        self.untold += 1;
+        self.untold = self.untold.saturating_add(1);
         self.worst = self.worst.max(late);
         if self
             .told
@@ -154,6 +163,10 @@ async fn supervisor_task(
     let mut due = Instant::now();
     let mut checked = due;
     let mut counts = vec![0; monitored.len()];
+    let may_miss_starting =
+        config
+            .max_stall_count
+            .max(checks_missed(STARTS_WITHIN, period, u64::MAX));
     let mut learned_from = 0;
 
     tracing::info!(
@@ -204,24 +217,35 @@ async fn supervisor_task(
             }
             if current == thread.last_count {
                 thread.stall_count = thread.stall_count.saturating_add(missed);
-                if thread.stall_count >= config.max_stall_count {
+                let may_miss = if current == 0 {
+                    may_miss_starting
+                } else {
+                    config.max_stall_count
+                };
+                if thread.stall_count >= may_miss {
+                    let ms = now.duration_since(thread.beaten).as_millis();
+                    let why = if current == 0 {
+                        format!("{} did not start its cycles in {ms} ms", thread.name)
+                    } else {
+                        format!("{} made no cycle for {ms} ms", thread.name)
+                    };
                     tracing::error!(
-                        "Thread '{}' stalled ({} consecutive misses) — triggering shutdown",
-                        thread.name,
+                        "Supervisor: {why} ({} consecutive misses) — triggering shutdown",
                         thread.stall_count,
                     );
-                    shutdown.trigger();
+                    shutdown.trigger_for(why);
                     return;
                 }
                 tracing::warn!(
                     "Thread '{}' heartbeat stall ({}/{})",
                     thread.name,
                     thread.stall_count,
-                    config.max_stall_count,
+                    may_miss,
                 );
             } else {
                 thread.stall_count = 0;
                 thread.last_count = current;
+                thread.beaten = now;
             }
         }
     }
@@ -270,10 +294,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_late_wake_past_the_last_count_is_still_taken() {
+        let mut wakes = LateWakes {
+            told: Some(Instant::now()),
+            untold: u32::MAX,
+            worst: Duration::ZERO,
+        };
+        assert_eq!(wakes.take(Instant::now(), Duration::ZERO), None);
+    }
+
+    /// A thread that never runs ends the process all the same, which says so.
+    #[tokio::test(start_paused = true)]
+    async fn a_thread_that_never_starts_is_given_up_on() {
+        let shutdown = ShutdownSignal::new();
+        let began = Instant::now();
+        let threads = vec![("never".into(), Heartbeat::new())];
+        spawn(SupervisorConfig::default(), threads, shutdown.clone())
+            .await
+            .unwrap();
+        assert_eq!(began.elapsed(), STARTS_WITHIN);
+        let why = crate::thread::Liveness::new(shutdown);
+        assert_eq!(
+            why.why_stopped(),
+            Some("never did not start its cycles in 10000 ms")
+        );
+    }
+
+    /// A thread the host lets start late has not stalled: it moves nothing yet, and it is
+    /// watched like any other from its first cycle on.
+    #[tokio::test(start_paused = true)]
+    async fn a_thread_that_starts_late_is_not_stalled_until_it_ran() {
+        let shutdown = ShutdownSignal::new();
+        let (running, late) = (Heartbeat::new(), Heartbeat::new());
+        let threads = vec![
+            ("running".into(), running.clone()),
+            ("late".into(), late.clone()),
+        ];
+        let sup = spawn(SupervisorConfig::default(), threads, shutdown.clone());
+        let beats = async |ms: u64, with_late: bool| {
+            for _ in 0..ms / 10 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                running.beat();
+                if with_late {
+                    late.beat();
+                }
+            }
+        };
+        beats(3_000, false).await;
+        let why = crate::thread::Liveness::new(shutdown.clone());
+        assert_eq!(why.why_stopped(), None, "it only started late");
+        beats(1_000, true).await;
+        assert!(!shutdown.is_triggered());
+        beats(1_500, false).await;
+        assert!(shutdown.is_triggered(), "it ran, and stopped");
+        sup.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn stalled_thread_triggers_shutdown() {
         let shutdown = ShutdownSignal::new();
         let hb = Heartbeat::new();
-        // Don't beat — simulate a stalled thread
+        // It ran once and stalled.
+        hb.beat();
 
         let config = SupervisorConfig {
             check_interval_ms: 20,

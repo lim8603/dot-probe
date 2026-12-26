@@ -160,6 +160,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         available: snapshot.is_available(),
         silent: snapshot.silent,
         settling: snapshot.settling,
+        carried_off: false,
         heard: snapshot.reported,
         link: LinkMarks::default(),
         tripped: session.consecutive_failures() >= DEFAULT_CIRCUIT_BREAKER_THRESHOLD,

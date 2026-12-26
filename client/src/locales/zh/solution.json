@@ -542,8 +542,6 @@
       "createTitle": "添加机器人型号",
       "editTitle": "编辑机器人型号",
       "name": "型号名称",
-      "manufacturer": "制造商",
-      "type": "类型",
       "capabilities": "能力",
       "capabilityParams": "能力细项",
       "kind": "机器人种类",
@@ -777,6 +775,17 @@
     "outdatedHint": "固定版本低于最新 v{{latest}} — 请在解决方案详情中重新固定"
   },
   "protocols": {
+    "takenOver": {
+      "label": "移载中人员切换到手动时",
+      "error": {
+        "name": "以错误结束",
+        "then": "向设备报告错误并结束移载。需要人员处理运载物并复位。"
+      },
+      "wait": {
+        "name": "等待",
+        "then": "机器人的移载装置停止，信号保持不变，且不通知设备。若人员在该阶段的超时时间内手动完成移载并切回自动，则继续执行。超时、未移完或未移动就切回，则以错误结束。"
+      }
+    },
     "branch": {
       "shared": "共同开场",
       "title": "分支 · {{name}}",
@@ -1296,7 +1305,8 @@
       "startAndReset": "启动与复位",
       "alarms": "暂停与报警",
       "batteryTemperature": "电池温度",
-      "structure": "型号结构"
+      "structure": "型号结构",
+      "preciseDrive": "精密接近"
     },
     "name": {
       "start_warning-standstill_ms": "静止时间",
@@ -1370,7 +1380,20 @@
       "battery_temperature-danger_c": "电芯温度高于此值时暂停。四项须一起设置",
       "battery_temperature-emergency_c": "电芯温度高于此值时停止。电池自行切断的温度不会改变",
       "battery_temperature-low_c": "电芯温度低于此值时停止。电池自行切断的温度不会改变",
-      "braking-without_regen": "该型号是否无需向电池回馈电能即可减速。设为可以时，不再因电池充电限值而降低速度"
+      "braking-without_regen": "该型号是否无需向电池回馈电能即可减速。设为可以时，不再因电池充电限值而降低速度",
+      "after_charge-steer": "充电结束后转动舵轮，检查转向是否正确。没有舵轮的机器人会拒绝此值",
+      "fork-under_mm": "货叉在载货面以下这么多的位置进出。过小可能碰到运载物。没有升降机构的机器人会拒绝此值",
+      "fork-over_mm": "把运载物抬到载货面以上这么多。过小可能拖动运载物。没有升降机构的机器人会拒绝此值",
+      "faces-transfer_mrad": "移载装置所在的一侧。前为 0，左为 90，右为 -90，多个用逗号分隔",
+      "faces-charge_mrad": "充电触点所在的一侧。前为 0，左为 90，右为 -90，多个用逗号分隔",
+      "precise_drive-align_urad": "进入精密区间前，把方向误差减小到此值以内。不能大于出发允许角度",
+      "precise_drive-depart_urad": "方向偏差大于此值时，先转向再出发。必须小于该型号的航向误差",
+      "precise_drive-approach_zone_mm": "从停止位置前这么远开始低速行驶",
+      "precise_drive-creep_mmps": "低速区间的速度",
+      "precise_drive-settle_mmps": "即使在停止前也不会低于此速度。不能大于低速速度",
+      "precise_drive-stop_um": "距停止位置还剩这么多时停止",
+      "precise_drive-node_stop_um": "距节点中心在此范围内即视为停在节点上",
+      "precise_drive-arrive_offset_um": "停止位置偏离超过此值即视为失败"
     },
     "choice": {
       "yes": "检查",
@@ -1391,20 +1414,23 @@
       "mm": "mm",
       "degrees": "°",
       "charges": "次",
-      "celsius": "℃"
+      "celsius": "℃",
+      "mmps": "mm/s"
     },
     "value": {
       "seconds": "{{value}} 秒",
       "mm": "{{value}} mm",
       "degrees": "{{value}}°",
       "charges": "每充电 {{value}} 次",
-      "celsius": "{{value}} ℃"
+      "celsius": "{{value}} ℃",
+      "mmps": "{{value}} mm/s"
     },
     "invalid": {
       "range": "必须是 {{min}} 到 {{max}} 之间的数字",
       "pair": "距离和角度必须一起设置",
       "whole": "必须是 {{min}} 到 {{max}} 的整数",
-      "four": "四个温度必须一起设置"
+      "four": "四个温度必须一起设置",
+      "faces": "必须是 {{min}} 到 {{max}} 之间的角度，用逗号分隔"
     },
     "reason": {
       "not_fitted": "未安装设备",
@@ -1426,7 +1452,8 @@
       "unsaid": "机器人未应答",
       "until": {
         "standing": "任务结束后生效",
-        "next_start": "重新启动后生效"
+        "next_start": "重新启动后生效",
+        "standing_unloaded": "任务结束且卸下运载物后生效"
       },
       "column": {
         "name": "名称",
@@ -1492,6 +1519,18 @@
         "PIO_TIMEOUT_CHARGE": "充电信号交换步骤超时（全部步骤）",
         "PIO_TIMEOUT_DOOR": "过门信号交换步骤超时（全部步骤）"
       }
+    },
+    "face": {
+      "front": "前",
+      "left": "左",
+      "back": "后",
+      "right": "右",
+      "leftBy": "左 {{deg}}°",
+      "rightBy": "右 {{deg}}°"
+    },
+    "folded": {
+      "set": "已设定 {{n}} 项",
+      "none": "未设定"
     }
   },
   "payloadTags": {
@@ -1550,6 +1589,10 @@
       "volume": "体积 (m³)",
       "maxExposure": "暴露时限",
       "maxExposureHint": "从接收订单起，若未在此时间内完成，调度会以“超过期限”结束该订单。留空为无时限",
+      "onCancelByPolicy": "遵循方案策略",
+      "onCancelPolicyNow": "当前策略：{{answer}}",
+      "onCancelPolicyMixed": "当前策略：各方案不同",
+      "onCancelHint": "机器人已载有此运载物时，上位系统要求取消订单应如何处理。由作业模板发出的订单不说明运载物类型，因此始终遵循方案策略",
       "seconds": "秒",
       "material": "材质",
       "length_mm": "深 D (mm)",

@@ -9,7 +9,8 @@ cause of its own passes only standing with that cause named. A withdrawal of a
 laden order passes only refused for the payload aboard, the order alive. A lost
 robot told a wrong place passes only still lost, still and alarmed, and one told
 a right one only found where it stood. The
-settings pass only with each value where it belongs: run by, refused or waiting.
+settings pass only with each value where it belongs: run by, refused or waiting, and
+a side changed with a payload aboard only waiting until it is down.
 """
 
 import copy
@@ -95,6 +96,18 @@ class Verdicts(unittest.TestCase):
             said = copy.deepcopy(SAID)
             spoil(said)
             self.assertEqual(len(drill.judge_settings(said)), 1)
+
+    def test_a_side_changed_laden_waits_until_the_payload_is_down(self):
+        def says(side, *waiting):
+            return {"in_force": {"faces": {"transfer_mrad": side}},
+                    "waiting": [{"path": path, "until": "standing"} for path in waiting]}
+
+        before, laden, down = says([0]), says([0], drill.SIDE), says(drill.OTHER_SIDE)
+        self.assertEqual(drill.judge_side(before, laden, down), [])
+        self.assertEqual(len(drill.judge_side(before, says([0]), down)), 1, "it never reached the robot")
+        self.assertEqual(len(drill.judge_side(before, says(drill.OTHER_SIDE), down)), 2, "taken at once")
+        self.assertEqual(len(drill.judge_side(before, laden, laden)), 1, "never taken")
+        self.assertEqual(len(drill.judge_side(before, {}, {})), 3, "no answer")
 
 
 class World(unittest.TestCase):

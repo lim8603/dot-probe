@@ -319,7 +319,6 @@ $pio = if ($Medium -eq "RF") { "pio_rf" } else { "pio_ir" }
 $sensing = "payload_presence_detection"
 $model = Ensure "/robot-models" "name" "$name-amr" @{
     name         = "$name-amr"
-    robot_type   = "AMR"
     robot_kind   = "amr"
     capabilities = @("navigation", "load_handling", $sensing, $pio)
     width_mm     = 600

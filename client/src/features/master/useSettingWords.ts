@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SETTING_FIELDS, nameKey, textAt, type RobotSettingField } from './robotSettingsForm';
+import { facesTyped, sideAt } from './robotFaces';
 import type { ModelSettings, SettingPath } from './robotSettingsTypes';
 
 /** Key of a choice's words, which differ by what is chosen. */
@@ -25,6 +26,14 @@ export function useSettingWords() {
       if (text === '') return '';
       if (field.path === 'fork.leave' && text === 'within') {
         return t('robotSettings.leaveWithin', { mm: textAt(settings, WITHIN) });
+      }
+      if (field.kind === 'faces') {
+        const word = (deg: number) => {
+          const side = sideAt(deg);
+          if (side) return t(`robotSettings.face.${side}`);
+          return t(deg > 0 ? 'robotSettings.face.leftBy' : 'robotSettings.face.rightBy', { deg: Math.abs(deg) });
+        };
+        return facesTyped(text).map(word).join(' · ');
       }
       return field.unit
         ? t(`robotSettings.value.${field.unit}`, { value: text })

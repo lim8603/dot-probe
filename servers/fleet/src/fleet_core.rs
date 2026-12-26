@@ -462,6 +462,9 @@ impl RouteRelease {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct UnheardWay {
     task: Uuid,
+    /// See [`RouteHead::behind`]. A row written without it says nothing of that link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    behind: Option<String>,
     route: Vec<String>,
     until: usize,
     #[serde(default)]
@@ -652,6 +655,11 @@ struct RouteHead {
     /// that says what route it holds is read by that instead (see
     /// [`Self::is_the_robots`]).
     heard: bool,
+    /// The start node of the link the robot stood on as it was sent, where it drives that
+    /// link to the route's first node and the route does not hold it: what the robot is
+    /// sent names no link it did not come along whole. Its place shows that link as long
+    /// as the fleet knows it, and this does once the fleet does not.
+    behind: Option<String>,
     /// The try of the task the route was sent on.
     attempt: u32,
     /// What the route was sent with beside its nodes.
@@ -1490,6 +1498,10 @@ pub struct RobotInput {
     /// steadily. Its report is current and read as such; it is not `available`,
     /// and its comms alarm stands until this clears.
     pub settling: bool,
+    /// People took the robot off the roster, it is not heard any more, and the fleet holds
+    /// nothing for it (see [`FleetCore::holds_nothing_for`]): it stands nowhere, and nobody
+    /// is to look for it. Heard again, it is where it says.
+    pub carried_off: bool,
     /// Whether the robot has reported since the fleet registered it. Until it
     /// has, it is neither silent nor settling, and everything else here that a
     /// report brings is a placeholder: it says nothing of what the robot runs,

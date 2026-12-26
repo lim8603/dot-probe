@@ -266,8 +266,9 @@ message ResolvedProtocol {
   string medium = 4;         // IR or RF: the PIO module the robot talks through
   bool active_low = 5;       // signals are asserted by a low line
   // The protocol body as JSON (the Solution API's ProtocolBody: signals, stages,
-  // branches, pause_limit_s), with the port's stage timeout overrides and pause
-  // limit written in.
+  // branches, pause_limit_s, taken_over), with the port's stage timeout overrides
+  // and pause limit written in. A robot ignores a member it does not know: one that
+  // does not know taken_over ends the transfer as an error when a person takes over.
   string body = 6;
 }
 

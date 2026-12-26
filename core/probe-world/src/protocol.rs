@@ -188,6 +188,30 @@ pub struct Branch {
     pub stages: Vec<Stage>,
 }
 
+/// What a transfer makes of a person who turns the robot's key away from automatic
+/// while the payload changes hands. See ADR-085.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TakenOver {
+    /// It is an operating error: the robot raises its error signal at once and people
+    /// clear up.
+    #[default]
+    Error,
+    /// The robot holds its signals as they are while the person moves the payload the
+    /// rest of the way, and goes on once it is back on automatic, within the step's
+    /// time, with the payload where it was to go. Anything else is an error. Only for
+    /// equipment that trades signals: without them nothing tells how long to wait.
+    Wait,
+}
+
+impl TakenOver {
+    #[must_use]
+    pub const fn is_error(&self) -> bool {
+        matches!(self, Self::Error)
+    }
+}
+
 /// The protocol body — the part a version snapshots.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -209,6 +233,10 @@ pub struct ProtocolBody {
     /// runs, from the port's own (see [`PinnedProtocol::with_pause_limit`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_limit_s: Option<u32>,
+    /// What a person taking the robot over during a transfer makes of it. Left out, it
+    /// is an error.
+    #[serde(default, skip_serializing_if = "TakenOver::is_error")]
+    pub taken_over: TakenOver,
 }
 
 /// Which ways a run of a protocol can move a payload. See ADR-085.

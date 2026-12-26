@@ -260,6 +260,9 @@ pub struct PlaceCheck {
     /// It said it does not know its place since it was last believed.
     lost: bool,
     trying: Option<Trying>,
+    /// Where it said it was (m), not believed, before it booted: it may stand there still, and
+    /// that is kept from the others until it says where it is now.
+    said_before: Option<(f64, f64)>,
     /// When its word last did not add up, oldest first.
     jumps: VecDeque<Instant>,
     doubt: Option<PlaceDoubt>,
@@ -334,8 +337,9 @@ impl PlaceCheck {
                 trying.since = now;
             }
             let unsure = self.trying.map(|trying| trying.last.at);
-            return self.placing(unsure, unplaced(said), now);
+            return self.placing(unsure.or(self.said_before), unplaced(said), now);
         };
+        self.said_before = None;
         let fix = Fix {
             at,
             made_ms: said.made_ms,
@@ -368,7 +372,7 @@ impl PlaceCheck {
 
     /// The robot booted, or may have. It is where it was or on the way it was let drive,
     /// unless people moved it the while. Where the fleet knew it to be stands until it is
-    /// believed, however often it boots.
+    /// believed, however often it boots. So does where it said it was, until it says it anew.
     fn starts_anew(&mut self) {
         if let Some(last) = self.believed {
             self.known = Known {
@@ -379,7 +383,8 @@ impl PlaceCheck {
         }
         self.first_heard = None;
         self.placed = false;
-        self.trying = None;
+        let said = self.trying.take().map(|trying| trying.last.at);
+        self.said_before = said.or(self.said_before);
     }
 
     fn placing(

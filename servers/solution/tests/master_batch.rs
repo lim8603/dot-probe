@@ -30,7 +30,6 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
         &app,
         json!({
             "name": common::name("model"),
-            "robot_type": "AMR",
             "width_mm": 900, "depth_mm": 600, "height_mm": 350,
             "max_payload_kg": 150.0,
             "battery": format!("  {battery}  "),
@@ -55,11 +54,11 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
     // A slot array whose cells leave the declared grid is a 422, as is a kind
     // outside the list or a non-positive dimension.
     for bad in [
-        json!({ "name": common::name("bad"), "robot_type": "AMR",
+        json!({ "name": common::name("bad"),
                 "payload_slots": { "rows": 1, "cols": 1, "levels": 1,
                     "cells": [ { "id": "B1", "row": 1, "col": 0, "level": 0 } ] } }),
-        json!({ "name": common::name("bad"), "robot_type": "ARM", "robot_kind": "flying" }),
-        json!({ "name": common::name("bad"), "robot_type": "AMR", "width_mm": 0 }),
+        json!({ "name": common::name("bad"), "robot_kind": "flying" }),
+        json!({ "name": common::name("bad"), "width_mm": 0 }),
         // A fixed kind has no drive; a mobile kind only its family's drives.
         json!({ "name": common::name("bad"), "robot_kind": "cobot", "drive": "differential" }),
         json!({ "name": common::name("bad"), "robot_kind": "amr", "drive": "bipedal" }),
@@ -74,7 +73,7 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
     }
 
     // A fixed robot: no slots at all, no drive, and its kind filters. A mobile
-    // kind stores its drive; `robot_type` is optional.
+    // kind stores its drive.
     let fixed = create_model(
         &app,
         json!({ "name": common::name("cobot"), "robot_kind": "cobot" }),
@@ -82,7 +81,6 @@ async fn robot_model_carries_envelope_kind_and_slots_and_suggests_field_values()
     .await;
     assert_eq!(fixed["payload_slots"]["cells"], json!([]));
     assert_eq!(fixed["drive"], Value::Null);
-    assert_eq!(fixed["robot_type"], Value::Null);
     let mecanum = create_model(
         &app,
         json!({ "name": common::name("mecanum"), "robot_kind": "agv", "drive": "mecanum" }),
@@ -156,11 +154,7 @@ async fn robot_instances_batch_is_all_or_nothing() {
     let Some(Fixture { app, pool }) = common::fixture().await else {
         return;
     };
-    let model = create_model(
-        &app,
-        json!({ "name": common::name("batch-model"), "robot_type": "AMR" }),
-    )
-    .await;
+    let model = create_model(&app, json!({ "name": common::name("batch-model") })).await;
     let prefix = format!("{}-", common::name("amr"));
 
     let (status, body) = common::send(
@@ -574,7 +568,7 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
 
     let model = create_model(
         &app,
-        json!({ "name": common::name("arm"), "robot_type": "cobot", "robot_kind": "manipulator", "reach_mm": 1200 }),
+        json!({ "name": common::name("arm"), "robot_kind": "manipulator", "reach_mm": 1200 }),
     )
     .await;
     assert_eq!(model["reach_mm"], 1200);
@@ -597,7 +591,7 @@ async fn payload_dimensions_handling_label_rule_and_field_values() {
         &app,
         "POST",
         "/api/v1/robot-models",
-        Some(json!({ "name": common::name("arm0"), "robot_type": "cobot", "reach_mm": -1 })),
+        Some(json!({ "name": common::name("arm0"), "reach_mm": -1 })),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -630,11 +624,7 @@ async fn a_batch_without_a_prefix_uses_the_solution_setting() {
     let Some(Fixture { app, .. }) = common::fixture().await else {
         return;
     };
-    let model = create_model(
-        &app,
-        json!({ "name": common::name("model"), "robot_type": "AMR" }),
-    )
-    .await;
+    let model = create_model(&app, json!({ "name": common::name("model") })).await;
     let model_id = model["id"].as_str().unwrap();
 
     // The seeded default is listed, and an Administrator can change it.

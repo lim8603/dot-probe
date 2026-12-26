@@ -252,6 +252,95 @@ test('bidirectional protocol - common opening plus branch grids, and branches ca
   await held.click();
   await expect(held).toHaveAttribute('data-protocol-cell', 'on');
   await expect(page.getByTestId('edit-toggle-save')).toBeDisabled();
+
+  // The signals are the whole protocol's: one renamed on a branch's panel is renamed in every stage
+  // that names it, the shared ones and the other branch's among them, and where it picks a branch.
+  const renamed = firstBranch.locator(`[data-protocol-bit="${pick}"]`).getByLabel('신호', { exact: true });
+  await renamed.fill('E2E_PICK');
+  await firstBranch.getByRole('button', { name: '로봇 → 설비' }).click();
+  await firstBranch.locator('[data-protocol-bit="VALID"]').getByLabel('신호', { exact: true }).fill('E2E_VALID');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  const kept = JSON.stringify(
+    ((await (await request.get(`/api/v1/protocols?filter[name]=${encodeURIComponent(created)}`, auth)).json()) as { items: { body: unknown }[] })
+      .items[0].body,
+  );
+  expect(kept).toContain('"E2E_PICK"');
+  expect(kept).not.toContain(`"${pick}"`);
+  expect(kept).not.toContain('"VALID"');
+});
+
+/**
+ * What a person taking the robot over during a transfer makes of it. A body field the panels never
+ * draw, so an edit of anything else must not lose it either.
+ */
+test('protocol taken over by a person - wait is chosen where it can be, kept through other edits, and dropped where it cannot be', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const org = 'e2e-taken-over-org';
+  const name = 'e2e-기다림 규약';
+  cleanup.track('protocols', name);
+  cleanup.track('organizations', org);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const post = async (path: string, data: unknown) => {
+    const res = await request.post(`/api/v1${path}`, { ...auth, data });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    return ((await res.json()) as { id: string }).id;
+  };
+  const organization_id = await post('/organizations', { name: org });
+  const templates = (await (await request.get('/api/v1/protocols?filter[is_system]=true&page_size=100', auth)).json()) as {
+    items: { id: string; name: string; template: string; medium: string }[];
+  };
+  const transfer = templates.items.find((p) => p.template === 'transfer' && p.medium === 'RF')!;
+  const id = await post(`/protocols/${transfer.id}/clone`, { name, organization_id, medium: 'RF' });
+  const stored = async () =>
+    ((await (await request.get(`/api/v1/protocols/${id}`, auth)).json()) as { medium: string; body: { taken_over?: string; stages: { timeout_s: number }[] } });
+
+  await page.goto('/master/protocols');
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await rowByName(page, name).getByTestId('protocol-name').click();
+  const label = '이재 중 사람이 수동으로 돌리면';
+  const cell = page.locator('[data-taken-over]');
+  const choice = page.getByRole('combobox', { name: label });
+  const save = async () => {
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  };
+  await expect(cell).toHaveText('오류로 끝냄');
+
+  // Each choice says what follows from it where it is chosen.
+  await page.getByTestId('detail-edit').click();
+  await choice.click();
+  await expect(page.getByRole('option', { name: /^오류로 끝냄/ })).toContainText('리셋해야 합니다');
+  await expect(page.getByRole('option', { name: /^기다림/ })).toContainText('손으로 다 옮기고');
+  await page.getByRole('option', { name: /^기다림/ }).click();
+  await save();
+  await expect(cell).toHaveText('기다림');
+  expect((await stored()).body.taken_over).toBe('wait');
+
+  // Another field edited afterwards leaves it as it was.
+  await page.getByTestId('detail-edit').click();
+  await page.locator('[data-protocol-editor="editable"] [data-protocol-stage="2"]').getByLabel('타임아웃').fill('240');
+  await save();
+  expect((await stored()).body).toMatchObject({ taken_over: 'wait' });
+  expect((await stored()).body.stages[2].timeout_s).toBe(240);
+
+  // Without a stage that moves the payload there is nothing to wait in: not asked, and not sent.
+  await page.getByTestId('detail-edit').click();
+  const actions = page.locator('[data-protocol-editor="editable"]').getByRole('combobox', { name: /^동작 / });
+  for (const action of await actions.all()) {
+    if ((await action.textContent()) !== '없음') {
+      await action.click();
+      await page.getByRole('option', { name: '없음', exact: true }).click();
+    }
+  }
+  await expect(choice).toHaveCount(0);
+  await save();
+  await expect(cell).toHaveCount(0);
+  expect((await stored()).body.taken_over ?? 'error').toBe('error');
 });
 
 /**

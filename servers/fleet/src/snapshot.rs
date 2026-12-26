@@ -731,6 +731,12 @@ pub const SETTLING: &str = "settling";
 /// The reason code for a robot that reports it knows no pose.
 pub const NOT_LOCALIZED: &str = "not_localized";
 
+/// The reason code for a robot that failed its work too often in a row.
+pub const CIRCUIT_BREAKER: &str = "circuit_breaker";
+
+/// The reason code for a robot that moved with no order, which no person has seen to yet.
+pub const UNCOMMANDED: &str = "uncommanded";
+
 /// Map a robot's reported fault and battery to a Fleet health grade.
 ///
 /// The mode is **not** an input: graded by mode, a robot under a person's hand

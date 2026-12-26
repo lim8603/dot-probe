@@ -8,6 +8,10 @@ use super::{
     STOP_WAITING_CODE, Uuid, WORLD_SWAP_WAITING_CODE, WaitKind, alarm_params, body_reach,
     wait_rings,
 };
+use crate::snapshot::{CIRCUIT_BREAKER, NOT_LOCALIZED, SILENT, UNCOMMANDED};
+use probe_fleet_interface::handover::{
+    EMERGENCY_STOP, FAULT, NO_HANDOVER, NOT_AUTOMATIC, alarm_refusal,
+};
 
 /// How far apart (m) the bodies of two robots may stand, at most, for one to
 /// be taken to stand in the other's protective field when that one stops on
@@ -230,7 +234,8 @@ impl FleetCore {
     ///
     /// A wait traffic holds the robot in counts: nothing ends it but another
     /// robot leaving, so the alarm names the zones it waits for and the robots
-    /// standing in them, for the operator to clear. A robot traffic lets go
+    /// standing in them, for the operator to clear, and says of those that take no word
+    /// to move why (see [`Self::say_who_is_stuck`]). A robot traffic lets go
     /// this tick (`let_go`) starts its watch over: it stands a moment longer
     /// before it sets off, with no hold left to name, and a wait that ended
     /// just short of the limit would raise the alarm with no reason.
@@ -323,11 +328,77 @@ impl FleetCore {
             }
         }
         for robot in stalled {
-            let alarm = self.drive_stall_alarm(robot, &names, now_ms);
+            let mut alarm = self.drive_stall_alarm(robot, &names, now_ms);
+            if !self.traffic_rings.contains_key(&robot) {
+                let mut holders = self.holders_of_wait(robot);
+                if holders.is_empty() {
+                    let zones = self.traffic_waits.get(&robot).into_iter().flatten();
+                    holders.extend(zones.flat_map(|wait| wait.granted.iter().copied()));
+                }
+                self.say_who_is_stuck(&mut alarm, &holders, inputs);
+            }
             if let Some(t) = self.alarms.raise(alarm) {
                 self.emit_alarm_transition(t);
             }
         }
+    }
+
+    /// Why `input`'s robot does not take the fleet's word to move, and so stands in others'
+    /// way until a person sees to it; `None` for one that would. In the words
+    /// [`NotReady::code`](crate::snapshot::NotReady::code) gives for work it takes none of.
+    pub(super) fn why_stuck(&self, input: &RobotInput) -> Option<String> {
+        let refusing = || input.reported_alarms.iter().find(|a| a.refuses_work());
+        let why = if input.silent || !input.heard {
+            SILENT
+        } else if input.tripped {
+            CIRCUIT_BREAKER
+        } else if self.is_stray(input.robot_id) {
+            UNCOMMANDED
+        } else if input.handover.awaits_announce() {
+            NO_HANDOVER
+        } else if !input.automatic && !input.mode_unsaid {
+            NOT_AUTOMATIC
+        } else if input.reported_fault == RobotFaultState::EmergencyStop {
+            EMERGENCY_STOP
+        } else if !input.reported_fault.is_clear() {
+            FAULT
+        } else if let Some(alarm) = refusing() {
+            return Some(alarm_refusal(&alarm.code));
+        } else if !input.localized {
+            NOT_LOCALIZED
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    }
+
+    /// Adds to `alarm`, of a robot or an order that waits for `holders`, which of them are
+    /// stuck where they stand, as `stuck`, each with why: nothing the fleet does moves those.
+    pub(super) fn say_who_is_stuck(
+        &self,
+        alarm: &mut Alarm,
+        holders: &[Uuid],
+        inputs: &[RobotInput],
+    ) {
+        let held = inputs.iter().filter(|i| holders.contains(&i.robot_id));
+        let mut stuck: Vec<String> = held
+            .filter_map(|input| {
+                let why = self.why_stuck(input)?;
+                let id = || input.robot_id.to_string();
+                let name = input.serial_number.clone().unwrap_or_else(id);
+                Some(format!("{name} ({why})"))
+            })
+            .collect();
+        if stuck.is_empty() {
+            return;
+        }
+        stuck.sort_unstable();
+        let stuck = stuck.join(", ");
+        alarm.message = format!(
+            "{}; {stuck} cannot be told to move — see to what keeps it, move it by hand, or take it off the roster if it is gone",
+            alarm.message
+        );
+        alarm.params.insert("stuck".to_owned(), stuck);
     }
 
     /// The [`DRIVE_STALLED_CODE`] alarm for `robot`, naming what traffic holds

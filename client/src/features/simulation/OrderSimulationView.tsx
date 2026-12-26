@@ -53,6 +53,7 @@ import { bodyOf, useScenario, type SimulationJob, type SimulationReservation, ty
 import {
   RESULT_GROUPS,
   countdown,
+  diversionCounts,
   inFlight,
   inflowByDestination,
   isWithdrawable,
@@ -69,6 +70,9 @@ import {
   tallyCells,
   logMatches,
   onRejections,
+  type CancelRefusalReason,
+  type DestinationRefusalReason,
+  type FirstFiring,
   type OrderOutcome,
   type Publication,
   type RejectionReason,
@@ -79,6 +83,23 @@ import {
   type LogFilter,
   type TallyCellKey,
 } from './orderSimTypes';
+
+/** The words of both kinds of refusal; no reason is in both. */
+const DIVERSION_REASON: Record<
+  CancelRefusalReason | DestinationRefusalReason,
+  `simulation:cancelRefusal.${CancelRefusalReason}` | `simulation:destinationRefusal.${DestinationRefusalReason}`
+> = {
+  payload_aboard: 'simulation:cancelRefusal.payload_aboard',
+  payload_may_be_aboard: 'simulation:cancelRefusal.payload_may_be_aboard',
+  unknown_order: 'simulation:destinationRefusal.unknown_order',
+  ended: 'simulation:destinationRefusal.ended',
+  not_taken_in: 'simulation:destinationRefusal.not_taken_in',
+  unavailable: 'simulation:destinationRefusal.unavailable',
+  no_route: 'simulation:destinationRefusal.no_route',
+  handover_started: 'simulation:destinationRefusal.handover_started',
+  not_confirmed_aboard: 'simulation:destinationRefusal.not_confirmed_aboard',
+  not_one_drop: 'simulation:destinationRefusal.not_one_drop',
+};
 
 /** Explicit map: i18n keys are typed, so a template literal cannot build them. */
 const RECONCILE_LABEL: Record<TallyCellKey, `simulation:reconcile.${TallyCellKey}`> = {
@@ -525,6 +546,52 @@ function Strip({ snapshot, log }: { snapshot: SimSnapshot; log: LogState }) {
           </Stack>
         )}
       </Stack>
+      <Diversions snapshot={snapshot} />
+    </Stack>
+  );
+}
+
+/**
+ * What became of the withdrawals the fleet refused, on a line of its own while there are any. A
+ * refused withdrawal is the fleet doing right by a loaded robot, so it carries no status colour; only
+ * a request nobody answered does, as one that reached nobody does above.
+ */
+function Diversions({ snapshot }: { snapshot: SimSnapshot }) {
+  const { t } = useTranslation(['simulation']);
+  const counts = diversionCounts(snapshot.tally);
+  if (counts.length === 0) return null;
+  return (
+    <Stack direction="row" data-testid="order-sim-diversions" sx={{ flexBasis: '100%', flexWrap: 'wrap', columnGap: 2.25, rowGap: 0.5 }}>
+      {counts.map(({ key, value, reasons, other }) => {
+        const unanswered = key === 'destination_unanswered';
+        const why = [
+          ...reasons.map(([reason, n]) => `${t(DIVERSION_REASON[reason])} ${n}`),
+          ...(other > 0 ? [`${t('simulation:reconcile.diversion.other')} ${other}`] : []),
+        ];
+        return (
+          <Stack
+            key={key}
+            direction="row"
+            alignItems="center"
+            data-diversion={key}
+            sx={{ gap: 0.625, minWidth: 0, color: unanswered ? 'probe.warningText' : 'text.secondary' }}
+          >
+            {unanswered && <UnreachableIcon sx={{ fontSize: 15 }} />}
+            <Typography sx={{ fontSize: fs.caption, whiteSpace: 'nowrap' }}>{t(`simulation:reconcile.diversion.${key}`)}</Typography>
+            <Typography
+              sx={{
+                fontSize: fs.bodyStrong,
+                fontWeight: 600,
+                fontVariantNumeric: 'tabular-nums',
+                color: unanswered ? 'inherit' : 'text.primary',
+              }}
+            >
+              {value}
+            </Typography>
+            {why.length > 0 && <Typography sx={{ fontSize: fs.help }}>{why.join(' · ')}</Typography>}
+          </Stack>
+        );
+      })}
     </Stack>
   );
 }
@@ -639,7 +706,9 @@ function Board({
       />
       <JobSettingsDialog
         open={settingsOpen}
+        solutionId={solutionId}
         job={scenario.job}
+        firingNow={run?.snapshot.first_firing ?? null}
         saving={saving}
         error={settingsOpen ? scenario.error : null}
         onSave={(settings) => void saveSettings(settings)}
@@ -965,6 +1034,12 @@ function ReservationDetail({
     .map(([dest, rate]) => `${dest} ${Math.round(rate)}/h`)
     .join(' · ');
   const count = (n: number) => t('detail.count', { count: n });
+  // Left to the simulator, what it does is said beside it as soon as it runs.
+  const firing = (set: FirstFiring | null) => {
+    if (set) return t(`settings.firing.${set}`);
+    const now = run?.snapshot.first_firing;
+    return now ? `${t('settings.firingOwn')} · ${t(`settings.firing.${now}`)}` : t('settings.firingOwn');
+  };
 
   const properties = item ? (
     <>
@@ -1001,6 +1076,13 @@ function ReservationDetail({
       {run && <Property label={t('detail.next')} value={nextMs === null ? null : countdown(nextMs)} />}
       <Property label={t('detail.inflow')} value={inflow || null} wide />
       {canEdit && <Property label={t('settings.cancelRate')} value={job && `${cancelPercent(job.cancel_rate)}%`} />}
+      {canEdit && (
+        <Property
+          label={t('settings.cancelDestination')}
+          value={job && (job.cancel_destination ?? t('settings.toOrigin'))}
+        />
+      )}
+      {canEdit && <Property label={t('settings.firstFiring')} value={job && firing(job.first_firing ?? null)} />}
       {canEdit && <Property label={t('settings.seed')} value={job && String(job.seed)} />}
     </>
   );
@@ -1336,7 +1418,7 @@ function Result({ outcome }: { outcome: OrderOutcome }) {
 /**
  * Why, as text on the row: someone coming down from "rejected N" must see the reason (a tooltip
  * does not open without a mouse). A cancel says whether it landed before or after assignment, as
- * the next step differs. An order split into several missions says how many; one is the common
+ * the next step differs; one the fleet refused says why and where the payload goes instead. An order split into several missions says how many; one is the common
  * case and is not shown, so a split stands out.
  */
 function Reason({ outcome }: { outcome: OrderOutcome }) {
@@ -1344,6 +1426,8 @@ function Reason({ outcome }: { outcome: OrderOutcome }) {
   if (outcome.kind !== 'accepted') return <>{outcome.message || '—'}</>;
   const parts = [
     outcome.reason ? t(`reasons.${outcome.reason}`) : outcome.cancel_kind ? t(`cancelKind.${outcome.cancel_kind}`) : null,
+    outcome.cancel_refusal ? t('recent.cancelRefused', { why: t(`cancelRefusal.${outcome.cancel_refusal}`) }) : null,
+    outcome.diverted_to ? t('recent.divertedTo', { place: outcome.diverted_to }) : null,
     (outcome.mission_ids?.length ?? 0) > 1 ? t('missionCount', { count: outcome.mission_ids?.length ?? 0 }) : null,
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? <>{parts.join(' · ')}</> : <Box component="span" sx={{ color: 'probe.textFaint' }}>—</Box>;
