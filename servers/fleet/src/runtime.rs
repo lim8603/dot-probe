@@ -2399,6 +2399,26 @@ impl FleetRuntime {
         self.core.change_priority(order, to, by, request)
     }
 
+    /// Change where an order takes its payload. One that was held goes on by it, and its
+    /// robot's circuit breaker is cleared. See [`FleetCore::change_destination`].
+    ///
+    /// # Errors
+    /// See [`crate::fleet_core::DestinationRefusal`].
+    pub async fn change_destination(
+        &mut self,
+        order: &crate::fleet_core::OrderKey,
+        to: &str,
+        request: Option<&str>,
+    ) -> Result<crate::fleet_core::DestinationChange, crate::fleet_core::DestinationRefusal> {
+        self.tell_awaited_answers();
+        let inputs = self.robot_states();
+        let change = self.core.change_destination(order, to, request, &inputs)?;
+        if let Some(robot) = change.went_on {
+            self.reset_breaker(robot).await;
+        }
+        Ok(change)
+    }
+
     /// Tell the core which dispatches robots have yet to answer.
     fn tell_awaited_answers(&mut self) {
         let sent = self.awaited.iter().map(|(task, w)| (*task, w.robot_id));

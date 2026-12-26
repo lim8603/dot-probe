@@ -42,6 +42,8 @@ impl FleetCore {
             redirects,
             withdrawn,
             to_wait,
+            to_turn,
+            winding_up,
             endings,
             received,
             withdrawals,
@@ -118,6 +120,8 @@ impl FleetCore {
         }
         self.redirects.extend(redirects);
         self.to_wait.extend(to_wait);
+        self.to_turn.extend(to_turn);
+        self.winding_up.extend(winding_up);
         self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()
@@ -159,6 +163,9 @@ impl FleetCore {
     /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.
     fn take_up_missions(&mut self, missions: impl Iterator<Item = Mission>) {
         let missions: Vec<Mission> = missions.collect();
+        let tasks = missions.iter().flat_map(|m| m.dag().tasks());
+        let replaced = tasks.flat_map(Task::instead_of);
+        self.note_ended_tasks(replaced.map(crate::ids::TaskId::as_uuid));
         let tasks = missions.iter().flat_map(|m| m.dag().tasks());
         let out = tasks.filter(|t| Self::is_out(t));
         self.read_back

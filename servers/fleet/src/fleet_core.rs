@@ -2847,6 +2847,14 @@ pub struct FleetCore {
     /// and wait for where the payload is to go, until each is held for that. See
     /// [`hold_those_to_wait`](Self::hold_those_to_wait).
     to_wait: BTreeSet<MissionId>,
+    /// The missions whose drive with the payload is out to another place than the payload is
+    /// to go to now, until their robot lets go of it. See
+    /// [`turn_to_new_destinations`](Self::turn_to_new_destinations).
+    to_turn: BTreeSet<MissionId>,
+    /// Missions held with an order not wanted any more, withdrawn or overdue, that went on as
+    /// the upstream gave the payload another destination, each with the hold it left: the
+    /// order ends as that says.
+    winding_up: BTreeMap<MissionId, Hold>,
     /// See [`Retirement`].
     retirement: Retirement,
     /// Orders retired on commit, newest last, kept for the console's order lane
@@ -2966,6 +2974,8 @@ mod setup;
 pub use setup::default_max_live_orders;
 mod congestion;
 pub(crate) use congestion::STANDING_MPS;
+mod destination;
+pub use destination::{DestinationChange, DestinationRefusal};
 mod dispatch;
 mod give_way;
 mod holds;

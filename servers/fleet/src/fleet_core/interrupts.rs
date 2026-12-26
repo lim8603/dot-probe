@@ -10,6 +10,17 @@ use super::{
     TaskId, TaskState, Uuid, WaitedFor, alarm_params, drives_by_release, stopping_way_by,
 };
 
+/// Where a robot lets go of its drive for the fleet to change its course.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LetsGo {
+    /// Where it is now.
+    Now,
+    /// At the end of what it was let drive, short of its route's end.
+    AtReleaseEnd,
+    /// It was let drive to its route's end already.
+    AtRouteEnd,
+}
+
 impl FleetCore {
     /// Cancel an active mission (operator request, ADR-015): mark it
     /// `Cancelled` so it is no longer allocated, cancel its in-flight tasks, and
@@ -17,8 +28,8 @@ impl FleetCore {
     /// (`CancelTask`) for a hard cancel — robots stop their current task instead
     /// of finishing it.
     ///
-    /// A mission a person sent on from its hold is stopped and held again as it
-    /// was held, not cancelled: its robot may still carry the payload. See
+    /// A mission sent on from its hold, by a person or as the upstream gave its payload
+    /// another destination, is stopped and held again as it was held, not cancelled: its robot may still carry the payload. See
     /// ADR-035.
     ///
     /// The mission of an order ends as the order does when the upstream withdraws it: held
@@ -35,7 +46,7 @@ impl FleetCore {
         mission_uuid: Uuid,
     ) -> Result<Vec<(Uuid, Uuid)>, crate::FleetDomainError> {
         let mission_id = MissionId::from_uuid(mission_uuid);
-        if self.redirects.contains_key(&mission_id)
+        if (self.redirects.contains_key(&mission_id) || self.winding_up.contains_key(&mission_id))
             && let Some(interrupts) = self.try_hold(
                 mission_id,
                 EndReason::OperatorCancel,
@@ -189,6 +200,21 @@ impl FleetCore {
         }
         let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
         Some(at.is_some_and(|at| at == route[release.until]))
+    }
+
+    /// Where `input`'s robot lets go of `drive` for its course to be changed; `None` while
+    /// that cannot be told or is not to be: the robot does not say that it is on it, has yet
+    /// to answer another cancel of it, or stands where it could not set off again.
+    pub(super) fn lets_go(&self, input: &RobotInput, drive: Uuid) -> Option<LetsGo> {
+        let says_so = input.heard && !input.silent && input.said_on() == Some(drive);
+        if !says_so || self.cancel_out(drive) || !self.may_be_called_back(input) {
+            return None;
+        }
+        Some(match self.where_course_changes(input, drive) {
+            Some(true) => LetsGo::Now,
+            Some(false) => LetsGo::AtReleaseEnd,
+            None => LetsGo::AtRouteEnd,
+        })
     }
 
     /// Whether the fleet may change `input`'s robot's course of its own accord

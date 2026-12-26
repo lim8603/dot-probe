@@ -152,6 +152,11 @@ impl Mission {
         &mut self.dag
     }
 
+    /// Names the mission by the request it serves now, which was changed.
+    pub(crate) fn respecify(&mut self, spec: MissionSpec) {
+        self.spec = spec;
+    }
+
     /// Current lifecycle state.
     #[must_use]
     pub fn state(&self) -> MissionState {

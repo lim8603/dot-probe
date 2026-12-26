@@ -1,0 +1,621 @@
+//! Where an order takes its payload, changed by the upstream while the order runs.
+//!
+//! The change is judged as the destination of a new order is, and carried out by the robot
+//! that has the payload: one on its way there turns off where any course may be changed, and
+//! one held with the payload goes on. The payload is put down by the new place's own
+//! handshake, unlike one a person sends on ([`FleetCore::redirect_held`]). See ADR-035.
+
+use std::collections::BTreeSet;
+
+use probe_host_interface::HostOrderStep;
+
+use super::interrupts::LetsGo;
+use super::priority::{OrderAbsent, OrderKey};
+use super::{
+    EndReason, Ending, FleetCore, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent,
+    Mission, MissionId, NAVIGATE, OrderId, PayloadJudgement, PayloadPlace, Reach, RobotInput,
+    StepKind, Task, TaskDag, TaskId, TaskState, Uuid, WorldContext, drives_by_release,
+};
+use crate::order_manager::{drive_to, mission_spec};
+
+/// A change of an order's destination carried out, or found to be in effect already.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestinationChange {
+    /// The order.
+    pub order: Uuid,
+    /// Where it went.
+    pub from: String,
+    /// Where it goes now.
+    pub to: String,
+    /// Whether it goes elsewhere than before.
+    pub changed: bool,
+    /// The robot that was held with the payload and goes on by this, whose circuit breaker
+    /// the caller clears.
+    pub went_on: Option<Uuid>,
+}
+
+/// Why an order's destination was not changed. Nothing of the order is changed then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DestinationRefusal {
+    /// No such order.
+    #[error("no such order")]
+    Unknown,
+    /// Accepted, and still on its way in, or the fleet has yet to be told of its site after a
+    /// restart: the same request does once it is.
+    #[error("the order is not taken in yet: send the change again")]
+    NotTakenIn,
+    /// It has ended.
+    #[error("the order has ended")]
+    Ended,
+    /// Its work is taken away, and it ends once its robot says what became of that.
+    #[error("the order is ending")]
+    Ending,
+    /// The site has no such place, or the payload cannot be put down there.
+    #[error("there is no such place to put the payload down at")]
+    Unavailable,
+    /// The robot has no way there.
+    #[error("no way leads there")]
+    NoRoute,
+    /// The payload is being put down where it was to go, or was.
+    #[error("the payload is being put down already")]
+    HandoverStarted,
+    /// The order is held, and nobody has confirmed that the payload is aboard the robot.
+    #[error("the order is held, its payload not known to be aboard: a person confirms it first")]
+    NotConfirmedAboard,
+    /// What is left of the order is not one payload to put down at one place.
+    #[error("the work left is not one payload to put down at one place")]
+    NotOneDrop,
+}
+
+impl From<OrderAbsent> for DestinationRefusal {
+    fn from(absent: OrderAbsent) -> Self {
+        match absent {
+            OrderAbsent::Unknown => Self::Unknown,
+            OrderAbsent::NotTakenIn => Self::NotTakenIn,
+            OrderAbsent::Ended => Self::Ended,
+        }
+    }
+}
+
+/// The tasks of a mission that take its payload where it goes.
+#[derive(Debug, Clone, Copy)]
+struct Delivery {
+    /// The drive there. `None` where the robot works there already.
+    drive: Option<TaskId>,
+    /// The drop there. `None` where people take the payload off.
+    drop: Option<TaskId>,
+}
+
+impl FleetCore {
+    /// Has the order of `key` take its payload to `to`, a place named as in an order.
+    ///
+    /// Before the payload is aboard the robot goes on with what it does, and takes it to `to`
+    /// after. A robot on its way with it turns off as soon as its course may be changed
+    /// ([`Self::turn_to_new_destinations`]). One held with it goes on; an order that is not
+    /// wanted any more then ends as it would have when it was held, its payload at `to`.
+    /// Naming the destination the order has changes nothing, but that a robot which waits for
+    /// a word of where the payload is to go has it by that and goes on.
+    ///
+    /// `request` names the request, if anything does. One carried out before is not carried
+    /// out again: what changed since stands.
+    ///
+    /// # Errors
+    /// See [`DestinationRefusal`]. Nothing is changed then.
+    pub fn change_destination(
+        &mut self,
+        key: &OrderKey,
+        to: &str,
+        request: Option<&str>,
+        inputs: &[RobotInput],
+    ) -> Result<DestinationChange, DestinationRefusal> {
+        let record = self.live_order(key)?;
+        let order = record.order().id();
+        if request.is_some_and(|request| record.carried_out(request)) {
+            return Ok(self.goes_there_already(order));
+        }
+        if self.awaiting_handover || self.world.is_none() {
+            return Err(DestinationRefusal::NotTakenIn);
+        }
+        let live = self.live_of(record.missions());
+        if live.is_empty() || live.iter().any(|m| self.withdrawn.contains_key(m)) {
+            return Err(DestinationRefusal::Ending);
+        }
+        let [mission] = live[..] else {
+            return Err(DestinationRefusal::NotOneDrop);
+        };
+        // Work not begun starts on the reserved world, as an order that comes in now does.
+        let begun = self.missions.of_id(mission).is_some_and(Self::under_way);
+        let lent = !begun && self.swap_in_reserved_world();
+        let changed = self.send_elsewhere(order, mission, to, inputs);
+        if lent {
+            self.swap_in_reserved_world();
+        }
+        let changed = changed?;
+        if let Some(request) = request {
+            self.orders.note_request(order, request);
+        }
+        Ok(changed)
+    }
+
+    /// The change to where `order` goes already.
+    fn goes_there_already(&self, order: OrderId) -> DestinationChange {
+        let mut records = self.orders.records().iter();
+        let record = records.find(|r| r.order().id() == order);
+        let goes = record.and_then(|r| r.order().spec().destination());
+        let goes = goes.unwrap_or_default().to_owned();
+        DestinationChange {
+            order: order.as_uuid(),
+            from: goes.clone(),
+            to: goes,
+            changed: false,
+            went_on: None,
+        }
+    }
+
+    fn send_elsewhere(
+        &mut self,
+        order: OrderId,
+        mission: MissionId,
+        to: &str,
+        inputs: &[RobotInput],
+    ) -> Result<DestinationChange, DestinationRefusal> {
+        let world = self.world.as_ref().ok_or(DestinationRefusal::NotTakenIn)?;
+        let to = world
+            .canonical_place(to, self.site.order_targets)
+            .to_owned();
+        let delivery = self
+            .delivery_of(mission)
+            .ok_or(DestinationRefusal::NotOneDrop)?;
+        let mut change = self.goes_there_already(order);
+        change.changed = change.from != to;
+        let hold = self.held.get(&mission);
+        // To an order held for something else, the destination it has says nothing of that.
+        if !change.changed && !hold.is_some_and(awaits_place) {
+            self.to_wait.remove(&mission);
+            return Ok(change);
+        }
+        // One kept apart since the fleet kept dying with it is for a person to look at,
+        // wherever its payload is.
+        if hold.is_some_and(|hold| {
+            hold.judgement != PayloadJudgement::Present || hold.cause == EndReason::RestartSuspect
+        }) {
+            return Err(DestinationRefusal::NotConfirmedAboard);
+        }
+        if self.is_put_down(mission, delivery, inputs) {
+            return Err(DestinationRefusal::HandoverStarted);
+        }
+        self.judge_destination(mission, delivery, &to, inputs)?;
+
+        if change.changed {
+            tracing::info!(%order, from = change.from, to, "the upstream sends the payload of an order elsewhere");
+            self.orders.set_destination(order, &to);
+            let record = self.orders.record_of_mission(mission);
+            if let Some(spec) = record.map(|r| mission_spec(r.order()))
+                && let Some(mission) = self.missions.of_id_mut(mission)
+            {
+                mission.respecify(spec);
+            }
+        }
+        change.to = to;
+        self.to_wait.remove(&mission);
+        change.went_on = self.goes_on_there(order, mission);
+        if change.changed && !self.aim(mission) {
+            self.to_turn.insert(mission);
+        }
+        Ok(change)
+    }
+
+    /// Has `mission` of `order`, if it is held, go on. An order that is not wanted any more
+    /// still ends as it would have: [`Self::winding_up`] keeps that. Returns the robot.
+    fn goes_on_there(&mut self, order: OrderId, mission: MissionId) -> Option<Uuid> {
+        let hold = self.held.get(&mission)?.clone();
+        let robot = hold.robot;
+        if hold.outcome != HeldOutcome::MissionFailed {
+            self.winding_up.insert(mission, hold);
+        }
+        self.run_again(&[mission]);
+        self.report_running_again(order);
+        tracing::info!(%mission, %robot, "a held mission goes on by the upstream's word of where its payload goes");
+        Some(robot)
+    }
+
+    /// The tasks that take the payload of `mission` where it goes. `None` where what is left
+    /// of the mission is not one payload to put down in the end: several drops, other work,
+    /// steps after the drop, no payload, or where a person has said since where it goes.
+    fn delivery_of(&self, mission: MissionId) -> Option<Delivery> {
+        if self.redirects.contains_key(&mission) {
+            return None;
+        }
+        let spec = self.orders.record_of_mission(mission)?.order().spec();
+        spec.destination()?;
+        let dag = self.missions.of_id(mission)?.dag();
+        let steps = in_order(dag);
+        if spec.steps.is_empty() {
+            // People take it off where the last drive ends.
+            let last = steps.last().filter(|t| t.task_type() == NAVIGATE)?;
+            return Some(Delivery {
+                drive: Some(last.id()),
+                drop: None,
+            });
+        }
+        let drop = *steps.iter().rev().find(|t| t.task_type() == "drop")?;
+        let only_it_is_left = steps.iter().filter(|t| is_open(t)).all(|t| {
+            t.id() == drop.id()
+                || matches!(t.task_type(), NAVIGATE | "pick") && leads_to(dag, t, drop)
+        });
+        if !only_it_is_left {
+            return None;
+        }
+        let mut before = drop.dependencies().iter().filter_map(|id| dag.task(*id));
+        Some(Delivery {
+            drive: before.find(|t| t.task_type() == NAVIGATE).map(Task::id),
+            drop: Some(drop.id()),
+        })
+    }
+
+    /// Whether the payload of `mission` is put down where it was to go, or may be soon: the
+    /// drop is done or went out to the robot, were it only sent and not answered. So may one
+    /// that went out before and is to again, unless its robot let it go with none of it done.
+    fn is_put_down(&self, mission: MissionId, delivery: Delivery, inputs: &[RobotInput]) -> bool {
+        let task = |id: TaskId| self.missions.of_id(mission)?.dag().task(id);
+        let drive = delivery.drive.and_then(task);
+        let arrived = drive.is_none_or(|t| !is_open(t));
+        let Some(drop) = delivery.drop.and_then(task) else {
+            return arrived;
+        };
+        let robot = self.mission_robot.get(&mission);
+        let mut heard = inputs.iter().filter(|i| Some(&i.robot_id) == robot);
+        let untouched = drop.attempt() == 1 || self.kept_for_robot.contains(&mission);
+        Self::is_out(drop)
+            || !is_open(drop)
+            || self.is_unanswered(drop)
+            || heard.any(|i| i.said_on() == Some(drop.id().as_uuid()))
+            || drop.state() == TaskState::Pending && arrived && !untouched
+    }
+
+    /// Judges `to` as the place `mission`'s payload is put down at, by what judges the
+    /// destination of a new order ([`Self::admit`]). The robot that has the work is the one
+    /// that must be able to work there, and to get there.
+    fn judge_destination(
+        &self,
+        mission: MissionId,
+        delivery: Delivery,
+        to: &str,
+        inputs: &[RobotInput],
+    ) -> Result<(), DestinationRefusal> {
+        let world = self.world.as_ref().ok_or(DestinationRefusal::NotTakenIn)?;
+        let node = world
+            .place_node(to)
+            .ok_or(DestinationRefusal::Unavailable)?;
+        let mut order = self
+            .order_to(mission, to)
+            .ok_or(DestinationRefusal::NotOneDrop)?;
+        if let Some(drop) = order.steps.last() {
+            Self::judge_direction(world, drop).map_err(|_| DestinationRefusal::Unavailable)?;
+        }
+        let robot = self.mission_robot.get(&mission);
+        let input = robot.and_then(|robot| inputs.iter().find(|i| i.robot_id == *robot));
+        let can = if robot.is_some() {
+            // It was judged for the rest as it took the work.
+            order.steps.drain(..order.steps.len().saturating_sub(1));
+            let asks = Self::asks_of(world, &order);
+            input.is_none_or(|input| self.meets(&asks, input))
+        } else {
+            let asks = Self::asks_of(world, &order);
+            inputs.is_empty() || inputs.iter().any(|i| self.meets(&asks, i))
+        };
+        if !can {
+            return Err(DestinationRefusal::Unavailable);
+        }
+        if !self.leads_there(world, mission, delivery, input, node) {
+            return Err(DestinationRefusal::NoRoute);
+        }
+        Ok(())
+    }
+
+    /// The order of `mission`, its payload to be put down at `to`, as the upstream would
+    /// submit it.
+    fn order_to(&self, mission: MissionId, to: &str) -> Option<HostOrder> {
+        let record = self.orders.record_of_mission(mission)?;
+        let mut order = record.order().clone();
+        order.set_destination(to);
+        let spec = order.spec();
+        let steps = spec.steps.iter();
+        let steps = steps.map(|s| HostOrderStep::new(host_kind(s.kind), s.target.as_str()));
+        let named = HostOrder::from_intent(record.external_id(), spec.intent.clone());
+        Some(named.with_steps(steps.collect()))
+    }
+
+    /// Whether a way leads to `node` for the robot of `input` with `mission`'s payload: from
+    /// the node its course may be changed at while it drives, from where it stands once the
+    /// payload is aboard, and before that from where it works last.
+    fn leads_there(
+        &self,
+        world: &WorldContext,
+        mission: MissionId,
+        delivery: Delivery,
+        input: Option<&RobotInput>,
+        node: &str,
+    ) -> bool {
+        let Some(dag) = self.missions.of_id(mission).map(Mission::dag) else {
+            return false;
+        };
+        let task = |id: TaskId| dag.task(id);
+        let Some(first) = delivery.drive.or(delivery.drop).and_then(task) else {
+            return false;
+        };
+        let reach = input.map_or_else(Reach::any, Reach::of);
+        let leads = |from: &str| from == node || world.route_for(from, node, &reach).is_ok();
+        if let Some(input) = input {
+            let release = self.releases.get(&input.robot_id);
+            let release = release.filter(|r| r.task == first.id().as_uuid());
+            let release = release.filter(|_| Self::is_out(first) && drives_by_release(input));
+            if let (Some(release), Some(route)) = (release, self.routes.get(&input.robot_id))
+                && let Some(turns_at) = route.get(release.until).or(route.last())
+            {
+                return leads(turns_at);
+            }
+            let done = |id: &TaskId| task(*id).is_some_and(|t| !is_open(t));
+            if first.dependencies().iter().all(done) && input.place_now().is_some() {
+                return world.start_toward(input, node).is_some();
+            }
+        }
+        stand_before(dag, first).is_none_or(leads)
+    }
+
+    /// Has what is left of `mission` go to its order's destination. Returns whether it does:
+    /// not while the drive that takes the payload there is out to another place, whose robot
+    /// is to let go of it first. Until then the way there, and all that hangs on it, is that
+    /// robot's still.
+    ///
+    /// A drive that went out is replaced (see [`TaskDag::replace`]), and to one that is done
+    /// another is added.
+    pub(super) fn aim(&mut self, mission: MissionId) -> bool {
+        let Some(delivery) = self.delivery_of(mission) else {
+            return true;
+        };
+        let (Some(world), Some(record), Some(dag)) = (
+            self.world.as_ref(),
+            self.orders.record_of_mission(mission),
+            self.missions.of_id(mission).map(Mission::dag),
+        ) else {
+            return false;
+        };
+        let spec = record.order().spec();
+        let Some(to) = spec.destination().map(str::to_owned) else {
+            return true;
+        };
+        let node = world.node_of(&to).to_owned();
+        let task = |id: TaskId| dag.task(id);
+        let (drive, drop) = (delivery.drive.and_then(task), delivery.drop.and_then(task));
+        if drive.is_some_and(|t| Self::is_out(t) || self.is_unanswered(t)) {
+            return drive.is_none_or(|t| t.target() == Some(&node))
+                && drop.is_none_or(|t| t.target() == Some(&to));
+        }
+        let new = drive_to(&node, spec.extra_json.as_ref());
+        let new_id = new.id().as_uuid();
+        let stands_there = match (drive, drop) {
+            (Some(drive), _) => !is_open(drive) && drive.target() == Some(&node),
+            (None, Some(drop)) => stand_before(dag, drop) == Some(&node),
+            (None, None) => true,
+        };
+        let went_out = drive.is_some_and(|t| t.state() != TaskState::Pending || t.attempt() > 1);
+        let drive = drive.map(|t| (t.id(), is_open(t)));
+        let mut replaced = None;
+        self.missions.change_tasks(mission, |dag| {
+            match (drive, delivery.drop) {
+                _ if stands_there => {}
+                (Some((drive, true)), _) if went_out => {
+                    dag.replace(drive, new);
+                    replaced = Some(drive.as_uuid());
+                }
+                (Some((drive, true)), _) => {
+                    if let Some(drive) = dag.task_mut(drive) {
+                        drive.retarget(node);
+                    }
+                }
+                (_, Some(drop)) => {
+                    dag.insert_before(drop, new);
+                }
+                (Some((drive, false)), None) => dag.append_after(drive, new),
+                (None, None) => {}
+            }
+            if let Some(drop) = delivery.drop.and_then(|id| dag.task_mut(id)) {
+                drop.retarget(to);
+            }
+        });
+        for task in [delivery.drive, delivery.drop].into_iter().flatten() {
+            // Sent round robots on the old way, or refused for the old place.
+            self.reroutes.remove(&task.as_uuid());
+            self.refusals.remove(&task.as_uuid());
+        }
+        if let Some(old) = replaced {
+            self.note_replaced(old, new_id);
+        }
+        true
+    }
+
+    /// Notes that the drive `old`, which went out, is replaced by `new`: a robot still on it
+    /// is told to stop, and what the fleet had noted for the work goes on for `new`.
+    fn note_replaced(&mut self, old: Uuid, new: Uuid) {
+        if let Some(doors) = self.door_detours.remove(&old) {
+            self.door_detours.insert(new, doors);
+        }
+        for held in self.giving_way.values_mut().filter(|held| **held == old) {
+            *held = new;
+        }
+        self.read_back.remove(&old);
+        self.forget_task_notes(old);
+        self.note_ended_tasks([old]);
+    }
+
+    /// Whether `task`, as it is called, went out for a mission before another took its place:
+    /// a robot may still be on it.
+    pub(super) fn was_replaced(&self, task: Uuid) -> bool {
+        let task = TaskId::from_uuid(task);
+        let mut missions = self.missions.iter();
+        missions.any(|m| has_replaced(m, task))
+    }
+
+    /// Whether `task` is, or was, one of `mission`.
+    pub(super) fn is_or_was_of(&self, mission: MissionId, task: Uuid) -> bool {
+        self.mission_of_task(task) == Some(mission)
+            || self
+                .missions
+                .of_id(mission)
+                .is_some_and(|m| has_replaced(m, TaskId::from_uuid(task)))
+    }
+
+    /// Puts a drive to where `mission`'s robot works next before that work, its robot being
+    /// sent elsewhere meanwhile. Nothing where a drive is next anyway.
+    pub(super) fn drive_there_again(&mut self, mission: MissionId) {
+        let Some(dag) = self.missions.of_id(mission).map(Mission::dag) else {
+            return;
+        };
+        let next = in_order(dag).into_iter().find(|t| is_open(t));
+        let Some(next) = next.filter(|t| t.task_type() != NAVIGATE) else {
+            return;
+        };
+        let Some(stand) = stand_before(dag, next) else {
+            return;
+        };
+        let record = self.orders.record_of_mission(mission);
+        let extra = record.and_then(|r| r.order().spec().extra_json.as_ref());
+        let (next, drive) = (next.id(), drive_to(stand, extra));
+        self.missions
+            .change_tasks(mission, |dag| dag.insert_before(next, drive));
+    }
+
+    fn is_unanswered(&self, task: &Task) -> bool {
+        self.sent_unanswered(task.id().as_uuid()).is_some()
+    }
+
+    /// Turns each robot whose payload is to go elsewhere than it drives ([`Self::to_turn`])
+    /// off that drive, which then goes out again to where the payload goes now. Returns the
+    /// cancels to deliver.
+    ///
+    /// It lets go of the drive where the course of any robot may be changed (see
+    /// [`Self::where_course_changes`]) and is stopped nowhere else: one let drive to the end
+    /// of its route goes there first, and on from there. Its drop does not go out meanwhile,
+    /// for work is given out only after this. See ADR-106.
+    pub(super) fn turn_to_new_destinations(
+        &mut self,
+        inputs: &[RobotInput],
+    ) -> Vec<InterruptIntent> {
+        let mut winding_up = std::mem::take(&mut self.winding_up);
+        winding_up.retain(|m, _| !self.live_of(&[*m]).is_empty());
+        self.winding_up = winding_up;
+        let mut interrupts = Vec::new();
+        for mission in self.to_turn.clone() {
+            let over = self.live_of(&[mission]).is_empty() || self.withdrawn.contains_key(&mission);
+            if over || self.aim(mission) {
+                self.to_turn.remove(&mission);
+                continue;
+            }
+            let drive = self.delivery_of(mission).and_then(|d| d.drive);
+            let robot = self.mission_robot.get(&mission).copied();
+            let (Some(drive), Some(robot)) = (drive.map(|d| d.as_uuid()), robot) else {
+                continue;
+            };
+            let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
+                continue;
+            };
+            match self.lets_go(input, drive) {
+                Some(LetsGo::Now) => {
+                    tracing::info!(%mission, %robot, task = %drive, "a robot turns off to where its payload goes now");
+                    self.note_course_change(input, Some(drive));
+                    self.reroute_cancels.insert(drive, BTreeSet::new());
+                    interrupts.push(InterruptIntent {
+                        robot_id: robot,
+                        interrupt: Interrupt::CancelTask { task_id: drive },
+                    });
+                }
+                Some(LetsGo::AtReleaseEnd) => {
+                    self.calling_back.insert(robot, drive);
+                }
+                Some(LetsGo::AtRouteEnd) | None => {}
+            }
+        }
+        interrupts
+    }
+
+    /// Ends the order of `mission`, which ran to its end after `hold`: the order is not wanted
+    /// any more, and ends for what held it. `done` says that the mission did what it was to,
+    /// its payload where it went.
+    pub(super) fn end_wound_up(&mut self, mission: MissionId, hold: &Hold, done: bool) {
+        let record = self.orders.record_of_mission(mission);
+        let Some(order) = record.map(|r| r.order().id()) else {
+            return;
+        };
+        let noted = self.endings.remove(&order);
+        let place = if done {
+            let target = self.end_targets(mission).1;
+            PayloadPlace::Destination { target }
+        } else {
+            let place = noted.as_ref().map(|e| e.place.clone());
+            place.unwrap_or(PayloadPlace::Unknown)
+        };
+        let ending = Ending {
+            reason: Some(if hold.withdrawn {
+                EndReason::UpstreamCancel
+            } else {
+                hold.cause
+            }),
+            place,
+            equipment: noted.and_then(|e| e.equipment),
+        };
+        self.close_withdrawn_or_overdue(order, hold.outcome, Some(hold.robot), &ending);
+    }
+}
+
+/// Whether what `hold` keeps waits for the upstream to say where its payload goes: it asked
+/// to withdraw the order, and was refused or had it held.
+fn awaits_place(hold: &Hold) -> bool {
+    hold.cause == EndReason::UpstreamCancel || hold.withdrawn
+}
+
+fn has_replaced(mission: &Mission, task: TaskId) -> bool {
+    let mut tasks = mission.dag().tasks().iter();
+    tasks.any(|t| t.instead_of().contains(&task))
+}
+
+fn in_order(dag: &TaskDag) -> Vec<&Task> {
+    let ids = dag.topological_order().unwrap_or_default();
+    ids.into_iter().filter_map(|id| dag.task(id)).collect()
+}
+
+fn is_open(task: &Task) -> bool {
+    task.state() != TaskState::Completed
+}
+
+/// Whether `end` waits for `task`, at once or by others.
+fn leads_to(dag: &TaskDag, task: &Task, end: &Task) -> bool {
+    let mut waits = end.dependencies().iter().filter_map(|id| dag.task(*id));
+    waits.any(|before| before.id() == task.id() || leads_to(dag, task, before))
+}
+
+/// The node of the drive before `task`: where its robot stands as it begins, if nothing sent
+/// it elsewhere.
+fn stand_before<'a>(dag: &'a TaskDag, task: &'a Task) -> Option<&'a str> {
+    let mut at = task;
+    loop {
+        let mut before = at.dependencies().iter();
+        at = before.find_map(|id| dag.task(*id))?;
+        if at.task_type() == NAVIGATE {
+            return at.target();
+        }
+    }
+}
+
+const fn host_kind(kind: StepKind) -> probe_host_interface::HostStepKind {
+    use probe_host_interface::HostStepKind;
+    match kind {
+        StepKind::Move => HostStepKind::Move,
+        StepKind::Pick => HostStepKind::Pick,
+        StepKind::Drop => HostStepKind::Drop,
+        StepKind::WorkInstruction => HostStepKind::WorkInstruction,
+    }
+}
+
+#[cfg(test)]
+mod tests;

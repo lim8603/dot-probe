@@ -276,14 +276,15 @@ impl FleetCore {
 
     /// Whether a robot heard may still drive the way it was let drive for `task`, though it
     /// does not name the task: an order waits for its word of it, or the robot `moves` with
-    /// no word of its work and the task is out with it or was called off.
+    /// no word of its work and the task is out with it, was called off, or was replaced.
     pub(super) fn may_drive_unsaid(&self, task: Uuid, moves: bool) -> bool {
         let undone = |t: &Task| Self::is_out(t) || t.state() == TaskState::Cancelled;
-        self.is_withdrawn_out(task) || moves && self.find_task(task).is_some_and(undone)
+        let may_have_it = || self.find_task(task).is_some_and(undone) || self.was_replaced(task);
+        self.is_withdrawn_out(task) || moves && may_have_it()
     }
 
     /// Those of `missions` that have not ended.
-    fn live_of(&self, missions: &[MissionId]) -> Vec<MissionId> {
+    pub(super) fn live_of(&self, missions: &[MissionId]) -> Vec<MissionId> {
         let live = |m: &&MissionId| {
             let mission = self.missions.of_id(**m);
             mission.is_some_and(|m| !m.state().is_terminal())
@@ -628,7 +629,7 @@ impl FleetCore {
         if self.may_be_had(mission) {
             return Heard::OnIt;
         }
-        let of_it = |task| self.mission_of_task(task) == Some(mission);
+        let of_it = |task| self.is_or_was_of(mission, task);
         // Held for no robot, as an order put aside before any was known to take it: one may
         // have, its answer lost.
         if robot.is_nil() {

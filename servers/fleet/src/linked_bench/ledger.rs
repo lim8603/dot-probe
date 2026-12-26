@@ -337,9 +337,11 @@ impl MemoryLedger {
         let bindings = read(&row.bindings);
         let holds = bindings["holds"].as_object().into_iter().flatten();
         let sent_on = bindings["redirects"].as_object().into_iter().flatten();
+        let winding_up = bindings["winding_up"].as_object().into_iter().flatten();
         let mut holds = holds
             .map(|(_, hold)| hold)
-            .chain(sent_on.map(|(_, on)| &on["hold"]));
+            .chain(sent_on.map(|(_, on)| &on["hold"]))
+            .chain(winding_up.map(|(_, hold)| hold));
         !answered
             && !holds.any(|hold| {
                 let ends_as = &hold["outcome"]["kind"];

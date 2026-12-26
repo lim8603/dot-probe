@@ -2206,8 +2206,13 @@ export interface components {
              */
             cancel_kind?: string | null;
             cancel_refusal?: null | components["schemas"]["CancelRefused"];
-            /** @description Drop-off location id. */
+            /** @description Drop-off location id: where the order takes its payload now. */
             destination: string;
+            /**
+             * @description Where it went before the upstream last changed the destination. Absent where that
+             *     never was changed.
+             */
+            destination_changed_from?: string | null;
             /** @description The upstream system's own identifier. */
             external_id: string;
             /**

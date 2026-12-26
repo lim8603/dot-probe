@@ -2,14 +2,23 @@
 //! rejecting or expiring them.
 
 use super::{
-    BTreeMap, EndReason, Ending, FleetAlarmText, FleetCore, HeldOutcome, HostOrder, HostOrderState,
-    HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Mission, MissionId, Order, OrderId,
-    OrderIntent, OrderRecord, OrderSource, OrderSpec, OrderStatusReport, OrderStep, PayloadPlace,
-    PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind, TemplateError,
-    UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability, order_alarm,
-    plan_missions,
+    BTreeMap, Dock, EndReason, Ending, FleetAlarmText, FleetCore, HeldOutcome, HostOrder,
+    HostOrderState, HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Mission, MissionId,
+    Order, OrderId, OrderIntent, OrderRecord, OrderSource, OrderSpec, OrderStatusReport, OrderStep,
+    PayloadPlace, PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind,
+    TemplateError, UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability,
+    order_alarm, plan_missions,
 };
 use std::cmp::Reverse;
+
+/// What an order asks of the one robot that runs it.
+pub(super) struct Asks<'a> {
+    capabilities: Vec<&'static str>,
+    /// The docks it drives into.
+    docks: Vec<Dock>,
+    /// The payload type it names.
+    payload: Option<&'a str>,
+}
 
 impl FleetCore {
     /// Accept and start a mission.
@@ -528,42 +537,20 @@ impl FleetCore {
         {
             return Err(RejectionReason::UnknownRobot);
         }
-        // One robot must field all of it, not one each: a mission's legs cannot
-        // be split across robots (`mission_robot`), so "someone can drive,
-        // someone else can lift" is not an answer to whether this can run.
-        let mut needed = Self::required_capabilities(&order.steps);
         let mut handed_over = false;
         for step in &order.steps {
-            // Only a pick or a drop runs the port's handshake; a work instruction
-            // at the same port does not, as dispatch and `mission_pio` agree.
+            Self::judge_direction(world, step)?;
             let kind = Self::host_step_kind(step.kind);
-            let hands_over = matches!(kind, StepKind::Pick | StepKind::Drop);
-            if hands_over && !world.port_takes(&step.target, kind == StepKind::Pick) {
-                return Err(RejectionReason::PortDirectionMismatch);
-            }
             // The first pick or drop being a drop means the payload is already
             // aboard a robot. Which one only the upstream knows (ADR-035 A2-4).
-            if hands_over
-                && kind == StepKind::Drop
-                && !handed_over
-                && order.pinned_robot().is_none()
-            {
+            if kind == StepKind::Drop && !handed_over && order.pinned_robot().is_none() {
                 return Err(RejectionReason::DropWithoutRobot);
             }
-            handed_over |= hands_over;
-            if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| hands_over)
-                && !needed.contains(&pio)
-            {
-                needed.push(pio);
-            }
+            handed_over |= matches!(kind, StepKind::Pick | StepKind::Drop);
         }
-        // The docks it drives into count the same way: a robot whose model cannot
-        // drive one of them cannot run it.
-        let docks = Self::order_docks(world, order);
-        // A transport names what it carries: a type the solution does not declare
-        // is refused, and only a robot that carries it can run it. See ADR-086.
-        let payload = Self::transport_payload(order);
-        if payload.is_some_and(|p| self.payload_facts.unknown(p)) {
+        // A type the solution does not declare is refused. See ADR-086.
+        let asks = Self::asks_of(world, order);
+        if asks.payload.is_some_and(|p| self.payload_facts.unknown(p)) {
             return Err(RejectionReason::UnknownPayloadType);
         }
         // A named robot runs it alone, so it alone is judged: another robot that
@@ -574,11 +561,7 @@ impl FleetCore {
             .filter(|robot| {
                 pinned.is_none_or(|serial| robot.serial_number.as_deref() == Some(serial))
             })
-            .any(|robot| {
-                needed.iter().all(|cap| robot.capabilities.has(cap))
-                    && Self::drives_docks(robot, docks.iter())
-                    && payload.is_none_or(|p| self.payload_facts.carries(robot.robot_id, p))
-            })
+            .any(|robot| self.meets(&asks, robot))
         {
             return Err(RejectionReason::NoCapableRobot);
         }
@@ -592,6 +575,53 @@ impl FleetCore {
             return Err(RejectionReason::PositionUnknown);
         }
         Ok(())
+    }
+
+    /// Refuses a pick or drop of `step` at a port that moves payloads only the other way.
+    pub(super) fn judge_direction(
+        world: &WorldContext,
+        step: &probe_host_interface::HostOrderStep,
+    ) -> Result<(), RejectionReason> {
+        let kind = Self::host_step_kind(step.kind);
+        let hands_over = matches!(kind, StepKind::Pick | StepKind::Drop);
+        if hands_over && !world.port_takes(&step.target, kind == StepKind::Pick) {
+            return Err(RejectionReason::PortDirectionMismatch);
+        }
+        Ok(())
+    }
+
+    /// What `order` asks of the robot that runs it: one robot must field all of it, not one
+    /// each. A mission's legs cannot be split across robots (`mission_robot`), so "someone
+    /// can drive, someone else can lift" is not an answer to whether this can run.
+    pub(super) fn asks_of<'a>(world: &WorldContext, order: &'a HostOrder) -> Asks<'a> {
+        let mut capabilities = Self::required_capabilities(&order.steps);
+        for step in &order.steps {
+            // Only a pick or a drop runs the port's handshake; a work instruction
+            // at the same port does not, as dispatch and `mission_pio` agree.
+            let kind = Self::host_step_kind(step.kind);
+            let hands_over = matches!(kind, StepKind::Pick | StepKind::Drop);
+            if let Some(pio) = world.pio_capability_of(&step.target).filter(|_| hands_over)
+                && !capabilities.contains(&pio)
+            {
+                capabilities.push(pio);
+            }
+        }
+        Asks {
+            capabilities,
+            docks: Self::order_docks(world, order),
+            payload: Self::transport_payload(order),
+        }
+    }
+
+    /// Whether `robot` can do all of `asks`: a robot whose model cannot drive one of the docks,
+    /// or that does not carry the payload, cannot.
+    pub(super) fn meets(&self, asks: &Asks<'_>, robot: &RobotInput) -> bool {
+        let mut capabilities = asks.capabilities.iter();
+        capabilities.all(|cap| robot.capabilities.has(cap))
+            && Self::drives_docks(robot, asks.docks.iter())
+            && asks
+                .payload
+                .is_none_or(|p| self.payload_facts.carries(robot.robot_id, p))
     }
 
     /// Record a refused order and emit `OrderRejected`, returning the verdict.
@@ -914,10 +944,11 @@ impl FleetCore {
         for (order_id, external_id, missions) in overdue.into_iter().rev() {
             // A held order waits for its payload to be settled; the deadline
             // alarm was raised when it was held for it, or its hold says why.
-            if missions
-                .iter()
-                .any(|m| self.held.contains_key(m) || self.redirects.contains_key(m))
-                || self.all_withdrawn(&missions)
+            if missions.iter().any(|m| {
+                self.held.contains_key(m)
+                    || self.redirects.contains_key(m)
+                    || self.winding_up.contains_key(m)
+            }) || self.all_withdrawn(&missions)
             {
                 continue;
             }

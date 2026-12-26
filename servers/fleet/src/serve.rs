@@ -319,6 +319,21 @@ pub enum ServerCommand {
             Result<crate::fleet_core::PriorityChange, crate::fleet_core::PriorityRefusal>,
         >,
     },
+    /// Change where an order takes its payload, for the upstream.
+    ChangeDestination {
+        /// Which order.
+        order: crate::fleet_core::OrderKey,
+        /// Where it is to go, named as in an order.
+        to: String,
+        /// What names the request, so one sent again is told from a new one.
+        request: Option<String>,
+        /// For the ledger, when this fleet keeps one.
+        record: Option<ActRecord>,
+        /// What changed, or why not.
+        reply: oneshot::Sender<
+            Result<crate::fleet_core::DestinationChange, crate::fleet_core::DestinationRefusal>,
+        >,
+    },
     /// A person releases a robot's tripped circuit breaker.
     ReleaseBreaker {
         /// The robot.
@@ -1247,6 +1262,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
             .cancellation()
             .map(|k| crate::order::CancelKind::name(k).to_string()),
         cancel_refusal: record.cancel_refused(),
+        destination_changed_from: record.destination_changed_from().map(str::to_owned),
     }
 }
 
@@ -1337,6 +1353,38 @@ fn apply_priority_command(
             event: change
                 .changed
                 .then(|| crate::ledger_outbox::ActEvent::priority(change, by, actor)),
+            done: Some(done),
+        });
+    }
+    let _ = reply.send(done);
+}
+
+/// Change where an order takes its payload and hand the change to the ledger writer, to
+/// commit with the order's row.
+async fn apply_destination_command(
+    runtime: &mut FleetRuntime,
+    command: ServerCommand,
+    outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
+) {
+    let ServerCommand::ChangeDestination {
+        order,
+        to,
+        request,
+        record,
+        reply,
+    } = command
+    else {
+        return;
+    };
+    let done = runtime
+        .change_destination(&order, &to, request.as_deref())
+        .await;
+    if let (Ok(change), Some(outbox), Some(ActRecord { done, .. })) = (&done, outbox, record) {
+        // As for a priority already in effect: heard only once the ledger holds it.
+        let did = change.changed || change.went_on.is_some();
+        outbox.act(crate::ledger_outbox::Act {
+            order_id: change.order,
+            event: did.then(|| crate::ledger_outbox::ActEvent::destination(change)),
             done: Some(done),
         });
     }
@@ -1752,6 +1800,9 @@ async fn apply_command(
         | ServerCommand::ConfirmDoorClosed { .. }) => {
             apply_settle_command(runtime, command, outbox);
         }
+        command @ ServerCommand::ChangeDestination { .. } => {
+            apply_destination_command(runtime, command, outbox).await;
+        }
         command @ (ServerCommand::ReleaseBreaker { .. } | ServerCommand::SendPose { .. }) => {
             apply_robot_act(runtime, command).await;
         }
@@ -1915,7 +1966,8 @@ use probe_proto::fleet::{
 use probe_proto::order::order_service_server::{OrderService, OrderServiceServer};
 use probe_proto::order::{
     CancelKind as ProtoCancelKind, CancelOrderRequest, CancelOrderResponse,
-    ChangeOrderPriorityRequest, ChangeOrderPriorityResponse, EndReason as ProtoEndReason,
+    ChangeOrderDestinationRequest, ChangeOrderDestinationResponse, ChangeOrderPriorityRequest,
+    ChangeOrderPriorityResponse, DestinationRefusal, EndReason as ProtoEndReason,
     GetOrderStatusRequest, OrderKind as ProtoOrderKind, OrderState as ProtoOrderState,
     OrderStatus as ProtoOrderStatus, PriorityRefusal, RejectionReason as ProtoRejectionReason,
     StreamOrderStatusRequest, SubmitOrderRequest, SubmitOrderResponse,
@@ -2680,8 +2732,158 @@ impl OrderService for OrderGrpc {
             return Err(Status::invalid_argument("priority is required"));
         }
         let to = order_priority(req.priority)?;
-        let request = req
-            .envelope
+        let (mut asked, record) = self.ask_change(&req.external_id, req.envelope)?;
+        let (reply, verdict) = oneshot::channel();
+        let command = ServerCommand::ChangePriority {
+            order: asked.key.clone(),
+            to,
+            by: crate::order::PrioritySetBy::Upstream,
+            request: asked.request.take(),
+            record,
+            reply,
+        };
+        let refusal = match self.verdict_of(command, verdict).await? {
+            Ok(change) => {
+                asked.written(change.order).await?;
+                None
+            }
+            Err(Refusal::Unknown) => Some(asked.not_under_way(true).await?.into()),
+            Err(Refusal::Ended) => Some(asked.not_under_way(false).await?.into()),
+            Err(Refusal::NotTakenIn) => Some(PriorityRefusal::NotTakenIn),
+            Err(Refusal::Assigned) => Some(PriorityRefusal::Assigned),
+        };
+        Ok(Response::new(ChangeOrderPriorityResponse {
+            envelope: None,
+            accepted: refusal.is_none(),
+            refusal: refusal.unwrap_or_default() as i32,
+        }))
+    }
+
+    async fn change_order_destination(
+        &self,
+        request: Request<ChangeOrderDestinationRequest>,
+    ) -> Result<Response<ChangeOrderDestinationResponse>, Status> {
+        use crate::fleet_core::DestinationRefusal as Refusal;
+
+        let req = request.into_inner();
+        require("external_id", &req.external_id)?;
+        require("destination", &req.destination)?;
+        let (mut asked, record) = self.ask_change(&req.external_id, req.envelope)?;
+        let (reply, verdict) = oneshot::channel();
+        let command = ServerCommand::ChangeDestination {
+            order: asked.key.clone(),
+            to: req.destination,
+            request: asked.request.take(),
+            record,
+            reply,
+        };
+        let refusal = match self.verdict_of(command, verdict).await? {
+            Ok(change) => {
+                asked.written(change.order).await?;
+                None
+            }
+            Err(Refusal::Unknown) => Some(asked.not_under_way(true).await?.into()),
+            Err(Refusal::Ended) => Some(asked.not_under_way(false).await?.into()),
+            Err(Refusal::Ending) => Some(DestinationRefusal::Ended),
+            Err(Refusal::NotTakenIn) => Some(DestinationRefusal::NotTakenIn),
+            Err(Refusal::Unavailable) => Some(DestinationRefusal::Unavailable),
+            Err(Refusal::NoRoute) => Some(DestinationRefusal::NoRoute),
+            Err(Refusal::HandoverStarted) => Some(DestinationRefusal::HandoverStarted),
+            Err(Refusal::NotConfirmedAboard) => Some(DestinationRefusal::NotConfirmedAboard),
+            Err(Refusal::NotOneDrop) => Some(DestinationRefusal::NotOneDrop),
+        };
+        Ok(Response::new(ChangeOrderDestinationResponse {
+            envelope: None,
+            accepted: refusal.is_none(),
+            refusal: refusal.unwrap_or_default() as i32,
+        }))
+    }
+}
+
+/// A change of one of its orders the upstream asked for, on its way to a verdict.
+struct AskedChange {
+    key: crate::fleet_core::OrderKey,
+    external_id: String,
+    /// The request's message id, if it has one.
+    request: Option<String>,
+    /// The upstream as the ledger names it.
+    system: String,
+    ledger: Option<crate::ledger::Ledger>,
+    /// The order waits for a tick to take it in.
+    on_its_way: bool,
+    /// Hears once the change is written.
+    recorded: Option<oneshot::Receiver<()>>,
+}
+
+/// Why an order the upstream names is not under way.
+enum NotUnderWay {
+    Unknown,
+    NotTakenIn,
+    Ended,
+}
+
+impl From<NotUnderWay> for PriorityRefusal {
+    fn from(why: NotUnderWay) -> Self {
+        match why {
+            NotUnderWay::Unknown => Self::UnknownOrder,
+            NotUnderWay::NotTakenIn => Self::NotTakenIn,
+            NotUnderWay::Ended => Self::Ended,
+        }
+    }
+}
+
+impl From<NotUnderWay> for DestinationRefusal {
+    fn from(why: NotUnderWay) -> Self {
+        match why {
+            NotUnderWay::Unknown => Self::UnknownOrder,
+            NotUnderWay::NotTakenIn => Self::NotTakenIn,
+            NotUnderWay::Ended => Self::Ended,
+        }
+    }
+}
+
+impl AskedChange {
+    /// Waits until the change of `order` is written: like an order, it is acknowledged only
+    /// then. It is in effect all the same, and the same request again waits for it.
+    async fn written(self, order: Uuid) -> Result<(), Status> {
+        if recorded_status(self.recorded, order).await == StatusCode::OK {
+            Ok(())
+        } else {
+            Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE))
+        }
+    }
+
+    /// Why the core has no such order under way, which it never held where `unknown` says so.
+    /// The core forgets an order that ended, the ledger does not; and a refused order's id may
+    /// name a newer one still on its way in.
+    async fn not_under_way(&self, unknown: bool) -> Result<NotUnderWay, Status> {
+        let open = match &self.ledger {
+            Some(ledger) => ledger
+                .order_is_open(&self.system, &self.key)
+                .await
+                .map_err(|e| {
+                    tracing::warn!("order {} not looked up: {e}", self.external_id);
+                    Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
+                })?,
+            None => self.on_its_way.then_some(true),
+        };
+        Ok(match open {
+            Some(true) => NotUnderWay::NotTakenIn,
+            None if unknown => NotUnderWay::Unknown,
+            Some(false) | None => NotUnderWay::Ended,
+        })
+    }
+}
+
+impl OrderGrpc {
+    /// Reads what the upstream asks to change its order `external_id` with, and what records
+    /// the change where this fleet keeps a ledger.
+    fn ask_change(
+        &self,
+        external_id: &str,
+        envelope: Option<probe_proto::common::MessageEnvelope>,
+    ) -> Result<(AskedChange, Option<ActRecord>), Status> {
+        let request = envelope
             .map(|envelope| envelope.message_id)
             .filter(|id| !id.is_empty());
         if request.as_ref().is_some_and(|id| id.len() > MAX_MESSAGE_ID) {
@@ -2695,68 +2897,37 @@ impl OrderService for OrderGrpc {
             crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         };
         let system = probe_host_interface::HostInterfacePort::system(&self.host);
-        let on_its_way = self.host.is_pending(&req.external_id);
         let (record, recorded) = if ledger.is_some() {
             let (done, recorded) = oneshot::channel();
             (Some(ActRecord { actor: None, done }), Some(recorded))
         } else {
             (None, None)
         };
-        let key = crate::fleet_core::OrderKey::External {
-            source: crate::order::OrderSource::from(system),
-            external_id: req.external_id.clone(),
+        let asked = AskedChange {
+            key: crate::fleet_core::OrderKey::External {
+                source: crate::order::OrderSource::from(system),
+                external_id: external_id.to_owned(),
+            },
+            external_id: external_id.to_owned(),
+            request,
+            system: crate::ledger::snake_name(&system),
+            ledger,
+            on_its_way: self.host.is_pending(external_id),
+            recorded,
         };
-        let (reply, verdict) = oneshot::channel();
+        Ok((asked, record))
+    }
+
+    /// Hands `command` to the tick loop and waits for its `verdict`.
+    async fn verdict_of<T>(
+        &self,
+        command: ServerCommand,
+        verdict: oneshot::Receiver<T>,
+    ) -> Result<T, Status> {
         let not_answering = || Status::unavailable("the fleet loop is not answering");
-        self.commands
-            .as_ref()
-            .ok_or_else(not_answering)?
-            .send(ServerCommand::ChangePriority {
-                order: key.clone(),
-                to,
-                by: crate::order::PrioritySetBy::Upstream,
-                request,
-                record,
-                reply,
-            })
-            .await
-            .map_err(|_| not_answering())?;
-        let refusal = match verdict.await.map_err(|_| not_answering())? {
-            Ok(change) => {
-                // Acknowledged only once written, like an order. The change is in
-                // effect all the same, and the same request again waits for it.
-                if recorded_status(recorded, change.order).await != StatusCode::OK {
-                    return Err(Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE));
-                }
-                None
-            }
-            Err(judged @ (Refusal::Unknown | Refusal::Ended)) => {
-                // The core forgets an order that ended, the ledger does not; and
-                // a refused order's id may name a newer one still on its way in.
-                let open = match &ledger {
-                    Some(ledger) => ledger
-                        .order_is_open(&crate::ledger::snake_name(&system), &key)
-                        .await
-                        .map_err(|e| {
-                            tracing::warn!("order {} not looked up: {e}", req.external_id);
-                            Status::unavailable(LEDGER_UNAVAILABLE_MESSAGE)
-                        })?,
-                    None => on_its_way.then_some(true),
-                };
-                Some(match open {
-                    Some(true) => PriorityRefusal::NotTakenIn,
-                    None if judged == Refusal::Unknown => PriorityRefusal::UnknownOrder,
-                    Some(false) | None => PriorityRefusal::Ended,
-                })
-            }
-            Err(Refusal::NotTakenIn) => Some(PriorityRefusal::NotTakenIn),
-            Err(Refusal::Assigned) => Some(PriorityRefusal::Assigned),
-        };
-        Ok(Response::new(ChangeOrderPriorityResponse {
-            envelope: None,
-            accepted: refusal.is_none(),
-            refusal: refusal.unwrap_or_default() as i32,
-        }))
+        let commands = self.commands.as_ref().ok_or_else(not_answering)?;
+        commands.send(command).await.map_err(|_| not_answering())?;
+        verdict.await.map_err(|_| not_answering())
     }
 }
 

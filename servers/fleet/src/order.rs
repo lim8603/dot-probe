@@ -482,6 +482,21 @@ impl OrderSpec {
         self
     }
 
+    /// Where a transport takes its payload: the last place its steps put one down, or where
+    /// it goes when it names no steps. `None` for an order that puts none down.
+    #[must_use]
+    pub fn destination(&self) -> Option<&str> {
+        let OrderIntent::Transport { destination, .. } = &self.intent else {
+            return None;
+        };
+        if self.steps.is_empty() {
+            return Some(destination);
+        }
+        let mut last = self.steps.iter().rev();
+        last.find(|step| step.kind == StepKind::Drop)
+            .map(|step| step.target.as_str())
+    }
+
     /// Dictate the job sequence instead of letting the Fleet derive it from the intent.
     #[must_use]
     pub fn with_steps(mut self, steps: Vec<OrderStep>) -> Self {
@@ -595,6 +610,18 @@ impl Order {
     /// `OrderReceived` event.
     pub(crate) fn set_priority(&mut self, priority: OrderPriority) {
         self.spec.priority = priority;
+    }
+
+    /// Has a transport take its payload to `to` ([`OrderSpec::destination`]); what was
+    /// submitted stays in the ledger's `OrderReceived` event.
+    pub(crate) fn set_destination(&mut self, to: &str) {
+        if let OrderIntent::Transport { destination, .. } = &mut self.spec.intent {
+            to.clone_into(destination);
+            let mut last = self.spec.steps.iter_mut().rev();
+            if let Some(drop) = last.find(|step| step.kind == StepKind::Drop) {
+                to.clone_into(&mut drop.target);
+            }
+        }
     }
 
     /// Current lifecycle state.

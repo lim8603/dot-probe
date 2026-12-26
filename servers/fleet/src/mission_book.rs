@@ -7,14 +7,14 @@
 //! mission by mission, that grows with the tasks asked for times the missions
 //! held, so a backlog of waiting work slows every tick.
 //!
-//! A mission's tasks are those it was made with, so where a task's mission is can
-//! be noted as the mission comes in, and stays right while the missions keep
-//! their places. Missions come in by [`MissionBook::push`] and
+//! Where a task's mission is is noted as the mission comes in, and stays right while
+//! the missions keep their places and their tasks. A mission is given other tasks by
+//! [`MissionBook::change_tasks`] alone, which notes them. Missions come in by [`MissionBook::push`] and
 //! [`MissionBook::extend`] and leave by [`MissionBook::take_where`], which notes
 //! the places of those left afresh, as [`MissionBook::sort_by_key`] does.
 //!
 //! A mission can be changed only through the book: by [`MissionBook::task_mut`],
-//! [`MissionBook::of_id_mut`] or its place (`book[place]`), each of which gives
+//! [`MissionBook::of_id_mut`], [`MissionBook::change_tasks`] or its place (`book[place]`), each of which gives
 //! the mission a new [revision](MissionBook::revision_of) as it hands it out (see
 //! [`Stamped`]). So nothing here gives out a mission to change without a new
 //! revision, the whole slice least of all.
@@ -25,7 +25,7 @@ use std::ops::{Deref, Index, IndexMut};
 use crate::ids::{MissionId, TaskId};
 use crate::mission::Mission;
 use crate::stamped::Stamped;
-use crate::task::Task;
+use crate::task::{Task, TaskDag};
 
 /// The missions, where each is by its id and by its tasks' ids, and each one's
 /// revision.
@@ -97,6 +97,19 @@ impl MissionBook {
         self.missions.get_mut(place)
     }
 
+    /// Lets `change` add tasks to the mission of `id` or replace some, and notes where
+    /// they are. The mission is given a new revision. Returns what `change` does, `None`
+    /// where no mission has the id.
+    pub(crate) fn change_tasks<T>(
+        &mut self,
+        id: MissionId,
+        change: impl FnOnce(&mut TaskDag) -> T,
+    ) -> Option<T> {
+        let changed = change(self.of_id_mut(id)?.dag_mut());
+        self.note_places();
+        Some(changed)
+    }
+
     /// The revision of the mission of `id`: unlike any it or another mission of
     /// the book had before, and the same until the mission is next handed out to
     /// be changed.
@@ -166,7 +179,6 @@ impl<'a> IntoIterator for &'a MissionBook {
 mod tests {
     use super::*;
     use crate::mission::MissionSpec;
-    use crate::task::TaskDag;
 
     /// A mission of `tasks` drives, with their ids.
     fn mission(tasks: usize) -> (Mission, Vec<TaskId>) {

@@ -4,10 +4,11 @@
 //! Taking the withdrawal would leave a loaded robot with nowhere to take the payload to.
 //! What becomes of the robot is the site's choice ([`LadenCancel`]). See ADR-035.
 
+use super::interrupts::LetsGo;
 use super::{
     EndReason, ExceptionReport, FleetCore, HashSet, HeldOutcome, Hold, HostOrderState,
     HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, MissionId, NAVIGATE, OrderId,
-    OrderStatusReport, PayloadJudgement, PayloadPlace, RobotInput, Task, TaskId, TaskState, Uuid,
+    OrderStatusReport, PayloadJudgement, PayloadPlace, RobotInput, Task, TaskState, Uuid,
     WAIT_RETRY_MS,
 };
 use probe_host_interface::{HostCancelRefusal, HostCancelRefusalReason};
@@ -168,23 +169,18 @@ impl FleetCore {
             return if stops { Turn::Now(None) } else { Turn::NotYet };
         }
         let drives = Self::is_out(step) && step.task_type() == NAVIGATE;
-        if !drives || !aboard || self.cancel_out(task) {
+        if !drives || !aboard {
             return Turn::NotYet;
         }
-        let on_it = |i: &&RobotInput| i.robot_id == robot && i.heard && !i.silent;
-        let input = inputs.iter().find(on_it);
-        let Some(input) = input.filter(|i| i.said_on() == Some(task)) else {
+        let Some(input) = inputs.iter().find(|i| i.robot_id == robot) else {
             return Turn::NotYet;
         };
-        if !self.may_be_called_back(input) {
-            return Turn::NotYet;
-        }
-        match self.where_course_changes(input, task) {
-            Some(true) => Turn::Now(Some(task)),
-            Some(false) => Turn::AtReleaseEnd(robot, task),
+        match self.lets_go(input, task) {
+            Some(LetsGo::Now) => Turn::Now(Some(task)),
+            Some(LetsGo::AtReleaseEnd) => Turn::AtReleaseEnd(robot, task),
             // Let drive to where its payload was to go, it would come there and be done.
-            None if self.sets_off_from(input) => Turn::Now(Some(task)),
-            None => Turn::NotYet,
+            Some(LetsGo::AtRouteEnd) if self.sets_off_from(input) => Turn::Now(Some(task)),
+            Some(LetsGo::AtRouteEnd) | None => Turn::NotYet,
         }
     }
 
@@ -212,12 +208,7 @@ impl FleetCore {
         if let (Some(drive), Some(input)) = (drive, input) {
             self.note_course_change(input, Some(drive));
         }
-        if let Some(leg) = self.drive_to_step(mission) {
-            // Its robot goes elsewhere to wait, so it drives there again before it goes on.
-            if let Some(task) = self.find_task_mut(leg.as_uuid()) {
-                task.go_again();
-            }
-        }
+        self.drive_there_again(mission);
         let held = self.try_hold(
             mission,
             EndReason::UpstreamCancel,
@@ -228,21 +219,6 @@ impl FleetCore {
             interrupt: Interrupt::CancelTask { task_id },
         };
         held.unwrap_or_default().into_iter().map(cancel).collect()
-    }
-
-    /// The drive, done, that brought `mission`'s robot to where its step is worked. `None`
-    /// for a step that is a drive, and where the payload was taken on at the same stand:
-    /// driving there again would read as before that.
-    fn drive_to_step(&self, mission: MissionId) -> Option<TaskId> {
-        let dag = self.missions.of_id(mission)?.dag();
-        let mut at = self.step_of(mission)?;
-        while at.task_type() != NAVIGATE {
-            at = at.dependencies().iter().find_map(|id| dag.task(*id))?;
-            if at.task_type() == "pick" {
-                return None;
-            }
-        }
-        (at.state() == TaskState::Completed).then(|| at.id())
     }
 
     /// Sends each robot held for its payload's new destination to the nearest wait node it
@@ -293,4 +269,4 @@ impl FleetCore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
