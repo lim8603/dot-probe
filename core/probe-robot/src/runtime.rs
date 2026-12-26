@@ -1112,6 +1112,12 @@ impl RobotRuntime {
         });
     }
 
+    /// Grades the alarms by `table` from the next tick on. A stop latched already stays
+    /// latched.
+    pub fn set_alarm_table(&mut self, table: AlarmTable) {
+        self.alarm_table = table;
+    }
+
     /// Warns of the starts from now on by `config`; a warning under way ends as it
     /// began.
     pub fn set_start_warning(&mut self, config: StartWarningConfig) {

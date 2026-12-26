@@ -21,8 +21,8 @@ use super::{
 /// where the fleet runs without a world.
 const CHARGER_STAND_M: f64 = 0.5;
 
-/// How far (m) from where it stood as it was asked to charge a robot that did not take the
-/// charge yet has left the charger. Pushed about at its contacts it moves less.
+/// How far (m) a robot that does not say it charges has left the charger, from where it stood
+/// as it was asked to or last said so. Pushed about at its contacts it moves less.
 const LEFT_CHARGER_M: f64 = 1.0;
 
 /// How many free chargers, the nearest by straight line, are routed to find
@@ -258,11 +258,21 @@ impl FleetCore {
             let assignment = self.charge_assignments[&robot_id].clone();
             // A robot whose circuit breaker tripped mid-cycle cannot finish
             // charging: release its charger and abandon the cycle so the station
-            // is not stranded `Reserved`. So does one no longer at its charger.
-            if input.tripped || self.left_before_charging(input) {
+            // is not stranded `Reserved`. So does one no longer at its charger, which may
+            // still hold the charge it took there.
+            let left = self.left_its_charger(input);
+            if input.tripped || left {
                 let _ = self.command_charger(&assignment.charger, ChargeCommand::Idle);
                 self.end_charge_cycle(robot_id);
                 self.clear_route(robot_id);
+                if left && assignment.stage == ChargeStage::Charging {
+                    interrupts.push(InterruptIntent {
+                        robot_id,
+                        interrupt: Interrupt::CancelTask {
+                            task_id: assignment.charge_task,
+                        },
+                    });
+                }
                 continue;
             }
             match assignment.stage {
@@ -509,18 +519,24 @@ impl FleetCore {
         })
     }
 
-    /// Whether `input`'s robot was moved off the charger it reached before it took the
-    /// charge there. It refuses the charge from anywhere else, so its cycle would keep the
-    /// charger from the others until people brought it back.
-    fn left_before_charging(&mut self, input: &RobotInput) -> bool {
+    /// Whether `input`'s robot was moved off the charger it reached and does not say that it
+    /// charges. Before it took the charge it refuses that from anywhere else, and its cycle
+    /// would keep the charger from the others until people brought it back. After, one that
+    /// was not heard to charge would stand there with no work, and nobody told why, until
+    /// the charge is given up for not rising.
+    fn left_its_charger(&mut self, input: &RobotInput) -> bool {
         let Some(cycle) = self.charge_assignments.get_mut(&input.robot_id) else {
             return false;
         };
-        let waits = cycle.stage == ChargeStage::Docking
-            && input.reported_executing != Some(cycle.charge_task);
-        let Some(at) = input.place_now().filter(|_| waits) else {
+        let there = matches!(cycle.stage, ChargeStage::Docking | ChargeStage::Charging);
+        let Some(at) = input.place_now().filter(|_| there) else {
             return false;
         };
+        if input.reported_executing == Some(cycle.charge_task) {
+            // It may have driven in to the charger's contacts since it was asked.
+            cycle.docked_at = Some(at);
+            return false;
+        }
         let (x, y) = *cycle.docked_at.get_or_insert(at);
         let left = (at.0 - x).hypot(at.1 - y) > LEFT_CHARGER_M;
         if left {

@@ -41,6 +41,7 @@ pub mod fieldbus;
 pub mod host_clock;
 pub mod imu_feed;
 pub mod joystick_thread;
+pub mod judged_by;
 pub mod maintenance;
 pub mod model_settings;
 pub mod payload_sensor;
@@ -79,6 +80,7 @@ pub use joystick_thread::{
     JoystickCommand, JoystickReader, JoystickThreadConfig, JoystickThreadHandle, JoystickWriter,
     SharedJoystickState, joystick_channel,
 };
+pub use judged_by::{Judge, Judged, JudgedBy};
 pub use maintenance::{MaintenanceConfig, MaintenanceHandle};
 pub use payload_sensor::PayloadReading;
 pub use process::{DeviceBoot, RobotProcess, RobotProcessConfig};

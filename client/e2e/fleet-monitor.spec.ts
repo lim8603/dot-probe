@@ -5591,3 +5591,52 @@ test('monitor - a position being placed ends with its floor, and tells of the ro
   await expect(banner).toHaveCount(0);
   expect(fleet.posts).toEqual([]);
 });
+
+test('monitor - what a robot makes of its model settings: refused and waiting first, each with its values', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  let body: Record<string, unknown> = {
+    robot_id: READY_ROBOT.robot_id,
+    takes_settings: true,
+    sent: { start_warning: { standstill_ms: 20_000 }, after_charge: { contactor: true }, start_up: { first_pose_timeout_ms: 300_000 } },
+    in_force: {
+      start_warning: { standstill_ms: 20_000, warning_ms: 2_000 },
+      after_charge: { contactor: false },
+      start_up: { first_pose_timeout_ms: 180_000 },
+    },
+    refused: [{ path: 'after_charge.contactor', name: 'after_charge.contactor', reason: 'not_fitted' }],
+    waiting: [{ path: 'start_up.first_pose_timeout_ms', name: 'start_up.first_pose_timeout_ms', until: 'next_start' }],
+  };
+  await page.route(`**/robots/${READY_ROBOT.robot_id}/settings`, (route) =>
+    route.request().method() === 'OPTIONS'
+      ? route.fulfill(SETTINGS_PREFLIGHT)
+      : route.fulfill(settingsReply(body)),
+  );
+  await mockFleetSocket(page, frame({ robots: [{ ...READY_ROBOT, ...BELOW_MIDDLE }] }));
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, READY_ROBOT.serial_number).click();
+  await page.locator('[data-popup-details]').click();
+  const row = page.locator('[data-popup-settings]');
+  await expect(row).toContainText('거절 1');
+  await expect(row).toContainText('대기 1');
+  await row.click();
+  const rows = page.locator('[data-live-setting]');
+  await expect(rows).toHaveText([
+    '컨택터 점검점검함점검 안 함거절 · 장치 없음',
+    '첫 위치 찾기 한도300초180초다시 켜면 적용',
+    '서 있던 시간20초20초',
+    '경고 시간—2초로봇 파일',
+  ]);
+  await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
+
+  // A robot whose software takes none says so, and there is nothing to open.
+  body = { robot_id: READY_ROBOT.robot_id, takes_settings: false, sent: {}, in_force: null, refused: [], waiting: [] };
+  await expect(row).toContainText('설정을 받지 않음', { timeout: 10_000 });
+  await row.click();
+  await expect(rows).toHaveCount(0);
+});

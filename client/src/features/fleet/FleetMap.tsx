@@ -75,6 +75,7 @@ import type { HeldMission } from './heldApi';
 import type { AlarmLive, Robot, ZoneLive } from './fleetTypes';
 import { doorHolders, doorLeftOpen, isDoor } from './doors';
 import { formatElapsed } from './alarmText';
+import type { RobotSettingsLive } from '../master/robotSettingsTypes';
 import { useAppDispatch, useAppSelector } from '../../app/hooks';
 import { isRewinding } from './fleetSlice';
 import { notificationEnqueued } from '../ui/uiSlice';
@@ -113,6 +114,8 @@ export interface FleetMapProps {
   onOpenOrders?: () => void;
   /** Reads the selected robot's reported drive limits; see `RobotPopup`. */
   loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
+  /** Reads what the robot makes of its model's settings; without it the row is not shown. */
+  loadSettings?: (signal: AbortSignal) => Promise<RobotSettingsLive>;
   /** Zone id to occupancy; zones absent from the frame stay empty. */
   zoneStates?: Record<string, ZoneOccupancy>;
   /** Equipment id to live state (chargers, mainly). */
@@ -411,6 +414,7 @@ export default function FleetMap({
   onReleaseBreaker,
   breakerBlockedReason,
   loadDriveLimits,
+  loadSettings,
   onOpenOrders,
   zoneStates,
   equipmentStates,
@@ -1088,6 +1092,7 @@ export default function FleetMap({
               onReleaseBreaker={onReleaseBreaker}
               breakerBlockedReason={breakerBlockedReason}
               loadDriveLimits={loadDriveLimits}
+              loadSettings={loadSettings}
               onOpenOrders={onOpenOrders}
               onFollow={onFollow ? () => onFollow(selectedRobot.robotId) : undefined}
               followBlockedReason={selectedMarker ? undefined : t('nav.noPose')}

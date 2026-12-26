@@ -712,6 +712,12 @@ fn a_lost_give_way_move_is_sent_again() {
 /// lie `F`, the contact node of a dock, and `S`. `behind`, at `P`, is on its way over
 /// `E` to `G` and let on no further yet.
 fn before_a_dock(behind: Uuid) -> (FleetCore, RobotInput, Uuid) {
+    let round = [two_way("PO", "P", "O"), two_way("OG", "O", "G")].concat();
+    before_a_dock_round_by(behind, round)
+}
+
+/// [`before_a_dock`] with `round` for the links of the way round.
+fn before_a_dock_round_by(behind: Uuid, round: Vec<RouteLink>) -> (FleetCore, RobotInput, Uuid) {
     let graph = RouteGraph::from_nodes_and_links(
         vec![
             node("P", 0.0, 0.0),
@@ -725,12 +731,11 @@ fn before_a_dock(behind: Uuid) -> (FleetCore, RobotInput, Uuid) {
             },
         ],
         &[
-            two_way("PE", "P", "E"),
-            two_way("EG", "E", "G"),
-            two_way("EF", "E", "F"),
-            two_way("ES", "E", "S"),
-            two_way("PO", "P", "O"),
-            two_way("OG", "O", "G"),
+            two_way("PE", "P", "E").to_vec(),
+            two_way("EG", "E", "G").to_vec(),
+            two_way("EF", "E", "F").to_vec(),
+            two_way("ES", "E", "S").to_vec(),
+            round,
         ]
         .concat(),
     );
@@ -796,6 +801,36 @@ fn a_stopped_robot_is_gone_round_by_every_node_it_holds() {
         let wait = core.node_waits.get(&behind).map(|w| w.kind.clone());
         assert_eq!(wait, Some(WaitKind::Lane), "in a dock: {in_a_dock}");
         assert!(round, "in a dock: {in_a_dock}: {:?}", core.no_way_round);
+    }
+}
+
+/// It is not gone round where the only way round runs through an idle robot with nowhere to
+/// go: work is kept off that as well, so the drive would go out over the stopped one again,
+/// without end. The robot waits, and counts as one with no way round.
+#[test]
+fn a_stopped_robot_is_not_gone_round_through_an_idle_one_with_nowhere_to_go() {
+    let [behind, stopped, idle] = std::array::from_fn(|_| Uuid::new_v4());
+    for idle_there in [false, true] {
+        // Driven one way, so that the idle robot is in no lane the other waits for.
+        let round = vec![link("PO", "P", "O"), link("OG", "O", "G")];
+        let (mut core, waits, work) = before_a_dock_round_by(behind, round);
+        let (mission, task) = nav_mission_to("F");
+        core.submit_mission(mission).unwrap();
+        core.confirm_dispatch(task, stopped);
+        let robot = RobotInput {
+            reported_fault: RobotFaultState::EmergencyStop,
+            ..releasing(stopped, 10.0, 2, task)
+        };
+        core.stopped_since.insert(stopped, core.clock.sim_time_ms());
+        core.clock.advance(STOPPED_AFTER_MS).unwrap();
+        let mut robots = vec![waits, robot];
+        if idle_there {
+            robots.push(input(idle, 10.0, -10.0, true));
+            core.wait_retry.insert(idle, u64::MAX);
+        }
+        let round = sent_round_within(&mut core, &robots, work, 5_000);
+        assert_eq!(round, !idle_there);
+        assert_eq!(core.no_way_round.contains(&behind), idle_there);
     }
 }
 

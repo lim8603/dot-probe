@@ -51,6 +51,11 @@ pub(super) trait BenchRobot: Send + Sync {
     /// Where the robot really is (m), whatever was heard of it.
     fn standing(&self) -> (f64, f64);
 
+    /// Whether the robot says that it carries nothing. Not of one that has no word for it.
+    fn reads_empty(&self) -> bool {
+        false
+    }
+
     /// Its charge, 0 to 1: a robot at a charger moves on by it alone.
     fn charge(&self) -> f64;
 }

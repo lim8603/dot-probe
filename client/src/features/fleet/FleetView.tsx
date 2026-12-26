@@ -91,6 +91,7 @@ import {
 import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
 import EstopLatchBand from './EstopLatchBand';
 import { sendRobotPose } from './poseRequest';
+import { fetchRobotSettings } from './robotSettingsLive';
 import { servedElsewhere } from './servingGate';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
@@ -920,6 +921,15 @@ export default function FleetView() {
     [selectedRobotUuid],
   );
 
+  const loadSettings = useCallback(
+    async (signal: AbortSignal) => {
+      const token = currentFleetToken();
+      if (!token || !selectedRobotUuid) throw new Error('no session');
+      return fetchRobotSettings(selectedRobotUuid, token, signal);
+    },
+    [selectedRobotUuid],
+  );
+
   // Robot serials by runtime id, for every place that names a robot from an id in a frame or event.
   const robotSerialById = useMemo(
     () => new Map(displayRobots.map((r) => [r.robotId, r.serialNumber])),
@@ -1560,6 +1570,7 @@ export default function FleetView() {
             breakerBlockedReason={inRewind ? t('breaker.rewindBlocked') : undefined}
             // The fleet holds only the latest report: a rewind frame has no limits to ask for.
             loadDriveLimits={live && !inRewind ? loadDriveLimits : undefined}
+            loadSettings={live && !inRewind ? loadSettings : undefined}
             payloadBlockedReason={inRewind ? t('payload.rewindBlocked') : undefined}
             onOpenOrders={openOrders}
             zoneStates={zoneStates}

@@ -18,11 +18,11 @@ use probe_proto::managedsw as pb;
 use probe_proto::managedsw::managed_software_service_server::ManagedSoftwareService;
 use probe_robot::alarm::codes::{ESTOP_REQUESTED, INTERLOCK_ESTOP_INPUT, STOP_LATCHED};
 use probe_robot::types::AlarmGrade;
-use probe_robot::{ActiveAlarms, AlarmCode, AlarmTable, RobotFaultState, RobotRunState};
+use probe_robot::{ActiveAlarms, AlarmCode, RobotFaultState, RobotRunState};
 use probe_robot_server::host_memory::{HostMemory, HostReading};
 use probe_runtime::control_thread::{DutySample, MotionSample};
 use probe_runtime::thread::Liveness;
-use probe_runtime::{RuntimeMode, SharedRuntimeMode};
+use probe_runtime::{Judged, RuntimeMode, SharedRuntimeMode};
 use tokio::sync::watch;
 use tonic::{Request, Response, Status};
 
@@ -142,7 +142,7 @@ pub struct LiveRobot {
     duty: watch::Receiver<DutySample>,
     motion: watch::Receiver<MotionSample>,
     alarms: watch::Receiver<ActiveAlarms>,
-    table: AlarmTable,
+    judged: Judged,
     attachments: Vec<(String, SharedRuntimeMode)>,
     liveness: Liveness,
     link_work: Option<watch::Receiver<Option<String>>>,
@@ -162,7 +162,7 @@ impl LiveRobot {
         duty: watch::Receiver<DutySample>,
         motion: watch::Receiver<MotionSample>,
         alarms: watch::Receiver<ActiveAlarms>,
-        table: AlarmTable,
+        judged: Judged,
         attachments: Vec<(String, SharedRuntimeMode)>,
         liveness: Liveness,
     ) -> Self {
@@ -170,7 +170,7 @@ impl LiveRobot {
             duty,
             motion,
             alarms,
-            table,
+            judged,
             attachments,
             liveness,
             link_work: None,
@@ -185,8 +185,9 @@ impl SafetySource for LiveRobot {
             .into_iter()
             .find(|code| alarms.contains(*code))
             .map(AlarmCode::name);
-        let critical = (self.table.worst(&alarms) == Some(AlarmGrade::Critical))
-            .then(|| self.table.representative(&alarms).map(AlarmCode::name))
+        let table = self.judged.now().alarm_table;
+        let critical = (table.worst(&alarms) == Some(AlarmGrade::Critical))
+            .then(|| table.representative(&alarms).map(AlarmCode::name))
             .flatten();
         RobotSnapshot {
             duty: *self.duty.borrow(),
@@ -569,7 +570,7 @@ mod tests {
             watch::channel(idle().duty).1,
             watch::channel(MotionSample::REST).1,
             watch::channel(ActiveAlarms::NONE).1,
-            AlarmTable::catalog(),
+            Judged::fixed(probe_runtime::JudgedBy::default()),
             Vec::new(),
             Liveness::new(probe_runtime::thread::ShutdownSignal::new()),
         )
@@ -683,7 +684,7 @@ mod tests {
             watch::channel(idle().duty).1,
             watch::channel(MotionSample::REST).1,
             watch::channel(alarms).1,
-            AlarmTable::catalog(),
+            Judged::fixed(probe_runtime::JudgedBy::default()),
             vec![("lift".to_owned(), mode)],
             Liveness::new(probe_runtime::thread::ShutdownSignal::new()),
         );
@@ -700,7 +701,7 @@ mod tests {
             watch::channel(idle().duty).1,
             watch::channel(MotionSample::REST).1,
             watch::channel(ActiveAlarms::NONE).1,
-            AlarmTable::catalog(),
+            Judged::fixed(probe_runtime::JudgedBy::default()),
             Vec::new(),
             Liveness::new(threads.clone()),
         );

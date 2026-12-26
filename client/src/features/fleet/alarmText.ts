@@ -1,6 +1,7 @@
 import type { useTranslation } from 'react-i18next';
 
 import { formatDateTime } from '../../lib/dateFormat';
+import { knownReason, nameKey, readPath } from '../master/robotSettingsForm';
 import { refusalWords } from './poseRequest';
 
 type FleetT = ReturnType<typeof useTranslation<'fleet'>>['t'];
@@ -102,11 +103,33 @@ function chargerHolders(t: FleetT, params: Params): Params {
   return { ...params, on_chargers: holders ? t('alarm.onChargers', { holders }) : '' };
 }
 
+/**
+ * The settings an alarm lists (`path`) by their names on the robot model's card. The fleet writes them
+ * as the contract does, each with its reason beside it where they differ, and counts the rest:
+ * `fork (not_fitted), alarms.MOTOR_STALL.grade (stop_lowered), +3`.
+ */
+function settingNames(t: FleetT, params: Params): Params {
+  if (!params?.path) return params;
+  const word = t as unknown as (key: string, options: { ns: string }) => string;
+  const tSolution = (key: string) => word(key, { ns: 'solution' });
+  const words = params.path.split(', ').map((entry) => {
+    const [, written, reason] = /^(\S+?)(?: \((\w+)\))?$/.exec(entry) ?? [];
+    if (!written || written.startsWith('+')) return entry;
+    const { path, code } = readPath(written);
+    const name = path === 'unknown' ? written : tSolution(`robotSettings.name.${nameKey(path)}`);
+    const named = code ? `${name} ${code}` : name;
+    return reason ? `${named} (${tSolution(`robotSettings.reason.${knownReason(reason)}`)})` : named;
+  });
+  return { ...params, path: words.join(', ') };
+}
+
 /** Codes with values the console puts into words before the sentence takes them. */
 const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
+  robot_settings_refused: settingNames,
+  robot_settings_unsupported: settingNames,
 };
 
 /** A robot's id as the fleet writes it into a sentence value. */

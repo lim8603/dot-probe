@@ -436,3 +436,155 @@ test('a typed robot comm narrows its suggestions, and Enter keeps the typed valu
   await comm.press('Enter');
   await expect(comm).toHaveValue('link-29');
 });
+
+/**
+ * The settings a model sets on its robots, against a route that keeps what is put and its version as
+ * the server does.
+ */
+test('robot model settings - each value is kept after reopening, and what the card does not show stays', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const model = 'e2e-model-settings';
+  cleanup.track('robot-models', model);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const orgs = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturer_id = ((await orgs.json()) as { items: { id: string }[] }).items[0].id;
+  const created = await request.post('/api/v1/robot-models', {
+    ...auth,
+    data: { name: model, robot_kind: 'amr', manufacturer_id, path_deviation_mm: 300, heading_deviation_deg: 30 },
+  });
+  expect(created.status()).toBe(201);
+  const id = ((await created.json()) as { id: string }).id;
+
+  const route = `/api/v1/robot-models/${id}/robot-settings`;
+  const stored = async () => ((await (await request.get(route, auth)).json()) as { settings: unknown }).settings;
+  const elsewhere = async (settings: unknown) =>
+    expect((await request.put(route, { ...auth, data: { settings } })).status()).toBe(200);
+  const hidden = {
+    battery_temperature: { warning_c: 50, danger_c: 55, emergency_c: 60, low_c: -10 },
+    precise_drive: { depart_urad: 100_000 },
+  };
+  await elsewhere(hidden);
+
+  const cell = (path: string) => page.locator(`[data-robot-setting="${path}"]`);
+  const field = (path: string) => page.locator(`[data-robot-setting-field="${path}"]`);
+  const save = () => page.getByTestId('edit-toggle-save').click();
+  const editing = page.getByTestId('detail-editing');
+  const choose = async (label: string, option: string) => {
+    await page.getByRole('combobox', { name: label }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
+  const open = async () => {
+    await page.goto('/master/robots');
+    await page.getByPlaceholder('모델명으로 검색…').fill(model);
+    await page.getByRole('gridcell', { name: model }).first().click();
+    await page.getByTestId('detail-tab-settings').click();
+  };
+  await open();
+  // Not set: whose word it is then, and what that is where the file says nothing.
+  await expect(cell('start_warning.standstill_ms')).toContainText('로봇 파일 값 · 기본 10초');
+  await expect(cell('docking.position_um')).toContainText('기본 판정 안 함');
+
+  await page.getByTestId('detail-edit').click();
+  await field('start_warning.standstill_ms').fill('20');
+  await field('start_warning.warning_ms').fill('0');
+  await field('docking.position_um').fill('10');
+  await save();
+  // Seen before it leaves the screen, each under its own field.
+  await expect(page.getByText('1부터 30까지의 숫자여야 합니다')).toBeVisible();
+  await expect(page.getByText('거리와 각도를 함께 정해야 합니다')).toBeVisible();
+  expect(await stored()).toEqual(hidden);
+
+  await field('start_warning.warning_ms').fill('3');
+  await field('docking.heading_urad').fill('1');
+  await choose('컨택터 점검', '점검함');
+  await field('after_charge.every_charges').fill('5');
+  // The height left is asked for only where the robot waits for it.
+  await expect(field('fork.leave.within_mm')).toHaveCount(0);
+  await choose('리프트 출발 시점', '높이에 가까워지면');
+  await field('fork.leave.within_mm').fill('50');
+  await field('fork.wait_ms').fill('30');
+  await field('start_up.first_pose_timeout_ms').fill('300');
+  await field('panel.long_press_ms').fill('8');
+  await save();
+  await expect(editing).toHaveCount(0);
+  const saved = {
+    ...hidden,
+    start_warning: { standstill_ms: 20_000, warning_ms: 3_000 },
+    after_charge: { contactor: true, every_charges: 5 },
+    docking: { position_um: 10_000, heading_urad: 17_453 },
+    fork: { leave: { within_mm: 50 }, wait_ms: 30_000 },
+    start_up: { first_pose_timeout_ms: 300_000 },
+    panel: { long_press_ms: 8_000 },
+  };
+  expect(await stored()).toEqual(saved);
+
+  await open();
+  const shown = {
+    'start_warning.standstill_ms': '20초',
+    'start_warning.warning_ms': '3초',
+    'after_charge.contactor': '점검함',
+    'after_charge.every_charges': '충전 5번마다',
+    'docking.position_um': '10 mm',
+    'docking.heading_urad': '1°',
+    'fork.leave': '높이 50 mm 전',
+    'fork.wait_ms': '30초',
+    'start_up.first_pose_timeout_ms': '300초',
+    'panel.long_press_ms': '8초',
+  };
+  for (const [path, text] of Object.entries(shown)) await expect(cell(path)).toContainText(text);
+
+  // One emptied goes back to the robot's file; the others stay.
+  await page.getByTestId('detail-edit').click();
+  await field('panel.long_press_ms').fill('');
+  await save();
+  await expect(cell('panel.long_press_ms')).toContainText('로봇 파일 값 · 기본 10초');
+  const rest = Object.fromEntries(Object.entries(saved).filter(([group]) => group !== 'panel'));
+  expect(await stored()).toEqual(rest);
+
+  // The model's own form shares the version: a save of either leaves the other free to save, and a
+  // heading deviation under the departure angle set here is refused on its field.
+  const heading = page.locator('input[name="heading_deviation_deg"]');
+  await page.getByTestId('detail-tab-drive').click();
+  await page.getByTestId('detail-edit').click();
+  await heading.fill('3');
+  await save();
+  await expect(page.getByText('헤딩 오차는 6° 이상이어야 합니다 — 이 모델의 출발 허용 각도가 5.7° 입니다', { exact: true })).toBeVisible();
+  await heading.fill('20');
+  await save();
+  await expect(editing).toHaveCount(0);
+  await page.getByTestId('detail-tab-settings').click();
+  await page.getByTestId('detail-edit').click();
+  await field('fork.wait_ms').fill('40');
+  await save();
+  await expect(cell('fork.wait_ms')).toContainText('40초');
+  expect(await stored()).toEqual({ ...rest, fork: { leave: { within_mm: 50 }, wait_ms: 40_000 } });
+
+  // Someone else saves while this one edits: nothing is overwritten, and what they saved is read.
+  await page.getByTestId('detail-edit').click();
+  await field('panel.long_press_ms').fill('9');
+  await elsewhere({ panel: { long_press_ms: 6_000 } });
+  await save();
+  await expect(editing).toHaveCount(0);
+  await expect(cell('panel.long_press_ms')).toContainText('6초');
+  expect(await stored()).toEqual({ panel: { long_press_ms: 6_000 } });
+
+  // What only the server can tell is said under the field it names, and what was typed stays. The
+  // limits read are widened so that the card lets the value go.
+  await page.route(`**${route}`, async (intercepted) => {
+    if (intercepted.request().method() !== 'GET') return intercepted.continue();
+    const response = await intercepted.fetch();
+    const body = (await response.json()) as { limits: { path: string; max: number }[] };
+    const limits = body.limits.map((l) => (l.path === 'panel.long_press_ms' ? { ...l, max: 900_000 } : l));
+    return intercepted.fulfill({ response, json: { ...body, limits } });
+  });
+  await open();
+  await page.getByTestId('detail-edit').click();
+  await field('panel.long_press_ms').fill('600');
+  await save();
+  await expect(page.getByText('범위 벗어남')).toBeVisible();
+  await expect(field('panel.long_press_ms')).toHaveValue('600');
+});

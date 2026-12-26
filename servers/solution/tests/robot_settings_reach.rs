@@ -1,8 +1,7 @@
 //! What a robot model sets, from the save to the robot: this server, the fleet itself
-//! with its broker, and a robot. Three stand-ins agreeing with each other would not show
-//! a value one of them drops. The robot is once the robot server's own, which runs by
-//! what it takes, and once a stand-in that says back every value as it came, those the
-//! robot does not take yet among them. See ADR-088.
+//! with its broker, and the robot server's own robot, which runs by what it takes. Three
+//! stand-ins agreeing with each other would not show a value one of them drops. See
+//! ADR-088.
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -11,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use probe_fleet_interface::robot_settings::{RobotSettingsReport, refusal};
-use probe_fleet_interface::{Capabilities, ModelSettings, RobotSettings, SettingRefused};
-use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot};
+use probe_fleet_interface::Capabilities;
+use probe_fleet_interface::robot_settings::refusal;
+use probe_fleet_interface_conduit::ConduitHub;
 use probe_fleet_server::FleetRuntime;
 use probe_fleet_server::ledger::Intake;
 use probe_fleet_server::robot_settings::RobotSettingsLive;
@@ -27,7 +26,7 @@ use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 mod common;
@@ -66,22 +65,7 @@ async fn real_fleet() -> (String, mpsc::Sender<ServerCommand>, u16) {
     (format!("http://{address}"), handle.commands, port)
 }
 
-/// A robot with no brake to test and no fork: it refuses those and runs by the rest.
-fn without_a_fork(set: &ModelSettings) -> RobotSettingsReport {
-    let mut in_force = set.clone();
-    let fork = in_force.fork.take();
-    RobotSettingsReport {
-        in_force: Some(in_force),
-        refused: fork
-            .map(|_| SettingRefused::new("fork", refusal::NOT_FITTED))
-            .into_iter()
-            .collect(),
-        ..RobotSettingsReport::default()
-    }
-}
-
-/// Every value there is, the departure angle just under the 5 degrees the model may
-/// deviate by, as the fleet makes them of whole degrees.
+/// Every value there is.
 fn every_value() -> Value {
     json!({
         "start_warning": { "standstill_ms": 20_000, "warning_ms": 3_000 },
@@ -100,7 +84,7 @@ fn every_value() -> Value {
                     "stop": "decelerate", "resume_hold_ms": 4_000, "slow_permille": 400,
                     "blocks_work": true
                 },
-                { "code": "MOTOR_STALL", "stop": "immediate" }
+                { "code": "LOCALIZATION_LOST", "stop": "immediate" }
             ],
             "resume_hold_ms": 3_500
         },
@@ -112,15 +96,6 @@ fn every_value() -> Value {
             "arrive_offset_um": 5_100
         }
     })
-}
-
-/// Waits until the robot holds `wanted` of its model.
-async fn holds(robot: &mut watch::Receiver<RobotSettings>, wanted: &Value) -> RobotSettings {
-    let wanted: ModelSettings = serde_json::from_value(wanted.clone()).unwrap();
-    let held = tokio::time::timeout(PATIENCE, robot.wait_for(|held| *held.model == wanted))
-        .await
-        .map(|held| held.expect("the robot runs").clone());
-    held.unwrap_or_else(|_| panic!("the robot holds {:#?}, not {wanted:#?}", robot.borrow()))
 }
 
 /// What the fleet answers of the robot, once `done` holds of it.
@@ -143,6 +118,15 @@ async fn answered(
     }
 }
 
+/// Waits until `done` holds.
+async fn within_patience(done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "not in time");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A simulation solution on a fleet at `url` with one conduit robot, and the ids of the
 /// solution, the robot and its model.
 async fn site(fx: &Fixture, url: &str) -> (String, Uuid, String) {
@@ -157,7 +141,7 @@ async fn site(fx: &Fixture, url: &str) -> (String, Uuid, String) {
             "name": name("model"),
             "capabilities": ["navigation", "conduit"],
             "path_deviation_mm": 500,
-            "heading_deviation_deg": 5,
+            "heading_deviation_deg": 10,
         }),
     )
     .await;
@@ -197,77 +181,14 @@ async fn site(fx: &Fixture, url: &str) -> (String, Uuid, String) {
     (id(&solution), id(&robot).parse().unwrap(), id(&model))
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn what_a_model_sets_reaches_its_robot_and_is_gone_from_it_when_taken_back() {
-    let Some((fx, _scratch)) = common::scratch_fixture().await else {
-        return;
-    };
-    let (url, fleet, port) = real_fleet().await;
-    let (solution, robot_id, model) = site(&fx, &url).await;
-    let path = format!("/api/v1/robot-models/{model}/robot-settings");
-    let save = |settings: Value| {
-        let (fx, path) = (&fx, &path);
-        async move {
-            let body = json!({ "settings": settings });
-            let (status, row) = send(&fx.app, "PUT", path, Some(body)).await;
-            assert_eq!(status, StatusCode::OK, "{row}");
-        }
-    };
-    let full = every_value();
-    save(full.clone()).await;
-
-    let robot = MqttConduitRobot::new(robot_id).taking_settings(without_a_fork);
-    let mut held = robot.settings_receiver();
-    robot.serve("127.0.0.1".to_owned(), port).await.unwrap();
-    let act = |verb: &'static str| {
-        let (fx, uri) = (&fx, format!("/api/v1/solutions/{solution}/{verb}"));
-        async move {
-            let (status, body) = send(&fx.app, "POST", &uri, None).await;
-            assert_eq!(status, StatusCode::OK, "{verb}: {body}");
-        }
-    };
-    act("start").await;
-
-    // With the handover, beside the deviation limits. Nothing of what this server took
-    // is what the fleet would leave out.
-    let first = holds(&mut held, &full).await;
-    assert_eq!(first.deviation.map(|d| d.heading_mrad), Some(87));
-    let live = answered(&fleet, robot_id, |live| live.in_force.is_some()).await;
-    assert_eq!(json!(live.sent), full);
-    assert_eq!(live.takes_settings, Some(true));
-    let answer = json!(live);
-    assert_eq!(
-        answer["refused"],
-        json!([{ "path": "fork", "code": null, "name": "fork", "reason": "not_fitted" }])
-    );
-    assert_eq!(answer["in_force"].get("fork"), None);
-    assert_eq!(answer["in_force"]["panel"], full["panel"]);
-
-    // Saved while the solution runs, it goes out at once.
-    let fewer = json!({ "panel": { "long_press_ms": 7_000 } });
-    save(fewer.clone()).await;
-    holds(&mut held, &fewer).await;
-    let live = answered(&fleet, robot_id, |live| live.in_force.is_some()).await;
-    assert_eq!(json!(live.in_force), fewer);
-    assert!(live.refused.is_empty());
-
-    // Taken back, the robot is told so rather than left with the last it was sent.
-    save(json!({})).await;
-    let last = holds(&mut held, &json!({})).await;
-    assert_eq!(
-        last.deviation, first.deviation,
-        "the model still sets those"
-    );
-
-    act("stop").await;
-}
-
-/// The virtual robot, with a contactor bank that reports its auxiliary contacts and no
-/// fork, linked to the broker at `port`.
+/// The virtual robot, with a contactor bank that reports its auxiliary contacts, a fork
+/// and no brake to test, linked to the broker at `port`.
 async fn real_robot(robot_id: Uuid, port: u16) -> AssembledRobot {
     let file = include_str!("../../robot/models/virtual_default.toml");
     let config = ModelConfig::from_toml_str(&format!(
-        "{file}\n[[devices]]\nid = \"contactor\"\ntype = \"virtual_contactor\"\naux_feedback = true\n"
+        "{file}\n[[devices]]\nid = \"contactor\"\ntype = \"virtual_contactor\"\naux_feedback = true\n\
+         [fork]\nlowered_mm = 80\nraised_mm = 1080\nunder_mm = 30\nover_mm = 30\n\
+         tolerance_mm = 5\nwait_s = 20\n"
     ))
     .expect("the model parses");
     let spec = RobotSpec {
@@ -332,27 +253,28 @@ async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken
         .collect();
     assert_eq!(
         refused,
-        [
-            ("start_up.block_work_until_tested", refusal::UNSUPPORTED),
-            ("fork", refusal::NOT_FITTED),
-            ("battery_temperature", refusal::UNSUPPORTED),
-            ("alarms", refusal::UNSUPPORTED),
-            ("braking", refusal::UNSUPPORTED),
-        ]
+        [("start_up.block_work_until_tested", refusal::NOT_FITTED)]
     );
     for group in [
         "start_warning",
         "after_charge",
         "docking",
+        "fork",
         "panel",
+        "battery_temperature",
+        "alarms",
         "faces",
+        "braking",
         "precise_drive",
     ] {
         assert_eq!(answer["in_force"][group], full[group], "{group}");
     }
-    for group in ["start_up", "battery_temperature", "alarms", "braking"] {
-        assert_eq!(answer["in_force"][group], own[group], "{group}");
-    }
+    assert_eq!(answer["in_force"]["start_up"], own["start_up"]);
+    // Its real-time loops themselves, not only what it says of them.
+    let judged = robot.process.async_handle.sender().judged();
+    let low_c = || judged.now().battery_temperature.low_c();
+    within_patience(|| (low_c() + 11.0).abs() < 1e-9).await;
+    assert!(judged.now().brakes_without_regen);
 
     save(json!({})).await;
     let live = answered(&fleet, robot_id, |live| {
@@ -360,6 +282,7 @@ async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken
     })
     .await;
     assert_eq!(json!(live.in_force), own);
+    within_patience(|| (low_c() + 10.0).abs() < 1e-9).await;
 
     act("stop").await;
     robot.process.shutdown().await.expect("stops");

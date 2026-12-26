@@ -920,16 +920,17 @@ impl FleetCore {
         self.behind_idle = kept;
 
         let code = AlarmCode::new(ORDER_BEHIND_IDLE_CODE);
-        let mut overdue: Vec<&BehindIdle> = self
+        let mut overdue: Vec<(&Uuid, &BehindIdle)> = self
             .behind_idle
-            .values()
-            .filter(|b| now_ms.saturating_sub(b.since_ms) >= self.drive_stall_timeout_ms)
+            .iter()
+            .filter(|(_, b)| now_ms.saturating_sub(b.since_ms) >= self.drive_stall_timeout_ms)
             .collect();
         let transition = if overdue.is_empty() {
             self.alarms.clear(&code, "fleet", now_ms)
         } else {
-            overdue.sort_unstable_by_key(|b| b.since_ms);
-            let mut robots: Vec<Uuid> = overdue.iter().flat_map(|b| b.robots.clone()).collect();
+            overdue.sort_unstable_by_key(|(_, b)| b.since_ms);
+            let robots = overdue.iter().flat_map(|(_, b)| b.robots.clone());
+            let mut robots: Vec<Uuid> = robots.collect();
             robots.sort_unstable();
             robots.dedup();
             let names: Vec<String> = robots
@@ -942,6 +943,11 @@ impl FleetCore {
                         .unwrap_or_else(|| robot.to_string())
                 })
                 .collect();
+            let mut params = self.orders_held_back(overdue.iter().map(|(task, _)| **task));
+            params.extend(alarm_params([
+                ("limit_s", (self.drive_stall_timeout_ms / 1000).to_string()),
+                ("holders", names.join(", ")),
+            ]));
             self.alarms.raise(
                 Alarm::new(
                     ORDER_BEHIND_IDLE_CODE,
@@ -953,10 +959,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
-                .with_params(alarm_params([
-                    ("limit_s", (self.drive_stall_timeout_ms / 1000).to_string()),
-                    ("holders", names.join(", ")),
-                ]))
+                .with_params(params)
                 .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )

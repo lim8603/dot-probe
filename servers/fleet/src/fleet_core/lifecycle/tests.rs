@@ -1114,7 +1114,10 @@ fn a_drive_through_an_idle_robot_with_nowhere_to_go_waits_until_it_moves() {
     let alarm = |core: &FleetCore| {
         core.active_alarms()
             .find(|a| a.code.as_str() == ORDER_BEHIND_IDLE_CODE)
-            .map(|a| (a.params.get("holders").cloned(), a.recovery))
+            .map(|a| {
+                let named = ["holders", "orders", "order_count"].map(|p| a.params[p].clone());
+                (named.join(" "), a.recovery)
+            })
     };
 
     for _ in 0..DEFAULT_DRIVE_STALL_TIMEOUT_MS / DEFAULT_TICK_DT_MS {
@@ -1126,7 +1129,7 @@ fn a_drive_through_an_idle_robot_with_nowhere_to_go_waits_until_it_moves() {
     assert!(d.dispatches.is_empty(), "{:?}", d.dispatches);
     assert_eq!(
         alarm(&core),
-        Some((Some("R-2".to_owned()), AlarmRecovery::Auto)),
+        Some(("R-2 MES-BI 1".to_owned(), AlarmRecovery::Auto)),
         "past the limit"
     );
 
