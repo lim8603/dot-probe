@@ -238,6 +238,8 @@ message RobotConfig {
   string manufacturer = 3;
   repeated string capabilities = 4;
   map<string, string> capability_params = 5;
+  // 6 – 16 = 크기 · 이탈 한도 · 적재 · 주행(정본 = fleet.proto)
+  RobotModelSettings settings = 17; // 로봇 모델이 정한 나머지 설정(§4.9) · 틀린 값은 그 묶음만 빠지고 명단은 받는다
 }
 
 // Work Instruction Pack (Fleet ↔ Solution · 초안 — 구현 없음, §3.3.1)
@@ -656,6 +658,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `state` | 로봇 → 관제 | 예 | `RobotState.layout_active`(18) · `layout_ready`(19) |
 | `cmd` | 관제 → 로봇 | — | `DispatchRequest.route`(10) · `layout`(11) |
 | `ack` | 로봇 → 관제 | — | `DispatchAck.reason = "layout_mismatch"` |
+| `settings` | 로봇 → 관제 | 예 | 없음 — 로봇 설정의 보고(§4.9) |
 
 `init` · `sync` 를 retained 로 두지 않는 이유 = 로봇은 연결마다 알리고 관제는 알림마다 인계 전체로 답하므로, 돌아온 로봇은 그때의 최신 인계를 받는다(ADR-087 D3 초안의 「retained 알림 토픽」은 ADR-088 의 인계로 대체됐다).
 
@@ -743,6 +746,30 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | 계약 6 이하 로봇 + 새 관제 | **상한을 받지 않는다** — 관제는 보내지 않고(지금처럼 base 끝에 섬), 보내더라도 로봇은 모르는 종류로 거절한다(`"unknown interrupt kind"`) |
 | 계약 7 로봇 + 옛 관제(받는 범위 `2..=6`) | 계약 밖이라 일을 받지 않는다(`contract_unsupported`) |
 | VDA5050 로봇 | 보내지 않는다(§4.5). 링크의 속도 제한만 엣지 `maximumSpeed` 로 나간다 |
+
+### 4.9 conduit — 로봇 설정 (ADR-088 Amendment 2026-12-26 · TASK-272)
+
+관제가 로봇 모델의 기준정보에서 로봇에 넘기는 값이다. 정본은 `conduit.proto` · 한계와 겹침 검사 = `ports/probe-fleet-interface/src/robot_settings.rs`(솔루션 · 관제 · 로봇이 같은 함수를 쓴다).
+
+| 메시지 · 칸 | 뜻 |
+|-------------|-----|
+| `RobotSettings` 1 · 2 | 이탈 한도 · 주행(ADR-099). 모든 로봇에 보낸다 |
+| `RobotSettings` 3 – 13 | 출발 경고 · 켤 때 · 충전 뒤 점검 · 도킹 · 포크 · 패널 · 배터리 온도 · 알람 · 장치가 달린 쪽 · 제동 · 정밀 접근. **`settings.model` 을 말한 로봇에만** 보낸다. 14 = 배터리 잔량 기준에 비워 둠 |
+| 묶음 없음 · 묶음 안의 칸 없음 | 관제가 정하지 않음 = 로봇은 자기 파일의 값으로 돈다. 배터리 온도 넷과 도킹 둘은 함께만 보낸다 |
+| `InitRobot.robot_settings_hash`(14) · `SyncRobot.hash` | 관제가 셈한 설정의 해시. 로봇은 `RobotState.robot_settings_hash`(23)에 **받은 그대로** 되말한다 = 「받아서 읽었다」. 비어 있으면(옛 관제) 로봇이 스스로 셈한다 |
+| `RobotAnnounce.software_features` 의 `settings.model` | 이 로봇의 SW 는 3 – 13 을 듣고 보고한다 |
+| `RobotSettingsReport`(토픽 `settings` · 보관) | `boot_id` · `hash`(어느 설정에 대한 답인지) · `in_force`(지금 도는 값 · 파일의 값 포함 · 없음 = 말하지 않음) · `refused[]` · `waiting[]`(서면 · 다시 켜면). 연결마다, 그리고 바뀔 때 |
+| `SettingRefused {path, reason}` | `path` = `after_charge.contactor` · `alarms.<코드>.grade` · 묶음 이름. `reason` = `not_fitted` · `out_of_range` · `conflicts` · `stop_lowered` · `safety_bound` · `unknown_alarm` · `unsupported` |
+
+- **거절은 묶음마다**다. 받을 수 없는 묶음만 빠지고 나머지와 인계는 받는다. 주행(2)도 한 묶음이다. 알람은 코드 하나가 묶음 하나다.
+- 관제가 명단을 받을 때도 같다: 틀린 묶음은 로봇에 보내지 않고 아래 알람에 함께 싣는다.
+- **관제 알람**(둘 다 Caution · 일은 계속 줌) — `robot_settings_refused`(값 `path` · `reason` · 까닭이 여럿이면 `several` 이고 까닭은 `path` 의 괄호 안) · `robot_settings_unsupported`(값 `path`). 지금 설정에 대한 답에 거절이 없거나 로봇이 듣는 판으로 올라오면 내려간다.
+
+| 조합 | 동작 |
+|------|------|
+| `settings.model` 을 말하지 않는 로봇 + 새 관제 | 1 · 2 만 남긴 설정과 그것의 해시를 보낸다. 모델에 3 – 13 이 있으면 `robot_settings_unsupported` |
+| 새 로봇 + 옛 관제 | 새 칸이 오지 않음 = 파일의 값. 해시는 로봇이 셈하고, 새 칸이 없는 설정의 글자는 전과 같다 |
+| VDA5050 로봇 | 자리가 없다. 해시를 말하지 않으므로 보내지 않고 알람도 없다 |
 
 ---
 
