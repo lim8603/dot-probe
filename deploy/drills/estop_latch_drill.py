@@ -27,8 +27,9 @@ again: the latch outlives the fleet's restart.
            engaged for the console.
   restore  stops the draft if it runs and starts the live solution again, on
            the stack started again on the live install.
-  check    the latch was released (by the console), each robot is reset at its
-           panel and stands out of its emergency stop.
+  check    the latch was released (by the console): the fleet resumes the robots
+           unless the console did, each robot is reset at its panel and stands
+           out of its emergency stop.
 
   python deploy/drills/estop_latch_drill.py prepare
   powershell -ExecutionPolicy Bypass -File deploy/run-local-stack.ps1 -Conduit -Plaintext -NoPatrol -NoBuild -RobotModels panel-reset.toml,panel-reset.toml -SwInstanceId <the drill's install> -FleetGrpcPort 21069 -BootWorld storages/estop-latch-drill/world.ir.json
@@ -198,6 +199,11 @@ def check() -> list[str]:
     if status.get("estop_latched"):
         return ["the fleet still holds its emergency stop: release it at the console first"]
     w = World(still_s=60)
+    try:
+        http("POST", f"{FLEET_HTTP}/estop/resume", token(), {})
+        w.say("the robots are resumed")
+    except Exception as e:  # noqa: BLE001 - refused where the console resumed them already
+        w.say(f"resume: {e}")
     until(w, lambda: all(s in w.robot for s in (C1, C2)), 30)
     failed = []
     for serial in (C1, C2):

@@ -337,12 +337,13 @@ def run_latched(w: World, sw_instance_id: str | None) -> list[str]:
 
 
 def settle_latch(w: World, latch: Latch) -> list[str]:
-    """Releases the latch, resets each robot at its panel and takes the ledger rows
-    the drill added away; what is left wrong."""
+    """Releases the latch and resumes the robots it holds, resets each at its panel and
+    takes the ledger rows the drill added away; what is left wrong."""
     failed = []
     try:
         http("POST", f"{FLEET_HTTP}/estop/release", token(), {})
-        w.say("latch released")
+        http("POST", f"{FLEET_HTTP}/estop/resume", token(), {})
+        w.say("latch released and the robots resumed")
     except Exception as e:  # noqa: BLE001 - a latch the restart never read is not engaged
         w.say(f"latch release: {e}")
     for serial in (C1, C2):
