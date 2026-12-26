@@ -502,7 +502,8 @@ fn a_robot_that_says_it_stands_is_as_fast_as_its_places_show() {
         let off = |mps: &f64| (mps - goes).abs() > 0.25 * goes;
         assert!(!read.iter().any(off), "{case}: {read:?}");
         let mut left = Some(0.0);
-        for _ in 0..=(MOVES_FOR.as_secs_f64() / every_s) as usize {
+        let stands_from = robot.at_s + MOVES_FOR.as_secs_f64();
+        while robot.at_s <= stands_from {
             left = hears(&mut robot, 0.0);
         }
         assert_eq!(left, None, "{case}: it stands");

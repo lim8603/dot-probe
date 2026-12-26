@@ -1490,8 +1490,8 @@ impl FleetCore {
             .filter(|input| input.robot_id != robot)
             .flat_map(|input| {
                 let at = input.place().and_then(|(x, y)| world.stood_at(x, y));
-                let says = input.placing.unsure;
-                let says = says.and_then(|(x, y)| world.stood_at(x, y));
+                let unsure = input.placing.unsure;
+                let unsure = unsure.and_then(|(x, y)| world.stood_at(x, y));
                 let stays = |at: &&str| {
                     self.routes.get(&input.robot_id).is_none_or(|route| {
                         route.last().is_some_and(|last| last == at)
@@ -1503,7 +1503,7 @@ impl FleetCore {
                                 .is_some_and(|until| until == at)
                     })
                 };
-                at.filter(stays).into_iter().chain(says)
+                at.filter(stays).into_iter().chain(unsure)
             })
             .flat_map(|at| {
                 std::iter::once(at.to_owned())

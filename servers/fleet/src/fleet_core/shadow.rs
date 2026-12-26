@@ -193,6 +193,15 @@ impl FleetCore {
         world.is_none_or(|world| world.shadow.judges(robot_outline(input).as_ref()))
     }
 
+    /// Has what `robot` would meet worked out where it cannot be told: the first robot of a run
+    /// may be sent before traffic has asked for it.
+    pub(super) fn ask_for_its_shadow(&mut self, robot: Uuid, inputs: &[RobotInput]) {
+        let input = inputs.iter().find(|i| i.robot_id == robot);
+        if input.is_some_and(|input| !self.shadow_judges(input)) {
+            self.refresh_node_pairs(inputs);
+        }
+    }
+
     pub(super) fn shadows(&self) -> Shadows<'_> {
         Shadows::of(&self.robot_places, &self.shadow_held, &self.shadow_paused)
     }

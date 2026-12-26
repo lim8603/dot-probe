@@ -938,12 +938,7 @@ impl FleetCore {
         if self.waits_out_refusal(spec.task_id, robot_id) {
             return Routed::Refused(spec);
         }
-        // The first robot of a run may be sent before traffic has asked for the table.
-        if let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id)
-            && !self.shadow_judges(input)
-        {
-            self.refresh_node_pairs(inputs);
-        }
+        self.ask_for_its_shadow(robot_id, inputs);
         let req = {
             let Some(world) = self.world.as_ref() else {
                 return Routed::Planned(spec);
