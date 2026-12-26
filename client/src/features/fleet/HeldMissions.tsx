@@ -24,7 +24,17 @@ import { useOverlayDocument } from '../layout/useOverlayDocument';
 import { endsAtDestination, plannedNode, standPlaces } from './fleetPlaces';
 import { localShort } from './fleetRewind';
 import type { HeldMission, SettleOutcome, UnreadableOrder } from './heldApi';
-import { hasRobot, heldCause, heldMinutes, heldOutcome, heldPlace, type FleetT } from './heldText';
+import {
+  hasRobot,
+  heldBecause,
+  heldCause,
+  heldEndsAs,
+  heldMinutes,
+  heldOutcome,
+  heldPlace,
+  waitsForPlace,
+  type FleetT,
+} from './heldText';
 import { useSolutionOverrides } from './useSolutionOverrides';
 
 /**
@@ -140,18 +150,21 @@ export function HeldList({
                 <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.cause')}</Typography>
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
                   <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
-                    {heldCause(t, row.cause)}
+                    {heldBecause(t, row)}
                   </Typography>
-                  <Stack
-                    direction="row"
-                    spacing={0.4}
-                    alignItems="center"
-                    data-held-resolved={row.resumable}
-                    sx={{ flex: 'none', color: resolvedColor, fontSize: fs.badge, fontWeight: 700 }}
-                  >
-                    {row.resumable ? <CheckIcon sx={{ fontSize: 12 }} /> : <WarningIcon sx={{ fontSize: 12 }} />}
-                    <span>{row.resumable ? t('held.cleared') : t('held.stillActive')}</span>
-                  </Stack>
+                  {/* One that waits for a destination has no cause to clear. */}
+                  {!(waitsForPlace(row) && row.resumable) && (
+                    <Stack
+                      direction="row"
+                      spacing={0.4}
+                      alignItems="center"
+                      data-held-resolved={row.resumable}
+                      sx={{ flex: 'none', color: resolvedColor, fontSize: fs.badge, fontWeight: 700 }}
+                    >
+                      {row.resumable ? <CheckIcon sx={{ fontSize: 12 }} /> : <WarningIcon sx={{ fontSize: 12 }} />}
+                      <span>{row.resumable ? t('held.cleared') : t('held.stillActive')}</span>
+                    </Stack>
+                  )}
                 </Stack>
                 <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.payload')}</Typography>
                 <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
@@ -197,7 +210,7 @@ export function HeldList({
                 </Tooltip>
                 <Tooltip
                   placement="top"
-                  title={row.can_resume ? '' : t('held.cannotResume', { cause: heldCause(t, row.cause) })}
+                  title={row.can_resume ? '' : t('held.cannotResume', { cause: heldBecause(t, row) })}
                 >
                   <Box component="span" sx={{ flex: 1, display: 'flex' }}>
                     <Button
@@ -232,7 +245,7 @@ export function HeldList({
         <SettleDialog
           subtitle={heldSubtitle(t, dialog.row, robotOf(dialog.row))}
           // Delivered completes the order; anything else ends it as it would have when it stopped.
-          reportedAs={(outcome) => heldOutcome(t, outcome === 'delivered' ? 'completed' : dialog.row.outcome)}
+          reportedAs={(outcome) => (outcome === 'delivered' ? heldOutcome(t, 'completed') : heldEndsAs(t, dialog.row))}
           solutionId={solutionId}
           onClose={() => setDialog(null)}
           onSettle={(outcome, place) => onSettle(dialog.row.mission_id, outcome, place)}
@@ -354,7 +367,7 @@ function UnreadableGroup({
 
 /** The dialog subtitle: which order, which robot, why it stopped. */
 function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
-  return [row.external_id, robot, heldCause(t, row.cause)].join(' · ');
+  return [row.external_id, robot, heldBecause(t, row)].join(' · ');
 }
 
 function ResumeHeldDialog({
@@ -396,11 +409,13 @@ function ResumeHeldDialog({
       banner={error ? <Alert severity="error" sx={{ mb: 2 }}>{t('held.failed', { reason: error })}</Alert> : undefined}
     >
       <Typography sx={{ fontSize: fs.body }}>
-        {robot ? t('held.resumeLine', { robot }) : t('held.resumeLineNoRobot')}
+        {robot
+          ? t(waitsForPlace(row) ? 'held.resumeLineWaiting' : 'held.resumeLine', { robot })
+          : t('held.resumeLineNoRobot')}
       </Typography>
       {!row.resumable && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
-          {t('held.causeStillActive', { cause: heldCause(t, row.cause) })}
+          {t('held.causeStillActive', { cause: heldBecause(t, row) })}
         </Alert>
       )}
     </FormDialogFrame>
@@ -463,7 +478,7 @@ function RedirectHeldDialog({
   }, [places, typed, destination, ownNode]);
 
   const why = typed === '' ? t('held.redirect.enterPlace') : refused;
-  const reported = heldOutcome(t, home ? 'completed' : row.outcome);
+  const reported = home ? heldOutcome(t, 'completed') : heldEndsAs(t, row);
 
   return (
     <FormDialogFrame
@@ -526,7 +541,7 @@ function RedirectHeldDialog({
             direction="row"
             spacing={0.5}
             alignItems="center"
-            data-redirect-reported={home ? 'completed' : row.outcome}
+            data-redirect-home={home}
             sx={{ color: home ? 'probe.successText' : 'text.secondary' }}
           >
             {home && <CheckIcon sx={{ fontSize: 16 }} />}

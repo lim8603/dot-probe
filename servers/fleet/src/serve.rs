@@ -233,6 +233,12 @@ pub enum ServerCommand {
         /// `None` for a robot this fleet does not hold.
         reply: oneshot::Sender<Option<crate::runtime::DriveLimitsRead>>,
     },
+    /// What the fleet hands a robot of its model's settings and what it makes of them.
+    RobotSettings {
+        robot_id: Uuid,
+        /// `None` for a robot this fleet does not hold.
+        reply: oneshot::Sender<Option<crate::robot_settings::RobotSettingsLive>>,
+    },
     /// The site's policy as the fleet acts on it now (`GET /policy/applied`).
     PolicyApplied {
         /// Reply channel.
@@ -1509,8 +1515,8 @@ fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerComm
     }
 }
 
-/// The reads of what robots report: the channels no robot came in on, and the
-/// limits one drives by.
+/// The reads of what robots report: the channels no robot came in on, the limits one
+/// drives by, and what one makes of its settings.
 fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::UnconnectedChannels { reply } => {
@@ -1518,6 +1524,9 @@ fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
         }
         ServerCommand::DriveLimits { robot_id, reply } => {
             let _ = reply.send(runtime.drive_limits_of(robot_id));
+        }
+        ServerCommand::RobotSettings { robot_id, reply } => {
+            let _ = reply.send(runtime.robot_settings_of(robot_id));
         }
         _ => {}
     }
@@ -1660,6 +1669,7 @@ fn admitted(runtime: &mut FleetRuntime, command: ServerCommand) -> Option<Server
     Some(command)
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm a command")]
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1746,7 +1756,8 @@ async fn apply_command(
             apply_robot_act(runtime, command).await;
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
-        | ServerCommand::DriveLimits { .. }) => answer_robot_read(runtime, command),
+        | ServerCommand::DriveLimits { .. }
+        | ServerCommand::RobotSettings { .. }) => answer_robot_read(runtime, command),
         ServerCommand::RegisterRobots { sessions, reply } => {
             register_robots(runtime, sessions, reply);
         }
@@ -3456,7 +3467,10 @@ fn roster_from_configs(
         let longer_mm = config.width_mm.max(config.depth_mm);
         let drive = model_drive(&config)?;
         let body = footprint(&config);
-        let deviation = deviation_limits(config.path_deviation_mm, config.heading_deviation_deg);
+        let deviation = probe_fleet_interface::DeviationLimits::of_model(
+            config.path_deviation_mm,
+            config.heading_deviation_deg,
+        );
         let settings =
             crate::robot_settings::declared_from_wire(config.settings.as_ref(), deviation);
         roster.push(crate::runtime::RobotDeclaration {
@@ -3615,20 +3629,6 @@ fn declared_from_wire(
             })
             .collect(),
     }
-}
-
-/// A model's deviation limits as the robot takes them: the heading turned from
-/// whole degrees into milliradians. `None` unless both are entered.
-fn deviation_limits(
-    path_mm: u32,
-    heading_deg: u32,
-) -> Option<probe_fleet_interface::DeviationLimits> {
-    (path_mm > 0 && heading_deg > 0).then(|| probe_fleet_interface::DeviationLimits {
-        path_mm,
-        // Degrees are at most a few hundred, so the rounded product fits.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        heading_mrad: (f64::from(heading_deg).to_radians() * 1000.0).round() as u32,
-    })
 }
 
 /// The answer for a scope that reports only whether it changed.
@@ -4732,6 +4732,10 @@ pub fn ws_router(
             get(drive_limits_handler).options(world_preflight),
         )
         .route(
+            "/robots/{id}/settings",
+            get(robot_settings_handler).options(world_preflight),
+        )
+        .route(
             "/doors/{id}/closed",
             post(confirm_door_closed_handler).options(orders_preflight),
         )
@@ -5315,6 +5319,36 @@ async fn drive_limits_handler(
             })
             .into_response(),
         ),
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),
+        ),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `GET /robots/{id}/settings` — what the fleet hands the robot of its model's
+/// settings and what the robot makes of them. Any access token. Read on demand, as the
+/// drive limits are. See ADR-088.
+async fn robot_settings_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return token_refused(e);
+    }
+    let (tx, rx) = oneshot::channel();
+    let asked = ServerCommand::RobotSettings {
+        robot_id,
+        reply: tx,
+    };
+    if state.commands.send(asked).await.is_err() {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Some(read)) => with_cors(axum::Json(read).into_response()),
         Ok(None) => refuse(
             StatusCode::NOT_FOUND,
             ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),

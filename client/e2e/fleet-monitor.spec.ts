@@ -4107,6 +4107,29 @@ test('held missions - settling elsewhere needs the place and sends it', async ({
   ]);
 });
 
+test('held missions - an order whose cancel was refused waits for a destination and ends as cancelled', async ({ page }) => {
+  const row = { ...HELD_ROWS[0], cause: 'upstream_cancel', resumable: true };
+  await mockHeld(page, [row]);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+
+  const card = page.locator(`[data-held="${row.mission_id}"]`);
+  await expect(card).toContainText(ko.held.waitsForPlace);
+  // Nothing that stopped it is there to clear.
+  await expect(card.locator('[data-held-resolved]')).toHaveCount(0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+
+  await card.locator('[data-held-settle]').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-settle-option="elsewhere"]').click();
+  await expect(dialog.locator('[data-settle-option="elsewhere"]')).toContainText(ko.held.outcomes.cancelled);
+  await page.keyboard.press('Escape');
+
+  await card.locator('[data-held-resume]').click();
+  await expect(dialog).toContainText('원래 목적지로 이어 갑니다');
+});
+
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({
   page,
   request,
@@ -4150,8 +4173,8 @@ test('held missions - sending a payload elsewhere takes a place the layout has a
   await place.fill('');
   await expect(dialog.locator('[data-redirect-suggestion]').first()).toHaveAttribute('data-redirect-suggestion', 'n2');
   await dialog.locator('[data-redirect-suggestion="n2"]').click();
-  const reported = dialog.locator('[data-redirect-reported]');
-  await expect(reported).toHaveAttribute('data-redirect-reported', 'completed');
+  const reported = dialog.locator('[data-redirect-home]');
+  await expect(reported).toHaveAttribute('data-redirect-home', 'true');
   await expect(reported).toContainText(ko.held.outcomes.completed);
   // Anywhere else the order ends as it would have when it stopped.
   await place.fill('n1');
@@ -5526,4 +5549,45 @@ test('monitor - a position placed on the map is looked over, sent to the robot, 
   await expect(action).toBeDisabled();
   await action.locator('..').hover();
   await expect(page.getByRole('tooltip')).toHaveText(ko.poseSend.blocked.pose_not_supported);
+});
+
+test('monitor - a position being placed ends with its floor, and tells of the robot placed, not of the one picked since', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const placed = { ...READY_ROBOT, ...INSIDE_SITE, velocity: 0.8 };
+  const other = { ...FAULT_ROBOT, x: 3, y: 2, velocity: 0 };
+  const fleet = await commandedFleet(page, { robots: [placed, other], events: [] }, 'robots/[^/]+/pose$');
+  await page.goto('/fleet');
+  const floor = page.getByRole('combobox');
+  await expect(floor).not.toHaveValue('');
+  const elsewhere = await floor.inputValue();
+  expect(elsewhere).not.toBe(live.name);
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, placed.serial_number).click();
+  await page.getByRole('button', { name: ko.poseSend.action }).click();
+
+  const banner = page.locator('[data-seed-banner]');
+  await expect(banner).toContainText(ko.poseSend.moving);
+  await rosterRow(page, other.serial_number).click();
+  await expect(banner).toContainText(placed.serial_number);
+  await expect(banner).toContainText(ko.poseSend.moving);
+
+  for (const [x, y] of [[6, 2.5], [6, 4]]) {
+    // Pressed too soon after the last press, the map takes the two for a double click.
+    await page.waitForTimeout(400);
+    const at = await pagePoint(page, x, y);
+    await page.mouse.click(at.x, at.y);
+  }
+  await expect(banner.getByRole('button', { name: ko.poseSend.send })).toBeVisible();
+  await pickLive(page, elsewhere);
+  await expect(banner).toHaveCount(0);
+  // It does not come back with the floor either.
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  expect(fleet.posts).toEqual([]);
 });

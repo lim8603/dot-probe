@@ -781,6 +781,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `RobotSettings` 3 – 13 | 출발 경고 · 켤 때 · 충전 뒤 점검 · 도킹 · 포크 · 패널 · 배터리 온도 · 알람 · 장치가 달린 쪽 · 제동 · 정밀 접근. **`settings.model` 을 말한 로봇에만** 보낸다. 14 = 배터리 잔량 기준에 비워 둠 |
 | 묶음 없음 · 묶음 안의 칸 없음 | 관제가 정하지 않음 = 로봇은 자기 파일의 값으로 돈다. 배터리 온도 넷과 도킹 둘은 함께만 보낸다 |
 | `InitRobot.robot_settings_hash`(14) · `SyncRobot.hash` | 관제가 셈한 설정의 해시. 로봇은 `RobotState.robot_settings_hash`(23)에 **받은 그대로** 되말한다 = 「받아서 읽었다」. 비어 있으면(옛 관제) 로봇이 스스로 셈한다 |
+| `fleet.proto` `RobotConfig.settings`(17) | 솔루션이 로봇 모델의 저장된 설정을 명단에 싣는 자리. 3 – 13 의 번호와 칸이 위와 같다. 명단의 해시에 들어가므로 저장하면 도는 관제에 다시 간다. 정하지 않은 모델은 싣지 않고, 해시도 전과 같다 |
 | `RobotAnnounce.software_features` 의 `settings.model` | 이 로봇의 SW 는 3 – 13 을 듣고 보고한다 |
 | `RobotSettingsReport`(토픽 `settings` · 보관) | `boot_id` · `hash`(어느 설정에 대한 답인지) · `in_force`(지금 도는 값 · 파일의 값 포함 · 없음 = 말하지 않음) · `refused[]` · `waiting[]`(서면 · 다시 켜면). 연결마다, 그리고 바뀔 때 |
 | `SettingRefused {path, reason}` | `path` = `after_charge.contactor` · `alarms.<코드>.grade` · 묶음 이름. `reason` = `not_fitted` · `out_of_range` · `conflicts` · `stop_lowered` · `safety_bound` · `unknown_alarm` · `unsupported` |
@@ -794,6 +795,29 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `settings.model` 을 말하지 않는 로봇 + 새 관제 | 1 · 2 만 남긴 설정과 그것의 해시를 보낸다. 모델에 3 – 13 이 있으면 `robot_settings_unsupported` |
 | 새 로봇 + 옛 관제 | 새 칸이 오지 않음 = 파일의 값. 해시는 로봇이 셈하고, 새 칸이 없는 설정의 글자는 전과 같다 |
 | VDA5050 로봇 | 자리가 없다. 해시를 말하지 않으므로 보내지 않고 알람도 없다 |
+
+**저장** — 솔루션 `GET · PUT /api/v1/robot-models/{id}/robot-settings`(읽기 = 로그인한 누구나 · 저장 = 관리자 이상 · 감사 기록 `robot_model.robot_settings`)
+
+| 것 | 규칙 |
+|----|------|
+| 본문 | `{ "settings": { … } }`. **통째로 바꾼다**: 없는 값은 「정하지 않음」이다. `settings` 를 빠뜨린 본문은 422 |
+| 응답 | `settings` · `limits[]`(`path` · `min` · `max`) · `defaults`(파일에도 없을 때 로봇이 쓰는 값 · 설정과 같은 모양) · `updated_at`. 단위는 칸 이름의 끝(ms · µm · µrad …). `defaults` 에 없는 값 = 파일이 반드시 가진 값(포크의 대기와 여유) 또는 없으면 판정하지 않는 값(도킹) |
+| 동시 편집 | `If-Match` 가 다르면 412. **버전은 로봇 모델의 것과 하나다**: 모델을 저장하면 설정의 ETag 도 바뀌고, 그 반대도 같다(출발 각도와 이탈 한도가 서로 묶여 있음) |
+| 틀린 값 | 422 `robot_model.settings_refused` + `refused[]`(아래의 이름표) — 모르는 키 · 다른 타입 · 범위 · 차례 · 한 쌍을 **한 번에 모두** 말하고 아무것도 저장하지 않는다 |
+| 로봇 모델의 저장(`PUT /robot-models/{id}`) | 설정을 건드리지 않는다. 방향 이탈 한도를 저장된 출발 각도 이하로 좁히면 422 `robot_model.heading_deviation_within_departure`(값 `depart` · `least`, 도) |
+
+**로봇이 어떻게 받았나** — 관제 `GET /robots/{id}/settings`(로그인한 누구나)
+
+| 칸 | 뜻 |
+|----|-----|
+| `sent` | 관제가 이 로봇에 넘기는 모델의 설정(이탈 한도와 주행은 뺌). 설정을 받지 않는 로봇에는 `{}`. 관제가 명단을 아직 받지 못했으면 `null` |
+| `in_force` | 로봇이 지금 쓰는 값(파일의 값 포함). **`sent` 에 대한 답이 아직 없으면 `null`** |
+| `refused[]` | 로봇이 거절한 것과 관제가 명단에서 뺀 것 |
+| `waiting[]` | 받았으나 아직 쓰지 않는 것 · `until` = `standing`(일 없이 서면) · `next_start`(다시 켜면) |
+| `takes_settings` | `false` = 옛 로봇 · VDA5050 로봇. 아직 신고한 적이 없으면 `null` |
+
+- 끊긴 로봇은 마지막에 말한 대로 답한다. 그 사이 설정이 바뀌면 새 `sent` 와 `in_force: null` 이다.
+- **이름표**: `refused[]` 와 `waiting[]` 의 `path` 는 openapi 의 닫힌 목록 `SettingPath` 다(두 서버가 같음). 알람은 코드를 떼어 `path = alarms.codes.grade` · `code = MOTOR_STALL` 로 싣는다. `reason` 도 닫힌 목록 `SettingRefusalReason` 이다. 이 서버가 모르는 이름이나 까닭은 `unknown` 이고, 원래 글자는 `name` 에 있다.
 
 ### 4.10 초기 위치 보내기 (ADR-011)
 
@@ -895,6 +919,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/robot-models` | 모델 목록 |
 | GET | `/api/v1/robot-models/{id}` | 모델 상세 (Capability 포함) |
 | PUT | `/api/v1/robot-models/{id}` | 모델 수정 |
+| GET · PUT | `/api/v1/robot-models/{id}/robot-settings` | 모델이 로봇에 정하는 설정(§4.9) |
 | DELETE | `/api/v1/robot-models/{id}` | 모델 삭제 |
 | POST | `/api/v1/robot-models/{id}/instances` | 로봇 인스턴스 생성 |
 | GET | `/api/v1/robot-models/{id}/instances` | 인스턴스 목록 |

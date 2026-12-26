@@ -5,8 +5,13 @@
 use std::collections::BTreeMap;
 
 use probe_fleet_interface::handover::features;
+use probe_fleet_interface::robot_settings::names::{NamedRefusal, NamedWait};
 use probe_fleet_interface::robot_settings::refusal;
-use probe_fleet_interface::{ModelSettings, RobotAnnounce, RobotSettings, SettingRefused};
+use probe_fleet_interface::{
+    ModelSettings, RobotAnnounce, RobotSettings, RobotSettingsReport, SettingRefused,
+};
+use utoipa::ToSchema;
+use uuid::Uuid;
 
 /// What a roster sets on one robot beside its deviation limits and drive settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,6 +74,68 @@ pub fn handed_to(
         declared
     } else {
         declared.without_model()
+    }
+}
+
+/// `GET /robots/{id}/settings`: what the fleet hands a robot of its model's settings
+/// and what the robot makes of them. A value the robot runs by is the fleet's when it
+/// is in `sent` and in neither `refused` nor `waiting`, else its own file's.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ToSchema)]
+pub struct RobotSettingsLive {
+    pub robot_id: Uuid,
+    /// The settings the fleet hands it, without those the fleet left out itself. Empty
+    /// for a robot that takes none. `None` while the fleet has not been told what its
+    /// robots are set, as before a solution's handover.
+    pub sent: Option<ModelSettings>,
+    /// What it runs by, its file's values among them; of the alarms only the codes that
+    /// differ from its catalog. `None` until it has said so of the settings in `sent`,
+    /// and from a robot that does not say.
+    pub in_force: Option<ModelSettings>,
+    /// The settings its model sets that it does not run by: what it refuses of `sent`,
+    /// and what the fleet left out as no robot would take it.
+    pub refused: Vec<NamedRefusal>,
+    /// What it holds and does not run by yet.
+    pub waiting: Vec<NamedWait>,
+    /// Whether it takes its model's settings at all: not one whose software is older
+    /// than them, nor one of a channel that carries none. `None` before it has
+    /// announced itself.
+    pub takes_settings: Option<bool>,
+}
+
+impl RobotSettingsLive {
+    /// `sent` is what the fleet hands `robot`, `left_out` what the fleet refused of its
+    /// model's, `announce` the boot it last announced and `said` its last report.
+    ///
+    /// A report of an earlier boot, or one that answers other settings than `sent`, says
+    /// nothing of these: it is left out rather than shown against values it never saw.
+    #[must_use]
+    pub fn read(
+        robot: Uuid,
+        sent: Option<&RobotSettings>,
+        left_out: &[SettingRefused],
+        announce: Option<&RobotAnnounce>,
+        said: Option<&RobotSettingsReport>,
+    ) -> Self {
+        let said = said.filter(|said| {
+            announce.is_some_and(|announce| announce.boot_id == said.boot_id)
+                && sent.is_none_or(|sent| sent.hash() == said.hash)
+        });
+        Self {
+            robot_id: robot,
+            sent: sent.map(|sent| (*sent.model).clone()),
+            in_force: said.and_then(|said| said.in_force.clone()),
+            refused: left_out
+                .iter()
+                .chain(said.into_iter().flat_map(|said| &said.refused))
+                .map(NamedRefusal::from)
+                .collect(),
+            waiting: said
+                .into_iter()
+                .flat_map(|said| &said.waiting)
+                .map(NamedWait::from)
+                .collect(),
+            takes_settings: announce.map(|announce| takes_model(Some(announce))),
+        }
     }
 }
 

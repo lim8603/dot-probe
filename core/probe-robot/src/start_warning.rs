@@ -70,6 +70,12 @@ impl StartWarning {
         }
     }
 
+    /// Goes by `config` from the next start judged on; a warning under way ends as it
+    /// began.
+    pub fn set_config(&mut self, config: StartWarningConfig) {
+        self.config = config;
+    }
+
     /// Adds a tick of `delta_ms` to the standstill when the robot stood through it, and
     /// ends the standstill when it moved.
     pub fn observe(&mut self, stood: bool, delta_ms: u64) {
@@ -219,6 +225,24 @@ mod tests {
             assert!(!w.hold(TICK));
             w.observe(true, TICK);
         }
+    }
+
+    #[test]
+    fn times_set_anew_count_from_the_next_start_and_a_warning_under_way_ends_as_it_began() {
+        let mut w = StartWarning::new(StartWarningConfig::default());
+        assert!(w.hold(TICK));
+        w.set_config(StartWarningConfig {
+            standstill_ms: 3_000,
+            warning_ms: 5_000,
+        });
+        assert_eq!(1 + ticks_held(&mut w), 2_000 / TICK, "the one under way");
+        assert!(!w.sets_off());
+        w.observe(false, TICK);
+        w.stand();
+        for _ in 0..=3_000 / TICK {
+            w.observe(true, TICK);
+        }
+        assert_eq!(ticks_held(&mut w), 5_000 / TICK);
     }
 
     /// A robot cleared to drive that stood on its path, at the end of what it was

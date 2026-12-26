@@ -149,6 +149,7 @@ pub enum EmergencyStopRelease {
 /// not clear on its own, so it ranks highest even though `Emergency` sounds
 /// louder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[non_exhaustive]
 pub enum AlarmGrade {
     /// 0.8× speed.

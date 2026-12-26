@@ -645,6 +645,7 @@
     "resume": "恢复",
     "resumeAnyway": "仍然恢复",
     "cannotResume": "{{cause}} 的订单不能恢复 — 只能处理",
+    "waitsForPlace": "已拒绝取消 · 等待新目的地",
     "causes": {
       "task_failed": "任务失败",
       "emergency_stop": "急停",
@@ -681,6 +682,7 @@
     "pickWhere": "请选择搬运物所在位置",
     "enterPlace": "请填写位置",
     "resumeLine": "{{robot}} 从停止的区段继续。",
+    "resumeLineWaiting": "{{robot}} 继续前往原目的地。",
     "resumeLineNoRobot": "从停止的区段继续 · 由作业分配决定机器人。",
     "causeStillActive": "原因仍然存在 · {{cause}}",
     "failed": "未能处理 — {{reason}}",

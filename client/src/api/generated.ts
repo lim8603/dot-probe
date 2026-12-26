@@ -7,6 +7,19 @@ export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What a robot checks of itself after a charge. */
+        AfterChargeSettings: {
+            /** @default null */
+            contactor: boolean | null;
+            /**
+             * Format: int32
+             * @description The check runs after every this many charges.
+             * @default null
+             */
+            every_charges: number | null;
+            /** @default null */
+            steer: boolean | null;
+        };
         /** @description One host that answered a scan. */
         AgentCandidate: {
             /** @description Identifier persisted on the host; the same across restarts. */
@@ -63,6 +76,70 @@ export interface components {
              */
             via: string[];
         };
+        /**
+         * @description Alarm severity on the reporting contract (ADR-054).
+         *
+         *     A contract-local copy of `probe_robot::AlarmGrade`: this crate deliberately
+         *     does not depend on the domain (same reason as [`RobotFaultState`]); the fleet
+         *     translates to the domain enum when it folds a report into its `AlarmManager`.
+         *
+         *     **Ordering is load-bearing:** `Critical > Emergency`. `Emergency` is a full
+         *     stop the robot can recover from; `Critical` means it needs service and will
+         *     not clear on its own, so it ranks highest even though `Emergency` sounds
+         *     louder.
+         * @enum {string}
+         */
+        AlarmGrade: "Caution" | "Warning" | "Danger" | "Emergency" | "Critical";
+        /** @description One alarm code's settings. */
+        AlarmSetting: {
+            /**
+             * @description Whether the robot refuses new work while the alarm stands.
+             * @default null
+             */
+            blocks_work: boolean | null;
+            /** @default  */
+            code: string;
+            /**
+             * Format: int32
+             * @default null
+             */
+            debounce_ms: number | null;
+            /** @default null */
+            grade: null | components["schemas"]["AlarmGrade"];
+            /**
+             * Format: int32
+             * @default null
+             */
+            resume_hold_ms: number | null;
+            /**
+             * Format: int32
+             * @description The share of its speed the robot slows to, thousandths.
+             * @default null
+             */
+            slow_permille: number | null;
+            /** @default null */
+            stop: null | components["schemas"]["AlarmStop"];
+        };
+        /** @description How a robot grades its alarms. */
+        AlarmSettings: {
+            /**
+             * @description Sorted by code, each code once.
+             * @default []
+             */
+            codes: components["schemas"]["AlarmSetting"][];
+            /**
+             * Format: int32
+             * @description How long the cause of a pause must stay clear before the robot moves on, for
+             *     every pausing code that names none of its own.
+             * @default null
+             */
+            resume_hold_ms: number | null;
+        };
+        /**
+         * @description How a pausing alarm brings the robot to rest.
+         * @enum {string}
+         */
+        AlarmStop: "decelerate" | "immediate";
         AnalyzedLayer: {
             /** @description `#RRGGBB` swatch so the operator can tell layers apart at a glance. */
             color: string;
@@ -220,6 +297,28 @@ export interface components {
             organization_id?: string | null;
             /** @description Initial pose for every unit; `null` = not set. */
             seed_pose?: unknown;
+        };
+        /**
+         * @description The battery temperatures the robot grades by, °C. All four together: they are
+         *     held in order, and one alone would be ordered against the file's others.
+         */
+        BatteryTemperature: {
+            /** Format: int32 */
+            danger_c: number;
+            /** Format: int32 */
+            emergency_c: number;
+            /** Format: int32 */
+            low_c: number;
+            /** Format: int32 */
+            warning_c: number;
+        };
+        /** @description How the model brakes. */
+        BrakingSettings: {
+            /**
+             * @description It slows without giving power back to the battery.
+             * @default null
+             */
+            without_regen: boolean | null;
         };
         /**
          * @description One fork of a bidirectional handshake (ADR-063).
@@ -607,6 +706,16 @@ export interface components {
              */
             os: components["schemas"]["ReleaseOs"];
         };
+        /**
+         * @description How far off its docking pose a robot may stand and still work the port, where
+         *     the port sets no tolerance of its own. One pair: neither is set alone.
+         */
+        DockingSettings: {
+            /** Format: int32 */
+            heading_urad: number;
+            /** Format: int32 */
+            position_um: number;
+        };
         Equipment: {
             /**
              * @description Declared capabilities, shared catalogue (ADR-038). Same shape as
@@ -805,6 +914,17 @@ export interface components {
             /** Format: double */
             min_y: number;
         };
+        /**
+         * @description The sides the model's devices are fitted on, each as an angle from the robot's
+         *     heading, counter-clockwise, mrad. The front alone is one angle of 0; a list with
+         *     no angle is refused.
+         */
+        Faces: {
+            /** @default null */
+            charge_mrad: number[] | null;
+            /** @default null */
+            transfer_mrad: number[] | null;
+        };
         /** @description Where the console reaches a solution's fleet (`GET /solutions/{id}/fleet-console`). */
         FleetConsole: {
             /**
@@ -864,6 +984,40 @@ export interface components {
             package: string;
             /** @description The release version pinned at promotion. */
             pinned: string;
+        };
+        /**
+         * @description When a fork robot leaves the entry node. "At once" is a value to set: `None` in
+         *     [`ForkSettings::leave`] is the file's word, which may be to wait.
+         */
+        ForkLeave: {
+            /**
+             * Format: int32
+             * @description Once the lift is this close to its height, mm.
+             */
+            within_mm: number;
+        } | "at_once";
+        /** @description When a fork robot drives in from the entry node, and its room at the load. */
+        ForkSettings: {
+            /** @default null */
+            leave: null | components["schemas"]["ForkLeave"];
+            /**
+             * Format: int32
+             * @description How far above it the forks lift.
+             * @default null
+             */
+            over_mm: number | null;
+            /**
+             * Format: int32
+             * @description Room below the load's bearing face as the forks go in.
+             * @default null
+             */
+            under_mm: number | null;
+            /**
+             * Format: int32
+             * @description How long it waits for that height before it raises an alarm.
+             * @default null
+             */
+            wait_ms: number | null;
         };
         /**
          * @description The five groups the promotion checklist shows. See ADR-075.
@@ -1322,7 +1476,44 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "live_needs_world_pack" | "rollback_pack_missing" | "rollback_pack_mismatch" | "changed_while_promoting" | "simulation_not_draft" | "solution.simulators_missing" | "solution.order_simulator_missing" | "solution.robot_simulator_missing" | "resource.not_found" | "resource.changed" | "record.duplicate" | "record.reference_invalid" | "record.check_violated" | "equipment_type.name_taken" | "organization.code_taken" | "organization.name_taken" | "payload_tag.name_taken" | "payload.name_taken" | "protocol.name_taken" | "payload_instance.serial_taken" | "robot_instance.serial_taken" | "sw_package.name_taken" | "release.version_taken" | "release.os_registered" | "release.build_registered" | "user.username_taken" | "sw_instance.agent_registered" | "sw_instance.duplicate_on_host" | "fleet_pair.name_taken" | "fleet_pair.install_paired" | "solution.live_exists" | "simulation.job_already_active" | "release.installed" | "sw_package.has_releases" | "sw_instance.hosts_installs" | "sw_instance.used_by_solution" | "sw_instance.in_fleet_pair" | "equipment.has_install" | "robot_instance.has_install" | "auth.invalid_credentials" | "auth.user_gone" | "auth.account_disabled" | "account.locked" | "account.locked_after_failures" | "user.username_reserved" | "user.password_too_short" | "user.password_too_long" | "user.lock_self" | "user.delete_self" | "user.last_administrator_role" | "user.last_administrator_delete" | "permission.user_management" | "permission.assign_role" | "permission.edit_account" | "permission.set_password" | "permission.lock_account" | "permission.delete_account" | "permission.promotion" | "permission.software_install" | "permission.software_register" | "permission.force_stop" | "permission.master_write" | "permission.confirm_stop" | "permission.solution_operate" | "permission.override_write" | "permission.simulation" | "permission.part_replacement" | "permission.factory_baseline" | "permission.counters_restore" | "agent.no_scan_target" | "agent.scan_target_invalid" | "agent.cloned" | "agent.no_build_for_os" | "agent.enrolled_here_before" | "agent.enrolled_elsewhere" | "agent.unaddressable" | "agent.unreachable" | "agent.describe_refused" | "agent.cloned_identity" | "agent.already_this_row" | "agent.identity_taken" | "agent.row_not_host_agent" | "agent.other_os" | "sw_instance.no_host_agent" | "sw_instance.no_build_for_os" | "sw_instance.staging_broke_off" | "sw_instance.install_broke_off" | "sw_instance.staging_silent" | "sw_instance.install_silent" | "sw_instance.stage_refused" | "sw_instance.staging_failed" | "sw_instance.install_refused" | "sw_instance.install_unconfirmed" | "sw_instance.install_failed" | "sw_instance.install_failed_unexplained" | "sw_instance.nothing_requested" | "sw_instance.nothing_stopped" | "sw_instance.nothing_installed" | "sw_instance.call_refused" | "sw_instance.control_refused" | "sw_instance.control_refused_unexplained" | "sw_instance.force_stop_bound" | "sw_instance.force_stop_failed" | "sw_instance.force_stop_failed_unexplained" | "sw_instance.host_address_spaces" | "sw_instance.service_url_scheme" | "sw_instance.console_url_scheme" | "sw_update.retry_not_failed" | "sw_update.cancel_not_allowed" | "release.pinned" | "release.no_build_for_os" | "release.no_builds" | "release.hash_mismatch" | "release.signature_invalid" | "sw_instance.not_registered" | "fleet_pair.unnameable" | "fleet_pair.main_password_masked" | "fleet_pair.backup_password_masked" | "fleet_pair.database_changed" | "fleet_pair.lease_held" | "fleet_pair.used_by_solution" | "equipment_type.system_keeps_kind" | "equipment_type.system_undeletable" | "equipment_type.in_use" | "equipment.ports_wired" | "equipment.port_comm_id_too_long" | "equipment.port_protocol_missing" | "equipment.port_protocol_other_organization" | "equipment.port_stage_out_of_range" | "equipment.kind_mismatch" | "equipment.placed" | "equipment.real_to_generic" | "payload_instance.real_to_generic" | "robot_instance.real_to_generic" | "batch.serials_taken" | "job_template.pinned" | "job_template.already_head" | "work_instruction.pinned" | "work_instruction.already_head" | "work_instruction.snapshot_unreadable" | "organization.referenced" | "payload_instance.type_not_tracked" | "payload_instance.already_this_type" | "payload_instance.target_not_tracked" | "payload_instance.type_changes_by_swap" | "payload_tag.in_use" | "payload.cog_above_height" | "payload.tags_missing" | "payload.name_held_by_live" | "payload.system_undeletable" | "payload.in_use_by_units" | "payload.declared_by_solutions" | "robot_instance.already_this_model" | "robot_instance.kind_mismatch" | "robot_instance.updates_unfinished" | "robot_instance.counters_refused" | "robot_model.body_mass_not_positive" | "robot_model.slot_payloads_missing" | "robot_model.system_undeletable" | "robot_model.in_use" | "robot_model.assigned" | "settings.prefix_too_long" | "protocol.medium_none_with_signals" | "protocol.run_too_long" | "protocol.stage_name_empty" | "protocol.stage_expect_on_and_off" | "protocol.action_order" | "protocol.transfer_done_early" | "protocol.move_and_charge" | "protocol.disconnect_unconnected" | "protocol.transfer_unawaited" | "protocol.charge_left_connected" | "protocol.charge_needs_charging_role" | "protocol.shared_stage_action" | "protocol.needs_material_role" | "protocol.branch_no_condition" | "protocol.branch_no_stages" | "protocol.branch_first_stage_expect" | "protocol.branch_material_unnamed" | "protocol.branch_condition_repeated" | "protocol.signal_name_empty" | "protocol.signal_bit_taken" | "protocol.signal_name_duplicate" | "protocol.signal_role_taken" | "protocol.robot_role_not_error" | "protocol.role_needs_state_mirror" | "protocol.role_needs_fault" | "protocol.door_does_more" | "protocol.door_needs_one_pass" | "protocol.pass_only_for_door" | "protocol.standard_readonly" | "protocol.standard_undeletable" | "protocol.already_head" | "protocol.referenced" | "background.dxf_unreadable" | "background.drawing_empty" | "background.image_unreadable" | "background.image_empty" | "background.staged_import_gone" | "background.source_missing" | "background.duplicate_publish" | "background.version_pinned" | "background.newest_in_use" | "background.assets_missing" | "background.already_newest" | "background.nothing_to_render" | "background.referenced" | "overlay.live_solution" | "overlay.retired_solution" | "overlay.wait_models_on_other_zone" | "overlay.comm_id_too_long" | "overlay.curve_invalid" | "overlay.curve_detached" | "overlay.curve_crosses_itself" | "overlay.unit_not_registered" | "solution.live_owns_no_simulators" | "solution.live_gate_on_record" | "solution.fleet_address_unknown" | "solution.order_sim_address_unknown" | "solution.map_version_not_published" | "solution.stop_before_fleet_change" | "solution.live_definition_frozen" | "solution.retired_read_only" | "solution.profile_frozen" | "solution.assignment_not_instance" | "solution.assignment_other_model" | "solution.not_running_no_sync" | "solution.fleet_sync_failed" | "solution.no_fleet_configured" | "solution.not_in_simulation_no_sync" | "solution.no_order_simulator_configured" | "solution.order_sim_sync_failed" | "solution.delete_running" | "solution.delete_live" | "solution.already_running" | "solution.retired_cannot_start" | "solution.live_profile_needs_promotion" | "solution.started_fleet_failed" | "solution.started_scenario_failed" | "solution.stopping_scenario_failed" | "solution.not_stopping" | "solution.profile_change_while_active" | "solution.already_live" | "solution.running_before_promote" | "solution.current_live_running" | "solution.policy_unknown_keys" | "solution.policy_out_of_range" | "solution.policy_low_soc_not_below_target" | "solution.policy_invalid" | "override.robot_unknown" | "override.live_only" | "override.fleet_state_unknown" | "fleet_missing" | "fleet_live_reserved" | "fleet_serving" | "fleet_same_host" | "fleet_used_alone" | "fleet_in_pair_alone" | "fleet_in_other_pair" | "fleet_pair_main" | "fleet_not_ready" | "robot_counters_unsupported" | "robot_counters_no_fleet" | "robot_counters_not_connected" | "robot_counters_no_copy" | "robot_counters_not_restorable" | "robot_counters_restore_target_unsupported" | "robot_counters_copy_stale" | "robot_counters_row_refused" | "robot_counters_failed" | "robot_counters_answer_mismatch" | "robot_counters_request_outdated" | "robot_counters_wrong_controller" | "gate.policy_invalid" | "gate.policy_unknown_keys" | "gate.node_pairs_unsettled" | "gate.node_pairs_held" | "gate.wait_nodes_short_for_model" | "gate.payload_weight_missing" | "gate.payloads_not_declared" | "gate.payload_size_missing" | "gate.model_stance_missing" | "gate.no_carrying_model" | "gate.job_templates_without_steps" | "gate.job_templates_unusable_steps" | "gate.live_fleet_inherited" | "gate.live_fleet_default" | "gate.live_fleet_missing" | "gate.live_fleet_missing_inherited" | "gate.live_fleet_reserved" | "gate.recorded_ports_changed" | "gate.recorded_ports_unknown" | "gate.no_doors" | "gate.no_door_passers" | "gate.doors_misdrawn" | "gate.door_links_unlimited" | "gate.door_size_missing" | "gate.doors_too_narrow" | "gate.door_leaf_reaches" | "gate.node_pair_held" | "gate.and_more" | "gate.loaded_model" | "gate.overlay_unchecked" | "gate.no_dimensions" | "gate.no_robots" | "gate.too_few_nodes" | "gate.too_few_chargers" | "gate.no_driving_model" | "gate.deviation_limits_missing" | "gate.no_swap_station" | "gate.model_cycle_missing" | "gate.station_spares_missing" | "gate.unnamed_swap_station" | "gate.too_few_spare_batteries" | "gate.policy_unread" | "gate.payloads_gone" | "gate.payloads_uncarried" | "gate.payload_no_forklift" | "gate.payload_no_slot" | "gate.payload_handling_missing" | "gate.too_few_wait_nodes" | "gate.links_duplicated" | "gate.links_zero_speed" | "gate.links_crossing" | "gate.ports_unreachable" | "gate.port_node_off" | "gate.port_no_inbound" | "gate.docks_wrong" | "gate.dock_wrong" | "gate.dock_not_marked" | "gate.dock_rotation_allowed" | "gate.dock_not_dead_end" | "gate.dock_not_precise" | "gate.dock_curved" | "gate.dock_entry_short" | "gate.dock_radii_overlap" | "gate.dock_heading_differs" | "gate.dock_offset_missing" | "gate.ports_without_protocol" | "gate.ports_unwitnessed" | "gate.targets_unresolved" | "gate.targets_unresolved_ids" | "gate.job_template_step" | "gate.curves_too_tight" | "gate.curve_min_radius" | "gate.walls_unreadable" | "gate.links_through_walls" | "gate.link_walls" | "gate.links_parallel_close" | "gate.two_way_shapes_differ" | "gate.two_way_narrow" | "gate.two_way_width_unknown" | "gate.drive_missing" | "gate.turning_radius_missing" | "gate.turns_too_tight" | "gate.tight_turn" | "gate.door_narrow" | "gate.door_leaf_node" | "gate.overlay_not_object" | "gate.placement_units_missing" | "gate.protocol_bodies_missing" | "gate.rf_ports_unaddressed" | "gate.ports_without_node" | "gate.world_ir_invalid" | "gate.route_disconnected" | "gate.nodes_isolated" | "gate.nodes_no_exit" | "gate.nodes_no_entry" | "gate.nodes_cut_off" | "gate.background_not_pinned" | "gate.background_not_published" | "gate.overlay_missing" | "gate.overlay_invalid" | "gate.rollback_pack_unrecorded" | "gate.rollback_pack_unusable" | "gate.no_engine" | "gate.pins_unresolved" | "gate.port_removed";
+        MessageCode: "live_needs_world_pack" | "rollback_pack_missing" | "rollback_pack_mismatch" | "changed_while_promoting" | "simulation_not_draft" | "solution.simulators_missing" | "solution.order_simulator_missing" | "solution.robot_simulator_missing" | "resource.not_found" | "resource.changed" | "record.duplicate" | "record.reference_invalid" | "record.check_violated" | "equipment_type.name_taken" | "organization.code_taken" | "organization.name_taken" | "payload_tag.name_taken" | "payload.name_taken" | "protocol.name_taken" | "payload_instance.serial_taken" | "robot_instance.serial_taken" | "sw_package.name_taken" | "release.version_taken" | "release.os_registered" | "release.build_registered" | "user.username_taken" | "sw_instance.agent_registered" | "sw_instance.duplicate_on_host" | "fleet_pair.name_taken" | "fleet_pair.install_paired" | "solution.live_exists" | "simulation.job_already_active" | "release.installed" | "sw_package.has_releases" | "sw_instance.hosts_installs" | "sw_instance.used_by_solution" | "sw_instance.in_fleet_pair" | "equipment.has_install" | "robot_instance.has_install" | "auth.invalid_credentials" | "auth.user_gone" | "auth.account_disabled" | "account.locked" | "account.locked_after_failures" | "user.username_reserved" | "user.password_too_short" | "user.password_too_long" | "user.lock_self" | "user.delete_self" | "user.last_administrator_role" | "user.last_administrator_delete" | "permission.user_management" | "permission.assign_role" | "permission.edit_account" | "permission.set_password" | "permission.lock_account" | "permission.delete_account" | "permission.promotion" | "permission.software_install" | "permission.software_register" | "permission.force_stop" | "permission.master_write" | "permission.confirm_stop" | "permission.solution_operate" | "permission.override_write" | "permission.simulation" | "permission.part_replacement" | "permission.factory_baseline" | "permission.counters_restore" | "agent.no_scan_target" | "agent.scan_target_invalid" | "agent.cloned" | "agent.no_build_for_os" | "agent.enrolled_here_before" | "agent.enrolled_elsewhere" | "agent.unaddressable" | "agent.unreachable" | "agent.describe_refused" | "agent.cloned_identity" | "agent.already_this_row" | "agent.identity_taken" | "agent.row_not_host_agent" | "agent.other_os" | "sw_instance.no_host_agent" | "sw_instance.no_build_for_os" | "sw_instance.staging_broke_off" | "sw_instance.install_broke_off" | "sw_instance.staging_silent" | "sw_instance.install_silent" | "sw_instance.stage_refused" | "sw_instance.staging_failed" | "sw_instance.install_refused" | "sw_instance.install_unconfirmed" | "sw_instance.install_failed" | "sw_instance.install_failed_unexplained" | "sw_instance.nothing_requested" | "sw_instance.nothing_stopped" | "sw_instance.nothing_installed" | "sw_instance.call_refused" | "sw_instance.control_refused" | "sw_instance.control_refused_unexplained" | "sw_instance.force_stop_bound" | "sw_instance.force_stop_failed" | "sw_instance.force_stop_failed_unexplained" | "sw_instance.host_address_spaces" | "sw_instance.service_url_scheme" | "sw_instance.console_url_scheme" | "sw_update.retry_not_failed" | "sw_update.cancel_not_allowed" | "release.pinned" | "release.no_build_for_os" | "release.no_builds" | "release.hash_mismatch" | "release.signature_invalid" | "sw_instance.not_registered" | "fleet_pair.unnameable" | "fleet_pair.main_password_masked" | "fleet_pair.backup_password_masked" | "fleet_pair.database_changed" | "fleet_pair.lease_held" | "fleet_pair.used_by_solution" | "equipment_type.system_keeps_kind" | "equipment_type.system_undeletable" | "equipment_type.in_use" | "equipment.ports_wired" | "equipment.port_comm_id_too_long" | "equipment.port_protocol_missing" | "equipment.port_protocol_other_organization" | "equipment.port_stage_out_of_range" | "equipment.kind_mismatch" | "equipment.placed" | "equipment.real_to_generic" | "payload_instance.real_to_generic" | "robot_instance.real_to_generic" | "batch.serials_taken" | "job_template.pinned" | "job_template.already_head" | "work_instruction.pinned" | "work_instruction.already_head" | "work_instruction.snapshot_unreadable" | "organization.referenced" | "payload_instance.type_not_tracked" | "payload_instance.already_this_type" | "payload_instance.target_not_tracked" | "payload_instance.type_changes_by_swap" | "payload_tag.in_use" | "payload.cog_above_height" | "payload.tags_missing" | "payload.name_held_by_live" | "payload.system_undeletable" | "payload.in_use_by_units" | "payload.declared_by_solutions" | "robot_instance.already_this_model" | "robot_instance.kind_mismatch" | "robot_instance.updates_unfinished" | "robot_instance.counters_refused" | "robot_model.body_mass_not_positive" | "robot_model.slot_payloads_missing" | "robot_model.system_undeletable" | "robot_model.in_use" | "robot_model.assigned" | "robot_model.settings_refused" | "robot_model.heading_deviation_within_departure" | "settings.prefix_too_long" | "protocol.medium_none_with_signals" | "protocol.run_too_long" | "protocol.stage_name_empty" | "protocol.stage_expect_on_and_off" | "protocol.action_order" | "protocol.transfer_done_early" | "protocol.move_and_charge" | "protocol.disconnect_unconnected" | "protocol.transfer_unawaited" | "protocol.charge_left_connected" | "protocol.charge_needs_charging_role" | "protocol.shared_stage_action" | "protocol.needs_material_role" | "protocol.branch_no_condition" | "protocol.branch_no_stages" | "protocol.branch_first_stage_expect" | "protocol.branch_material_unnamed" | "protocol.branch_condition_repeated" | "protocol.signal_name_empty" | "protocol.signal_bit_taken" | "protocol.signal_name_duplicate" | "protocol.signal_role_taken" | "protocol.robot_role_not_error" | "protocol.role_needs_state_mirror" | "protocol.role_needs_fault" | "protocol.door_does_more" | "protocol.door_needs_one_pass" | "protocol.pass_only_for_door" | "protocol.standard_readonly" | "protocol.standard_undeletable" | "protocol.already_head" | "protocol.referenced" | "background.dxf_unreadable" | "background.drawing_empty" | "background.image_unreadable" | "background.image_empty" | "background.staged_import_gone" | "background.source_missing" | "background.duplicate_publish" | "background.version_pinned" | "background.newest_in_use" | "background.assets_missing" | "background.already_newest" | "background.nothing_to_render" | "background.referenced" | "overlay.live_solution" | "overlay.retired_solution" | "overlay.wait_models_on_other_zone" | "overlay.comm_id_too_long" | "overlay.curve_invalid" | "overlay.curve_detached" | "overlay.curve_crosses_itself" | "overlay.unit_not_registered" | "solution.live_owns_no_simulators" | "solution.live_gate_on_record" | "solution.fleet_address_unknown" | "solution.order_sim_address_unknown" | "solution.map_version_not_published" | "solution.stop_before_fleet_change" | "solution.live_definition_frozen" | "solution.retired_read_only" | "solution.profile_frozen" | "solution.assignment_not_instance" | "solution.assignment_other_model" | "solution.not_running_no_sync" | "solution.fleet_sync_failed" | "solution.no_fleet_configured" | "solution.not_in_simulation_no_sync" | "solution.no_order_simulator_configured" | "solution.order_sim_sync_failed" | "solution.delete_running" | "solution.delete_live" | "solution.already_running" | "solution.retired_cannot_start" | "solution.live_profile_needs_promotion" | "solution.started_fleet_failed" | "solution.started_scenario_failed" | "solution.stopping_scenario_failed" | "solution.not_stopping" | "solution.profile_change_while_active" | "solution.already_live" | "solution.running_before_promote" | "solution.current_live_running" | "solution.policy_unknown_keys" | "solution.policy_out_of_range" | "solution.policy_low_soc_not_below_target" | "solution.policy_invalid" | "override.robot_unknown" | "override.live_only" | "override.fleet_state_unknown" | "fleet_missing" | "fleet_live_reserved" | "fleet_serving" | "fleet_same_host" | "fleet_used_alone" | "fleet_in_pair_alone" | "fleet_in_other_pair" | "fleet_pair_main" | "fleet_not_ready" | "robot_counters_unsupported" | "robot_counters_no_fleet" | "robot_counters_not_connected" | "robot_counters_no_copy" | "robot_counters_not_restorable" | "robot_counters_restore_target_unsupported" | "robot_counters_copy_stale" | "robot_counters_row_refused" | "robot_counters_failed" | "robot_counters_answer_mismatch" | "robot_counters_request_outdated" | "robot_counters_wrong_controller" | "gate.policy_invalid" | "gate.policy_unknown_keys" | "gate.node_pairs_unsettled" | "gate.node_pairs_held" | "gate.wait_nodes_short_for_model" | "gate.payload_weight_missing" | "gate.payloads_not_declared" | "gate.payload_size_missing" | "gate.model_stance_missing" | "gate.no_carrying_model" | "gate.job_templates_without_steps" | "gate.job_templates_unusable_steps" | "gate.live_fleet_inherited" | "gate.live_fleet_default" | "gate.live_fleet_missing" | "gate.live_fleet_missing_inherited" | "gate.live_fleet_reserved" | "gate.recorded_ports_changed" | "gate.recorded_ports_unknown" | "gate.no_doors" | "gate.no_door_passers" | "gate.doors_misdrawn" | "gate.door_links_unlimited" | "gate.door_size_missing" | "gate.doors_too_narrow" | "gate.door_leaf_reaches" | "gate.node_pair_held" | "gate.and_more" | "gate.loaded_model" | "gate.overlay_unchecked" | "gate.no_dimensions" | "gate.no_robots" | "gate.too_few_nodes" | "gate.too_few_chargers" | "gate.no_driving_model" | "gate.deviation_limits_missing" | "gate.no_swap_station" | "gate.model_cycle_missing" | "gate.station_spares_missing" | "gate.unnamed_swap_station" | "gate.too_few_spare_batteries" | "gate.policy_unread" | "gate.payloads_gone" | "gate.payloads_uncarried" | "gate.payload_no_forklift" | "gate.payload_no_slot" | "gate.payload_handling_missing" | "gate.too_few_wait_nodes" | "gate.links_duplicated" | "gate.links_zero_speed" | "gate.links_crossing" | "gate.ports_unreachable" | "gate.port_node_off" | "gate.port_no_inbound" | "gate.docks_wrong" | "gate.dock_wrong" | "gate.dock_not_marked" | "gate.dock_rotation_allowed" | "gate.dock_not_dead_end" | "gate.dock_not_precise" | "gate.dock_curved" | "gate.dock_entry_short" | "gate.dock_radii_overlap" | "gate.dock_heading_differs" | "gate.dock_offset_missing" | "gate.ports_without_protocol" | "gate.ports_unwitnessed" | "gate.targets_unresolved" | "gate.targets_unresolved_ids" | "gate.job_template_step" | "gate.curves_too_tight" | "gate.curve_min_radius" | "gate.walls_unreadable" | "gate.links_through_walls" | "gate.link_walls" | "gate.links_parallel_close" | "gate.two_way_shapes_differ" | "gate.two_way_narrow" | "gate.two_way_width_unknown" | "gate.drive_missing" | "gate.turning_radius_missing" | "gate.turns_too_tight" | "gate.tight_turn" | "gate.door_narrow" | "gate.door_leaf_node" | "gate.overlay_not_object" | "gate.placement_units_missing" | "gate.protocol_bodies_missing" | "gate.rf_ports_unaddressed" | "gate.ports_without_node" | "gate.world_ir_invalid" | "gate.route_disconnected" | "gate.nodes_isolated" | "gate.nodes_no_exit" | "gate.nodes_no_entry" | "gate.nodes_cut_off" | "gate.background_not_pinned" | "gate.background_not_published" | "gate.overlay_missing" | "gate.overlay_invalid" | "gate.rollback_pack_unrecorded" | "gate.rollback_pack_unusable" | "gate.no_engine" | "gate.pins_unresolved" | "gate.port_removed";
+        /**
+         * @description The settings by group. A group is taken or refused whole; of the alarms, each
+         *     code is a group of its own.
+         */
+        ModelSettings: {
+            /** @default null */
+            after_charge: null | components["schemas"]["AfterChargeSettings"];
+            /** @default null */
+            alarms: null | components["schemas"]["AlarmSettings"];
+            /** @default null */
+            battery_temperature: null | components["schemas"]["BatteryTemperature"];
+            /** @default null */
+            braking: null | components["schemas"]["BrakingSettings"];
+            /** @default null */
+            docking: null | components["schemas"]["DockingSettings"];
+            /** @default null */
+            faces: null | components["schemas"]["Faces"];
+            /** @default null */
+            fork: null | components["schemas"]["ForkSettings"];
+            /** @default null */
+            panel: null | components["schemas"]["PanelSettings"];
+            /** @default null */
+            precise_drive: null | components["schemas"]["PreciseDriveSettings"];
+            /** @default null */
+            start_up: null | components["schemas"]["StartUpSettings"];
+            /** @default null */
+            start_warning: null | components["schemas"]["StartWarningSettings"];
+        };
+        /** @description One setting refused, as a console words it. */
+        NamedRefusal: {
+            /** @description The alarm code, for a value of one code's. */
+            code?: string | null;
+            /** @description The setting as whoever refused it wrote it: what to show for `unknown`. */
+            name: string;
+            path: components["schemas"]["SettingPath"];
+            reason: components["schemas"]["SettingRefusalReason"];
+        };
         /**
          * @description Where the console reaches a solution's order simulator
          *     (`GET /solutions/{id}/order-sim-console`).
@@ -1483,6 +1674,15 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        /** @description The robot's own panel. */
+        PanelSettings: {
+            /**
+             * Format: int32
+             * @description A press of the reset button this long asks for a system reset.
+             * @default null
+             */
+            long_press_ms: number | null;
         };
         /**
          * @description The counters of one part now fitted, under its configured name and its
@@ -1757,6 +1957,49 @@ export interface components {
             timeout_overrides?: {
                 [key: string]: number;
             };
+        };
+        /** @description How the robot drives a leg with a held heading. See ADR-089. */
+        PreciseDriveSettings: {
+            /**
+             * Format: int32
+             * @default null
+             */
+            align_urad: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            approach_zone_mm: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            arrive_offset_um: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            creep_mmps: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            depart_urad: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            node_stop_um: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            settle_mmps: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            stop_um: number | null;
         };
         /**
          * @description `POST /solutions/{id}/promote` outcome. `promoted: false` means the gate
@@ -2346,6 +2589,38 @@ export interface components {
              */
             width_mm?: number | null;
         };
+        /**
+         * @description What a robot model sets on its robots, and what it may set. Every number is in the
+         *     unit its name ends in.
+         */
+        RobotModelSettings: {
+            /**
+             * @description What a robot runs by where its file says nothing either. A value not there has no
+             *     default: the file always holds it, or without it the robot does not check.
+             */
+            defaults: components["schemas"]["ModelSettings"];
+            /**
+             * @description The numbers a value may be set to, both ends included. The values with no limit
+             *     here are the ones that are not numbers.
+             */
+            limits: components["schemas"]["SettingLimit"][];
+            /** Format: uuid */
+            robot_model_id: string;
+            /**
+             * @description A value not there is one the model does not set: the robot runs by its own
+             *     file's.
+             */
+            settings: components["schemas"]["ModelSettings"];
+            /**
+             * Format: date-time
+             * @description The model's version, which its own save shares.
+             */
+            updated_at: string;
+        };
+        /** @description The answer (422) for settings that cannot be set: every one of them, and why. */
+        RobotModelSettingsRefused: components["schemas"]["ErrorBody"] & {
+            refused: components["schemas"]["NamedRefusal"][];
+        };
         /** @description Scan request. Empty fields fall back to the environment defaults. */
         ScanRequest: {
             /**
@@ -2492,6 +2767,23 @@ export interface components {
             value: unknown;
         };
         /**
+         * @description The numbers a value may be set to by a fleet, both ends included. A robot's own
+         *     file may hold a value outside them.
+         */
+        SettingLimit: {
+            /** Format: int64 */
+            max: number;
+            /** Format: int64 */
+            min: number;
+            /** @description Where the value sits, as [`ModelSettings`] is written: `group.value`. */
+            path: components["schemas"]["SettingPath"];
+        };
+        /**
+         * @description Where a robot model's setting sits: `group.value`, a group, `drive` for the drive settings, `settings` for all of them, `unknown` for one this server does not know. A value of one alarm code's is under `alarms.codes`.
+         * @enum {string}
+         */
+        SettingPath: "start_warning.standstill_ms" | "start_warning.warning_ms" | "start_up.block_work_until_tested" | "start_up.first_pose_timeout_ms" | "after_charge.contactor" | "after_charge.steer" | "after_charge.every_charges" | "docking.position_um" | "docking.heading_urad" | "fork.leave" | "fork.leave.within_mm" | "fork.wait_ms" | "fork.under_mm" | "fork.over_mm" | "panel.long_press_ms" | "battery_temperature.warning_c" | "battery_temperature.danger_c" | "battery_temperature.emergency_c" | "battery_temperature.low_c" | "alarms.codes" | "alarms.codes.grade" | "alarms.codes.debounce_ms" | "alarms.codes.stop" | "alarms.codes.resume_hold_ms" | "alarms.codes.slow_permille" | "alarms.codes.blocks_work" | "alarms.resume_hold_ms" | "faces.transfer_mrad" | "faces.charge_mrad" | "braking.without_regen" | "precise_drive.align_urad" | "precise_drive.depart_urad" | "precise_drive.approach_zone_mm" | "precise_drive.creep_mmps" | "precise_drive.settle_mmps" | "precise_drive.stop_um" | "precise_drive.node_stop_um" | "precise_drive.arrive_offset_um" | "start_warning" | "start_up" | "after_charge" | "docking" | "fork" | "panel" | "battery_temperature" | "alarms" | "faces" | "braking" | "precise_drive" | "drive" | "settings" | "unknown";
+        /**
          * @description The accepted range of a whole-number setting, and what the server runs with
          *     when neither its host nor an administrator set one.
          */
@@ -2512,6 +2804,11 @@ export interface components {
              */
             min: number;
         };
+        /**
+         * @description Why a setting is refused; `unknown` for a reason this server does not know.
+         * @enum {string}
+         */
+        SettingRefusalReason: "not_fitted" | "out_of_range" | "conflicts" | "stop_lowered" | "safety_bound" | "unknown_alarm" | "unsupported" | "unknown";
         /** @description An equipment placement of the solution's overlay. */
         SheetEquipment: {
             enabled: boolean;
@@ -2959,6 +3256,35 @@ export interface components {
          * @enum {string}
          */
         StageAction: "dock" | "transfer" | "transfer_done" | "charge_connect" | "charge_disconnect" | "undock" | "pass";
+        /** @description What a robot does as it starts up. */
+        StartUpSettings: {
+            /**
+             * @description Refuse new work until the brake release test is confirmed.
+             * @default null
+             */
+            block_work_until_tested: boolean | null;
+            /**
+             * Format: int32
+             * @description How long it may look for its first pose before it raises an alarm.
+             * @default null
+             */
+            first_pose_timeout_ms: number | null;
+        };
+        /** @description The warning before an automatic start. */
+        StartWarningSettings: {
+            /**
+             * Format: int32
+             * @description A standstill longer than this is warned before the start.
+             * @default null
+             */
+            standstill_ms: number | null;
+            /**
+             * Format: int32
+             * @description How long the robot warns and holds still.
+             * @default null
+             */
+            warning_ms: number | null;
+        };
         /** @description Step input. The server assigns `sequence` from the array order (0-based). */
         StepInput: {
             parameters: unknown;
@@ -3701,8 +4027,9 @@ export interface components {
         };
         /**
          * @description Body of `POST /robot-models` and of `PUT /robot-models/{id}`, which replaces the
-         *     whole row. Sizes and the turning radius are positive mm; `max_payload_kg` is
-         *     non-negative.
+         *     whole row but for the settings the model sets on its robots
+         *     (`/robot-models/{id}/robot-settings`). Sizes and the turning radius are positive mm;
+         *     `max_payload_kg` is non-negative.
          */
         UpsertRobotModel: {
             battery?: string | null;
@@ -3800,6 +4127,11 @@ export interface components {
             turning_radius_mm?: number | null;
             /** Format: int32 */
             width_mm?: number | null;
+        };
+        /** @description Body of `PUT /robot-models/{id}/robot-settings`, which replaces them all. */
+        UpsertRobotModelSettings: {
+            /** @description Read value by value, so every one that is wrong is named. */
+            settings: components["schemas"]["ModelSettings"];
         };
         /**
          * @description Body of `POST /simulation-jobs/{id}/reservations` and of

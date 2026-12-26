@@ -1429,6 +1429,49 @@ fn work_into_a_dock_passes_over_a_robot_that_cannot_drive_it() {
     assert!(decision.dispatches.iter().all(|d| d.robot_id == front));
 }
 
+/// The fleet assigns a dock by the faces the robot announced last: a robot whose faces
+/// were set anew gets the work it could not do before, and no more of the work it could.
+#[test]
+fn work_into_a_dock_follows_the_faces_a_robot_announces_anew() {
+    use probe_host_interface::HostStepKind::Pick;
+    let (near, far) = (Uuid::new_v4(), Uuid::new_v4());
+    let goes_to = |faces: [&[i32]; 2]| {
+        let mut core = core_at_dock();
+        steps_order(&mut core, "MES-DOCK", vec![(Pick, "P-DOCK")]);
+        // Neither faces the dock until `near` and `far` announce `faces`.
+        let before = [
+            docking_loader(near, 19.0, &[3142]),
+            docking_loader(far, 0.0, &[1571]),
+            // Fits the dock, so the order is taken, but is out of service.
+            RobotInput {
+                silent: true,
+                ..docking_loader(Uuid::new_v4(), 5.0, &[])
+            },
+        ];
+        for _ in 0..3 {
+            let decision = core.begin_tick(&before);
+            assert!(decision.dispatches.is_empty(), "no robot fits the dock");
+            core.finish_tick();
+        }
+        let mut after = before;
+        after[0] = docking_loader(near, 19.0, faces[0]);
+        after[1] = docking_loader(far, 0.0, faces[1]);
+        for robot in &mut after[..2] {
+            robot.handover.announcement += 1;
+        }
+        for _ in 0..4 {
+            let decision = core.begin_tick(&after);
+            if let Some(sent) = decision.dispatches.first() {
+                return Some(sent.robot_id);
+            }
+            core.finish_tick();
+        }
+        None
+    };
+    assert_eq!(goes_to([&[0], &[1571]]), Some(near));
+    assert_eq!(goes_to([&[3142], &[0, 1571]]), Some(far));
+}
+
 /// A transport naming a type the solution does not declare is refused; with
 /// no declaration sent, payload types are not judged and it is taken.
 #[test]

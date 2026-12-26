@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::handover::DeviationLimits;
 use crate::state::AlarmGrade;
 
+pub mod names;
+
 /// Why a setting is refused: the closed list of words a [`SettingRefused`] carries.
 pub mod refusal {
     /// The device it needs is not fitted.
@@ -30,7 +32,8 @@ pub mod refusal {
     pub const SAFETY_BOUND: &str = "safety_bound";
     /// The robot's catalog has no such alarm.
     pub const UNKNOWN_ALARM: &str = "unknown_alarm";
-    /// The robot's software does not take it yet.
+    /// The software that reads it does not take it: a robot that does not run by it
+    /// yet, or a server that has no such setting.
     pub const UNSUPPORTED: &str = "unsupported";
 
     /// Every word.
@@ -48,8 +51,10 @@ pub mod refusal {
 /// The numbers a value may be set to by a fleet, both ends included. A robot's own
 /// file may hold a value outside them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SettingLimit {
     /// Where the value sits, as [`ModelSettings`] is written: `group.value`.
+    #[cfg_attr(feature = "openapi", schema(value_type = names::SettingPath))]
     pub path: &'static str,
     pub min: i64,
     pub max: i64,
@@ -148,10 +153,72 @@ pub mod limits {
     pub const FACES_MAX: usize = 8;
 }
 
+/// What a robot runs by for each value its model's file leaves out, in the settings'
+/// own shape. Left `None`: the docking tolerance, for which no value is no check, and
+/// the fork's waiting time and room at the load, which the file always holds. The
+/// alarms' values are each code's own in the robot's catalog, but for the resume hold
+/// they share.
+#[must_use]
+pub fn defaults() -> ModelSettings {
+    ModelSettings {
+        start_warning: Some(StartWarningSettings {
+            standstill_ms: Some(10_000),
+            warning_ms: Some(2_000),
+        }),
+        start_up: Some(StartUpSettings {
+            block_work_until_tested: Some(false),
+            first_pose_timeout_ms: Some(180_000),
+        }),
+        after_charge: Some(AfterChargeSettings {
+            contactor: Some(false),
+            steer: Some(false),
+            every_charges: Some(1),
+        }),
+        docking: None,
+        fork: Some(ForkSettings {
+            leave: Some(ForkLeave::AtOnce),
+            wait_ms: None,
+            under_mm: None,
+            over_mm: None,
+        }),
+        panel: Some(PanelSettings {
+            long_press_ms: Some(10_000),
+        }),
+        battery_temperature: Some(BatteryTemperature {
+            warning_c: 50,
+            danger_c: 55,
+            emergency_c: 60,
+            low_c: -10,
+        }),
+        alarms: Some(AlarmSettings {
+            codes: Vec::new(),
+            resume_hold_ms: Some(3_000),
+        }),
+        faces: Some(Faces {
+            transfer_mrad: Some(vec![0]),
+            charge_mrad: Some(vec![0]),
+        }),
+        braking: Some(BrakingSettings {
+            without_regen: Some(false),
+        }),
+        precise_drive: Some(PreciseDriveSettings {
+            align_urad: Some(8_727),
+            depart_urad: Some(87_266),
+            approach_zone_mm: Some(250),
+            creep_mmps: Some(50),
+            settle_mmps: Some(10),
+            stop_um: Some(2_000),
+            node_stop_um: Some(10_000),
+            arrive_offset_um: Some(5_000),
+        }),
+    }
+}
+
 /// The settings by group. A group is taken or refused whole; of the alarms, each
 /// code is a group of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ModelSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_warning: Option<StartWarningSettings>,
@@ -180,6 +247,7 @@ pub struct ModelSettings {
 /// The warning before an automatic start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StartWarningSettings {
     /// A standstill longer than this is warned before the start.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,6 +260,7 @@ pub struct StartWarningSettings {
 /// What a robot does as it starts up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct StartUpSettings {
     /// Refuse new work until the brake release test is confirmed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,6 +273,7 @@ pub struct StartUpSettings {
 /// What a robot checks of itself after a charge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AfterChargeSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contactor: Option<bool>,
@@ -218,6 +288,7 @@ pub struct AfterChargeSettings {
 /// the port sets no tolerance of its own. One pair: neither is set alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct DockingSettings {
     pub position_um: u32,
     pub heading_urad: u32,
@@ -226,6 +297,7 @@ pub struct DockingSettings {
 /// When a fork robot drives in from the entry node, and its room at the load.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ForkSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leave: Option<ForkLeave>,
@@ -244,6 +316,7 @@ pub struct ForkSettings {
 /// [`ForkSettings::leave`] is the file's word, which may be to wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum ForkLeave {
     /// Once the lift is this close to its height, mm.
     WithinMm(u32),
@@ -254,6 +327,7 @@ pub enum ForkLeave {
 /// The robot's own panel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PanelSettings {
     /// A press of the reset button this long asks for a system reset.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -264,6 +338,7 @@ pub struct PanelSettings {
 /// held in order, and one alone would be ordered against the file's others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct BatteryTemperature {
     pub warning_c: i32,
     pub danger_c: i32,
@@ -274,6 +349,7 @@ pub struct BatteryTemperature {
 /// How a robot grades its alarms.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AlarmSettings {
     /// Sorted by code, each code once.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -287,6 +363,7 @@ pub struct AlarmSettings {
 /// One alarm code's settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AlarmSetting {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -308,6 +385,7 @@ pub struct AlarmSetting {
 /// How a pausing alarm brings the robot to rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum AlarmStop {
     Decelerate,
     Immediate,
@@ -318,6 +396,7 @@ pub enum AlarmStop {
 /// no angle is refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Faces {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_mrad: Option<Vec<i32>>,
@@ -328,6 +407,7 @@ pub struct Faces {
 /// How the model brakes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct BrakingSettings {
     /// It slows without giving power back to the battery.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -337,6 +417,7 @@ pub struct BrakingSettings {
 /// How the robot drives a leg with a held heading. See ADR-089.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PreciseDriveSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align_urad: Option<u32>,
@@ -385,6 +466,7 @@ pub struct SettingWaiting {
 /// What a setting waits for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub enum SettingWait {
     /// The robot stands with no work.
     Standing,
