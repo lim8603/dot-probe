@@ -1053,7 +1053,8 @@ impl RobotProcess {
     where
         D: Connectable + probe_device::SystemPanelPort + Send + 'static,
     {
-        let inputs = self.safety_inputs()?;
+        // Checked before the panel is noted as fitted, which a refusal would leave so.
+        let inputs = self.assembling()?;
         if !inputs.fit_panel() {
             return Err(RuntimeError::DeviceFeed(
                 "a system panel is already attached".into(),
@@ -1095,7 +1096,9 @@ impl RobotProcess {
     fn switch_publisher<D: OperatingSwitchPort>(
         &mut self,
     ) -> Result<impl FnMut(&mut D) + Send + 'static, RuntimeError> {
-        let inputs = self.safety_inputs()?;
+        // Checked before the switch is noted as fitted: a refusal would leave the mode
+        // unknown for good, for a switch nobody reads.
+        let inputs = self.assembling()?;
         if !inputs.fit_switch() {
             return Err(RuntimeError::DeviceFeed(
                 "an operating switch is already attached".into(),
@@ -1749,6 +1752,43 @@ mod tests {
         // Let threads warm up
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
+        process.shutdown().await.unwrap();
+    }
+
+    /// A switch or a panel refused for coming after `Initialize` leaves the robot as one
+    /// without it: its mode is known and its software switch still turns.
+    #[tokio::test]
+    async fn a_switch_refused_after_start_up_leaves_the_mode_known() {
+        use probe_robot::RobotModeState;
+
+        let mut process = RobotProcess::spawn(
+            test_process_config(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+        );
+        process
+            .send_command(ControlCommand::Initialize)
+            .await
+            .unwrap();
+        let switch = TestSwitch {
+            inner: probe_device::StubOperatingSwitch::new("mode", None),
+            turned: std::sync::Arc::default(),
+            silent: std::sync::Arc::default(),
+            connected: false,
+        };
+        assert!(process.attach_operating_switch(switch, bms_task()).is_err());
+        let panel = TestPanel {
+            inner: probe_device::StubSystemPanel::new("panel", None),
+            button: TestButton::default(),
+            connected: false,
+        };
+        assert!(process.attach_system_panel(panel, bms_task()).is_err());
+
+        let inputs = process.safety_inputs().unwrap();
+        assert!(inputs.fit_panel(), "no panel is fitted");
+        assert_eq!(inputs.operating_mode(), RobotModeState::Automatic);
+        assert!(inputs.set_software_switch(probe_device::SwitchPosition::Manual));
         process.shutdown().await.unwrap();
     }
 
