@@ -20,17 +20,17 @@
 //! - What must outlive the program reaches the disk a step after it was handed over.
 //! - A cancel ends the task once the robot has slowed to a stand.
 //!
-//! With its key on manual it keeps its path and stands on it, as the robot's runtime does
-//! (`probe_robot::RobotRuntime`), wherever a person drives it meanwhile: the waypoints it
-//! comes by count as reached, and farther off the leg than its limits let it, the path
-//! fails and the robot stops until a person resets it, on manual already. Without limits,
-//! back on automatic, it goes straight to its next waypoint, as on a leg with no rule for
-//! its heading.
+//! With its key on manual it keeps its path and stands on it, wherever a person drives it
+//! meanwhile, and judges nothing. Back on automatic it looks for where it stands from the leg
+//! it was on to the end of what it was let drive, and goes on from there. Farther off that
+//! than it may stray it stands and says that it awaits a route, until the fleet calls its
+//! drive off or lets it drive to where it is. What it has driven already is not its way any
+//! more: others may be let onto it.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::handover::{AnnouncedLimits, BundleNotice, PATH_FAILED};
+use probe_fleet_interface::handover::{AnnouncedLimits, BundleNotice};
 use probe_fleet_interface::{
     CANCELLED, Capabilities, DeviationLimits, FleetInterfacePort, capability,
 };
@@ -53,7 +53,7 @@ use uuid::Uuid;
 
 use super::Log;
 use super::conduit::{ConduitPort, Message};
-use super::wire::{BenchRobot, STEP, Strays, Wire, step_by_hand};
+use super::wire::{BenchRobot, STEP, Strays, Wire, off_way, step_by_hand};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
 use crate::node_pairs::Footprint;
@@ -75,8 +75,9 @@ const LINK_LOST_AFTER: Duration = Duration::from_secs(3);
 /// How long a connection that fell silent still passes for one: two keep-alive periods.
 const SILENCE_NOTICED: Duration = Duration::from_secs(10);
 
-/// How near a waypoint counts as reached with a person driving, m.
-const REACHES: f64 = 0.1;
+/// How far from its path it still counts as on it where its model does not say, m: how near a
+/// node of a layout a robot counts as at it.
+const STRAYS: f64 = 0.2;
 
 /// What a scene sets of its robot.
 pub(super) struct OurSpec {
@@ -160,10 +161,8 @@ struct On {
     ready_at: Instant,
     duty: DutySample,
     drive: Option<Drive>,
-    /// How far it may stray from a leg (m), once the fleet has said.
+    /// How far it may stray from its path (m), once the fleet has said.
     may_stray: Option<f64>,
-    /// It strayed farther than that, and no person has reset it.
-    deviated: bool,
     /// Layouts on their way, with when they are in.
     fetching: Vec<(Instant, BundleRef)>,
     /// The last state sent on this connection, and when.
@@ -177,7 +176,7 @@ struct Drive {
     run: Run,
     id: Uuid,
     path: Vec<Waypoint>,
-    /// Where the leg it is on starts, m.
+    /// Where the path starts, m.
     from: (f64, f64),
     /// The waypoint it drives to.
     next: usize,
@@ -246,27 +245,6 @@ impl OurRobot {
         let mut body = self.body();
         body.note(&format!("goes off on its own: {strays:?}"));
         body.strays = strays;
-    }
-
-    /// Its key is turned to manual, or back to automatic.
-    pub(super) fn is_driven_by_hand(&self, by_hand: bool) {
-        let mut body = self.body();
-        body.note(&format!("has its key on manual: {by_hand}"));
-        body.on().duty.mode = if by_hand {
-            RobotModeState::Manual
-        } else {
-            RobotModeState::Automatic
-        };
-        body.driven_to = None;
-    }
-
-    /// The person who has it on manual drives it straight to `place`.
-    pub(super) fn is_driven_to(&self, place: (f64, f64)) {
-        let mut body = self.body();
-        let mode = body.on().duty.mode;
-        assert_eq!(mode, RobotModeState::Manual, "nobody drives it");
-        body.note(&format!("is driven by hand to {place:?}"));
-        body.driven_to = Some(place);
     }
 
     /// Its model says how far it may stray from its way. Before the fleet knows it.
@@ -420,6 +398,28 @@ impl BenchRobot for OurRobot {
         body.dials_at = body.seat.is_some().then(clock::now);
     }
 
+    fn is_driven_by_hand(&self, by_hand: bool) {
+        let mut body = self.body();
+        body.note(&format!("has its key on manual: {by_hand}"));
+        body.on().duty.mode = if by_hand {
+            RobotModeState::Manual
+        } else {
+            RobotModeState::Automatic
+        };
+        body.driven_to = None;
+        if !by_hand {
+            body.look_for_its_path();
+        }
+    }
+
+    fn is_driven_to(&self, place: (f64, f64)) {
+        let mut body = self.body();
+        let mode = body.on().duty.mode;
+        assert_eq!(mode, RobotModeState::Manual, "nobody drives it");
+        body.note(&format!("is driven by hand to {place:?}"));
+        body.driven_to = Some(place);
+    }
+
     fn standing(&self) -> (f64, f64) {
         let pose = self.body().pose;
         (pose.x, pose.y)
@@ -458,7 +458,6 @@ impl Body {
             },
             drive: None,
             may_stray: None,
-            deviated: false,
             fetching: Vec::new(),
             said: None,
             kept,
@@ -636,10 +635,8 @@ impl Body {
 
     fn standing_alarms(&self, more: &ActiveAlarms) -> ActiveAlarms {
         let mut alarms = *more;
-        let on = self.on.as_ref();
-        if on.is_some_and(|on| on.deviated) {
-            alarms.raise(codes::PATH_DEVIATION);
-        } else if on.is_some_and(|on| on.duty.fault == RobotFaultState::EmergencyStop) {
+        let fault = self.on.as_ref().map(|on| on.duty.fault);
+        if fault == Some(RobotFaultState::EmergencyStop) {
             alarms.raise(codes::ESTOP_REQUESTED);
         }
         alarms
@@ -781,6 +778,7 @@ impl Body {
                 }
                 RobotOrder::EmergencyStop => {
                     on.drive = None;
+                    on.duty.awaits_route = false;
                     on.duty.fault = RobotFaultState::EmergencyStop;
                     on.duty.run = RobotRunState::Idle;
                     on.duty.task = None;
@@ -801,6 +799,10 @@ impl Body {
                     }
                 }
             }
+        }
+        let on = self.on();
+        if on.duty.awaits_route && on.duty.mode.is_automatic() {
+            self.look_for_its_path();
         }
         for notice in &orders.fetch {
             self.fetch(notice);
@@ -881,18 +883,10 @@ impl Body {
         };
         let top = drive.cap.unwrap_or(SPEED).min(SPEED);
         if by_hand {
-            let to = drive
-                .path
-                .get(drive.next)
-                .filter(|_| drive.next < drive.limit);
-            if let Some(to) = to.filter(|to| (to.x - pose.x).hypot(to.y - pose.y) < REACHES) {
-                drive.from = (to.x, to.y);
-                drive.next += 1;
-            }
             drive.stopping = drive.stopping.map(|_| 0.0);
         }
         let may = match drive.stopping {
-            _ if by_hand => 0.0,
+            _ if by_hand || on.duty.awaits_route => 0.0,
             Some(left) => left.min(SPEED * STEP.as_secs_f64()),
             None if on.duty.held => 0.0,
             None => top * STEP.as_secs_f64(),
@@ -908,7 +902,6 @@ impl Body {
             if far <= left {
                 (pose.x, pose.y) = (to.x, to.y);
                 pose.theta = to.theta.unwrap_or(pose.theta);
-                drive.from = (to.x, to.y);
                 left -= far;
                 drive.next += 1;
             } else {
@@ -926,19 +919,11 @@ impl Body {
             far <= 0.0
         });
         let run = drive.run;
-        let leg = drive.path.get(drive.next).map(|to| (drive.from, to));
-        let off = leg.map_or(0.0, |(from, to)| {
-            off_leg((pose.x, pose.y), from, (to.x, to.y))
-        });
-        let deviated = on.may_stray.is_some_and(|may| off > may);
+        let stays = by_hand || on.duty.awaits_route;
         let ended = if stands == Some(true) {
-            Some(Err(CANCELLED))
-        } else if stands.is_some() {
-            None
-        } else if deviated {
-            Some(Err(PATH_FAILED))
-        } else if leg.is_none() {
-            Some(Ok(()))
+            Some(false)
+        } else if stands.is_none() && !stays && drive.next == drive.path.len() {
+            Some(true)
         } else {
             None
         };
@@ -949,24 +934,42 @@ impl Body {
         }
     }
 
-    /// Ends the drive of `run` as `done` says: driven to the end, or given up and why.
-    fn end_drive(&mut self, run: Run, done: Result<(), &str>) {
+    /// Back on automatic, takes up its path at the leg it stands on, the one it was driving
+    /// if that is one, or waits for a route from where it stands.
+    fn look_for_its_path(&mut self) {
+        let at = (self.pose.x, self.pose.y);
+        let on = self.on();
+        let may_stray = on.may_stray.unwrap_or(STRAYS);
+        let Some(drive) = &mut on.drive else { return };
+        let let_drive = drive.path[..drive.limit].iter().map(|to| (to.x, to.y));
+        let way: Vec<(f64, f64)> = std::iter::once(drive.from).chain(let_drive).collect();
+        let off = |i: usize| off_way(at, way.get(i..(i + 2).min(way.len())).unwrap_or(&way));
+        let legs = drive.next..drive.limit;
+        let nearest = legs.min_by(|a, b| off(*a).total_cmp(&off(*b)));
+        let nearest = nearest.unwrap_or(drive.next);
+        on.duty.awaits_route = off(nearest) > may_stray;
+        if !on.duty.awaits_route {
+            drive.next = nearest;
+        }
+        let what = if on.duty.awaits_route { "off" } else { "on" };
+        self.note(&format!("looks for its path, and stands {what} it"));
+    }
+
+    /// Ends the drive of `run`, driven to its end or called off.
+    fn end_drive(&mut self, run: Run, done: bool) {
         self.speed = 0.0;
         let on = self.on();
         on.drive = None;
+        on.duty.awaits_route = false;
         on.duty.run = RobotRunState::Idle;
         on.duty.task = None;
-        let failed = if let Err(why) = done {
-            on.duty.path = None;
-            if why == PATH_FAILED {
-                on.deviated = true;
-                on.duty.fault = RobotFaultState::EmergencyStop;
-            }
-            on.link.failed(run, why, None, None)
-        } else {
+        let failed = if done {
             on.link.path_driven(run);
             assert!(on.link.completed(run), "it is on the task it drove for");
             None
+        } else {
+            on.duty.path = None;
+            on.link.failed(run, CANCELLED, None, None)
         };
         self.report();
         if let Some(failed) = failed {
@@ -977,16 +980,4 @@ impl Body {
     fn note(&self, what: &str) {
         self.log.note(&format!("{} {what}", self.serial));
     }
-}
-
-/// How far `at` is from the straight leg from `from` to `to`, m.
-fn off_leg(at: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let length = dx.mul_add(dx, dy * dy);
-    let along = if length > 0.0 {
-        ((at.0 - from.0).mul_add(dx, (at.1 - from.1) * dy) / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (at.0 - from.0 - along * dx).hypot(at.1 - from.1 - along * dy)
 }

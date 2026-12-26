@@ -442,6 +442,7 @@ impl FleetCore {
     /// finds not sent yet.
     pub(super) fn settle_own_moves_unheard(&mut self, inputs: &[RobotInput]) {
         self.let_go_moves_of_robots_gone(inputs);
+        self.free_work_of_robots_gone(inputs);
         self.settle_restored_own_moves(inputs);
         self.let_held_moves_go_on_stop();
     }
@@ -498,6 +499,45 @@ impl FleetCore {
             tracing::warn!(%robot, "a robot taken off the roster is not heard any more: the fleet's own moves for it are let go");
             self.let_own_moves_go(robot);
         }
+    }
+
+    /// Offers anew the work kept for a robot ([`Self::kept_for_robot`]) that people took off
+    /// the roster and that is not heard any more ([`Self::is_gone`]), nothing of it done and
+    /// nothing out: it would wait for that robot for good. Work an order names a robot for
+    /// waits for that one, on the roster or not.
+    fn free_work_of_robots_gone(&mut self, inputs: &[RobotInput]) {
+        let input_of = |robot: Uuid| inputs.iter().find(|i| i.robot_id == robot);
+        let gone: Vec<(MissionId, Uuid)> = self
+            .kept_waiting()
+            .filter(|(_, robot)| self.is_gone(*robot, input_of(*robot)))
+            .collect();
+        for (mission, robot) in gone {
+            tracing::warn!(%mission, %robot, "a robot taken off the roster is not heard any more: work kept for it is offered again");
+            self.mission_robot.remove(&mission);
+            self.kept_for_robot.remove(&mission);
+        }
+    }
+
+    /// The missions kept for a robot that wait for it with nothing done and nothing out, but
+    /// for those an order names it for.
+    pub(super) fn kept_waiting(&self) -> impl Iterator<Item = (MissionId, Uuid)> {
+        let out = |task: &Task| {
+            let task = task.id().as_uuid();
+            self.unanswered.contains_key(&task) || self.awaited_answers.contains_key(&task)
+        };
+        let kept = self.kept_for_robot.iter();
+        kept.filter_map(move |id| {
+            let id = *id;
+            let mission = self.missions.of_id(id)?;
+            let robot = self.mission_robot.get(&id)?;
+            let waits = !mission.state().is_terminal()
+                && !Self::under_way(mission)
+                && !self.held.contains_key(&id)
+                && !self.withdrawn.contains_key(&id)
+                && !self.named_missions.contains(&id)
+                && !mission.dag().tasks().iter().any(out);
+            waits.then_some((id, *robot))
+        })
     }
 
     /// Lets go the fleet's own moves of each robot that says it is running work
@@ -721,10 +761,12 @@ impl FleetCore {
     }
 
     /// Whether `error` ended the try of `task` out now by the fleet's own doing, of which
-    /// this run has no note (see [`Self::called_off_and_forgot`]).
+    /// this run has no note (see [`Self::called_off_and_forgot`]), or for a person who took
+    /// the robot over.
     pub(super) fn is_wanted_back(&self, task: Uuid, error: &str) -> bool {
         let attempt = self.find_task(task).map_or(0, Task::attempt);
         error == probe_fleet_interface::ROUTE_UNKNOWN
+            || error == probe_fleet_interface::TAKEN_OVER
             || error == probe_fleet_interface::CANCELLED
                 && self.read_back.get(&task) == Some(&attempt)
     }
@@ -735,6 +777,10 @@ impl FleetCore {
     /// as the task of an order that ended is over before its robot answers, so it goes out
     /// again. Asked last, after each cancel this run knows of. Work this run sent is not
     /// it: a robot that cancels that of its own accord failed it.
+    ///
+    /// So does work whose robot a person took over: it stays that robot's, whatever the
+    /// person does with the robot meanwhile, and goes out from where it stands once it takes
+    /// work again. See ADR-018.
     fn called_off_and_forgot(&mut self, input: &RobotInput, event: &RobotTaskEvent) -> bool {
         let RobotTaskEvent::TaskFailed { task_id, error, .. } = event else {
             return false;
@@ -746,11 +792,20 @@ impl FleetCore {
         {
             return false;
         }
-        tracing::info!(robot = %input.robot_id, task = %task_id, error, "the fleet called the task off and has no note of why: it goes out again");
+        tracing::info!(robot = %input.robot_id, task = %task_id, error, "the task was let go with nothing of it done, and is still wanted: it goes out again");
         self.forget_cancels(*task_id);
         self.goes_again(input.robot_id, *task_id);
+        if error == probe_fleet_interface::TAKEN_OVER {
+            self.keep_for_its_robot(*task_id);
+        }
         self.end_route(input.robot_id, *task_id);
         true
+    }
+
+    /// Notes that the work of `task` stays its robot's though that lets it go (see
+    /// [`Self::kept_for_robot`]).
+    fn keep_for_its_robot(&mut self, task: Uuid) {
+        self.kept_for_robot.extend(self.mission_of_task(task));
     }
 
     /// Takes `event`, a robot's answer to the cancel that takes its drive back
@@ -1236,6 +1291,52 @@ impl FleetCore {
         cancels
     }
 
+    /// Calls off the drive of each robot that says it does not stand on its route any more
+    /// ([`RobotInput::awaits_route`]) once its key is on automatic: it lets the drive go and
+    /// is sent out again from where it stands, as when sent round robots in its way. The
+    /// work stays bound to it meanwhile. That it is off its route is for the robot to say:
+    /// nothing here is judged by its place. Off automatic a person may still move it, and it
+    /// judges anew once it is back. See ADR-018.
+    pub(super) fn call_off_moved(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
+        let mut cancels = Vec::new();
+        for input in inputs {
+            let robot = input.robot_id;
+            let heard = input.reported_executing.filter(|_| !input.silent);
+            let Some(task) = heard else { continue };
+            let work = self.task_robot.get(&task) == Some(&robot);
+            if !input.awaits_route && work {
+                // It goes on with the drive after all, and may begin what that is for.
+                if let Some(mission) = self.mission_of_task(task) {
+                    self.kept_for_robot.remove(&mission);
+                }
+            }
+            if !input.awaits_route || !input.automatic {
+                continue;
+            }
+            let drives = work && self.driving_task(task).is_some()
+                || self.own_move(robot, task).is_some()
+                || self
+                    .charge_assignments
+                    .get(&robot)
+                    .is_some_and(|cycle| cycle.nav_task == task);
+            if !drives {
+                continue;
+            }
+            // For whatever a cancel is out already, the robot lets it go off its route.
+            self.keep_for_its_robot(task);
+            if self.cancel_out(task) {
+                continue;
+            }
+            tracing::info!(%robot, %task, "a robot was moved off its route: its drive is called off to go out again from where it stands");
+            self.reroute_cancels.insert(task, BTreeSet::new());
+            cancels.push(InterruptIntent {
+                robot_id: robot,
+                interrupt: Interrupt::CancelTask { task_id: task },
+            });
+        }
+        cancels
+    }
+
     /// Notes on the timeline that `robot` drives on, on `task`, over the hop from
     /// one node to the other of `hop`, switched off, or closed by `zone`.
     fn note_passing_switched_off(
@@ -1333,5 +1434,7 @@ impl FleetCore {
     }
 }
 
+#[cfg(test)]
+mod moved_tests;
 #[cfg(test)]
 mod tests;

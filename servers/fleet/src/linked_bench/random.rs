@@ -1,6 +1,7 @@
 //! Runs of the linked bench that a seed decides whole: the floor, the robots and how
 //! late their messages are, the orders, and when the upstream withdraws one, a robot
-//! goes out of reach and the fleet is cut off.
+//! goes out of reach, a person takes one over and brings it elsewhere, and the fleet is cut
+//! off.
 //!
 //! What tends to break is where these meet, so most of them come together, within
 //! [`TOGETHER`] of each other. The rules of the bench hold after every tick. At the end
@@ -23,7 +24,7 @@ use probe_world::{RouteLink, RouteNode};
 use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
-use super::vda::{VdaRobot, VdaSpec};
+use super::vda::{TakenOver, VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
 use super::{Bench, CLAIM_WINDOW, Cut, Log, Site};
 use crate::clock;
@@ -54,6 +55,9 @@ const TOGETHER: Duration = Duration::from_secs(3);
 const COMES_THERE: Duration = Duration::from_secs(10);
 /// How long the work may take once nothing more happens to it.
 const SETTLES: Duration = Duration::from_mins(10);
+/// How far a person who drives a robot by hand keeps it from every other as they give it
+/// back, m: a robot of the bench has no scanner to stop it short.
+const GIVEN_BACK_CLEAR: f64 = 4.0;
 /// How long after its alarm a person is at a robot.
 const PERSON_COMES: Duration = Duration::from_secs(20);
 /// How long nothing moves before it is taken to stand for good: longer than anything the
@@ -129,6 +133,9 @@ enum Event {
     /// The robot of that number goes out of reach, for so long.
     LoseReach(usize, Duration),
     RegainReach(usize),
+    /// A person takes the robot of that number over, drives it to the node of the second and
+    /// gives it back, no sooner than after so long.
+    TakeOver(usize, usize, Duration),
 }
 
 impl Event {
@@ -248,6 +255,9 @@ struct Play {
     serials: Vec<&'static str>,
     /// The nodes orders go to.
     places: Vec<String>,
+    /// By the number an event names it by: where a person drives it, and the soonest it is
+    /// given back.
+    taken_over: Vec<Option<((f64, f64), Instant)>>,
 }
 
 impl Play {
@@ -283,6 +293,11 @@ impl Play {
                     lag,
                     most_nodes: dice.chance(1, 4).then_some(4),
                     charge: if low { 25.0 } else { 100.0 },
+                    taken_over: if i % 2 == 0 {
+                        TakenOver::Manual
+                    } else {
+                        TakenOver::Intervened
+                    },
                     ..VdaSpec::new(names[0], at)
                 };
                 let robot = VdaRobot::new(&spec, &log);
@@ -308,7 +323,9 @@ impl Play {
         }
         dice.shuffle(&mut places);
 
-        let events = events(dice, &serials, &places);
+        let mut events = events(dice, &serials, &places);
+        // Of dice of their own, so that a seed keeps all the rest it had.
+        people(&mut Dice(!dice.0), &mut events, serials.len());
         for (at, event) in &events {
             log.note(&format!("to come at {:.1}: {event:?}", at.as_secs_f64()));
         }
@@ -331,6 +348,7 @@ impl Play {
         }
         Self {
             out_of_reach: vec![false; serials.len()],
+            taken_over: vec![None; serials.len()],
             by_hand,
             settles,
             held_since: HashMap::new(),
@@ -387,6 +405,7 @@ impl Play {
                         self.out_of_reach[robot] = false;
                         self.bench.robots[robot].regain_reach();
                     }
+                    Event::TakeOver(robot, node, time) => self.take_over(robot, node, time),
                 }
             }
             if let Some((place, gone, since)) = armed {
@@ -405,9 +424,73 @@ impl Play {
         }
     }
 
+    fn node_at(&self, number: usize) -> (f64, f64) {
+        let nodes = &self.bench.site.nodes;
+        let node = &nodes[number % nodes.len()];
+        (node.position.x, node.position.y)
+    }
+
+    fn take_over(&mut self, number: usize, node: usize, time: Duration) {
+        if self.taken_over[number].is_some() {
+            return;
+        }
+        // Heard elsewhere after a restart or out of reach, it may be doubted for a while.
+        self.bench.may_accuse = true;
+        let place = self.node_at(node);
+        let robot = &self.bench.robots[number];
+        // Where it handles a payload just then, nobody can tell how far that got.
+        let handles = |robot: &VdaRobot| {
+            let actions = robot.events().action_states;
+            actions.iter().any(|action| !action.action_status.ended())
+        };
+        let mut vda = self.by_hand.iter().map(|(vda, _)| vda);
+        if vda.any(|vda| vda.id() == robot.id() && handles(vda)) {
+            self.bench.may_give_up = true;
+        }
+        self.bench.witness.excuse(robot.id(), true);
+        robot.is_driven_by_hand(true);
+        robot.is_driven_to(place);
+        self.taken_over[number] = Some((place, clock::now() + time));
+    }
+
+    /// Gives back each robot a person has brought to where it goes, once no other is near it;
+    /// where one is, it is brought to the node farthest from the others.
+    fn give_back(&mut self) {
+        let standing: Vec<(f64, f64)> = self.bench.robots.iter().map(|r| r.standing()).collect();
+        for number in 0..standing.len() {
+            let Some((place, soonest)) = self.taken_over[number] else {
+                continue;
+            };
+            let clear = |at: (f64, f64)| {
+                let others = standing.iter().enumerate().filter(|(i, _)| *i != number);
+                let far = others.map(|(_, other)| (at.0 - other.0).hypot(at.1 - other.1));
+                far.fold(f64::INFINITY, f64::min)
+            };
+            let at = standing[number];
+            if clock::now() < soonest || (at.0 - place.0).hypot(at.1 - place.1) > 0.01 {
+                continue;
+            }
+            let robot = &self.bench.robots[number];
+            if clear(at) >= GIVEN_BACK_CLEAR {
+                robot.is_driven_by_hand(false);
+                self.bench.witness.excuse(robot.id(), false);
+                self.taken_over[number] = None;
+                continue;
+            }
+            let nodes = (0..self.bench.site.nodes.len()).map(|i| self.node_at(i));
+            let farthest = nodes.max_by(|a, b| clear(*a).total_cmp(&clear(*b)));
+            let place = farthest.expect("a node");
+            if place != at {
+                robot.is_driven_to(place);
+                self.taken_over[number] = Some((place, soonest));
+            }
+        }
+    }
+
     /// A tick, and what a person does after it.
     async fn tick(&mut self) {
         self.bench.tick().await;
+        self.give_back();
         if self.settles && self.bench.run.is_some() {
             let mut held = self.bench.held();
             held.retain(|held| {
@@ -519,6 +602,22 @@ impl Play {
     fn robot_ids(&self) -> Vec<Uuid> {
         self.bench.robots.iter().map(|robot| robot.id()).collect()
     }
+}
+
+/// Adds what people do with the robots to `events`: in half of the runs one or two are taken
+/// over, near another part of the trouble.
+fn people(dice: &mut Dice, events: &mut Vec<(Duration, Event)>, robots: usize) {
+    if dice.chance(1, 2) {
+        return;
+    }
+    for _ in 0..dice.between(1, 2) {
+        let near = events[dice.below(events.len())].0;
+        let at = near + dice.time(TOGETHER);
+        let robot = dice.below(robots);
+        let time = dice.time(Duration::from_secs(20));
+        events.push((at, Event::TakeOver(robot, dice.below(64), time)));
+    }
+    events.sort_by_key(|(at, _)| *at);
 }
 
 /// The orders of a run and the trouble in it, in time.

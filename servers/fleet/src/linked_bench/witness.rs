@@ -37,6 +37,8 @@ struct Seen {
     tasks: HashMap<Uuid, Sent>,
     /// By robot: where it was a step ago.
     was_at: HashMap<Uuid, (f64, f64)>,
+    /// The robots people drive by hand, who keep them off the others.
+    by_hand: BTreeSet<Uuid>,
     /// By robot: the task it last said to this fleet run that it is at.
     at_work: HashMap<Uuid, Uuid>,
     /// When a robot first said something to this fleet run.
@@ -116,11 +118,24 @@ impl Witness {
         self.seen().orders.insert(order.external_id.clone(), work);
     }
 
+    /// A person drives `robot` by hand from now on, or no longer: whom it comes near
+    /// meanwhile is for that person to see to.
+    pub(super) fn excuse(&self, robot: Uuid, by_hand: bool) {
+        let mut seen = self.seen();
+        if by_hand {
+            seen.by_hand.insert(robot);
+        } else {
+            seen.by_hand.remove(&robot);
+        }
+    }
+
     /// A step after which `robot` is at `at`.
     pub(super) fn step(&self, robot: Uuid, at: (f64, f64)) {
         let mut seen = self.seen();
         let was = seen.was_at.insert(robot, at);
-        let mut others = seen.was_at.iter().filter(|(other, _)| **other != robot);
+        let mut others = seen.was_at.iter().filter(|(other, _)| {
+            **other != robot && !seen.by_hand.contains(other) && !seen.by_hand.contains(&robot)
+        });
         if let Some((other, _)) = others.find(|(_, its)| near(**its, at, WIDTH_M)) {
             let why = format!("robots {other} and {robot} drove into each other at {at:?}");
             seen.broken.get_or_insert(why);

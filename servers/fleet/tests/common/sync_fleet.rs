@@ -191,6 +191,7 @@ fn robot_input(session: &RobotSession, task_events: Vec<RobotTaskEvent>) -> Robo
         doors_left_open: snapshot.doors_left_open.clone(),
         system_reset_refusals: snapshot.system_reset_refusals.clone(),
         ending_for_system_reset: snapshot.ending_for_system_reset,
+        awaits_route: snapshot.awaits_route,
         field_violation: snapshot.field_violation,
         automatic: snapshot.mode.is_automatic(),
         mode_unsaid: snapshot.mode == probe_fleet_interface::RobotModeState::Unknown,

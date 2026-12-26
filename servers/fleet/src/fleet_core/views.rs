@@ -358,6 +358,10 @@ impl FleetCore {
     /// known. A mission that finished neither yet starts as the robot was left:
     /// laden when its first handover is a drop or the fleet remembers a load,
     /// empty only when [`confirmed_empty`](Self::confirmed_empty).
+    ///
+    /// Work let go of for a person before any of it was begun
+    /// ([`kept_for_robot`](Self::kept_for_robot)) moved no payload: the load is what it was
+    /// when that went out. A leg people load for went out with it aboard.
     pub(super) fn load_at_start(&self, robot: Uuid, task: Uuid) -> LoadAboard {
         let between_orders = || {
             if self.laden.contains(&robot) {
@@ -384,10 +388,17 @@ impl FleetCore {
             .iter()
             .filter(|t| crate::payload_hold::HANDOVER_STEPS.contains(&t.task_type()))
             .collect();
+        let untouched = self.kept_for_robot.contains(&mission_id);
         let unsettled = handovers.iter().any(|t| {
             t.state() != TaskState::Completed
-                && (t.state() != TaskState::Pending || t.attempt() > 1)
+                && (t.state() != TaskState::Pending || t.attempt() > 1 && !untouched)
         });
+        let people_loaded = || {
+            let tasks = mission.dag().tasks();
+            untouched
+                && handovers.is_empty()
+                && tasks.iter().any(|t| t.state() == TaskState::Completed)
+        };
         if unsettled {
             return LoadAboard::Unknown;
         }
@@ -395,8 +406,9 @@ impl FleetCore {
             Some(step) if step.task_type() == "pick" => LoadAboard::Laden(named()),
             Some(step) if self.handshake_confirms_drop(step) => LoadAboard::Empty,
             Some(_) => LoadAboard::Unknown,
-            None if crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
-                == PayloadJudgement::Present =>
+            None if people_loaded()
+                || crate::payload_hold::judge(mission, robot, &self.failed_unstarted).0
+                    == PayloadJudgement::Present =>
             {
                 LoadAboard::Laden(named())
             }

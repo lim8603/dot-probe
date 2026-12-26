@@ -42,6 +42,12 @@ pub(super) trait BenchRobot: Send + Sync {
     /// Is in reach again, and connects anew.
     fn regain_reach(&self);
 
+    /// A person takes it over with its key, or gives it back to automatic.
+    fn is_driven_by_hand(&self, by_hand: bool);
+
+    /// The person who has it drives it straight to `place`, m.
+    fn is_driven_to(&self, place: (f64, f64));
+
     /// Where the robot really is (m), whatever was heard of it.
     fn standing(&self) -> (f64, f64);
 
@@ -85,6 +91,23 @@ pub(super) fn step_by_hand(from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
         (to.0 - from.0).mul_add(part, from.0),
         (to.1 - from.1).mul_add(part, from.1),
     )
+}
+
+/// How far `at` is from the straight legs that join `way`, m; infinite for none.
+pub(super) fn off_way(at: (f64, f64), way: &[(f64, f64)]) -> f64 {
+    let ends = way.iter().map(|from| (*from, *from));
+    let legs = way.windows(2).map(|leg| (leg[0], leg[1]));
+    let off = |(from, to): ((f64, f64), (f64, f64))| {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length = dx.mul_add(dx, dy * dy);
+        let along = if length > 0.0 {
+            ((at.0 - from.0).mul_add(dx, (at.1 - from.1) * dy) / length).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (at.0 - from.0 - along * dx).hypot(at.1 - from.1 - along * dy)
+    };
+    ends.chain(legs).map(off).fold(f64::INFINITY, f64::min)
 }
 
 /// The two lines between one robot and a fleet run. A message arrives `lag` after

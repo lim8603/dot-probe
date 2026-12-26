@@ -4,7 +4,8 @@
 //! - It ends in no failure and no hold, and no other robot gets it, which the bench holds
 //!   every run to.
 //! - Given back, the robot goes on from where it stands then by the ways of the floor: it
-//!   does not cut across to the way it had, nor drive back to it.
+//!   does not cut across to the way it had, nor drive back to it. One that kept its order
+//!   goes on with that, by a way of its own.
 //! - A payload aboard is not fetched again.
 //! - Off every way it stands, and an alarm says so, until it is brought back onto one.
 //!
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use probe_fleet_interface::DeviationLimits;
-use probe_host_interface::{HostOrder, HostOrderStep, HostStepKind};
+use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep, HostStepKind};
 use probe_world::RouteGraph;
 use uuid::Uuid;
 
@@ -25,6 +26,7 @@ use super::wire::BenchRobot;
 use super::{Bench, Log, Site};
 use crate::clock;
 use crate::fleet_core::tests::{node, two_way};
+use crate::overrides::Overrides;
 
 /// How long a scene's work may take; far past what any of them needs.
 const PATIENCE: Duration = Duration::from_mins(6);
@@ -72,23 +74,24 @@ fn two_aisles() -> Site {
 enum Kind {
     /// One of ours, whose model says nothing of how far it may stray from its way.
     Ours,
-    /// One of ours that stops itself once it strayed too far.
+    /// One of ours whose model does.
     OursWithLimits,
-    /// A VDA 5050 robot that keeps its order.
+    /// A VDA 5050 robot that keeps its order for as long as it stands on the way of that.
     KeepsItsOrder,
     /// A VDA 5050 robot that clears its order.
     ClearsItsOrder,
 }
 
-enum Robot {
-    Ours(OurRobot),
-    Vda(VdaRobot, TakenOver),
-}
-
-impl Robot {
-    fn new(kind: Kind, serial: &'static str, at: (f64, f64), log: &Arc<Log>) -> Self {
-        let vda = |how| Self::Vda(VdaRobot::new(&VdaSpec::new(serial, at), log), how);
-        let ours = || {
+fn robot(kind: Kind, serial: &'static str, at: (f64, f64), log: &Arc<Log>) -> Arc<dyn BenchRobot> {
+    let vda = |taken_over| {
+        let spec = VdaSpec {
+            taken_over,
+            ..VdaSpec::new(serial, at)
+        };
+        Arc::new(VdaRobot::new(&spec, log))
+    };
+    match kind {
+        Kind::Ours | Kind::OursWithLimits => {
             let spec = OurSpec {
                 id: Uuid::new_v4(),
                 serial,
@@ -96,43 +99,17 @@ impl Robot {
                 lag: Duration::from_millis(100),
                 dials: Dials::BeforeThePort,
             };
-            OurRobot::new(&spec, log)
-        };
-        match kind {
-            Kind::Ours => Self::Ours(ours()),
-            Kind::OursWithLimits => {
-                let robot = ours();
+            let robot = OurRobot::new(&spec, log);
+            if kind == Kind::OursWithLimits {
                 robot.may_stray_no_farther_than(DeviationLimits {
                     path_mm: 500,
                     heading_mrad: 500,
                 });
-                Self::Ours(robot)
             }
-            Kind::KeepsItsOrder => vda(TakenOver::Intervened),
-            Kind::ClearsItsOrder => vda(TakenOver::Manual),
+            Arc::new(robot)
         }
-    }
-
-    fn on_the_bench(&self) -> Arc<dyn BenchRobot> {
-        match self {
-            Self::Ours(robot) => Arc::new(robot.clone()),
-            Self::Vda(robot, _) => Arc::new(robot.clone()),
-        }
-    }
-
-    /// A person takes it over, or gives it back to automatic.
-    fn is_by_hand(&self, by_hand: bool) {
-        match self {
-            Self::Ours(robot) => robot.is_driven_by_hand(by_hand),
-            Self::Vda(robot, how) => robot.is_taken_over(by_hand.then_some(*how)),
-        }
-    }
-
-    fn is_driven_to(&self, place: (f64, f64)) {
-        match self {
-            Self::Ours(robot) => robot.is_driven_to(place),
-            Self::Vda(robot, _) => robot.is_driven_to(place),
-        }
+        Kind::KeepsItsOrder => vda(TakenOver::Intervened),
+        Kind::ClearsItsOrder => vda(TakenOver::Manual),
     }
 }
 
@@ -144,21 +121,29 @@ fn apart(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// could do that work and stands nearer to it once the first is away.
 struct Scene {
     bench: Bench,
-    robot: Robot,
     first: Arc<dyn BenchRobot>,
     other: Arc<dyn BenchRobot>,
     floor: RouteGraph,
     laden: bool,
+    /// How many times a robot was sent to where the payload was by then.
     fetches: usize,
 }
 
 impl Scene {
     /// The robot is taken over 2 m along a link, on the way to the payload or, `laden`, with it.
     async fn taken_over(kind: Kind, laden: bool) -> Self {
+        let mut scene = Self::under_way(kind, laden).await;
+        scene.first.is_driven_by_hand(true);
+        scene.bench.pass(Duration::from_secs(3)).await;
+        scene.fetches = scene.bench.witness.fetches("T-1");
+        scene
+    }
+
+    /// The robot is there, and nobody has it.
+    async fn under_way(kind: Kind, laden: bool) -> Self {
         let log = Log::new();
-        let robot = Robot::new(kind, "R-01", (0.0, 0.0), &log);
-        let other = Robot::new(kind, "R-02", ASIDE, &log).on_the_bench();
-        let first = robot.on_the_bench();
+        let first = robot(kind, "R-01", (0.0, 0.0), &log);
+        let other = robot(kind, "R-02", ASIDE, &log);
         let site = two_aisles();
         let floor = RouteGraph::from_nodes_and_links(site.nodes.clone(), &site.links);
         let mut bench = Bench::new(site, vec![Arc::clone(&first), Arc::clone(&other)], log);
@@ -167,10 +152,10 @@ impl Scene {
         }
         bench.start_fleet().await;
         bench.pass(Duration::from_secs(5)).await;
-        let steps = match robot {
+        let steps = match kind {
             // People load and unload ours.
-            Robot::Ours(_) => Vec::new(),
-            Robot::Vda(..) => vec![
+            Kind::Ours | Kind::OursWithLimits => Vec::new(),
+            Kind::KeepsItsOrder | Kind::ClearsItsOrder => vec![
                 HostOrderStep::new(HostStepKind::Pick, "N4"),
                 HostOrderStep::new(HostStepKind::Drop, "N8"),
             ],
@@ -180,12 +165,9 @@ impl Scene {
         bench
             .until(PATIENCE, "it is under way", |_| first.standing().0 > there)
             .await;
-        robot.is_by_hand(true);
-        bench.pass(Duration::from_secs(3)).await;
         let fetches = bench.witness.fetches("T-1");
         Self {
             bench,
-            robot,
             first,
             other,
             floor,
@@ -195,7 +177,7 @@ impl Scene {
     }
 
     async fn is_driven_to(&mut self, place: (f64, f64)) {
-        self.robot.is_driven_to(place);
+        self.first.is_driven_to(place);
         self.is_brought_to(place).await;
     }
 
@@ -210,17 +192,21 @@ impl Scene {
         self.bench.pass(Duration::from_secs(3)).await;
     }
 
-    /// Whether an alarm says of the robot that it stands off every way.
-    fn is_told_off_every_way(&mut self) -> bool {
-        let robot = self.first.id().to_string();
+    /// Whether the alarm `code` stands about `source`.
+    fn is_told(&mut self, source: &str, code: &str) -> bool {
         let mut alarms = self.bench.fleet().active_alarms();
-        alarms.any(|a| a.source == robot && a.code.as_str() == "off_graph")
+        alarms.any(|a| a.source == source && a.code.as_str() == code)
     }
 
     /// Given back to automatic, the robot does the rest of its work, which takes it `way`
-    /// metres from where it stands.
-    async fn goes_on(mut self, way: f64) {
-        self.robot.is_by_hand(false);
+    /// metres from where it stands; `None` where the way back to it is the robot's own.
+    async fn goes_on(self, way: Option<f64>) {
+        self.first.is_driven_by_hand(false);
+        self.finishes(way).await;
+    }
+
+    /// On automatic, it does the rest of its work, which takes it `way` metres from here.
+    async fn finishes(mut self, way: Option<f64>) {
         let from = clock::now();
         let mut was = self.first.standing();
         let mut driven = 0.0;
@@ -238,7 +224,7 @@ impl Scene {
                 let why = format!("it leaves the ways of the floor: {off:.1} m off at {at:?}");
                 self.bench.fail(&why);
             }
-            if driven > way + DETOUR {
+            if let Some(way) = way.filter(|way| driven > way + DETOUR) {
                 let why = format!("it drove {driven:.1} m, and its work is {way} m from there");
                 self.bench.fail(&why);
             }
@@ -247,8 +233,10 @@ impl Scene {
             let fetches = self.bench.witness.fetches("T-1");
             assert_eq!(fetches, self.fetches, "its payload is aboard already");
         }
-        assert!(apart(self.first.standing(), (80.0, 0.0)) < 0.3);
-        assert!(apart(self.other.standing(), ASIDE) < 0.01);
+        let still = apart(self.other.standing(), ASIDE) < 0.01;
+        if apart(self.first.standing(), (80.0, 0.0)) > 0.3 || !still {
+            self.bench.fail("another robot did its work");
+        }
     }
 }
 
@@ -263,6 +251,9 @@ enum Moved {
     ToTheOtherAisle,
     /// Off every way, given back there, and brought onto the other aisle afterwards.
     OffTheWays,
+    /// Beside the end of the line, off its node but near enough for the fleet to bring it
+    /// back onto that.
+    BesideTheEnd,
     /// To the other aisle, the fleet started anew meanwhile.
     AcrossARestart,
 }
@@ -273,28 +264,30 @@ async fn play(kind: Kind, laden: bool, moved: Moved) {
     let mut scene = Scene::taken_over(kind, laden).await;
     // The node it came by last, and how far its work is from the other aisle.
     let x = if laden { 50.0 } else { 10.0 };
-    let from_the_aisle = if laden { 75.0 } else { 125.0 };
+    let from_the_aisle = from_the_aisle(laden);
     match moved {
         Moved::Not => {
             scene.bench.pass(Duration::from_secs(20)).await;
             let way = 80.0 - scene.first.standing().0;
-            scene.goes_on(way).await;
+            scene.goes_on(Some(way)).await;
         }
         Moved::Back => {
             scene.is_driven_to((x - 6.0, 0.0)).await;
-            scene.goes_on(86.0 - x).await;
+            scene.goes_on(Some(86.0 - x)).await;
         }
         Moved::Ahead => {
             scene.is_driven_to((x + 15.0, 0.0)).await;
-            scene.goes_on(65.0 - x).await;
+            // One that keeps its order goes on with that, by whatever way it takes to it.
+            let way = (kind != Kind::KeepsItsOrder).then_some(65.0 - x);
+            scene.goes_on(way).await;
         }
         Moved::ToTheOtherAisle => {
             scene.is_driven_to(OTHER_AISLE).await;
-            scene.goes_on(from_the_aisle).await;
+            scene.goes_on(Some(from_the_aisle)).await;
         }
         Moved::OffTheWays => {
             scene.is_driven_to(NOWHERE).await;
-            scene.robot.is_by_hand(false);
+            scene.first.is_driven_by_hand(false);
             for _ in 0..40 {
                 scene.bench.pass(Duration::from_secs(1)).await;
                 let off = apart(scene.first.standing(), NOWHERE);
@@ -303,17 +296,30 @@ async fn play(kind: Kind, laden: bool, moved: Moved) {
                     scene.bench.fail(&why);
                 }
             }
-            if !scene.is_told_off_every_way() {
+            let robot = scene.first.id().to_string();
+            if !scene.is_told(&robot, "off_graph") {
                 scene
                     .bench
                     .fail("nobody is told that it stands off every way");
             }
-            scene.robot.is_by_hand(true);
+            scene.first.is_driven_by_hand(true);
             scene.is_driven_to(OTHER_AISLE).await;
-            scene.goes_on(from_the_aisle).await;
+            scene.goes_on(Some(from_the_aisle)).await;
+        }
+        Moved::BesideTheEnd => {
+            scene.is_driven_to((-0.8, 0.0)).await;
+            // It is off the ways by more than one on them may be, until it is back.
+            scene.first.is_driven_by_hand(false);
+            let first = Arc::clone(&scene.first);
+            let back = |_: &Bench| first.standing().0 > -0.1;
+            scene
+                .bench
+                .until(PATIENCE, "it is back at the node", back)
+                .await;
+            scene.finishes(Some(80.0)).await;
         }
         Moved::AcrossARestart => {
-            scene.robot.is_driven_to(OTHER_AISLE);
+            scene.first.is_driven_to(OTHER_AISLE);
             let first = Arc::clone(&scene.first);
             scene
                 .bench
@@ -327,7 +333,322 @@ async fn play(kind: Kind, laden: bool, moved: Moved) {
             scene.bench.pass(GONE).await;
             scene.bench.start_fleet().await;
             scene.is_brought_to(OTHER_AISLE).await;
-            scene.goes_on(from_the_aisle).await;
+            scene.goes_on(Some(from_the_aisle)).await;
+        }
+    }
+}
+
+const KINDS: [Kind; 4] = [
+    Kind::Ours,
+    Kind::OursWithLimits,
+    Kind::KeepsItsOrder,
+    Kind::ClearsItsOrder,
+];
+
+/// Every kind of robot, on its way to the payload and with it aboard.
+fn cases() -> impl Iterator<Item = (Kind, bool)> {
+    let each = |kind| [(kind, false), (kind, true)];
+    KINDS.into_iter().flat_map(each)
+}
+
+/// The rest of the way of the work from the other aisle, m.
+fn from_the_aisle(laden: bool) -> f64 {
+    if laden { 75.0 } else { 125.0 }
+}
+
+/// The fleet is cut off at each of the ticks in which it hears that the robot is taken over,
+/// or that it is back on automatic elsewhere, calls its drive off and sends it out again,
+/// with a ledger that writes at once and with one that writes late. Whatever got to the
+/// robot and to the ledger by then, the next run has the same robot do the work.
+async fn cut_off_after(ticks: &[usize], late: Duration) {
+    for (kind, laden) in cases() {
+        for cut_as_it_is_given_back in [false, true] {
+            for &ticks in ticks {
+                let mut scene = Scene::under_way(kind, laden).await;
+                scene.bench.ledger.lag = late;
+                scene.bench.may_accuse = true;
+                scene.bench.log.note(&format!(
+                    "{kind:?}, laden {laden}, a ledger {late:?} late, cut {ticks} ticks after it is given back {cut_as_it_is_given_back}"
+                ));
+                scene.first.is_driven_by_hand(true);
+                if cut_as_it_is_given_back {
+                    scene.is_driven_to(OTHER_AISLE).await;
+                    scene.first.is_driven_by_hand(false);
+                }
+                for _ in 0..ticks {
+                    scene.bench.tick().await;
+                }
+                scene.bench.cut_fleet();
+                scene.bench.pass(GONE).await;
+                scene.bench.start_fleet().await;
+                if cut_as_it_is_given_back {
+                    scene.finishes(Some(from_the_aisle(laden))).await;
+                } else {
+                    scene.is_driven_to(OTHER_AISLE).await;
+                    scene.goes_on(Some(from_the_aisle(laden))).await;
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_with_the_fleet_cut_off() {
+    Box::pin(cut_off_after(&[2], Duration::ZERO)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_with_the_fleet_cut_off_and_a_ledger_that_writes_late() {
+    Box::pin(cut_off_after(&[4], Duration::from_millis(700))).await;
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "takes minutes: every tick of the first two seconds"]
+async fn it_keeps_its_work_whenever_the_fleet_is_cut_off() {
+    let ticks: Vec<usize> = (0..10).collect();
+    for late in [Duration::ZERO, Duration::from_millis(700)] {
+        Box::pin(cut_off_after(&ticks, late)).await;
+    }
+}
+
+/// The robot is taken over, moved and given back all while no fleet runs. The next one finds
+/// it elsewhere, on automatic.
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_moved_while_no_fleet_ran() {
+    for (kind, laden) in cases() {
+        let mut scene = Scene::under_way(kind, laden).await;
+        scene.bench.may_accuse = true;
+        scene.bench.cut_fleet();
+        scene.first.is_driven_by_hand(true);
+        scene.is_driven_to(OTHER_AISLE).await;
+        scene.first.is_driven_by_hand(false);
+        scene.bench.pass(GONE).await;
+        scene.bench.start_fleet().await;
+        scene.finishes(Some(from_the_aisle(laden))).await;
+    }
+}
+
+/// So it is for one out of reach meanwhile, the same fleet there all along.
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_moved_out_of_reach() {
+    for (kind, laden) in cases() {
+        let mut scene = Scene::under_way(kind, laden).await;
+        scene.bench.may_accuse = true;
+        scene.first.lose_reach();
+        scene.first.is_driven_by_hand(true);
+        scene.is_driven_to(OTHER_AISLE).await;
+        scene.first.is_driven_by_hand(false);
+        scene.bench.pass(GONE).await;
+        scene.first.regain_reach();
+        scene.finishes(Some(from_the_aisle(laden))).await;
+    }
+}
+
+/// A person turns the key back and forth a few times, faster than the fleet hears of it.
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_with_its_key_turned_back_and_forth() {
+    for (kind, laden) in cases() {
+        for apart in [100, 300, 900].map(Duration::from_millis) {
+            let mut scene = Scene::taken_over(kind, laden).await;
+            scene.is_driven_to(OTHER_AISLE).await;
+            for _ in 0..4 {
+                scene.first.is_driven_by_hand(false);
+                scene.bench.pass(apart).await;
+                scene.first.is_driven_by_hand(true);
+                scene.bench.pass(apart).await;
+            }
+            scene.goes_on(Some(from_the_aisle(laden))).await;
+        }
+    }
+}
+
+/// Sent out again from the other aisle, the robot is taken over once more on its way and
+/// brought back to the line.
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_taken_over_again() {
+    for (kind, laden) in cases() {
+        for driven in [0.1, 5.0] {
+            let mut scene = Scene::taken_over(kind, laden).await;
+            scene.is_driven_to(OTHER_AISLE).await;
+            scene.first.is_driven_by_hand(false);
+            let first = Arc::clone(&scene.first);
+            let off_again = |_: &Bench| apart(first.standing(), OTHER_AISLE) > driven;
+            scene
+                .bench
+                .until(PATIENCE, "it is under way again", off_again)
+                .await;
+            scene.first.is_driven_by_hand(true);
+            scene.bench.pass(Duration::from_secs(1)).await;
+            let x = if laden { 50.0 } else { 10.0 };
+            scene.is_driven_to((x, 0.0)).await;
+            scene.goes_on(Some(80.0 - x)).await;
+        }
+    }
+}
+
+/// The robot is taken over as it comes to where its payload is, or where that goes, and
+/// before, while or after it handles it there. Moved elsewhere and given back, it does the
+/// work that is left, or the work is held for a person where nobody can tell how far it got.
+#[tokio::test(start_paused = true)]
+async fn it_is_taken_over_where_it_handles_its_payload() {
+    let mut held = 0;
+    for kind in [Kind::KeepsItsOrder, Kind::ClearsItsOrder] {
+        for (laden, x) in [(false, 40.0), (true, 80.0)] {
+            for ticks in 0..12 {
+                let mut scene = Scene::under_way(kind, laden).await;
+                scene.bench.may_give_up = true;
+                let first = Arc::clone(&scene.first);
+                let there = |_: &Bench| first.standing().0 > x - 0.01;
+                scene.bench.until(PATIENCE, "it is there", there).await;
+                scene
+                    .bench
+                    .log
+                    .note(&format!("{kind:?}, {laden}, {ticks} ticks after it came"));
+                for _ in 0..ticks * 3 {
+                    scene.bench.tick().await;
+                }
+                if scene.bench.is_completed("T-1") {
+                    continue;
+                }
+                scene.first.is_driven_by_hand(true);
+                scene.bench.pass(Duration::from_secs(1)).await;
+                scene.is_driven_to((70.0, -30.0)).await;
+                scene.first.is_driven_by_hand(false);
+                let ends = |b: &Bench| b.is_completed("T-1") || !b.held().is_empty();
+                scene
+                    .bench
+                    .until(PATIENCE, "its work is done or held", ends)
+                    .await;
+                let done = scene.bench.is_completed("T-1");
+                if ticks == 0 && !done {
+                    scene.bench.fail("it had not begun to handle it");
+                }
+                held += usize::from(!done);
+            }
+        }
+    }
+    assert!(held > 0, "none was taken over in the middle of it");
+}
+
+/// The person has the robot for longer than anything the fleet waits for. Nothing ends its
+/// work, and somebody is told that it waits.
+#[tokio::test(start_paused = true)]
+async fn it_keeps_its_work_however_long_a_person_has_it() {
+    for (kind, laden) in cases() {
+        let mut scene = Scene::taken_over(kind, laden).await;
+        scene.is_driven_to(OTHER_AISLE).await;
+        scene.bench.pass(Duration::from_mins(5)).await;
+        scene.goes_on(Some(from_the_aisle(laden))).await;
+    }
+}
+
+/// The upstream withdraws the order while a person has its robot. With no payload aboard it
+/// ends cancelled, and the robot does other work once it is on automatic; with one it is
+/// held, as any whose robot carries it.
+#[tokio::test(start_paused = true)]
+async fn its_order_is_withdrawn_while_a_person_has_it() {
+    for (kind, laden) in cases() {
+        let mut scene = Scene::taken_over(kind, laden).await;
+        scene.is_driven_to(OTHER_AISLE).await;
+        scene.bench.withdraw("T-1");
+        scene.bench.pass(Duration::from_secs(5)).await;
+        let is_held = |b: &Bench| b.held().iter().any(|held| held.external_id == "T-1");
+        assert_eq!(is_held(&scene.bench), laden, "{kind:?}");
+        let ended = scene.bench.state_of("T-1") == Some(HostOrderState::Cancelled);
+        assert_eq!(ended, !laden, "{kind:?}");
+        scene.first.is_driven_by_hand(false);
+        if laden {
+            // It waits for a person to see to its payload.
+            scene.bench.pass(Duration::from_mins(1)).await;
+            let stands = apart(scene.first.standing(), OTHER_AISLE) < 0.1;
+            assert!(stands, "{kind:?}");
+            continue;
+        }
+        let order = HostOrder::moving("O-2", "N8").pinned_to(Some("R-01".to_owned()));
+        scene.bench.submit(order);
+        scene
+            .bench
+            .until(PATIENCE, "it does other work", |b| b.is_completed("O-2"))
+            .await;
+    }
+}
+
+/// Where the work goes is switched off while a person has the robot. The robot waits where
+/// it stands, an alarm says why, and it goes on once the place is switched on again.
+#[tokio::test(start_paused = true)]
+async fn where_its_work_goes_is_switched_off_while_a_person_has_it() {
+    for (kind, laden) in cases() {
+        let mut scene = Scene::taken_over(kind, laden).await;
+        scene.is_driven_to(OTHER_AISLE).await;
+        let to = if laden { "N8" } else { "N4" };
+        let switch = |on| Overrides::from_wire([("node", to, on)]);
+        scene.bench.fleet().set_overrides(switch(false));
+        scene.first.is_driven_by_hand(false);
+        scene.bench.pass(Duration::from_mins(1)).await;
+        assert!(
+            apart(scene.first.standing(), OTHER_AISLE) < 0.1,
+            "{kind:?}, {laden}"
+        );
+        if !scene.is_told("fleet", "fleet_route_unavailable") {
+            scene.bench.fail("nobody is told why it waits");
+        }
+        scene.bench.fleet().set_overrides(switch(true));
+        scene.finishes(Some(from_the_aisle(laden))).await;
+    }
+}
+
+/// Two robots of either kind are taken over on their ways, and each is brought onto the way
+/// of the other. Given back at once, both do their work, and neither drives into the other.
+#[tokio::test(start_paused = true)]
+async fn two_robots_brought_onto_each_others_way_do_their_work() {
+    for one_kind in KINDS {
+        for other_kind in KINDS {
+            let log = Log::new();
+            let both = [
+                robot(one_kind, "R-01", (0.0, 0.0), &log),
+                robot(other_kind, "R-02", (10.0, -30.0), &log),
+            ];
+            let mut bench = Bench::new(two_aisles(), both.to_vec(), log);
+            for robot in &both {
+                bench.knows(&**robot);
+            }
+            bench.start_fleet().await;
+            bench.pass(Duration::from_secs(5)).await;
+            for (order, serial, to) in [("O-1", "R-01", "N8"), ("O-2", "R-02", "Z3")] {
+                let order = HostOrder::moving(order, to).pinned_to(Some(serial.to_owned()));
+                bench.submit(order);
+            }
+            bench
+                .until(PATIENCE, "both are under way", |_| {
+                    both[0].standing().0 > 12.0 && both[1].standing().0 > 12.0
+                })
+                .await;
+            for robot in &both {
+                robot.is_driven_by_hand(true);
+            }
+            bench.pass(Duration::from_secs(1)).await;
+            // Past each other, one after the other.
+            for (i, place) in [
+                (0, (5.0, -15.0)),
+                (1, (60.0, -10.0)),
+                (1, (40.0, 0.0)),
+                (0, (50.0, -30.0)),
+            ] {
+                both[i].is_driven_to(place);
+                bench
+                    .until(PATIENCE, "it is there", |_| {
+                        apart(both[i].standing(), place) < 0.01
+                    })
+                    .await;
+            }
+            for robot in &both {
+                robot.is_driven_by_hand(false);
+            }
+            bench
+                .until(PATIENCE, "both orders are done", |b| {
+                    b.is_completed("O-1") && b.is_completed("O-2")
+                })
+                .await;
         }
     }
 }
@@ -346,56 +667,42 @@ macro_rules! scenes {
     )*};
 }
 
-// One of ours without limits.
 scenes! {
     ours_given_back_where_it_stood_goes_on: Ours, Not;
     ours_driven_back_along_its_way_goes_on: Ours, Back;
     ours_driven_ahead_along_its_way_goes_on: Ours, Ahead;
-    #[ignore = "fails today: it goes straight on to its next waypoint, across the floor"]
     ours_driven_to_the_other_aisle_goes_on_from_there: Ours, ToTheOtherAisle;
-    #[ignore = "fails today: it goes straight on to its next waypoint, across the floor"]
     ours_driven_off_every_way_waits_to_be_brought_back: Ours, OffTheWays;
-    #[ignore = "fails today: it goes straight on to its next waypoint, across the floor"]
     ours_driven_elsewhere_across_a_restart_goes_on_from_there: Ours, AcrossARestart;
+    ours_driven_beside_a_node_is_brought_back_onto_it: Ours, BesideTheEnd;
 }
 
 scenes! {
     ours_with_limits_given_back_where_it_stood_goes_on: OursWithLimits, Not;
-    #[ignore = "fails today: driven off its path it fails that, and the fleet gives the work up"]
     ours_with_limits_driven_back_along_its_way_goes_on: OursWithLimits, Back;
     ours_with_limits_driven_ahead_along_its_way_goes_on: OursWithLimits, Ahead;
-    #[ignore = "fails today: driven off its path it fails that, and the fleet gives the work up"]
     ours_with_limits_driven_to_the_other_aisle_goes_on_from_there: OursWithLimits, ToTheOtherAisle;
-    #[ignore = "fails today: driven off its path it fails that, and the fleet gives the work up"]
     ours_with_limits_driven_off_every_way_waits_to_be_brought_back: OursWithLimits, OffTheWays;
-    #[ignore = "fails today: driven off its path it fails that, and the fleet gives the work up"]
     ours_with_limits_driven_elsewhere_across_a_restart_goes_on: OursWithLimits, AcrossARestart;
+    ours_with_limits_driven_beside_a_node_is_brought_back_onto_it: OursWithLimits, BesideTheEnd;
 }
 
 scenes! {
     one_that_keeps_its_order_goes_on_where_it_stood: KeepsItsOrder, Not;
     one_that_keeps_its_order_driven_back_along_its_way_goes_on: KeepsItsOrder, Back;
-    #[ignore = "fails today: it goes on with the order it kept, from where it left that"]
     one_that_keeps_its_order_driven_ahead_along_its_way_goes_on: KeepsItsOrder, Ahead;
-    #[ignore = "fails today: it goes on with the order it kept, from where it left that"]
     one_that_keeps_its_order_goes_on_from_the_other_aisle: KeepsItsOrder, ToTheOtherAisle;
-    #[ignore = "fails today: it goes on with the order it kept, from where it left that"]
     one_that_keeps_its_order_waits_off_every_way: KeepsItsOrder, OffTheWays;
-    #[ignore = "fails today: it goes on with the order it kept, from where it left that"]
     one_that_keeps_its_order_goes_on_across_a_restart: KeepsItsOrder, AcrossARestart;
+    one_that_keeps_its_order_is_brought_back_onto_a_node: KeepsItsOrder, BesideTheEnd;
 }
 
 scenes! {
-    #[ignore = "fails today: the fleet gives up the work whose order the robot cleared"]
     one_that_clears_its_order_goes_on_where_it_stood: ClearsItsOrder, Not;
-    #[ignore = "fails today: the fleet gives up the work whose order the robot cleared"]
     one_that_clears_its_order_driven_back_along_its_way_goes_on: ClearsItsOrder, Back;
-    #[ignore = "fails today: the fleet gives up the work whose order the robot cleared"]
     one_that_clears_its_order_driven_ahead_along_its_way_goes_on: ClearsItsOrder, Ahead;
-    #[ignore = "fails today: the fleet gives up the work whose order the robot cleared"]
     one_that_clears_its_order_goes_on_from_the_other_aisle: ClearsItsOrder, ToTheOtherAisle;
-    #[ignore = "fails today: the fleet gives up the work whose order the robot cleared"]
     one_that_clears_its_order_waits_off_every_way: ClearsItsOrder, OffTheWays;
-    #[ignore = "fails today: the fleet gives up the work whose order the robot cleared"]
     one_that_clears_its_order_goes_on_across_a_restart: ClearsItsOrder, AcrossARestart;
+    one_that_clears_its_order_is_brought_back_onto_a_node: ClearsItsOrder, BesideTheEnd;
 }

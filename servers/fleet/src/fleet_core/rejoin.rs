@@ -243,7 +243,10 @@ impl FleetCore {
             }
             RobotTaskEvent::TaskFailed { error, .. } => {
                 tracing::warn!(%robot, %error, "the robot did not get back onto the network: it is left to a person");
-                self.rejoin_refused.insert(robot);
+                // A person has it: that says nothing of whether it can get back.
+                if error != probe_fleet_interface::TAKEN_OVER {
+                    self.rejoin_refused.insert(robot);
+                }
             }
             _ => return,
         }
@@ -311,7 +314,7 @@ impl FleetCore {
             tracing::info!(%robot, %task, "a rejoin is dropped: the robot is off automatic, tripped or out of service");
             self.withdraw_rejoin(robot, task);
         }
-        let busy = self.busy_robots();
+        let busy = self.busy_off_network();
         let waits = |robot: &Uuid| self.held_for_ledger.contains_key(robot);
         let mut rejoining: HashSet<Uuid> = self
             .rejoin_moves
@@ -367,6 +370,15 @@ impl FleetCore {
         };
         let current = world.zones_of(at.0, at.1);
         world.zones_on_way_in(&[node.to_owned()], 0, at, &current)
+    }
+
+    /// The robots not brought back onto the network for what they are at. Work bound to a
+    /// robot that waits for it with nothing out is none: off the network the robot is not
+    /// sent out on it, so it is brought back first. See ADR-018.
+    fn busy_off_network(&self) -> HashSet<Uuid> {
+        let mut busy = self.robots_sent_out();
+        busy.extend(self.held_robots());
+        busy
     }
 
     /// Where `input`'s robot is brought back onto the network: the node nearest
@@ -471,7 +483,7 @@ impl FleetCore {
             out.extend(self.rejoin_dispatch(robot, &rejoin, inputs, &mut claimed));
         }
         if self.sends_new_rejoins() {
-            let busy = self.busy_robots();
+            let busy = self.busy_off_network();
             let mut robots: Vec<Uuid> = self.rejoining.iter().copied().collect();
             robots.sort_unstable();
             for robot in robots {

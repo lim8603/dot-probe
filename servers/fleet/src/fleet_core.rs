@@ -1620,6 +1620,10 @@ pub struct RobotInput {
     /// Whether the robot's latest report said it took a system reset and its
     /// process is ending. Kept while it is silent: it is what the silence means.
     pub ending_for_system_reset: bool,
+    /// Whether the robot says that it holds its task and does not stand on the task's
+    /// route, as a person moved it, and waits for another. Its own word alone: the fleet
+    /// does not judge it by where the robot stands. See ADR-018.
+    pub awaits_route: bool,
     /// Whether the robot reports a protective field breached: it stands until
     /// the field stays clear. An observation, not a fault. See ADR-097.
     pub field_violation: bool,
@@ -2521,6 +2525,11 @@ pub struct FleetCore {
     /// place and for the same reason the charge cycle pins its robot.
     /// Cleared when the mission reaches a terminal state.
     mission_robot: HashMap<MissionId, Uuid>,
+    /// Missions that stay their robot's though it let their work go, because a person took it
+    /// over or moved it. One with nothing done yet reads as not begun, and any other robot
+    /// may do such work after a restart; the ledger keeps the binding of these all the same.
+    /// Until the work goes out again. See ADR-018.
+    kept_for_robot: HashSet<MissionId>,
     /// Robots that carried a mission to its end since the runtime last took
     /// them ([`Self::take_mission_successes`]): the work went well, so their
     /// circuit breakers start counting again. A task completed on the way is

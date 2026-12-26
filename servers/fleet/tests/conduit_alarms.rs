@@ -103,6 +103,7 @@ fn input_with_alarms(
         system_reset_refusals: Vec::new(),
         heard: true,
         ending_for_system_reset: false,
+        awaits_route: false,
         field_violation: false,
         automatic: true,
         mode_unsaid: false,

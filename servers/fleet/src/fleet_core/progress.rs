@@ -858,6 +858,7 @@ impl FleetCore {
     /// belonged to an order, resolve that order when it was the last one.
     pub(super) fn release_mission(&mut self, mission_id: MissionId, ok: bool) {
         let carrier = self.mission_robot.remove(&mission_id);
+        self.kept_for_robot.remove(&mission_id);
         if let Some(robot) = carrier {
             self.note_payload_left(mission_id, robot);
         }

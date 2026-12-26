@@ -140,7 +140,10 @@ impl FleetCore {
             .filter_map(|id| {
                 self.mission_robot
                     .get(id)
-                    .filter(|_| self.missions.of_id(*id).is_some_and(Self::under_way))
+                    .filter(|_| {
+                        self.kept_for_robot.contains(id)
+                            || self.missions.of_id(*id).is_some_and(Self::under_way)
+                    })
                     .map(|robot| (id.to_string(), robot.to_string()))
             })
             .collect();
@@ -259,6 +262,7 @@ impl FleetCore {
             let id = mission.id();
             self.mission_robot.remove(&id);
             self.named_missions.remove(&id);
+            self.kept_for_robot.remove(&id);
             self.never_picked_up.remove(&id);
             if let Some(unclaimed) = &mut self.unclaimed {
                 unclaimed.missions.remove(&id);

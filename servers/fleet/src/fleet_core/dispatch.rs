@@ -1243,6 +1243,7 @@ impl FleetCore {
             // `or_insert` respects that binding.
             if let Some(mission_id) = self.mission_of_task(task_uuid) {
                 self.mission_robot.entry(mission_id).or_insert(robot_id);
+                self.kept_for_robot.remove(&mission_id);
             }
         }
     }

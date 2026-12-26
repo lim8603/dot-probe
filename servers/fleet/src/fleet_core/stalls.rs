@@ -193,6 +193,18 @@ impl FleetCore {
             .is_some_and(|ring| ring.contains(&b))
     }
 
+    /// Whether work `robot` let go of for a person waits for it (see
+    /// [`Self::kept_for_robot`]).
+    fn work_waits_for(&self, robot: Uuid) -> bool {
+        let mut kept = self.kept_for_robot.iter();
+        kept.any(|mission| self.mission_robot.get(mission) == Some(&robot))
+    }
+
+    /// Whether `robot`, which stalls, drives restored work the fleet kept no route for.
+    fn has_no_route_kept(&self, robot: Uuid) -> bool {
+        !self.routes.contains_key(&robot) && !self.work_waits_for(robot)
+    }
+
     /// Whether `input`'s robot says it is at the charge of its charge cycle.
     fn at_its_charge(&self, input: &RobotInput) -> bool {
         self.charge_assignments
@@ -206,8 +218,8 @@ impl FleetCore {
     ///
     /// Watched = the fleet holds a route for the robot, or a move it holds back
     /// while the robot's first leg is held, or the drive shadow holds it on the way of work
-    /// taken away from it (see [`Self::waits_to_set_off`]). Left out while the robot
-    /// works at a place on automatic (it stands there by design, and its own step limits
+    /// taken away from it (see [`Self::waits_to_set_off`]), or a person has the robot while
+    /// work it let go of for that waits for it. Left out while the robot works at a place on automatic (it stands there by design, and its own step limits
     /// watch the handshake; people having taken it over, those stand still, and it waits
     /// with its work in hand), charges (it has no way to drive, and the charge's
     /// own watch tells one that does not rise), is faulted or raises an alarm that refuses work
@@ -245,7 +257,8 @@ impl FleetCore {
             let taken_over = !input.automatic && !input.mode_unsaid;
             let watched = (self.routes.contains_key(&robot)
                 || self.drives_unheld_release(input) && self.on_live_work(input)
-                || self.waits_to_set_off(robot))
+                || self.waits_to_set_off(robot)
+                || taken_over && self.work_waits_for(robot))
                 && (input.run_state != RobotRunState::Working || taken_over)
                 && !self.at_its_charge(input)
                 && !input.silent
@@ -396,7 +409,7 @@ impl FleetCore {
                     ]),
                 )
             }
-            (None, None, None) if !self.routes.contains_key(&robot) => (
+            (None, None, None) if self.has_no_route_kept(robot) => (
                 "the robot drives work taken back after a fleet restart with no route kept for it and has not let it go past the drive-stall limit: it is held where it is and its drive is called off once it stands where it can set off — check the robot",
                 alarm_params([("limit_s", limit_s), ("variant", "restored".to_owned())]),
             ),

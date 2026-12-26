@@ -115,6 +115,7 @@ impl FleetCore {
             shadow_head_on: BTreeSet::new(),
             task_robot: HashMap::new(),
             mission_robot: HashMap::new(),
+            kept_for_robot: HashSet::new(),
             mission_successes: Vec::new(),
             held: BTreeMap::new(),
             redirects: BTreeMap::new(),

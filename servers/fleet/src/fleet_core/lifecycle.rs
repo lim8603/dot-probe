@@ -91,6 +91,15 @@ impl FleetCore {
             .collect();
         self.take_up_missions(missions.into_iter().filter(|m| restored.contains(&m.id())));
         self.task_robot.extend(task_robot);
+        // Bound with nothing of it begun, it was kept for its robot, which nobody else can
+        // say is still there.
+        for (mission, robot) in &mission_robot {
+            let mission = self.missions.of_id(*mission);
+            if let Some(mission) = mission.filter(|m| !Self::under_way(m)) {
+                self.kept_for_robot.insert(mission.id());
+                self.await_word_of(*robot);
+            }
+        }
         self.mission_robot.extend(mission_robot);
         // The order's choice, not a binding a dispatch made: it stands over
         // whatever else was read back.

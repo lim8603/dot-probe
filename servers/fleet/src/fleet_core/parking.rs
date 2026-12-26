@@ -104,7 +104,7 @@ impl FleetCore {
     /// Robots that have or may have work (see [`Self::robots_with_work_out`]), those on a
     /// charge cycle or a move of the fleet's, and those that moved with no order, which a
     /// person may be driving.
-    fn robots_sent_out(&self) -> HashSet<Uuid> {
+    pub(super) fn robots_sent_out(&self) -> HashSet<Uuid> {
         self.charge_assignments
             .keys()
             .chain(self.park_moves.keys())

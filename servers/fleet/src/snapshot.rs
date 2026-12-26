@@ -229,6 +229,8 @@ pub struct RobotSnapshot {
     /// the restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ending_for_system_reset: bool,
+    /// See `RobotStateUpdated::awaits_route`, of the latest report.
+    pub awaits_route: bool,
     /// The robot's own load sensor as its latest report gives it: `Some(true)` a
     /// payload on board, `Some(false)` none, `None` not reported. Replaced on
     /// every fold.
@@ -315,6 +317,7 @@ impl RobotSnapshot {
             system_reset_refusals: Vec::new(),
             refusal_reports: Vec::new(),
             ending_for_system_reset: false,
+            awaits_route: false,
             load: None,
             self_check: None,
             drive_limits: None,
@@ -402,6 +405,7 @@ impl RobotSnapshot {
         self.field_stand_reach_m = state.field_stand_reach_m;
         self.link.clone_from(&state.link);
         self.ending_for_system_reset = state.ending_for_system_reset;
+        self.awaits_route = state.awaits_route;
         // The robot's current alarm set is its latest assertion of what is active,
         // and the fleet reconciles it against its `AlarmManager` each tick. An empty
         // list means "no active alarms now", a real fact the reconcile must see (it

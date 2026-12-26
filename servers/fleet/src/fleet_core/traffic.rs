@@ -2118,8 +2118,8 @@ impl FleetCore {
         self.taken_off.remove(&robot);
     }
 
-    /// The robots a way or work is held for with no word from them, or whose word a held
-    /// order the upstream withdrew waits for, in no order.
+    /// The robots a way or work is held for with no word from them, whose word a held order
+    /// the upstream withdrew waits for, or that work they let go of waits for, in no order.
     pub fn robots_held_for(&self) -> impl Iterator<Item = Uuid> {
         let withdrawn_since = self.held.values().filter(|hold| hold.withdrawn);
         let withdrawn_since = withdrawn_since.map(|hold| hold.robot);
@@ -2129,6 +2129,7 @@ impl FleetCore {
             .copied()
             .chain(self.robots_withdrawn_from())
             .chain(withdrawn_since)
+            .chain(self.kept_waiting().map(|(_, robot)| robot))
     }
 
     /// Drop a robot's stored route and traffic-gating state when its task resolves.

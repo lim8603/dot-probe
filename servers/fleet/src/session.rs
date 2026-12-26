@@ -396,8 +396,12 @@ impl RobotSession {
                     // Whether it charged enough is the charge cycle's to judge, which waits
                     // before it tries one that ended short again.
                     let own_charge = error == probe_fleet_interface::CHARGE_ENDED;
-                    let route_unknown = error == probe_fleet_interface::ROUTE_UNKNOWN;
-                    if !(fleet_ended || under_estop || own_charge || route_unknown) {
+                    let wanted_back = [
+                        probe_fleet_interface::ROUTE_UNKNOWN,
+                        probe_fleet_interface::TAKEN_OVER,
+                    ]
+                    .contains(&error.as_str());
+                    if !(fleet_ended || under_estop || own_charge || wanted_back) {
                         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                     }
                 }
@@ -1521,6 +1525,16 @@ mod tests {
         let (mut session, events, _states) = session();
         for _ in 0..5 {
             run_and_end(&mut session, &events, None, "emergency_stop");
+        }
+        assert_eq!(session.consecutive_failures(), 0);
+    }
+
+    /// Nor does work a robot let go because a person took it over.
+    #[test]
+    fn work_let_go_for_a_person_does_not_count() {
+        let (mut session, events, _states) = session();
+        for _ in 0..5 {
+            run_and_end(&mut session, &events, None, "taken_over");
         }
         assert_eq!(session.consecutive_failures(), 0);
     }

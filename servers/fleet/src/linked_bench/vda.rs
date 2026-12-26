@@ -18,7 +18,7 @@ use probe_vda_robot::roster::Roster;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::wire::{BY_HAND, BenchRobot, STEP, Strays, Wire, step_by_hand};
+use super::wire::{BY_HAND, BenchRobot, STEP, Strays, Wire, off_way, step_by_hand};
 use super::{Log, MAP};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
@@ -35,6 +35,9 @@ const GONE_AFTER: Duration = Duration::from_millis(7_500);
 /// How fast it charges, % a second. A charge takes two minutes: longer than a robot stands
 /// before the fleet wonders why, and no longer than a run has patience for.
 const CHARGES: f64 = 0.5;
+
+/// How far a person may drive it off the way of its order and it still can go on with it, m.
+const STRAYS: f64 = 0.5;
 
 /// Names what the robot does of itself as a person takes it over.
 const KEY: &str = "key";
@@ -53,6 +56,8 @@ pub(super) struct VdaSpec {
     pub(super) charge: f64,
     /// Told to cancel, it goes on to the next node and stops there.
     pub(super) cancels_at_node: bool,
+    /// What it goes into as a person takes it over.
+    pub(super) taken_over: TakenOver,
 }
 
 impl VdaSpec {
@@ -66,6 +71,7 @@ impl VdaSpec {
             most_nodes: None,
             charge: 100.0,
             cancels_at_node: false,
+            taken_over: TakenOver::Manual,
         }
     }
 }
@@ -75,7 +81,8 @@ impl VdaSpec {
 pub(super) enum TakenOver {
     /// `MANUAL`: it clears its order as it goes into it.
     Manual,
-    /// `INTERVENED`: it keeps its order, and goes on with it afterwards.
+    /// `INTERVENED`: it keeps its order, and goes on with it afterwards. Driven off the way
+    /// of that, it cannot, and goes into `MANUAL`.
     Intervened,
 }
 
@@ -84,6 +91,7 @@ pub(super) enum TakenOver {
 pub(super) struct VdaRobot {
     id: Uuid,
     serial: &'static str,
+    taken_over: TakenOver,
     body: Arc<Mutex<Body>>,
 }
 
@@ -113,6 +121,8 @@ struct Body {
     /// How far off that it was as it took the order it has: the floor of that order lies so
     /// far from the floor the virtual robot knows, which nothing but an order moves.
     order_lies: (f64, f64),
+    /// The places of the nodes of that order, where the virtual robot knows them.
+    order_way: Vec<(f64, f64)>,
     /// It leaves its speed out of what it says.
     speed_unsaid: bool,
     /// A person has it, and it says so.
@@ -154,6 +164,7 @@ impl VdaRobot {
         Self {
             id,
             serial,
+            taken_over: spec.taken_over,
             body: Arc::new(Mutex::new(Body {
                 robot: Robot::new(roster.robots.remove(0)),
                 most_nodes: spec.most_nodes,
@@ -167,6 +178,7 @@ impl VdaRobot {
                 strays: None,
                 strayed: (0.0, 0.0),
                 order_lies: (0.0, 0.0),
+                order_way: Vec::new(),
                 speed_unsaid: false,
                 by_hand: None,
                 driven_to: None,
@@ -211,29 +223,6 @@ impl VdaRobot {
 
     pub(super) fn leaves_out_its_speed(&self) {
         self.body().speed_unsaid = true;
-    }
-
-    /// Says from now on whether a person drives it by hand, on `MANUAL`.
-    pub(super) fn is_driven_by_hand(&self, by_hand: bool) {
-        self.is_taken_over(by_hand.then_some(TakenOver::Manual));
-    }
-
-    /// A person takes it over, or gives it back. It stands at once.
-    pub(super) fn is_taken_over(&self, by_hand: Option<TakenOver>) {
-        let mut body = self.body();
-        body.note(&format!("says how a person has it: {by_hand:?}"));
-        body.stand_for(by_hand);
-        body.by_hand = by_hand;
-        body.driven_to = None;
-        body.said = None;
-    }
-
-    /// The person who has it drives it straight to `place`.
-    pub(super) fn is_driven_to(&self, place: (f64, f64)) {
-        let mut body = self.body();
-        assert!(body.by_hand.is_some(), "nobody drives it");
-        body.note(&format!("is driven by hand to {place:?}"));
-        body.driven_to = Some(place);
     }
 
     /// A person at the robot pauses it, or ends the pause.
@@ -360,6 +349,24 @@ impl BenchRobot for VdaRobot {
         body.said = None;
     }
 
+    /// It stands at once.
+    fn is_driven_by_hand(&self, by_hand: bool) {
+        let mut body = self.body();
+        let by_hand = by_hand.then_some(self.taken_over);
+        body.note(&format!("says how a person has it: {by_hand:?}"));
+        body.stand_for(by_hand);
+        body.by_hand = by_hand;
+        body.driven_to = None;
+        body.said = None;
+    }
+
+    fn is_driven_to(&self, place: (f64, f64)) {
+        let mut body = self.body();
+        assert!(body.by_hand.is_some(), "nobody drives it");
+        body.note(&format!("is driven by hand to {place:?}"));
+        body.driven_to = Some(place);
+    }
+
     fn standing(&self) -> (f64, f64) {
         self.body().standing()
     }
@@ -446,6 +453,7 @@ impl Body {
                 let from = self.standing();
                 let at = step_by_hand(from, to);
                 self.move_to(from, at);
+                self.give_up_off_its_way();
                 self.left_its_node |=
                     self.moved_at > 0.0 && self.by_hand == Some(TakenOver::Manual);
             }
@@ -455,6 +463,23 @@ impl Body {
             let from = self.standing();
             let at = step_by_hand(from, (from.0 - x, from.1 - y));
             self.move_to(from, at);
+        }
+    }
+
+    /// With an order kept that it cannot go on with from where a person drove it, it goes
+    /// into `MANUAL` and clears it.
+    fn give_up_off_its_way(&mut self) {
+        let (x, y) = self.standing();
+        let at = (x - self.order_lies.0, y - self.order_lies.1);
+        let ordered = !self.robot.events().node_states.is_empty();
+        if ordered
+            && self.by_hand == Some(TakenOver::Intervened)
+            && off_way(at, &self.order_way) > STRAYS
+        {
+            self.note("is off the way of its order, and gives it up");
+            self.stand_for(Some(TakenOver::Manual));
+            self.by_hand = Some(TakenOver::Manual);
+            self.said = None;
         }
     }
 
@@ -613,10 +638,16 @@ impl Body {
             let events = self.robot.events();
             if events.node_states.is_empty() && text["orderId"] != json!(events.order_id) {
                 self.order_lies = self.strayed;
+                self.order_way.clear();
                 self.left_its_node = false;
             }
             let (x, y) = self.order_lies;
             move_places(&mut text, (-x, -y));
+            for node in text["nodes"].as_array().expect("nodes") {
+                let at = &node["nodePosition"];
+                let at = (at["x"].as_f64(), at["y"].as_f64());
+                self.order_way.extend(at.0.zip(at.1));
+            }
             self.robot.on_order(text.to_string().as_bytes());
         } else {
             for action in text["actions"].as_array().into_iter().flatten() {
