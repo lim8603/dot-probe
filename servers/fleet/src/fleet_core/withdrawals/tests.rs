@@ -726,8 +726,9 @@ fn a_robot_that_never_had_work_taken_away_says_so_at_once_after_a_restart() {
     sent.ended(By::Upstream, &at_the_pickup());
 }
 
-/// A restarted fleet that no roster gives the robot of work taken away waits for it as long
-/// as it waits for any. Then nobody will ever say what became of the work.
+/// After a restart, work taken away waits for its robot also while no channel to it is open,
+/// however long that takes: it may be on the work yet. Once people say that the robot is off
+/// the roster nobody will ever say what became of the work.
 #[test]
 fn an_order_taken_away_ends_where_no_roster_names_its_robot_after_a_restart() {
     let mut before = sent(By::Upstream);
@@ -739,13 +740,12 @@ fn an_order_taken_away_ends_where_no_roster_names_its_robot_after_a_restart() {
     let host = QueuedHost::new("mes", HostSystem::Mes);
     core.set_host(Box::new(host.clone()));
     core.restore(snapshot);
-    for _ in 0..WINDOW_MS / DEFAULT_TICK_DT_MS - 1 {
+    for _ in 0..2 * WINDOW_MS / DEFAULT_TICK_DT_MS {
         tick(&mut core, &[]);
     }
     assert_eq!(order_state(&core, ORDER), OrderState::Processing);
-    for _ in 0..3 {
-        tick(&mut core, &[]);
-    }
+    core.robot_taken_off(robot, 0);
+    tick(&mut core, &[]);
     let sent = Sent {
         core,
         host,

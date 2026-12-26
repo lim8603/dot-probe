@@ -2318,6 +2318,23 @@ impl FleetRuntime {
         }
     }
 
+    /// Tells the core that people took off each robot it has come to hold something for since
+    /// that no roster names and no channel serves: that they left the floor before the
+    /// solution came into service was told only of those held for by then.
+    fn let_go_unserved(&mut self) {
+        if !self.roster_heard || self.stop.is_some() || self.serving.is_none() {
+            return;
+        }
+        let served = |robot: &Uuid| self.handles.iter().any(|h| h.robot_id == *robot);
+        let held_for = self.core.robots_held_for();
+        let unserved = held_for
+            .filter(|robot| !self.declared_capabilities.contains_key(robot) && !served(robot));
+        let unserved: Vec<Uuid> = unserved.collect();
+        if !unserved.is_empty() {
+            self.tell_taken_off(unserved);
+        }
+    }
+
     /// Tells the actor of each robot whose place is not believed yet where the fleet knows
     /// the robot to have been. A robot may be on the broker before the ledger is read back,
     /// and before the world its way lies on is in.
@@ -4529,6 +4546,7 @@ impl FleetRuntime {
         let lap = Lap::start(self.tick_times.as_ref());
         self.tell_awaited_answers();
         self.judge_stops(&inputs);
+        self.let_go_unserved();
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();

@@ -504,7 +504,7 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         let for_ms = |since: u64| now.saturating_sub(since);
         let input = inputs.iter().find(|i| i.robot_id == out.robot);
-        if self.never_says(out.robot, input) {
+        if self.is_gone(out.robot, input) {
             return Heard::NeverMore;
         }
         let Some(input) = input.filter(|i| i.heard && !i.silent) else {
@@ -530,16 +530,6 @@ impl FleetCore {
         } else {
             Heard::Nothing
         }
-    }
-
-    /// Whether nothing more will be heard of `robot`, as `input` has it: people took it off
-    /// the roster, or it was not heard since a restart and no roster names it.
-    fn never_says(&self, robot: Uuid, input: Option<&RobotInput>) -> bool {
-        let now = self.clock.sim_time_ms();
-        let awaited_since = self.unheard_since_restart.get(&robot).copied();
-        let past_the_wait = |since: u64| now.saturating_sub(since) >= self.claim_window_ms;
-        let unlisted = input.is_none() && awaited_since.flatten().is_some_and(past_the_wait);
-        self.is_gone(robot, input) || unlisted
     }
 
     /// The upstream withdraws, for `cause`, an order of which some of `missions` are held
@@ -634,7 +624,7 @@ impl FleetCore {
         // have, its answer lost.
         if robot.is_nil() {
             let has_it = |i: &RobotInput| {
-                i.said_on().is_some_and(of_it) && !self.never_says(i.robot_id, Some(i))
+                i.said_on().is_some_and(of_it) && !self.is_gone(i.robot_id, Some(i))
             };
             return if inputs.iter().any(has_it) {
                 Heard::OnIt
@@ -643,7 +633,7 @@ impl FleetCore {
             };
         }
         let input = inputs.iter().find(|i| i.robot_id == robot);
-        if self.never_says(robot, input) {
+        if self.is_gone(robot, input) {
             return Heard::NeverMore;
         }
         let Some(input) = input.filter(|i| i.heard && !i.silent && !i.settling) else {
