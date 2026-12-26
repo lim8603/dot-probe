@@ -3850,3 +3850,64 @@ fn a_pause_set_as_the_stop_ends_is_a_persons() {
     bench.stay(Duration::from_secs(5));
     assert_eq!(pauses(&bench.instants()), [""; 0]);
 }
+
+/// An order a robot let go of in an emergency stop of its own did not fail on its way. It may
+/// say the stop with that or in the state before, and have it released by then.
+#[test]
+fn an_order_let_go_in_the_robots_own_emergency_stop_ended_for_that() {
+    let stop = |bench: &mut Bench, kind: &str| {
+        bench.state["safetyState"]["activeEmergencyStop"] = json!(kind);
+    };
+    for (before, with, why) in [
+        ("NONE", "MANUAL", EMERGENCY_STOP),
+        ("MANUAL", "MANUAL", EMERGENCY_STOP),
+        ("REMOTE", "NONE", EMERGENCY_STOP),
+        ("NONE", "NONE", PATH_DROPPED),
+    ] {
+        let mut bench = Bench::ready();
+        let _ = bench.dispatch(&task(&["A", "B", "C"], 2));
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        bench.events();
+        stop(&mut bench, before);
+        bench.say();
+        assert!(bench.events().is_empty(), "it still has the order");
+        stop(&mut bench, with);
+        bench.clear_order();
+        assert_eq!(bench.failure(), why, "{before}, then {with}");
+    }
+}
+
+/// A robot that took the cancel drives on to the next node before it lets the order go, for
+/// as long as its link takes. One that stands with the order, or never took the cancel, is
+/// for a person.
+#[test]
+fn a_robot_that_drives_on_to_its_next_node_with_a_cancel_is_not_named() {
+    for (took, drives, named) in [
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let mut bench = Bench::ready();
+        let work = task(&["A", "B", "C"], 1);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        assert!(bench.interrupt(&Interrupt::CancelTask {
+            task_id: work.task_id,
+        }));
+        let id = bench.instant_of("cancelOrder");
+        if took {
+            bench.lists("cancelOrder", &id, "RUNNING");
+        }
+        bench.state["driving"] = json!(drives);
+        bench.pass(CANCEL_WITHIN);
+        bench.say();
+        let report = bench.report();
+        assert_eq!(
+            codes(&report).contains(CANCEL_UNANSWERED),
+            named,
+            "took it: {took}, drives: {drives}"
+        );
+    }
+}

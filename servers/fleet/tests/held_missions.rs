@@ -16,7 +16,7 @@ use uuid::Uuid;
 use probe_fleet_server::fleet_core::PayloadBusy;
 use probe_fleet_server::payload_hold::{EndReason, HoldError, PayloadPlace, Settlement};
 use probe_fleet_server::runtime::{
-    HeldAct, ReleaseBreakerError, SendPoseError, SettlePayloadError,
+    HeldAct, ReleaseBreakerError, Released, SendPoseError, SettlePayloadError,
 };
 use probe_fleet_server::serve::{ReplaySources, ServerCommand, ws_router};
 use probe_fleet_server::wire::{HeldMission, PayloadPlaceWire};
@@ -192,17 +192,26 @@ fn payload_answer(robot_id: Uuid, failed: Uuid, robot: Uuid) -> Result<(), Settl
     }
 }
 
+/// A robot whose session takes no command.
+const UNTAKING: Uuid = Uuid::from_u128(0x0bad);
+
 /// The stand-in's answer to a breaker release, or else to a drive-limits read:
 /// `failed` stands in for a robot tripped after three failures, `robot` for one
-/// whose breaker holds nothing back, and any other id is no robot of this fleet.
+/// whose breaker holds nothing back, [`UNTAKING`] for one whose session takes nothing, and
+/// any other id is no robot of this fleet.
 fn answer_robot_act(command: ServerCommand, failed: Uuid, robot: Uuid) {
     let ServerCommand::ReleaseBreaker { robot_id, reply } = command else {
         return answer_pose(command, failed, robot);
     };
     let _ = reply.send(if robot_id == failed {
-        Ok(3)
+        Ok(Released {
+            failures: 3,
+            held_for: vec!["breaker"],
+        })
     } else if robot_id == robot {
         Err(ReleaseBreakerError::NotTripped)
+    } else if robot_id == UNTAKING {
+        Err(ReleaseBreakerError::NotTaken)
     } else {
         Err(ReleaseBreakerError::UnknownRobot)
     });
@@ -477,6 +486,10 @@ async fn a_person_releases_a_tripped_robots_breaker() {
     let clear = format!("/robots/{}/breaker/release", known.robot);
     let (status, _) = call(port, "POST", &clear, "", Some(&token)).await;
     assert_eq!(status, 409);
+    let untaking = format!("/robots/{UNTAKING}/breaker/release");
+    let (status, body) = call(port, "POST", &untaking, "", Some(&token)).await;
+    assert_eq!(status, 503, "nothing changed: {body}");
+    assert!(body.contains("fleet.release_not_taken"), "{body}");
     let stranger = format!("/robots/{}/breaker/release", Uuid::new_v4());
     let (status, _) = call(port, "POST", &stranger, "", Some(&token)).await;
     assert_eq!(status, 404);

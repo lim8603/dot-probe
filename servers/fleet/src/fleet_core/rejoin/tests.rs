@@ -3,9 +3,11 @@ use super::super::tests::{
     square_zone, through_the_ledger, tick,
 };
 use super::super::{
-    CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, Overrides,
-    REJOIN_AFTER_AUTO_MS, RobotInput, RobotRunState, RouteGraph, STRANDED_ON_LINK_CODE, Uuid,
+    BTreeMap, CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, Overrides,
+    REJOIN_AFTER_AUTO_MS, RobotInput, RobotRunState, RouteGraph, STRANDED_ON_LINK_CODE,
+    TickDecision, Uuid,
 };
+use crate::place_check::PlaceDoubt;
 use crate::task::RouteSent;
 use probe_fleet_interface::ReleaseHeld;
 use probe_router_astar::AstarRouter;
@@ -506,5 +508,110 @@ fn a_robot_out_of_service_is_not_brought_back_onto_the_network() {
             let sent = tick(&mut core, std::slice::from_ref(&at));
             assert_eq!(rejoins_to(&sent, robot), 1, "{before}: {sent:?}");
         }
+    }
+}
+
+/// A person at the console lets go of a robot found moving with no order, or whose place the
+/// fleet did not believe. They may still stand by it: it waits as long as after its key came
+/// to automatic, though that has long been on it.
+#[test]
+fn a_rejoin_waits_for_the_person_who_released_the_robot_to_step_away() {
+    use super::super::uncommanded::Stray;
+    for what in ["stray", "place"] {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let mut at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
+        let step = core.clock.tick_interval_ms();
+        if what == "stray" {
+            core.restore_stray(robot, Stray::kept("no_task", None, BTreeMap::new()));
+        } else {
+            at.placing.doubt = Some(PlaceDoubt {
+                variant: "moved",
+                from: (0.0, 0.0),
+                to: (9.4, 0.0),
+                times: 1,
+                lasting: true,
+            });
+            at.localized = false;
+        }
+        let held = |core: &mut FleetCore, at: &RobotInput| {
+            let sent = tick(core, std::slice::from_ref(at));
+            assert!(sent.dispatches.is_empty(), "{what}: {sent:?}");
+        };
+        held(&mut core, &at);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        held(&mut core, &at);
+
+        let let_go = if what == "stray" {
+            core.let_stray_go(robot)
+        } else {
+            core.trust_place(robot)
+        };
+        assert!(let_go, "{what}");
+        at.placing.doubt = None;
+        at.localized = true;
+        held(&mut core, &at);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS - 3 * step).unwrap();
+        held(&mut core, &at);
+        let sent = tick(&mut core, std::slice::from_ref(&at));
+        assert_eq!(rejoins_to(&sent, robot), 1, "{what}: {sent:?}");
+    }
+}
+
+/// Two robots stand off one node, each on a link of its own to it. Neither keeps the other
+/// from it: one is brought back, and the other once that one has gone on. One whose body
+/// would meet the other's on the way waits.
+#[test]
+fn two_robots_stranded_on_either_side_of_a_node_are_brought_back_in_turn() {
+    for (long_m, sent) in [(0.4, 1), (1.6, 0)] {
+        let mut core = rejoin_core(Some((20.0, 0.0)));
+        let graph = RouteGraph::from_nodes_and_links(
+            vec![
+                node("A", 0.0, 0.0),
+                node("B", 10.0, 0.0),
+                node("C", 20.0, 0.0),
+            ],
+            &[link("AB", "A", "B"), link("CB", "C", "B")],
+        );
+        core = core.with_world(graph, Vec::new());
+        let robots = [9.2, 10.8].map(|x| {
+            let mut robot = facing_back(Uuid::new_v4(), (x, 0.0), CONTRACT_VERSION);
+            if x > 10.0 {
+                robot.theta = 0.0;
+            }
+            robot.longer_side_m = Some(long_m);
+            robot
+        });
+        tick(&mut core, &robots);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        let first = tick(&mut core, &robots);
+        let to = |d: &TickDecision| robots.each_ref().map(|r| rejoins_to(d, r.robot_id));
+        assert_eq!(
+            to(&first).iter().sum::<usize>(),
+            sent,
+            "{long_m} m long: {first:?}"
+        );
+        let Some(dispatch) = first.dispatches.first() else {
+            continue;
+        };
+        core.confirm_dispatch(dispatch.task_uuid, dispatch.robot_id);
+        let mut now = robots.clone();
+        let gone = usize::from(robots[1].robot_id == dispatch.robot_id);
+        now[gone].reported_executing = Some(dispatch.task_uuid);
+        for _ in 0..3 {
+            let later = tick(&mut core, &now);
+            assert_eq!(to(&later), [0, 0], "the node is the first one's: {later:?}");
+        }
+        core.apply_robot_event(&probe_fleet_interface::RobotTaskEvent::TaskCompleted {
+            robot_id: dispatch.robot_id,
+            task_id: dispatch.task_uuid,
+        });
+        now[gone].reported_executing = None;
+        now[gone].position = (0.0, 0.0);
+        let second = (0..10).any(|_| {
+            let decision = tick(&mut core, &now);
+            to(&decision)[1 - gone] == 1
+        });
+        assert!(second, "the other follows");
     }
 }

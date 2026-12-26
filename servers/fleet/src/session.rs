@@ -586,6 +586,7 @@ impl RobotSession {
         if self.snapshot.current_task == Some(task) {
             self.snapshot.current_task = None;
         }
+        self.end_answered(task);
         self.remember_ended(task);
     }
 
@@ -595,12 +596,13 @@ impl RobotSession {
     fn take_completions(&mut self, completed: &[Uuid]) {
         for task in completed {
             if self.attempts.iter().any(|(t, _)| t == task) && !self.ended.contains(task) {
+                self.end_answered(*task);
                 self.remember_ended(*task);
             }
         }
     }
 
-    /// The robot said `task` ended: its answer that it takes it no longer says it is on it.
+    /// `task` ended: the robot's answer that it takes it no longer says it is on it.
     fn end_answered(&mut self, task: Uuid) {
         if self.snapshot.answered == Some(task) {
             self.snapshot.answered = None;
@@ -850,6 +852,29 @@ mod tests {
         let spec = TaskSpec::new(Uuid::new_v4(), "navigate");
         session.take_dispatch_answer(&spec, Ok(refused)).unwrap();
         assert_eq!(session.snapshot().answered, None);
+    }
+
+    /// A report that lists the task as finished ends the answer to it as an event does, though
+    /// it is the first in since that answer. So does the fleet's own forgetting of the task.
+    #[test]
+    fn an_answer_is_over_once_a_state_or_the_fleet_says_the_task_is() {
+        for by_state in [true, false] {
+            let (mut session, _events, states) = session();
+            let robot_id = session.robot_id();
+            let task = Uuid::new_v4();
+            assert!(session.dispatch(&TaskSpec::new(task, "navigate")).unwrap());
+            assert_eq!(session.snapshot().answered, Some(task));
+            if by_state {
+                let idle = probe_fleet_interface::RobotRunState::Idle;
+                let mut done = RobotStateUpdated::new(robot_id, 0.0, 0.0, 0.0, idle);
+                done.completed_tasks = vec![task];
+                states.send(done).unwrap();
+                session.reconcile();
+            } else {
+                session.forget_task(task);
+            }
+            assert_eq!(session.snapshot().answered, None, "by a state: {by_state}");
+        }
     }
 
     /// A copy of the report that ended an earlier task, landing while the robot

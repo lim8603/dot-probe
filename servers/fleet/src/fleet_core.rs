@@ -2288,6 +2288,9 @@ pub struct FleetCore {
     /// Since when (sim ms) each robot's key has been on automatic, as the fleet
     /// has seen it.
     automatic_since: HashMap<Uuid, u64>,
+    /// When (sim ms) a person last let go of each robot at the console, while that is short
+    /// of [`REJOIN_AFTER_AUTO_MS`] ago.
+    released_at: HashMap<Uuid, u64>,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
     off_graph_default_m: f64,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
