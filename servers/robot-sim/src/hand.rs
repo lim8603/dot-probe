@@ -165,7 +165,9 @@ mod tests {
     use super::*;
 
     /// A robot with an operating switch, a safety scanner and a brake.
-    const MODEL: &str = include_str!("../../robot/models/virtual_safety_fields.toml");
+    const BRAKED: &str = include_str!("../../robot/models/virtual_safety_fields.toml");
+    /// The one a drill has a person move.
+    const DRILLED: &str = include_str!("../../../deploy/robot-sim/hands-drill.toml");
 
     struct Driven {
         robot: AssembledRobot,
@@ -174,8 +176,8 @@ mod tests {
     }
 
     impl Driven {
-        async fn started() -> Self {
-            let mut config = ModelConfig::from_toml_str(MODEL).unwrap();
+        async fn started(model: &str) -> Self {
+            let mut config = ModelConfig::from_toml_str(model).unwrap();
             config.realtime.mode = probe_runtime::realtime::RealtimeMode::Off;
             let spec = RobotSpec {
                 robot_id: uuid::Uuid::new_v4(),
@@ -223,7 +225,7 @@ mod tests {
     /// no alarm of its own; its wheels are its own again after.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_person_drives_a_robot_on_manual_to_a_place_and_leaves_it_there() {
-        let driven = Box::pin(Driven::started()).await;
+        let driven = Box::pin(Driven::started(BRAKED)).await;
         let (x, y, _) = driven.at();
         let place = Place {
             x: x - 0.4,
@@ -253,7 +255,7 @@ mod tests {
     /// who gives up; one at a time drives it.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_wheels_are_let_go_when_the_key_is_turned_back_or_the_person_gives_up() {
-        let driven = Box::pin(Driven::started()).await;
+        let driven = Box::pin(Driven::started(DRILLED)).await;
         let (x, y, _) = driven.at();
         let far = Place {
             x: x + 50.0,

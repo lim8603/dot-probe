@@ -39,6 +39,7 @@ import random
 import re
 import shutil
 import sys
+import tomllib
 
 SUFFIX = "_vda5050"
 PREFIX = "V-"
@@ -63,7 +64,14 @@ BEHAVIOURS = {
     "hides_charge": "hide_charge = true",
     "intervened": 'person = { takes_over_after_s = 600.0, gives_back_after_s = 30.0, mode = "INTERVENED" }',
     "manual": 'person = { takes_over_after_s = 600.0, gives_back_after_s = 30.0, mode = "MANUAL" }',
+    "driven_intervened": 'person = { takes_over_after_s = 180.0, gives_back_after_s = 10.0, '
+                         'mode = "INTERVENED", drives_to = [] }',
+    "driven_manual": 'person = { takes_over_after_s = 180.0, gives_back_after_s = 10.0, '
+                     'mode = "MANUAL", drives_to = [] }',
 }
+# Where the person of a `driven_` behaviour leaves the robot: where its roster starts it,
+# a place on the network that is its own.
+NOWHERE = "drives_to = []"
 
 ENTRY = re.compile(r"^\s*\[\[robots\]\]\s*$")
 NAMED = re.compile(r"^# (\S+) at (\S+)\s*$")
@@ -204,8 +212,10 @@ def vda_entry(serial: str, lines: str, map_id: str, behaviour: str, certs: pathl
     if certs:
         stem = (certs / f"robot-{robot_id.strip(chr(34)).replace('-', '')}").as_posix()
         out += [f'cert = "{stem}.crt"', f'key = "{stem}.key"']
-    if BEHAVIOURS[behaviour]:
-        out.append(BEHAVIOURS[behaviour])
+    if text := BEHAVIOURS[behaviour]:
+        place = ", ".join(f"{k} = {v}" for k, v in tomllib.loads(f"at = {value(lines, 'start')}")["at"].items()
+                          if k in ("x", "y", "theta"))
+        out.append(text.replace(NOWHERE, f"drives_to = [{{ {place} }}]"))
     if person_after is not None and "panel" not in BEHAVIOURS[behaviour]:
         out.append(f"panel = {{ resumes_after_s = {float(person_after)} }}")
     out += more

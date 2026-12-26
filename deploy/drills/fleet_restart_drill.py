@@ -730,10 +730,13 @@ def completed(ends: dict[str, str]) -> list[str]:
 class Drill:
     """One run's frames, logs, restarts and scene results."""
 
+    # What takes the frames in.
+    world = RestartWorld
+
     def __init__(self, args):
         self.args = args
         self.bearer = token()
-        self.w = RestartWorld(still_s=60.0)
+        self.w = self.world(still_s=60.0)
         self.robot_log = RobotLog()
         self.fleet_log = FleetLog()
         self.restarts = Restarts(self.w, self.fleet_log, args.sw_instance_id)

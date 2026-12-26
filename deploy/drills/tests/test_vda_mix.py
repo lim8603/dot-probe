@@ -148,6 +148,12 @@ class Rosters(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no behaviour dance"):
             tool.dealt("dance")
 
+    def test_a_person_drives_a_robot_back_to_where_its_roster_starts_it(self):
+        _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["driven_manual", "driven_intervened"], None)
+        first, second = tomllib.loads(vda)["robots"]
+        self.assertEqual(first["person"]["drives_to"], [{"x": 3.5, "y": 2.0, "theta": 0.0}])
+        self.assertEqual((first["person"]["mode"], second["person"]["mode"]), ("MANUAL", "INTERVENED"))
+
     def test_somebody_ends_a_pause_where_no_behaviour_has_anybody(self):
         _, vda, _ = tool.split(ROSTER, MAP, "b:1", ["plain"], None, 120)
         self.assertEqual(tomllib.loads(vda)["robots"][0]["panel"], {"resumes_after_s": 120.0})
