@@ -2816,6 +2816,13 @@ mod tests {
     const FAILING: u8 = 3;
     /// The cycle does not return while this stands.
     const HANGING: u8 = 4;
+    /// The robot is found at [`CARRIED_TO`], where its wheels did not drive it.
+    const CARRIED: u8 = 5;
+    const CARRIED_TO: Pose = Pose {
+        x: 50.0,
+        y: 5.0,
+        theta: 0.0,
+    };
 
     /// Reports the quality the shared code names.
     struct SwitchedLocalization {
@@ -2838,7 +2845,8 @@ mod tests {
             while self.quality.load(std::sync::atomic::Ordering::Relaxed) == HANGING {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            let quality = match self.quality.load(std::sync::atomic::Ordering::Relaxed) {
+            let read = self.quality.load(std::sync::atomic::Ordering::Relaxed);
+            let quality = match read {
                 FAILING => {
                     return Err(probe_localization::LocalizationError::MissingInput {
                         what: "switched off",
@@ -2849,7 +2857,11 @@ mod tests {
                 _ => PoseQuality::Tracking,
             };
             self.estimate = LocalizationEstimate {
-                pose: input.odometry_pose,
+                pose: if read == CARRIED {
+                    CARRIED_TO
+                } else {
+                    input.odometry_pose
+                },
                 timestamp_ms: input.timestamp_ms,
                 ..estimate(quality)
             };
@@ -3492,6 +3504,36 @@ mod tests {
     #[test]
     fn a_localization_that_hangs_pauses_the_robot() {
         pauses_while_localization_does_not_complete(HANGING);
+    }
+
+    /// Moved without its wheels turning, as on a forklift, the robot reports and drives
+    /// from where its localization finds it.
+    #[test]
+    #[ignore = "the localization's quality alone reaches the runtime, not its pose: the \
+                robot drives on along its path as if it had not been moved"]
+    fn a_robot_carried_elsewhere_stands_where_its_localization_finds_it() {
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
+        let (mut robot, shutdown) = start_driving(&quality);
+        assert!(
+            peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3,
+            "under way"
+        );
+        quality.store(CARRIED, std::sync::atomic::Ordering::Relaxed);
+        let pose = |robot: &mut ControlThreadHandle| {
+            link(robot)
+                .motion
+                .latest()
+                .map_or(Pose::ORIGIN, |motion| motion.pose)
+        };
+        let found = eventually(|| (pose(&mut robot).y - CARRIED_TO.y).abs() < 1.0);
+        let reported = pose(&mut robot);
+        let speed = peak_speed(&mut robot, 200, |_| false);
+        shutdown.trigger();
+        robot.join().unwrap();
+        assert!(
+            found,
+            "reported {reported:?}, driving at {speed:.2} m/s; found at {CARRIED_TO:?}"
+        );
     }
 
     /// A navigation port held inside its cycle while `hold` stands, recording the
