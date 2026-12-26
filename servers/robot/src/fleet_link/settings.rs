@@ -32,7 +32,9 @@ pub struct ModelInForce {
     fitted: Fitted,
     first_pose: FirstPose,
     /// The file with the settings held laid over it.
-    model: ModelConfig,
+    laid: ModelConfig,
+    /// The same but for the values that wait for the robot to stand with no work.
+    runs: ModelConfig,
 }
 
 impl ModelInForce {
@@ -41,7 +43,8 @@ impl ModelInForce {
     #[must_use]
     pub fn new(file: ModelConfig, fitted: Fitted, first_pose: FirstPose) -> Self {
         Self {
-            model: file.clone(),
+            laid: file.clone(),
+            runs: file.clone(),
             file,
             fitted,
             first_pose,
@@ -51,31 +54,50 @@ impl ModelInForce {
     /// The model the robot runs by, but for what waits for its next start.
     #[must_use]
     pub const fn model(&self) -> &ModelConfig {
-        &self.model
+        &self.runs
     }
 
-    /// Runs by `set` over the file from now on; what it refuses is taken out of `set`.
+    /// Lays `set` over the file, to run by from now on but for what waits for the robot
+    /// to stand; what it refuses is taken out of `set`.
     fn lay(&mut self, set: &mut ModelSettings) -> Vec<SettingRefused> {
-        let (model, refused) = self.file.overlaid(set, self.fitted);
-        self.model = model;
+        let (laid, refused) = self.file.overlaid(set, self.fitted);
+        let mut runs = laid.clone();
+        runs.hold_back_from(&self.runs);
+        self.laid = laid;
+        self.runs = runs;
         refused
     }
 
-    /// What the robot holds and runs by only from its next start on.
+    /// Runs by what waited for the robot to stand with no work, which it does.
+    fn stand(&mut self) {
+        self.runs.clone_from(&self.laid);
+    }
+
+    /// What the robot holds and does not run by yet: until it stands with no work, or
+    /// its next start.
     fn waiting(&self) -> Vec<SettingWaiting> {
+        let mut waiting: Vec<_> = self
+            .laid
+            .held_back(&self.runs)
+            .into_iter()
+            .map(|path| SettingWaiting {
+                path: path.to_owned(),
+                until: SettingWait::Standing,
+            })
+            .collect();
         let next = self
-            .model
+            .laid
             .first_pose_timeout()
             .ok()
             .flatten()
             .unwrap_or(self.first_pose.algorithm);
-        if next == self.first_pose.now {
-            return Vec::new();
+        if next != self.first_pose.now {
+            waiting.push(SettingWaiting {
+                path: "start_up.first_pose_timeout_ms".to_owned(),
+                until: SettingWait::NextStart,
+            });
         }
-        vec![SettingWaiting {
-            path: "start_up.first_pose_timeout_ms".to_owned(),
-            until: SettingWait::NextStart,
-        }]
+        waiting
     }
 }
 
@@ -102,6 +124,13 @@ impl HeldSettings {
     /// The model the robot runs by; `None` for a robot without a model file.
     pub(super) const fn model(&self) -> Option<&ModelInForce> {
         self.model.as_ref()
+    }
+
+    /// The robot stands with no work: it runs by what waited for that.
+    pub(super) fn stand(&mut self) {
+        if let Some(model) = &mut self.model {
+            model.stand();
+        }
     }
 
     /// What the fleet set, without what the robot refused of it.
@@ -206,7 +235,7 @@ impl HeldSettings {
             in_force: self
                 .model
                 .as_ref()
-                .map(|m| m.model.in_force(m.first_pose.now)),
+                .map(|m| m.runs.in_force(m.first_pose.now)),
             refused: self.refused.clone(),
             waiting: self
                 .model

@@ -139,6 +139,9 @@ pub enum ControlCommand {
     /// How far the robot may stray from its legs, as the fleet set it from the
     /// robot's model; `None` watches nothing. See ADR-088.
     SetLegDeviation(Option<probe_robot::LegDeviation>),
+    /// How the robot drives legs with an attitude rule: sent ahead of the paths of a
+    /// take, so they are driven by what the take was judged by.
+    SetLegTuning(probe_robot::LegTuning),
     /// When and how long the robot warns before a start, from the next one on.
     SetStartWarning(probe_robot::StartWarningConfig),
     /// How long a press of the reset button asks for a system reset, ms, from the
@@ -1494,6 +1497,7 @@ fn handle_command(
         ControlCommand::SetLegDeviation(deviation) => {
             runtime.set_leg_deviation(deviation);
         }
+        ControlCommand::SetLegTuning(tuning) => runtime.set_leg_tuning(tuning),
         ControlCommand::SetStartWarning(config) => runtime.set_start_warning(config),
         ControlCommand::SetDriveLimits(limits) => {
             // Permitted: limits come only when the robot's settings or what it
@@ -2421,6 +2425,24 @@ mod tests {
             &mut clears,
         );
         assert_eq!(rt.leg_deviation(), Some(limits));
+
+        let tuning = probe_robot::LegTuning {
+            creep_mps: 0.02,
+            ..probe_robot::LegTuning::default()
+        };
+        handle_command(
+            &mut rt,
+            ControlCommand::SetLegTuning(tuning),
+            &mut goals,
+            &mut retire,
+            &inputs,
+            &mut clears,
+        );
+        assert_eq!(
+            rt.leg_deviation(),
+            Some(limits),
+            "a tuning set anew leaves them"
+        );
     }
 
     /// Drive limits taken while the robot moves narrow at once and wait to widen

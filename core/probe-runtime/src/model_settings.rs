@@ -10,11 +10,12 @@ use std::time::Duration;
 use probe_fleet_interface::robot_settings::{
     AfterChargeSettings, AlarmSetting, AlarmSettings, AlarmStop, BatteryTemperature,
     BrakingSettings, DockingSettings, Faces, ForkLeave, ForkSettings, ModelSettings, PanelSettings,
-    PreciseDriveSettings, SettingRefused, StartUpSettings, StartWarningSettings, refusal,
+    PreciseDriveSettings, SettingLimit, SettingRefused, StartUpSettings, StartWarningSettings,
+    limits, refusal,
 };
 use probe_fleet_interface::state::AlarmGrade as FleetGrade;
 use probe_robot::alarm::DEFAULT_RESUME_HOLD_MS;
-use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, StopMode};
+use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, LegTuning, StopMode};
 
 use crate::config::{
     AfterChargeCheck, AlarmOverride, BehaviorCheckSection, DockingSection, ModelConfig,
@@ -78,7 +79,7 @@ fn signed(value: f64) -> i32 {
 impl ModelConfig {
     /// This model with what the fleet `set` laid over it, and what of it the robot
     /// refuses. Refused groups are taken out of `set`; what is left is in force, or
-    /// waits for the robot's next start.
+    /// waits: for the robot to stand with no work, or for its next start.
     ///
     /// `set` has passed the limits every reader shares
     /// ([`ModelSettings::take_refused`]); what is refused here does not fit the file or
@@ -116,11 +117,24 @@ impl ModelConfig {
             not_taken("battery_temperature", true)
         });
         lay(&mut set.alarms, r, |_| not_taken("alarms", true));
-        lay(&mut set.faces, r, |_| not_taken("faces", true));
-        lay(&mut set.braking, r, |_| not_taken("braking", true));
-        lay(&mut set.precise_drive, r, |_| {
-            not_taken("precise_drive", true)
+        lay(&mut set.faces, r, |s| {
+            for (sides, angles) in [
+                (&mut model.transfer_sides, &s.transfer_mrad),
+                (&mut model.charge_sides, &s.charge_mrad),
+            ] {
+                if let Some(angles) = angles {
+                    *sides = angles
+                        .iter()
+                        .map(|mrad| TransferSideSection {
+                            angle_rad: f64::from(*mrad) / 1e3,
+                        })
+                        .collect();
+                }
+            }
+            Ok(())
         });
+        lay(&mut set.braking, r, |_| not_taken("braking", true));
+        lay(&mut set.precise_drive, r, |s| model.lay_precise_drive(s));
         (model, refused)
     }
 
@@ -153,7 +167,19 @@ impl ModelConfig {
         set: &AfterChargeSettings,
         fitted: Fitted,
     ) -> Result<(), SettingRefused> {
-        not_taken("after_charge.steer", set.steer.is_some())?;
+        if set.steer == Some(true) {
+            self.fitting_steer_check().map_err(|_| {
+                let wheels = self
+                    .kinematics()
+                    .map_or(0, |(model, _)| probe_robot::drive::steering_wheels(model));
+                let why = if wheels == 0 {
+                    refusal::NOT_FITTED
+                } else {
+                    refusal::CONFLICTS
+                };
+                SettingRefused::new("after_charge.steer", why)
+            })?;
+        }
         if set.contactor == Some(true) && !fitted.charge_aux {
             return Err(SettingRefused::new(
                 "after_charge.contactor",
@@ -163,12 +189,14 @@ impl ModelConfig {
         let checks = self
             .behavior_check
             .get_or_insert_with(BehaviorCheckSection::nothing);
-        if let Some(contactor) = set.contactor {
-            checks
-                .after_charge
-                .retain(|check| *check != AfterChargeCheck::Contactor);
-            if contactor {
-                checks.after_charge.push(AfterChargeCheck::Contactor);
+        for (check, wanted) in [
+            (AfterChargeCheck::Contactor, set.contactor),
+            (AfterChargeCheck::Steer, set.steer),
+        ] {
+            let Some(wanted) = wanted else { continue };
+            checks.after_charge.retain(|held| *held != check);
+            if wanted {
+                checks.after_charge.push(check);
             }
         }
         if let Some(every) = set.every_charges {
@@ -178,8 +206,6 @@ impl ModelConfig {
     }
 
     fn lay_fork(&mut self, set: &ForkSettings) -> Result<(), SettingRefused> {
-        not_taken("fork.under_mm", set.under_mm.is_some())?;
-        not_taken("fork.over_mm", set.over_mm.is_some())?;
         let Some(fork) = &mut self.fork else {
             return Err(SettingRefused::new("fork", refusal::NOT_FITTED));
         };
@@ -193,7 +219,109 @@ impl ModelConfig {
         if let Some(ms) = set.wait_ms {
             fork.wait_s = seconds(ms);
         }
+        let mm = |mm: u32| i32::try_from(mm).unwrap_or(i32::MAX);
+        fork.under_mm = set.under_mm.map_or(fork.under_mm, mm);
+        fork.over_mm = set.over_mm.map_or(fork.over_mm, mm);
         Ok(())
+    }
+
+    fn lay_precise_drive(&mut self, set: &PreciseDriveSettings) -> Result<(), SettingRefused> {
+        let before = self.precise_drive.clone();
+        let laid = self.precise_drive.get_or_insert_default();
+        for (value, set, unit) in [
+            (&mut laid.align_rad, set.align_urad, 1e6),
+            (&mut laid.depart_rad, set.depart_urad, 1e6),
+            (&mut laid.approach_zone_m, set.approach_zone_mm, 1e3),
+            (&mut laid.creep_mps, set.creep_mmps, 1e3),
+            (&mut laid.settle_mps, set.settle_mmps, 1e3),
+            (&mut laid.stop_m, set.stop_um, 1e6),
+            (&mut laid.node_stop_m, set.node_stop_um, 1e6),
+            (&mut laid.arrive_offset_m, set.arrive_offset_um, 1e6),
+        ] {
+            if let Some(set) = set {
+                *value = Some(f64::from(set) / unit);
+            }
+        }
+        let Err(why) = self.leg_tuning() else {
+            return Ok(());
+        };
+        tracing::warn!("precise_drive does not go with the model file: {why}");
+        // Each value is in its range, so what does not hold is one of the two orders,
+        // against a value of the file.
+        let base = LegTuning::default();
+        let turns = self.precise_drive.as_ref().is_some_and(|laid| {
+            laid.align_rad.unwrap_or(base.align_rad) > laid.depart_rad.unwrap_or(base.depart_rad)
+        });
+        self.precise_drive = before;
+        let path = match (turns, set.align_urad, set.settle_mmps) {
+            (true, Some(_), _) => limits::ALIGN_URAD.path,
+            (true, None, _) => limits::DEPART_URAD.path,
+            (false, _, Some(_)) => limits::SETTLE_MMPS.path,
+            (false, _, None) => limits::CREEP_MMPS.path,
+        };
+        Err(SettingRefused::new(path, refusal::CONFLICTS))
+    }
+
+    /// Takes over from `runs` the values a robot changes only while it stands with no
+    /// work: the faces it works through, the fork's room at the load and how it drives
+    /// its precise legs. The task under way was judged by them.
+    pub fn hold_back_from(&mut self, runs: &Self) {
+        self.transfer_sides.clone_from(&runs.transfer_sides);
+        self.charge_sides.clone_from(&runs.charge_sides);
+        self.precise_drive.clone_from(&runs.precise_drive);
+        if let (Some(fork), Some(runs)) = (&mut self.fork, &runs.fork) {
+            fork.under_mm = runs.under_mm;
+            fork.over_mm = runs.over_mm;
+        }
+    }
+
+    /// The paths of the settings [`hold_back_from`](Self::hold_back_from) holds back
+    /// while the robot, running by `runs`, is to run by this model.
+    #[must_use]
+    pub fn held_back(&self, runs: &Self) -> Vec<&'static str> {
+        /// The path of `limit` where the two differ.
+        fn differs<T: PartialEq>(limit: SettingLimit, a: &T, b: &T) -> Option<&'static str> {
+            (a != b).then_some(limit.path)
+        }
+        let fork = |model: &Self| model.fork.as_ref().map(|f| (f.under_mm, f.over_mm));
+        let (a, b) = (fork(self).unzip(), fork(runs).unzip());
+        // As driven, the defaults of what neither names among them. Both parsed already.
+        let drive = |model: &Self| model.leg_tuning().unwrap_or_default();
+        let (p, q) = (drive(self), drive(runs));
+        let faces = |sides: &[TransferSideSection]| angles(sides);
+        [
+            differs(limits::FORK_UNDER_MM, &a.0, &b.0),
+            differs(limits::FORK_OVER_MM, &a.1, &b.1),
+            differs(
+                limits::TRANSFER_FACE_MRAD,
+                &faces(&self.transfer_sides),
+                &faces(&runs.transfer_sides),
+            ),
+            differs(
+                limits::CHARGE_FACE_MRAD,
+                &faces(&self.charge_sides),
+                &faces(&runs.charge_sides),
+            ),
+            differs(limits::ALIGN_URAD, &p.align_rad, &q.align_rad),
+            differs(limits::DEPART_URAD, &p.depart_rad, &q.depart_rad),
+            differs(
+                limits::APPROACH_ZONE_MM,
+                &p.approach_zone_m,
+                &q.approach_zone_m,
+            ),
+            differs(limits::CREEP_MMPS, &p.creep_mps, &q.creep_mps),
+            differs(limits::SETTLE_MMPS, &p.settle_mps, &q.settle_mps),
+            differs(limits::STOP_UM, &p.stop_m, &q.stop_m),
+            differs(limits::NODE_STOP_UM, &p.node_stop_m, &q.node_stop_m),
+            differs(
+                limits::ARRIVE_OFFSET_UM,
+                &p.arrive_offset_m,
+                &q.arrive_offset_m,
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// The values this model runs by, as a robot reports them to its fleet: every one
@@ -244,7 +372,13 @@ impl ModelConfig {
                 low_c: signed(t.low_c()),
             }),
             alarms: Some(AlarmSettings {
-                codes: self.alarms.iter().filter_map(changed_alarm).collect(),
+                codes: {
+                    let catalog = AlarmTable::catalog();
+                    self.alarms
+                        .iter()
+                        .filter_map(|alarm| changed_alarm(&catalog, alarm))
+                        .collect()
+                },
                 resume_hold_ms: Some(DEFAULT_RESUME_HOLD_MS),
             }),
             faces: Some(Faces {
@@ -277,9 +411,11 @@ fn angles(sides: &[TransferSideSection]) -> Vec<i32> {
 }
 
 /// What the file sets of one alarm apart from the catalog; `None` when nothing.
-fn changed_alarm((name, over): (&String, &AlarmOverride)) -> Option<AlarmSetting> {
+fn changed_alarm(
+    catalog: &AlarmTable,
+    (name, over): (&String, &AlarmOverride),
+) -> Option<AlarmSetting> {
     let code = AlarmCode::from_name(name)?;
-    let catalog = AlarmTable::catalog();
     let changed = AlarmSetting {
         code: name.clone(),
         grade: over
@@ -456,19 +592,115 @@ mod tests {
     }
 
     #[test]
+    fn the_steering_check_goes_on_where_the_drive_has_a_wheel_to_check() {
+        let turn = |file: &ModelConfig, on: bool| {
+            let mut sent = set(serde_json::json!({ "after_charge": { "steer": on } }));
+            let (now, refused) = file.overlaid(&mut sent, FITTED);
+            let checks = now.behavior_check.and_then(|c| c.steer_check());
+            (
+                checks,
+                paths(&refused).first().map(|(_, why)| why.to_string()),
+            )
+        };
+        // The switches are the file's, whether or not it checks after a charge.
+        let switched = model(&format!(
+            "{STEERED}[behavior_check]\nafter_charge = []\n[behavior_check.steer]\n\
+             sweep_deg = 8\n"
+        ));
+        let (spec, refused) = turn(&switched, true);
+        assert_eq!(refused, None);
+        assert!((spec.expect("checks").sweep_rad - 8_f64.to_radians()).abs() < 1e-9);
+        assert_eq!(turn(&model(""), true), (None, Some("not_fitted".into())));
+        assert_eq!(turn(&model(""), false), (None, None), "off needs nothing");
+        let stiff = model("[drive]\nkinematics = \"DoubleSteer\"\nmax_steer_deg = 2\n");
+        assert_eq!(turn(&stiff, true), (None, Some("conflicts".into())));
+    }
+
+    #[test]
+    fn a_precise_leg_is_driven_by_the_values_set_and_an_order_the_file_breaks_is_refused() {
+        let file = model("[precise_drive]\ndepart_rad = 0.05\ncreep_mps = 0.04\nline_gain = 0.7\n");
+        let lay = |json: serde_json::Value| {
+            let mut sent = set(serde_json::json!({ "precise_drive": json }));
+            file.overlaid(&mut sent, FITTED)
+        };
+        let (now, refused) = lay(serde_json::json!({
+            "align_urad": 5_000, "approach_zone_mm": 300, "stop_um": 1_500,
+            "node_stop_um": 50_000, "arrive_offset_um": 4_000,
+        }));
+        assert_eq!(refused, []);
+        let tuning = now.leg_tuning().unwrap();
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-12, "{a} {b}");
+        near(tuning.align_rad, 0.005);
+        near(tuning.approach_zone_m, 0.3);
+        near(tuning.stop_m, 0.001_5);
+        near(tuning.node_stop_m, 0.05);
+        near(tuning.arrive_offset_m, 0.004);
+        near(tuning.depart_rad, 0.05);
+        near(tuning.creep_mps, 0.04);
+        near(tuning.line_gain, 0.7);
+
+        for (json, path) in [
+            (serde_json::json!({ "align_urad": 60_000 }), "align_urad"),
+            (serde_json::json!({ "settle_mmps": 45 }), "settle_mmps"),
+        ] {
+            let (now, refused) = lay(json);
+            let path = format!("precise_drive.{path}");
+            assert_eq!(paths(&refused), [(path.as_str(), "conflicts")]);
+            assert_eq!(now.in_force(LOOKED), file.in_force(LOOKED));
+        }
+        let aligned = model("[precise_drive]\nalign_rad = 0.04\n");
+        let mut sent = set(serde_json::json!({ "precise_drive": { "depart_urad": 30_000 } }));
+        let (_, refused) = aligned.overlaid(&mut sent, FITTED);
+        assert_eq!(
+            paths(&refused),
+            [("precise_drive.depart_urad", "conflicts")]
+        );
+    }
+
+    #[test]
+    fn what_a_task_was_judged_by_is_held_back_and_named_until_the_robot_stands() {
+        let file = model(FORK);
+        let mut sent = set(serde_json::json!({
+            "fork": { "under_mm": 10, "wait_ms": 5_000 },
+            "faces": { "transfer_mrad": [3_142] },
+            "precise_drive": { "creep_mmps": 60 },
+        }));
+        let (want, refused) = file.overlaid(&mut sent, FITTED);
+        assert_eq!(refused, []);
+        let mut runs = want.clone();
+        runs.hold_back_from(&file);
+        let fork = runs.fork.as_ref().expect("a fork");
+        assert_eq!(fork.under_mm, 20, "the file's yet");
+        assert!((fork.wait_s - 5.0).abs() < 1e-9, "at once");
+        assert_eq!(
+            want.held_back(&runs),
+            [
+                "fork.under_mm",
+                "faces.transfer_mrad",
+                "precise_drive.creep_mmps",
+            ]
+        );
+        assert_eq!(want.held_back(&want), Vec::<&str>::new());
+
+        let mut same = set(serde_json::json!({ "precise_drive": { "creep_mmps": 50 } }));
+        let (want, _) = file.overlaid(&mut same, FITTED);
+        assert_eq!(
+            want.held_back(&file),
+            Vec::<&str>::new(),
+            "the default named is no change"
+        );
+    }
+
+    #[test]
     fn values_this_build_does_not_take_are_refused_by_name() {
         let file = model(FORK);
         let mut sent = set(serde_json::json!({
             "start_up": { "block_work_until_tested": true },
-            "after_charge": { "steer": true },
-            "fork": { "under_mm": 10 },
             "battery_temperature": {
                 "warning_c": 55, "danger_c": 60, "emergency_c": 65, "low_c": -20
             },
             "alarms": { "resume_hold_ms": 5_000 },
-            "faces": { "transfer_mrad": [0] },
             "braking": { "without_regen": true },
-            "precise_drive": { "creep_mmps": 60 },
         }));
         let (now, refused) = file.overlaid(&mut sent, FITTED);
         assert!(refused.iter().all(|r| r.reason == refusal::UNSUPPORTED));
@@ -476,13 +708,9 @@ mod tests {
             paths(&refused).iter().map(|(p, _)| *p).collect::<Vec<_>>(),
             [
                 "start_up.block_work_until_tested",
-                "after_charge.steer",
-                "fork.under_mm",
                 "battery_temperature",
                 "alarms",
-                "faces",
                 "braking",
-                "precise_drive",
             ]
         );
         assert!(sent.is_empty());

@@ -1,6 +1,8 @@
 //! What a robot model sets, from the save to the robot: this server, the fleet itself
-//! with its broker, and a conduit robot that takes settings. Three stand-ins agreeing
-//! with each other would not show a value one of them drops. See ADR-088.
+//! with its broker, and a robot. Three stand-ins agreeing with each other would not show
+//! a value one of them drops. The robot is once the robot server's own, which runs by
+//! what it takes, and once a stand-in that says back every value as it came, those the
+//! robot does not take yet among them. See ADR-088.
 //!
 //! Gated on `TEST_DATABASE_URL` like the other suites: unset ⇒ skip.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -16,7 +18,11 @@ use probe_fleet_server::FleetRuntime;
 use probe_fleet_server::ledger::Intake;
 use probe_fleet_server::robot_settings::RobotSettingsLive;
 use probe_fleet_server::serve::{FleetGrpc, RobotConnector, ServerCommand, spawn_fleet_loop};
+use probe_robot_server::assembly::{AssembledRobot, RobotSpec, assemble};
+use probe_robot_server::boot::Boot;
+use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_router_astar::AstarRouter;
+use probe_runtime::config::ModelConfig;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
 use probe_world::RouteGraph;
@@ -254,4 +260,107 @@ async fn what_a_model_sets_reaches_its_robot_and_is_gone_from_it_when_taken_back
     );
 
     act("stop").await;
+}
+
+/// The virtual robot, with a contactor bank that reports its auxiliary contacts and no
+/// fork, linked to the broker at `port`.
+async fn real_robot(robot_id: Uuid, port: u16) -> AssembledRobot {
+    let file = include_str!("../../robot/models/virtual_default.toml");
+    let config = ModelConfig::from_toml_str(&format!(
+        "{file}\n[[devices]]\nid = \"contactor\"\ntype = \"virtual_contactor\"\naux_feedback = true\n"
+    ))
+    .expect("the model parses");
+    let spec = RobotSpec {
+        robot_id,
+        brokers: Some(Brokers {
+            addrs: vec![("127.0.0.1".to_owned(), port)],
+            tls: None,
+        }),
+        data_dir: None,
+        boot: Boot::start(),
+        restarted_on_reset: false,
+    };
+    let mut robot = Box::pin(assemble(&config, spec)).await.expect("assembles");
+    robot.start().await.expect("starts");
+    robot
+}
+
+/// The robot runs by what its model sets in this server, says so back through the fleet
+/// and names what it refuses; what is taken back is its own file's again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken_back() {
+    let Some((fx, _scratch)) = common::scratch_fixture().await else {
+        return;
+    };
+    let (url, fleet, port) = real_fleet().await;
+    let (solution, robot_id, model) = site(&fx, &url).await;
+    let path = format!("/api/v1/robot-models/{model}/robot-settings");
+    let save = |settings: Value| {
+        let (fx, path) = (&fx, &path);
+        async move {
+            let body = json!({ "settings": settings });
+            let (status, row) = send(&fx.app, "PUT", path, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{row}");
+        }
+    };
+    let act = |verb: &'static str| {
+        let (fx, uri) = (&fx, format!("/api/v1/solutions/{solution}/{verb}"));
+        async move {
+            let (status, body) = send(&fx.app, "POST", &uri, None).await;
+            assert_eq!(status, StatusCode::OK, "{verb}: {body}");
+        }
+    };
+    let robot = Box::pin(real_robot(robot_id, port)).await;
+    act("start").await;
+    let live = answered(&fleet, robot_id, |live| live.in_force.is_some()).await;
+    let own = json!(live.in_force);
+    assert_eq!(own["panel"]["long_press_ms"], 10_000);
+    assert_eq!(own["faces"]["transfer_mrad"], json!([0]));
+
+    let full = every_value();
+    save(full.clone()).await;
+    let live = answered(&fleet, robot_id, |live| !live.refused.is_empty()).await;
+    assert_eq!(json!(live.sent), full);
+    assert_eq!(live.takes_settings, Some(true));
+    assert!(live.waiting.is_empty(), "it stands: {live:#?}");
+    let answer = json!(live);
+    let refused: Vec<_> = answer["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["path"].as_str().unwrap(), r["reason"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            ("start_up.block_work_until_tested", refusal::UNSUPPORTED),
+            ("fork", refusal::NOT_FITTED),
+            ("battery_temperature", refusal::UNSUPPORTED),
+            ("alarms", refusal::UNSUPPORTED),
+            ("braking", refusal::UNSUPPORTED),
+        ]
+    );
+    for group in [
+        "start_warning",
+        "after_charge",
+        "docking",
+        "panel",
+        "faces",
+        "precise_drive",
+    ] {
+        assert_eq!(answer["in_force"][group], full[group], "{group}");
+    }
+    for group in ["start_up", "battery_temperature", "alarms", "braking"] {
+        assert_eq!(answer["in_force"][group], own[group], "{group}");
+    }
+
+    save(json!({})).await;
+    let live = answered(&fleet, robot_id, |live| {
+        live.in_force.is_some() && live.refused.is_empty()
+    })
+    .await;
+    assert_eq!(json!(live.in_force), own);
+
+    act("stop").await;
+    robot.process.shutdown().await.expect("stops");
 }

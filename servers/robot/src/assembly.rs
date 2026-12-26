@@ -423,12 +423,9 @@ fn spawn_on(
     let mut robot_config = RobotRuntimeConfig::new(robot_id, caps)
         .with_kinematics(kinematics, wheelbase)
         .with_max_steer_angle(config.max_steer_angle()?)
-        .with_steer_check(
-            config
-                .behavior_check
-                .as_ref()
-                .and_then(probe_runtime::BehaviorCheckSection::steer_check),
-        )
+        // Whether it checks after a charge is the link's to say; a drive the check does
+        // not fit has none.
+        .with_steer_check(config.fitting_steer_check().ok())
         .with_steer_fault(
             config
                 .simulation
