@@ -32,6 +32,7 @@ import {
 import { useTranslation } from 'react-i18next';
 
 import EmptyState from '../../components/EmptyState';
+import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
 import { REWIND_ACCENT, localClock } from './fleetRewind';
 import { downloadCsv, toCsv } from './fleetExport';
@@ -56,6 +57,7 @@ import { useUserName } from '../auth/userNames';
 import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence, stopActor } from './alarmText';
 import { HeldList } from './HeldMissions';
 import OrderList from './OrderList';
+import { cancelRefusedWhy } from './orderRow';
 import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
 import { UNREADABLE_ORDERS_CODE, type HeldMission, type SettleOutcome, type UnreadableOrder } from './heldApi';
 import PayloadChip from './PayloadChip';
@@ -422,6 +424,9 @@ export default function OperationsPanel({
             t('export.payload'),
             t('orderList.priority'),
             t('export.prioritySetBy'),
+            t('export.destinationBefore'),
+            t('orderList.cancelRefused'),
+            t('export.cancelRefusedAt'),
           ],
           listedOrders.map((o) => {
             const level = priorityLevel(o.priority);
@@ -432,6 +437,9 @@ export default function OperationsPanel({
               o.payload_type,
               level === null ? String(o.priority) : t(`orderList.level.${level}`),
               t(`orderList.by.${o.priority_by ?? 'order'}`),
+              o.destination_changed_from ?? '',
+              o.cancel_refusal ? cancelRefusedWhy(t, o.cancel_refusal.reason) : '',
+              o.cancel_refusal ? formatDateTime(o.cancel_refusal.at_ms) : '',
             ];
           }),
         )
