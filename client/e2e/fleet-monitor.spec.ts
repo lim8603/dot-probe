@@ -4333,7 +4333,19 @@ test('held missions - settling elsewhere needs the place and sends it', async ({
 test('held missions - an order whose cancel was refused waits for a destination and ends as cancelled', async ({ page }) => {
   const row = { ...HELD_ROWS[0], cause: 'upstream_cancel', resumable: true };
   await mockHeld(page, [row]);
-  await mockFleetSocket(page, frame());
+  // Its destination was changed before the cancel, so where it goes on to is named.
+  const order = {
+    order_id: row.order_id,
+    external_id: row.external_id,
+    state: 'Processing',
+    origin: 'P-1',
+    destination: 'P-9',
+    destination_changed_from: 'P-2',
+    source: 'WMS',
+    priority: 1,
+    mission_ids: [row.mission_id],
+  };
+  await mockFleetSocket(page, frame({ orders: [order] }));
   await page.goto('/fleet');
   await page.locator('[data-kpi="held"]').click();
 
@@ -4350,7 +4362,7 @@ test('held missions - an order whose cancel was refused waits for a destination 
   await page.keyboard.press('Escape');
 
   await card.locator('[data-held-resume]').click();
-  await expect(dialog).toContainText('원래 목적지로 이어 갑니다');
+  await expect(dialog).toContainText('이 주문의 목적지 P-9 (으)로 이어 갑니다');
 });
 
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({
@@ -5617,10 +5629,17 @@ for (const [status, result] of [
 async function commandedFleet(page: Page, first: Record<string, unknown>, path: string) {
   const posts: { path: string; body: unknown }[] = [];
   const answer: { status: number; body: unknown } = { status: 202, body: { request_id: 'q1' } };
-  const socket: { send?: (message: string) => void } = {};
+  const socket: { send?: (message: string) => void; close?: () => Promise<void> } = {};
+  let last = first;
+  let down = false;
   await page.routeWebSocket(WS_URL, (ws) => {
+    if (down) return void ws.close();
     socket.send = (message) => ws.send(message);
+    socket.close = () => ws.close();
     ws.send(frame(first));
+    // A serving fleet never leaves its socket quiet; an event is told once.
+    const timer = setInterval(() => !down && ws.send(frame({ ...last, events: [] })), 1_000);
+    ws.onClose(() => clearInterval(timer));
   });
   await page.route(fleetRoute(path), (route) => {
     const request = route.request();
@@ -5628,7 +5647,19 @@ async function commandedFleet(page: Page, first: Record<string, unknown>, path: 
     posts.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
     return route.fulfill({ status: answer.status, headers: CORS, contentType: 'application/json', body: JSON.stringify(answer.body) });
   });
-  return { posts, answer, send: (over: Record<string, unknown>) => socket.send!(frame(over)) };
+  return {
+    posts,
+    answer,
+    send: (over: Record<string, unknown>) => {
+      last = over;
+      socket.send!(frame(over));
+    },
+    /** Drops the console's socket and takes no new one. */
+    hangUp: () => {
+      down = true;
+      void socket.close!();
+    },
+  };
 }
 
 test('monitor - a position placed on the map is looked over, sent to the robot, and its answer read in the popup', async ({
@@ -5854,11 +5885,15 @@ const OWN_STOP = estopStop('s2', {
   cause: 'robot_stopped_by_person',
   by: { kind: 'person', sub: 'u-stopper' },
 });
-const estopFrame = (over: Record<string, unknown> | null) => ({
-  robots: [{ ...READY_ROBOT, x: 2, y: 2 }, { ...FAULT_ROBOT, x: 4, y: 2 }],
-  events: [],
-  estop: over && { phase: 'none', stops: [], standing: [], ...over },
-});
+/** A frame with these stops, where every robot they hold says that it stands for one. */
+const estopFrame = (over: Record<string, unknown> | null) => {
+  const stops = (over?.stops ?? []) as Array<{ scope: string; robot_id?: string }>;
+  const robots = [{ ...READY_ROBOT, x: 2, y: 2 }, { ...FAULT_ROBOT, x: 4, y: 2 }].map((robot) => ({
+    ...robot,
+    fault: stops.some((s) => s.scope === 'fleet' || s.robot_id === robot.robot_id) ? 'EmergencyStop' : 'None',
+  }));
+  return { robots, events: [], estop: over && { phase: 'none', stops: [], standing: [], ...over } };
+};
 /** The parts of the emergency stop on screen; `sure` is the dialog asked before anything is sent. */
 const estopParts = (page: Page) => ({
   cell: page.locator('[data-estop-status]'),
@@ -5906,7 +5941,8 @@ test('emergency stop - released and resumed in two steps, and says which robots 
   await expect(sure).toHaveCount(0);
   expect(fleet.posts).toEqual([
     { path: '/estop/release', body: { stop_id: 's2' } },
-    { path: '/estop/release', body: {} },
+    { path: '/estop/release', body: { stop_id: 's1' } },
+    { path: '/estop/release', body: { stop_id: 's2' } },
   ]);
 
   fleet.send(estopFrame({ phase: 'released', released_ms: Date.now() }));
@@ -5957,7 +5993,9 @@ test('emergency stop - the others resume while one robot keeps its own stop, whi
   const { cell, panel, release, resume, sure } = estopParts(page);
   const line = panel.locator('[data-estop-stop="s2"]').getByRole('button', { name: ko.estopStatus.releaseOne });
 
-  await expect(cell).toHaveText(ko.estopStatus.stage.released);
+  // The stop still in force is told beside the others' release.
+  const own = ko.estopStatus.stage.robots.replace('{{count}}', '1');
+  await expect(cell).toHaveText(`${ko.estopStatus.stage.released} · ${own}`);
   await cell.click();
   await expect(line).toBeVisible();
   await expect(release).toHaveCount(0);
@@ -5969,7 +6007,7 @@ test('emergency stop - the others resume while one robot keeps its own stop, whi
 
   const standing = [{ robot_id: READY_ROBOT.robot_id, reason: 'traffic' }];
   fleet.send(estopFrame({ phase: 'resuming', resumed_ms: Date.now(), stops: [OWN_STOP], standing }));
-  await expect(cell).toHaveText(ko.estopStatus.stage.resuming.replace('{{count}}', '1'));
+  await expect(cell).toHaveText(`${ko.estopStatus.stage.resuming.replace('{{count}}', '1')} · ${own}`);
   await line.click();
   await sure.getByRole('button', { name: ko.estopStatus.release }).click();
   await expect(sure).toHaveCount(0);
@@ -6040,11 +6078,182 @@ test('emergency stop - stops the fleet has not read are not shown as none, and w
   await expect(panel.getByRole('button', { name: ko.estopStatus.releaseOne })).toHaveCount(0);
   await expect(release).toHaveCount(0);
   await expect(resume).toHaveCount(0);
+  fleet.send(estopFrame({ phase: 'resuming', stops: [OWN_STOP], standing: [{ robot_id: READY_ROBOT.robot_id, reason: 'traffic' }] }));
+  await expect(panel.locator('[data-standing="itself"]')).toBeVisible();
+  await expect(panel).toContainText(ko.estopStatus.byAdministrator);
   // Stopping is anyone's.
   await page.keyboard.press('Escape');
   await page.locator('[data-chip="robot"]').click();
   await page.getByRole('listbox').getByText(READY_ROBOT.serial_number, { exact: true }).first().click();
   await expect(page.locator('[data-popup-estop]')).toBeEnabled();
+});
+
+/** Opens the popup of `serial` from the robots' list. */
+async function openPopup(page: Page, serial: string) {
+  await page.locator('[data-chip="robot"]').click();
+  await page.getByRole('listbox').getByText(serial, { exact: true }).first().click();
+}
+
+test('emergency stop - a stop the robot has not answered is not called standing, and says to press its button', async ({ page }) => {
+  // A robot out of contact takes the stop only once it is heard again.
+  const unheard = { ...FAULT_ROBOT, status: 'Offline', x: 4, y: 2 };
+  const asked = { ...estopFrame({ phase: 'engaged', stops: [OWN_STOP] }), robots: [READY_ROBOT, unheard] };
+  const fleet = await commandedFleet(page, asked, STOP_POSTS);
+  await page.goto('/fleet');
+  const { cell, panel } = estopParts(page);
+  await openPopup(page, FAULT_ROBOT.serial_number);
+  const one = page.locator('[data-popup-estop]');
+  await expect(page.locator('[data-popup-estop-answer]')).toHaveText(ko.estopStatus.stopUnanswered);
+  await expect(one).toBeEnabled();
+  await expect(cell).toContainText(ko.estopStatus.unanswered.replace('{{count}}', '1'));
+  await cell.click();
+  await expect(panel.locator('[data-standing="unanswered"]')).toContainText(FAULT_ROBOT.serial_number);
+  await expect(panel.locator('[data-standing="unanswered"]')).toContainText(ko.estopStatus.reason.offline);
+  await page.keyboard.press('Escape');
+
+  // Heard, and saying it stands.
+  fleet.send(estopFrame({ phase: 'engaged', stops: [OWN_STOP] }));
+  await expect(one).toBeDisabled();
+  await expect(page.locator('[data-popup-estop-answer]')).toHaveCount(0);
+  await expect(cell).toHaveText(ko.estopStatus.stage.robots.replace('{{count}}', '1'));
+});
+
+test('emergency stop - out of contact with the fleet the stop shown is not of now, and a robot can still be stopped', async ({ page }) => {
+  const fleet = await commandedFleet(page, estopFrame({ phase: 'engaged', stops: [OWN_STOP] }), STOP_POSTS);
+  await page.goto('/fleet');
+  const { cell, panel, release, resume } = estopParts(page);
+  await openPopup(page, FAULT_ROBOT.serial_number);
+  const one = page.locator('[data-popup-estop]');
+  await expect(one).toBeDisabled();
+  fleet.hangUp();
+  const before = ko.estopStatus.stage.robots.replace('{{count}}', '1');
+  await expect(cell).toHaveText(ko.estopStatus.stageStale.replace('{{stage}}', before));
+  await expect(one).toBeEnabled();
+  // What holds now is not seen, so nothing is let go of from here.
+  await cell.click();
+  await expect(panel).toContainText(ko.estopStatus.staleWhy);
+  await expect(release).toBeDisabled();
+  await expect(resume).toBeDisabled();
+  await page.keyboard.press('Escape');
+  fleet.answer.status = 200;
+  await one.click();
+  await expect(page.locator('[data-popup-estop-answer]')).toHaveText(ko.estopStatus.stopUnseen);
+  expect(fleet.posts).toEqual([{ path: `/robots/${FAULT_ROBOT.robot_id}/estop`, body: {} }]);
+});
+
+test('emergency stop - a request the fleet leaves unanswered says to press the button on the robot', async ({ page }) => {
+  const fleet = await commandedFleet(page, estopFrame({}), STOP_POSTS);
+  await page.route(fleetRoute('robots/[^/]+/estop$'), (route) =>
+    route.request().method() === 'OPTIONS' ? route.fulfill({ status: 204, headers: CORS }) : new Promise<void>(() => undefined),
+  );
+  await page.goto('/fleet');
+  await openPopup(page, FAULT_ROBOT.serial_number);
+  const one = page.locator('[data-popup-estop]');
+  await one.click();
+  await expect(page.getByText(ko.estopStatus.stopNoAnswer)).toBeVisible({ timeout: 5_000 });
+  await expect(one).toBeEnabled();
+  // Taken after all, the frame says so.
+  fleet.send(estopFrame({ phase: 'engaged', stops: [OWN_STOP] }));
+  await expect(one).toBeDisabled();
+  await expect(page.getByText(ko.estopStatus.stopNoAnswer)).toHaveCount(0);
+  // Let go of again, the failed press of before is not told anew.
+  fleet.send(estopFrame({}));
+  await expect(one).toBeEnabled();
+  await expect(page.getByText(ko.estopStatus.stopNoAnswer)).toHaveCount(0);
+});
+
+test('emergency stop - a release names what it lets go of, and leaves a stop set since', async ({ page }) => {
+  const fleet = await commandedFleet(page, estopFrame({ phase: 'engaged', stops: [OWN_STOP] }), STOP_POSTS);
+  fleet.answer.status = 200;
+  await page.goto('/fleet');
+  const { cell, release, sure } = estopParts(page);
+  await cell.click();
+  await release.click();
+  await expect(sure).toContainText(FAULT_ROBOT.serial_number);
+  fleet.send(estopFrame({ phase: 'engaged', stops: [OWN_STOP, FLEET_STOP] }));
+  await expect(cell).toHaveText(ko.estopStatus.stage.engaged);
+  await sure.getByRole('button', { name: ko.estopStatus.release }).click();
+  await expect(sure).toHaveCount(0);
+  expect(fleet.posts).toEqual([{ path: '/estop/release', body: { stop_id: 's2' } }]);
+
+  // One another person let go of meanwhile is let go of all the same.
+  await release.click();
+  await expect(sure).toContainText(ko.estopStatus.wholeFleet);
+  await expect(sure).toContainText(FAULT_ROBOT.serial_number);
+  fleet.answer.status = 409;
+  fleet.answer.body = { error: 'x', reason_code: 'fleet.no_estop_latched' };
+  await sure.getByRole('button', { name: ko.estopStatus.release }).click();
+  await expect(sure).toHaveCount(0);
+  expect(fleet.posts.slice(1)).toEqual([
+    { path: '/estop/release', body: { stop_id: 's2' } },
+    { path: '/estop/release', body: { stop_id: 's1' } },
+  ]);
+});
+
+test('emergency stop - a question open when the stops could not be read does not come back by itself', async ({ page }) => {
+  const fleet = await commandedFleet(page, estopFrame({ phase: 'engaged', stops: [FLEET_STOP] }), STOP_POSTS);
+  await page.goto('/fleet');
+  const { cell, panel, release, sure } = estopParts(page);
+  await cell.click();
+  await release.click();
+  await expect(sure).toBeVisible();
+  fleet.send(estopFrame(null));
+  await expect(cell).toHaveText(ko.estopStatus.stage.unread);
+  fleet.send(estopFrame({ phase: 'engaged', stops: [FLEET_STOP] }));
+  await expect(cell).toHaveText(ko.estopStatus.stage.engaged);
+  await expect(sure).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+});
+
+test('emergency stop - gone from the head bar once no solution runs', async ({ page }) => {
+  await commandedFleet(page, estopFrame({ phase: 'engaged', stops: [OWN_STOP] }), STOP_POSTS);
+  await page.goto('/fleet');
+  const { cell } = estopParts(page);
+  await expect(cell).toBeVisible();
+  await page.getByRole('link', { name: '관리' }).first().click();
+  await expect(cell).toHaveCount(0);
+  await page.route(/\/api\/v1\/solutions\?/, (route) => route.fulfill({ json: { items: [], page: 0, page_size: 100, total: 0 } }));
+  await page.goBack();
+  await expect(page).toHaveURL(/fleet/);
+  await expect(page.locator('[data-rewind-bar]')).toHaveCount(0);
+  await expect(cell).toHaveCount(0);
+});
+
+test('monitor view - fleet settings saved in part say what was saved', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  let retention: Record<string, unknown> = RETENTION;
+  await page.route('**/config/retention', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() === 'PUT') retention = { ...retention, ...(req.postDataJSON() as object) };
+    return route.fulfill(settingsReply(retention));
+  });
+  // Taken, with the answer lost on its way.
+  let comms: Record<string, unknown> = COMMS;
+  let answers = false;
+  await page.route('**/config/comms', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    if (req.method() !== 'PUT') return route.fulfill(settingsReply(comms));
+    if (!answers) return route.fulfill(settingsReply({ error: 'not saved', reason_code: 'fleet.setting_not_saved' }, 503));
+    comms = { ...comms, ...(req.postDataJSON() as object) };
+    return route.abort('connectionrefused');
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  await page.locator('[data-settings-field="hist"]').fill('60');
+  await page.locator('[data-settings-field="offline"]').fill('20');
+  const save = page.getByRole('button', { name: ko.fleetSettings.save, exact: true });
+  await save.click();
+  await expect(page.locator('[data-settings-save-failed]')).toHaveText(
+    ko.fleetSettings.savedPart.replace('{{count}}', '1').replace('{{detail}}', ko.server.fleet.setting_not_saved),
+  );
+  await expect(page.locator('[data-settings-field="offline"]')).toHaveValue('20');
+  answers = true;
+  await save.click();
+  await expect(page.locator('[data-settings-applied]')).toBeVisible();
+  await expect(save).toBeDisabled();
 });
 
 test('emergency stop - the operations history says who stopped, released and resumed, and why', async ({ page }) => {

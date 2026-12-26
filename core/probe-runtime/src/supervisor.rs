@@ -14,9 +14,10 @@
 //! another thread's beats show that the threads could run in it: a check for each whole
 //! period of beats the other made. The clock alone cannot say so, as a host that stood
 //! still passes for a thread that did. How many beats fill a period is learned from the
-//! checks made on time, and counts once they cover as long as a stall takes to be
-//! declared: learned from less, a thread's first few beats would pass for a period, and
-//! a robot whose threads run would be stopped.
+//! checks made on time that found the thread beating, and counts once they cover as long
+//! as a stall takes to be declared: learned from less, the first few beats of a thread,
+//! which may start long after the others, would pass for a period, and a robot whose
+//! threads run would be stopped.
 
 use std::time::Duration;
 
@@ -60,14 +61,19 @@ struct MonitoredThread {
     stall_count: u32,
     /// The most beats seen between two checks made on time; `0` before any.
     beats_a_check: u64,
+    /// How many checks made on time that was learned from.
+    learned_from: u32,
     /// When a check last found it had beaten; the start before any did.
     beaten: Instant,
 }
 
 impl MonitoredThread {
     /// How many checks' worth of its beats the thread made since the last check, now
-    /// that it has beaten `current` times.
-    fn checks_beaten(&self, current: u64) -> u64 {
+    /// that it has beaten `current` times; `0` until that was learned from `enough` checks.
+    fn checks_beaten(&self, current: u64, enough: u32) -> u64 {
+        if self.learned_from < enough {
+            return 0;
+        }
         self.beats_since(current)
             .checked_div(self.beats_a_check)
             .unwrap_or(0)
@@ -114,6 +120,7 @@ pub fn spawn(
             last_count: u64::MAX,
             stall_count: 0,
             beats_a_check: 0,
+            learned_from: 0,
             beaten: Instant::now(),
         })
         .collect();
@@ -167,7 +174,6 @@ async fn supervisor_task(
         config
             .max_stall_count
             .max(checks_missed(STARTS_WITHIN, period, u64::MAX));
-    let mut learned_from = 0;
 
     tracing::info!(
         "Supervisor started (monitoring {} threads, interval={}ms)",
@@ -200,20 +206,17 @@ async fn supervisor_task(
         let on_time = slept < period * 3 / 2;
         // A thread with no beat adds nothing to the most that another made.
         let mut others = 0;
-        let learned = learned_from >= config.max_stall_count;
         for (thread, count) in monitored.iter().zip(&mut counts) {
             *count = thread.heartbeat.count();
-            if learned {
-                others = others.max(thread.checks_beaten(*count));
-            }
+            others = others.max(thread.checks_beaten(*count, config.max_stall_count));
         }
         let missed = checks_missed(slept, period, others);
-        learned_from = learned_from.saturating_add(u32::from(on_time));
 
         for (thread, &current) in monitored.iter_mut().zip(&counts) {
             if on_time {
                 let beats = thread.beats_since(current);
                 thread.beats_a_check = thread.beats_a_check.max(beats);
+                thread.learned_from = thread.learned_from.saturating_add(u32::from(beats > 0));
             }
             if current == thread.last_count {
                 thread.stall_count = thread.stall_count.saturating_add(missed);
@@ -528,6 +531,29 @@ mod tests {
             first.beat();
         }
         tokio::time::advance(Duration::from_millis(1_200)).await;
+        tokio::task::yield_now().await;
+        assert!(!shutdown.is_triggered());
+        shutdown.trigger();
+    }
+
+    /// Nor is it known of a thread that starts late, however long another has run: its few
+    /// beats after the host stood still condemn no thread that runs.
+    #[tokio::test(start_paused = true)]
+    async fn a_thread_that_starts_late_condemns_no_other_after_a_stall() {
+        let shutdown = ShutdownSignal::new();
+        let (runs, late) = (Heartbeat::new(), Heartbeat::new());
+        let _supervising = spawn(
+            SupervisorConfig::default(),
+            vec![("runs".into(), runs.clone()), ("late".into(), late.clone())],
+            shutdown.clone(),
+        );
+        beating(&runs, 1_190).await;
+        late.beat();
+        beating(&runs, 20).await;
+        for _ in 0..5 {
+            late.beat();
+        }
+        tokio::time::advance(Duration::from_millis(1_250)).await;
         tokio::task::yield_now().await;
         assert!(!shutdown.is_triggered());
         shutdown.trigger();

@@ -75,7 +75,8 @@ pub mod limits {
         SettingLimit { path, min, max }
     }
 
-    pub const STANDSTILL_MS: SettingLimit = limit("start_warning.standstill_ms", 0, 60_000);
+    /// A robot that stood longer than 10 s warns before it moves, whatever a fleet sets.
+    pub const STANDSTILL_MS: SettingLimit = limit("start_warning.standstill_ms", 0, 10_000);
     /// Never zero: only a robot's own file leaves the warning out, so that no one
     /// save takes it from every robot of a model.
     pub const WARNING_MS: SettingLimit = limit("start_warning.warning_ms", 1_000, 30_000);

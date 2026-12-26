@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import i18n from '../../i18n';
-import { GROUP_OF_REASON, estopStage, standingByGroup, stopOf, type EstopLive, type EstopStop, type StandReason } from './estop';
+import {
+  GROUP_OF_REASON,
+  estopStage,
+  standingByGroup,
+  stopAnswer,
+  stopOf,
+  unansweredRobots,
+  type EstopLive,
+  type EstopStop,
+  type StandReason,
+} from './estop';
 
 const stop = (id: string, robot_id: string | null): EstopStop => ({
   id,
@@ -45,6 +55,28 @@ describe('emergency stop', () => {
     expect(estopStage(estop('released', own))).toBe('released');
     expect(estopStage(estop('resuming', own))).toBe('resuming');
     expect(estopStage(estop('none'))).toBeNull();
+  });
+
+  /** The fleet takes a stop at once; the robot stands only when it says so. */
+  it('takes a robot to stand on its own word, and one out of contact or late not to answer', () => {
+    const robot = { robotId: 'a', status: 'Working', fault: 'None' } as const;
+    const held = { ...estop('engaged', stop('mine', 'a')), stops: [{ ...stop('mine', 'a'), since_ms: 10_000 }] };
+    expect(stopAnswer(estop('none'), robot, [], 10_000)).toBe('none');
+    expect(stopAnswer(held, robot, [], 11_000)).toBe('asked');
+    expect(stopAnswer(held, robot, [], 13_000)).toBe('unanswered');
+    expect(stopAnswer(held, robot, [], null)).toBe('unanswered');
+    expect(stopAnswer(held, { ...robot, status: 'Offline' }, [], 10_000)).toBe('unanswered');
+    expect(stopAnswer(held, { ...robot, fault: 'EmergencyStop' }, [], 11_000)).toBe('stands');
+    // A fault is not a stop, and another robot's pause says nothing of this one.
+    expect(stopAnswer(held, { ...robot, fault: 'Fault' }, [], 13_000)).toBe('unanswered');
+    const paused = (source: string) => [{ code: 'VDA5050_STOPPED_BY_PAUSE', source }];
+    expect(stopAnswer(held, robot, paused('a'), 13_000)).toBe('stands');
+    expect(stopAnswer(held, robot, paused('b'), 13_000)).toBe('unanswered');
+    const others = [robot, { ...robot, robotId: 'b' }, { ...robot, robotId: 'c', status: 'Offline' as const }];
+    expect(unansweredRobots(estop('engaged', stop('all', null)), others, paused('b'), 13_000)).toEqual([
+      { robotId: 'a', offline: false },
+      { robotId: 'c', offline: true },
+    ]);
   });
 
   it('does not take stops not read yet for none, nor a fleet that sends no such field for either', () => {

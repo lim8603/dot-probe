@@ -38,6 +38,11 @@ service OrderService {
   // place's own handshake, and the order ends ORDER_COMPLETED. One whose withdrawal the
   // fleet took and held ends ORDER_CANCELLED, its payload at the new place.
   //
+  // An order held for a withdrawal, or for its payload's exposure limit, goes on by the
+  // change. One held for anything else (a failure, a tripped circuit breaker, an emergency
+  // stop, a person) takes it and stands until a person has it go on. Where the site has the
+  // upstream hear of holds, no ORDER_PROCESSING follows its ORDER_EXCEPTION until then.
+  //
   // The answer is the verdict: once it says accepted, the change is in effect and written
   // to the order ledger. Refused, nothing of the order changed. Naming the destination the
   // order has is accepted and changes nothing, but that an order that waits for a word of
@@ -487,7 +492,7 @@ enum DestinationRefusal {
   // The order has ended, or is ending.
   DESTINATION_REFUSAL_ENDED = 2;
   // The order is accepted but not taken in yet, or the fleet has yet to be told of its site
-  // after a restart; send the change again.
+  // or to hear the robot that has the payload after a restart; send the change again.
   DESTINATION_REFUSAL_NOT_TAKEN_IN = 3;
   // The site has no such place now, or the payload cannot be put down there: a port that
   // only hands payloads out, or one that the robot cannot work. Judged as the destination
@@ -497,8 +502,8 @@ enum DestinationRefusal {
   DESTINATION_REFUSAL_NO_ROUTE = 5;
   // The robot was sent to put the payload down where it was to go, or has.
   DESTINATION_REFUSAL_HANDOVER_STARTED = 6;
-  // The order is held and it is not known whether the payload is aboard the robot, or it is
-  // for a person to look at first; send the change again once a person has.
+  // The order is held and it is not known whether the payload is aboard the robot; send the
+  // change again once a person has looked.
   DESTINATION_REFUSAL_NOT_CONFIRMED_ABOARD = 7;
   // What is left of the order is not one payload to put down at one place: a job template,
   // several drops, steps after the drop, no payload, or one a person has sent on elsewhere.

@@ -574,6 +574,7 @@ impl FleetCore {
             }
             if let Some(hold) = self.held.get_mut(&mission) {
                 hold.withdrawn = true;
+                hold.place_given = false;
                 if !matches!(hold.outcome, HeldOutcome::Cancelled { .. }) {
                     hold.outcome = outcome;
                 }

@@ -223,6 +223,7 @@ impl FleetCore {
             waiting_withdrawals: Vec::new(),
             to_wait: BTreeSet::new(),
             to_turn: BTreeSet::new(),
+            turns_unwritten: HashMap::new(),
             winding_up: BTreeMap::new(),
             retirement: Retirement::ByCount,
             recent: std::collections::VecDeque::new(),

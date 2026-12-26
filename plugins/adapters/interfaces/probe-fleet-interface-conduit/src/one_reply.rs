@@ -45,7 +45,10 @@ impl<A> OneReply<A> {
             request_id: request.request_id.clone(),
             answer,
         });
-        publish(request).inspect_err(|_| *self.awaited() = None)?;
+        publish(request).inspect_err(|_| {
+            // Its own place alone: another may have been sent since.
+            let _ = (self.awaited()).take_if(|a| a.request_id == request.request_id);
+        })?;
         Ok(answers)
     }
 

@@ -112,7 +112,7 @@ impl FleetCore {
                 let task = t.id().as_uuid();
                 !self.unanswered.contains_key(&task)
                     && !self.awaited_answers.contains_key(&task)
-                    && (!named || t.attempt() == 1)
+                    && (!named || !t.went_out_before())
             })
     }
 
@@ -122,7 +122,7 @@ impl FleetCore {
         mission.dag().tasks().iter().all(|t| {
             let task = t.id().as_uuid();
             t.state() == TaskState::Pending
-                && t.attempt() == 1
+                && !t.went_out_before()
                 && !self.unanswered.contains_key(&task)
                 && !self.awaited_answers.contains_key(&task)
         })

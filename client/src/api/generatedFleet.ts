@@ -1954,7 +1954,8 @@ export interface components {
             can_redirect: boolean;
             /**
              * @description Whether it can be resumed at all: a mission of a withdrawn or overdue
-             *     order is settled, not resumed.
+             *     order is settled, not resumed, unless the upstream has said since where
+             *     its payload goes. Resumed, it goes there, and the order ends as `outcome`.
              */
             can_resume: boolean;
             /**
@@ -4965,7 +4966,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Withdrawn or overdue: settle it instead */
+            /** @description Withdrawn or overdue, with no word of where its payload goes: settle it instead */
             409: {
                 headers: {
                     [name: string]: unknown;

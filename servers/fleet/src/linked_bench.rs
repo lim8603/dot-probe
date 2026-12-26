@@ -529,7 +529,7 @@ impl Bench {
     /// The upstream asks for the payload of `order` to go to `to`, as a request of its own
     /// each time, and asks again until it has an answer. Says why the fleet refuses, if it
     /// does at once.
-    async fn send_elsewhere(&mut self, order: &str, to: &str) -> Result<(), DestinationRefusal> {
+    fn send_elsewhere(&mut self, order: &str, to: &str) -> Result<(), DestinationRefusal> {
         self.requests += 1;
         let request = format!("m-{}", self.requests);
         self.log
@@ -540,10 +540,10 @@ impl Bench {
             taken: false,
         };
         self.elsewhere.insert(order.to_owned(), asked);
-        self.ask_elsewhere(order).await
+        self.ask_elsewhere(order)
     }
 
-    async fn ask_elsewhere(&mut self, order: &str) -> Result<(), DestinationRefusal> {
+    fn ask_elsewhere(&mut self, order: &str) -> Result<(), DestinationRefusal> {
         let asked = &self.elsewhere[order];
         let (to, request) = (asked.to.clone(), asked.request.clone());
         let key = OrderKey::External {
@@ -551,7 +551,7 @@ impl Bench {
             external_id: order.to_owned(),
         };
         let fleet = self.fleet();
-        let answer = fleet.change_destination(&key, &to, Some(&request)).await;
+        let answer = fleet.change_destination(&key, &to, Some(&request));
         // As the server does: the ledger knows of orders that no tick has taken in yet.
         let answer = answer.map_err(|why| match why {
             DestinationRefusal::Unknown if self.ledger.is_open(order) => {
@@ -580,7 +580,7 @@ impl Bench {
 
     /// Hears the answer to each request to send a payload elsewhere that the ledger holds by
     /// now, and asks again by those no fleet run has taken.
-    async fn hear_of_elsewhere(&mut self) {
+    fn hear_of_elsewhere(&mut self) {
         let mut again = Vec::new();
         for (order, asked) in std::mem::take(&mut self.elsewhere) {
             let goes = self.ledger.destination_of(&order);
@@ -594,7 +594,7 @@ impl Bench {
             self.elsewhere.insert(order, asked);
         }
         for order in again {
-            let _ = self.ask_elsewhere(&order).await;
+            let _ = self.ask_elsewhere(&order);
         }
     }
 
@@ -675,7 +675,7 @@ impl Bench {
                 ended.extend(last.filter(|(_, now)| now.state.is_final()).cloned());
             }
         }
-        self.hear_of_elsewhere().await;
+        self.hear_of_elsewhere();
         let refused = self.withdrawn.iter().filter(|order| self.is_refused(order));
         for order in refused.cloned().collect::<Vec<_>>() {
             self.withdrawn.remove(&order);

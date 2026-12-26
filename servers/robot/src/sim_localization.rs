@@ -35,7 +35,7 @@ impl PlaceLost {
         self.0.store(lost, Ordering::Release);
     }
 
-    fn get(&self) -> bool {
+    pub(crate) fn get(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
 }

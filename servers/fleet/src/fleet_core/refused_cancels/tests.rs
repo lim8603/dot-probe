@@ -878,3 +878,46 @@ fn only_a_drive_to_the_drop_is_added() {
     assert_eq!(states[..3], [Completed; 3], "{states:?}");
     assert_eq!(states[3..], [Pending, Pending], "{states:?}");
 }
+
+/// A withdrawal refused once is refused for good. A person sends the robot that waits on, and
+/// that drive fails: the order waits as it did, wanted still as far as the upstream was told,
+/// and no reading of an empty robot ends it as withdrawn.
+#[test]
+fn a_refused_withdrawal_is_not_taken_once_a_persons_drive_fails() {
+    for restarts in [false, true] {
+        let mut run = Run::of(core_of(LadenCancel::RefuseWait, true), &[]);
+        run.until("navigate", 2);
+        run.withdraw("m-1");
+        run.stands_held_at_the_wait_node();
+        let mission = run.mission();
+        let sent = run.core.redirect_held(mission, "A", Some("op"));
+        assert_eq!(sent, Ok(run.robot));
+        run.tick();
+        run.tick();
+        let (drive, _) = run.on.take().expect("on its way");
+        run.fails(drive, "blocked", None);
+        run.tick();
+        let hold = run.core.held().values().next().expect("held again");
+        assert!(hold.waits_for_place(), "{hold:?}");
+        assert!(!hold.withdrawn, "{hold:?}");
+        // Nobody knows where the payload is, and its robot reads empty.
+        let hold = run.core.held.values_mut().next().expect("held");
+        hold.judgement = PayloadJudgement::Unknown;
+        if restarts {
+            let input = run.input();
+            let snapshot = through_the_ledger(&run.core, &[input]);
+            run.core = core_of(LadenCancel::RefuseWait, true);
+            run.core.set_host(Box::new(run.host.clone()));
+            run.core.restore(snapshot);
+        }
+        for _ in 0..5 {
+            let mut empty = run.input();
+            empty.reported_load = Some(false);
+            tick(&mut run.core, &[empty]);
+        }
+        assert_eq!(run.core.held().len(), 1);
+        let told = run.host.status_of(ORDER).expect("told");
+        assert!(!told.state.is_final(), "{told:?}");
+        assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+    }
+}

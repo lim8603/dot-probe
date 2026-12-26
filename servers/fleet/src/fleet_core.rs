@@ -2910,6 +2910,10 @@ pub struct FleetCore {
     /// to go to now, until their robot lets go of it. See
     /// [`turn_to_new_destinations`](Self::turn_to_new_destinations).
     to_turn: BTreeSet<MissionId>,
+    /// Those of [`Self::to_turn`] whose change the ledger is not known to hold, each with
+    /// whether it was handed over: their robots are left to drive on. See
+    /// [`turn_once_written`](Self::turn_once_written).
+    turns_unwritten: HashMap<MissionId, bool>,
     /// Missions held with an order not wanted any more, withdrawn or overdue, that went on as
     /// the upstream gave the payload another destination, each with the hold it left: the
     /// order ends as that says.

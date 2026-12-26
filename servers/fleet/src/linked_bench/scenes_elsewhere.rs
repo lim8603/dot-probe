@@ -26,8 +26,8 @@ const FAR: (f64, f64) = (30.0, 0.0);
 const ORIGIN: (f64, f64) = (0.0, 0.0);
 const REFUSES_AND_WAITS: &str = r#"{"payload_hold": {"on_cancel": "refuse_wait"}}"#;
 
-async fn sends(bench: &mut Bench, to: &str) {
-    let sent = bench.send_elsewhere("T-1", to).await;
+fn sends(bench: &mut Bench, to: &str) {
+    let sent = bench.send_elsewhere("T-1", to);
     sent.expect("a robot has the payload, and there is a way");
 }
 
@@ -95,7 +95,7 @@ async fn a_robot_on_its_way_takes_the_payload_to_the_new_place() {
                         robot.standing().0 > past
                     })
                     .await;
-                sends(&mut bench, "S").await;
+                sends(&mut bench, "S");
                 if let Some(ticks) = restarts_after {
                     for _ in 0..ticks {
                         bench.tick().await;
@@ -120,14 +120,14 @@ async fn a_robot_on_its_way_takes_the_payload_to_the_new_place() {
 async fn a_payload_goes_back_to_its_origin_and_on_again() {
     for is_ours in [false, true] {
         let (mut bench, robot) = loaded(is_ours, "").await;
-        sends(&mut bench, "M").await;
+        sends(&mut bench, "M");
         bench
             .until(PATIENCE, "it comes back", |_| robot.standing().0 < 7.0)
             .await;
         bench.pass(Duration::from_secs(2)).await;
         if bench.state_of("T-1") == Some(HostOrderState::Processing) {
-            sends(&mut bench, "S").await;
-            sends(&mut bench, "D").await;
+            sends(&mut bench, "S");
+            sends(&mut bench, "D");
             let state = ends_at(&mut bench, &robot, FIRST, None).await;
             assert_eq!(state, HostOrderState::Completed);
         } else {
@@ -151,7 +151,7 @@ async fn a_robot_that_waits_sets_off_to_the_place_it_is_given() {
                     })
                     .await;
                 bench.pass(Duration::from_secs(5)).await;
-                sends(&mut bench, to).await;
+                sends(&mut bench, to);
                 bench.tick().await;
                 if restarts {
                     restart(&mut bench).await;
@@ -175,7 +175,7 @@ async fn a_withdrawn_payload_ends_withdrawn_where_it_is_sent() {
                 .until(PATIENCE, "it is held", |b| !b.held().is_empty())
                 .await;
             bench.pass(Duration::from_secs(3)).await;
-            sends(&mut bench, "S").await;
+            sends(&mut bench, "S");
             bench.pass(Duration::from_secs(1)).await;
             if restarts {
                 restart(&mut bench).await;
@@ -226,7 +226,7 @@ async fn a_payload_being_put_down_stays_there() {
     bench
         .until(PATIENCE, "its drop awaits the answer", drop_sent)
         .await;
-    let answer = bench.send_elsewhere("T-1", "S").await;
+    let answer = bench.send_elsewhere("T-1", "S");
     assert_eq!(answer, Err(DestinationRefusal::HandoverStarted));
     bench
         .until(PATIENCE, "it puts the payload down", |_| {
@@ -234,7 +234,7 @@ async fn a_payload_being_put_down_stays_there() {
             actions.iter().any(|action| !action.action_status.ended())
         })
         .await;
-    let answer = bench.send_elsewhere("T-1", "S").await;
+    let answer = bench.send_elsewhere("T-1", "S");
     assert_eq!(answer, Err(DestinationRefusal::HandoverStarted));
     let state = ends_at(&mut bench, &robot, FIRST, None).await;
     assert_eq!(state, HostOrderState::Completed);
@@ -269,7 +269,7 @@ async fn the_place_given_up_is_free_for_another() {
         })
         .await;
     bench.submit(to("T-2", "S", "OUR-02"));
-    sends(&mut bench, "P").await;
+    sends(&mut bench, "P");
     bench
         .until(PATIENCE, "the first is back", |b| b.is_completed("T-1"))
         .await;
@@ -288,7 +288,7 @@ async fn the_place_given_up_is_free_for_another() {
 async fn a_change_taken_and_not_written_is_asked_for_again() {
     for is_ours in [false, true] {
         let (mut bench, robot) = loaded(is_ours, "").await;
-        sends(&mut bench, "S").await;
+        sends(&mut bench, "S");
         assert_eq!(bench.ledger.destination_of("T-1").as_deref(), Some("D"));
         restart(&mut bench).await;
         let state = ends_at(&mut bench, &robot, WAITS_AT, None).await;
@@ -303,7 +303,7 @@ async fn a_fleet_lost_as_it_sends_the_robot_there_leaves_it_going() {
     for is_ours in [false, true] {
         for cut in [Cut::Written, Cut::Sent, Cut::Answered] {
             let (mut bench, robot) = loaded(is_ours, "").await;
-            sends(&mut bench, "S").await;
+            sends(&mut bench, "S");
             bench.cut_fleet_at(cut).await;
             bench.pass(Duration::from_secs(2)).await;
             bench.start_fleet().await;
@@ -311,4 +311,38 @@ async fn a_fleet_lost_as_it_sends_the_robot_there_leaves_it_going() {
             assert_eq!(state, HostOrderState::Completed, "{is_ours} {cut:?}");
         }
     }
+}
+
+/// The ledger is slow to write the change. Until it holds that the robot is not told to turn off:
+/// were the fleet lost then, the next would send the payload to the old place.
+#[tokio::test(start_paused = true)]
+async fn a_robot_is_not_turned_off_before_the_change_is_written() {
+    let log = Log::new();
+    let spec = OurSpec {
+        id: Uuid::new_v4(),
+        serial: "OUR-01",
+        at: (-5.0, 0.0),
+        lag: Duration::from_millis(100),
+        dials: Dials::BeforeThePort,
+    };
+    let ours = OurRobot::new(&spec, &log);
+    let robot: Arc<dyn BenchRobot> = Arc::new(ours.clone());
+    let mut bench = Bench::new(longer_line(), vec![Arc::clone(&robot)], log);
+    bench.start_fleet().await;
+    bench.submit(HostOrder::new("T-1", "M", "D", "pallet"));
+    bench
+        .until(PATIENCE, "the payload is on its way", |_| {
+            robot.standing().0 > 2.0
+        })
+        .await;
+    // Longer than it drives to where it may turn off.
+    bench.ledger.lag = Duration::from_secs(19);
+    sends(&mut bench, "S");
+    while bench.ledger.destination_of("T-1").as_deref() != Some("S") {
+        assert_eq!(ours.cancels_taken(), 0, "nothing holds the change yet");
+        bench.tick().await;
+    }
+    bench.ledger.lag = Duration::ZERO;
+    let state = ends_at(&mut bench, &robot, WAITS_AT, None).await;
+    assert_eq!(state, HostOrderState::Completed);
 }

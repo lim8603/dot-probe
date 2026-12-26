@@ -3971,6 +3971,74 @@ mod tests {
         process.shutdown().await.unwrap();
     }
 
+    /// A wired stop that comes and goes within one cycle of the safety loop, which runs
+    /// twice as often as the control loop: it stands, its cause with it, until a person
+    /// resets at the robot, and letting go of the stop software asked for leaves it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wired_stop_of_one_safety_cycle_stands_with_its_cause_until_a_reset() {
+        use probe_robot::alarm::codes;
+        use probe_robot::{RobotFaultState, StopCause};
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut process = spawn_plain();
+        let (scanner, breach) = TestScanner::new(ProtectiveStopCapability::E_STOP);
+        let task = DeviceTaskConfig {
+            cycle_interval_ms: 2,
+            ..scanner_task()
+        };
+        process.attach_safety_scanner(scanner, task).unwrap();
+        let cycles = || tokio::time::sleep(std::time::Duration::from_millis(80));
+        for round in 0..30 {
+            // The release comes at once in one round of three, in the very tick it may be.
+            let (software, at_once) = (round % 3 != 0, round % 3 == 2);
+            if software {
+                let stop = ControlCommand::EmergencyStop;
+                process.send_command(stop).await.unwrap();
+                assert!(duty_until(&process, |d| !d.fault.is_clear()).await);
+            }
+            breach.estop.store(true, Relaxed);
+            let seen = || {
+                let health = process.safety_handle.as_ref().unwrap().health_snapshot();
+                health.alarms.contains(codes::INTERLOCK_ESTOP_INPUT)
+            };
+            while !seen() {
+                std::thread::yield_now();
+            }
+            breach.estop.store(false, Relaxed);
+            if !at_once {
+                let named =
+                    |a: &probe_robot::ActiveAlarms| a.contains(codes::INTERLOCK_ESTOP_INPUT);
+                assert!(alarms_until(&process, named).await, "round {round}: unsaid");
+                cycles().await;
+            }
+            if software {
+                let release = ControlCommand::ReleaseStop { through: None };
+                process.send_command(release).await.unwrap();
+                cycles().await;
+            }
+            assert!(
+                process
+                    .async_handle
+                    .alarms_rx
+                    .borrow()
+                    .contains(codes::INTERLOCK_ESTOP_INPUT),
+                "round {round}: still says why"
+            );
+            let duty = *process.async_handle.duty_rx.borrow();
+            assert_eq!(
+                (duty.fault, duty.stopped_by),
+                (RobotFaultState::EmergencyStop, Some(StopCause::EstopInput)),
+                "round {round}, a stop software asked for too: {software}"
+            );
+            assert!(!process.safety_inputs().unwrap().run_permitted());
+
+            let reset = ControlCommand::ClearEmergencyStop { through: None };
+            process.send_command(reset).await.unwrap();
+            assert!(duty_until(&process, |d| d.fault.is_clear()).await);
+        }
+        process.shutdown().await.unwrap();
+    }
+
     /// A contactor bank whose main contactor a PLC drops out (`Opening`, then `Open`)
     /// while the robot asks for a cut, and closes again once it no longer does. `cuts`
     /// counts the writes that began dropping a closed contactor out; `closed` is whether
@@ -4480,7 +4548,11 @@ mod tests {
         assert!(!raised(codes::PIO_TRANSFER_FAULT));
 
         // While one moves, it is an emergency, and the stop stands until a person resets.
+        // A payload starts to move only on a link the module has read as up.
         link.store(3, Relaxed);
+        while handle.heard().sample.map(|s| s.link) != Some(PioLink::Connected) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         handle.set_transferring(true);
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(

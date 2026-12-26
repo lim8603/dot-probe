@@ -711,7 +711,8 @@
     "pickWhere": "请选择搬运物所在位置",
     "enterPlace": "请填写位置",
     "resumeLine": "{{robot}} 从停止的区段继续。",
-    "resumeLineWaiting": "{{robot}} 继续前往原目的地。",
+    "resumeLineWaiting": "{{robot}} 继续前往订单的目的地。",
+    "resumeLineTo": "{{robot}} 继续前往订单的目的地 {{destination}}。",
     "resumeLineNoRobot": "从停止的区段继续 · 由作业分配决定机器人。",
     "causeStillActive": "原因仍然存在 · {{cause}}",
     "failed": "未能处理 — {{reason}}",
@@ -999,7 +1000,7 @@
       "engaged": "急停中",
       "robots": "急停 {{count}} 台",
       "released": "已解除 · 等待恢复",
-      "resuming": "恢复中 · 停止 {{count}} 台",
+      "resuming": "恢复中 · 未出发 {{count}} 台",
       "unread": "急停状态未读取"
     },
     "unreadWhy": "管控尚未读取已保存的急停。读取之前不分配也不恢复任务",
@@ -1020,6 +1021,15 @@
     "stopRobot": "急停",
     "stopFailed": "发送失败 · 请按机器人上的急停按钮（{{reason}}）",
     "alreadyStopped": "已处于急停",
+    "stageStale": "断开前 · {{stage}}",
+    "staleWhy": "与管控的连接已断开，无法得知当前状态",
+    "unanswered": "无响应 {{count}} 台",
+    "notSaid": "未确认停止",
+    "stopAsked": "已请求急停 · 等待机器人响应",
+    "stopUnanswered": "已请求急停 · 机器人无响应 — 请按机器人上的急停按钮",
+    "stopUnseen": "管控已接收急停 · 请现场确认机器人是否停止",
+    "stopNoAnswer": "管控无响应 · 请按机器人上的急停按钮",
+    "noAnswer": "管控无响应 · 可能已生效，请确认状态",
     "rewindBlocked": "回放中无法发送",
     "actor": {
       "person": "人员",
@@ -1034,6 +1044,7 @@
       "unknown": "原因未知"
     },
     "group": {
+      "unanswered": "机器人无响应 {{count}} · 请按机器人上的急停按钮",
       "go": "现场确认 {{count}}",
       "itself": "自动恢复 {{count}}",
       "offline": "离线 {{count}}"
@@ -1638,6 +1649,8 @@
     },
     "applied": "已应用 · 无需重启 · {{stamp}}",
     "saveFailed": "保存失败：{{detail}}",
+    "savedPart": "已保存 {{count}} 项更改 · 其余保存失败：{{detail}}",
+    "saveSilent": "管控服务器无响应",
     "saveNoAnswer": "保存失败 — 管控服务器无响应，请重试。",
     "fixToSave": "请先修正输入再保存",
     "unsaved": "未保存的更改：{{count}} 项",

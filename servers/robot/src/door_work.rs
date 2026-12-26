@@ -36,12 +36,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use probe_device::PioSample;
 use probe_fleet_interface::equipment::{DoorFailure, DoorPass};
 use probe_handshake::{
-    ActionFailure, DriveTo, Event, Executor, Inputs, Plan, Progress, Report, dispatch,
+    ActionFailure, DriveTo, Event, Executor, Inputs, Mode, Plan, Progress, Report, dispatch,
 };
+use probe_robot::RobotFaultState;
 use probe_robot::alarm::PioRun;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::types::Waypoint;
-use probe_robot::{RobotFaultState, RobotModeState};
 use probe_runtime::ControlSender;
 use probe_runtime::control_thread::{ControlCommand, DutySample};
 use probe_runtime::pio_binding::{PioCommand, PioHandle, PioHeard};
@@ -49,7 +49,7 @@ use probe_runtime::safety_thread::WorkFault;
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
-use crate::port_work::{DRIVE_TAKE_UP_MS, PIO_SILENT_MS};
+use crate::port_work::{DRIVE_TAKE_UP_MS, PIO_SILENT_MS, mode_of};
 
 /// How often the executor runs, in ms.
 pub const CYCLE_MS: u64 = 20;
@@ -75,8 +75,49 @@ pub struct DoorSensed<'a> {
     pub stopped: &'a [(Uuid, RobotFaultState)],
     /// The robot is no longer on the task the pass belongs to.
     pub left: bool,
-    /// The robot does not stand where it waits for the door: a person moved it.
-    pub away: bool,
+    /// Where the robot stands before its pass.
+    pub stands: Stands,
+}
+
+/// Where a robot that waits for a door stands: a person may have moved it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    /// Where it waits.
+    InFront,
+    /// Where it may have the door shut on it ([`in_the_way`]).
+    InTheWay,
+    /// Clear of the door, and not where it waits.
+    Elsewhere,
+}
+
+/// How far from the way through a door a robot's centre stands clear of it, m: more than
+/// the largest robot reaches from its centre.
+const CLEAR_OF_WAY_M: f64 = 2.0;
+
+/// Whether a robot at `at` may stand in a door it waits for at `from` and passes along
+/// `through`: past where it waits by more than `within`, short of the node past the door,
+/// and near the way between. Where on that way the door is nobody tells the robot.
+#[must_use]
+pub fn in_the_way(at: (f64, f64), from: (f64, f64), within: f64, through: &[Waypoint]) -> bool {
+    // The nearest point of the way: how far it is, and how far along.
+    let (mut nearest, mut along) = (f64::INFINITY, 0.0);
+    let (mut start, mut done) = (from, 0.0);
+    for end in through.iter().map(|waypoint| (waypoint.x, waypoint.y)) {
+        let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+        let length = dx.hypot(dy);
+        if length > 0.0 {
+            let ahead = ((at.0 - start.0) * dx + (at.1 - start.1) * dy) / length;
+            let ahead = ahead.clamp(0.0, length);
+            let point = (start.0 + dx * ahead / length, start.1 + dy * ahead / length);
+            let distance = (at.0 - point.0).hypot(at.1 - point.1);
+            if distance < nearest {
+                (nearest, along) = (distance, done + ahead);
+            }
+        }
+        done += length;
+        start = end;
+    }
+    nearest <= CLEAR_OF_WAY_M && along > within && along < done
 }
 
 /// What the robot should do after one cycle.
@@ -126,6 +167,9 @@ struct Pass {
     /// Until when, in ms, a fault that reads clear does not mean the stop was reset: the
     /// runtime's event of the stop may be read before its fault shows it.
     stop_shows_by: u64,
+    /// A stop took the path, and the fault has yet to show it: a path sent again is
+    /// refused for that stop, however late the fault comes.
+    stop_unseen: bool,
     progress: Progress,
     /// The runtime may still hold the path: stop it if the pass gives up on it.
     may_run: bool,
@@ -158,6 +202,8 @@ pub struct DoorWork {
     timed_out: bool,
     /// See [`Self::turned_back`].
     turned_back: bool,
+    /// The fleet wants the pass called off.
+    called_off: bool,
 }
 
 impl DoorWork {
@@ -186,12 +232,13 @@ impl DoorWork {
             events: Vec::new(),
             timed_out: false,
             turned_back: false,
+            called_off: false,
         })
     }
 
     /// Calls the pass off: see [`Executor::call_off_door`].
     pub fn call_off(&mut self) {
-        self.executor.call_off_door();
+        self.called_off = true;
     }
 
     /// Whether the run was called off as a person moved the robot from in front of
@@ -208,17 +255,23 @@ impl DoorWork {
     pub fn cycle(&mut self, sensed: &DoorSensed<'_>) -> DoorCommands {
         let now = sensed.now_ms;
         let mut commands = DoorCommands::default();
+        // Sent through from where a person left it, the robot would cross the floor
+        // to the door on no way the fleet gave it.
+        let moved = self.pass.is_none()
+            && sensed.stands != Stands::InFront
+            && mode_of(&sensed.duty) == Mode::Automatic;
         // A task the robot left before its pass, to an emergency stop, is no longer
         // its own to drive: the run is called off before the door can let it in,
         // so a reset and a door opening after it send the robot nowhere.
-        if sensed.left && self.pass.is_none() {
-            self.executor.call_off_door();
-        }
-        // Sent through from where a person left it, the robot would cross the floor
-        // to the door on no way the fleet gave it.
-        if sensed.away && self.pass.is_none() && sensed.duty.mode.is_automatic() {
-            self.executor.call_off_door();
-            self.turned_back = true;
+        let left = sensed.left && self.pass.is_none();
+        if self.called_off || left || moved {
+            // Called off, the door is asked shut: not on a robot that stands in it.
+            if self.pass.is_none() && sensed.stands == Stands::InTheWay {
+                self.executor.halt_in_door();
+            } else {
+                self.executor.call_off_door();
+                self.turned_back |= moved;
+            }
         }
         self.watch_pass(sensed, &mut commands);
         let inputs = Inputs {
@@ -233,8 +286,9 @@ impl DoorWork {
             }),
             transfer: None,
             device_at_goal: true,
+            docked: true,
             full_stop: !sensed.duty.fault.is_clear(),
-            mode: crate::port_work::mode_of(sensed.duty.mode),
+            mode: mode_of(&sensed.duty),
             charge_contactor: None,
         };
         self.events.clear();
@@ -257,6 +311,7 @@ impl DoorWork {
                         leg: 0,
                         stopped: false,
                         stop_shows_by: 0,
+                        stop_unseen: false,
                         progress: Progress::Running,
                         may_run: true,
                     });
@@ -308,12 +363,14 @@ impl DoorWork {
         };
         let duty = &sensed.duty;
         if sensed.dropped.contains(&pass.path) {
-            if pass.take_up == TakeUp::TakenUp || duty.mode.is_automatic() {
+            let for_the_stop = pass.take_up != TakeUp::TakenUp && pass.stop_unseen;
+            if !for_the_stop && (pass.take_up == TakeUp::TakenUp || duty.mode.is_automatic()) {
                 pass.progress = Progress::Failed(ActionFailure::Blocked);
                 pass.may_run = false;
                 return;
             }
             pass.stopped = true;
+            pass.stop_shows_by = now + STOP_SHOWS_MS;
         }
         if sensed.completed.contains(&pass.path) {
             pass.progress = Progress::Done;
@@ -327,6 +384,7 @@ impl DoorWork {
             if *stop == RobotFaultState::EmergencyStop {
                 pass.stopped = true;
                 pass.stop_shows_by = now + STOP_SHOWS_MS;
+                pass.stop_unseen = true;
             }
         }
         if duty.task == Some(pass.path) {
@@ -343,15 +401,13 @@ impl DoorWork {
             return;
         }
         let stopped = duty.fault == RobotFaultState::EmergencyStop;
+        pass.stop_unseen &= !stopped;
         if pass.stopped || (pass.take_up == TakeUp::TakenUp && stopped) {
             pass.stopped = true;
             pass.may_run = false;
             if sensed.left {
                 pass.progress = Progress::Failed(ActionFailure::Blocked);
-            } else if !stopped
-                && now >= pass.stop_shows_by
-                && duty.mode == RobotModeState::Automatic
-            {
+            } else if !stopped && now >= pass.stop_shows_by && mode_of(duty) == Mode::Automatic {
                 let path = Uuid::new_v4();
                 commands.navigate = Some((path, rest_of(through, pass.leg)));
                 *pass = Pass {
@@ -431,8 +487,8 @@ pub struct DoorRobot<'a> {
     pub call_off: &'a AtomicBool,
     /// Whether the robot is still on the task the pass belongs to.
     pub on_task: &'a (dyn Fn() -> bool + Send + Sync),
-    /// Whether the robot stands elsewhere than in front of the door.
-    pub away: &'a (dyn Fn() -> bool + Send + Sync),
+    /// Where the robot stands, before its pass.
+    pub stands: &'a (dyn Fn() -> Stands + Send + Sync),
 }
 
 /// How a pass ended, and whether it was called off for a robot a person moved from in
@@ -533,7 +589,7 @@ pub async fn run(
             dropped: &dropped,
             stopped: &stopped,
             left,
-            away: (robot.away)(),
+            stands: (robot.stands)(),
         };
         let commands = work.cycle(&sensed);
         robot.pio.command(commands.pio);

@@ -431,7 +431,8 @@ message RobotState {
   // person moved it. It stands and waits for a route from where it is, and the
   // fleet gives it one. Only the robot judges whether it is on its route, so the
   // fleet does not work it out from the pose. False again once the robot takes a
-  // new route, is put back on the one it holds, or ends the task. Not an alarm:
+  // new route, is put back on the one it holds, or ends the task, and while a
+  // person has it: where they leave it is what counts. Not an alarm:
   // nothing is wrong with the robot. Absent on a robot that does not say. See
   // ADR-018.
   optional bool awaits_route = 41;

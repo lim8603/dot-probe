@@ -16,13 +16,14 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use probe_fleet_interface_conduit::pb;
 use tokio::sync::watch;
 
 use crate::fleet_link::Link;
-use crate::kept_file::KeptFile;
+use crate::kept_file::{KeptFile, Unreadable};
 
 const FILE: &str = "frontier.pb";
 
@@ -34,7 +35,12 @@ pub fn take_back(
     link: &mut Link,
     failed: impl Fn(bool) + Send + 'static,
 ) -> FrontierKeeper {
-    if let Some(record) = file.load() {
+    let loaded = file.load();
+    let lost = AtomicBool::new(loaded.is_err());
+    if lost.load(Ordering::Relaxed) {
+        failed(true);
+    }
+    if let Ok(Some(record)) = loaded {
         tracing::info!(
             "fleet link: taking back the work kept: mission `{}`, {} finished, last ended `{}`",
             record.executing_mission,
@@ -46,7 +52,10 @@ pub fn take_back(
         );
         link.restore(&record);
     }
-    FrontierKeeper::start(file, link.kept(), failed)
+    FrontierKeeper::start(file, link.kept(), move |now| {
+        // The first write only puts an empty record in place of the one that was lost.
+        failed(now || lost.swap(false, Ordering::Relaxed));
+    })
 }
 
 /// The record in one data directory.
@@ -63,10 +72,11 @@ impl FrontierFile {
         }
     }
 
-    /// The record an earlier run kept; `None` when there is none, or when it cannot
-    /// be read, which is logged: the robot then starts as one that kept nothing.
-    #[must_use]
-    pub fn load(&self) -> Option<pb::RobotState> {
+    /// The record an earlier run kept; `None` when there is none.
+    ///
+    /// # Errors
+    /// It cannot be read: the robot starts as one that kept nothing.
+    pub fn load(&self) -> Result<Option<pb::RobotState>, Unreadable> {
         self.file.load()
     }
 
@@ -146,21 +156,12 @@ impl FrontierKeeper {
     /// Waits, at most `within`, until no [`Unsettled`] is held and the newest
     /// record handed to [`keep`](Self::keep) is on disk. Returns whether it is.
     pub async fn flush(&self, within: Duration) -> bool {
-        let mut written = self.written.clone();
         let mut unsettled = self.unsettled.subscribe();
         tokio::time::timeout(within, async {
             if unsettled.wait_for(|held| *held == 0).await.is_err() {
                 return false;
             }
-            loop {
-                let wanted = self.kept.borrow().clone();
-                if *written.borrow_and_update() == wanted {
-                    return true;
-                }
-                if written.changed().await.is_err() {
-                    return false;
-                }
-            }
+            KeptFile::newest_written(&self.kept, self.written.clone(), |a, b| a == b).await
         })
         .await
         .unwrap_or(false)
@@ -181,8 +182,6 @@ impl FrontierKeeper {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
 
@@ -216,16 +215,16 @@ mod tests {
     async fn a_record_saved_reads_back_and_a_missing_or_broken_one_reads_as_none() {
         let dir = dir("load");
         let file = FrontierFile::in_dir(&dir);
-        assert_eq!(file.load(), None, "nothing kept yet");
+        assert_eq!(file.load(), Ok(None), "nothing kept yet");
         file.save(&record("a")).await.unwrap();
         file.save(&record("b")).await.unwrap();
         assert_eq!(
             file.load(),
-            Some(record("b")),
+            Ok(Some(record("b"))),
             "the newest record replaces the one before"
         );
         std::fs::write(dir.join(FILE), [0xff; 7]).unwrap();
-        assert_eq!(file.load(), None, "a broken record is none");
+        assert_eq!(file.load(), Err(Unreadable), "a broken record is none");
         file.forget().await.unwrap();
         assert!(!dir.join(FILE).exists(), "forgotten");
         file.forget().await.unwrap();
@@ -242,7 +241,7 @@ mod tests {
         assert!(keeper.flush(Duration::from_secs(10)).await);
         assert_eq!(
             file.load(),
-            Some(record("c")),
+            Ok(Some(record("c"))),
             "the newest record is on disk once the flush returns"
         );
 
@@ -265,9 +264,9 @@ mod tests {
         let keeper = FrontierKeeper::start(file.clone(), record("a"), move |f| {
             heard.store(f, Ordering::SeqCst);
         });
-        until(|| file.load() == Some(record("a"))).await;
+        until(|| file.load() == Ok(Some(record("a")))).await;
         keeper.keep(record("b"));
-        until(|| file.load() == Some(record("b"))).await;
+        until(|| file.load() == Ok(Some(record("b")))).await;
         assert!(!failed.load(Ordering::SeqCst), "the writes succeeded");
 
         // A file stands where the directory should be: no write can succeed.

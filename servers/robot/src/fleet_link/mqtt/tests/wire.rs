@@ -897,6 +897,8 @@ fn a_mission_taken_is_kept_before_the_fleet_hears_the_answer() {
     });
     until("the mission is on the disk", || {
         file.load()
+            .ok()
+            .flatten()
             .is_some_and(|kept| kept.executing_mission == mission.to_string())
     });
     assert!(

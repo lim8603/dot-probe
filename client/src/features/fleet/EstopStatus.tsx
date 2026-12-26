@@ -9,23 +9,37 @@ import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 import { useUserName } from '../auth/userNames';
 import { stopActor, stopCause } from './alarmText';
-import { STANDING_GROUPS, estopStage, standingByGroup, type EstopLive, type EstopStage, type EstopStop } from './estop';
+import {
+  STANDING_GROUPS,
+  estopStage,
+  standingByGroup,
+  type EstopLive,
+  type EstopStage,
+  type EstopStop,
+  type StandingGroup,
+  type UnansweredRobot,
+} from './estop';
+import { fleetFailureOf } from './fleetRest';
 import { localClockFrom } from './fleetRewind';
 
 export interface EstopStatusProps {
   /** `null` = the fleet has not read its stored stops yet; `undefined` = it sends none. */
   estop: EstopLive | null | undefined;
+  /** No frame comes from the fleet, so `estop` is what held when the last one did. */
+  stale: boolean;
+  /** Robots a stop holds that have not said that they stand. */
+  unanswered: readonly UnansweredRobot[];
   /** The fleet's wall clock, which the stop's times are of. */
   nowMs: number;
   robotName: (robotId: string) => string;
   onSelectRobot: (robotId: string) => void;
-  /** Lets go of one stop, or of all when none is named. */
-  onRelease: (stopId?: string) => Promise<void>;
+  /** Lets go of these stops. */
+  onRelease: (stopIds: string[]) => Promise<void>;
   onResume: () => Promise<void>;
 }
 
-/** What the person is asked before it is sent. */
-type Asked = { act: 'release'; stopId?: string } | { act: 'resume' };
+/** What the person is asked before it is sent; a release holds the stops on screen when it was pressed. */
+type Asked = { act: 'release'; stops: EstopStop[] } | { act: 'resume' };
 
 /** The bar's cell, pressed or not. */
 const CELL_SX = {
@@ -53,6 +67,12 @@ const TONE_SX: Record<EstopStage, object> = {
 };
 
 /**
+ * What held before contact was lost: never filled, whatever it was. The connection line then stands
+ * beside it, so it is kept short; its panel holds the rest.
+ */
+const STALE_SX = { borderColor: 'text.secondary', borderStyle: 'dashed', color: 'text.secondary', maxWidth: 300 } as const;
+
+/**
  * The fleet's emergency stop, as one cell beside the standing alarms in the head bar. Pressed, it opens
  * the rest over the map: which stops hold, which robots still stand, and the two ways on. The bar's
  * height is there anyway, so a stop never moves the map under a person working on it.
@@ -63,8 +83,39 @@ const TONE_SX: Record<EstopStage, object> = {
  * why; after it nothing is left to press. A robot's own stop may still be in force by then: the others
  * go on without it, and its line keeps a release of its own. Everyone reads it; the buttons are an
  * administrator's. See ADR-088.
+ *
+ * A stop the fleet took is not yet a robot that stands, so those that have not said so are named
+ * first, as someone has to go to them. Out of contact the cell says that it tells of before, and
+ * neither act can be taken on what is not seen.
  */
-export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, onRelease, onResume }: EstopStatusProps) {
+export default function EstopStatus({ estop, ...rest }: EstopStatusProps) {
+  const { t } = useTranslation('fleet');
+  if (estopStage(estop) === null) return null;
+  // A component of its own, so that a panel or a question open when the stops stopped being read does
+  // not come back by itself.
+  if (estop) return <ReadStops estop={estop} {...rest} />;
+  const words = t('estopStatus.stage.unread');
+  return (
+    <Tooltip title={t(rest.stale ? 'estopStatus.staleWhy' : 'estopStatus.unreadWhy')}>
+      <Box data-estop-status="unread" role="status" sx={{ ...CELL_SX, ...(rest.stale ? STALE_SX : TONE_SX.unread) }}>
+        <WarningAmberIcon sx={{ fontSize: 16 }} />
+        {rest.stale ? t('estopStatus.stageStale', { stage: words }) : words}
+      </Box>
+    </Tooltip>
+  );
+}
+
+/** The cell and its panel for stops the fleet has read. */
+function ReadStops({
+  estop,
+  stale,
+  unanswered,
+  nowMs,
+  robotName,
+  onSelectRobot,
+  onRelease,
+  onResume,
+}: Omit<EstopStatusProps, 'estop'> & { estop: EstopLive }) {
   const { t } = useTranslation('fleet');
   const allowed = usePermission('fleet:releaseEstop');
   const cellRef = useRef<HTMLButtonElement | null>(null);
@@ -74,16 +125,6 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
   const [error, setError] = useState<string | null>(null);
   const stage = estopStage(estop);
   if (stage === null) return null;
-  if (!estop) {
-    return (
-      <Tooltip title={t('estopStatus.unreadWhy')}>
-        <Box data-estop-status={stage} role="status" sx={{ ...CELL_SX, ...TONE_SX[stage] }}>
-          <WarningAmberIcon sx={{ fontSize: 16 }} />
-          {t('estopStatus.stage.unread')}
-        </Box>
-      </Tooltip>
-    );
-  }
   const engaged = estop.phase === 'engaged';
   const resuming = estop.phase === 'resuming';
   const left = estop.stops.length;
@@ -96,7 +137,26 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
     setOpen(false);
     onSelectRobot(robotId);
   };
-  const resumeBlocked = engaged ? t('estopStatus.releaseFirst') : '';
+  const staleWhy = stale ? t('estopStatus.staleWhy') : '';
+  const resumeBlocked = staleWhy || (engaged ? t('estopStatus.releaseFirst') : '');
+  // A robot's own stop outlasts the release and the resume of the others, so it is told beside them.
+  const own = !engaged && left > 0;
+  const stageWords = t(`estopStatus.stage.${stage}`, { count: resuming ? estop.standing.length : left });
+  const words = [
+    stageWords,
+    own ? t('estopStatus.stage.robots', { count: left }) : null,
+    unanswered.length > 0 ? t('estopStatus.unanswered', { count: unanswered.length }) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const nameOf = (stop: EstopStop) =>
+    stop.scope === 'robot' && stop.robot_id ? robotName(stop.robot_id) : t('estopStatus.wholeFleet');
+  const send = async (act: Asked) => {
+    if (act.act === 'resume') return onResume();
+    // Those let go of since the question was asked, by a first try or by someone else, need no more.
+    const inForce = act.stops.filter((stop) => estop.stops.some((s) => s.id === stop.id));
+    return onRelease(inForce.map((stop) => stop.id));
+  };
 
   return (
     <>
@@ -106,10 +166,12 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
-        sx={{ ...FOCUS_RING, ...CELL_SX, ...TONE_SX[stage] }}
+        sx={{ ...FOCUS_RING, ...CELL_SX, ...(stale ? STALE_SX : TONE_SX[own ? 'robots' : stage]) }}
       >
         <WarningAmberIcon sx={{ fontSize: 16 }} />
-        {t(`estopStatus.stage.${stage}`, { count: resuming ? estop.standing.length : left })}
+        <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {stale ? t('estopStatus.stageStale', { stage: stageWords }) : words}
+        </Box>
         <OpenIcon sx={{ fontSize: 16 }} />
       </ButtonBase>
       <Popover
@@ -120,6 +182,21 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
         slotProps={{ paper: { 'data-estop-panel': true, sx: { mt: 0.75, width: 400, maxWidth: 'calc(100vw - 32px)' } } as object }}
       >
         <Stack spacing={1} sx={{ p: 1.5 }}>
+          {stale && (
+            <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>{staleWhy}</Typography>
+          )}
+          {unanswered.length > 0 && (
+            <RobotGroup
+              group="unanswered"
+              urgent
+              robots={unanswered.map(({ robotId, offline }) => ({
+                robotId,
+                why: t(offline ? 'estopStatus.reason.offline' : 'estopStatus.notSaid'),
+              }))}
+              robotName={robotName}
+              onSelectRobot={pick}
+            />
+          )}
           {!engaged && (
             <Act
               act={t(resuming ? 'estopStatus.resumedAct' : 'estopStatus.releasedAct')}
@@ -137,7 +214,8 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
                   nowMs={nowMs}
                   robotName={robotName}
                   onSelectRobot={pick}
-                  onRelease={allowed && (left > 1 || !engaged) ? () => ask({ act: 'release', stopId: stop.id }) : undefined}
+                  onRelease={allowed && (left > 1 || !engaged) ? () => ask({ act: 'release', stops: [stop] }) : undefined}
+                  blocked={staleWhy}
                 />
               ))}
             </Stack>
@@ -145,43 +223,34 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
           {STANDING_GROUPS.some((group) => standing[group].length > 0) && (
             <Stack spacing={1} sx={{ maxHeight: 280, overflowY: 'auto' }}>
               {STANDING_GROUPS.filter((group) => standing[group].length > 0).map((group) => (
-                <Box key={group} data-standing={group}>
-                  <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: 'text.secondary' }}>
-                    {t(`estopStatus.group.${group}`, { count: standing[group].length })}
-                  </Typography>
-                  {standing[group].map(({ robotId, reason }) => (
-                    <Stack
-                      key={robotId}
-                      direction="row"
-                      alignItems="center"
-                      {...buttonProps(() => pick(robotId))}
-                      sx={{ ...FOCUS_RING, minHeight: 28, gap: 1, cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
-                    >
-                      <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 700, minWidth: 0 }}>
-                        {robotName(robotId)}
-                      </Typography>
-                      <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', ml: 'auto', flex: 'none' }}>
-                        {t(`estopStatus.reason.${reason ?? 'unsaid'}`)}
-                      </Typography>
-                    </Stack>
-                  ))}
-                </Box>
+                <RobotGroup
+                  key={group}
+                  group={group}
+                  robots={standing[group].map(({ robotId, reason }) => ({
+                    robotId,
+                    why: t(`estopStatus.reason.${reason ?? 'unsaid'}`),
+                  }))}
+                  robotName={robotName}
+                  onSelectRobot={pick}
+                />
               ))}
             </Stack>
           )}
-          {resuming ? null : allowed ? (
+          {resuming ? (
+            left > 0 && !allowed && <ByAdministrator />
+          ) : allowed ? (
             <Stack direction="row" spacing={1}>
               {/* Released with a robot's own stop left, that stop's line releases it. */}
               {(engaged || left === 0) && (
-                <Tooltip title={engaged ? '' : t('estopStatus.nothingToRelease')}>
+                <Tooltip title={staleWhy || (engaged ? '' : t('estopStatus.nothingToRelease'))}>
                   <span style={{ flex: 1 }}>
                     <Button
                       fullWidth
                       variant={engaged ? 'contained' : 'outlined'}
                       color={engaged ? 'error' : 'inherit'}
-                      disabled={!engaged}
+                      disabled={!engaged || stale}
                       data-estop-release
-                      onClick={() => ask({ act: 'release' })}
+                      onClick={() => ask({ act: 'release', stops: estop.stops })}
                     >
                       {t(left > 1 ? 'estopStatus.releaseAll' : 'estopStatus.release')}
                     </Button>
@@ -204,7 +273,7 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
               </Tooltip>
             </Stack>
           ) : (
-            <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('estopStatus.byAdministrator')}</Typography>
+            <ByAdministrator />
           )}
         </Stack>
       </Popover>
@@ -213,22 +282,32 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
           open
           narrow
           title={t(asked.act === 'resume' ? 'estopStatus.resume' : 'estopStatus.release')}
+          subtitle={asked.act === 'release' ? asked.stops.map(nameOf).join(' · ') : undefined}
           onSubmit={(e) => {
             e.preventDefault();
             setBusy(true);
             setError(null);
-            (asked.act === 'resume' ? onResume() : onRelease(asked.stopId))
+            send(asked)
               .then(() => setAsked(null))
-              .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+              .catch((err: unknown) => {
+                const failure = fleetFailureOf(err);
+                setError(
+                  failure.kind === 'refused'
+                    ? t('estopStatus.failed', { reason: failure.detail })
+                    : t('estopStatus.noAnswer'),
+                );
+              })
               .finally(() => setBusy(false));
           }}
           onClose={() => setAsked(null)}
           busy={busy}
+          submitDisabled={stale}
+          submitWhy={staleWhy}
           submitLabel={t(asked.act === 'resume' ? 'estopStatus.resume' : 'estopStatus.release')}
           banner={
             error ? (
               <Alert severity="error" sx={{ mb: 2 }}>
-                {t('estopStatus.failed', { reason: error })}
+                {error}
               </Alert>
             ) : undefined
           }
@@ -247,6 +326,52 @@ export default function EstopStatus({ estop, nowMs, robotName, onSelectRobot, on
   );
 }
 
+/** Said in place of the buttons to who may not press them. */
+function ByAdministrator() {
+  const { t } = useTranslation('fleet');
+  return <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t('estopStatus.byAdministrator')}</Typography>;
+}
+
+/** Robots under one heading, each with why; pressed, one is picked on the map. */
+function RobotGroup({
+  group,
+  urgent = false,
+  robots,
+  robotName,
+  onSelectRobot,
+}: {
+  group: 'unanswered' | StandingGroup;
+  urgent?: boolean;
+  robots: readonly { robotId: string; why: string }[];
+  robotName: (robotId: string) => string;
+  onSelectRobot: (robotId: string) => void;
+}) {
+  const { t } = useTranslation('fleet');
+  return (
+    <Box data-standing={group} sx={urgent ? { maxHeight: 200, overflowY: 'auto' } : undefined}>
+      <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: urgent ? 'probe.errorText' : 'text.secondary' }}>
+        {t(`estopStatus.group.${group}`, { count: robots.length })}
+      </Typography>
+      {robots.map(({ robotId, why }) => (
+        <Stack
+          key={robotId}
+          direction="row"
+          alignItems="center"
+          {...buttonProps(() => onSelectRobot(robotId))}
+          sx={{ ...FOCUS_RING, minHeight: 28, gap: 1, cursor: 'pointer', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
+        >
+          <Typography noWrap sx={{ fontSize: fs.caption, fontWeight: 700, minWidth: 0 }}>
+            {robotName(robotId)}
+          </Typography>
+          <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', ml: 'auto', flex: 'none' }}>
+            {why}
+          </Typography>
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+
 /** One stop: what it holds, who set it, why and when. */
 function StopLine({
   stop,
@@ -254,12 +379,15 @@ function StopLine({
   robotName,
   onSelectRobot,
   onRelease,
+  blocked,
 }: {
   stop: EstopStop;
   nowMs: number;
   robotName: (robotId: string) => string;
   onSelectRobot: (robotId: string) => void;
   onRelease?: () => void;
+  /** Why it cannot be let go of now; empty when it can. */
+  blocked: string;
 }) {
   const { t } = useTranslation('fleet');
   const person = useUserName(stop.by.kind === 'person' ? (stop.by.sub ?? null) : null);
@@ -280,9 +408,13 @@ function StopLine({
         </Typography>
       </Box>
       {onRelease && (
-        <Button size="small" color="inherit" variant="outlined" onClick={onRelease} sx={{ flex: 'none' }}>
-          {t('estopStatus.releaseOne')}
-        </Button>
+        <Tooltip title={blocked}>
+          <span style={{ flex: 'none' }}>
+            <Button size="small" color="inherit" variant="outlined" disabled={blocked !== ''} onClick={onRelease}>
+              {t('estopStatus.releaseOne')}
+            </Button>
+          </span>
+        </Tooltip>
       )}
     </Stack>
   );

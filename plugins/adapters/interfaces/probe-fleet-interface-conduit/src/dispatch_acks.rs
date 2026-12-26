@@ -23,18 +23,34 @@ type AckPlace = (mpsc::Sender<Result<AdapterAck, AdapterError>>, Instant);
 /// waits on a channel of its own instead of all reading one stream and taking
 /// one another's. An ack no dispatch awaits, one given up on, is dropped.
 ///
-/// An ack names its task and not the try. The first refusal of a task sent again, whose
-/// earlier try was given up on, may be to that one, and the robot may take the later: it is
-/// handed on as no answer, which leaves the task with the robot until that is known. The
-/// robot takes the task whichever try it says so of.
+/// An ack names its task and not the try. Of a task sent again, as many refusals as tries
+/// were given up on may be to those, and the robot may take the later: each is handed on as
+/// no answer, which leaves the task with the robot until that is known. The robot takes the
+/// task whichever try it says so of.
 #[derive(Clone, Default)]
 pub struct DispatchAcks(Arc<Mutex<Awaited>>);
 
 #[derive(Default)]
 struct Awaited {
     places: HashMap<String, AckPlace>,
-    /// The tasks a dispatch of which was given up on with no ack in since, and when.
-    given_up: HashMap<String, Instant>,
+    /// The tasks dispatches of which were given up on with no ack in since: how many, and
+    /// when the last was.
+    given_up: HashMap<String, (u32, Instant)>,
+}
+
+impl Awaited {
+    /// Whether `ack` may answer a try given up on, which is then one fewer to come. The
+    /// robot answers in turn, so once it took the task none of an earlier try follows.
+    fn answers_earlier(&mut self, ack: &pb::DispatchAck) -> bool {
+        let Some((tries, _)) = self.given_up.get_mut(&ack.task_id) else {
+            return false;
+        };
+        *tries -= 1;
+        if *tries == 0 || ack.accepted {
+            self.given_up.remove(&ack.task_id);
+        }
+        true
+    }
 }
 
 impl std::fmt::Debug for DispatchAcks {
@@ -55,8 +71,11 @@ impl DispatchAcks {
         let Awaited { places, given_up } = &mut *awaited;
         // Places given up on are let go here rather than kept forever.
         let over = places.extract_if(|id, (_, until)| *until <= now || *id == task);
-        given_up.extend(over.map(|(id, _)| (id, now)));
-        given_up.retain(|_, at| now.duration_since(*at) < LATE_ANSWER_WITHIN);
+        for (id, _) in over {
+            let (tries, at) = given_up.entry(id).or_insert((0, now));
+            (*tries, *at) = (tries.saturating_add(1), now);
+        }
+        given_up.retain(|_, (_, at)| now.duration_since(*at) < LATE_ANSWER_WITHIN);
         places.insert(task, (tx, now + DISPATCH_ACK_TIMEOUT + RECEIPT_SLACK));
         rx
     }
@@ -64,7 +83,7 @@ impl DispatchAcks {
     /// Hands `ack` to the dispatch awaiting it.
     pub(crate) fn deliver(&self, ack: pb::DispatchAck) {
         let mut awaited = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let earlier = awaited.given_up.remove(&ack.task_id).is_some();
+        let earlier = awaited.answers_earlier(&ack);
         let place = awaited.places.remove(&ack.task_id);
         drop(awaited);
         let Some((tx, _)) = place else {
@@ -128,6 +147,24 @@ mod tests {
         let third = acks.expect(task);
         acks.deliver(ack(task, false));
         assert!(is_refusal(&third));
+    }
+
+    /// Two tries given up on may each still be refused: neither answers the third, and the
+    /// refusal after them does.
+    #[test]
+    fn as_many_refusals_are_no_answer_as_tries_were_given_up_on() {
+        let acks = DispatchAcks::default();
+        let task = Uuid::new_v4();
+        drop(acks.expect(task));
+        drop(acks.expect(task));
+        for nth in 0..2 {
+            let again = acks.expect(task);
+            acks.deliver(ack(task, false));
+            assert!(is_no_answer(&again), "refusal {nth}");
+        }
+        let last = acks.expect(task);
+        acks.deliver(ack(task, false));
+        assert!(is_refusal(&last));
     }
 
     /// The robot has the task whichever try it took, and the ack to a try given up on that

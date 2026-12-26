@@ -385,10 +385,20 @@ impl ModelConfig {
         }
     }
 
-    /// Takes over from `runs` what it sets of the alarm `code`.
+    /// Takes over from `runs` all that the alarm `code` is judged by, how long it must
+    /// stay clear included where `runs` holds every alarm alike and this model otherwise.
     pub fn hold_alarm_back_from(&mut self, runs: &Self, code: AlarmCode) {
-        match runs.alarms.get(code.name()) {
-            Some(over) => self.alarms.insert(code.name().to_owned(), over.clone()),
+        let mut over = runs.alarms.get(code.name()).cloned();
+        if self.alarm_resume_hold_ms != runs.alarm_resume_hold_ms {
+            // Parsed already.
+            let table = runs.alarm_table().unwrap_or_default();
+            if !table.stops(code) {
+                let own = &mut over.get_or_insert_default().resume_hold_ms;
+                own.get_or_insert(table.resume_hold_ms(code));
+            }
+        }
+        match over {
+            Some(over) => self.alarms.insert(code.name().to_owned(), over),
             None => self.alarms.remove(code.name()),
         };
     }

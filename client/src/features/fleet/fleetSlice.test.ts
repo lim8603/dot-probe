@@ -363,6 +363,13 @@ describe('fleet slice — unified timeline', () => {
     expect(state.timeline.map((e) => e.kind)).toEqual(['AlarmCleared', 'AlarmRaised']);
   });
 
+  it('the alarm badge does not count a stop let go of nor the resume, which are not alarms', () => {
+    const lane = ['EstopEngaged', 'EstopReleased', 'EstopReleased', 'EstopResumed'].map((kind) => event(kind, 'Alarm'));
+    const state = reducer(initialState(), fleetUpdateReceived(frameWith(lane)));
+    expect(state.unreadAlarms).toBe(1);
+    expect(state.timeline).toHaveLength(4);
+  });
+
   it('mark-all-read clears the badge and keeps the timeline', () => {
     let state = reducer(initialState(), fleetUpdateReceived(frameWith([event('AlarmRaised', 'Alarm')])));
     state = reducer(state, alarmsAcknowledged());

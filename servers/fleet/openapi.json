@@ -1248,7 +1248,7 @@
             }
           },
           "409": {
-            "description": "Withdrawn or overdue: settle it instead",
+            "description": "Withdrawn or overdue, with no word of where its payload goes: settle it instead",
             "content": {
               "application/json": {
                 "schema": {
@@ -4668,7 +4668,7 @@
           },
           "can_resume": {
             "type": "boolean",
-            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed."
+            "description": "Whether it can be resumed at all: a mission of a withdrawn or overdue\norder is settled, not resumed, unless the upstream has said since where\nits payload goes. Resumed, it goes there, and the order ends as `outcome`."
           },
           "cause": {
             "type": "string",

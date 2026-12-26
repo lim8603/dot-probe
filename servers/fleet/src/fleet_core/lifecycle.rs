@@ -1058,6 +1058,7 @@ impl FleetCore {
                         stage: CancelKind::InFlight,
                     };
                 }
+                hold.place_given = false;
                 tracing::warn!(
                     %mission,
                     %place,

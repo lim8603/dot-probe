@@ -66,7 +66,7 @@ use super::{
 };
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
-use crate::door_work::{self, DoorRobot, Passed};
+use crate::door_work::{self, DoorRobot, Passed, Stands, in_the_way};
 use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
@@ -1442,7 +1442,18 @@ impl Seat {
     /// on from elsewhere it would cross the floor to the next drive's first node. It
     /// says so instead, for the fleet to give it a route, and goes on by itself only
     /// from `place`. Returns `false` once the robot left the take. See ADR-018.
-    async fn wait_to_go_on(&self, run: Run, node: Option<u32>, place: Place) -> bool {
+    ///
+    /// # Errors
+    /// The fleet cancelled the take before the robot was known to stand here.
+    async fn wait_to_go_on(
+        &self,
+        run: Run,
+        node: Option<u32>,
+        place: Place,
+    ) -> Result<bool, Ending> {
+        if self.link().stands_between_drives(run) {
+            return Err(Ending::of(CANCELLED));
+        }
         let mut cycle = tokio::time::interval(DRIVE_CYCLE);
         loop {
             // Off automatic a person has it: where they leave it is what counts. Nor
@@ -1458,13 +1469,13 @@ impl Seat {
                 )
             };
             if !on {
-                return false;
+                return Ok(false);
             }
             if news {
                 self.report();
             }
             if released && away == Some(false) {
-                return true;
+                return Ok(true);
             }
             cycle.tick().await;
         }
@@ -1482,7 +1493,7 @@ impl Seat {
     ) -> Result<(), Ending> {
         while self
             .wait_to_go_on(job.run, Some(job.last_node), place)
-            .await
+            .await?
         {
             let ended = self.work_at_port(job.run, step, dock, job.stays).await;
             if !ended.as_ref().is_err_and(|e| e.turned_back) {
@@ -1515,7 +1526,7 @@ impl Seat {
                 return Err(Ending::of(CANCELLED));
             }
             *unsettled = None;
-            if !self.wait_to_go_on(run, Some(leg.after), *place).await {
+            if !self.wait_to_go_on(run, Some(leg.after), *place).await? {
                 return Ok(());
             }
             let Some(port) = &self.feed.port else {
@@ -1540,7 +1551,7 @@ impl Seat {
             self.report();
             let on_task = || lock(&self.link).on(run);
             let before = *place;
-            let away = || self.is_away(before);
+            let stands = || before.stands(self.feed.motion.borrow().pose, &leg.through);
             let robot = DoorRobot {
                 control: self.feed.control.clone(),
                 duty: &self.feed.duty,
@@ -1548,7 +1559,7 @@ impl Seat {
                 pio: handle,
                 call_off: &call_off,
                 on_task: &on_task,
-                away: &away,
+                stands: &stands,
             };
             let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
             drop(pio);
@@ -1640,7 +1651,7 @@ impl Seat {
         loop {
             if !self.on_automatic() || self.is_away(place) {
                 *unsettled = None;
-                if !self.wait_to_go_on(run, None, place).await {
+                if !self.wait_to_go_on(run, None, place).await? {
                     return Ok(false);
                 }
             }
@@ -1652,7 +1663,7 @@ impl Seat {
                 Ok(Driven::Left) => return Ok(false),
                 // Refused for the switch, turned as the path went out.
                 Err(PATH_REFUSED) if !self.on_automatic() => {
-                    if self.link().piece_refused(run) {
+                    if self.link().stands_between_drives(run) {
                         return Err(Ending::of(CANCELLED));
                     }
                 }
@@ -1936,6 +1947,21 @@ impl Place {
             x: pose.x,
             y: pose.y,
             within: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+        }
+    }
+
+    /// Where a robot at `pose` stands that waits here for a door it passes along `through`.
+    fn stands(
+        self,
+        pose: probe_robot::types::Pose,
+        through: &[probe_robot::types::Waypoint],
+    ) -> Stands {
+        if !self.is_far_from(pose) {
+            Stands::InFront
+        } else if in_the_way((pose.x, pose.y), (self.x, self.y), self.within, through) {
+            Stands::InTheWay
+        } else {
+            Stands::Elsewhere
         }
     }
 

@@ -125,14 +125,14 @@ async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     bench.cut_fleet();
 
     bench.start_fleet().await;
-    let sent = bench.send_elsewhere(&drop, "M").await;
+    let sent = bench.send_elsewhere(&drop, "M");
     sent.expect("its payload is known to be aboard");
     bench
         .until(PATIENCE, "the payload is on its way back", |_| {
             carrier.standing().0 > -3.0
         })
         .await;
-    let sent = bench.send_elsewhere(&drop, "D").await;
+    let sent = bench.send_elsewhere(&drop, "D");
     sent.expect("it is on its way");
     bench.tick().await;
     bench.cut_fleet();

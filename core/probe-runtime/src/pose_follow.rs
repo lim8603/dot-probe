@@ -22,14 +22,18 @@ const DRIFT_RAD: f64 = 0.09;
 /// A difference below this is left: it is the estimate's own rounding.
 const NONE_M: f64 = 0.001;
 const NONE_RAD: f64 = 0.000_5;
-/// How far apart the estimates of one place may be: more than their noise, and less than
-/// anything that carries a robot moves it in [`AGREED_MS`].
+/// How far apart the estimates of one place may be: more than their noise.
 const ONE_PLACE_M: f64 = 0.1;
 const ONE_PLACE_RAD: f64 = 0.05;
 /// How long the estimates agree on another place before it is the robot's, and how many
 /// of them: one that is not renewed is one word, however long it stands.
-const AGREED_MS: u64 = 1_000;
+const AGREED_MS: u64 = 2_000;
 const AGREED_ESTIMATES: u32 = 5;
+/// How far apart the means of the two halves of [`AGREED_MS`] may be. A robot dragged or
+/// turned slowly keeps its estimates as near each other as their noise does, but not
+/// their means, half of that time apart.
+const STILL_M: f64 = 0.02;
+const STILL_RAD: f64 = 0.01;
 
 /// The wheels' pose as the localization is given it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,8 +98,35 @@ struct Settling {
     /// Since the first estimate of `place`.
     ms: u64,
     estimates: u32,
+    /// The estimates of the first half of [`AGREED_MS`], and those since.
+    halves: [Offsets; 2],
     /// The robot's pose went along with it, so it no longer says that it was carried.
     carried: bool,
+}
+
+/// How far estimates lie from the place they are held against, added up.
+#[derive(Debug, Clone, Copy, Default)]
+struct Offsets {
+    x: f64,
+    y: f64,
+    theta: f64,
+    count: f64,
+}
+
+impl Offsets {
+    fn add(&mut self, place: Pose, at: Pose) {
+        self.x += at.x - place.x;
+        self.y += at.y - place.y;
+        self.theta += probe_robot::delta_theta(place.theta, at.theta);
+        self.count += 1.0;
+    }
+
+    /// Whether the mean of these is where the mean of `other` is. Without an estimate on
+    /// either side there is nothing to compare, and it is not.
+    fn agrees_with(&self, other: &Self) -> bool {
+        let apart = |sum: fn(&Self) -> f64| sum(self) / self.count - sum(other) / other.count;
+        apart(|o| o.x).hypot(apart(|o| o.y)) <= STILL_M && apart(|o| o.theta).abs() <= STILL_RAD
+    }
 }
 
 #[derive(Debug, Default)]
@@ -211,27 +242,34 @@ impl PoseFollow {
 
     /// Counts one more estimate of `at`, and returns whether the robot has come to rest
     /// there. An estimate of another place starts over from it, and so does a robot whose
-    /// wheels turn.
+    /// wheels turn, or one that still moves by the time enough of them are in.
     fn is_settled(&mut self, at: Pose, stands: bool) -> bool {
-        match &mut self.settling {
-            Some(settling)
-                if stands
-                    && settling.estimates > 0
-                    && within(settling.place, at, (ONE_PLACE_M, ONE_PLACE_RAD)) =>
-            {
-                settling.estimates = settling.estimates.saturating_add(1);
-                settling.ms >= AGREED_MS && settling.estimates >= AGREED_ESTIMATES
+        if let Some(settling) = &mut self.settling
+            && stands
+            && settling.estimates > 0
+            && within(settling.place, at, (ONE_PLACE_M, ONE_PLACE_RAD))
+        {
+            settling.estimates = settling.estimates.saturating_add(1);
+            let half = usize::from(settling.ms >= AGREED_MS / 2);
+            settling.halves[half].add(settling.place, at);
+            if settling.ms < AGREED_MS || settling.estimates < AGREED_ESTIMATES {
+                return false;
             }
-            other => {
-                *other = Some(Settling {
-                    place: at,
-                    ms: 0,
-                    estimates: 1,
-                    carried: other.is_some_and(|s| s.carried),
-                });
-                false
+            let [before, since] = &settling.halves;
+            if before.agrees_with(since) {
+                return true;
             }
         }
+        let mut halves = [Offsets::default(); 2];
+        halves[0].add(at, at);
+        self.settling = Some(Settling {
+            place: at,
+            ms: 0,
+            estimates: 1,
+            halves,
+            carried: self.settling.is_some_and(|s| s.carried),
+        });
+        false
     }
 
     /// Has the robot at `at` from now on.
@@ -337,9 +375,9 @@ mod tests {
         }
         let mut pose = HERE;
         assert_eq!(
-            standing_for(&mut follow, &mut pose, 950, |_| there),
+            standing_for(&mut follow, &mut pose, 1_950, |_| there),
             [],
-            "agreed on for less than a second"
+            "agreed on for less than two seconds"
         );
         let answers = standing_for(&mut follow, &mut pose, 100, |_| there);
         assert!(matches!(answers[..], [Follow::Relocate(at)] if at.distance_to(&there) < 1e-9));
@@ -364,7 +402,7 @@ mod tests {
         // Nor does one with the robot lost in between.
         for _ in 0..20 {
             let there = |_| Pose::new(20.0, 5.0, 0.0);
-            assert_eq!(standing_for(&mut follow, &mut pose, 900, there), []);
+            assert_eq!(standing_for(&mut follow, &mut pose, 1_900, there), []);
             follow.follow(Heard::Lost, pose, STANDS, 10);
         }
     }
@@ -420,10 +458,35 @@ mod tests {
                     .iter()
                     .any(|a| matches!(a, Follow::Relocate(_)))
             );
-            let answers = standing_for(&mut follow, &mut pose, 900, |_| down);
+            let answers = standing_for(&mut follow, &mut pose, 2_100, |_| down);
             assert!(matches!(answers.last(), Some(Follow::Relocate(_))));
             assert!(!follow.unplaced() && pose.distance_to(&down) < 1e-9);
             assert_eq!(standing_for(&mut follow, &mut pose, 5_000, |_| down), []);
+        }
+    }
+
+    /// Dragged or turned as slowly as people move a robot of its weight, it is never
+    /// taken for put down on the way, and is once it is.
+    #[test]
+    fn a_robot_dragged_slowly_is_not_put_down_on_the_way() {
+        for (metres, radians) in [(0.03, 0.0), (0.05, 0.0), (0.08, 0.0), (0.0, 0.03)] {
+            let mut follow = PoseFollow::default();
+            let mut pose = HERE;
+            // Exact: a few thousand milliseconds.
+            #[allow(clippy::cast_precision_loss)]
+            let off = |ms: u64| {
+                let s = ms as f64 / 1_000.0;
+                Pose::new(10.0, 5.0 + metres * s, radians * s)
+            };
+            let answers = standing_for(&mut follow, &mut pose, 20_000, off);
+            assert!(
+                !answers.iter().any(|a| matches!(a, Follow::Relocate(_))),
+                "{metres} m/s, {radians} rad/s"
+            );
+            assert!(follow.unplaced());
+            let down = off(20_000);
+            standing_for(&mut follow, &mut pose, 5_000, |_| down);
+            assert!(!follow.unplaced() && pose.distance_to(&down) < 1e-9);
         }
     }
 
@@ -439,7 +502,7 @@ mod tests {
         assert!(follow.unplaced());
         follow.follow(Heard::Lost, pose, STANDS, 10);
         assert!(follow.unplaced(), "lost, not put down");
-        let answers = standing_for(&mut follow, &mut pose, 2_500, up);
+        let answers = standing_for(&mut follow, &mut pose, 3_500, up);
         assert!(matches!(answers.last(), Some(Follow::Relocate(at)) if at.y < 5.01));
         assert!(!follow.unplaced());
     }
@@ -467,6 +530,24 @@ mod tests {
         };
         let answers = standing_for(&mut follow, &mut pose, 3_600_000, noisy);
         assert!(answers.iter().all(|a| matches!(a, Follow::Correct(_))));
+
+        // Nor does it keep one that was carried there from being found.
+        for start in 0..200 {
+            let mut follow = PoseFollow::default();
+            let mut pose = Pose::new(20.0, 5.0, 0.0);
+            let answers = standing_for(&mut follow, &mut pose, 10_000, |ms| {
+                let n = noisy(ms + start * 50);
+                Pose::new(
+                    10.0 + (n.x - 10.0) * 0.8,
+                    5.0 + (n.y - 5.0) * 0.8,
+                    n.theta * 0.8,
+                )
+            });
+            assert!(
+                answers.iter().any(|a| matches!(a, Follow::Relocate(_))),
+                "from {start}"
+            );
+        }
     }
 
     #[test]
@@ -490,7 +571,7 @@ mod tests {
         // Found far from the place given, it is there once the estimates agree.
         follow.take_hint(Pose::ORIGIN);
         let mut pose = Pose::ORIGIN;
-        assert_eq!(standing_for(&mut follow, &mut pose, 1_000, |_| near), []);
+        assert_eq!(standing_for(&mut follow, &mut pose, 2_000, |_| near), []);
         let answers = standing_for(&mut follow, &mut pose, 100, |_| near);
         assert!(matches!(answers[..], [Follow::Relocate(_)]));
         assert!(!follow.unplaced());

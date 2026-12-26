@@ -91,12 +91,16 @@ impl Hand {
         let grip = self.wheels.take().ok_or(NotThere::Busy)?;
         let stood = async {
             while !self.stands() {
+                if !self.on_manual() {
+                    return Err(NotThere::NotManual);
+                }
                 tokio::time::sleep(LOOKS_EVERY).await;
             }
+            Ok(())
         };
         tokio::time::timeout(STANDS_WITHIN, stood)
             .await
-            .map_err(|_| NotThere::Late)?;
+            .map_err(|_| NotThere::Late)??;
         let from = self.motion.borrow().pose;
         let way = (place.x - from.x).hypot(place.y - from.y);
         // Twice what the way and two full turns take.
@@ -107,10 +111,11 @@ impl Hand {
                     return Err(NotThere::NotManual);
                 }
                 let at = self.motion.borrow().pose;
-                let Some(next) = steers(place, (at.x, at.y, at.theta)) else {
-                    return Ok(());
-                };
-                grip.drives(&next);
+                match steers(place, (at.x, at.y, at.theta)) {
+                    Some(next) => grip.drives(&next),
+                    None if self.stands() => return Ok(()),
+                    None => grip.drives(&VelocityCommand::ZERO),
+                }
                 tokio::time::sleep(LOOKS_EVERY).await;
             }
         };
@@ -242,13 +247,12 @@ mod tests {
         );
         driven.turn_key("manual", RobotModeState::Manual).await;
         assert_eq!(driven.hand.drive_to(place).await, Ok(()));
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(driven.hand.stands(), "it stands there, not only came there");
         let (x, y, heading) = driven.at();
         assert!(
             (x - place.x).hypot(y - place.y) < 2.0 * THERE_M && turn(heading, -1.0).abs() < 0.1,
             "left at ({x:.3}, {y:.3}, {heading:.3})"
         );
-        assert!(driven.hand.stands());
         let raised = *driven.robot.process.async_handle.alarms_rx.borrow();
         assert!(raised.is_empty(), "{raised:?}");
         driven.robot.process.shutdown().await.unwrap();
@@ -287,6 +291,43 @@ mod tests {
         driven.robot.process.shutdown().await.unwrap();
     }
 
+    /// A key turned back while the person still waits for the robot to stand takes it out of
+    /// their hands as one turned back on the way does.
+    #[tokio::test]
+    async fn a_key_turned_back_before_the_robot_stands_lets_the_wheels_go() {
+        let driving = MotionSample {
+            pose: probe_robot::Pose::ORIGIN,
+            speed: 0.5,
+            velocity: probe_robot::types::RobotVelocity {
+                vx: 0.5,
+                ..probe_robot::types::RobotVelocity::ZERO
+            },
+            drive: probe_robot::payload_limits::DriveOverlay::OPEN,
+        };
+        let motion = watch::Sender::new(driving);
+        let duty = watch::Sender::new(DutySample {
+            mode: RobotModeState::Manual,
+            ..DutySample::START
+        });
+        let hand = Hand {
+            wheels: HandOnWheels::default(),
+            motion: motion.subscribe(),
+            duty: duty.subscribe(),
+        };
+        let place = Place {
+            x: 1.0,
+            y: 0.0,
+            theta: None,
+        };
+        let drives = tokio::time::timeout(Duration::from_secs(1), hand.drive_to(place));
+        let (ended, ()) = tokio::join!(drives, async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            duty.send_modify(|d| d.mode = RobotModeState::Automatic);
+        });
+        assert_eq!(ended, Ok(Err(NotThere::NotManual)));
+        assert!(hand.wheels.take().is_some(), "nobody holds the wheels");
+    }
+
     /// A robot that lost its place stands under its alarm and knows it again only once a
     /// person says one near where it stands: there, and not where they pointed.
     #[tokio::test(flavor = "multi_thread")]
@@ -318,6 +359,7 @@ mod tests {
         says(Pose::new(x + 5.0, y, theta)).await;
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(lost(), "told a wrong place");
+        assert_eq!(driven.board.standing().len(), 1);
         says(Pose::new(x + 0.6, y - 0.4, theta + 0.3)).await;
         let mut duty = driven.hand.duty.clone();
         tokio::time::timeout(Duration::from_secs(10), duty.wait_for(|d| d.localized))
@@ -329,6 +371,7 @@ mod tests {
             (found_x - x).hypot(found_y - y) < 0.01 && turn(found, theta).abs() < 0.01,
             "at ({found_x:.3}, {found_y:.3}, {found:.3})"
         );
+        assert!(driven.board.standing().is_empty(), "nothing is wrong now");
         driven.robot.process.shutdown().await.unwrap();
     }
 }

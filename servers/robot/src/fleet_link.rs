@@ -1049,10 +1049,11 @@ impl Link {
             map_id: None,
             z: None,
             // At a dock or a door the robot's own work decides, not a new route. And no
-            // route starts where the robot does not know it is.
+            // route starts where the robot does not know it is, or while a person has it.
             awaits_route: Some(
                 !self.frontier.task.is_empty()
                     && seen.duty.localized
+                    && seen.duty.mode.is_automatic()
                     && self.handshake.is_none()
                     && self.door.is_none()
                     && (seen.duty.awaits_route || self.away.is_some_and(|run| self.on(run))),
@@ -2151,10 +2152,11 @@ impl Link {
         }
     }
 
-    /// The runtime refused the piece take `run` was last sent on: the robot stands where
-    /// the piece began, and a cancel from here on ends the task at once. Returns whether
-    /// one came for the piece already, which the runtime had nothing to cancel by.
-    pub fn piece_refused(&mut self, run: Run) -> bool {
+    /// The runtime holds no path of take `run`: it refused the last piece, or was never
+    /// sent it. The robot stands where the piece began, and a cancel from here on ends the
+    /// task at once. Returns whether one came for the piece already, which the runtime had
+    /// nothing to cancel by.
+    pub fn stands_between_drives(&mut self, run: Run) -> bool {
         self.progress
             .as_mut()
             .filter(|p| p.run == run)

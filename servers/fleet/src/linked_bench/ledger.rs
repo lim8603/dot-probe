@@ -455,6 +455,11 @@ impl DispatchGate for MemoryLedger {
         self.waiting.is_empty()
     }
 
+    fn holds(&self, order: Uuid) -> bool {
+        let mut handed = self.waiting.iter().flat_map(|handed| &handed.offer.rows);
+        !handed.any(|row| row.order_id == order && !self.rows.contains(&Row::of(row)))
+    }
+
     async fn settle(&mut self, offer: LedgerOffer, within: Duration) -> Unwritten {
         let asked: Vec<Row> = offer.rows.iter().map(Row::of).collect();
         let records = offer.fleet_state.iter().flatten().map(text_of);

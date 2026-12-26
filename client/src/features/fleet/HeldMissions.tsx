@@ -29,6 +29,7 @@ import {
   heldBecause,
   heldCause,
   heldEndsAs,
+  heldNoResume,
   heldMinutes,
   heldOutcome,
   heldPlace,
@@ -210,7 +211,7 @@ export function HeldList({
                 </Tooltip>
                 <Tooltip
                   placement="top"
-                  title={row.can_resume ? '' : t('held.cannotResume', { cause: heldBecause(t, row) })}
+                  title={row.can_resume ? '' : t('held.cannotResume', { cause: heldNoResume(t, row) })}
                 >
                   <Box component="span" sx={{ flex: 1, display: 'flex' }}>
                     <Button
@@ -237,6 +238,7 @@ export function HeldList({
         <ResumeHeldDialog
           row={dialog.row}
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
+          destination={destinationOf(dialog.row.order_id)}
           onClose={() => setDialog(null)}
           onResume={onResume}
         />
@@ -373,12 +375,15 @@ function heldSubtitle(t: FleetT, row: HeldMission, robot: string): string {
 function ResumeHeldDialog({
   row,
   robot,
+  destination,
   onClose,
   onResume,
 }: {
   row: HeldMission;
   /** Display name, or null when no robot is bound. */
   robot: string | null;
+  /** Where the order goes now, which the upstream may have changed; null when the frame has it no more. */
+  destination: string | null;
   onClose: () => void;
   onResume: (missionId: string) => Promise<void>;
 }) {
@@ -410,7 +415,11 @@ function ResumeHeldDialog({
     >
       <Typography sx={{ fontSize: fs.body }}>
         {robot
-          ? t(waitsForPlace(row) ? 'held.resumeLineWaiting' : 'held.resumeLine', { robot })
+          ? !waitsForPlace(row)
+            ? t('held.resumeLine', { robot })
+            : destination
+              ? t('held.resumeLineTo', { robot, destination })
+              : t('held.resumeLineWaiting', { robot })
           : t('held.resumeLineNoRobot')}
       </Typography>
       {!row.resumable && (
