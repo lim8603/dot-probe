@@ -1,7 +1,7 @@
 //! The fleet's VDA 5050 adapter against the virtual robot, on a link that loses, keeps
-//! back and breaks, with a fleet that restarts and stops its robots at any time. No
-//! network and no real clock: each run follows from its seed, and a rule that breaks
-//! names it.
+//! back and breaks, with a fleet that restarts and stops its robots at any time, and people
+//! who take them over and drive them elsewhere. No network and no real clock: each run
+//! follows from its seed, and a rule that breaks names it.
 // Integration-test binary: `clippy.toml`'s allow-*-in-tests reaches `#[test]`
 // functions but not the fixture helpers they call, and a panic in setup *is*
 // this suite failing.
@@ -14,15 +14,15 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::handover::{CANCELLED, PATH_DROPPED, ROUTE_UNKNOWN};
 use probe_fleet_interface::{
     AdapterAck, BundleNotice, DispatchReceipt, EMERGENCY_STOP, EquipmentStep, InitRobot, Interrupt,
-    LayoutRef, RobotStateUpdated, RobotTaskEvent, TaskSpec, route_hash,
+    LayoutRef, RobotStateUpdated, RobotTaskEvent, TAKEN_OVER, TaskSpec, route_hash,
 };
 use probe_fleet_interface_vda5050::link::{
     Layouts, Now, Out, PAUSED_AT_ROBOT, RobotLink, STOP_NOT_TAKEN, STOPPED_BY_PAUSE,
 };
 use probe_vda_robot::catalogue::factsheet;
-use probe_vda_robot::message::{ActionState, ActionStatus, Events, Header};
+use probe_vda_robot::message::{ActionState, ActionStatus, Events, Header, OperatingMode};
 use probe_vda_robot::robot::Robot;
-use probe_vda_robot::roster::Roster;
+use probe_vda_robot::roster::{Place, Roster};
 use probe_world::{LAYOUT_FORMAT, LayoutBundle, TaskBinding};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -37,6 +37,10 @@ const LINE: [&str; 5] = ["A", "B", "C", "D", "E"];
 const ON_NODE_M: f64 = 0.25;
 /// How far (m) a robot may move to charge where it stands: onto the node, and no farther.
 const TO_CHARGE_M: f64 = 0.5;
+/// The charge (%) a battery is full at.
+const FULL: f64 = 95.0;
+/// How far (m) off the line a robot may stand for the fleet to send it work.
+const OFF_LINE_M: f64 = 0.5;
 
 /// Seconds of one step.
 const STEP: f64 = 0.1;
@@ -134,6 +138,10 @@ enum Why {
 }
 
 /// Work the fleet gave the robot.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each holds of the work or not, apart from the others"
+)]
 struct Job {
     spec: TaskSpec,
     released: u32,
@@ -150,6 +158,27 @@ struct Job {
     seen: f64,
     /// Where the robot was sent it to charge there and then, with no way to drive.
     charges_at: Option<f64>,
+    /// A person had the robot since it was sent.
+    handled: bool,
+    /// The fleet heard so with the order gone.
+    handled_heard: bool,
+    /// The robot came to its end, where its action is.
+    there: bool,
+    /// The robot began that action.
+    begun: bool,
+}
+
+impl Job {
+    /// The node its work is done at.
+    fn end(&self) -> Option<&str> {
+        end_of(&self.spec)
+    }
+}
+
+/// The node the work of `spec` is done at.
+fn end_of(spec: &TaskSpec) -> Option<&str> {
+    let place = spec.target.as_ref().map(TaskBinding::place);
+    spec.route.last().map(String::as_str).or(place)
 }
 
 #[expect(
@@ -234,6 +263,17 @@ struct Play {
     truly_done: BTreeSet<Uuid>,
     done: BTreeSet<Uuid>,
     done_in_calm: u32,
+
+    /// People take the robot over in this run.
+    hands: bool,
+    /// The mode in the last state the fleet heard.
+    heard_mode: Value,
+    /// The charges the fleet asked for.
+    charges: BTreeSet<Uuid>,
+    /// Work the robot let go for a person, to go out again.
+    again: Option<TaskSpec>,
+    /// How much of that was done after all.
+    done_again: usize,
 }
 
 impl Play {
@@ -305,6 +345,11 @@ impl Play {
             truly_done: BTreeSet::new(),
             done: BTreeSet::new(),
             done_in_calm: 0,
+            hands: seed % 2 == 1,
+            heard_mode: Value::Null,
+            charges: BTreeSet::new(),
+            again: None,
+            done_again: 0,
         };
         play.lag = [0.0, 0.3, 0.8][play.dice.below(3)];
         play.come_online();
@@ -390,9 +435,13 @@ impl Play {
             self.stop_sent = self.now;
             self.interrupt(&Interrupt::EmergencyStop);
         }
+        if self.hands && self.robot.runs_orders() && self.dice.once_in(300) {
+            self.take_over();
+        }
         // A person ends traffic's pause at the panel.
         let by_traffic = self.last_asked.as_ref().and_then(|id| why(id)) == Some("hold");
         if by_traffic
+            && self.robot.runs_orders()
             && self.robot.events().paused
             && !self.person_paused
             && !self.stands_stopped
@@ -417,7 +466,7 @@ impl Play {
             let task_id = job.spec.task_id;
             self.interrupt(&Interrupt::CancelTask { task_id });
         }
-        if self.dice.once_in(300) && !self.stands_stopped {
+        if self.dice.once_in(300) && !self.stands_stopped && self.robot.runs_orders() {
             let events = self.robot.events();
             let mut listed = events.instant_action_states.iter();
             if !events.paused && !listed.any(|a| a.action_status == ActionStatus::Running) {
@@ -426,6 +475,44 @@ impl Play {
                 self.press("startPause");
             }
         }
+    }
+
+    /// A person turns the robot's key, into either mode for that.
+    fn take_over(&mut self) {
+        let modes = [OperatingMode::Manual, OperatingMode::Intervened];
+        self.robot.take_over(modes[self.dice.below(2)]);
+    }
+
+    /// The person who has the robot drives it along the line, beside it or away from it, or
+    /// gives it back. One left off the line is taken over once more, and put on it.
+    fn work_by_hand(&mut self, soon: usize) {
+        let off = self.y().abs() > OFF_LINE_M;
+        if self.robot.runs_orders() {
+            if off && self.dice.once_in(soon) {
+                self.take_over();
+            }
+            return;
+        }
+        if self.robot.is_being_driven() {
+            // Now and then one lets go of it half way.
+            if !self.calm() && self.dice.once_in(500) {
+                self.robot.give_back();
+            }
+            return;
+        }
+        if !self.dice.once_in(soon) {
+            return;
+        }
+        if !off && (self.calm() || self.dice.once_in(2)) {
+            self.robot.give_back();
+            return;
+        }
+        let beside = if self.calm() { 2 } else { 4 };
+        self.robot.drive_to(Place {
+            x: self.dice.seconds(20),
+            y: [0.0, 0.3, -0.4, 3.0][self.dice.below(beside)],
+            theta: [None, Some(0.0), Some(std::f64::consts::PI)][self.dice.below(3)],
+        });
     }
 
     /// A person presses a button of the robot's panel.
@@ -446,6 +533,9 @@ impl Play {
     /// the robot ends the pause of a stop, or the one a person set.
     fn people(&mut self) {
         let soon = if self.calm() { 10 } else { 50 };
+        if self.hands {
+            self.work_by_hand(soon);
+        }
         if self.fleet_stop && self.dice.once_in(soon) {
             self.fleet_stop = false;
         }
@@ -464,6 +554,10 @@ impl Play {
             let mut codes = s.alarms.iter().map(|a| a.code.as_str());
             s.paused && codes.any(|code| code == STOPPED_BY_PAUSE || code == PAUSED_AT_ROBOT)
         });
+        // The panel does nothing with the key turned.
+        if !self.robot.runs_orders() {
+            return;
+        }
         // Now and then somebody does not wait for the fleet to let its stop go.
         if self.stands_stopped && !self.calm() && self.dice.once_in(300) {
             self.stands_stopped = false;
@@ -626,6 +720,7 @@ impl Play {
         let stops = events
             .instant_action_states
             .iter()
+            .filter(|a| a.action_status != ActionStatus::Failed)
             .map(|a| &a.action_id)
             .filter(|id| id.split('.').nth(1) == Some("stop"));
         if events.paused {
@@ -649,7 +744,12 @@ impl Play {
             let mut listed = events.instant_action_states.iter();
             self.person_paused &= listed.any(|a| a.action_status == ActionStatus::Running);
         }
-        let Some(job) = &self.job else { return };
+        let (by_hand, x) = (!self.robot.runs_orders(), self.x());
+        let Some(job) = &mut self.job else { return };
+        if by_hand {
+            job.handled = true;
+            job.charges_at = None;
+        }
         let task = job.spec.task_id;
         let attempt = format!("{task}.{}.", job.spec.attempt);
         if !events.order_id.starts_with(&attempt) {
@@ -665,21 +765,30 @@ impl Play {
             self.fail("the robot may drive farther than the fleet released");
         }
         if let Some(from) = job.charges_at
-            && (self.x() - from).abs() > TO_CHARGE_M
+            && (x - from).abs() > TO_CHARGE_M
         {
             self.fail("the robot left the charger it was to charge at");
         }
+        let begun = |a: &ActionState| {
+            !matches!(
+                a.action_status,
+                ActionStatus::Waiting | ActionStatus::Failed
+            )
+        };
+        let begun = events.action_states.iter().any(begun);
+        let ended =
+            events.node_states.is_empty() && Some(events.last_node_id.as_str()) == job.end();
+        job.begun |= begun;
+        job.there |= ended;
         let mut actions = events.action_states.iter().map(|a| a.action_status);
         let finished = if job.spec.task_type == "charge" {
             // Begun is not done: the battery is full, or was as it was asked.
             let over = |s| matches!(s, ActionStatus::Finished | ActionStatus::Failed);
-            !events.charging && self.battery() >= 95.0 && actions.all(over)
+            !events.charging && self.battery() >= FULL && actions.all(over)
         } else {
             actions.all(|s| s == ActionStatus::Finished)
         };
-        let place = job.spec.target.as_ref().map(TaskBinding::place);
-        let end = job.spec.route.last().map(String::as_str).or(place);
-        if finished && events.node_states.is_empty() && Some(events.last_node_id.as_str()) == end {
+        if finished && ended {
             self.truly_done.insert(task);
         }
     }
@@ -698,6 +807,10 @@ impl Play {
 
     fn x(&self) -> f64 {
         self.itself()["mobileRobotPosition"]["x"].as_f64().unwrap()
+    }
+
+    fn y(&self) -> f64 {
+        self.itself()["mobileRobotPosition"]["y"].as_f64().unwrap()
     }
 
     /// Percent.
@@ -747,10 +860,12 @@ impl Play {
         if self.refuses > 0 && self.dice.once_in(self.refuses) {
             self.refused.push(listed_as(payload, "FAILED"));
         } else {
-            if !matches!(
+            // With its key turned the robot does neither.
+            let pauses = !matches!(
                 action_of(payload).1.as_str(),
                 "cancelOrder" | "stopCharging"
-            ) {
+            );
+            if pauses && self.robot.runs_orders() {
                 self.last_asked = Some(action_of(payload).0);
             }
             self.robot.on_instant_actions(payload);
@@ -878,11 +993,21 @@ impl Play {
         if topic == "connection" {
             self.online = message["connectionState"] == json!("ONLINE");
         }
+        if topic == "state" {
+            self.heard_mode = message["operatingMode"].clone();
+        }
         if topic == "state" && self.online {
             if self.now - self.heard >= SILENT_AFTER_S {
                 self.hold_over = self.last_asked.clone();
             }
             self.heard = self.now;
+            if let Some(job) = &mut self.job {
+                let order = message["orderId"].as_str().unwrap();
+                let its = format!("{}.{}.", job.spec.task_id, job.spec.attempt);
+                let by_hand = message["operatingMode"] != json!("AUTOMATIC");
+                let gone = message["nodeStates"] == json!([]);
+                job.handled_heard |= by_hand && gone && order.starts_with(&its);
+            }
             self.note_heard(message);
         }
         let out = self
@@ -912,12 +1037,15 @@ impl Play {
                     self.state = Some(*state);
                     self.read_state();
                 }
-                Out::Event(RobotTaskEvent::TaskFailed { task_id, error, .. }) => {
-                    if self
-                        .job
-                        .as_ref()
-                        .is_some_and(|job| job.spec.task_id == task_id)
-                    {
+                Out::Event(RobotTaskEvent::TaskFailed {
+                    task_id,
+                    error,
+                    attempt,
+                    ..
+                }) => {
+                    let its =
+                        |job: &Job| job.spec.task_id == task_id && job.spec.attempt == attempt;
+                    if self.job.as_ref().is_some_and(its) {
                         self.end_failed(&error);
                     }
                 }
@@ -962,6 +1090,14 @@ impl Play {
         let charged = job.spec.task_type == "charge" && error == CANCELLED;
         self.done_in_calm += u32::from(charged && self.calm());
         let done = self.truly_done.contains(&job.spec.task_id);
+        if error == TAKEN_OVER {
+            self.goes_again(job);
+            return;
+        }
+        // Where its action is, nobody can tell how far the robot got with that, nor why an
+        // order is gone when no person was heard of.
+        let unheard = job.handled && !job.handled_heard;
+        let by_hand = unheard || job.handled && job.there;
         // An order with its action ahead, or of which the robot was told only a part, cannot
         // be told more after a restart: it is wanted back, with nothing of its work done.
         let route_lost = job.restored && !done && error == ROUTE_UNKNOWN;
@@ -970,7 +1106,7 @@ impl Play {
         // A run before gave it up, and this one finds it cut short. Told as anything but
         // cancelled, the fleet fails work it only wanted back.
         let cut_short = job.restored && job.cancel_there && !done && error == CANCELLED;
-        let excused = route_lost || taken_for_stopped || cut_short;
+        let excused = route_lost || taken_for_stopped || cut_short || by_hand;
         // Every order it lets go of here it was told to: the fleet takes only that for its
         // own doing.
         let cancel = format!("{}.{}.", job.spec.task_id, job.spec.attempt);
@@ -978,7 +1114,7 @@ impl Play {
         let mut listed = events.instant_action_states.iter();
         let told_to =
             listed.any(|a| a.action_type == "cancelOrder" && a.action_id.starts_with(&cancel));
-        if told_to && error == PATH_DROPPED {
+        if told_to && error == PATH_DROPPED && !unheard {
             self.job = Some(job);
             self.fail("an order the fleet called off is told as let go by the robot");
         }
@@ -995,10 +1131,38 @@ impl Play {
         self.retry_at = self.now + 1.0;
     }
 
+    /// The robot is told to have let `job` go for a person. That is true, and nothing of its
+    /// work was begun, so it goes out again from where the robot stands.
+    fn goes_again(&mut self, job: Job) {
+        let events = self.robot.events();
+        let attempt = format!("{}.{}.", job.spec.task_id, job.spec.attempt);
+        let holds = events.order_id.starts_with(&attempt) && !events.node_states.is_empty();
+        let (handled, begun, called_off) = (job.handled, job.begun, job.called_off);
+        let spec = job.spec.clone();
+        self.job = Some(job);
+        if !handled {
+            self.fail("the robot is told as taken over, and nobody did");
+        }
+        if holds {
+            self.fail("the robot is told to have let its order go, and has it");
+        }
+        if begun {
+            self.fail("work the robot began is told as not begun");
+        }
+        self.job = None;
+        self.again = (!called_off).then_some(spec);
+        self.retry_at = self.now + 1.0;
+    }
+
     fn read_state(&mut self) {
         let state = self.state.as_ref().unwrap();
+        if state.mode.is_automatic() != (self.heard_mode == json!("AUTOMATIC")) {
+            self.fail(&format!("the robot said {}", self.heard_mode));
+        }
         for task in &state.completed_tasks {
-            if !self.truly_done.contains(task) {
+            // A full battery needs no more charging, wherever a person drove the robot.
+            let full = self.charges.contains(task) && self.battery() >= FULL;
+            if !self.truly_done.contains(task) && !full {
                 self.fail(&format!("{task} is told as done and is not"));
             }
         }
@@ -1006,6 +1170,7 @@ impl Play {
         let task = job.spec.task_id;
         if state.completed_tasks.contains(&task) {
             self.done.insert(task);
+            self.done_again += usize::from(job.spec.attempt > 1);
             self.job = None;
             self.done_in_calm += u32::from(self.calm());
         } else if state.executing_task == Some(task) {
@@ -1032,7 +1197,10 @@ impl Play {
             .state
             .as_ref()
             .is_some_and(|s| s.paused && !s.alarms.iter().any(|a| a.blocks_work == Some(true)));
-        let wanted = self.held_by_traffic || self.fleet_stop || self.away_until.is_some();
+        let wanted = self.held_by_traffic
+            || self.fleet_stop
+            || self.away_until.is_some()
+            || !self.robot.runs_orders();
         if !unsaid || wanted || !self.robot.events().paused {
             self.unsaid_since = None;
         } else if self.now - *self.unsaid_since.get_or_insert(self.now) > SAID_WITHIN_S {
@@ -1080,7 +1248,8 @@ impl Play {
                 job.seen = self.now;
             }
             Some(_) => {
-                self.job = None;
+                let job = self.job.take().unwrap();
+                self.again = (self.hands && !job.called_off).then_some(job.spec);
                 self.retry_at = self.now + 1.0;
                 return;
             }
@@ -1117,15 +1286,14 @@ impl Play {
             let let_go = events.order_id.starts_with(&attempt)
                 && events.node_states.is_empty()
                 && !events.driving
-                && job
-                    .spec
-                    .route
-                    .last()
-                    .is_some_and(|end| *end != events.last_node_id);
+                && !job.spec.route.is_empty()
+                && !job.there;
             if let_go || !excused || self.truly_done.contains(&job.spec.task_id) && !job.called_off
             {
                 self.fail("the robot's work is never told of again");
             }
+            let again = self.hands && !job.called_off;
+            self.again = again.then(|| job.spec.clone());
             self.job = None;
             return;
         }
@@ -1145,9 +1313,25 @@ impl Play {
         }
     }
 
+    fn new_work(&mut self) -> TaskSpec {
+        self.tasks += 1;
+        let laden = !self.robot.events().loads.is_empty();
+        let kind = match (self.dice.once_in(2), laden) {
+            _ if self.dice.once_in(6) => "charge",
+            (true, _) => "navigate",
+            (false, true) => "drop",
+            (false, false) => "pick",
+        };
+        let mut spec = TaskSpec::new(Uuid::from_u128(self.tasks), kind);
+        spec.attempt = 1;
+        spec
+    }
+
     fn give_work(&mut self) {
         let ready = self.state.as_ref().is_some_and(|s| {
             !s.paused
+                && s.mode.is_automatic()
+                && s.y.abs() <= OFF_LINE_M
                 && s.executing_task.is_none()
                 && s.localized
                 && !s.alarms.iter().any(|a| a.blocks_work == Some(true))
@@ -1168,7 +1352,13 @@ impl Play {
             mm
         };
         let from = (0..LINE.len()).min_by_key(near).unwrap();
-        let to = self.dice.below(LINE.len());
+        // Work a person took the robot from goes out again, to the same end.
+        let again = self.again.take();
+        let node = |id: &str| LINE.iter().position(|n| *n == id);
+        let to = match &again {
+            Some(spec) => end_of(spec).and_then(node).unwrap(),
+            None => self.dice.below(LINE.len()),
+        };
         let mut route: Vec<String> = Vec::new();
         let mut i = from;
         route.push(LINE[i].to_owned());
@@ -1176,18 +1366,21 @@ impl Play {
             i = if to > i { i + 1 } else { i - 1 };
             route.push(LINE[i].to_owned());
         }
-        self.tasks += 1;
-        let laden = !self.robot.events().loads.is_empty();
-        let kind = match (self.dice.once_in(2), laden) {
-            _ if self.dice.once_in(6) => "charge",
-            (true, _) => "navigate",
-            (false, true) => "drop",
-            (false, false) => "pick",
+        let mut spec = if let Some(before) = again {
+            let mut spec = TaskSpec::new(before.task_id, &before.task_type);
+            spec.attempt = before.attempt + 1;
+            spec
+        } else {
+            self.new_work()
         };
-        let mut spec = TaskSpec::new(Uuid::from_u128(self.tasks), kind);
+        let kind = spec.task_type.clone();
+        if kind == "charge" {
+            self.charges.insert(spec.task_id);
+        }
         // As the fleet asks for one at a charger it commands: the drive there was other work.
         let stands = (5.0 * f64::from(u32::try_from(from).unwrap()) - x).abs() <= ON_NODE_M;
-        let in_place = kind == "charge" && stands && self.dice.once_in(2);
+        let in_place =
+            kind == "charge" && stands && self.dice.once_in(2) && (spec.attempt == 1 || to == from);
         if in_place {
             route.clear();
             spec.target = Some(TaskBinding::node(LINE[from]));
@@ -1213,7 +1406,6 @@ impl Play {
         });
         let released = u32::try_from(self.dice.below(spec.route.len().max(1))).unwrap();
         spec.released_until = (!in_place).then_some(released);
-        spec.attempt = 1;
         let (receipt, out) = self.link.dispatch(&spec, self.at());
         self.job = Some(Job {
             spec,
@@ -1226,6 +1418,10 @@ impl Play {
             cancel_there: false,
             seen: self.now,
             charges_at: in_place.then(|| self.x()),
+            handled: false,
+            handled_heard: false,
+            there: false,
+            begun: false,
         });
         self.take(out);
     }
@@ -1233,22 +1429,24 @@ impl Play {
 
 fn play(seeds: std::ops::Range<u64>) {
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as u64;
-    let done: usize = std::thread::scope(|scope| {
+    let (done, again) = std::thread::scope(|scope| {
         let running: Vec<_> = (0..workers)
             .map(|worker| {
                 let mine = seeds.clone().filter(move |seed| seed % workers == worker);
                 scope.spawn(move || {
-                    mine.map(|seed| Play::new(seed).run().done.len())
-                        .sum::<usize>()
+                    let runs = mine.map(|seed| Play::new(seed).run());
+                    runs.fold((0, 0), |(done, again), run| {
+                        (done + run.done.len(), again + run.done_again)
+                    })
                 })
             })
             .collect();
-        running
-            .into_iter()
-            .map(|part| part.join().expect("a rule broke"))
-            .sum()
+        let parts = running.into_iter();
+        let parts = parts.map(|part| part.join().expect("a rule broke"));
+        parts.fold((0, 0), |sum, part| (sum.0 + part.0, sum.1 + part.1))
     });
     assert!(done > 0);
+    assert!(again > 0, "no work a person took a robot from was done");
 }
 
 #[test]
