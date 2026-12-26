@@ -1591,6 +1591,11 @@ fn a_robot_moved_between_two_drives_waits_for_a_route() {
     settle();
     assert_eq!(waits(), Some(true));
     assert!(!waiting.is_finished());
+    turn(probe_robot::RobotModeState::Manual);
+    assert_eq!(waits(), Some(false), "a person has it again");
+    turn(probe_robot::RobotModeState::Automatic);
+    settle();
+    assert_eq!(waits(), Some(true), "left where it was");
 
     turn(probe_robot::RobotModeState::Manual);
     stand(node.x, node.y + 0.1);
@@ -2013,7 +2018,7 @@ fn a_payload_taken_aboard_or_set_down_is_kept_with_the_settings() {
         runtime.block_on(seat.look());
         assert!(runtime.block_on(keeper.flush(Duration::from_secs(10))));
         let mut again = on_a_model();
-        again.restore_settings(&file.load("r").expect("kept"));
+        again.restore_settings(&file.load("r").unwrap().expect("kept"));
         let faster = creeps(70).settings.unwrap();
         again.take_settings(&faster, "", &mut crate::fleet_link::Orders::default());
         (again.docking().tuning.creep_mps * 1e3).round()
@@ -2277,7 +2282,7 @@ fn a_stop_waits_for_the_end_of_a_path_the_worker_has_yet_to_read_and_keeps_it() 
         runtime.block_on(stopping).unwrap(),
         "the newest record is on disk"
     );
-    let kept = file.load().expect("a record kept");
+    let kept = file.load().unwrap().expect("a record kept");
     assert_eq!(
         kept.completed_tasks,
         vec![task.to_string()],
@@ -2345,6 +2350,7 @@ fn a_task_finished_before_a_stop_is_reported_from_the_first_frame_of_the_next_st
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !file
         .load()
+        .unwrap()
         .is_some_and(|kept| kept.completed_tasks.contains(&task.to_string()))
     {
         assert!(

@@ -14,6 +14,10 @@ use crate::dock_marker::{blocking, sync_dir};
 /// How long a write that failed waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(1);
 
+/// A record an earlier run kept that cannot be read: what it held is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unreadable;
+
 /// The file of one record in the data directory.
 #[derive(Debug)]
 pub struct KeptFile<T> {
@@ -44,26 +48,28 @@ impl<T: prost::Message + Default + Clone + PartialEq + Send + Sync + 'static> Ke
         }
     }
 
-    /// The record an earlier run kept; `None` when there is none, or when it cannot
-    /// be read, which is logged: the robot then starts as one that kept nothing.
-    #[must_use]
-    pub fn load(&self) -> Option<T> {
+    /// The record an earlier run kept; `None` when there is none.
+    ///
+    /// # Errors
+    /// The record cannot be read, which is logged: the robot starts as one that kept
+    /// nothing, and is to say so.
+    pub fn load(&self) -> Result<Option<T>, Unreadable> {
         let unread = |e: &dyn std::fmt::Display| {
             tracing::warn!(
                 "{} {}: {e}; starting without it",
                 self.what,
                 self.path.display()
             );
+            Unreadable
         };
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                unread(&e);
-                return None;
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unread(&e)),
         };
-        T::decode(bytes.as_slice()).inspect_err(|e| unread(e)).ok()
+        T::decode(bytes.as_slice())
+            .map(Some)
+            .map_err(|e| unread(&e))
     }
 
     /// Removes the record and syncs the removal before returning. Nothing kept is
@@ -98,6 +104,24 @@ impl<T: prost::Message + Default + Clone + PartialEq + Send + Sync + 'static> Ke
             sync_dir(&path)
         })
         .await
+    }
+
+    /// Waits until the newest record of `kept` is the one `written` last, as `same` tells,
+    /// one that comes meanwhile included. Returns `false` once nothing writes any more.
+    pub async fn newest_written(
+        kept: &watch::Sender<Option<T>>,
+        mut written: watch::Receiver<Option<T>>,
+        same: impl Fn(Option<&T>, Option<&T>) -> bool,
+    ) -> bool {
+        loop {
+            let wanted = kept.borrow().clone();
+            if same(written.borrow_and_update().as_ref(), wanted.as_ref()) {
+                return true;
+            }
+            if written.changed().await.is_err() {
+                return false;
+            }
+        }
     }
 
     /// Writes the newest record of `seen` each time it changes, the one it holds now

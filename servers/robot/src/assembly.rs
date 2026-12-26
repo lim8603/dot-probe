@@ -248,13 +248,10 @@ pub async fn assemble(
     spec: RobotSpec,
 ) -> Result<AssembledRobot, Box<dyn std::error::Error>> {
     let docking = docking_model(config)?;
-    let kept_settings = spec
-        .data_dir
-        .as_deref()
-        .and_then(|dir| SettingsFile::in_dir(dir).load(&config.robot.name));
+    let (kept_settings, settings_lost) = settings_kept(&spec, &config.robot.name);
     let (localization, place_lost) =
         factory::localization_for(&config.algorithms.localization, config.simulation)?;
-    let started_by = started_by(config, kept_settings.as_ref());
+    let started_by = started_by(config, kept_settings.as_deref());
     let algorithm = localization.initial_pose_timeout();
     let first_pose = FirstPose {
         now: started_by.first_pose_timeout()?.unwrap_or(algorithm),
@@ -266,6 +263,9 @@ pub async fn assemble(
         spec.robot_id,
         spec.restarted_on_reset,
     )?;
+    // Until its fleet hands them over again and they are written.
+    let sender = process.async_handle.sender();
+    sender.set_data_store_failed(DataStore::Settings, settings_lost);
     let mut fitted = attach_devices(&mut process, config)?;
     let causes = std::mem::take(&mut fitted.causes).with_place_lost(place_lost);
     if config.self_test.brake == probe_runtime::config::BrakeTest::Feedback {
@@ -322,7 +322,7 @@ pub async fn assemble(
             spec.boot,
             &alarm_table,
             (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
-            (docking, hardware, model, kept_settings.as_ref()),
+            (docking, hardware, model, kept_settings.as_deref()),
             (
                 kept.dock_marker,
                 counters,
@@ -348,8 +348,24 @@ pub async fn assemble(
     })
 }
 
+/// The settings an earlier run of the robot `spec` names, a `model`, kept. They are for its
+/// link to lay over whole: on no fleet a robot goes by its file and has none. Returns
+/// beside them whether there were some that cannot be read. Boxed: the caller holds them
+/// across its awaits, and by value they would swell its future.
+fn settings_kept(spec: &RobotSpec, model: &str) -> (Option<Box<KeptSettings>>, bool) {
+    match &spec.data_dir {
+        Some(dir) if spec.brokers.is_some() => {
+            let kept = SettingsFile::in_dir(dir).load(model);
+            let lost = kept.is_err();
+            (kept.unwrap_or_default().map(Box::new), lost)
+        }
+        _ => (None, false),
+    }
+}
+
 /// The model as this start runs its threads by it: `config` with the settings an
-/// earlier run `kept` laid over it.
+/// earlier run `kept` laid over it, docking as it did then while a payload it took in
+/// so is aboard.
 ///
 /// Whether the devices a setting needs are fitted is not known before they are
 /// attached, and nothing read here turns on it: the link judges the settings again
@@ -360,9 +376,13 @@ fn started_by(config: &ModelConfig, kept: Option<&KeptSettings>) -> ModelConfig 
     };
     let (mut settings, _) = settings_from_pb(sent);
     let fitted = Fitted { charge_aux: true };
-    config
-        .overlaid(&mut settings.model, settings.deviation, fitted)
-        .0
+    let (mut model, _) = config.overlaid(&mut settings.model, settings.deviation, fitted);
+    if let Some(docks_by) = kept.and_then(|kept| kept.docks_by.as_ref()) {
+        let (mut docks_by, _) = settings_from_pb(docks_by);
+        let (docked, _) = config.overlaid(&mut docks_by.model, None, fitted);
+        model.hold_docking_back_from(&docked);
+    }
+    model
 }
 
 /// How the model docks.
@@ -849,6 +869,125 @@ stuck_released = {stuck}
                 utc_offset: chrono::FixedOffset::east_opt(0).unwrap(),
             },
             restarted_on_reset: false,
+        }
+    }
+
+    /// The settings an earlier run kept, `set` by the fleet, the robot docking by `docks_by`.
+    fn kept(
+        config: &ModelConfig,
+        set: serde_json::Value,
+        docks_by: Option<serde_json::Value>,
+    ) -> KeptSettings {
+        let pb = |set| {
+            probe_fleet_interface_conduit::settings_to_pb(&probe_fleet_interface::RobotSettings {
+                model: serde_json::from_value(set).unwrap(),
+                ..probe_fleet_interface::RobotSettings::default()
+            })
+        };
+        KeptSettings {
+            model: config.robot.name.clone(),
+            hash: "set".to_owned(),
+            settings: Some(pb(set)),
+            laden: docks_by.is_some(),
+            docks_by: docks_by.map(pb),
+            ..KeptSettings::default()
+        }
+    }
+
+    /// Started again with a payload aboard, the robot's threads drive its docks as it took
+    /// the payload in, and by what waits for that in nothing else.
+    #[test]
+    fn a_start_with_a_payload_aboard_docks_as_before_from_its_first_cycle() {
+        let config =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        let departs = |urad: u32| serde_json::json!({ "precise_drive": { "depart_urad": urad } });
+        let set = serde_json::json!({
+            "precise_drive": { "depart_urad": 30_000 },
+            "start_warning": { "standstill_ms": 5_000, "warning_ms": 3_000 },
+        });
+        for (docks_by, expected) in [(None, 0.03), (Some(departs(80_000)), 0.08)] {
+            let kept = kept(&config, set.clone(), docks_by);
+            let started = started_by(&config, Some(&kept));
+            let tuning = started.leg_tuning().unwrap();
+            assert!((tuning.depart_rad - expected).abs() < 1e-9, "{expected}");
+            assert_eq!(started.start_warning().unwrap().warning_ms, 3_000);
+        }
+    }
+
+    /// A robot started on no fleet goes by its file, whole: what a fleet set would come
+    /// back in part only, the drive and deviation limits being the link's to lay over.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_robot_on_no_fleet_goes_by_its_file_alone() {
+        use probe_robot::{AlarmGrade, alarm::codes::IMU_COMM_LOSS};
+        let config =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        let set = serde_json::json!({
+            "alarms": { "codes": [{ "code": "IMU_COMM_LOSS", "grade": "Danger" }] },
+        });
+        let brokers = Brokers {
+            addrs: vec![("127.0.0.1".to_owned(), 1883)],
+            tls: None,
+        };
+        for (brokers, expected) in [
+            (Some(brokers), AlarmGrade::Danger),
+            (None, AlarmGrade::Warning),
+        ] {
+            let spec = spec();
+            let dir = std::env::temp_dir().join(format!("probe-no-fleet-{}", spec.robot_id));
+            std::fs::create_dir_all(&dir).unwrap();
+            let keeper = SettingsKeeper::start(
+                SettingsFile::in_dir(&dir),
+                Some(kept(&config, set.clone(), None)),
+                |_| {},
+            );
+            assert!(keeper.flush(Duration::from_secs(10)).await);
+            let spec = RobotSpec {
+                brokers,
+                data_dir: Some(dir.clone()),
+                ..spec
+            };
+            let robot = Box::pin(assemble(&config, spec)).await.unwrap();
+            let judged = robot.process.async_handle.sender().judged();
+            assert_eq!(judged.now().alarm_table.grade(IMU_COMM_LOSS), expected);
+            robot.process.shutdown().await.unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A record the robot cannot read was there and is lost: it says so until one is
+    /// written that somebody gave it since, not only for as long as it takes to write the
+    /// empty one it goes on with.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_record_that_cannot_be_read_is_told_of() {
+        use probe_robot::alarm::codes::ROBOT_DATA_STORE_FAILED;
+        let config =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        for broken in [None, Some("settings.pb"), Some("frontier.pb")] {
+            let spec = spec();
+            let dir = std::env::temp_dir().join(format!("probe-unread-{}", spec.robot_id));
+            std::fs::create_dir_all(&dir).unwrap();
+            if let Some(name) = broken {
+                std::fs::write(dir.join(name), [0xff; 7]).unwrap();
+            }
+            let spec = RobotSpec {
+                brokers: Some(Brokers {
+                    addrs: vec![("127.0.0.1".to_owned(), 1)],
+                    tls: None,
+                }),
+                data_dir: Some(dir.clone()),
+                ..spec
+            };
+            let mut robot = Box::pin(assemble(&config, spec)).await.unwrap();
+            robot.start().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(1_500)).await;
+            let raised = *robot.process.async_handle.alarms_rx.borrow();
+            assert_eq!(
+                raised.contains(ROBOT_DATA_STORE_FAILED),
+                broken.is_some(),
+                "{broken:?}: {raised:?}"
+            );
+            robot.process.shutdown().await.unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 

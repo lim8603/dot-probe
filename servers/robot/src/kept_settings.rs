@@ -12,7 +12,7 @@ use probe_fleet_interface_conduit::pb;
 use prost::Message as _;
 use tokio::sync::watch;
 
-use crate::kept_file::KeptFile;
+use crate::kept_file::{KeptFile, Unreadable};
 
 const FILE: &str = "settings.pb";
 
@@ -57,20 +57,24 @@ impl SettingsFile {
     }
 
     /// The settings an earlier run of a robot of `model` kept; `None` when there are
-    /// none, or they cannot be read or were another model's, which is logged: the robot
-    /// then starts by its file.
-    #[must_use]
-    pub fn load(&self, model: &str) -> Option<KeptSettings> {
-        let kept = self.file.load()?;
+    /// none, or they were another model's, which is logged: the robot then starts by its
+    /// file.
+    ///
+    /// # Errors
+    /// They cannot be read; the robot starts by its file then too.
+    pub fn load(&self, model: &str) -> Result<Option<KeptSettings>, Unreadable> {
+        let Some(kept) = self.file.load()? else {
+            return Ok(None);
+        };
         if kept.model != model {
             tracing::warn!(
                 "kept settings: they are of model `{}`, this robot is a `{model}`; starting \
                  by its file",
                 kept.model
             );
-            return None;
+            return Ok(None);
         }
-        Some(kept)
+        Ok(Some(kept))
     }
 
     /// Removes the settings an earlier run kept, as a start that begins a new world
@@ -118,14 +122,8 @@ impl SettingsKeeper {
     /// Waits, at most `within`, until the newest record handed to [`keep`](Self::keep)
     /// is on disk. Returns whether it is.
     pub async fn flush(&self, within: Duration) -> bool {
-        let wanted = self.kept.borrow().clone();
-        let mut written = self.written.clone();
-        tokio::time::timeout(
-            within,
-            written.wait_for(|on_disk| same(on_disk.as_ref(), wanted.as_ref())),
-        )
-        .await
-        .is_ok_and(|found| found.is_ok())
+        let newest = KeptFile::newest_written(&self.kept, self.written.clone(), same);
+        tokio::time::timeout(within, newest).await.unwrap_or(false)
     }
 
     /// Hands the writer `record`, when it differs from the last one handed. `None`, a
@@ -154,24 +152,43 @@ mod tests {
         }
     }
 
+    /// Settings that come while a stop waits for the ones before are waited for as well.
+    #[tokio::test]
+    async fn a_stop_waits_for_settings_that_came_as_it_waited() {
+        let dir = std::env::temp_dir().join(format!("probe-kept-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = SettingsFile::in_dir(&dir);
+        let keeper = SettingsKeeper::start(file.clone(), None, |_| {});
+        for (one, two) in [("a", "b"), ("c", "d")] {
+            keeper.keep(Some(record("amr", one)));
+            let (flushed, ()) = tokio::join!(keeper.flush(Duration::from_secs(2)), async {
+                keeper.keep(Some(record("amr", two)));
+            });
+            assert!(flushed, "{two}");
+            assert_eq!(file.load("amr"), Ok(Some(record("amr", two))));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test]
     async fn the_newest_settings_are_kept_for_the_model_they_were_set_on() {
         let dir = std::env::temp_dir().join(format!("probe-kept-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = SettingsFile::in_dir(&dir);
-        assert_eq!(file.load("amr"), None, "nothing kept yet");
+        assert_eq!(file.load("amr"), Ok(None), "nothing kept yet");
 
         let keeper = SettingsKeeper::start(file.clone(), None, |_| {});
         keeper.keep(Some(record("amr", "one")));
         keeper.keep(Some(record("amr", "two")));
         keeper.keep(None);
         assert!(keeper.flush(Duration::from_secs(10)).await);
-        assert_eq!(file.load("amr"), Some(record("amr", "two")));
-        assert_eq!(file.load("forklift"), None, "another model's");
+        assert_eq!(file.load("amr"), Ok(Some(record("amr", "two"))));
+        assert_eq!(file.load("forklift"), Ok(None), "another model's");
 
         std::fs::write(dir.join(FILE), [0xff; 7]).unwrap();
-        assert_eq!(file.load("amr"), None, "a broken record is none");
+        assert_eq!(file.load("amr"), Err(Unreadable), "a broken record is none");
         file.forget().await.unwrap();
         assert!(!dir.join(FILE).exists(), "forgotten");
 

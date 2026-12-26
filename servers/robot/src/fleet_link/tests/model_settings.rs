@@ -427,6 +427,43 @@ fn an_alarm_is_graded_worse_only_once_it_is_down() {
     assert_eq!(link.docking().fork.unwrap().under_mm, 20);
 }
 
+/// An alarm that is up keeps all it is judged by while its worse grade waits, how long it
+/// must stay clear before the robot moves on included, though that is set for every alarm.
+#[test]
+fn an_alarm_that_waits_for_a_worse_grade_keeps_its_resume_hold() {
+    use probe_robot::alarm::codes::{IMU_COMM_LOSS, LOCALIZATION_LOST};
+    let mut link = on_a_model();
+    link.sense_alarms(&ActiveAlarms::of(&[LOCALIZATION_LOST]));
+    let holds = |link: &Link| {
+        let by = link.judged_by().expect("by its model").alarm_table;
+        [LOCALIZATION_LOST, IMU_COMM_LOSS].map(|code| by.resume_hold_ms(code))
+    };
+    let [own, other] = holds(&link);
+    let sent = model_set(serde_json::json!({ "alarms": {
+        "resume_hold_ms": 9_000,
+        "codes": [{ "code": "LOCALIZATION_LOST", "grade": "Emergency" }],
+    }}));
+    update(&mut link, &sent, 1);
+    assert_ne!(other, 9_000);
+    assert_eq!(holds(&link), [own, 9_000]);
+    assert_eq!(
+        link.judged_by()
+            .unwrap()
+            .alarm_table
+            .grade(LOCALIZATION_LOST),
+        AlarmGrade::Danger
+    );
+    link.sense_alarms(&ActiveAlarms::NONE);
+    assert_eq!(
+        link.judged_by()
+            .unwrap()
+            .alarm_table
+            .grade(LOCALIZATION_LOST),
+        AlarmGrade::Emergency
+    );
+    assert_eq!(report(&link).waiting, []);
+}
+
 /// How long to look for the first pose is asked once a start: a new value waits for the
 /// next, and one that comes back to what this start went by waits no more.
 #[test]

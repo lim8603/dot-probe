@@ -45,6 +45,8 @@ use probe_robot_server::assembly::{self, AssembledRobot, RobotSpec};
 use probe_robot_server::data_dir;
 use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_robot_server::host_memory::HostMemory;
+use probe_robot_server::kept_frontier::FrontierKeeper;
+use probe_robot_server::kept_settings::SettingsKeeper;
 use probe_robot_server::{log_queue, rt_late, tick_report};
 
 /// Embedded default model — also the parse fixture for the factory tests.
@@ -55,6 +57,10 @@ const DEFAULT_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(20);
 
 /// Taken off an asker's grace so the sequence ends before the asker kills.
 const SHUTDOWN_MARGIN: Duration = Duration::from_secs(2);
+
+/// How long the end of a robot whose runtime stopped waits for its last records to reach
+/// the disk: the agent starts it again only once it ended.
+const KEPT_WITHIN: Duration = Duration::from_secs(5);
 
 /// A debug build runs the real-time loops under the allocation guard, so a heap
 /// call inside a guarded cycle aborts at once (ADR-078 P4). Release builds keep
@@ -479,7 +485,9 @@ async fn serve(
     // ── 7. Run until asked to stop, then the shutdown sequence ──
     let grace = tokio::select! {
         grace = shutdown.requested() => grace,
-        () = liveness.stopped() => return end_stopped_runtime(process).await,
+        () = liveness.stopped() => {
+            return end_stopped_runtime(process, kept.as_deref(), kept_settings.as_deref()).await;
+        }
     };
     let deadline = grace.map_or(DEFAULT_SHUTDOWN_DEADLINE, |g| {
         g.saturating_sub(SHUTDOWN_MARGIN)
@@ -489,7 +497,12 @@ async fn serve(
     *ends_by
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(began + deadline);
-    match tokio::time::timeout(deadline, process.shutdown()).await {
+    let ended = tokio::time::timeout(deadline, process.shutdown()).await;
+    // However the sequence ended: the next start goes on from these, and runs by the
+    // settings with its fleet down.
+    let left = deadline.saturating_sub(began.elapsed());
+    keep_newest(kept.as_deref(), kept_settings.as_deref(), left).await;
+    match ended {
         Ok(done) => done?,
         Err(_) => {
             return Err(format!(
@@ -498,19 +511,6 @@ async fn serve(
             )
             .into());
         }
-    }
-    // A task finished just before the stop is on disk for the next start, within
-    // what is left of the deadline. See ADR-091.
-    if let Some(kept) = kept
-        && !kept.flush(deadline.saturating_sub(began.elapsed())).await
-    {
-        tracing::warn!("kept work: the newest record did not reach the disk before the stop");
-    }
-    // So are the settings its fleet set, which the next start may run by with it down.
-    if let Some(kept) = kept_settings
-        && !kept.flush(deadline.saturating_sub(began.elapsed())).await
-    {
-        tracing::warn!("kept settings: the newest did not reach the disk before the stop");
     }
     if let Some((path, threads, task)) = tick_report {
         task.abort();
@@ -526,9 +526,34 @@ async fn serve(
     Ok(())
 }
 
+/// Waits, at most `within` in all, until the `work` the robot reported last, a task
+/// finished just before the stop included, and the `settings` its fleet set last are on
+/// disk for the next start. See ADR-091.
+async fn keep_newest(
+    work: Option<&FrontierKeeper>,
+    settings: Option<&SettingsKeeper>,
+    within: Duration,
+) {
+    let began = tokio::time::Instant::now();
+    if let Some(work) = work
+        && !work.flush(within).await
+    {
+        tracing::warn!("kept work: the newest record did not reach the disk before the stop");
+    }
+    if let Some(settings) = settings
+        && !settings.flush(within.saturating_sub(began.elapsed())).await
+    {
+        tracing::warn!("kept settings: the newest did not reach the disk before the stop");
+    }
+}
+
 /// The runtime stopped with nobody asking: joins its threads, which have already left
-/// their loops, and ends with [`RuntimeStopped`].
-async fn end_stopped_runtime(process: RobotProcess) -> Result<(), Box<dyn std::error::Error>> {
+/// their loops, keeps the last of `work` and `settings` and ends with [`RuntimeStopped`].
+async fn end_stopped_runtime(
+    process: RobotProcess,
+    work: Option<&FrontierKeeper>,
+    settings: Option<&SettingsKeeper>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let stopped = RuntimeStopped(process.liveness().why_stopped().map(str::to_owned));
     tracing::error!("{stopped} — ending the process");
     match tokio::time::timeout(DEFAULT_SHUTDOWN_DEADLINE, process.shutdown()).await {
@@ -539,6 +564,7 @@ async fn end_stopped_runtime(process: RobotProcess) -> Result<(), Box<dyn std::e
             DEFAULT_SHUTDOWN_DEADLINE.as_secs()
         ),
     }
+    keep_newest(work, settings, KEPT_WITHIN).await;
     Err(stopped.into())
 }
 
@@ -702,6 +728,54 @@ mod tests {
             .filter_map(serde_json::Value::as_i64)
             .collect();
         assert!(codes.contains(&i64::from(SYSTEM_RESET_EXIT)), "{codes:?}");
+    }
+
+    /// A robot whose runtime stopped by itself ends only once the work it reported last,
+    /// which a worker may still have to hand over, and its fleet's settings are on disk.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_robot_whose_runtime_stopped_keeps_its_last_work_and_settings() {
+        use probe_fleet_interface_conduit::pb;
+        use probe_robot_server::kept_frontier::FrontierFile;
+        use probe_robot_server::kept_settings::{KeptSettings, SettingsFile};
+        let dir = std::env::temp_dir().join(format!("probe-stopped-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config =
+            ModelConfig::from_toml_str(include_str!("../models/virtual_default.toml")).unwrap();
+        let (process, _) = assembly::spawn_robot(&config, uuid::Uuid::new_v4(), false).unwrap();
+        let work = FrontierKeeper::start(
+            FrontierFile::in_dir(&dir),
+            pb::RobotState::default(),
+            |_| {},
+        );
+        let settings = SettingsKeeper::start(SettingsFile::in_dir(&dir), None, |_| {});
+        let done = pb::RobotState {
+            executing_mission: "mission".to_owned(),
+            completed_tasks: vec!["last".to_owned()],
+            ..pb::RobotState::default()
+        };
+        let set = KeptSettings {
+            model: config.robot.name.clone(),
+            hash: "last".to_owned(),
+            ..KeptSettings::default()
+        };
+        let worker = work.unsettled();
+        let ends = end_stopped_runtime(process, Some(&work), Some(&settings));
+        let (ended, ()) = tokio::join!(ends, async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            work.keep(done.clone());
+            settings.keep(Some(set.clone()));
+            drop(worker);
+        });
+        assert!(ended.is_err());
+        assert_eq!(
+            FrontierFile::in_dir(&dir)
+                .load()
+                .unwrap()
+                .map(|kept| kept.completed_tasks),
+            Some(done.completed_tasks)
+        );
+        assert_eq!(SettingsFile::in_dir(&dir).load(&set.model), Ok(Some(set)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn watched(
