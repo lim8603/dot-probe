@@ -415,10 +415,10 @@
       "fleet_stop_waiting_held": "The solution stop has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging, {{moving}} robot(s) being moved and {{held}} held mission(s) — it goes on by itself once they end. A held mission ends only once a person settles it: resume or settle it under Operations, Orders · Held. To stop sooner, end the remaining missions or the charging and moving",
       "fleet_world_swap_waiting": "The reserved world has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging and {{moving}} robot(s) being moved — it takes over by itself once they end. To swap sooner, end the remaining missions or the charging and moving; to keep the current world, withdraw the reservation",
       "fleet_world_swap_waiting_moving": "The reserved world has waited {{minutes}} min on {{missions}} mission(s) under way, {{charging}} robot(s) charging and {{moving}} robot(s) being moved or gone quiet — it takes over by itself once none is left to wait for. To swap sooner, end the remaining missions or the charging and moving. A robot gone quiet may still be driving a path the new world changes: check its power and network, and if it cannot come back, make sure it is safe, then take it off the solution's Robots tab. To keep the current world, withdraw the reservation",
-      "fleet_port_protocol_missing": "A task at an equipment port waits: the port has the robot run a protocol this world carries no body for — promote the solution again so the body travels with it; it clears once the world carries it",
-      "fleet_robot_pio_missing": "A pick or drop waits: its robot lacks the PIO module the port's protocol asks for — fit the module or settle the order; the payload may be aboard, so the work does not move to another robot",
+      "fleet_port_protocol_missing": "A task at an equipment port waits{{waiting_orders}}: the port has the robot run a protocol this world carries no body for — promote the solution again so the body travels with it; it clears once the world carries it",
+      "fleet_robot_pio_missing": "A pick or drop waits{{waiting_orders}}: its robot lacks the PIO module the port's protocol asks for — fit the module or settle the order; the payload may be aboard, so the work does not move to another robot",
       "fleet_dispatch_refused": "A robot keeps refusing work sent to it — the work waits and its order stays open; check the reason the robot gives (still starting up, not on automatic, an emergency stop or an alarm that keeps work away, its handover, its layout or what it can run) or end the order",
-      "fleet_route_unavailable": "A robot's drive has no route to its target and waits — check nodes and links switched off since the order was taken; it clears once a route is found",
+      "fleet_route_unavailable": "A robot's drive has no route to its target and waits{{waiting_orders}} — check nodes and links switched off since the order was taken; it clears once a route is found",
       "robot_passed_switched_off": "Drove on over the switched-off link {{from}} → {{to}} — it was already on it, or too near to stop, when the link was switched off",
       "robot_passed_switched_off_zone": "Drove on into zone {{zone}}, switched on ahead of it ({{from}} → {{to}}) — it was already on its way in, or too near to stop, when the zone was switched on",
       "robot_route_changed": "The fleet changed the robot's route on its way",
@@ -428,7 +428,7 @@
       "robot_route_changed_zone": "Its route was changed on the way: zone {{zone}} was switched on and closes link {{from}} → {{to}} ahead",
       "robot_route_changed_door": "Its route was changed on the way: door {{door}} would not open",
       "robot_route_changed_gives_way": "Its route was changed on the way: it and {{holders}} blocked each other, so it goes to node {{node}} to give way",
-      "fleet_order_behind_idle": "A drive has been held for over {{limit_s}} s: every route to its target runs through {{holders}}, standing idle with no free wait node to be moved aside to. It sets off once one of them takes work or a wait node frees. If that does not come, move them or free a wait node they may use. Clears by itself once it sets off",
+      "fleet_order_behind_idle": "A drive has been held for over {{limit_s}} s{{waiting_orders}}: every route to its target runs through {{holders}}, standing idle with no free wait node to be moved aside to. It sets off once one of them takes work or a wait node frees. If that does not come, move them or free a wait node they may use. Clears by itself once it sets off",
       "sw_update_failed": "The robot's software update failed and it stays where it stands — install again or cancel the update in Software, update history",
       "sw_update_overdue": "The robot has waited where it stands past the update time limit with no word from Solution — check Software, update history and the host agent",
       "robot_drive_stalled": "The robot holds a move but has not moved for over {{limit_s}} s — check on site and in its alarms what stops it. Clears by itself once it moves again or the work ends",
@@ -463,6 +463,10 @@
       "unknown_alarm": "the robot has no such alarm",
       "unsupported": "the robot's software does not take it yet",
       "several": "differs by value, see the brackets"
+    },
+    "waitingOrders": {
+      "all": " (order {{orders}})",
+      "more": " (order {{orders}} and {{more}} more)"
     },
     "onChargers": " Robots with nothing to do stand on chargers ({{holders}}) — move them elsewhere.",
     "tripDrain": {
