@@ -588,3 +588,118 @@ test('robot model settings - each value is kept after reopening, and what the ca
   await expect(page.getByText('범위 벗어남')).toBeVisible();
   await expect(field('panel.long_press_ms')).toHaveValue('600');
 });
+
+test('robot model settings - an alarm is found by name, set only as its grade allows, and a temperature refused by the server is said', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const model = 'e2e-model-alarms';
+  cleanup.track('robot-models', model);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const orgs = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturer_id = ((await orgs.json()) as { items: { id: string }[] }).items[0].id;
+  const created = await request.post('/api/v1/robot-models', { ...auth, data: { name: model, robot_kind: 'amr', manufacturer_id } });
+  expect(created.status()).toBe(201);
+  const id = ((await created.json()) as { id: string }).id;
+  const stored = async () =>
+    ((await (await request.get(`/api/v1/robot-models/${id}/robot-settings`, auth)).json()) as { settings: unknown }).settings;
+  const shot = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+  };
+
+  const field = (path: string) => page.locator(`[data-robot-setting-field="${path}"]`);
+  const save = () => page.getByTestId('edit-toggle-save').click();
+  const row = (key: string) => page.locator(`[data-alarm-setting="${key}"]`);
+  const dialog = page.getByRole('dialog');
+  const ok = page.getByTestId('alarm-setting-ok');
+  const of = (name: string) => dialog.locator(`[data-alarm-field="${name}"]`);
+  const grade = async (option: RegExp) => {
+    await dialog.getByRole('combobox', { name: '등급' }).click();
+    await page.getByRole('option', { name: option }).click();
+  };
+
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(model);
+  await page.getByRole('gridcell', { name: model }).first().click();
+  await page.getByTestId('detail-tab-settings').click();
+  await expect(page.getByText('따로 정한 알람 없음')).toBeVisible();
+  await page.getByTestId('detail-edit').click();
+
+  // One nothing can be set of is in the list with why, and cannot be picked.
+  await page.getByTestId('alarm-setting-add').click();
+  await expect(ok).toBeDisabled();
+  await dialog.getByRole('combobox', { name: '알람' }).fill('브레이크가 고장');
+  const brake = page.getByRole('option', { name: /브레이크가 고장을 알렸습니다/ });
+  await expect(brake).toContainText('안전 센서와 제동은 로봇에서만 정함');
+  await expect(brake).toHaveAttribute('aria-disabled', 'true');
+
+  await dialog.getByRole('combobox', { name: '알람' }).fill('IMU');
+  await shot('alarm-pick');
+  await page.getByRole('option', { name: /IMU 가 응답하지 않아/ }).click();
+  // At the alarm's own grade, a warning, it does not pause: how to stop and when to move on are not asked.
+  await expect(of('slow')).toBeVisible();
+  await expect(of('resumeHold')).toHaveCount(0);
+  await grade(/^위험/);
+  await expect(of('resumeHold')).toHaveAttribute('placeholder', '기본 3');
+  await of('resumeHold').fill('5');
+  await dialog.getByRole('combobox', { name: '멈추는 방식' }).click();
+  await page.getByRole('option', { name: '즉시 정지' }).click();
+  await of('slow').fill('90');
+  await ok.click();
+  await expect(dialog.getByText('0.1부터 20까지의 숫자여야 합니다')).toBeVisible();
+  await of('slow').fill('');
+  await shot('alarm-form');
+  await ok.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row('IMU_COMM_LOSS')).toContainText('즉시 정지 · 재개 대기 5초');
+
+  // Taken back to a milder grade, what only a pause uses goes with it.
+  await row('IMU_COMM_LOSS').getByRole('button', { name: '알람 설정' }).click();
+  await grade(/^주의/);
+  await ok.click();
+  await expect(row('IMU_COMM_LOSS')).not.toContainText('재개 대기');
+
+  // The sixteen steps of an exchange are one line, saved one by one.
+  await page.getByTestId('alarm-setting-add').click();
+  await dialog.getByRole('combobox', { name: '알람' }).fill('받기 신호');
+  await page.getByRole('option', { name: /받기 신호 교환의 단계 시간 초과/ }).click();
+  await grade(/^위험/);
+  await ok.click();
+  await expect(row('PIO_TIMEOUT_RECEIVE')).toBeVisible();
+
+  await field('alarms.resume_hold_ms').fill('4');
+  await field('battery_temperature.warning_c').fill('54');
+  await save();
+  await expect(page.getByText('네 온도를 함께 정해야 합니다')).toHaveCount(3);
+  await field('battery_temperature.danger_c').fill('55');
+  await field('battery_temperature.emergency_c').fill('60');
+  await field('battery_temperature.low_c').fill('-10');
+  await save();
+  // Danger must be two degrees above the warning, which only the server says.
+  await expect(page.getByText('다른 값과 안 맞음').first()).toBeVisible();
+  await shot('alarm-edit');
+  expect(await stored()).toEqual({});
+  await field('battery_temperature.warning_c').fill('50');
+  await save();
+  await expect(page.getByTestId('detail-editing')).toHaveCount(0);
+
+  const receive = Array.from({ length: 16 }, (_, i) => ({ code: `PIO_TIMEOUT_RECEIVE_${String(i).padStart(2, '0')}`, grade: 'Danger' }));
+  const temperatures = { warning_c: 50, danger_c: 55, emergency_c: 60, low_c: -10 };
+  expect(await stored()).toEqual({
+    alarms: { resume_hold_ms: 4_000, codes: [{ code: 'IMU_COMM_LOSS', grade: 'Caution' }, ...receive] },
+    battery_temperature: temperatures,
+  });
+  await row('PIO_TIMEOUT_RECEIVE').scrollIntoViewIfNeeded();
+  await shot('alarm-read');
+
+  await page.getByTestId('detail-edit').click();
+  await row('PIO_TIMEOUT_RECEIVE').getByRole('button', { name: '설정 지우기' }).click();
+  await save();
+  await expect(page.getByTestId('detail-editing')).toHaveCount(0);
+  expect(await stored()).toEqual({
+    alarms: { resume_hold_ms: 4_000, codes: [{ code: 'IMU_COMM_LOSS', grade: 'Caution' }] },
+    battery_temperature: temperatures,
+  });
+});

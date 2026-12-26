@@ -1,9 +1,13 @@
-import { Box, MenuItem, TextField, Typography } from '@mui/material';
+import { useState } from 'react';
+import { Box, Button, MenuItem, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import { Add as AddIcon } from '../../components/icons';
 import HintLabel from '../../components/master/HintLabel';
 import { COMBO_CHEVRON_LEFT_SX, RIGHT_INPUT } from '../../components/master/fieldStyles';
 import { unitAdornment } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
+import { AlarmSettingsTable } from './AlarmSettingsTable';
+import { alarmsSet, type AlarmSet } from './alarmSettings';
 import { DriveCell, DriveSection } from './DriveLimitsParts';
 import {
   CHECK_CHOICES,
@@ -18,8 +22,9 @@ import {
   type SettingProblem,
   type SettingProblems,
 } from './robotSettingsForm';
-import type { ModelSettings, RobotModelSettings } from './robotSettingsTypes';
-import { useSettingWords } from './useSettingWords';
+import type { ModelSettings, NamedRefusal, RobotModelSettings } from './robotSettingsTypes';
+import type { RobotAlarmCatalogRead } from './useRobotAlarmCatalog';
+import { choiceKey, useSettingWords } from './useSettingWords';
 
 const GRID_SX = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '12px 16px' } as const;
 
@@ -36,12 +41,22 @@ export default function RobotSettingsPanel({
   draft,
   problems = {},
   onDraftChange,
+  catalog,
+  alarms,
+  refusedAlarms = [],
+  onAlarmsChange,
 }: {
   read: RobotModelSettings;
   draft?: RobotSettingsDraft;
   problems?: SettingProblems;
   onDraftChange?: (draft: RobotSettingsDraft) => void;
+  catalog: RobotAlarmCatalogRead;
+  /** The alarms set in the draft. */
+  alarms?: readonly AlarmSet[];
+  refusedAlarms?: readonly NamedRefusal[];
+  onAlarmsChange?: (alarms: AlarmSet[]) => void;
 }) {
+  const [adding, setAdding] = useState(false);
   const { t } = useTranslation('solution');
   const { name, valueOf } = useSettingWords();
   const tKey = t as unknown as (key: string) => string;
@@ -68,8 +83,11 @@ export default function RobotSettingsPanel({
     switch (problem.kind) {
       case 'range':
         return t('robotSettings.invalid.range', { min: problem.min, max: problem.max });
+      case 'whole':
+        return t('robotSettings.invalid.whole', { min: problem.min, max: problem.max });
       case 'pair':
-        return t('robotSettings.invalid.pair');
+      case 'four':
+        return t(`robotSettings.invalid.${problem.kind}`);
       case 'refused':
         return t(`robotSettings.reason.${problem.reason}`);
     }
@@ -108,7 +126,7 @@ export default function RobotSettingsPanel({
           </MenuItem>,
           ...choices.map((choice) => (
             <MenuItem key={choice} value={choice}>
-              {t(`robotSettings.choice.${choice}`)}
+              {t(choiceKey(field, choice))}
             </MenuItem>
           )),
         ]}
@@ -138,13 +156,44 @@ export default function RobotSettingsPanel({
   return (
     <Box data-testid="robot-settings-tab">
       {SETTING_GROUPS.map(({ group, fields }) => (
-        <DriveSection key={group} title={t(`robotSettings.group.${group}`)}>
+        <DriveSection
+          key={group}
+          title={t(`robotSettings.group.${group}`)}
+          action={
+            group === 'alarms' && draft ? (
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                startIcon={<AddIcon />}
+                disabled={!catalog.entries}
+                onClick={() => setAdding(true)}
+                data-testid="alarm-setting-add"
+              >
+                {t('robotSettings.alarm.add')}
+              </Button>
+            ) : undefined
+          }
+        >
           <Box sx={GRID_SX}>
             {draft
               ? fields.filter((f) => fieldShown(f, draft['fork.leave'])).map((f) => editor(f, draft))
               : // The height left is said with the choice it belongs to.
                 fields.filter((f) => f.path !== 'fork.leave.within_mm').map((f) => cell(f, read.settings))}
           </Box>
+          {group === 'alarms' && (
+            <AlarmSettingsTable
+              sets={alarms ?? alarmsSet(read.settings)}
+              entries={catalog.entries}
+              failed={catalog.failed}
+              limits={read.limits}
+              commonHold={draft?.['alarms.resume_hold_ms'] ?? ''}
+              refused={refusedAlarms}
+              adding={adding}
+              onAddingChange={setAdding}
+              onChange={draft ? onAlarmsChange : undefined}
+            />
+          )}
         </DriveSection>
       ))}
     </Box>

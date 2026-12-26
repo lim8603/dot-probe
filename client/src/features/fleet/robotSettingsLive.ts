@@ -1,4 +1,5 @@
 import { SETTING_FIELDS, type RobotSettingField } from '../master/robotSettingsForm';
+import { alarmsSet, type AlarmSet } from '../master/alarmSettings';
 import type {
   ModelSettings,
   NamedWait,
@@ -43,10 +44,14 @@ const covers = (named: SettingPath, path: SettingPath) =>
  * The rows, what waits on a person first: refused, then waiting, then the values the model sets, then
  * those the robot's file does. A refusal or a wait about a value this console has no field for gets a
  * row of its own, so none goes unsaid.
+ *
+ * `alarmText` words what is set of one alarm; `null` = as the robot's catalog has it, since a robot
+ * says only the alarms it runs by otherwise.
  */
 export function settingRows(
   live: RobotSettingsLive,
   valueOf: (field: RobotSettingField, settings: ModelSettings | null | undefined) => string,
+  alarmText: (set: AlarmSet | null) => string,
 ): SettingRow[] {
   const fields = SETTING_FIELDS.filter((f) => f.path !== 'fork.leave.within_mm');
   const rows: SettingRow[] = fields.map((field) => ({
@@ -60,8 +65,23 @@ export function settingRows(
     refused: null,
     waits: null,
   }));
+  const runs = new Map(alarmsSet(live.in_force).map((set) => [set.code, set]));
+  for (const set of alarmsSet(live.sent)) {
+    rows.push({
+      key: `alarms.${set.code}`,
+      path: 'alarms.codes',
+      code: set.code,
+      written: set.code,
+      sent: alarmText(set),
+      inForce: live.in_force ? alarmText(runs.get(set.code) ?? null) : null,
+      refused: null,
+      waits: null,
+    });
+  }
   const place = (named: { path: SettingPath; code?: string | null; name: string }, mark: Partial<SettingRow>) => {
-    const hit = rows.filter((row) => row.code === null && row.sent !== null && covers(named.path, row.path));
+    const hit = rows.filter(
+      (row) => row.sent !== null && covers(named.path, row.path) && (named.code == null || row.code === named.code),
+    );
     if (hit.length > 0) {
       for (const row of hit) Object.assign(row, mark);
       return;

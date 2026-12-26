@@ -3,6 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { SETTING_FIELDS, nameKey, textAt, type RobotSettingField } from './robotSettingsForm';
 import type { ModelSettings, SettingPath } from './robotSettingsTypes';
 
+/** Key of a choice's words, which differ by what is chosen. */
+export function choiceKey(field: Pick<RobotSettingField, 'words'>, choice: 'yes' | 'no' | 'at_once' | 'within') {
+  if (choice === 'at_once' || choice === 'within' || !field.words) return `robotSettings.choice.${choice}` as const;
+  return `robotSettings.choice.${field.words}.${choice}` as const;
+}
+
 const WITHIN = SETTING_FIELDS.find((f) => f.path === 'fork.leave.within_mm')!;
 
 /** The words of a robot model's settings, one set for the model card and the robot on the control view. */
@@ -22,7 +28,7 @@ export function useSettingWords() {
       }
       return field.unit
         ? t(`robotSettings.value.${field.unit}`, { value: text })
-        : t(`robotSettings.choice.${text as 'yes'}`);
+        : t(choiceKey(field, text as 'yes'));
     },
     [t],
   );

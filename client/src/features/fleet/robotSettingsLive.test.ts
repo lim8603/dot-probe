@@ -12,7 +12,11 @@ const live = (over: Partial<RobotSettingsLive>): RobotSettingsLive => ({
   takes_settings: true,
   ...over,
 });
-const rows = (over: Partial<RobotSettingsLive>) => settingRows(live(over), (field, settings) => textAt(settings, field));
+const rows = (over: Partial<RobotSettingsLive>) => settingRows(
+    live(over),
+    (field, settings) => textAt(settings, field),
+    (set) => set?.grade ?? 'default',
+  );
 
 describe('settingRows', () => {
   it('sets what the model says beside what the robot runs by, the file values after', () => {
@@ -53,6 +57,19 @@ describe('settingRows', () => {
       ['docking.position_um', 'conflicts'],
       ['docking.heading_urad', 'conflicts'],
       ['panel.long_press_ms', null],
+    ]);
+  });
+
+  it('sets each alarm the model sets beside how the robot has it, a refusal on its own alarm alone', () => {
+    const got = rows({
+      sent: { alarms: { codes: [{ code: 'IMU_COMM_LOSS', grade: 'Danger' }, { code: 'LOCALIZATION_LOST', grade: 'Warning' }] } },
+      in_force: { alarms: { codes: [{ code: 'IMU_COMM_LOSS', grade: 'Danger' }] } },
+      refused: [{ path: 'alarms.codes.grade', code: 'LOCALIZATION_LOST', name: 'alarms.LOCALIZATION_LOST.grade', reason: 'safety_bound' }],
+    });
+    // The robot says only the alarms it runs by otherwise than its catalog.
+    expect(got.map((r) => [r.code, r.sent, r.inForce, r.refused])).toEqual([
+      ['LOCALIZATION_LOST', 'Warning', 'default', 'safety_bound'],
+      ['IMU_COMM_LOSS', 'Danger', 'Danger', null],
     ]);
   });
 
