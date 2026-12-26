@@ -1205,6 +1205,8 @@ impl Seat {
             // that follows reaches the runtime after the path it acts on.
             // On what the task was judged by: the loops' share first.
             self.judge_by_model();
+            let strays = ControlCommand::SetLegDeviation(job.deviation.map(super::leg_deviation));
+            let _ = self.feed.control.send(strays).await;
             let tuning = ControlCommand::SetLegTuning(job.tuning);
             let mut started = self.feed.control.send(tuning).await.is_ok();
             for command in path_commands(&job).into_iter().flatten() {

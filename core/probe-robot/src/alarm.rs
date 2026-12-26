@@ -894,14 +894,6 @@ impl AlarmTable {
         }
     }
 
-    /// Whether this table grades any of `raised` worse than `other` does.
-    #[must_use]
-    pub fn grades_worse(&self, other: &Self, raised: &ActiveAlarms) -> bool {
-        raised
-            .iter()
-            .any(|code| self.grade(code) > other.grade(code))
-    }
-
     /// Overrides whether one code refuses new work while raised. A code that stops the
     /// robot refuses it whatever this says: [`Self::blocks_work`] reads the stop first.
     #[must_use]
@@ -981,6 +973,12 @@ impl AlarmTable {
     #[must_use]
     pub fn stop_mode(&self, code: AlarmCode) -> StopMode {
         self.stop_modes[code.index()]
+    }
+
+    /// How long `code` must stay clear before the robot moves on once it paused it.
+    #[must_use]
+    pub fn resume_hold_ms(&self, code: AlarmCode) -> u32 {
+        self.resume_hold_ms[code.index()]
     }
 
     /// Whether `code` is a full stop in the catalog or in this table.

@@ -77,20 +77,21 @@ impl ModelInForce {
 
     /// Runs by what waited for the robot to stand with no work, which it does with the
     /// alarms of `raised`, but for what waits on: how it docks while it `carries` a
-    /// payload, which it took in as it docks now, and how it grades its alarms while that
-    /// would grade one of `raised` worse, which must not stop it for an alarm it stood by.
-    /// One graded milder is taken at once, so a grade set by mistake can be taken back
-    /// under the very alarm that holds the robot.
+    /// payload, which it took in as it docks now, and any of `raised` it would grade worse,
+    /// which must not stop it for an alarm it stood by. One graded milder does not wait, so
+    /// a grade set by mistake can be taken back under the very alarm it holds the robot by.
     fn stand(&mut self, carries: bool, raised: &ActiveAlarms) {
         // Both were checked as the file was read or the setting taken.
         let table = |model: &ModelConfig| model.alarm_table().unwrap_or_default();
-        let worse = table(&self.laid).grades_worse(&table(&self.runs), raised);
+        let (laid, runs) = (table(&self.laid), table(&self.runs));
         let mut next = self.laid.clone();
         if carries {
             next.hold_docking_back_from(&self.runs);
         }
-        if worse {
-            next.hold_alarms_back_from(&self.runs);
+        for code in raised.iter() {
+            if laid.grade(code) > runs.grade(code) {
+                next.hold_alarm_back_from(&self.runs, code);
+            }
         }
         self.runs = next;
     }
@@ -146,6 +147,20 @@ impl HeldSettings {
     /// The model the robot runs by; `None` for a robot without a model file.
     pub(super) const fn model(&self) -> Option<&ModelInForce> {
         self.model.as_ref()
+    }
+
+    /// Whether the robot still departs by an angle the limits `set` do not allow, and
+    /// waits to depart by one they do.
+    pub(super) fn departure_waits(&self, set: Option<DeviationLimits>) -> bool {
+        let Some((model, limits)) = self.model.as_ref().zip(set) else {
+            return false;
+        };
+        let fits = |model: &ModelConfig| {
+            model
+                .depart_urad()
+                .is_none_or(|urad| limits.allow_departure(urad))
+        };
+        !fits(&model.runs) && fits(&model.laid)
     }
 
     /// The robot stands with no work: it runs by what waited for that. See

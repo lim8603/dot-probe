@@ -3,14 +3,15 @@
 //! A robot model's own file grades its alarms as whoever built the robot sees fit, short
 //! of lowering a stop. What a fleet sets reaches every robot of the model from a console,
 //! by somebody who may not know the robot, so it is held closer: it may make the robot
-//! more careful than its file does, and less only where nothing stops or pauses by it.
+//! more careful than its file does, and less only where neither the robot nor its charge
+//! stops by it.
 //! The robot has the last word on it, as its own catalog alone says what each code is.
 //! See ADR-079 and ADR-088.
 
 use probe_fleet_interface::robot_settings::{AlarmSetting, AlarmStop, SettingRefused, refusal};
 use probe_fleet_interface::state::AlarmGrade as FleetGrade;
 
-use crate::alarm::{AlarmCode, AlarmTable, Clears, StopMode, codes};
+use crate::alarm::{ActiveAlarms, AlarmCode, AlarmTable, Clears, StopMode, codes};
 use crate::types::AlarmGrade;
 
 /// The mildest grade a fleet may not lower: from here up the robot pauses or stops.
@@ -68,8 +69,12 @@ pub fn refused(own: &AlarmTable, set: &AlarmSetting) -> Vec<SettingRefused> {
     }
     let held = own.grade(code);
     let grade = set.grade.map(robot_grade);
-    let lowered =
-        grade.is_some_and(|grade| held.max(code.spec().grade) >= HELD_FROM && grade < held);
+    // The robot ends a charge on it, as on a cell's voltage above its limit.
+    let ends_charge = own.stops_charge(&ActiveAlarms::of(&[code])).is_some();
+    let lowered = grade.is_some_and(|grade| {
+        let stands = held.max(code.spec().grade) >= HELD_FROM;
+        grade < held && (stands || (ends_charge && grade < AlarmGrade::Warning))
+    });
     // Raised to a pause or a stop, a lost link would stand every robot at once whenever
     // the fleet restarts or the wireless drops, and a stop then waits for a person at
     // each of them.
@@ -79,7 +84,7 @@ pub fn refused(own: &AlarmTable, set: &AlarmSetting) -> Vec<SettingRefused> {
     let pauses = held >= HELD_FROM;
     let later = set
         .debounce_ms
-        .is_some_and(|ms| pauses && ms > own.debounce_ms(code));
+        .is_some_and(|ms| (pauses || ends_charge) && ms > own.debounce_ms(code));
     let softer = pauses
         && set.stop == Some(AlarmStop::Decelerate)
         && own.stop_mode(code) == StopMode::Immediate;
@@ -157,7 +162,7 @@ mod tests {
     }
 
     /// Over the whole catalog: no grade a fleet sets ends up milder than the robot's own
-    /// where the robot stops or pauses, and nothing of the safety sensors and the brake is
+    /// where the robot stops, pauses or ends its charge by it, and nothing of the safety sensors and the brake is
     /// taken.
     #[test]
     fn no_stop_and_no_pause_is_lowered_by_a_fleet() {
@@ -174,7 +179,10 @@ mod tests {
                     Some(refusal::SAFETY_BOUND)
                 } else if spec.grade.is_full_stop() && lowers {
                     Some(refusal::STOP_LOWERED)
-                } else if spec.grade == AlarmGrade::Danger && lowers {
+                } else if lowers
+                    && (spec.grade == AlarmGrade::Danger
+                        || own.stops_charge(&ActiveAlarms::of(&[spec.code])).is_some())
+                {
                     Some(refusal::SAFETY_BOUND)
                 } else if spec.code == codes::FLEET_LINK_LOST && grade > Warning {
                     Some(refusal::OUT_OF_RANGE)

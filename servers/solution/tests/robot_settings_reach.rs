@@ -118,6 +118,15 @@ async fn answered(
     }
 }
 
+/// Waits until `done` holds.
+async fn within_patience(done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "not in time");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A simulation solution on a fleet at `url` with one conduit robot, and the ids of the
 /// solution, the robot and its model.
 async fn site(fx: &Fixture, url: &str) -> (String, Uuid, String) {
@@ -261,6 +270,11 @@ async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken
         assert_eq!(answer["in_force"][group], full[group], "{group}");
     }
     assert_eq!(answer["in_force"]["start_up"], own["start_up"]);
+    // Its real-time loops themselves, not only what it says of them.
+    let judged = robot.process.async_handle.sender().judged();
+    let low_c = || judged.now().battery_temperature.low_c();
+    within_patience(|| (low_c() + 11.0).abs() < 1e-9).await;
+    assert!(judged.now().brakes_without_regen);
 
     save(json!({})).await;
     let live = answered(&fleet, robot_id, |live| {
@@ -268,6 +282,7 @@ async fn the_robot_server_runs_by_what_its_model_sets_and_by_its_file_once_taken
     })
     .await;
     assert_eq!(json!(live.in_force), own);
+    within_patience(|| (low_c() + 10.0).abs() < 1e-9).await;
 
     act("stop").await;
     robot.process.shutdown().await.expect("stops");

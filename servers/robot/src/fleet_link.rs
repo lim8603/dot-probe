@@ -311,6 +311,8 @@ pub struct Job {
     /// How the robot drives its legs, as the job was judged by: every path of it is
     /// driven by the same.
     pub tuning: probe_robot::LegTuning,
+    /// How far it may stray from them, which goes with how it drives them.
+    pub deviation: Option<DeviationLimits>,
     /// The dock the handshake works the port through, as the layout draws it;
     /// `None` without a handshake.
     pub dock: Option<Dock>,
@@ -658,9 +660,12 @@ pub struct Link {
     /// [`sense_load`](Self::sense_load).
     load: Option<bool>,
     /// Whether a payload is aboard or may be, for as long as `load` does not say: by
-    /// the robot's own last transfer and what the fleet has said with a task since. A
-    /// start knows of none.
+    /// whichever came last of the sensor's reading, the robot's own transfer and the
+    /// fleet's word with a task. A start knows of none.
     laden: bool,
+    /// How far the robot may stray from its legs: as the fleet set it, or as before for
+    /// as long as the departure angle set beside it waits and the one in force is wider.
+    deviation: Option<DeviationLimits>,
     /// The alarms raised as the robot looked last. See
     /// [`sense_alarms`](Self::sense_alarms).
     raised: ActiveAlarms,
@@ -732,6 +737,7 @@ impl Link {
             charge_stop: None,
             load: None,
             laden: false,
+            deviation: None,
             raised: ActiveAlarms::NONE,
             judged: None,
             pose: None,
@@ -782,6 +788,7 @@ impl Link {
     pub fn restore_settings(&mut self, kept: &KeptSettings) {
         self.settings.take_back(kept);
         self.dock_by_model();
+        self.watch_deviation();
     }
 
     /// How the robot docks, as its model says now.
@@ -827,6 +834,17 @@ impl Link {
         if let Ok(tuning) = model.leg_tuning() {
             docking.tuning = tuning;
         }
+        self.watch_deviation();
+    }
+
+    /// Goes by the deviation limits set, unless the robot still departs by a wider angle
+    /// than they allow and is to depart by one they do: it would stop for turning as it
+    /// was told to.
+    fn watch_deviation(&mut self) {
+        let set = self.settings.settings().and_then(|held| held.deviation);
+        if !self.settings.departure_waits(set) {
+            self.deviation = set;
+        }
     }
 
     /// How the robot drives, as it announces it: another once its model's faces or its
@@ -841,14 +859,10 @@ impl Link {
     /// robot watches none.
     fn take_settings(&mut self, sent: &pb::RobotSettings, hash: &str, orders: &mut Orders) {
         let before = self.settings.settings().cloned().unwrap_or_default();
+        let watched = self.deviation;
         let Some(settings) = self.settings.take(sent, hash) else {
             return;
         };
-        if settings.deviation != before.deviation {
-            orders
-                .robot
-                .push(RobotOrder::SetDeviation(settings.deviation));
-        }
         if settings.model != before.model
             && let Some(model) = self.settings.model()
         {
@@ -863,6 +877,10 @@ impl Link {
                 .flatten(),
             );
             self.dock_by_model();
+        }
+        self.watch_deviation();
+        if self.deviation != watched {
+            orders.robot.push(RobotOrder::SetDeviation(self.deviation));
         }
         orders.settings = Some(Box::new(settings));
     }
@@ -1403,6 +1421,7 @@ impl Link {
             path,
             equipment,
             tuning: self.identity.docking.tuning,
+            deviation: self.deviation,
             dock,
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
@@ -1458,6 +1477,7 @@ impl Link {
             path,
             equipment: None,
             tuning: self.identity.docking.tuning,
+            deviation: self.deviation,
             dock: None,
             leaves: None,
             stays: false,
@@ -2184,6 +2204,8 @@ impl Link {
     pub fn sense_load(&mut self, load: Option<bool>) {
         let carried = self.carries();
         self.load = load;
+        // What it read last holds while it cannot tell.
+        self.laden = load.unwrap_or(self.laden);
         if carried && !self.carries() && !self.works() {
             self.dock_by_model();
         }

@@ -315,6 +315,67 @@ fn the_fleets_word_on_the_load_keeps_a_robot_without_a_sensor_waiting() {
     assert_eq!(runs(&link), 10);
 }
 
+/// Limits narrowed together with the departure angle go with it: until the robot departs
+/// by the new angle it is not watched by limits its old one breaks, and the next take
+/// drives by both. Limits the angle in force fits go out at once.
+#[test]
+fn narrower_deviation_limits_come_with_the_departure_angle_they_need() {
+    let limits = |heading_mrad| DeviationLimits {
+        path_mm: 300,
+        heading_mrad,
+    };
+    let sent = |heading_mrad, depart_urad: u32| RobotSettings {
+        deviation: Some(limits(heading_mrad)),
+        ..model_set(serde_json::json!({ "precise_drive": { "depart_urad": depart_urad } }))
+    };
+    let watched = |orders: &Orders| -> Vec<Option<DeviationLimits>> {
+        let of = |order: &RobotOrder| match order {
+            RobotOrder::SetDeviation(limits) => Some(*limits),
+            _ => None,
+        };
+        orders.robot.iter().filter_map(of).collect()
+    };
+    let mut link = on_a_model();
+    let (notice, bytes) = layout("F1", 2.0);
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&notice)),
+        ..this_boot()
+    }));
+    link.receive_layout(&notice, &bytes).expect("kept");
+    let orders = update(&mut link, &sent(200, 80_000), 2);
+    assert_eq!(watched(&orders), [Some(limits(200))]);
+
+    link.sense_load(Some(true));
+    let orders = update(&mut link, &sent(50, 30_000), 3);
+    assert_eq!(watched(&orders), [], "it still departs by 80 mrad");
+    let orders = update(&mut link, &sent(100, 30_000), 4);
+    assert_eq!(watched(&orders), [Some(limits(100))]);
+    let orders = update(&mut link, &sent(50, 30_000), 5);
+    assert_eq!((watched(&orders), report(&link).refused), (vec![], vec![]));
+
+    link.sense_load(Some(false));
+    let next = job(
+        &mut link,
+        &navigate(&task(1), MISSION, &["A", "B"], &notice),
+    );
+    assert_eq!(next.deviation, Some(limits(50)));
+    assert!((next.tuning.depart_rad - 0.03).abs() < 1e-9);
+}
+
+/// A sensor that stops telling leaves what it read last: a payload read aboard is still
+/// there.
+#[test]
+fn a_load_sensor_gone_quiet_leaves_the_payload_aboard() {
+    let mut link = on_a_model();
+    link.sense_load(Some(true));
+    let sent = model_set(serde_json::json!({ "fork": { "under_mm": 10 } }));
+    update(&mut link, &sent, 1);
+    link.sense_load(None);
+    assert_eq!(link.docking().fork.unwrap().under_mm, 20);
+    link.sense_load(Some(false));
+    assert_eq!(link.docking().fork.unwrap().under_mm, 10);
+}
+
 /// The robot grades its alarms anew while it stands with no work, and none worse while it
 /// is raised: an alarm it stood by must not turn into a stop as the settings arrive. One
 /// graded as before holds nothing up, and a grade is taken back under its own alarm.

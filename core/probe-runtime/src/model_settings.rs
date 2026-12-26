@@ -16,7 +16,7 @@ use probe_fleet_interface::robot_settings::{
     limits, refusal,
 };
 use probe_fleet_interface::state::AlarmGrade as FleetGrade;
-use probe_robot::alarm::DEFAULT_RESUME_HOLD_MS;
+use probe_robot::alarm::{CATALOG, DEFAULT_RESUME_HOLD_MS};
 use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, LegTuning, StopMode, fleet_alarms};
 
 use crate::config::{
@@ -171,8 +171,8 @@ impl ModelConfig {
             Ok(())
         });
         lay(&mut set.precise_drive, r, |s| model.lay_precise_drive(s));
-        let departs = model.leg_tuning().ok().map(|t| whole(t.depart_rad * 1e6));
-        if departs
+        if model
+            .depart_urad()
             .zip(deviation)
             .is_some_and(|(urad, limits)| !limits.allow_departure(urad))
         {
@@ -365,7 +365,9 @@ impl ModelConfig {
     /// was judged by them.
     pub fn hold_back_from(&mut self, runs: &Self) {
         self.hold_docking_back_from(runs);
-        self.hold_alarms_back_from(runs);
+        self.alarms.clone_from(&runs.alarms);
+        self.alarm_resume_hold_ms = runs.alarm_resume_hold_ms;
+        self.self_test.block_work_until_tested = runs.self_test.block_work_until_tested;
         self.battery_temperature
             .clone_from(&runs.battery_temperature);
         self.drive.clone_from(&runs.drive);
@@ -384,11 +386,19 @@ impl ModelConfig {
         }
     }
 
-    /// Takes over from `runs` how it grades its alarms.
-    pub fn hold_alarms_back_from(&mut self, runs: &Self) {
-        self.alarms.clone_from(&runs.alarms);
-        self.alarm_resume_hold_ms = runs.alarm_resume_hold_ms;
-        self.self_test.block_work_until_tested = runs.self_test.block_work_until_tested;
+    /// Takes over from `runs` what it sets of the alarm `code`.
+    pub fn hold_alarm_back_from(&mut self, runs: &Self, code: AlarmCode) {
+        match runs.alarms.get(code.name()) {
+            Some(over) => self.alarms.insert(code.name().to_owned(), over.clone()),
+            None => self.alarms.remove(code.name()),
+        };
+    }
+
+    /// The largest heading error the robot departs with, µrad; `None` when the model's
+    /// precise drive does not parse, on which no robot starts.
+    #[must_use]
+    pub fn depart_urad(&self) -> Option<u32> {
+        self.leg_tuning().ok().map(|t| whole(t.depart_rad * 1e6))
     }
 
     /// The paths of the settings [`hold_back_from`](Self::hold_back_from) holds back
@@ -461,16 +471,36 @@ impl ModelConfig {
         .into_iter()
         .flatten()
         .map(str::to_owned)
-        .chain(differing_alarms(
-            &self.alarms_in_force(),
-            &runs.alarms_in_force(),
-        ))
+        .chain(differing_alarms(&self.alarms_set(), &runs.alarms_set()))
         .collect()
     }
 
-    /// How this model grades its alarms, where that differs from the catalog: by the file
-    /// and by what the fleet set.
+    /// How this model grades its alarms, where that differs from the catalog. The codes
+    /// that hold longer than the hold set for every pausing code are among them.
     fn alarms_in_force(&self) -> AlarmSettings {
+        let mut alarms = self.alarms_set();
+        let common = alarms.resume_hold_ms.unwrap_or(DEFAULT_RESUME_HOLD_MS);
+        let table = self.alarm_table().unwrap_or_default();
+        for spec in CATALOG {
+            let held = table.resume_hold_ms(spec.code);
+            if table.grade(spec.code) != AlarmGrade::Danger || held == common {
+                continue;
+            }
+            match alarms.codes.iter_mut().find(|c| c.code == spec.name) {
+                Some(code) => code.resume_hold_ms = Some(held),
+                None => alarms.codes.push(AlarmSetting {
+                    code: spec.name.to_owned(),
+                    resume_hold_ms: Some(held),
+                    ..AlarmSetting::default()
+                }),
+            }
+        }
+        alarms.codes.sort_by(|a, b| a.code.cmp(&b.code));
+        alarms
+    }
+
+    /// What is set of the alarms apart from the catalog, by the file and by the fleet.
+    fn alarms_set(&self) -> AlarmSettings {
         let catalog = AlarmTable::catalog();
         let common = self.alarm_resume_hold_ms.unwrap_or(DEFAULT_RESUME_HOLD_MS);
         AlarmSettings {
@@ -999,6 +1029,20 @@ mod tests {
             })
         };
         assert_eq!(holds(1_000), [1_000, 8_000, 3_000]);
+        let mut sent = set(serde_json::json!({ "alarms": { "resume_hold_ms": 1_000 } }));
+        let told = file.overlaid(&mut sent, None, FITTED).0.in_force(LOOKED);
+        let told = told.alarms.expect("the alarms");
+        let of = |code: &str| {
+            let found = told.codes.iter().find(|c| c.code == code);
+            found.and_then(|c| c.resume_hold_ms)
+        };
+        assert_eq!(of("BRAKE_FAULT"), Some(8_000));
+        assert_eq!(
+            of("SAFETY_FIELD_SW_PROTECTIVE"),
+            Some(3_000),
+            "said as it is"
+        );
+        assert_eq!(of("LOCALIZATION_LOST"), None, "the common one");
         assert_eq!(holds(10_000), [10_000; 3]);
     }
 

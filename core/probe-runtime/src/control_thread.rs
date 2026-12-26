@@ -938,7 +938,8 @@ fn control_loop(
             //
             //    The mode is the top axis of every decision, so this tick's commands
             //    must not be handled without it.
-            //    So is what it judges by: a path starts on what its task was judged by.
+            //    So is the alarm table. One written just before a path was sent may
+            //    still come a tick after the path: they are two ways in.
             grading.follow(&mut runtime, &safety_inputs);
 
             // 1. Process pending commands, handing each one's events over before the
