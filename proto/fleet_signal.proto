@@ -186,7 +186,8 @@ message LeaseAnswer {
   // Who holds it now, for the log; empty when nobody does.
   string holder_host = 4;
   // Why it was refused — a short machine token: `unknown_pair`,
-  // `not_a_member`, `held`, `standby_behind`, `standby_unconfirmed`, `not_holder`.
+  // `not_a_member`, `held`, `waiting_for_main`, `lease_length_differs`, `standby_behind`,
+  // `standby_unconfirmed`, `other_host_set_differently`, `not_holder`.
   string reason = 5;
   // To a granted renewal: what the holder raises as alarms and acknowledges.
   repeated PairNotice notices = 6;

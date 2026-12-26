@@ -14,6 +14,11 @@ const pair = (over: Partial<FleetPair>): FleetPair => ({
   generation: 0,
   standby_db: 'unknown',
   used_by: [],
+  main_awaits_install: false,
+  backup_awaits_install: false,
+  min_lease_ttl_secs: 5,
+  max_lease_ttl_secs: 300,
+  default_lease_ttl_secs: 10,
   updated_at: '2026-12-04T00:00:00Z',
   ...over,
 });

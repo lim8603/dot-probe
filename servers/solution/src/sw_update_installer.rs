@@ -674,6 +674,11 @@ async fn drive(pool: &PgPool, signal: &mut Signal) -> Result<(), InstallBreak> {
         )));
     };
 
+    // The host keeps the values it has, which a fleet of a redundant pair is judged on.
+    let _passage = crate::fleet_pair_guard::start(pool, target.instance_id)
+        .await
+        .map_err(InstallBreak::Ended)?;
+
     let Some(mut client) = crate::agent_client::connect(&target).await else {
         return Err(nothing_sent(format!(
             "the host agent at {} did not answer — nothing was installed",
@@ -690,8 +695,8 @@ async fn drive(pool: &PgPool, signal: &mut Signal) -> Result<(), InstallBreak> {
         .map_err(|e| nothing_sent(internal("could not record the host agent", &e)))?;
     signal.agent_id = Some(target.agent_id);
 
-    // The safety basis is **the Fleet's** (it parked and holds the robot). No
-    // per-instance values are sent: the host keeps the ones its first install set.
+    // The safety basis is **the Fleet's** (it parked and holds the robot). No value is
+    // overridden: the host keeps the ones its first install set.
     sw_operations::stage_and_install(
         &mut client,
         artifact_id,

@@ -11,6 +11,10 @@
 //! A pair that keeps a database per host also names each host's database: the
 //! witness rejoins an old primary onto the other host's with them
 //! ([`crate::fleet_pair_databases`]). Reads show the URLs with the password masked.
+//!
+//! What the two fleets start on — automatic failover, the database layout and the lease
+//! length — is set here too, and reaches each with its next install
+//! ([`crate::fleet_pair_settings`]).
 
 use std::collections::HashMap;
 
@@ -19,17 +23,22 @@ use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use probe_fleet_interface::pair_settings::{
+    DEFAULT_LEASE_TTL_SECS, MAX_SAVED_LEASE_TTL_SECS, MIN_LEASE_TTL_SECS, PairSettings,
+};
 use serde::{Deserialize, Serialize};
 use sqlx::prelude::FromRow;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::audit;
 use crate::app::AppState;
-use crate::auth::{AuthUser, require_sw_install};
+use crate::auth::{AuthUser, ClientIp, require_sw_install};
 use crate::error::{ApiError, ApiResult};
 use crate::fleet_pair_databases::{
     HostDatabase, is_postgres_url, mask_password, parse_database, shows_a_mask,
 };
+use crate::fleet_pair_settings::{Sent, saved};
 use crate::message_codes as codes;
 
 /// A redundant fleet pair and where its lease stands.
@@ -62,6 +71,29 @@ pub struct FleetPair {
     /// fleet and backup are the pair's two installs. A pair is not removed while
     /// this is not empty; one made through this API names none.
     pub used_by: Vec<PairUser>,
+    /// What both fleets are to start on; `None` = never saved, and each starts on what its
+    /// host's agent holds. A saved value reaches a fleet with the next install on its host —
+    /// of a new version, or of the one it runs. What a fleet runs on now is the
+    /// `pair_settings` of its own `GET /status`.
+    pub settings: Option<PairSettings>,
+    /// What the last completed install carried of them to the main's host; `None` = nothing,
+    /// or it is not known whether the last one that carried them was completed. An agent too
+    /// old to pass them on ignores them, so this is not what the fleet runs on.
+    pub main_sent: Option<PairSettings>,
+    /// Likewise the backup's.
+    pub backup_sent: Option<PairSettings>,
+    /// Whether the saved settings have yet to go to a host with an install. While one of the
+    /// two still awaits it, the pair may not fail over. The install starts that host's fleet
+    /// again on them, also when it is of the version the fleet runs; where the two fleets may
+    /// not run together until both have them, it is refused while the other one is not stopped
+    /// (409 `fleet_pair.other_running` or `fleet_pair.other_unknown`).
+    pub main_awaits_install: bool,
+    pub backup_awaits_install: bool,
+    /// The lease lengths `settings.lease_ttl_secs` may be saved as, seconds, and the one a
+    /// fleet given none runs on.
+    pub min_lease_ttl_secs: u32,
+    pub max_lease_ttl_secs: u32,
+    pub default_lease_ttl_secs: u32,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -116,6 +148,7 @@ pub fn routes() -> Router<AppState> {
         .route("/fleet-pairs", get(list).post(create))
         .route("/fleet-pairs/{id}", get(one).delete(remove))
         .route("/fleet-pairs/{id}/databases", put(set_databases))
+        .route("/fleet-pairs/{id}/settings", put(set_settings))
 }
 
 /// Each pair's users as `(pair id, solution id, solution name)` rows: the one
@@ -127,6 +160,9 @@ const USERS: &str = "SELECT p.id, s.id, s.name FROM fleet_pairs p
 
 const COLUMNS: &str = "id, name, main_host, backup_host, holder_epoch IS NOT NULL AS held, holder_host, \
                        generation, standby_db, main_db, backup_db, main_install_id, backup_install_id, \
+                       ha, ha_db, lease_ttl_secs, \
+                       (SELECT fleet_pair_sent FROM sw_instances WHERE id = main_install_id) AS main_sent, \
+                       (SELECT fleet_pair_sent FROM sw_instances WHERE id = backup_install_id) AS backup_sent, \
                        updated_at";
 
 #[derive(FromRow)]
@@ -143,6 +179,11 @@ struct Row {
     backup_db: Option<serde_json::Value>,
     main_install_id: Option<Uuid>,
     backup_install_id: Option<Uuid>,
+    ha: Option<String>,
+    ha_db: Option<String>,
+    lease_ttl_secs: Option<i32>,
+    main_sent: Option<serde_json::Value>,
+    backup_sent: Option<serde_json::Value>,
     updated_at: DateTime<Utc>,
 }
 
@@ -154,6 +195,12 @@ fn masked(database: Option<HostDatabase>) -> Option<HostDatabase> {
 
 impl FleetPair {
     fn new(row: Row, used_by: Vec<PairUser>) -> Self {
+        let settings = saved(row.ha.as_deref(), row.ha_db.as_deref(), row.lease_ttl_secs);
+        let [main, backup] = [row.main_sent, row.backup_sent].map(|v| Sent::read(v.as_ref()));
+        let awaits = |sent: Option<Sent>| {
+            settings.is_some()
+                && sent.is_none_or(|s| s.pair_id() != Some(row.id) || s.settings() != settings)
+        };
         Self {
             id: row.id,
             name: row.name,
@@ -168,6 +215,14 @@ impl FleetPair {
             main_install_id: row.main_install_id,
             backup_install_id: row.backup_install_id,
             used_by,
+            settings,
+            main_sent: main.and_then(|s| s.settings()),
+            backup_sent: backup.and_then(|s| s.settings()),
+            main_awaits_install: awaits(main),
+            backup_awaits_install: awaits(backup),
+            min_lease_ttl_secs: MIN_LEASE_TTL_SECS,
+            max_lease_ttl_secs: MAX_SAVED_LEASE_TTL_SECS,
+            default_lease_ttl_secs: DEFAULT_LEASE_TTL_SECS,
             updated_at: row.updated_at,
         }
     }
@@ -363,6 +418,93 @@ async fn set_databases(
             ApiError::NotFound
         });
     }
+    Ok(Json(fetch(&state.pool, id).await?))
+}
+
+/// `(ha, ha_db, lease_ttl_secs, main_install_id)` of a pair.
+type StoredSettings = (Option<String>, Option<String>, Option<i32>, Option<Uuid>);
+
+/// `PUT /fleet-pairs/{id}/settings`: what both fleets of the pair are to start on.
+///
+/// Saved whole, for both fleets at once, and judged by the rule the fleets boot by. Nothing
+/// is restarted here: the values go with the next install on each host. Refused (409) for a
+/// pair that names no installs, whose fleets no install of this server reaches.
+#[utoipa::path(
+    put, path = "/api/v1/fleet-pairs/{id}/settings",
+    params(("id" = Uuid, Path, description = "Pair id")),
+    request_body = PairSettings,
+    responses(
+        (status = 200, description = "The pair with its new settings", body = FleetPair),
+        (status = 404, description = "No such pair"),
+        (status = 409, description = "The pair names no fleet installs"),
+        (status = 422, description = "A value no fleet starts on, or past the longest lease that is saved"),
+    ),
+    tag = "fleet-pairs"
+)]
+async fn set_settings(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ip: ClientIp,
+    Path(id): Path<Uuid>,
+    Json(settings): Json<PairSettings>,
+) -> ApiResult<Json<FleetPair>> {
+    require_sw_install(&user)?;
+    settings.check_saved().map_err(|why| {
+        ApiError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::FLEET_PAIR_SETTINGS_REFUSED,
+            [
+                ("reason", why.clone()),
+                ("min", MIN_LEASE_TTL_SECS.to_string()),
+                ("max", MAX_SAVED_LEASE_TTL_SECS.to_string()),
+            ],
+            why,
+        )
+    })?;
+    let mut tx = state.pool.begin().await?;
+    let stored: Option<StoredSettings> = sqlx::query_as(
+        "SELECT ha, ha_db, lease_ttl_secs, main_install_id FROM fleet_pairs
+          WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((ha, ha_db, lease_ttl_secs, install)) = stored else {
+        return Err(ApiError::NotFound);
+    };
+    if install.is_none() {
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::FLEET_PAIR_NO_INSTALLS,
+            [],
+            "this pair names no fleet installs, so its settings would reach no fleet — choose \
+             the two fleets in a solution",
+        ));
+    }
+    let before = saved(ha.as_deref(), ha_db.as_deref(), lease_ttl_secs);
+    let secs = i32::try_from(settings.lease_ttl_secs)
+        .map_err(|e| ApiError::Internal(format!("lease length: {e}")))?;
+    sqlx::query(
+        "UPDATE fleet_pairs SET ha = $2, ha_db = $3, lease_ttl_secs = $4, updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(settings.ha.as_str())
+    .bind(settings.ha_db.as_str())
+    .bind(secs)
+    .execute(&mut *tx)
+    .await?;
+    audit::record(
+        &mut *tx,
+        user.user_id,
+        "fleet_pair.settings",
+        "fleet_pair",
+        id,
+        serde_json::json!({ "before": before, "after": settings }),
+        ip.0.as_deref(),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(Json(fetch(&state.pool, id).await?))
 }
 

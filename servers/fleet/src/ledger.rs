@@ -54,6 +54,17 @@ pub fn schema_too_old(error: &sqlx::Error) -> bool {
         .is_some_and(|code| code == UNDEFINED_COLUMN || code == UNDEFINED_TABLE)
 }
 
+/// Whether `error` is the database refusing a write because it takes none: a hot
+/// standby, or a database set read-only.
+#[must_use]
+pub fn read_only(error: &sqlx::Error) -> bool {
+    const READ_ONLY_TRANSACTION: &str = "25006";
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == READ_ONLY_TRANSACTION)
+}
+
 /// Whether this build can read a ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compat {
@@ -1429,6 +1440,17 @@ pub struct PreviousRun {
     pub idle_ms: i64,
 }
 
+/// Another run on this ledger, as its record has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherRun {
+    /// Its epoch.
+    pub epoch: Uuid,
+    /// The host it runs on.
+    pub host: String,
+    /// When it last noted that it is alive, as the database wrote it.
+    pub last_seen_at: String,
+}
+
 /// What a run notes about its service as it changes: the next boot
 /// asks for its handover by it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1556,6 +1578,27 @@ impl Ledger {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Of the runs beside `epoch` that did not end, the one that noted itself last.
+    ///
+    /// # Errors
+    ///
+    /// Any database error.
+    pub async fn latest_other_run(&self, epoch: Uuid) -> Result<Option<OtherRun>, sqlx::Error> {
+        let row: Option<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT epoch, host, last_seen_at::text FROM ledger.fleet_runs \
+              WHERE epoch <> $1 AND stopped_at IS NULL AND last_seen_at IS NOT NULL \
+              ORDER BY last_seen_at DESC LIMIT 1",
+        )
+        .bind(epoch)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(epoch, host, last_seen_at)| OtherRun {
+            epoch,
+            host,
+            last_seen_at,
+        }))
     }
 
     /// Note every [`RUN_BEAT`] that run `epoch` is alive, for as long as the process lives.

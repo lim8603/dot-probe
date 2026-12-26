@@ -16,6 +16,10 @@
 //! A pair made from a solution's fleet installs has a main (host A): its first
 //! lease waits a while for the main before the backup may take it. See ADR-082.
 //!
+//! A pair whose settings are given its hosts from here changes hosts only while the other
+//! host was last given the settings of a pair that keeps its lease here. On any other its
+//! fleet may be driving the robots without asking this server.
+//!
 //! The witness also settles the pair's databases, because it knows whom it gave the
 //! lease to. The holder reports whether it promoted its standby with the lease; a host
 //! that does not hold it reports its own database while it stands by. A primary behind
@@ -41,6 +45,9 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
+
+use crate::fleet_pair_guard::waits_for_the_witness;
+use crate::fleet_pair_settings::Sent;
 
 /// Lease length assumed when a request names none.
 const DEFAULT_TTL: Duration = Duration::from_secs(10);
@@ -96,12 +103,27 @@ pub struct PairLease {
     pub generation: i64,
     pub standby_db: StandbyDb,
     pub lease_db: LeaseDb,
+    /// Whether the main's fleet waits for its lease here, by the settings an install last
+    /// gave it. True as well while no install gave either host any: the pair is then set on
+    /// its hosts, and this server knows nothing of it.
+    pub main_waits_here: bool,
+    /// Likewise the backup's.
+    pub backup_waits_here: bool,
 }
 
 impl PairLease {
     /// Host names compare without case, as everywhere else a host is matched.
     fn member(&self, host: &str) -> bool {
         host.eq_ignore_ascii_case(&self.main_host) || host.eq_ignore_ascii_case(&self.backup_host)
+    }
+
+    /// Whether the fleet of the host that is not `host` waits for its lease here.
+    fn other_waits_here(&self, host: &str) -> bool {
+        if host.eq_ignore_ascii_case(&self.main_host) {
+            self.backup_waits_here
+        } else {
+            self.main_waits_here
+        }
     }
 
     /// Whether `host` held the lease last.
@@ -319,6 +341,21 @@ pub fn judge_unconfirmed(
     }
 }
 
+/// The lease [`judge_claim`] granted, unless it goes to a host for the first time or from the
+/// other one while that one's fleet was last given settings on which it does not wait here:
+/// it would drive the robots beside the new holder. A person sets both hosts alike.
+#[must_use]
+pub fn judge_settings(lease: &PairLease, host: &str, verdict: Verdict) -> Verdict {
+    match verdict {
+        Verdict::Granted { taken: true }
+            if !lease.held_last_by(host) && !lease.other_waits_here(host) =>
+        {
+            Verdict::Refused("other_host_set_differently")
+        }
+        other => other,
+    }
+}
+
 /// Judge a renewal by run `epoch` on `host`.
 #[must_use]
 pub fn judge_renewal(lease: &PairLease, epoch: Uuid, host: &str) -> Verdict {
@@ -384,17 +421,21 @@ fn internal(e: &sqlx::Error) -> Status {
     Status::internal(format!("fleet pair lease: {e}"))
 }
 
-type Row = (
-    String,
-    String,
-    Option<Uuid>,
-    Option<String>,
-    Option<i32>,
-    i64,
-    String,
-    String,
-    Option<i64>,
-);
+#[derive(sqlx::FromRow)]
+struct Row {
+    main_host: String,
+    backup_host: String,
+    holder_epoch: Option<Uuid>,
+    holder_host: Option<String>,
+    lease_ttl_ms: Option<i32>,
+    generation: i64,
+    standby_db: String,
+    lease_db: String,
+    lease_timeline: Option<i64>,
+    settings_saved: bool,
+    main_sent: Option<serde_json::Value>,
+    backup_sent: Option<serde_json::Value>,
+}
 
 async fn lock_pair(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -402,39 +443,41 @@ async fn lock_pair(
 ) -> Result<Option<PairLease>, Status> {
     let row: Option<Row> = sqlx::query_as(
         "SELECT main_host, backup_host, holder_epoch, holder_host, lease_ttl_ms, generation,
-                standby_db, lease_db, lease_timeline
+                standby_db, lease_db, lease_timeline, ha IS NOT NULL AS settings_saved,
+                (SELECT fleet_pair_sent FROM sw_instances WHERE id = main_install_id)
+                    AS main_sent,
+                (SELECT fleet_pair_sent FROM sw_instances WHERE id = backup_install_id)
+                    AS backup_sent
            FROM fleet_pairs WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(|e| internal(&e))?;
-    Ok(row.map(
-        |(
-            main_host,
-            backup_host,
-            holder_epoch,
-            holder_host,
-            ttl_ms,
-            generation,
-            standby_db,
-            lease_db,
-            lease_timeline,
-        )| {
-            PairLease {
-                main_host,
-                backup_host,
-                holder_epoch,
-                holder_host,
-                holder_ttl: ttl_ms
-                    .and_then(|ms| u64::try_from(ms).ok())
-                    .map(Duration::from_millis),
-                generation,
-                standby_db: StandbyDb::from_column(&standby_db),
-                lease_db: LeaseDb::from_columns(&lease_db, lease_timeline),
-            }
-        },
-    ))
+    Ok(row.map(|row| {
+        let given = [
+            Sent::read(row.main_sent.as_ref()),
+            Sent::read(row.backup_sent.as_ref()),
+        ];
+        let set_from_here = row.settings_saved && given.iter().any(Option::is_some);
+        let [main_waits_here, backup_waits_here] =
+            given.map(|sent| !set_from_here || waits_for_the_witness(sent.as_ref(), id));
+        PairLease {
+            main_host: row.main_host,
+            backup_host: row.backup_host,
+            holder_epoch: row.holder_epoch,
+            holder_host: row.holder_host,
+            holder_ttl: row
+                .lease_ttl_ms
+                .and_then(|ms| u64::try_from(ms).ok())
+                .map(Duration::from_millis),
+            generation: row.generation,
+            standby_db: StandbyDb::from_column(&row.standby_db),
+            lease_db: LeaseDb::from_columns(&row.lease_db, row.lease_timeline),
+            main_waits_here,
+            backup_waits_here,
+        }
+    }))
 }
 
 /// Records an event of `kind` for `host` under the lease's generation; `None` when one is
@@ -715,6 +758,7 @@ impl FleetWitnessService for FleetWitness {
             ttl,
             first_claim,
         );
+        let verdict = judge_settings(&lease, &req.host, verdict);
         let verdict = judge_unconfirmed(&lease, &req.host, req.peer_unheard, verdict);
         let mut rejoin = None;
         let reason = match verdict {
@@ -981,6 +1025,8 @@ mod tests {
             generation: 0,
             standby_db: StandbyDb::Unknown,
             lease_db: LeaseDb::Pending { retaken: true },
+            main_waits_here: true,
+            backup_waits_here: true,
         }
     }
 
@@ -1029,6 +1075,39 @@ mod tests {
             judge_unconfirmed(&held, "a", true, Verdict::Granted { taken: false }),
             Verdict::Granted { taken: false },
             "a renewal is no claim"
+        );
+    }
+
+    /// A host whose other one does not wait here is given neither the pair's first lease nor
+    /// the other one's. What it holds, or held last, stays its own.
+    #[test]
+    fn a_lease_does_not_pass_from_a_host_that_does_not_wait_here() {
+        let granted = Verdict::Granted { taken: true };
+        let kept = Verdict::Granted { taken: false };
+        let refused = Verdict::Refused("other_host_set_differently");
+        let main_elsewhere = |lease| PairLease {
+            main_waits_here: false,
+            ..lease
+        };
+        let first = main_elsewhere(lease());
+        let held = main_elsewhere(held_by_a(Uuid::new_v4(), StandbyDb::Synchronous));
+        for lease in [&first, &held] {
+            assert_eq!(judge_settings(lease, "B", granted.clone()), refused);
+            assert_eq!(judge_settings(lease, "a", granted.clone()), granted);
+            assert_eq!(judge_settings(lease, "b", kept.clone()), kept);
+        }
+        let backup_elsewhere = PairLease {
+            backup_waits_here: false,
+            ..held.clone()
+        };
+        assert_eq!(
+            judge_settings(&backup_elsewhere, "a", granted.clone()),
+            granted,
+            "the host that held it last"
+        );
+        assert_eq!(
+            judge_settings(&held, "b", Verdict::Refused("held")),
+            Verdict::Refused("held")
         );
     }
 

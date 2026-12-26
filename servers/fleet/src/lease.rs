@@ -16,8 +16,8 @@
 //! whose loop hangs would otherwise keep the lease alive and hold the pair on a
 //! fleet that drives nothing.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -25,60 +25,32 @@ use uuid::Uuid;
 
 use crate::ledger::{self, Compat, Ledger};
 
-/// `FLEET_HA`: whether this fleet is one of a redundant pair.
-pub const ENV_HA: &str = "FLEET_HA";
+pub use probe_fleet_interface::pair_settings::{ENV_HA, HaMode, PairSettings};
 
-/// `FLEET_LEASE_TTL_SECS`: how long a lease lasts after each renewal.
-pub const ENV_LEASE_TTL: &str = "FLEET_LEASE_TTL_SECS";
+/// What [`boot_settings`] read, for [`running_settings`].
+static RUNNING: OnceLock<Option<PairSettings>> = OnceLock::new();
 
-/// Lease length unless `FLEET_LEASE_TTL_SECS` sets one.
-pub const DEFAULT_TTL: Duration = Duration::from_secs(10);
-
-/// Shortest lease accepted: renewal and margin are fifths of it.
-pub const MIN_TTL: Duration = Duration::from_secs(5);
-
-/// How a fleet stands in a redundant pair.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HaMode {
-    /// A single fleet: no lease, and it drives robots without its ledger.
-    Off,
-    /// One of a pair started and stopped by the site's own failover (a
-    /// commercial cluster or a person). It holds the lease while it runs.
-    External,
-    /// One of a pair with no failover of the site's: both run, the lease picks
-    /// the active one, and clients hold both addresses and reach whichever
-    /// answers. Inside the fleet it behaves as [`HaMode::External`].
-    Builtin,
+/// Reads the pair's settings this run boots on from its environment; `None` for a
+/// single fleet. They hold for the whole run: a changed value is read by the next one.
+///
+/// # Errors
+///
+/// A value a fleet does not start on.
+pub fn boot_settings() -> Result<Option<PairSettings>, String> {
+    use probe_fleet_interface::pair_settings::{ENV_HA_DB, ENV_LEASE_TTL};
+    let of = |name: &str| std::env::var(name).ok();
+    let read = PairSettings::read(
+        of(ENV_HA).as_deref(),
+        of(ENV_HA_DB).as_deref(),
+        of(ENV_LEASE_TTL).as_deref(),
+    )?;
+    Ok(*RUNNING.get_or_init(|| read))
 }
 
-impl HaMode {
-    /// Reads `FLEET_HA`: unset or `off` is [`HaMode::Off`], `external` is
-    /// [`HaMode::External`], `builtin` is [`HaMode::Builtin`].
-    ///
-    /// # Errors
-    ///
-    /// Any other value.
-    pub fn from_env_value(raw: Option<&str>) -> Result<Self, String> {
-        match raw.map(str::trim) {
-            None | Some("") => Ok(Self::Off),
-            Some(v) if v.eq_ignore_ascii_case("off") => Ok(Self::Off),
-            Some(v) if v.eq_ignore_ascii_case("external") => Ok(Self::External),
-            Some(v) if v.eq_ignore_ascii_case("builtin") => Ok(Self::Builtin),
-            Some(v) => Err(format!(
-                "{ENV_HA}=`{v}`: expected `off`, `external` or `builtin`"
-            )),
-        }
-    }
-
-    /// The value as `FLEET_HA` spells it.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::External => "external",
-            Self::Builtin => "builtin",
-        }
-    }
+/// The pair's settings this run boots on; `None` for a single fleet.
+#[must_use]
+pub fn running_settings() -> Option<PairSettings> {
+    RUNNING.get().copied().flatten()
 }
 
 /// The fleet loop's sign of life, read by the lease holder.
@@ -173,26 +145,6 @@ impl LeaseTerms {
         }
     }
 
-    /// Reads `FLEET_LEASE_TTL_SECS` (whole seconds, at least [`MIN_TTL`]).
-    ///
-    /// # Errors
-    ///
-    /// A value that is not a whole number of seconds, or is shorter than [`MIN_TTL`].
-    pub fn from_env_value(raw: Option<&str>) -> Result<Self, String> {
-        let Some(raw) = raw else {
-            return Ok(Self::for_ttl(DEFAULT_TTL));
-        };
-        match raw.trim().parse::<u64>() {
-            Ok(secs) if Duration::from_secs(secs) >= MIN_TTL => {
-                Ok(Self::for_ttl(Duration::from_secs(secs)))
-            }
-            _ => Err(format!(
-                "{ENV_LEASE_TTL} must be a whole number of seconds, at least {}, got `{raw}`",
-                MIN_TTL.as_secs()
-            )),
-        }
-    }
-
     /// Until when a holder whose renewal (or acquisition) began at `began` may run.
     #[must_use]
     pub fn valid_until(&self, began: Instant) -> Instant {
@@ -240,6 +192,11 @@ pub enum StandbyEvent<'a> {
     /// lease statements failed on a missing column or table. Said once until a
     /// read works again; the standby keeps asking.
     LedgerTooOld,
+    /// The lease was there to take and the ledger takes no write: it is a hot
+    /// standby or set read-only, so this fleet does not take over until a person
+    /// or the site's failover opens it. Said once; a holder heard renewing again
+    /// is followed by [`Compat::Readable`](StandbyEvent::Compat).
+    LedgerReadOnly,
 }
 
 /// Why a holder gave its lease up.
@@ -395,6 +352,7 @@ pub async fn wait_for_lease(
     let mut last_compat: Option<Compat> = None;
     let mut still: Option<(i64, Instant)> = None;
     let mut told_too_old = false;
+    let mut told_read_only = false;
     loop {
         let mut holder_read = false;
         let began = Instant::now();
@@ -438,8 +396,15 @@ pub async fn wait_for_lease(
                         Err(e) => {
                             too_old |= ledger::schema_too_old(&e);
                             tracing::debug!("active lease: the ledger did not answer: {e}");
+                            if ledger::read_only(&e) && !told_read_only {
+                                on_event(StandbyEvent::LedgerReadOnly);
+                                told_read_only = true;
+                            }
                         }
                     }
+                } else if !due && readable && told_read_only {
+                    on_event(StandbyEvent::Compat(Compat::Readable));
+                    told_read_only = false;
                 }
                 let key = current.as_ref().map(|h| (h.holder, h.released));
                 if last_seen != Some(key) {
@@ -543,18 +508,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ha_is_off_unless_asked() {
-        assert_eq!(HaMode::from_env_value(None), Ok(HaMode::Off));
-        assert_eq!(HaMode::from_env_value(Some("OFF")), Ok(HaMode::Off));
-        assert_eq!(
-            HaMode::from_env_value(Some(" external ")),
-            Ok(HaMode::External)
-        );
-        assert_eq!(HaMode::from_env_value(Some("Builtin")), Ok(HaMode::Builtin));
-        assert!(HaMode::from_env_value(Some("on")).is_err());
-    }
-
-    #[test]
     fn a_loop_is_stalled_once_its_quiet_runs_out_by_the_limit() {
         let beat = LoopBeat::default();
         let limit = Duration::from_secs(5);
@@ -583,14 +536,9 @@ mod tests {
 
     #[test]
     fn lease_terms_are_fifths_of_the_ttl() {
-        let terms = LeaseTerms::from_env_value(None).expect("default");
-        assert_eq!(terms.ttl, DEFAULT_TTL);
+        let terms = LeaseTerms::for_ttl(Duration::from_secs(10));
         assert_eq!(terms.renew_every, Duration::from_secs(2));
         assert_eq!(terms.margin, Duration::from_secs(2));
-        let terms = LeaseTerms::from_env_value(Some("20")).expect("20 s");
-        assert_eq!(terms.renew_every, Duration::from_secs(4));
-        assert!(LeaseTerms::from_env_value(Some("4")).is_err());
-        assert!(LeaseTerms::from_env_value(Some("ten")).is_err());
     }
 
     #[test]

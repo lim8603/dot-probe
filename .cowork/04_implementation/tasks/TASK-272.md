@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#661)** — S0 끝 · S2 = 계약과 차례 ① – ⑥ 끝(화면 2 까지 develop `e42c6a286`) · 차례 ⑦ 의 로봇 몫 끝 · 지금 = S1 의 남은 것(이중화 셋 · `ORDER_SIM_START` 의 화면 칸) · S4 · S3 과 화면 3 끝(develop `d310da96a`) |
+| 상태 | **In Progress (#664)** — S0 끝 · S2 = 계약과 차례 ① – ⑥ 끝(화면 2 까지 develop `e42c6a286`) · 차례 ⑦ 의 로봇 몫 끝 · 지금 = S1 의 남은 화면(이중화 셋 = 서버는 막음까지 develop `c168610e3` · `ORDER_SIM_START` 의 칸) · S4 · S3 과 화면 3 끝(develop `d310da96a`) |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(콘솔) + Forge(관제 · Solution · 계약) + Pulse(로봇) · 검증 = Sage |
 | 근거 | Master 12-26 「옵션(설정)으로 하자고 했는데 화면에서 못고르면 무슨 그게 설정이야. 이전에도 그렇게 옵션, 설정으로 하자고 했는데 화면에 없는것들 전수 조사해서 lux가 표현할 수 있게 만들어」 |
@@ -57,7 +57,7 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 | 처음 보는 자리를 믿기까지 듣는 시간 | `FLEET_NEW_PLACE_WAIT_S` · 60 초 | 관제 설정(재시작 대기 옆) |
 | 로그인 실패로 잠그는 횟수 · 잠긴 시간 · 로그인 유지 시간 | `AUTH_*` · 5 번 · 15 분 · 15 분과 7 일 | 시스템 설정 |
 | 가상 주문을 처음부터 고르게 낼지 | `ORDER_SIM_START` | 시뮬레이션 화면 |
-| 관제 자동 전환 · DB 배치 · 넘겨받기까지의 시간 | `FLEET_HA` · `FLEET_HA_DB` · `FLEET_LEASE_TTL_SECS` | 솔루션의 「이중화」. 켜지기 전에 읽는 값이라 **설치 때 넘기는 길**(설치본마다의 값 `instance_config` · 에이전트는 받는데 Solution 이 늘 비워 보냄)을 먼저 잇는다 |
+| 관제 자동 전환 · DB 배치 · 넘겨받기까지의 시간 | `FLEET_HA` · `FLEET_HA_DB` · `FLEET_LEASE_TTL_SECS` | 솔루션의 「이중화」. 켜지기 전에 읽는 값이라 **관제의 설치에 실어 보낸다**: 서버 끝(#658 `forge/pair-settings`) · 화면은 남음 |
 
 **만든 것과 화면이 쓸 칸**(`forge/console-settings` · 읽기 = 로그인한 누구나 · 저장 = 관리자 · 최소 · 최대 · 기본은 응답의 `min_…` · `max_…` · `default_…`):
 
@@ -68,8 +68,9 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 | `/config/network` | `off_graph_size_factor` · `off_graph_tolerance_m` · `world_swap_park_limit_m` | 배 · 0.5 – 3.0 · 1.5 / m · 0.3 – 3.0 · 1.0 / m · 1 – 100 · 10 | 뺀 칸은 그대로 |
 | `/config/comms` | `new_place_wait_secs` | 초 · 30 – 600 · 60 | 뺀 칸은 그대로 |
 | `/api/v1/settings/{key}` | `auth.max_failed_logins` · `auth.lock_duration_secs` · `auth.access_ttl_secs` · `auth.refresh_ttl_secs` | 번 · 3 – 20 · 5 / 초 · 60 – 86400 · 900 / 초 · 300 – 3600 · 900 / 초 · 7200 – 2592000 · 604800 | 응답의 `range` · 저장한 적 없으면 `updated_at` 이 `null` · 이미 나간 토큰과 이미 잠긴 계정은 그대로 |
+| `/api/v1/fleet-pairs/{id}/settings`(`PUT`) · 읽기 = `/api/v1/fleet-pairs/{id}` 의 `settings` | `ha` · `ha_db` · `lease_ttl_secs`(셋을 함께 보냄) | `off` · `external` · `builtin` / `shared` · `replicated` / 초 · 5 – 300 · 10 | 저장만으로는 바뀌지 않음: 두 호스트에 관제를 설치할 때(지금 도는 버전도 됨) 적용되고 관제가 다시 켜짐 · `main_awaits_install` · `backup_awaits_install` 이 `true` 면 그 호스트에는 아직 싣지 않음 · 도는 값은 각 관제의 `GET /status` 의 `pair_settings` · 저장한 적 없으면 `settings` 가 `null` · `off` 면 나머지 둘은 쓰이지 않음 |
 
-값을 바꾼 칸만 보낸다: 보낸 값은 서버의 환경 변수를 대신한다. `ORDER_SIM_START` 의 저장은 시나리오의 `first_firing`(#661 · 화면 칸은 Lux). 아직 = 이중화의 셋.
+값을 바꾼 칸만 보낸다: 보낸 값은 서버의 환경 변수를 대신한다. `ORDER_SIM_START` 의 저장은 시나리오의 `first_firing`(#661 · 화면 칸은 Lux). 이중화의 셋은 `forge/pair-guard`(#661 · 설정을 바꾸는 동안 두 관제가 함께 몰지 않게 막은 뒤 합침).
 
 경로 비용(`FLEET_ROUTE_BY` · `FLEET_PIVOT_*` · `FLEET_STEER_*` · `FLEET_BUSY_*`)은 지금처럼 보이기만 한다(TASK-252 S0). ADR-109 의 「관제 옵션」 문장을 그에 맞춘다.
 
@@ -137,3 +138,5 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 - (#649) S1 서버의 검수 끝. Lux 가 S0 에서 찾은 서버의 결함 넷(취소 추첨의 씨앗 · 예약 하나를 저장하면 모두 다시 셈 · 검색 시간의 한도 · 검색 주소의 설명)을 같은 가지에서 고침.
 - (#645) 줄 전체를 바꾸는 저장 본문을 모두 세니 값이 지워지던 곳은 운반물의 노출 한도와 S4 의 로봇 모델 셋뿐이다. 저장 본문의 타입이 계약의 칸을 모두 이름으로 적게 해(`client/src/api/everyField.ts`) 빠뜨리면 tsc 가 실패한다.
 - (#658) S4: 로봇 모델의 읽지 않는 칸 셋을 마이그레이션 `0021` 로 지움(칸을 보내는 옛 콘솔은 거절되지 않고 그 칸만 무시된다 · `sort` · `filter` 로 쓰면 400 · `field-values/robot_type` 은 404). Solution DB 열하나를 세니 `kinematics_model` · `localization_strategy` 는 값이 0 이다. `robot_type` 은 개발 · e2e DB 에서 모두 `AMR` 이고 그 모델의 `robot_kind` 는 모두 `amr` 이다(시험 DB 의 다른 값은 시험이 넣은 것). `zone_binding` 은 남김(표 S4).
+- (#658) S1 이중화의 셋(`forge/pair-settings`): Solution 은 호스트에 든 값을 읽을 길이 없어 셋만 보내면 원장 주소 같은 다른 값이 지워진다. 그래서 `InstallCommand.instance_overrides`(덧씌움)를 더했다. 지금 도는 버전도 값이 바뀌면 다시 켠다 — 그렇지 않으면 새 버전이 나올 때까지 저장한 값을 적용할 길이 없다. 한 대에만 닿았을 때 말없이 어긋나던 셋을 드러냈다: 두 관제가 한 원장에서 함께 몲(알람 `fleet_ledger_shared`) · 리스 길이가 다른 각자 DB 의 짝 · 쓰기를 받지 않는 원장의 대기(둘 다 `standby_manual`). 넘겨받는 규칙은 그대로다(ADR-081 #658 개정).
+- (#661) S1 이중화의 막음(`forge/pair-guard`): 실제 프로세스로 넷(켜기 · 끄기 · 짝에서 빠짐 · DB 배치)과 「둘 다 끔」 모두 두 관제가 함께 활성이 되는 것을 보였고, 설치 · 시작 · 다시 시작에서 상대 관제가 멈춰 있지 않으면 409 로 거절한다. 각자 DB 의 짝은 감시자도 상대가 같은 배치를 받기 전에는 리스를 넘기지 않는다. 짝 번호를 함께 싣는다. 정한 것 = ADR-081 #661.

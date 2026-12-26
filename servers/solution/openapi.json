@@ -1826,9 +1826,17 @@
           "generation",
           "standby_db",
           "used_by",
+          "main_awaits_install",
+          "backup_awaits_install",
+          "min_lease_ttl_secs",
+          "max_lease_ttl_secs",
+          "default_lease_ttl_secs",
           "updated_at"
         ],
         "properties": {
+          "backup_awaits_install": {
+            "type": "boolean"
+          },
           "backup_db": {
             "oneOf": [
               {
@@ -1850,6 +1858,22 @@
             ],
             "format": "uuid"
           },
+          "backup_sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PairSettings",
+                "description": "Likewise the backup's."
+              }
+            ]
+          },
+          "default_lease_ttl_secs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
           "generation": {
             "type": "integer",
             "format": "int64",
@@ -1869,6 +1893,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "main_awaits_install": {
+            "type": "boolean",
+            "description": "Whether the saved settings have yet to go to a host with an install. While one of the\ntwo still awaits it, the pair may not fail over. The install starts that host's fleet\nagain on them, also when it is of the version the fleet runs; where the two fleets may\nnot run together until both have them, it is refused while the other one is not stopped\n(409 `fleet_pair.other_running` or `fleet_pair.other_unknown`)."
           },
           "main_db": {
             "oneOf": [
@@ -1893,8 +1921,41 @@
             "format": "uuid",
             "description": "The fleet installs of a pair made by a solution save: A is the main, which\ntakes the first lease. `None` for a pair made through this API. See ADR-082."
           },
+          "main_sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PairSettings",
+                "description": "What the last completed install carried of them to the main's host; `None` = nothing,\nor it is not known whether the last one that carried them was completed. An agent too\nold to pass them on ignores them, so this is not what the fleet runs on."
+              }
+            ]
+          },
+          "max_lease_ttl_secs": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "min_lease_ttl_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The lease lengths `settings.lease_ttl_secs` may be saved as, seconds, and the one a\nfleet given none runs on.",
+            "minimum": 0
+          },
           "name": {
             "type": "string"
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PairSettings",
+                "description": "What both fleets are to start on; `None` = never saved, and each starts on what its\nhost's agent holds. A saved value reaches a fleet with the next install on its host —\nof a new version, or of the one it runs. What a fleet runs on now is the\n`pair_settings` of its own `GET /status`."
+              }
+            ]
           },
           "standby_db": {
             "type": "string",
@@ -2067,6 +2128,23 @@
         "enum": [
           "wait_node",
           "free_node"
+        ]
+      },
+      "HaDb": {
+        "type": "string",
+        "description": "Where a pair keeps its ledger.",
+        "enum": [
+          "shared",
+          "replicated"
+        ]
+      },
+      "HaMode": {
+        "type": "string",
+        "description": "How a fleet stands in a redundant pair.",
+        "enum": [
+          "off",
+          "external",
+          "builtin"
         ]
       },
       "HandlingKind": {
@@ -3057,6 +3135,11 @@
           "fleet_pair.database_changed",
           "fleet_pair.lease_held",
           "fleet_pair.used_by_solution",
+          "fleet_pair.settings_refused",
+          "fleet_pair.no_installs",
+          "fleet_pair.other_running",
+          "fleet_pair.other_unknown",
+          "fleet_pair.under_way",
           "equipment_type.system_keeps_kind",
           "equipment_type.system_undeletable",
           "equipment_type.in_use",
@@ -3661,6 +3744,31 @@
             "items": {
               "$ref": "#/components/schemas/InstructionStep"
             }
+          }
+        }
+      },
+      "PairSettings": {
+        "type": "object",
+        "description": "The three settings, both fleets of a pair on the same ones.",
+        "required": [
+          "ha",
+          "ha_db",
+          "lease_ttl_secs"
+        ],
+        "properties": {
+          "ha": {
+            "$ref": "#/components/schemas/HaMode",
+            "description": "Automatic failover."
+          },
+          "ha_db": {
+            "$ref": "#/components/schemas/HaDb",
+            "description": "Where the pair keeps its ledger. Not used while `ha` is `off`."
+          },
+          "lease_ttl_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long the lease lasts after a renewal, seconds: about how long nothing drives the\nrobots once the active fleet is lost. Not used while `ha` is `off`.",
+            "minimum": 0
           }
         }
       },

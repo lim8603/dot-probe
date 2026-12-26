@@ -157,6 +157,7 @@ async fn installed(tag: &str, mode: &str) -> Host {
             instance_config: [(MODE_ENV.to_owned(), mode.to_owned())]
                 .into_iter()
                 .collect(),
+            instance_overrides: std::collections::HashMap::default(),
             safety_basis: pb::SafetyBasis::HumanAtSite as i32,
         },
         &tx,

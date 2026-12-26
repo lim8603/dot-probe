@@ -895,6 +895,36 @@ impl Supervisor {
         }
     }
 
+    /// Whether the program died and waits to be started again by this agent.
+    pub async fn restart_pending(&self, package_name: &str) -> bool {
+        matches!(
+            self.children.lock().await.get(package_name),
+            Some(Slot::Restarting { .. })
+        )
+    }
+
+    /// The pid this agent recorded for the program, while the OS still runs that process: how
+    /// a program is found that this agent holds no handle to.
+    pub async fn recorded_process(&self, package_name: &str) -> Option<u32> {
+        let entry = self.registry().get(package_name).cloned()?;
+        let pid = self.persisted_pid(package_name)?;
+        let name = entry.executable.file_name()?.to_str()?.to_owned();
+        // Off the runtime threads, as reading the process list blocks. The pid alone could be
+        // another program's by now; the name guards that.
+        let runs = tokio::task::spawn_blocking(move || {
+            use probe_system::SystemMonitorPort as _;
+            probe_system::SysinfoBackend::new()
+                .ok()?
+                .process_matches(pid, &name)
+                .ok()
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+        runs.then_some(pid)
+    }
+
     /// File path of the running-pid map, which survives agent restarts.
     fn pids_path(&self) -> PathBuf {
         self.data_dir.join("running-pids.json")

@@ -284,6 +284,13 @@ impl AgentControl {
             {
                 probe.push((rows.len(), pid, name.to_owned()));
             }
+            // A program that died and is about to be started again reads as stopped. Naming the
+            // restart keeps a caller from taking it for one that stays down.
+            let work = match at_start.get(&entry.package_name) {
+                Some(work) => work,
+                None if self.supervisor.restart_pending(&entry.package_name).await => "a restart",
+                None => "",
+            };
             rows.push((
                 entry.package_name.clone(),
                 entry.version.clone(),
@@ -291,6 +298,7 @@ impl AgentControl {
                 entry.restart,
                 entry.sw_instance_id.clone(),
                 entry.autostart,
+                work,
             ));
         }
 
@@ -318,7 +326,7 @@ impl AgentControl {
 
         rows.into_iter()
             .map(
-                |(package_name, version, state, restart, sw_instance_id, autostart)| {
+                |(package_name, version, state, restart, sw_instance_id, autostart, work)| {
                     pb::ManagedSoftware {
                         restart_policy: policy_to_proto(restart) as i32,
                         autostart: Some(autostart_to_proto(autostart)),
@@ -331,11 +339,11 @@ impl AgentControl {
                             .and_then(|ctx| ctx.store.latest_for(&package_name))
                             .map(|meta| meta.version)
                             .unwrap_or_default(),
-                        busy_with: at_start
-                            .get(&package_name)
-                            .copied()
-                            .unwrap_or_else(|| self.busy.work_on(&package_name))
-                            .to_owned(),
+                        busy_with: if work.is_empty() {
+                            self.busy.work_on(&package_name).to_owned()
+                        } else {
+                            work.to_owned()
+                        },
                         package_name,
                         version,
                         state: state_to_proto(state) as i32,
@@ -538,7 +546,8 @@ fn policy_from_proto(raw: i32) -> Option<RestartPolicy> {
     }
 }
 
-/// One managed program as a status row: name, version, state and the options Solution owns.
+/// One managed program as a status row: name, version, state, the options Solution owns and
+/// the work this agent has to do on it.
 type ManagedRow = (
     String,
     String,
@@ -546,6 +555,7 @@ type ManagedRow = (
     RestartPolicy,
     Option<String>,
     AutostartOptions,
+    &'static str,
 );
 
 fn autostart_to_proto(options: AutostartOptions) -> pb::AutostartOptions {
@@ -700,22 +710,8 @@ impl Launcher for AgentControl {
         {
             return Some("it answers on its lower axis".to_owned());
         }
-        let entry = self.supervisor.registry().get(package_name).cloned()?;
-        let pid = self.supervisor.persisted_pid(package_name)?;
-        let name = entry.executable.file_name()?.to_str()?.to_owned();
-        // The pid alone could be another program's by now; the name guards that.
-        let runs = tokio::task::spawn_blocking(move || {
-            use probe_system::SystemMonitorPort as _;
-            probe_system::SysinfoBackend::new()
-                .ok()?
-                .process_matches(pid, &name)
-                .ok()
-        })
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(false);
-        runs.then(|| format!("the OS process list shows it running as pid {pid}"))
+        let pid = self.supervisor.recorded_process(package_name).await?;
+        Some(format!("the OS process list shows it running as pid {pid}"))
     }
 
     async fn start(&self, package_name: &str) -> Result<(), String> {

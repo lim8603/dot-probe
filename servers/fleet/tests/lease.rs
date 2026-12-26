@@ -511,3 +511,99 @@ async fn taking_the_lease_waits_for_a_fenced_write_under_way() {
         .unwrap();
     assert_eq!(taken, Some(2));
 }
+
+/// A standby whose ledger takes no write cannot take a lease that lapsed: it says so
+/// once, and again that it stands by once the lease is renewed after all.
+#[tokio::test]
+async fn a_standby_on_a_ledger_that_takes_no_write_says_it_cannot_take_over() {
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let url = database_url().expect("url");
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let read_only = Ledger::reach(&format!(
+        "{url}{sep}options=-c%20default_transaction_read_only%3Don"
+    ))
+    .await
+    .expect("read-only connection");
+    let active = Uuid::new_v4();
+    let terms = quick_terms();
+    take(&ledger, active, terms).await;
+
+    let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let standby = tokio::spawn(async move {
+        lease::wait_for_lease(&read_only, Uuid::new_v4(), "host-b", terms, |event| {
+            let word = match event {
+                lease::StandbyEvent::LedgerReadOnly => "cannot",
+                lease::StandbyEvent::Compat(_) => "stands by",
+                _ => return,
+            };
+            let _ = said.send(word);
+        })
+        .await
+    });
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(5), heard.recv())
+            .await
+            .expect("an event in time")
+            .expect("the standby waits")
+    };
+    assert_eq!(next().await, "stands by");
+    assert_eq!(next().await, "cannot");
+    assert!(ledger.renew_lease(active, terms.ttl).await.unwrap());
+    assert_eq!(next().await, "stands by");
+    standby.abort();
+}
+
+/// A fleet is told of another run that is alive on its ledger, and that it is gone; a run
+/// that ended before it is none.
+#[tokio::test]
+async fn a_second_run_alive_on_the_ledger_is_raised_and_cleared() {
+    use probe_fleet_server::other_run;
+    use probe_fleet_server::serve::ServerCommand;
+
+    let _serial = SERIAL.lock().await;
+    let Some(ledger) = clean_ledger().await else {
+        return;
+    };
+    let (ended, mine, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    ledger.begin_run(ended, "host-a", "0").await.unwrap();
+    ledger.begin_run(mine, "host-a", "0").await.unwrap();
+    let (commands, mut told) = tokio::sync::mpsc::channel(8);
+    let every = Duration::from_millis(100);
+    other_run::spawn(
+        tokio::sync::watch::channel(Some(ledger.clone())).1,
+        mine,
+        "host-a".to_owned(),
+        every,
+        commands,
+    );
+    assert!(
+        tokio::time::timeout(every * 10, told.recv()).await.is_err(),
+        "nobody else runs"
+    );
+
+    ledger.begin_run(other, "host-b", "0").await.unwrap();
+    let beats = {
+        let ledger = ledger.clone();
+        tokio::spawn(async move {
+            loop {
+                ledger.beat(other).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+    };
+    let mut next = async || match tokio::time::timeout(LONG, told.recv()).await {
+        Ok(Some(ServerCommand::FleetCondition { code, text })) => (code, text),
+        _ => panic!("no condition was told"),
+    };
+    let (code, text) = next().await;
+    assert_eq!(code, other_run::LEDGER_SHARED_CODE);
+    let (_, params) = text.expect("raised");
+    assert_eq!(params.get("other_host").map(String::as_str), Some("host-b"));
+
+    beats.abort();
+    let (code, text) = next().await;
+    assert_eq!((code, text), (other_run::LEDGER_SHARED_CODE, None));
+}

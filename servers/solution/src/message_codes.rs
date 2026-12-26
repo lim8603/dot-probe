@@ -165,6 +165,15 @@ pub const FLEET_PAIR_BACKUP_PASSWORD_MASKED: &str = "fleet_pair.backup_password_
 pub const FLEET_PAIR_DATABASE_CHANGED: &str = "fleet_pair.database_changed";
 pub const FLEET_PAIR_LEASE_HELD: &str = "fleet_pair.lease_held";
 pub const FLEET_PAIR_USED_BY_SOLUTION: &str = "fleet_pair.used_by_solution";
+pub const FLEET_PAIR_SETTINGS_REFUSED: &str = "fleet_pair.settings_refused";
+pub const FLEET_PAIR_NO_INSTALLS: &str = "fleet_pair.no_installs";
+/// The fleet of the pair's other host runs on settings beside which this one may not be
+/// started. Params: `host`, `other`, `other_install`.
+pub const FLEET_PAIR_OTHER_RUNNING: &str = "fleet_pair.other_running";
+/// Nobody can say whether it runs. Params: as [`FLEET_PAIR_OTHER_RUNNING`].
+pub const FLEET_PAIR_OTHER_UNKNOWN: &str = "fleet_pair.other_unknown";
+/// Another install or start of the pair's fleets has not ended.
+pub const FLEET_PAIR_UNDER_WAY: &str = "fleet_pair.under_way";
 
 // Master data in use.
 pub const EQUIPMENT_TYPE_SYSTEM_KEEPS_KIND: &str = "equipment_type.system_keeps_kind";
@@ -443,6 +452,11 @@ pub const ERRORS: &[&str] = &[
     FLEET_PAIR_DATABASE_CHANGED,
     FLEET_PAIR_LEASE_HELD,
     FLEET_PAIR_USED_BY_SOLUTION,
+    FLEET_PAIR_SETTINGS_REFUSED,
+    FLEET_PAIR_NO_INSTALLS,
+    FLEET_PAIR_OTHER_RUNNING,
+    FLEET_PAIR_OTHER_UNKNOWN,
+    FLEET_PAIR_UNDER_WAY,
     EQUIPMENT_TYPE_SYSTEM_KEEPS_KIND,
     EQUIPMENT_TYPE_SYSTEM_UNDELETABLE,
     EQUIPMENT_TYPE_IN_USE,

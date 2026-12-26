@@ -273,6 +273,25 @@ async fn restarts_that_fail_to_start_end_in_a_crash_loop_the_watch_is_told_of() 
 }
 
 #[tokio::test]
+async fn a_program_waiting_to_be_started_again_is_not_reported_as_one_that_stays_down() {
+    let agent = agent(entry("p", 50, 1, RestartPolicy::OnFailure));
+    assert!(
+        control(&agent, pb::ControlVerb::ControlStart)
+            .await
+            .accepted
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    agent.watch_once().await; // the death: a restart is due in 1 s
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped);
+    assert_eq!(row.busy_with, "a restart");
+    agent.supervisor().stop("p").await.expect("stop");
+    let row = agent.managed_snapshot().await.remove(0);
+    assert_eq!(row.state(), pb::SoftwareState::SoftwareStopped);
+    assert_eq!(row.busy_with, "", "a stop takes the restart back");
+}
+
+#[tokio::test]
 async fn a_stop_during_the_backoff_cancels_the_restart() {
     let agent = agent(entry("p", 50, 1, RestartPolicy::OnFailure));
     assert!(

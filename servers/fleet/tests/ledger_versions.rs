@@ -222,7 +222,7 @@ async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
                     told += 1;
                     phase = BootPhase::StandbyIncompatible;
                 }
-                StandbyEvent::Holder(_) => {}
+                StandbyEvent::Holder(_) | StandbyEvent::LedgerReadOnly => {}
             },
         ),
     )
