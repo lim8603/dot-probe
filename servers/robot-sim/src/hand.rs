@@ -199,7 +199,10 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(20), idle)
                 .await
                 .expect("started")
-                .unwrap();
+                .unwrap_or_else(|_| {
+                    let why = robot.process.liveness();
+                    panic!("the robot stopped: {:?}", why.why_stopped())
+                });
             Self { robot, board, hand }
         }
 

@@ -258,7 +258,9 @@ pub fn enter_or_stop(class: ThreadClass, shutdown: &ShutdownSignal) {
             tracing::error!(
                 "realtime: the {class} thread could not take its setting ({e}) — stopping"
             );
-            shutdown.trigger();
+            shutdown.trigger_for(format!(
+                "the {class} thread could not take its real-time setting ({e})"
+            ));
         } else {
             tracing::warn!("realtime: the {class} thread runs without its setting ({e})");
         }
@@ -322,7 +324,7 @@ fn settle_step_down(
         }
         Err(StepDownError::Scheduling(e)) if required => {
             tracing::error!("realtime: a thread could not step down ({e}) — stopping");
-            shutdown.trigger();
+            shutdown.trigger_for(format!("a real-time thread could not step down ({e})"));
             false
         }
         Err(StepDownError::Scheduling(e)) => {
