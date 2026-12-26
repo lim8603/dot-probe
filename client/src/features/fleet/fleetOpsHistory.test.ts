@@ -103,6 +103,10 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
   const settings: RetentionSettings = {
     ops_history_retention_days: 30,
     rewind_retention_hours: 24,
+    order_retention_days: 90,
+    min_order_retention_days: 7,
+    max_order_retention_days: 3650,
+    default_order_retention_days: 90,
     boundary_kind: 'calendar-day',
     boundary_utc_offset_minutes: 540,
   };
