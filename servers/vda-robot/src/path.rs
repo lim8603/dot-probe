@@ -218,6 +218,56 @@ fn uniform_knots(points: usize, degree: usize) -> Vec<f64> {
     knots
 }
 
+/// The point of a chain of legs nearest some place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Nearest {
+    /// The leg it is on, and how far along that, m.
+    pub leg: usize,
+    pub s: f64,
+    /// How far the place is from it, m.
+    pub off: f64,
+    /// Whether it is the end of the last leg.
+    pub is_end: bool,
+}
+
+/// The point of `legs` nearest `here`; `None` without a leg.
+pub fn nearest<'a>(here: [f64; 2], legs: impl IntoIterator<Item = &'a Leg>) -> Option<Nearest> {
+    let mut best: Option<Nearest> = None;
+    for (leg, l) in legs.into_iter().enumerate() {
+        if let Some(best) = &mut best {
+            best.is_end = false;
+        }
+        let (s, off) = l.nearest(here);
+        if best.is_none_or(|b| off < b.off) {
+            best = Some(Nearest {
+                leg,
+                s,
+                off,
+                is_end: l.length() - s <= NO_LENGTH_M,
+            });
+        }
+    }
+    best
+}
+
+/// What is left of `legs`, which lead to `end`, for a robot that was put at `here`: a
+/// straight leg back to their nearest point, left out within `reach` m of it, and
+/// the way from there on.
+#[must_use]
+pub fn taken_up(here: [f64; 2], legs: &[Leg], end: [f64; 2], reach: f64) -> Vec<Leg> {
+    let Some(at) = nearest(here, legs) else {
+        return Leg::straight(here, end).into_iter().collect();
+    };
+    let on = legs[at.leg].at(at.s);
+    let back = (at.off > reach)
+        .then(|| Leg::straight(here, [on.x, on.y]))
+        .flatten();
+    back.into_iter()
+        .chain(legs[at.leg].from(at.s))
+        .chain(legs[at.leg + 1..].iter().cloned())
+        .collect()
+}
+
 /// `legs` as driven from `here`: whole where `here` is within `reach` m of their
 /// start, from the nearest point on where `here` lies on them, and else after a
 /// straight leg to their start.
@@ -229,17 +279,8 @@ pub fn joined_from(here: [f64; 2], legs: Vec<Leg>, reach: f64) -> Vec<Leg> {
     if (start.x - here[0]).hypot(start.y - here[1]) <= reach {
         return legs;
     }
-    let nearest = legs
-        .iter()
-        .enumerate()
-        .map(|(i, leg)| (i, leg.nearest(here)))
-        .min_by(|a, b| a.1.1.total_cmp(&b.1.1));
-    match nearest {
-        Some((i, (s, off))) if off <= reach => legs[i]
-            .from(s)
-            .into_iter()
-            .chain(legs[i + 1..].iter().cloned())
-            .collect(),
+    match nearest(here, &legs) {
+        Some(at) if at.off <= reach => taken_up(here, &legs, here, reach),
         _ => Leg::straight(here, [start.x, start.y])
             .into_iter()
             .chain(legs)
@@ -340,6 +381,29 @@ mod tests {
             legs_of(&trajectory(Some(5), None, &five)),
             Err(TrajectoryError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn a_robot_put_beside_its_way_goes_back_to_it_and_on() {
+        let legs: Vec<Leg> = [[[0.0, 0.0], [4.0, 0.0]], [[4.0, 0.0], [4.0, 4.0]]]
+            .into_iter()
+            .filter_map(|[a, b]| Leg::straight(a, b))
+            .collect();
+        let lengths = |here| -> Vec<f64> {
+            let left = taken_up(here, &legs, [4.0, 4.0], 0.05);
+            left.iter()
+                .map(|l| (l.length() * 100.0).round() / 100.0)
+                .collect()
+        };
+        assert_eq!(lengths([1.0, 0.3]), [0.3, 3.0, 4.0]);
+        assert_eq!(lengths([3.7, 1.0]), [0.3, 3.0]);
+        assert_eq!(lengths([1.0, 0.03]), [3.0, 4.0]);
+        assert_eq!(lengths([4.0, 4.4]), [0.4], "past its end it goes back");
+        assert!(nearest([4.0, 4.4], &legs).unwrap().is_end);
+        assert!(!nearest([4.4, 0.0], &legs).unwrap().is_end);
+
+        let to_the_end = taken_up([1.0, 0.0], &[], [0.0, 0.0], 0.05);
+        assert!((to_the_end[0].length() - 1.0).abs() < 1e-9);
     }
 
     #[test]

@@ -1129,12 +1129,14 @@ impl Seat {
                     request_id: req.request_id,
                     accepted: true,
                     reason: String::new(),
+                    pose_off_mm: None,
                 }
             }
             Err(reason) => pb::InterruptAck {
                 request_id: req.request_id,
                 accepted: false,
                 reason,
+                pose_off_mm: None,
             },
         };
         drop(order);

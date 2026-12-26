@@ -107,7 +107,8 @@ pub struct RobotConfig {
     /// it is.
     #[serde(default)]
     pub cancels_at_node: bool,
-    /// Never leaves this mode. In one that takes no orders it refuses each.
+    /// The mode it starts in, which only `person` takes it out of. In one that takes
+    /// no orders it refuses each.
     #[serde(default = "default_mode")]
     pub operating_mode: OperatingMode,
     /// Predefined actions it does not support, by name. Its factsheet leaves them
@@ -125,6 +126,13 @@ pub struct RobotConfig {
     /// comes of that: only `paused` tells.
     #[serde(default)]
     pub panel: Panel,
+    /// Somebody who takes it out of automatic with its key, over and over.
+    #[serde(default)]
+    pub person: Option<Person>,
+    /// How far off the way of its order a person may leave it for it to go on by
+    /// itself, m. Farther off it cannot.
+    #[serde(default = "default_rejoin")]
+    pub rejoins_within_m: f64,
     /// Nodes it cannot reach: it refuses an order with one.
     #[serde(default)]
     pub unreachable_nodes: Vec<String>,
@@ -213,6 +221,35 @@ impl Default for Panel {
     }
 }
 
+/// Somebody who turns the robot's key out of automatic and back.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Person {
+    /// Takes the robot over each time it has been in automatic this long, s.
+    pub takes_over_after_s: f64,
+    /// Turns the key back this long after taking the robot over, s, or once it has
+    /// been driven where it is wanted where that takes longer.
+    pub gives_back_after_s: f64,
+    /// 'INTERVENED', in which the robot keeps its order, or 'MANUAL', in which it
+    /// clears it.
+    pub mode: OperatingMode,
+    /// Where the robot is driven, straight over the floor, one place each time the
+    /// person takes it over and the first again after the last. It is left where it
+    /// stands without any.
+    #[serde(default)]
+    pub drives_to: Vec<Place>,
+}
+
+/// A place on the robot's map.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub x: f64,
+    pub y: f64,
+    /// Without one the robot is left as it came.
+    pub theta: Option<f64>,
+}
+
 /// A connection that breaks `after_s` s into it and stays broken for `for_s` s.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -251,6 +288,9 @@ const fn default_state_interval() -> f64 {
 const fn default_minimum_state_interval() -> f64 {
     0.1
 }
+const fn default_rejoin() -> f64 {
+    0.5
+}
 const fn default_mode() -> OperatingMode {
     OperatingMode::Automatic
 }
@@ -275,8 +315,10 @@ impl Roster {
     /// # Errors
     /// Not TOML of the roster's shape; no robot, or one listed twice; a number no
     /// robot can have; an action the robot would do without that is none of its own
-    /// or that every robot has; more than one version of a map enabled; or a robot
-    /// whose certificate and key do not come together, or are missing beside a CA.
+    /// or that every robot has; a person who takes a robot over into a mode that is
+    /// not theirs to choose, or one that is never in automatic; more than one version
+    /// of a map enabled; or a robot whose certificate and key do not come together,
+    /// or are missing beside a CA.
     pub fn parse(text: &str, base: &Path) -> Result<Self, String> {
         let mut roster: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         if roster.robots.is_empty() {
@@ -303,6 +345,27 @@ impl Roster {
     }
 }
 
+impl Person {
+    fn check(&self) -> Result<(), String> {
+        if !matches!(self.mode, OperatingMode::Intervened | OperatingMode::Manual) {
+            return Err("person: mode must be INTERVENED or MANUAL".to_owned());
+        }
+        let times = [self.takes_over_after_s, self.gives_back_after_s];
+        if !times.iter().all(|s| s.is_finite() && *s >= 0.0) {
+            return Err("person: the times must not be negative".to_owned());
+        }
+        let finite = |p: &Place| {
+            [p.x, p.y, p.theta.unwrap_or(0.0)]
+                .iter()
+                .all(|v| v.is_finite())
+        };
+        if !self.drives_to.iter().all(finite) {
+            return Err("person: drives_to must be finite".to_owned());
+        }
+        Ok(())
+    }
+}
+
 impl RobotConfig {
     fn check(&self, tls: bool) -> Result<(), String> {
         for (name, value) in [
@@ -325,6 +388,7 @@ impl RobotConfig {
             ("running_s", self.instant_action_phases.running_s),
             ("pauses_after_s", self.panel.pauses_after_s.unwrap_or(0.0)),
             ("resumes_after_s", self.panel.resumes_after_s.unwrap_or(0.0)),
+            ("rejoins_within_m", self.rejoins_within_m),
         ] {
             if !(value.is_finite() && value >= 0.0) {
                 return Err(format!("{name} must not be negative"));
@@ -338,6 +402,12 @@ impl RobotConfig {
             .all(|v| v.is_finite())
         {
             return Err("start must be finite".to_owned());
+        }
+        if let Some(person) = &self.person {
+            person.check()?;
+            if !self.operating_mode.runs_orders() {
+                return Err("person: the robot is never in automatic".to_owned());
+            }
         }
         if self
             .drop_link
@@ -486,6 +556,18 @@ maps = [{ id = "m", version = "1" }]
             (
                 plain("panel = { pauses_after_s = nan }\n"),
                 "pauses_after_s",
+            ),
+            (
+                plain(
+                    "person = { takes_over_after_s = 1.0, gives_back_after_s = 1.0, mode = \"SERVICE\" }\n",
+                ),
+                "INTERVENED or MANUAL",
+            ),
+            (
+                plain(
+                    "operating_mode = \"MANUAL\"\nperson = { takes_over_after_s = 1.0, gives_back_after_s = 1.0, mode = \"MANUAL\" }\n",
+                ),
+                "never in automatic",
             ),
             (plain("lacks = [\"dance\"]\n"), "no action dance"),
             (plain("lacks = [\"stopPause\"]\n"), "every robot"),

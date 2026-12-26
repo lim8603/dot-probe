@@ -1349,7 +1349,12 @@ impl Live {
             // Taken here; the answer goes out on the event topic
             // ([`Self::route_report`]).
             Ok(pb::InterruptKind::SayRoute) => Ok(None),
-            Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
+            Ok(
+                pb::InterruptKind::SetPose
+                | pb::InterruptKind::ReleaseStop
+                | pb::InterruptKind::Unspecified,
+            )
+            | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
     }
 
@@ -2435,6 +2440,7 @@ impl Reactor {
             request_id: req.request_id,
             accepted,
             reason,
+            pose_off_mm: None,
         };
         self.publish(
             interrupt_ack_topic(self.robot_id),

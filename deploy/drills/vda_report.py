@@ -6,8 +6,8 @@
 It knows the standard and not the fleet: an order is done when the robot has no node and
 no edge of it left and every action has ended, whatever the fleet made of that.
 
-  orders     taken, done, canceled and left under way at the end, with how long the done
-             ones took
+  orders     taken, done, canceled, cleared by the robot for a mode a person turned it to,
+             and left under way at the end, with how long the done ones took
   refused    the errors by which a robot refused a message, and what else it reported
   waits      times longer than `--wait` s in which a robot had nodes left and none
              released: it stood for want of the fleet's word. A pause in between
@@ -31,6 +31,8 @@ import statistics
 import sys
 
 ENDED = ("FINISHED", "FAILED")
+# The modes a robot clears its order for.
+CLEARING = ("MANUAL", "STARTUP", "SERVICE", "TEACH_IN")
 
 
 class Robot:
@@ -42,6 +44,7 @@ class Robot:
         self.taken = {}  # order id -> when it was first in a state
         self.done = {}  # order id -> when nothing of it was left
         self.canceled = set()
+        self.cleared = set()
         self.order_messages = 0
         self.lost_messages = 0
         self.errors = collections.Counter()
@@ -81,9 +84,13 @@ class Robot:
             self.actions[action["actionId"]] = (action["actionType"], action["actionStatus"])
             if action["actionType"] == "cancelOrder" and action["actionStatus"] == "FINISHED" != before:
                 self.canceled.add(order)
-        nothing_left = not ahead and not state["edgeStates"] and all(
-            a["actionStatus"] in ENDED for a in actions)
-        if order and nothing_left:
+        nothing_left = self.nothing_left(state)
+        if state["operatingMode"] in CLEARING and self.last is not None and self.last["orderId"] == order \
+                and not self.nothing_left(self.last) and order not in self.canceled:
+            self.cleared.add(order)
+        if order in self.cleared:
+            pass
+        elif order and nothing_left:
             self.done.setdefault(order, at)
         elif order in self.done:
             # An update gave a done order more to do.
@@ -111,6 +118,11 @@ class Robot:
             self.waiting = (at, *where)
         self.last, self.last_at = state, at
 
+    @staticmethod
+    def nothing_left(state: dict) -> bool:
+        return not state["nodeStates"] and not state["edgeStates"] and all(
+            a["actionStatus"] in ENDED for a in state["actionStates"])
+
     def was(self, action_id: str) -> str | None:
         """The status an instant action had in the state before."""
         if self.last is None:
@@ -131,7 +143,7 @@ class Robot:
     def under_way(self) -> list[str]:
         """The orders taken and never seen through: the last one, or one another took
         the place of."""
-        return [o for o in self.taken if o not in self.done]
+        return [o for o in self.taken if o not in self.done and o not in self.cleared]
 
 
 def read(lines, wait_ms: int, start: float | None = None, end: float | None = None) -> tuple[dict, int, int]:
@@ -179,6 +191,8 @@ def after_restart(robot: Robot, killed: int) -> tuple[int | None, str]:
     order = had[-1]
     if order in robot.canceled:
         became = "canceled"
+    elif order in robot.cleared:
+        became = "cleared"
     elif order in robot.done:
         became = "done"
     else:
@@ -191,10 +205,11 @@ def report(robots: dict, first: int, last: int, killed: float | None, each: bool
     every = list(robots.values())
     taken = sum(len(r.taken) for r in every)
     canceled = sum(len(r.canceled) for r in every)
+    cleared = sum(len(r.cleared) for r in every)
     took = [r.done[o] - r.taken[o] for r in every for o in r.done if o not in r.canceled]
     open_orders = [(r.name, o) for r in every for o in r.under_way()]
     out.append(f"orders     {taken} taken · {len(took)} done ({spread(took)}) · {canceled} canceled · "
-               f"{len(open_orders)} under way at the end")
+               f"{cleared} cleared · {len(open_orders)} under way at the end")
     messages, lost = sum(r.order_messages for r in every), sum(r.lost_messages for r in every)
     out.append(f"           {messages} order messages, {messages / taken:.1f} to an order" if taken else
                f"           {messages} order messages")

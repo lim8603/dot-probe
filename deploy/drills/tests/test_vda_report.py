@@ -19,7 +19,7 @@ def line(at: float, way: str, topic: str, message=None, robot: str = "R1") -> st
 
 
 def state(at: float, order: str = "", ahead=(), driving=False, paused=False, actions=(), instants=(),
-          errors=(), robot: str = "R1") -> str:
+          errors=(), robot: str = "R1", mode: str = "AUTOMATIC") -> str:
     """`ahead` is (node, released) pairs; actions and instants are (id, type, status)."""
     def told(rows):
         return [{"actionId": i, "actionType": t, "actionStatus": s} for i, t, s in rows]
@@ -27,7 +27,7 @@ def state(at: float, order: str = "", ahead=(), driving=False, paused=False, act
     return line(at, "out", "state", {
         "orderId": order, "nodeStates": [{"nodeId": n, "released": r} for n, r in ahead],
         "edgeStates": [{} for _ in ahead], "driving": driving, "paused": paused, "actionStates": told(actions),
-        "instantActionStates": told(instants),
+        "instantActionStates": told(instants), "operatingMode": mode,
         "errors": [{"errorType": e, "errorReferences": []} for e in errors]}, robot)
 
 
@@ -61,7 +61,20 @@ class Orders(unittest.TestCase):
             state(5, "o1", instants=[("c", "cancelOrder", "FINISHED")]))
         self.assertEqual(r.canceled, {"o1"})
         text, well = tool.report(robots, first, last, None, False)
-        self.assertIn("1 taken · 0 done (none) · 1 canceled · 0 under way", text)
+        self.assertIn("1 taken · 0 done (none) · 1 canceled · 0 cleared · 0 under way", text)
+        self.assertTrue(well)
+
+    def test_an_order_cleared_for_a_mode_is_neither_done_nor_under_way(self):
+        r, robots, first, last = read(
+            state(1, "o1", [("B", True)], driving=True),
+            state(2, "o1", mode="MANUAL"),
+            state(3, "o1"),
+            state(4, "o2", [("B", True)], driving=True),
+            state(5, "o2"),
+            state(6, "o2", mode="MANUAL"))
+        self.assertEqual((r.cleared, set(r.done)), ({"o1"}, {"o2"}))
+        text, well = tool.report(robots, first, last, None, False)
+        self.assertIn("2 taken · 1 done (median 1 s, longest 1 s) · 0 canceled · 1 cleared · 0 under way", text)
         self.assertTrue(well)
 
     def test_an_error_counts_once_for_each_time_it_comes(self):
