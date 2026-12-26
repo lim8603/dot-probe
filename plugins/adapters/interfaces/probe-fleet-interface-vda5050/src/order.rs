@@ -348,6 +348,16 @@ pub fn called_off_in(state: &State) -> bool {
     through_with(state, &state.order_id, CANCEL).is_some()
 }
 
+/// Whether a fleet run asked `state`'s robot to give its order up, or to end the charge it
+/// is on for it, and the robot did not refuse: the order is to end, whoever asked.
+#[must_use]
+pub fn gives_up_in(state: &State) -> bool {
+    [CANCEL, UNCHARGE].iter().any(|what| {
+        let mut asked = asks(state, &state.order_id, what);
+        asked.any(|status| status != ActionStatus::Failed)
+    })
+}
+
 /// How an order ended that its robot did not carry out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CutShort {

@@ -3312,6 +3312,48 @@ fn an_order_cancelled_by_the_run_before_is_told_as_cancelled() {
     }
 }
 
+/// A robot found at a cancel of the run before that does not come to its end takes no work,
+/// and is said to, though nobody tells this run why the order was called off. One that
+/// refused it goes on with the order, and nothing is wrong.
+#[test]
+fn a_cancel_of_the_run_before_that_does_not_end_is_told_of() {
+    for cleared in [false, true] {
+        let mut before = Bench::ready();
+        let _ = before.dispatch(&task(&["A", "B", "C"], 2));
+        let order = before.orders().remove(0);
+        let cancel = format!("{}.cancel", order.order_id);
+        before.lists("cancelOrder", &cancel, "RUNNING");
+        before.hold(&order, 0);
+
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.state = before.state.clone();
+        bench.say();
+        bench.init(|_| {});
+        if cleared {
+            bench.clear_order();
+        }
+        bench.stay(CANCEL_WITHIN / 2);
+        assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+        let mut other = task(&["A", "D"], 1);
+        other.task_id = Uuid::from_u128(8);
+        assert_eq!(reason(bench.dispatch(&other)), BUSY);
+        bench.stay(CANCEL_WITHIN);
+        let told = bench.report();
+        assert!(codes(&told).contains(CANCEL_UNANSWERED), "{cleared}");
+        if cleared {
+            bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+            bench.say();
+            assert_eq!(bench.failure(), CANCELLED);
+        } else {
+            bench.state["instantActionStates"][0]["actionStatus"] = json!("FAILED");
+            bench.stay(CANCEL_WITHIN * 2);
+        }
+        assert!(!codes(&bench.report()).contains(CANCEL_UNANSWERED));
+    }
+}
+
 /// An order that ended otherwise is not told as done too, though the robot stands
 /// on a node numbered as its last; nor by the next fleet run, once the list that
 /// tells of the cancel is cleared.

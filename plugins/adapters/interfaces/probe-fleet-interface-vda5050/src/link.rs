@@ -37,7 +37,7 @@ use crate::messages::{
 };
 use crate::order::{
     CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in,
-    charges_for_order, cut_short_in, cut_short_once_still, finished_in,
+    charges_for_order, cut_short_in, cut_short_once_still, finished_in, gives_up_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
@@ -211,6 +211,9 @@ struct Job {
     /// Why the order is being given up, as the fleet hears it once it is.
     ending: Option<String>,
     ending_since: Option<Instant>,
+    /// Since when the robot is heard to be giving the order up as a run before told it to.
+    /// That may never end, and this run asked for nothing.
+    leaving_since: Option<Instant>,
     /// `ending` is what the robot said went wrong, and not the fleet's word.
     went_wrong: bool,
     /// Why the fleet wants the order given up, whether that went wrong first or not.
@@ -570,12 +573,20 @@ impl RobotLink {
                 answer_by: now.at,
                 ending: None,
                 ending_since: None,
+                leaving_since: None,
                 went_wrong: false,
                 called_off: None,
                 by_hand: false,
             });
         }
         self.read_order(&state, taken_over, now, out);
+        if let Some(job) = &mut self.job {
+            if state.order_id == job.order.id() && gives_up_in(&state) {
+                job.leaving_since.get_or_insert(now.at);
+            } else {
+                job.leaving_since = None;
+            }
+        }
         // Heard of only after the stop, which ends every order.
         if self.stopped()
             && let Some(job) = &mut self.job
@@ -1255,6 +1266,7 @@ impl RobotLink {
             answer_by: now.at + ANSWER_WITHIN,
             ending: None,
             ending_since: None,
+            leaving_since: None,
             went_wrong: false,
             called_off: None,
             by_hand: false,
@@ -1948,6 +1960,18 @@ impl RobotLink {
                 true,
                 "the robot was told to give up its order and has not said it did - it is told again; check the robot",
                 &[("task", &job.task.to_string())],
+            );
+        } else if let Some(job) = &self.job
+            && job.leaving_since.is_some_and(late)
+        {
+            raise(
+                CANCEL_UNANSWERED,
+                true,
+                "the robot was told to give up its order before the fleet was started and has not come to the end of that, so it takes no work - check the robot, or clear the order there",
+                &[
+                    ("variant", "before_restart"),
+                    ("task", &job.task.to_string()),
+                ],
             );
         }
         if state.safety_state.active_emergency_stop != ActiveEmergencyStop::None {

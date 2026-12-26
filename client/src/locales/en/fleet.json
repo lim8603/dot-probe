@@ -174,6 +174,7 @@
       "VDA5050_SERIAL_MISMATCH": "The robot calls itself {{says}} but is entered as {{entered}}, so it is given no work — check its settings and its certificate",
       "VDA5050_MAP_NOT_ENABLED": "The robot does not have the fleet's current map ({{map}}) switched on, so it is given no work — load the map on the robot or switch it on",
       "VDA5050_CANCEL_UNANSWERED": "The robot was told to give up its order and has not said it did. The fleet goes on telling it — check the robot",
+      "VDA5050_CANCEL_UNANSWERED_before_restart": "The robot has not come to the end of giving up an order cancelled before the fleet was restarted, so it takes no work — check the robot, and clear the order there if need be",
       "VDA5050_EMERGENCY_STOPPED": "The robot stands in an emergency stop — release it at the robot once it is safe",
       "VDA5050_STOPPED_BY_PAUSE": "The fleet's emergency stop paused this robot, which takes no emergency stop command — once it is safe, release the emergency stop at the fleet and resume all, and it goes on",
       "VDA5050_STOP_NOT_TAKEN": "The robot has not taken the fleet's emergency stop and may still be driving — stop it at the robot. The fleet goes on asking",
