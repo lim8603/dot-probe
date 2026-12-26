@@ -38,7 +38,7 @@ use crate::manifest::{CurrentInstall, InstallSite, Manifest, ManifestError, safe
 use crate::peers::client::PeerClient;
 use crate::peers::safety::{PeerAnswer, ReasonCode, SafetyDecision, SafetyIntent, decide};
 use crate::store::{ReleaseStore, StagedRelease, StoreError};
-use crate::supervise::{ManagedEntry, SuperviseError, Supervisor};
+use crate::supervise::{ManagedEntry, SoftwareState, SuperviseError, Supervisor};
 use crate::trust::{self, TrustError, TrustedKeys};
 
 /// Why an install stopped.
@@ -253,6 +253,7 @@ pub async fn run(
     }
     // The rollback material is taken now: the ledger's old line is overwritten below.
     let previous_entry = supervisor.registry().get(&package).cloned();
+    let was_up = known && is_up(supervisor, peers.get(&package), &package).await;
     report(progress, pb::InstallState::InstallStarting, "starting").await;
     let values = instance_values(command, previous_entry.as_ref());
     let entry = match &previous_entry {
@@ -263,7 +264,7 @@ pub async fn run(
         _ => crate::manifest::to_entry(&package, &staged.version, &manifest, &values, &site)?,
     };
     if let Err(e) = take_over(supervisor, entry.clone(), known).await {
-        roll_back(supervisor, &package, previous_entry, progress).await;
+        roll_back(supervisor, &package, previous_entry, was_up, progress).await;
         return Err(e);
     }
 
@@ -275,7 +276,7 @@ pub async fn run(
     )
     .await;
     if !confirm_alive(&entry).await {
-        roll_back(supervisor, &package, previous_entry, progress).await;
+        roll_back(supervisor, &package, previous_entry, was_up, progress).await;
         return Err(InstallError::NotAlive { package });
     }
 
@@ -836,6 +837,24 @@ async fn take_over(
     Ok(())
 }
 
+/// Whether the program runs as an install finds it, or is about to be started again by this
+/// agent. One this agent holds no handle to runs when it answers `Alive` or its recorded
+/// process is still there.
+async fn is_up(supervisor: &Supervisor, peer: Option<&PeerClient>, package: &str) -> bool {
+    match supervisor.tracked_state(package).await {
+        SoftwareState::Running => true,
+        SoftwareState::Stopped => supervisor.restart_pending(package).await,
+        SoftwareState::CrashLoop => false,
+        SoftwareState::Unresponsive | SoftwareState::Unreachable => {
+            let answers = match peer {
+                Some(peer) => peer.alive().await.is_some(),
+                None => false,
+            };
+            answers || supervisor.recorded_process(package).await.is_some()
+        }
+    }
+}
+
 /// Whether the lower axis answers `Alive`. Software that declared no lower axis is taken
 /// as alive once the process started.
 async fn confirm_alive(entry: &ManagedEntry) -> bool {
@@ -879,10 +898,15 @@ const ALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 ///
 /// The pointer is not touched. It still names the old version, and moving it is the last
 /// step of an install, which was never reached.
+///
+/// A program that did not run before the install (`was_up`) is left stopped: someone stopped
+/// it for a reason. One fleet of a redundant pair may be down so that the other can run on
+/// new settings, and started again on its old ones it would drive the robots beside it.
 async fn roll_back(
     supervisor: &Supervisor,
     package: &str,
     previous_entry: Option<ManagedEntry>,
+    was_up: bool,
     progress: &ProgressSink,
 ) {
     report(
@@ -908,6 +932,10 @@ async fn roll_back(
     let version = previous.version.clone();
     if let Err(e) = supervisor.register(previous) {
         tracing::error!(%package, error = %e, "install: could not restore the previous entry");
+        return;
+    }
+    if !was_up {
+        tracing::warn!(%package, %version, "install: rolled back, and left stopped as it was found");
         return;
     }
     match supervisor.start(package).await {

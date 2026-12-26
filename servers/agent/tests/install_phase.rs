@@ -36,7 +36,7 @@ use probe_agent_server::install::{self, InstallError};
 use probe_agent_server::manifest::{MANIFEST_FILE, SCHEMA_VERSION};
 use probe_agent_server::peers::client::PeerClient;
 use probe_agent_server::store::{ReleaseStore, StagedRelease};
-use probe_agent_server::supervise::{Registry, Supervisor};
+use probe_agent_server::supervise::{Registry, SoftwareState, Supervisor};
 use probe_agent_server::trust::TrustedKeys;
 
 /// Port the installed copy opens the lower axis on. When unset it returns at once.
@@ -949,4 +949,38 @@ async fn a_failed_install_goes_back_to_the_values_before_its_overrides() {
     }
 
     let _ = host.supervisor.stop(PACKAGE).await;
+}
+
+/// A program someone stopped stays stopped when an install of it fails: it goes back to its
+/// version and values, not to running on them.
+#[tokio::test]
+async fn a_failed_install_leaves_a_stopped_program_stopped() {
+    let host = host("stopped-back");
+    let port = free_port().await.to_string();
+    let out = temp("stopped-back-said").join("said");
+    let at = out.to_string_lossy().into_owned();
+    let release = release_zip(port.parse().unwrap());
+    let values = [
+        (PORT_ENV, port.as_str()),
+        (SAID_ENV, at.as_str()),
+        (SET_ENV, "off"),
+    ];
+    let first = stage(&host.store, "1.0.0", &release);
+    let (ended, _) = install_with(&host, &first, &values, &[]).await;
+    ended.expect("first install");
+    assert_eq!(said(&out).await, "off");
+    let before = held(&host);
+    host.supervisor.stop(PACKAGE).await.expect("stop");
+
+    // The copy answers on no port: only the value fails it.
+    let mute = [(SET_ENV, "builtin"), (PORT_ENV, "0")];
+    let (ended, states) = install_with(&host, &first, &[], &mute).await;
+    ended.expect_err("it does not come up");
+    assert!(states.contains(&pb::InstallState::InstallRollingBack));
+    assert_eq!(held(&host), before, "the ledger holds the old values");
+    assert_eq!(
+        host.supervisor.tracked_state(PACKAGE).await,
+        SoftwareState::Stopped
+    );
+    assert_eq!(said(&out).await, "builtin", "not started on the old values");
 }
