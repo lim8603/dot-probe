@@ -41,7 +41,7 @@ import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
-import { installChangeBody, type InstallAddresses } from './swInstanceBody';
+import { installChangeBody, type InstallAddresses, type KeptInstallFields } from './swInstanceBody';
 import { useOrganizations } from './useOrganizations';
 import {
   SW_INSTANCE_STATES,
@@ -139,7 +139,7 @@ export default function SwInstancesPanel({
   // Force stop is one rung higher (Developer only): it is the one operation that skips the safety query.
   const canForceStop = usePermission('solution:forceStop');
   // A link that names a state opens the list narrowed to it, with its row picked; read on mount only.
-  const crud = useCrudResource<SwInstance, UpsertSwInstance>(
+  const crud = useCrudResource<SwInstance, UpsertSwInstance, KeptInstallFields>(
     'sw-instances',
     entry?.installState ? { search: { state: entry.installState } } : undefined,
   );

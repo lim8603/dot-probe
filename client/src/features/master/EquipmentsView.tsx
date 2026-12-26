@@ -52,6 +52,7 @@ import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { ManufacturerFilter, ManufacturerSelect } from './OrganizationField';
@@ -470,7 +471,7 @@ export default function EquipmentsView() {
     return Object.entries(spec).map(([key, value]) => ({ label: key, value: render(value) }));
   }, [selected, kindFields, t]);
 
-  const bodyOf = (values: FormValues): UpsertEquipmentType => {
+  const bodyOf = (values: FormValues): EveryField<UpsertEquipmentType> => {
     const fields = kindFields[values.kind];
     return {
       name: values.name,

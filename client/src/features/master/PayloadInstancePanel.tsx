@@ -19,6 +19,7 @@ import { useCountDrift } from '../../hooks/useCountDrift';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
@@ -296,7 +297,7 @@ export default function PayloadInstancePanel({
 
   const onSubmit = form.handleSubmit(async (values) => {
     const runtime = originalRuntime;
-    const body: UpsertPayloadInstance = {
+    const body: EveryField<UpsertPayloadInstance> = {
       payload_id: payload.id,
       serial_number: values.serial_number,
       state: values.state,

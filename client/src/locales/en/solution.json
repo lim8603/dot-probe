@@ -1282,6 +1282,7 @@
       "off": "Type only"
     },
     "detail": {
+      "noExposureLimit": "No limit",
       "dimensions": "Dimensions (mm)",
       "handling": "Loading method",
       "labelRule": "Identification method",
@@ -1296,6 +1297,9 @@
       "name": "Name",
       "weight": "Weight (kg)",
       "volume": "Volume (m³)",
+      "maxExposure": "Exposure limit",
+      "maxExposureHint": "The fleet ends an order as overdue when it is not done within this time from when it was received. Empty = no limit",
+      "seconds": "s",
       "material": "Material",
       "length_mm": "Depth D (mm)",
       "width_mm": "Width W (mm)",
@@ -1310,6 +1314,7 @@
     },
     "validation": {
       "required": "This field is required",
+      "exposure": "Whole seconds of 1 or more; leave it empty for no limit",
       "number": "Must be a number",
       "dimension": "Whole millimetres of 1 or more"
     },

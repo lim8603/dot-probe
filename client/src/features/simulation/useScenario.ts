@@ -3,10 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
+import type { EveryField } from '../../api/everyField';
 
 export type SimulationJob = components['schemas']['SimulationJob'];
 export type SimulationReservation = components['schemas']['SimulationReservation'];
-export type UpsertReservation = components['schemas']['UpsertSimulationReservation'];
+/** Every field named: a reservation is replaced whole. */
+export type UpsertReservation = EveryField<components['schemas']['UpsertSimulationReservation']>;
 
 /**
  * A stored row as its own save body. PUT replaces the whole row, so a change to one field sends

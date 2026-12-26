@@ -31,6 +31,7 @@ import { notificationEnqueued } from '../ui/uiSlice';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { OrganizationFilter, OrganizationSelect } from './OrganizationField';
 import { useOrganizations, useOrganizationLabel } from './useOrganizations';
@@ -282,7 +283,7 @@ export default function BackgroundsView() {
     [t, orgLabel],
   );
 
-  const bodyOf = (values: BackgroundFormValues): UpsertMap => ({
+  const bodyOf = (values: BackgroundFormValues): EveryField<UpsertMap> => ({
     name: values.name,
     description: values.description.trim() || null,
     cad_source_type: editingRow?.cad_source_type ?? null,

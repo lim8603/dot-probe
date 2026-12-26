@@ -1282,6 +1282,7 @@
       "off": "타입만"
     },
     "detail": {
+      "noExposureLimit": "한도 없음",
       "dimensions": "치수(mm)",
       "handling": "적재 방식",
       "labelRule": "인식 방식",
@@ -1296,6 +1297,9 @@
       "name": "이름",
       "weight": "중량 (kg)",
       "volume": "부피 (m³)",
+      "maxExposure": "노출 한도",
+      "maxExposureHint": "주문을 받은 때부터 이 시간 안에 끝나지 않으면 관제가 그 주문을 「기한 초과」로 끝냅니다. 비우면 한도가 없습니다",
+      "seconds": "초",
       "material": "재질",
       "length_mm": "깊이 D (mm)",
       "width_mm": "폭 W (mm)",
@@ -1310,6 +1314,7 @@
     },
     "validation": {
       "required": "필수 항목입니다",
+      "exposure": "1 이상의 정수(초)만 입력할 수 있습니다. 한도가 없으면 비웁니다",
       "number": "숫자만 입력할 수 있습니다",
       "dimension": "1 이상의 정수(mm)만 입력할 수 있습니다"
     },

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
@@ -180,7 +181,7 @@ export default function EquipmentUnitCard({
         onSaved(data);
         return;
       }
-      const body: UpsertEquipment = {
+      const body: EveryField<UpsertEquipment> = {
         name: values.name.trim(),
         type_id: unit.type_id,
         properties,
@@ -228,7 +229,7 @@ export default function EquipmentUnitCard({
     try {
       const { data, etag } = await apiClient.getWithMeta<Equipment>(`/equipments/${unit.id}`);
       // Ports follow the new type's cells; the server carries over values with the same key (ADR-066).
-      const body: UpsertEquipment = {
+      const body: EveryField<UpsertEquipment, 'ports'> = {
         name: data.name,
         type_id: typeId,
         properties: propertiesOf(data),
