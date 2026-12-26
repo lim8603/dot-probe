@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Button, MenuItem, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { Add as AddIcon } from '../../components/icons';
@@ -9,15 +9,18 @@ import { fs } from '../../theme/tokens';
 import { AlarmSettingsTable } from './AlarmSettingsTable';
 import { alarmsSet, type AlarmSet } from './alarmSettings';
 import { DriveCell, DriveSection } from './DriveLimitsParts';
+import RobotFaceDial from './RobotFaceDial';
 import {
   CHECK_CHOICES,
   LEAVE_CHOICES,
+  SETTING_FIELDS,
   SETTING_GROUPS,
   fieldShown,
   nameKey,
   shownRange,
   textAt,
   type RobotSettingField,
+  type RobotSettingGroup,
   type RobotSettingsDraft,
   type SettingProblem,
   type SettingProblems,
@@ -39,7 +42,7 @@ const GRID_SX = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minma
 export default function RobotSettingsPanel({
   read,
   draft,
-  problems = {},
+  problems,
   onDraftChange,
   catalog,
   alarms,
@@ -57,6 +60,24 @@ export default function RobotSettingsPanel({
   onAlarmsChange?: (alarms: AlarmSet[]) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [opened, setOpened] = useState<ReadonlySet<RobotSettingGroup>>(new Set());
+  // What holds a save is never left folded away.
+  const hiding = SETTING_GROUPS.filter((g) => g.folds && !opened.has(g.group) && g.fields.some((f) => problems?.[f.path]));
+  if (hiding.length > 0) setOpened(new Set([...opened, ...hiding.map((g) => g.group)]));
+  // The card is longer than the screen: the first field that holds the save is brought into view.
+  const tab = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const first = SETTING_FIELDS.find((f) => problems?.[f.path]);
+    const input = first && tab.current?.querySelector<HTMLElement>(`[data-robot-setting-field="${first.path}"]`);
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    (input.closest('.MuiFormControl-root') ?? input).scrollIntoView({ block: 'center' });
+  }, [problems]);
+  const toggle = (group: RobotSettingGroup) => {
+    const next = new Set(opened);
+    if (!next.delete(group)) next.add(group);
+    setOpened(next);
+  };
   const { t } = useTranslation('solution');
   const { name, valueOf } = useSettingWords();
   const tKey = t as unknown as (key: string) => string;
@@ -84,7 +105,8 @@ export default function RobotSettingsPanel({
       case 'range':
         return t('robotSettings.invalid.range', { min: problem.min, max: problem.max });
       case 'whole':
-        return t('robotSettings.invalid.whole', { min: problem.min, max: problem.max });
+      case 'faces':
+        return t(`robotSettings.invalid.${problem.kind}`, { min: problem.min, max: problem.max });
       case 'pair':
       case 'four':
         return t(`robotSettings.invalid.${problem.kind}`);
@@ -94,15 +116,16 @@ export default function RobotSettingsPanel({
   };
 
   const editor = (field: RobotSettingField, edited: RobotSettingsDraft) => {
-    const problem = problems[field.path];
+    const problem = problems?.[field.path];
     const choices = field.kind === 'check' ? CHECK_CHOICES : field.kind === 'leave' ? LEAVE_CHOICES : null;
-    return (
+    const type = (value: string) => onDraftChange?.({ ...edited, [field.path]: value });
+    const input = (
       <TextField
         key={field.path}
         select={choices !== null}
         label={<HintLabel label={name(field.path)} hint={hint(field)} />}
         value={edited[field.path] ?? ''}
-        onChange={(e) => onDraftChange?.({ ...edited, [field.path]: e.target.value })}
+        onChange={(e) => type(e.target.value)}
         error={problem !== undefined}
         helperText={problem && wrong(problem)}
         placeholder={t('robotSettings.byFile')}
@@ -132,6 +155,13 @@ export default function RobotSettingsPanel({
         ]}
       </TextField>
     );
+    if (field.kind !== 'faces') return input;
+    return (
+      <Box key={field.path} data-robot-faces={field.path}>
+        {input}
+        <RobotFaceDial label={name(field.path)} value={edited[field.path] ?? ''} onChange={type} />
+      </Box>
+    );
   };
 
   const cell = (field: RobotSettingField, settings: ModelSettings) => {
@@ -153,12 +183,18 @@ export default function RobotSettingsPanel({
     );
   };
 
+  const summary = (fields: readonly RobotSettingField[]) => {
+    const n = fields.filter((f) => (draft ? (draft[f.path] ?? '') : textAt(read.settings, f)).trim() !== '').length;
+    return n > 0 ? t('robotSettings.folded.set', { n }) : t('robotSettings.folded.none');
+  };
+
   return (
-    <Box data-testid="robot-settings-tab">
-      {SETTING_GROUPS.map(({ group, fields }) => (
+    <Box ref={tab} data-testid="robot-settings-tab">
+      {SETTING_GROUPS.map(({ group, folds, fields }) => (
         <DriveSection
           key={group}
           title={t(`robotSettings.group.${group}`)}
+          fold={folds ? { open: opened.has(group), summary: summary(fields), onToggle: () => toggle(group) } : undefined}
           action={
             group === 'alarms' && draft ? (
               <Button

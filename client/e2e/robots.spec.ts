@@ -441,7 +441,7 @@ test('a typed robot comm narrows its suggestions, and Enter keeps the typed valu
  * The settings a model sets on its robots, against a route that keeps what is put and its version as
  * the server does.
  */
-test('robot model settings - each value is kept after reopening, and what the card does not show stays', async ({
+test('robot model settings - each value is kept after reopening, and what is left alone stays', async ({
   page,
   request,
   cleanup,
@@ -702,4 +702,84 @@ test('robot model settings - an alarm is found by name, set only as its grade al
     alarms: { resume_hold_ms: 4_000, codes: [{ code: 'IMU_COMM_LOSS', grade: 'Caution' }] },
     battery_temperature: temperatures,
   });
+});
+
+test('robot model settings - how the model is built is folded away, its sides are picked on the robot, and what goes wrong there opens it', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const model = 'e2e-model-structure';
+  cleanup.track('robot-models', model);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const orgs = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturer_id = ((await orgs.json()) as { items: { id: string }[] }).items[0].id;
+  const created = await request.post('/api/v1/robot-models', { ...auth, data: { name: model, robot_kind: 'amr', manufacturer_id } });
+  expect(created.status()).toBe(201);
+  const id = ((await created.json()) as { id: string }).id;
+  const stored = async () =>
+    ((await (await request.get(`/api/v1/robot-models/${id}/robot-settings`, auth)).json()) as { settings: unknown }).settings;
+  const cell = (path: string) => page.locator(`[data-robot-setting="${path}"]`);
+  const field = (path: string) => page.locator(`[data-robot-setting-field="${path}"]`);
+  const side = (path: string, name: string) =>
+    page.locator(`[data-robot-faces="${path}"]`).getByRole('button', { name, exact: true });
+  const save = () => page.getByTestId('edit-toggle-save').click();
+  const structure = page.getByRole('button', { name: /^모델 구조/ });
+  const precise = page.getByRole('button', { name: /^정밀 접근/ });
+  const editing = page.getByTestId('detail-editing');
+
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(model);
+  await page.getByRole('gridcell', { name: model }).first().click();
+  await page.getByTestId('detail-tab-settings').click();
+  await expect(structure).toContainText('정한 값 없음');
+  await expect(cell('faces.transfer_mrad')).toHaveCount(0);
+  await structure.click();
+  await expect(cell('faces.transfer_mrad')).toContainText('로봇 파일 값 · 기본 앞');
+
+  await page.getByTestId('detail-edit').click();
+  const transfer = field('faces.transfer_mrad');
+  await side('faces.transfer_mrad', '왼쪽').click();
+  await side('faces.transfer_mrad', '오른쪽').click();
+  await side('faces.transfer_mrad', '앞').click();
+  await expect(transfer).toHaveValue('90, -90, 0');
+  await side('faces.transfer_mrad', '앞').click();
+  await expect(transfer).toHaveValue('90, -90');
+  await expect(side('faces.transfer_mrad', '왼쪽')).toHaveAttribute('aria-pressed', 'true');
+  await expect(side('faces.transfer_mrad', '앞')).toHaveAttribute('aria-pressed', 'false');
+  // An angle between two sides is typed; one that is none holds the save.
+  await field('faces.charge_mrad').fill('180, 200');
+  await field('fork.under_mm').fill('20');
+  await save();
+  await expect(page.getByText('-180부터 180까지의 각도를 쉼표로 나눠 적어야 합니다')).toBeVisible();
+  await field('faces.charge_mrad').fill('180, 30');
+  await expect(structure).toContainText('정한 값 3');
+
+  // The final speed over the slow one is for the server to refuse, and opens what was folded over it.
+  await precise.click();
+  await field('precise_drive.creep_mmps').fill('20');
+  await field('precise_drive.settle_mmps').fill('30');
+  await precise.click();
+  await expect(field('precise_drive.settle_mmps')).toHaveCount(0);
+  await save();
+  await expect(field('precise_drive.settle_mmps')).toBeInViewport();
+  await expect(field('precise_drive.settle_mmps')).toBeFocused();
+  await expect(page.getByText('다른 값과 안 맞음').first()).toBeVisible();
+  expect(await stored()).toEqual({});
+  await field('precise_drive.settle_mmps').fill('10');
+  await field('precise_drive.align_urad').fill('1');
+  await field('precise_drive.stop_um').fill('1.5');
+  await save();
+  await expect(editing).toHaveCount(0);
+
+  expect(await stored()).toEqual({
+    fork: { under_mm: 20 },
+    faces: { transfer_mrad: [1_571, -1_571], charge_mrad: [3_142, 524] },
+    precise_drive: { align_urad: 17_453, creep_mmps: 20, settle_mmps: 10, stop_um: 1_500 },
+  });
+  await expect(cell('faces.transfer_mrad')).toContainText('왼쪽 · 오른쪽');
+  await expect(cell('faces.charge_mrad')).toContainText('뒤 · 왼쪽 30°');
+  await expect(cell('precise_drive.creep_mmps')).toContainText('20 mm/s');
+  await expect(precise).toContainText('정한 값 4');
 });
