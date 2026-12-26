@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { apiToken } from './helpers';
 
@@ -22,6 +23,14 @@ const pair = (over: Record<string, unknown>) => ({
   main_install_id: null,
   backup_install_id: null,
   used_by: [],
+  settings: null,
+  main_sent: null,
+  backup_sent: null,
+  main_awaits_install: false,
+  backup_awaits_install: false,
+  min_lease_ttl_secs: 5,
+  max_lease_ttl_secs: 300,
+  default_lease_ttl_secs: 10,
   updated_at: at,
   ...over,
 });
@@ -431,4 +440,176 @@ test("a save answered after another pair's edit began leaves that edit as it is"
   } finally {
     await leftovers();
   }
+});
+
+const MAIN = '00000000-0000-4000-8000-0000000000c1';
+const BACKUP = '00000000-0000-4000-8000-0000000000c2';
+const LINE = '00000000-0000-4000-8000-0000000000d1';
+const ON = { ha: 'builtin', ha_db: 'shared', lease_ttl_secs: 10 };
+const ALONE = { ha: 'off', ha_db: null, lease_ttl_secs: null };
+
+/**
+ * One pair with its two installs, its fleets' own `/status` and the writes asked of them, all held here.
+ * A side whose `runs` is null does not answer.
+ */
+async function pairWorld(page: Page, over: Record<string, unknown> = {}) {
+  const world = {
+    row: pair({
+      name: '1층 관제',
+      main_install_id: MAIN,
+      backup_install_id: BACKUP,
+      used_by: [{ id: LINE, name: '라인 A' }],
+      ...over,
+    }) as Record<string, unknown>,
+    runs: {
+      main: { phase: 'serving', pair_settings: ALONE } as object | null,
+      backup: { phase: 'serving', pair_settings: ALONE } as object | null,
+    },
+    state: { [MAIN]: 'Running', [BACKUP]: 'Running' } as Record<string, string>,
+    saved: [] as unknown[],
+    controls: [] as string[],
+  };
+  const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-methods': 'GET, OPTIONS',
+  };
+  await page.route('**/api/v1/fleet-pairs', (route) => route.fulfill(json([world.row])));
+  await page.route('**/api/v1/fleet-pairs/*', (route) => route.fulfill(json(world.row)));
+  await page.route('**/api/v1/fleet-pairs/*/settings', (route) => {
+    const settings = route.request().postDataJSON() as unknown;
+    world.saved.push(settings);
+    world.row = { ...world.row, settings, main_awaits_install: true, backup_awaits_install: true };
+    return route.fulfill(json(world.row));
+  });
+  await page.route(`**/api/v1/solutions/${LINE}/fleet-console`, (route) =>
+    route.fulfill(json({ urls: ['ws://fleet-1a.test:8081/ws', 'ws://fleet-1b.test:8081/ws'] })),
+  );
+  for (const [host, side] of [['fleet-1a', 'main'], ['fleet-1b', 'backup']] as const) {
+    await page.route(`http://${host}.test:8081/status`, (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const answer = world.runs[side];
+      return answer ? route.fulfill({ ...json(answer), headers: cors }) : route.abort('connectionrefused');
+    });
+  }
+  await page.route('**/api/v1/sw-instances/*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()!;
+    if (!(id in world.state)) return route.fallback();
+    return route.fulfill(json({ id, state: world.state[id], host_name: id === MAIN ? 'fleet-1a' : 'fleet-1b', package_id: 'pkg' }));
+  });
+  await page.route('**/api/v1/sw-instances/*/control', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    world.controls.push(`${(route.request().postDataJSON() as { verb: string }).verb} ${id}`);
+    world.state[id] = 'Stopped';
+    world.runs[id === MAIN ? 'main' : 'backup'] = null;
+    return route.fulfill(json({ id, state: 'Stopped' }));
+  });
+  await page.goto('/fleet-pairs');
+  await page.getByRole('row').filter({ hasText: '1층 관제' }).click();
+  return world;
+}
+
+test('failover settings - saved beside what each fleet runs on, and turning it on names the order and its risk', async ({ page }) => {
+  const world = await pairWorld(page);
+  const detail = page.locator('[data-fleet-pair-detail]');
+  const cell = (row: string, side: 'main' | 'backup') =>
+    detail.locator(`[data-pair-setting="${row}"] [data-pair-setting-runs="${side}"]`);
+
+  // Two fleets that each run alone answer as active: said before anything else.
+  await expect(detail.locator('[data-pair-both-active]')).toContainText('둘이 함께 로봇을 몰 수 있습니다');
+  await expect(cell('ha', 'main')).toHaveText('끔');
+  world.runs.backup = null;
+  await expect(cell('ha', 'backup')).toHaveText('모름', { timeout: 15_000 });
+  await expect(detail).toContainText('저장한 적이 없어');
+
+  // Nothing is chosen for a pair never saved, and a save without a choice writes nothing.
+  await detail.getByRole('button', { name: '편집' }).click();
+  await expect(detail.locator('[data-pair-settings-later]')).toContainText('설치할 때 적용됩니다');
+  await expect(page.getByRole('textbox', { name: '넘겨받기까지의 시간' })).toHaveCount(0);
+  await page.getByRole('combobox', { name: '자동 전환' }).click();
+  await page.getByRole('option', { name: '관제가 스스로' }).click();
+  const lease = page.getByRole('textbox', { name: '넘겨받기까지의 시간' });
+  await expect(lease).toHaveValue('10');
+  await lease.fill('3');
+  await page.getByRole('button', { name: '저장' }).click();
+  await expect(detail.getByRole('alert')).toContainText('5초에서 300초 사이');
+  expect(world.saved).toEqual([]);
+  await lease.fill('10');
+  await page.getByRole('button', { name: '저장' }).click();
+  await expect(lease).toHaveCount(0);
+  expect(world.saved).toEqual([ON]);
+
+  // Saved is not applied: the values differ and one order stands, its risk said before it is begun.
+  const rollout = detail.locator('[data-pair-rollout]');
+  await expect(rollout).toHaveAttribute('data-pair-rollout', 'stopBoth');
+  await expect(rollout.locator('[data-pair-rollout-risk]')).toContainText('백업이 넘겨받지 않으며');
+  await expect(cell('ha', 'main').locator('[data-pair-differs]')).toBeVisible();
+  await expect(cell('lease', 'main').locator('[data-pair-differs]')).toHaveCount(0);
+  await expect(rollout.locator('[data-pair-step]')).toHaveText([/두 관제 정지: fleet-1b, fleet-1a/, /fleet-1a에 관제 설치/, /fleet-1b에 관제 설치/]);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pair-rollout.png` });
+
+  // Each stop is asked about, and the step is done once both are stopped.
+  for (const [host, id] of [['fleet-1b', BACKUP], ['fleet-1a', MAIN]]) {
+    await rollout.getByRole('button', { name: `${host} 정지` }).click();
+    const question = page.getByRole('dialog');
+    await expect(question).toContainText('로봇이 멈춥니다');
+    if (id === BACKUP) {
+      await question.getByRole('button', { name: '취소' }).click();
+      expect(world.controls).toEqual([]);
+      await rollout.getByRole('button', { name: `${host} 정지` }).click();
+    }
+    await question.getByRole('button', { name: '정지', exact: true }).click();
+    await expect(question).toHaveCount(0);
+  }
+  expect(world.controls).toEqual([`Stop ${BACKUP}`, `Stop ${MAIN}`]);
+  await expect(rollout.locator('[data-pair-step="stop"]')).toHaveAttribute('data-done', 'true', { timeout: 15_000 });
+
+  // Installed on both and running on it: only then is it said to be applied.
+  world.row = { ...world.row, main_awaits_install: false, main_sent: ON };
+  world.runs.main = { phase: 'serving', pair_settings: ON };
+  await expect(rollout.locator('[data-pair-step="install"]').first()).toHaveAttribute('data-done', 'true', { timeout: 15_000 });
+  world.row = { ...world.row, backup_awaits_install: false, backup_sent: ON };
+  await expect(rollout).toHaveCount(0, { timeout: 15_000 });
+  await expect(detail.locator('[data-pair-untold]')).toBeVisible();
+  world.runs.backup = { phase: 'standby', pair_settings: ON };
+  await expect(detail.locator('[data-pair-applied]')).toBeVisible({ timeout: 15_000 });
+  await expect(detail.locator('[data-pair-side="main"] [data-pair-role]')).toHaveText('활성');
+  await expect(detail.locator('[data-pair-side="backup"] [data-pair-role]')).toHaveText('대기');
+});
+
+test('failover settings - turning it off stops the standby, and a fleet that dropped the settings is named', async ({ page }) => {
+  const world = await pairWorld(page, { settings: { ...ON, ha: 'off' }, main_awaits_install: true, backup_awaits_install: true });
+  world.runs.main = { phase: 'standby', pair_settings: ON };
+  world.runs.backup = { phase: 'serving', pair_settings: ON };
+  const detail = page.locator('[data-fleet-pair-detail]');
+  const rollout = detail.locator('[data-pair-rollout="turnOff"]');
+  await expect(rollout.locator('[data-pair-step]')).toHaveText(
+    [/대기 관제 정지: fleet-1a/, /fleet-1b에 관제 설치/, /fleet-1a의 관제는 정지한 채로 두기/],
+    { timeout: 15_000 },
+  );
+  await expect(rollout.locator('[data-pair-rollout-risk]')).toContainText('넘겨받을 쪽이 없습니다');
+  // The step's way goes to that install on the software screen.
+  await expect(rollout.getByRole('link', { name: '설치 화면' })).toHaveAttribute('href', '/master/sw-packages');
+
+  // An agent too old installs without passing the settings on: the install counts as sent, the fleet runs on.
+  world.row = { ...world.row, settings: ON, main_awaits_install: false, backup_awaits_install: false, main_sent: ON, backup_sent: ON };
+  world.runs.main = { phase: 'standby', pair_settings: { ...ON, lease_ttl_secs: 30 } };
+  await expect(detail.locator('[data-pair-ignored]')).toContainText('fleet-1a의 관제가 저장한 값과 다르게 돕니다', { timeout: 15_000 });
+  await expect(rollout).toHaveCount(0);
+
+  // Only the lease length changed: nothing has to stop. On a database each, the pair does not fail over
+  // meanwhile, and that is said; on a shared one it does.
+  const inTurn = detail.locator('[data-pair-rollout="inTurn"]');
+  const each = { ...ON, ha_db: 'replicated' };
+  world.runs.main = { phase: 'standby', pair_settings: each };
+  world.runs.backup = { phase: 'serving', pair_settings: each };
+  world.row = { ...world.row, settings: { ...each, lease_ttl_secs: 20 }, main_awaits_install: true, backup_awaits_install: true };
+  await expect(inTurn.locator('[data-pair-step]')).toHaveText([/fleet-1a에 관제 설치/, /fleet-1b에 관제 설치/], { timeout: 15_000 });
+  await expect(inTurn.locator('[data-pair-rollout-risk]')).toContainText('백업이 넘겨받지 않으며');
+  world.runs.main = { phase: 'standby', pair_settings: ON };
+  world.runs.backup = { phase: 'serving', pair_settings: ON };
+  world.row = { ...world.row, settings: { ...ON, lease_ttl_secs: 20 } };
+  await expect(inTurn.locator('[data-pair-rollout-risk]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(inTurn).toBeVisible();
 });

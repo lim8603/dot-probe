@@ -61,6 +61,9 @@ import { fs } from '../../theme/tokens';
 import { MONO_FONT } from '../../theme/theme';
 import { formatDateTime } from '../../lib/dateFormat';
 import SwAutostartSection from './SwAutostartSection';
+import StopFleetDialog from './StopFleetDialog';
+import { pairedFleetOf, usePairedFleets } from './usePairedFleets';
+import { otherFleetOf, type OtherFleet } from '../settings/pairSettings';
 import {
   draftOf,
   draftOverride,
@@ -158,7 +161,10 @@ export default function SwInstancesPanel({
   const { organizations } = useOrganizations();
 
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string; other?: OtherFleet | null } | null>(null);
+  const [paired, readPairedAgain] = usePairedFleets();
+  /** The fleet of a pair whose stop is being asked about. */
+  const [stopping, setStopping] = useState<OtherFleet | null>(null);
   const [install, setInstall] = useState<InstallDraft | null>(null);
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
   const [restartEdit, setRestartEdit] = useState<SwRestartPolicy | null>(null);
@@ -254,21 +260,26 @@ export default function SwInstancesPanel({
    *
    * The success text arrives already translated: passing a key would bypass the typed i18n key
    * check and let a typo survive until runtime.
+   *
+   * A refusal because the pair's other fleet has to stop first carries that fleet, so its stop is
+   * offered beside the words.
    */
   const run = useCallback(
-    (path: string, body: unknown, successText: string) => {
+    (path: string, body: unknown, successText: string, onDone?: () => void) => {
       setBusy(true);
       setNotice(null);
       void apiClient
         .post<SwInstance>(path, body)
         .then(() => {
           setNotice({ tone: 'success', text: successText });
+          onDone?.();
           refresh();
+          readPairedAgain();
         })
-        .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
+        .catch((e: Error) => setNotice({ tone: 'error', text: e.message, other: otherFleetOf(e) }))
         .finally(() => setBusy(false));
     },
-    [refresh],
+    [refresh, readPairedAgain],
   );
 
   const state = asInstanceState(selected?.state);
@@ -318,6 +329,8 @@ export default function SwInstancesPanel({
     setAutostartEdit(null);
   }
   const gate: SwOpsGate = opsGate(state);
+  /** The fleet of a pair the open install form would start again. */
+  const restarts = selected && install ? pairedFleetOf(paired, selected, install.packageId) : null;
   // Only the agent (supervisor) row offers installing a new package; other rows offer "update" there instead.
   const isAgentRow = !!selected?.agent_id;
   // Force stop passes three gates: role (`canForceStop` decides whether the button is drawn at
@@ -722,6 +735,19 @@ export default function SwInstancesPanel({
                     onClose={() => setNotice(null)}
                   >
                     {notice.text}
+                    {notice.other && canOperate && (
+                      <Box sx={{ mt: 1 }}>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          data-stop-other-fleet
+                          onClick={() => setStopping(notice.other ?? null)}
+                        >
+                          {t('fleetPairs.installing.stopOther', { other: notice.other.host })}
+                        </Button>
+                      </Box>
+                    )}
                   </Alert>
                 )}
 
@@ -780,7 +806,12 @@ export default function SwInstancesPanel({
                     state === 'CrashLoop' ? 'primary' : 'inherit',
                   )}
                   {/* Stop is reversible; red is reserved for force stop. */}
-                  {opButton('stop', t('software.ops.stop'), gate.stop, () => runVerb('Stop'))}
+                  {opButton('stop', t('software.ops.stop'), gate.stop, () => {
+                    // The other fleet of a pair may or may not take over, so its stop is asked about.
+                    if (paired.some((fleet) => fleet.installId === selected.id)) {
+                      setStopping({ host: selected.host_name, installId: selected.id });
+                    } else runVerb('Stop');
+                  })}
                   {opButton('update', t('software.ops.update'), gate.update, () =>
                     setInstall({
                       lockedPackage: true,
@@ -847,6 +878,25 @@ export default function SwInstancesPanel({
                   </DialogActions>
                 </Dialog>
 
+                {stopping && (
+                  <StopFleetDialog
+                    host={stopping.host}
+                    installId={stopping.installId}
+                    onStopped={() => {
+                      setNotice({
+                        tone: 'success',
+                        text:
+                          stopping.installId === selected.id
+                            ? t('software.ops.requested.Stop')
+                            : t('fleetPairs.installing.stopped', { other: stopping.host }),
+                      });
+                      refresh();
+                      readPairedAgain();
+                    }}
+                    onClose={() => setStopping(null)}
+                  />
+                )}
+
                 {install && (
                   <Stack
                     spacing={1.5}
@@ -858,6 +908,12 @@ export default function SwInstancesPanel({
                       borderRadius: 1.25,
                     }}
                   >
+                    {restarts && (
+                      <Alert severity="warning" data-install-restarts>
+                        {t('fleetPairs.installing.restarts', { host: restarts.host })}
+                        {restarts.awaits && ` ${t('fleetPairs.installing.carries')}`}
+                      </Alert>
+                    )}
                     <Stack direction="row" spacing={1.25} sx={{ flexWrap: 'wrap', gap: 1.25 }}>
                       <PickField
                         value={install.packageId}
@@ -885,8 +941,9 @@ export default function SwInstancesPanel({
                             `/sw-instances/${selected.id}/install`,
                             { package_id: install.packageId, version: install.version },
                             t('software.ops.installed'),
+                            // A refused one keeps its form: it is pressed again once the other fleet stops.
+                            () => setInstall(null),
                           );
-                          setInstall(null);
                         }}
                       >
                         {t('software.ops.installGo')}
