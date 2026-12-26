@@ -5,7 +5,8 @@ use super::super::tests::{
 };
 use super::super::traffic::tests::mid_link;
 use super::*;
-use probe_fleet_interface::ReleaseHeld;
+use crate::node_pairs::Footprint;
+use probe_fleet_interface::{ReleaseHeld, TaskBinding, TaskSpec};
 
 /// A robot the shadow pauses is recorded waiting on the link it drives next
 /// only by its word for its route's own task: a robot still reporting another
@@ -108,6 +109,95 @@ fn no_robot_is_let_on_before_the_link_stretch_table_is_in() {
         drop(worked_out);
         assert_eq!(release_grew(&tick(&mut core, &inputs), a), free);
     }
+}
+
+/// What `footprint` is 3 m long, as a model that joins later may be.
+fn long(footprint: Option<Footprint>) -> Option<Footprint> {
+    footprint.map(|footprint| Footprint {
+        length_m: 3.0,
+        ..footprint
+    })
+}
+
+/// A robot of an outline the table is not for keeps the others where they are as long as it
+/// is on the floor, those of an outline it is for among them. Gone from there, or with the
+/// table for it in, they go on.
+#[test]
+fn no_robot_is_let_on_while_one_the_table_is_not_for_is_on_the_floor() {
+    for size in [true, false] {
+        for taken_off in [true, false] {
+            let case = format!("its size known: {size}, taken off: {taken_off}");
+            let (mut core, [a, b], mut inputs) = crossing(-1.8, true);
+            inputs[1].footprint = long(inputs[1].footprint);
+            let joined = inputs.pop().expect("the other");
+            if !size {
+                inputs[0].footprint = None;
+            }
+            core.refresh_node_pairs(&inputs);
+            let worked_out = core.link_stretches_worked_out_again();
+            inputs.push(joined);
+            for _ in 0..3 {
+                assert!(!release_grew(&tick(&mut core, &inputs), a), "{case}");
+            }
+            if taken_off {
+                inputs.pop();
+                assert!(release_grew(&tick(&mut core, &inputs), a), "{case}");
+            } else {
+                drop(worked_out);
+                assert!(!release_grew(&tick(&mut core, &inputs), a), "{case}");
+                assert_eq!(core.node_waits[&a].holders, [b], "{case}");
+            }
+        }
+    }
+}
+
+/// A robot paused for another stays paused while one the table is not for is on the floor:
+/// that one may stand on its way as the other leaves it.
+#[test]
+fn a_robot_stays_paused_while_one_the_table_is_not_for_is_on_the_floor() {
+    let (mut core, [_, b], mut inputs) = standing_across(-1.8);
+    inputs[0].position = (10.0, 0.0);
+    assert!(sent_to(&tick(&mut core, &inputs), b, &Interrupt::Pause));
+    inputs[1].paused = true;
+    inputs[1].drive.speed = 0.0;
+    let worked_out = core.link_stretches_worked_out_again();
+    inputs[0].position = (16.0, 0.0);
+    inputs.push(RobotInput {
+        footprint: long(inputs[0].footprint),
+        ..input(Uuid::new_v4(), 8.2, 0.0, false)
+    });
+    for _ in 0..3 {
+        let d = tick(&mut core, &inputs);
+        assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+    }
+    drop(worked_out);
+    let d = tick(&mut core, &inputs);
+    assert!(!sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+    inputs.pop();
+    let d = tick(&mut core, &inputs);
+    assert!(sent_to(&d, b, &Interrupt::Resume), "{:?}", d.interrupts);
+}
+
+/// A table that comes in after traffic has read where the robots are is not judged by before
+/// they are read by it: a robot sent off in between would pass others as if none were there.
+#[test]
+fn a_robot_sent_as_the_link_stretch_table_comes_in_is_let_on_by_no_table() {
+    let (mut core, [a, _], mut inputs) = crossing(-1.0, true);
+    core.clear_route(a);
+    core.wait_moves.remove(&a);
+    inputs[0] = RobotInput {
+        footprint: inputs[0].footprint,
+        handover: inputs[0].handover.clone(),
+        ..input(a, 0.0, 0.0, true)
+    };
+    let (table, worked_out) = crate::drive_shadow::ShadowTable::in_the_works();
+    core.world.as_mut().expect("a world").shadow = table;
+    core.gate_traffic(&inputs);
+    drop(worked_out);
+    let spec = TaskSpec::new(Uuid::new_v4(), "navigate").with_target(TaskBinding::node("A1"));
+    let (sent, unsent) = core.try_plan_route(a, spec, &inputs);
+    assert!(unsent.is_none());
+    assert_eq!(sent.released_until, Some(0));
 }
 
 /// Nor is it sent off then along the rest of a link, which it would drive whole. From a

@@ -892,14 +892,35 @@ impl NodeHolds {
     /// `robot` holds the link `from` → `to`, which it drives, and the nodes off
     /// it its way reaches, against the robots it would interfere with there.
     fn take_link(&mut self, from: &str, to: &str, robot: Uuid) {
-        let link = (from.to_owned(), to.to_owned());
+        self.take_beside(&(from.to_owned(), to.to_owned()), robot, |_| true);
+    }
+
+    /// `robot` holds the nodes off `link` that `reached` says its way reaches.
+    fn take_beside(
+        &mut self,
+        link: &LinkKey,
+        robot: Uuid,
+        reached: impl Fn(&crate::node_pairs::LinkPartner) -> bool,
+    ) {
         let partners = Arc::clone(&self.link_partners);
-        for partner in partners.get(&link).into_iter().flatten() {
+        let partners = partners.get(link).into_iter().flatten();
+        for partner in partners.filter(|partner| reached(partner)) {
             let beside = self.beside_links.entry(partner.node.clone()).or_default();
-            if !beside.iter().any(|(r, l)| *r == robot && *l == link) {
+            if !beside.iter().any(|(r, l)| *r == robot && l == link) {
                 beside.push((robot, link.clone()));
             }
         }
+    }
+
+    /// Takes for `robot` the nodes off the link of `way` that it reaches on `way`, the rest of
+    /// that link it drives to its route's first node: one it has passed is not in its way.
+    /// The lane of that link needs no taking, as the robot holds the node it leaves it by.
+    pub(super) fn take_way_onto(&mut self, way: &Place, robot: Uuid) {
+        let own = self.outlines.get(&robot).copied();
+        let along_m = (way.from_m, way.to_m);
+        self.take_beside(&way.link, robot, |partner| {
+            partner.within(own, None, along_m)
+        });
     }
 
     /// The robots other than `robot` on the nodes off the link `from` → `to`

@@ -4361,6 +4361,13 @@ impl FleetRuntime {
             .or_else(|| self.core.place_kept(robot).filter(|_| self.is_named(robot)))
     }
 
+    /// Has the link stretch table in force be worked out again for as long as what is
+    /// returned is kept.
+    #[cfg(test)]
+    pub(crate) fn link_stretches_worked_out_again(&mut self) -> impl Sized + use<> {
+        self.core.link_stretches_worked_out_again()
+    }
+
     /// What the fleet makes of where the robot of `snapshot` says it is. One that has given
     /// no place since a restart may still be where it said it was before that, whether that
     /// was believed or not.

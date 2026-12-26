@@ -82,6 +82,7 @@ mod scenes_estop;
 mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;
+mod scenes_overlap;
 mod scenes_places;
 mod scenes_refused;
 mod scenes_rejoin;
@@ -240,6 +241,8 @@ struct Bench {
     orders: BTreeMap<String, Option<OrderStatusReport>>,
     /// By order: the robots that could do it, or the one it names.
     could_do: HashMap<String, Vec<Uuid>>,
+    /// The robots on the floor that the solution has not named yet (see [`Self::join`]).
+    yet_to_join: BTreeSet<Uuid>,
     /// The orders the upstream withdrew, but for those last refused.
     withdrawn: BTreeSet<String>,
     /// The last the upstream asked to withdraw each order by, and how many times it has
@@ -301,6 +304,7 @@ impl Bench {
             next_tick: tokio::time::Instant::now(),
             orders: BTreeMap::new(),
             could_do: HashMap::new(),
+            yet_to_join: BTreeSet::new(),
             withdrawn: BTreeSet::new(),
             asked: BTreeMap::new(),
             requests: 0,
@@ -347,8 +351,7 @@ impl Bench {
         self.tick().await;
 
         self.fleet().ready_for_service().expect("takes a solution");
-        let roster = self.robots.iter().map(|r| r.declaration()).collect();
-        self.fleet().apply_robot_roster(SOLUTION, roster, None);
+        self.name_robots();
         self.tick().await;
         let mut world = self.site.world();
         for (id, at) in &self.chargers {
@@ -358,19 +361,7 @@ impl Bench {
         world.parts.zones.clone_from(&self.zones);
         self.fleet().install_world(world);
         self.tick().await;
-        tokio::time::sleep(OFF_THE_TICK).await;
-        let mut asked = self.fleet().unconnected_channels();
-        asked.sort_by_key(|asked| asked.robot_id);
-        for asked in asked {
-            let layouts = self.fleet().bundle_shelf();
-            let robot = self.robots.iter().find(|r| r.id() == asked.robot_id);
-            let port = robot.expect("a robot of the roster").open(layouts);
-            let port = Box::new(WatchedPort::new(port, &self.witness));
-            let session = RobotSession::new(port)
-                .with_serial_number(asked.serial_number)
-                .with_first_place_checked();
-            self.fleet().register_robot(session);
-        }
+        self.connect_robots().await;
         self.tick().await;
         let policy = AppliedPolicy::read(self.site.policy).expect("a policy");
         assert!(policy.ignored.is_empty(), "{:?}", policy.ignored);
@@ -383,6 +374,40 @@ impl Bench {
             let latch = self.fleet().estop_latch();
             latch.restore(stops);
             latch.mark_read();
+        }
+    }
+
+    /// Hands the fleet the roster of the solution.
+    fn name_robots(&mut self) {
+        let robots = self.robots.iter();
+        let named = robots.filter(|robot| !self.yet_to_join.contains(&robot.id()));
+        let roster = named.map(|robot| robot.declaration()).collect();
+        self.fleet().apply_robot_roster(SOLUTION, roster, None);
+    }
+
+    /// The solution names `robot`, which stood on the floor unnamed.
+    async fn join(&mut self, robot: Uuid) {
+        self.log.note(&format!("--- robot {robot} joins"));
+        assert!(self.yet_to_join.remove(&robot), "it was named before");
+        self.name_robots();
+        self.tick().await;
+        self.connect_robots().await;
+    }
+
+    /// Opens the channel of each robot of the roster that has none.
+    async fn connect_robots(&mut self) {
+        tokio::time::sleep(OFF_THE_TICK).await;
+        let mut asked = self.fleet().unconnected_channels();
+        asked.sort_by_key(|asked| asked.robot_id);
+        for asked in asked {
+            let layouts = self.fleet().bundle_shelf();
+            let robot = self.robots.iter().find(|r| r.id() == asked.robot_id);
+            let port = robot.expect("a robot of the roster").open(layouts);
+            let port = Box::new(WatchedPort::new(port, &self.witness));
+            let session = RobotSession::new(port)
+                .with_serial_number(asked.serial_number)
+                .with_first_place_checked();
+            self.fleet().register_robot(session);
         }
     }
 
