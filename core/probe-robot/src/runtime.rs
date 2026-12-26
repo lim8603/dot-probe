@@ -314,6 +314,31 @@ pub(crate) enum ResetPhase {
     Requested,
 }
 
+/// How a person moves the robot off its path, as its wheels read it: less is the
+/// wheels' own rest, not a move.
+const MOVED_M: f64 = 0.01;
+const MOVED_RAD: f64 = 0.01;
+
+/// What people did with the robot since its operating switch left automatic.
+#[derive(Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact, and more than one may hold at once"
+)]
+struct Hands {
+    /// The switch left automatic on the path the robot holds, which is not judged
+    /// until it is back: a person moves the robot as they like.
+    away: bool,
+    /// Where the robot first stood since, `(x, y, theta)`; `None` while it slows.
+    stood: Option<(f64, f64, f64)>,
+    /// A person moved the robot on the path it holds, and it drives on from there.
+    moved: bool,
+    /// The robot stands off the path it holds and waits for another.
+    off_path: bool,
+    /// People took the robot over, and it has not been back on automatic since.
+    taken_over: bool,
+}
+
 /// Who holds the robot still on its path. Each lets go of its own hold only.
 #[derive(Debug, Clone, Copy, Default)]
 struct Holds {
@@ -368,6 +393,9 @@ pub struct RobotRuntime {
     /// The task whose path the follower holds: kept once the path is driven, so
     /// its end stays readable until the next path starts.
     path_task_id: Option<Uuid>,
+    /// Where the robot stood as it took its path, `(x, y)`.
+    path_from: (f64, f64),
+    hands: Hands,
     /// The task last sent to start, taken or refused, which a cancel that finds
     /// none held names.
     last_sent: Option<Uuid>,
@@ -547,6 +575,8 @@ impl RobotRuntime {
             cancel_when_still: None,
             last_sent: None,
             path_task_id: None,
+            path_from: (0.0, 0.0),
+            hands: Hands::default(),
             early_release: None,
             fleet_cap: (0, None),
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
@@ -617,6 +647,16 @@ impl RobotRuntime {
         self.path_task_id
             .filter(|_| held)
             .map(|task| (task, follower.leg_index()))
+    }
+
+    /// Whether the robot holds its task but stands off the path it was given for it,
+    /// moved there by a person: it stands until it is given another path, is put back
+    /// on the one it holds, or its task ends. Judged as the operating switch comes
+    /// back to automatic and as more of the path is released, not while a person has
+    /// the robot. See ADR-018.
+    #[must_use]
+    pub fn awaits_route(&self) -> bool {
+        self.hands.off_path && self.current_task_id.is_some()
     }
 
     /// Whether a pausing alarm holds the robot still, counting its resume hold.
@@ -1159,6 +1199,9 @@ impl RobotRuntime {
     /// made by a person's hand on the operating switch, read by its device or set by the
     /// software switch of a robot without one.
     ///
+    /// Back on automatic from people's hands, the robot warns before it next sets off,
+    /// however briefly it stood: whoever turned the switch stands beside it.
+    ///
     /// Never refuses. Refusing would mean software overriding a key a person turned.
     pub fn set_mode(&mut self, mode: RobotModeState) {
         if self.mode == mode {
@@ -1166,6 +1209,10 @@ impl RobotRuntime {
         }
         let from = self.mode;
         self.mode = mode;
+        self.hands.taken_over |= mode.is_taken_over();
+        if mode.is_automatic() && std::mem::take(&mut self.hands.taken_over) {
+            self.start_warning.warn_next();
+        }
         self.pending_events
             .push(RuntimeEvent::ModeChanged { from, to: mode });
     }
@@ -1243,6 +1290,11 @@ impl RobotRuntime {
         self.shaper.stop();
         // The motion a field stop resumes belongs to the path it was driven on.
         self.path_command = None;
+        self.hands = Hands {
+            taken_over: self.hands.taken_over,
+            ..Hands::default()
+        };
+        self.path_from = (self.odometry.x(), self.odometry.y());
         let previous = self.path_follower.replace_waypoints(waypoints);
         self.path_follower.set_released(released);
         self.current_task_id = Some(task_id);
@@ -1259,6 +1311,8 @@ impl RobotRuntime {
     pub fn release_path(&mut self, task_id: Uuid, count: usize) {
         if self.path_task_id == Some(task_id) {
             self.path_follower.release_to(count);
+            // Moved ahead along its path, the robot may stand on what is released now.
+            self.hands.away |= self.hands.off_path;
             return;
         }
         self.early_release = Some(match self.early_release {
@@ -2140,17 +2194,53 @@ impl RobotRuntime {
     }
 
     /// Whether the robot slows to a stand on its path at its deceleration, short of
-    /// a safety pause: the operating switch is off automatic, the fleet or its own
-    /// work holds it, or a cancel waits for it to stand.
+    /// a safety pause: the operating switch is off automatic, a person moved it off the
+    /// path, the fleet or its own work holds it, or a cancel waits for it to stand.
     fn slows_to_stand(&self) -> bool {
         !self.mode.is_automatic()
+            || self.hands.off_path
             || self.holds.fleet
             || self.holds.work
             || self.cancel_when_still.is_some()
     }
 
+    /// Judges where a person left the robot, once it is back on automatic, or as more
+    /// of the path it was moved off is released: on its path, or off it to wait for
+    /// another. Returns whether the path is the robot's to drive this tick; off
+    /// automatic it never is, and is judged in no way.
+    fn has_path_back(&mut self) -> bool {
+        let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
+        if !self.mode.is_automatic() {
+            self.hands.away = true;
+            if self.current_velocity.is_stopped() {
+                self.hands.stood.get_or_insert((x, y, theta));
+            }
+            return false;
+        }
+        if std::mem::take(&mut self.hands.away) {
+            let moved = self.hands.off_path
+                || self.hands.stood.is_some_and(|(sx, sy, st)| {
+                    (x - sx).hypot(y - sy) > MOVED_M
+                        || crate::kinematics::delta_theta(st, theta).abs() > MOVED_RAD
+                });
+            self.hands.stood = None;
+            self.hands.off_path =
+                !self
+                    .path_follower
+                    .take_up_again((x, y, theta), self.path_from, moved);
+            self.hands.moved |= moved;
+            if moved {
+                // The motion a field stop resumes, or a cancel finishes a turn of, is
+                // not from here.
+                self.path_command = None;
+            }
+        }
+        !self.hands.off_path
+    }
+
     /// Advances along the path and ends the task once it is complete, or at a leg
-    /// the robot found it cannot drive. Returns whether the task ended.
+    /// the robot found it cannot drive. Returns whether the task ended. A path a
+    /// person has the robot off is not judged ([`Self::has_path_back`]).
     fn step_path(&mut self) -> bool {
         let velocity = self.current_velocity;
         let stands = velocity.linear.hypot(velocity.lateral) < 1e-9;
@@ -2158,7 +2248,9 @@ impl RobotRuntime {
         if self.cancel_after_turn.is_some() {
             // A cancel waits only for the turn: no leg is taken up meanwhile.
             let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
-            if self.path_follower.turn_finished(x, y, theta) {
+            // Off automatic the turn is a person's to finish.
+            let by_hand = !self.mode.is_automatic() && velocity.is_stopped();
+            if by_hand || self.path_follower.turn_finished(x, y, theta) {
                 self.drop_task();
                 return true;
             }
@@ -2173,6 +2265,9 @@ impl RobotRuntime {
             }
             return false;
         }
+        if !self.has_path_back() {
+            return false;
+        }
         self.path_follower.advance_if_arrived(
             self.odometry.x(),
             self.odometry.y(),
@@ -2180,6 +2275,12 @@ impl RobotRuntime {
         );
         if self.work_stage == Some(WorkStage::Undocking) && self.path_follower.leg_index() > 0 {
             self.work_stage = None;
+        }
+        // Driving on from where a person left it, too near a node to close on the line
+        // by it, the robot is off its path no less than one left farther aside.
+        if self.hands.moved && self.path_follower.forgive_aside() {
+            self.hands.off_path = true;
+            return false;
         }
         let event = if let Some(fault) = self.path_follower.fault() {
             let retried = fault.fault == crate::path_follower::LegFault::Missed
@@ -3123,6 +3224,34 @@ mod tests {
         );
         let moved = (rt.odometry.x() - x).hypot(rt.odometry.y() - y);
         assert!(moved < 1e-6, "stood where it turned, moved {moved} m");
+    }
+
+    /// Turned to manual mid-turn, the robot does not finish the turn: a cancel then, or
+    /// one that waited for it, ends the task once the robot stands.
+    #[test]
+    fn a_cancel_of_a_turn_a_person_took_over_does_not_wait_for_it() {
+        for cancelled_first in [true, false] {
+            let mut rt = make_runtime();
+            let task = turning(&mut rt);
+            if cancelled_first {
+                rt.cancel_task();
+            }
+            rt.set_mode(RobotModeState::Manual);
+            for _ in 0..200 {
+                rt.tick(20);
+            }
+            if !cancelled_first {
+                assert_eq!(rt.current_task(), Some(task), "kept off automatic");
+                rt.cancel_task();
+                assert!(cancelled(&rt.tick(20), task) || rt.current_task().is_none());
+            }
+            assert_eq!(
+                rt.current_task(),
+                None,
+                "cancelled first: {cancelled_first}"
+            );
+            assert_eq!(rt.run_state(), RobotRunState::Idle);
+        }
     }
 
     /// A robot under way at `speed` m/s along a straight path, and its task.

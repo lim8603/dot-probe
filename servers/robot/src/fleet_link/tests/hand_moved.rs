@@ -171,6 +171,23 @@ impl Robot {
         robot
     }
 
+    /// Takes the task again along `route`, as the fleet sends it on from where the
+    /// robot stands.
+    fn sent_again(&mut self, route: &[&str]) {
+        let msg = pb::DispatchRequest {
+            attempt: 3,
+            ..navigate(&task(1), MISSION, route, &row("f1").0)
+        };
+        let job = job(&mut self.link, &msg);
+        (self.run, self.path, self.ended) = (job.run, job.path_id, None);
+        for command in super::super::mqtt::path_commands(&job)
+            .into_iter()
+            .flatten()
+        {
+            self.command(command);
+        }
+    }
+
     fn command(&mut self, command: ControlCommand) {
         match command {
             ControlCommand::StartNavigation {
@@ -213,6 +230,10 @@ impl Robot {
                 RuntimeEvent::NavigationFailed { task_id, fault, .. } if task_id == self.path => {
                     self.faults.raise(WorkFault::of_leg(fault.fault).code());
                     let told = self.link.failed(self.run, PATH_FAILED, None, None);
+                    self.ended = told.map(|told| told.error);
+                }
+                RuntimeEvent::NavigationCancelled { task_id } if task_id == self.path => {
+                    let told = self.link.failed(self.run, CANCELLED, None, None);
                     self.ended = told.map(|told| told.error);
                 }
                 RuntimeEvent::NavigationDropped { task_id, .. } if task_id == self.path => {
@@ -311,6 +332,7 @@ impl Robot {
             localized: !self.lost,
             battery: None,
             path: self.runtime.path_progress(),
+            awaits_route: self.runtime.awaits_route(),
             ..DutySample::START
         };
         self.link.state(
@@ -365,6 +387,19 @@ fn holds_its_task(robot: &Robot, told: &str) {
     );
 }
 
+/// Checks that the robot, back on automatic for `ms`, stands with its task and asks
+/// the fleet for a route from there, with no alarm of its own for it.
+fn waits_for_a_route(robot: &mut Robot, ms: u64, told: &str) {
+    let back = robot.back_to_automatic(ms);
+    assert!(back.farthest_m < 1e-9, "{told}: {back:?}");
+    assert_eq!(back.warned_ms, 0, "{told}: it is not to set off");
+    let frame = robot.frame();
+    assert_eq!(frame.executing_task, task(1), "{told}");
+    assert_eq!(frame.awaits_route, Some(true), "{told}");
+    assert_eq!(robot.ended, None, "{told}");
+    assert!(robot.faults.is_empty(), "{told}: {:?}", robot.raised);
+}
+
 /// Whether the robot drove its route to the end, at `E`.
 fn reached_the_end(robot: &Robot) -> bool {
     robot.ended.as_deref() == Some("done")
@@ -372,11 +407,11 @@ fn reached_the_end(robot: &Robot) -> bool {
 }
 
 /// Turned to manual and back where it stands, the robot keeps its task and drives on
-/// along its path; after a long standstill it gives the start warning first.
+/// along its path, the start warning given first.
 #[test]
 fn a_robot_not_moved_drives_on_along_its_path() {
     for setting in [Setting::EMPTY, Setting::LADEN] {
-        for (stood_ms, warned_ms) in [(2_000, 0), (15_000, 2_000)] {
+        for stood_ms in [2_000, 15_000] {
             let told = format!("{setting:?}, stood {stood_ms} ms");
             let mut robot = Robot::under_way(setting);
             robot.take_over();
@@ -385,18 +420,18 @@ fn a_robot_not_moved_drives_on_along_its_path() {
 
             let back = robot.back_to_automatic(30_000);
             assert!(reached_the_end(&robot), "{told}: {:?}", robot.ended);
-            assert_eq!(back.warned_ms, warned_ms, "{told}");
+            assert_eq!(back.warned_ms, 2_000, "{told}");
             assert!(robot.raised.is_empty(), "{told}: {:?}", robot.raised);
         }
     }
 }
 
-/// Driven by hand along its path, ahead on its leg, past a node or back behind one,
-/// the robot keeps its task and drives on to the end.
+/// Driven by hand along its path, ahead on its leg, past a node or back a little, the
+/// robot keeps its task and drives on to the end.
 #[test]
 fn a_robot_moved_along_its_path_drives_on_from_there() {
     for setting in [Setting::EMPTY, Setting::LADEN] {
-        for metres in [0.6, 2.2, -0.3, -2.0] {
+        for metres in [0.6, 2.2, -0.3] {
             let told = format!("{setting:?}, pushed {metres} m");
             let mut robot = Robot::under_way(setting);
             robot.take_over();
@@ -456,8 +491,6 @@ fn a_robot_that_lost_its_pose_stands_on_automatic_until_it_is_found() {
 /// Turned on the spot by a person and faced along its path again, the robot stands
 /// where it stood: it keeps its task and drives on.
 #[test]
-#[ignore = "the path is watched on manual too: a person turning the robot past its \
-            model's heading limit raises PATH_DEVIATION and ends the task"]
 fn a_robot_turned_about_by_hand_keeps_its_task() {
     for setting in [Setting::EMPTY, Setting::LADEN] {
         let mut robot = Robot::under_way(setting);
@@ -473,8 +506,6 @@ fn a_robot_turned_about_by_hand_keeps_its_task() {
 /// Left facing off its path by a person, within its heading limit, the robot turns
 /// back on the spot before it drives: it runs no wider of its path than an arrival.
 #[test]
-#[ignore = "the leg counts as begun and the robot as faced along it: turned by hand, the \
-            robot drives off the way it faces, up to PATH_DEVIATION"]
 fn a_robot_left_facing_off_its_path_turns_back_before_it_drives() {
     for setting in [Setting::EMPTY, Setting::LADEN] {
         let mut robot = Robot::under_way(setting);
@@ -498,8 +529,6 @@ fn a_robot_left_facing_off_its_path_turns_back_before_it_drives() {
 /// the robot keeps its task and drives nowhere on the path it held: it waits for
 /// one from where it stands.
 #[test]
-#[ignore = "the path is watched on manual too: a person moving the robot off it raises \
-            PATH_DEVIATION, an emergency stop a person resets, and ends the task"]
 fn a_robot_moved_off_its_path_keeps_its_task_and_waits_for_a_new_one() {
     for setting in [Setting::EMPTY, Setting::LADEN] {
         for metres in [0.8, 5.0] {
@@ -512,9 +541,7 @@ fn a_robot_moved_off_its_path_keeps_its_task_and_waits_for_a_new_one() {
                 robot.lost = false;
                 holds_its_task(&robot, &told);
 
-                let back = robot.back_to_automatic(30_000);
-                assert!(back.farthest_m < 1e-9, "{told}: {back:?}");
-                assert_eq!(robot.frame().executing_task, task(1), "{told}");
+                waits_for_a_route(&mut robot, 30_000, &told);
             }
         }
     }
@@ -523,8 +550,6 @@ fn a_robot_moved_off_its_path_keeps_its_task_and_waits_for_a_new_one() {
 /// The same for a robot that stood at the end of what the fleet let it drive: the
 /// next release does not send it on along the path it was moved off.
 #[test]
-#[ignore = "a robot waiting for its release does not see that it was moved off its path; \
-            the release that comes raises PATH_DEVIATION and ends the task"]
 fn a_robot_moved_off_its_path_at_the_end_of_its_release_keeps_its_task() {
     for setting in [Setting::EMPTY, Setting::LADEN] {
         let setting = Setting {
@@ -534,22 +559,18 @@ fn a_robot_moved_off_its_path_at_the_end_of_its_release_keeps_its_task() {
         let mut robot = Robot::under_way(setting);
         robot.take_over();
         robot.push_aside(0.8);
-        holds_its_task(&robot, &format!("{setting:?}"));
-        robot.back_to_automatic(5_000);
-        assert_eq!(robot.frame().executing_task, task(1));
+        let told = format!("{setting:?}");
+        holds_its_task(&robot, &told);
+        waits_for_a_route(&mut robot, 5_000, &told);
 
         robot.runtime.release_path(robot.path, 5);
-        let back = robot.back_to_automatic(30_000);
-        assert_eq!(robot.ended, None, "raised {:?}", robot.raised);
-        assert!(back.farthest_m < 1e-9, "{back:?}");
+        waits_for_a_route(&mut robot, 30_000, &told);
     }
 }
 
 /// A robot a person has just driven gives the start warning before it sets off,
 /// however briefly it was away from automatic.
 #[test]
-#[ignore = "the start warning is given after a standstill of 10 s only, and a robot \
-            taken over for less sets off unwarned"]
 fn a_robot_moved_by_hand_warns_before_it_sets_off() {
     let mut robot = Robot::under_way(Setting::EMPTY);
     robot.take_over();
@@ -561,11 +582,149 @@ fn a_robot_moved_by_hand_warns_before_it_sets_off() {
 /// Driven by hand past its route's end, the robot has not done its task: the fleet
 /// would read it standing at a node it is metres past.
 #[test]
-#[ignore = "the path is advanced on manual too: a robot driven by hand past its last \
-            node completes the task there"]
 fn a_robot_pushed_past_its_routes_end_has_not_done_its_task() {
     let mut robot = Robot::under_way(Setting::EMPTY);
     robot.take_over();
     robot.push(8.0);
     assert_eq!(robot.ended, None, "at x {:.2} m, E at 8", robot.runtime.x());
+    waits_for_a_route(&mut robot, 30_000, "past the end");
+}
+
+/// Put back behind the node its leg starts at, the robot waits for a new route: the
+/// fleet gives the nodes a robot has passed to others.
+#[test]
+fn a_robot_put_back_on_a_leg_it_has_driven_waits_for_a_new_route() {
+    for setting in [Setting::EMPTY, Setting::LADEN] {
+        let mut robot = Robot::under_way(setting);
+        robot.take_over();
+        robot.push(-2.0);
+        holds_its_task(&robot, "put back");
+        waits_for_a_route(&mut robot, 30_000, "put back");
+    }
+}
+
+/// Put back on its path, the robot no longer waits for a new route and drives on.
+#[test]
+fn a_robot_put_back_on_its_path_drives_on() {
+    let mut robot = Robot::under_way(Setting::EMPTY);
+    robot.take_over();
+    robot.push_aside(0.8);
+    waits_for_a_route(&mut robot, 5_000, "moved off");
+
+    robot.take_over();
+    robot.push_aside(-0.8);
+    let back = robot.back_to_automatic(30_000);
+    assert!(reached_the_end(&robot), "{:?}", robot.ended);
+    assert_eq!(back.warned_ms, 2_000);
+    assert_eq!(robot.frame().awaits_route, Some(false));
+    assert!(robot.raised.is_empty(), "{:?}", robot.raised);
+}
+
+/// Moved ahead past what the fleet let it drive, the robot waits; once that much of
+/// its path is released, it stands on it and drives on.
+#[test]
+fn a_robot_moved_ahead_of_its_release_drives_on_once_it_is_released_there() {
+    let mut robot = Robot::under_way(Setting {
+        released: Some(1),
+        ..Setting::EMPTY
+    });
+    robot.take_over();
+    robot.push(2.2);
+    waits_for_a_route(&mut robot, 5_000, "past its release");
+
+    robot.runtime.release_path(robot.path, 5);
+    robot.back_to_automatic(30_000);
+    assert!(reached_the_end(&robot), "{:?}", robot.ended);
+}
+
+/// The fleet withdraws the task of a robot that waits for a route and sends it again
+/// from where the robot stands: the withdrawal ends at once, whatever the robot was
+/// doing as it was taken over, and the payload is aboard throughout.
+#[test]
+fn a_robot_waiting_for_a_route_gives_its_task_up_and_takes_it_again() {
+    for setting in [Setting::EMPTY, Setting::LADEN] {
+        let told = format!("{setting:?}");
+        let mut robot = Robot::under_way(setting);
+        robot.take_over();
+        robot.push_aside(0.8);
+        waits_for_a_route(&mut robot, 5_000, &told);
+        let load = robot.frame().load;
+        let limits = robot.runtime.drive_report().0.cloned();
+
+        robot.runtime.cancel_task();
+        robot.wait(TICK_MS);
+        assert_eq!(robot.ended.as_deref(), Some(CANCELLED), "{told}");
+        let frame = robot.frame();
+        assert_eq!(frame.awaits_route, Some(false), "{told}");
+        assert_eq!(frame.load, load, "{told}");
+        assert_eq!(robot.runtime.drive_report().0.cloned(), limits, "{told}");
+
+        robot.sent_again(&["C", "D", "E"]);
+        assert_eq!(robot.frame().executing_task, task(1), "{told}");
+        let back = robot.back_to_automatic(40_000);
+        assert!(reached_the_end(&robot), "{told}: {:?}", robot.ended);
+        assert_eq!(back.warned_ms, 2_000, "{told}: warned of the first start");
+        assert!(robot.raised.is_empty(), "{told}: {:?}", robot.raised);
+    }
+}
+
+/// The switch turned away and back again and again, the robot moved a little each
+/// time, or on the way still slowing: it warns, drives on, and ends its task once.
+#[test]
+fn a_switch_turned_back_and_forth_loses_nothing() {
+    for setting in [Setting::EMPTY, Setting::LADEN] {
+        for away_ms in [TICK_MS, 100, 1_000] {
+            let told = format!("{setting:?}, {away_ms} ms away");
+            let mut robot = Robot::under_way(setting);
+            for turn in 0..10 {
+                robot.mode = RobotModeState::Manual;
+                robot.wait(away_ms);
+                if robot.runtime.current_velocity().is_stopped() {
+                    robot.push(if turn % 2 == 0 { 0.1 } else { -0.05 });
+                }
+                robot.mode = RobotModeState::Automatic;
+                robot.wait(away_ms);
+                assert_eq!(robot.ended, None, "{told}");
+                assert_eq!(robot.frame().awaits_route, Some(false), "{told}");
+            }
+            robot.back_to_automatic(40_000);
+            assert!(reached_the_end(&robot), "{told}: {:?}", robot.ended);
+            assert!(robot.raised.is_empty(), "{told}: {:?}", robot.raised);
+        }
+    }
+}
+
+/// A robot started again while it waited holds no task and waits for no route: the
+/// path went with the runtime, and its last frame before says the work it had done.
+#[test]
+fn a_robot_started_again_while_it_waited_for_a_route_waits_for_none() {
+    let mut robot = Robot::under_way(Setting::LADEN);
+    robot.take_over();
+    robot.push_aside(0.8);
+    waits_for_a_route(&mut robot, 5_000, "moved off");
+
+    let mut again = link();
+    again.restore(&robot.link.kept());
+    let frame = frame(&again, idle_automatic(), &ActiveAlarms::NONE);
+    assert_eq!(frame.executing_task, "");
+    assert_eq!(frame.awaits_route, Some(false));
+}
+
+/// Left aside of its path too near the end to close on it by there, the robot has not
+/// done its task: it stands beside the node and waits for a route onto it.
+#[test]
+fn a_robot_that_ends_beside_its_last_node_waits_for_a_route_onto_it() {
+    let mut robot = Robot::under_way(Setting::EMPTY);
+    robot.take_over();
+    robot.push(3.9);
+    robot.push_aside(0.45);
+    robot.back_to_automatic(30_000);
+    assert_eq!(robot.ended, None, "at y {:.2} m", robot.runtime.y());
+    waits_for_a_route(&mut robot, 5_000, "beside the end");
+
+    robot.runtime.cancel_task();
+    robot.wait(TICK_MS);
+    robot.sent_again(&["E"]);
+    robot.back_to_automatic(30_000);
+    assert!(reached_the_end(&robot), "{:?}", robot.ended);
 }

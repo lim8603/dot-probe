@@ -186,6 +186,10 @@ pub struct MotionSample {
 /// state change events say when an axis moved and can be lost to a lagging subscriber;
 /// this says what holds now.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact the robot reports, and any may hold with any"
+)]
 pub struct DutySample {
     pub run: RobotRunState,
     pub fault: RobotFaultState,
@@ -213,6 +217,9 @@ pub struct DutySample {
     /// Where the robot's steering checks stand: the latest one's round, and what
     /// it found once it has.
     pub steer_check: probe_robot::steer_check::SteerCheckReport,
+    /// The robot holds `task` but a person moved it off the path it drives for it:
+    /// it stands and waits for another ([`RobotRuntime::awaits_route`]).
+    pub awaits_route: bool,
 }
 
 impl DutySample {
@@ -228,6 +235,7 @@ impl DutySample {
         battery: None,
         path: None,
         steer_check: probe_robot::steer_check::SteerCheckReport::NONE,
+        awaits_route: false,
     };
 }
 
@@ -1202,6 +1210,7 @@ fn publish_state(
         battery,
         path: runtime.path_progress(),
         steer_check: runtime.steer_check(),
+        awaits_route: runtime.awaits_route(),
     });
 }
 

@@ -235,6 +235,9 @@ pub struct Commands {
     /// A step timed out and the handshake ended with the robot still in the dock:
     /// raise `PIO_HALTED_IN_DOCK`.
     pub halted_in_dock: bool,
+    /// A person moved the robot off the way it drives at the equipment: raise
+    /// `PATH_DEVIATION`, which stops it where it is until a person resets it.
+    pub moved_off_way: bool,
     /// The charge contactor stays closed for want of the charger's output read off:
     /// raise `CHARGER_OUTPUT_NOT_OFF` while it does.
     pub charger_live: bool,
@@ -536,6 +539,14 @@ pub struct PortWork {
     departing: bool,
     /// A step of this handshake has timed out.
     timed_out: bool,
+    /// The drive under way ended with the robot moved off it, not yet reported for
+    /// the alarm.
+    moved_off_way: bool,
+    /// Where the robot stood as this work began, `(x, y)`, in front of the dock or in
+    /// it, or the entry node once it has driven out to it.
+    began: (f64, f64),
+    /// See [`Ended::turned_back`].
+    turned_back: bool,
     /// `None` unless the robot moves the payload with the fork on its lift.
     fork: Option<ForkWork>,
     /// The lift height to send as the drive in starts, in mm.
@@ -673,6 +684,9 @@ impl PortWork {
             steer_check: None,
             departing: false,
             timed_out: false,
+            moved_off_way: false,
+            began: (at.x, at.y),
+            turned_back: false,
             fork,
             lift: None,
             unsignalled: (!signalled).then(Unsignalled::default),
@@ -903,6 +917,12 @@ impl PortWork {
         self.charge.and_then(|watch| watch.stopped)
     }
 
+    /// Whether a person moved the robot from in front of the dock before it drove in.
+    #[must_use]
+    pub fn turned_back(&self) -> bool {
+        self.turned_back
+    }
+
     /// Whether the robot was pulled off the charger.
     #[must_use]
     pub fn moved_off(&self) -> bool {
@@ -1017,6 +1037,7 @@ impl PortWork {
             settle_timeouts: false,
             equipment_paused: out.paused,
             halted_in_dock: false,
+            moved_off_way: std::mem::take(&mut self.moved_off_way),
             charger_live: out.charger_live,
             navigate: None,
             cancel_navigation: false,
@@ -1069,11 +1090,13 @@ impl PortWork {
         // A task the robot left is no longer its own to work: once an emergency stop
         // is reset, no drive, transfer or lift goes out for it. Each is taken as
         // refused, so the handshake fails and ends where the robot stands, its
-        // lines going down as a failed one's do.
+        // lines going down as a failed one's do. Nor does the robot drive out by
+        // itself from where a person left it in the equipment, in the moment before
+        // the stop its alarm calls for.
+        if (sensed.left || commands.moved_off_way) && commands.navigate.take().is_some() {
+            self.drive_refused();
+        }
         if sensed.left {
-            if commands.navigate.take().is_some() {
-                self.drive_refused();
-            }
             if commands.transfer.take().is_some() {
                 self.transfer_refused();
             }
@@ -1298,6 +1321,19 @@ impl PortWork {
             // marker is written and the drive out after the failure is done at once.
             Verdict::Go if sensed.left => {
                 self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
+            }
+            // Sent in from where a person left it, the robot would come into the
+            // equipment aslant. Nothing has moved: the work is to be begun anew once
+            // it stands at the entry node again.
+            Verdict::Go
+                if to == DriveTo::Dock
+                    && !self.on_dock
+                    && sensed.duty.mode.is_automatic()
+                    && (sensed.pose.x - self.began.0).hypot(sensed.pose.y - self.began.1)
+                        > self.way.near_entry_m =>
+            {
+                self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
+                self.turned_back = true;
             }
             // It waits, but the drive before is given up now: left in the runtime, that
             // one would go on as the switch turns back.
@@ -1546,6 +1582,13 @@ impl PortWork {
         if runs || stopped {
             drive.take_up = TakeUp::TakenUp;
         }
+        // A person moved the robot off its way at the equipment. No route the fleet
+        // gives starts there, and how to get clear of it is a person's to see to.
+        if runs && sensed.duty.awaits_route {
+            drive.progress = Progress::Failed(ActionFailure::Blocked);
+            self.moved_off_way = true;
+            return;
+        }
         let taken_up = drive.take_up == TakeUp::TakenUp;
         if !runs && (completed || taken_up) {
             drive.may_run = false;
@@ -1601,6 +1644,8 @@ impl PortWork {
         }
         if drive.to == DriveTo::EntryNode && drive.progress == Progress::Done {
             self.on_dock = false;
+            // Out by itself, it goes in anew from here.
+            self.began = (goal.x, goal.y);
         }
     }
 
@@ -2034,6 +2079,9 @@ struct Way {
     /// The contact node's arrival radius, in m: within it the fork's lift must
     /// stand at its height.
     near_m: f64,
+    /// How far from where it stood the robot still stands in front of the dock, m: the
+    /// entry node's arrival distance.
+    near_entry_m: f64,
     /// The robot stands docked at the charger it charges at, as after a restart
     /// there or a charge people stopped: the drive in is done where it stands,
     /// until the robot first drives out.
@@ -2073,6 +2121,7 @@ impl Way {
             into: held(&dock.into),
             out: held(&dock.out),
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
+            near_entry_m: dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
             in_place,
         })
     }
@@ -2239,6 +2288,9 @@ pub struct Ended {
     pub stopped: Option<ChargeStop>,
     /// The robot was pulled off the charger.
     pub moved_off: bool,
+    /// A person moved the robot from in front of the dock before it drove in: the
+    /// handshake ended there, failed, with nothing done.
+    pub turned_back: bool,
 }
 
 impl<'a> Robot<'a> {
@@ -2469,6 +2521,9 @@ fn report_alarms(control: &ControlSender, commands: &Commands, run: PioRun) {
     }
     if commands.halted_in_dock {
         control.report_work_fault(WorkFault::HaltedInDock);
+    }
+    if commands.moved_off_way {
+        control.report_work_fault(WorkFault::LegDeviated);
     }
     if let Some(found) = commands.contactor_check {
         let (fault, unconfirmed) = check_alarms(found);
@@ -2771,6 +2826,7 @@ pub async fn run(
                 result,
                 stopped: work.stopped(),
                 moved_off: work.moved_off(),
+                turned_back: work.turned_back(),
             }));
         }
     }

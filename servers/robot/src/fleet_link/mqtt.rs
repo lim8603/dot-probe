@@ -65,7 +65,7 @@ use super::{
 };
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
-use crate::door_work::{self, DoorRobot};
+use crate::door_work::{self, DoorRobot, Passed};
 use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
@@ -330,6 +330,9 @@ struct Ending {
     error: String,
     handshake: Option<HandshakeFailure>,
     door: Option<DoorFailure>,
+    /// A person moved the robot from in front of the dock before it drove in: nothing
+    /// was done there, and the work can be begun anew.
+    turned_back: bool,
 }
 
 impl Ending {
@@ -338,6 +341,7 @@ impl Ending {
             error: error.into(),
             handshake: None,
             door: None,
+            turned_back: false,
         }
     }
 }
@@ -1241,8 +1245,12 @@ impl Seat {
                 Err(e) => Err(Ending::of(e)),
             }
         };
+        let mut place =
+            Place::end_of(&job.path).unwrap_or_else(|| Place::at(self.feed.motion.borrow().pose));
         let driven = match driven {
-            Ok(()) if !job.doors.is_empty() => self.pass_doors(run, &job, &mut unsettled).await,
+            Ok(()) if !job.doors.is_empty() => {
+                self.pass_doors(run, &job, &mut place, &mut unsettled).await
+            }
             driven => driven,
         };
         let ended = match (driven, job.equipment.as_ref().zip(job.dock.as_ref())) {
@@ -1250,11 +1258,7 @@ impl Seat {
             (Ok(()), Some(_)) if self.link().called_off(run) => Err(Ending::of(CANCELLED)),
             (Ok(()), Some((step, dock))) => {
                 unsettled = None;
-                if self.wait_released(run, job.last_node).await {
-                    self.work_at_port(run, step, dock, job.stays).await
-                } else {
-                    Ok(())
-                }
+                self.work_from(place, &job, step, dock).await
             }
             (driven, _) => driven,
         };
@@ -1307,24 +1311,67 @@ impl Seat {
         }
     }
 
-    /// Waits, standing, until the route of take `run` is released up to its node
-    /// `node`: a door's stages and a dock's handshake begin only then, so no stage
-    /// times out while traffic holds the robot short of them. Returns `false` once
-    /// the robot left the take instead. See ADR-103.
-    async fn wait_released(&self, run: Run, node: u32) -> bool {
+    /// Waits, standing between two drives of take `run`, until it may go on: its route
+    /// released up to `node`, if one is named, and the robot on automatic at `place`,
+    /// where the last drive left it. A door's stages and a dock's handshake begin only
+    /// then, so no stage times out while traffic holds the robot short of them. See
+    /// ADR-103.
+    ///
+    /// No path is on the runtime meanwhile to judge a robot a person moved by: sent
+    /// on from elsewhere it would cross the floor to the next drive's first node. It
+    /// says so instead, for the fleet to give it a route, and goes on by itself only
+    /// from `place`. Returns `false` once the robot left the take. See ADR-018.
+    async fn wait_to_go_on(&self, run: Run, node: Option<u32>, place: Place) -> bool {
         let mut cycle = tokio::time::interval(DRIVE_CYCLE);
         loop {
-            {
-                let link = self.link();
-                if !link.on(run) {
-                    return false;
-                }
-                if link.released_through(node) {
-                    return true;
-                }
+            // Off automatic a person has it: where they leave it is what counts.
+            let away = self.on_automatic().then(|| self.is_away(place));
+            let (on, news, released) = {
+                let mut link = self.link();
+                (
+                    link.on(run),
+                    away.is_some_and(|away| link.moved_away(run, away)),
+                    node.is_none_or(|node| link.released_through(node)),
+                )
+            };
+            if !on {
+                return false;
+            }
+            if news {
+                self.report();
+            }
+            if released && away == Some(false) {
+                return true;
             }
             cycle.tick().await;
         }
+    }
+
+    /// Works the port at the end of `job`'s route once the robot may go on from
+    /// `place`, in front of its dock: begun anew each time a person moves the robot
+    /// from there before it drives in. Returns `Ok` once the robot left the take.
+    async fn work_from(
+        &self,
+        place: Place,
+        job: &Job,
+        step: &EquipmentStep,
+        dock: &Dock,
+    ) -> Result<(), Ending> {
+        while self
+            .wait_to_go_on(job.run, Some(job.last_node), place)
+            .await
+        {
+            let ended = self.work_at_port(job.run, step, dock, job.stays).await;
+            if !ended.as_ref().is_err_and(|e| e.turned_back) {
+                return ended;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the robot stands elsewhere than at `place`.
+    fn is_away(&self, place: Place) -> bool {
+        place.is_far_from(self.feed.motion.borrow().pose)
     }
 
     /// Passes the doors on take `run`'s route in turn, driving the route on from
@@ -1336,14 +1383,16 @@ impl Seat {
         self: &Arc<Self>,
         run: Run,
         job: &Job,
+        place: &mut Place,
         unsettled: &mut Option<Unsettled>,
     ) -> Result<(), Ending> {
-        for leg in &job.doors {
+        let mut legs = job.doors.iter().peekable();
+        while let Some(&leg) = legs.peek() {
             if self.link().called_off(run) {
                 return Err(Ending::of(CANCELLED));
             }
             *unsettled = None;
-            if !self.wait_released(run, leg.after).await {
+            if !self.wait_to_go_on(run, Some(leg.after), *place).await {
                 return Ok(());
             }
             let Some(port) = &self.feed.port else {
@@ -1367,6 +1416,8 @@ impl Seat {
             self.link().piece(run, path, leg.through_route_of.clone());
             self.report();
             let on_task = || lock(&self.link).on(run);
+            let before = *place;
+            let away = || self.is_away(before);
             let robot = DoorRobot {
                 control: self.feed.control.clone(),
                 duty: &self.feed.duty,
@@ -1374,9 +1425,23 @@ impl Seat {
                 pio: handle,
                 call_off: &call_off,
                 on_task: &on_task,
+                away: &away,
             };
             let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
             drop(pio);
+            if let Ok(Passed {
+                result: Ok(()),
+                turned_back: true,
+            }) = &ended
+            {
+                self.link().end_door(run);
+                // The same door again, once the robot stands in front of it.
+                if call_off.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(Ending::of(CANCELLED));
+                }
+                continue;
+            }
+            let ended = ended.map(|e| e.result);
             let passed = matches!(&ended, Ok(Ok(())))
                 || matches!(&ended, Ok(Err(failure)) if failure.place == DoorPlace::After);
             let drives_on = if passed {
@@ -1389,14 +1454,7 @@ impl Seat {
                 Err(reason) => return Err(Ending::of(reason)),
                 Ok(Ok(())) => {}
                 Ok(Err(failure)) if failure.place == DoorPlace::After => {
-                    tracing::warn!(
-                        "door {}: left open behind the robot, its stage {} failed",
-                        failure.equipment_id,
-                        failure.stage
-                    );
-                    self.link()
-                        .left_door_open(run, &failure.equipment_id, failure.stage);
-                    self.report();
+                    self.says_left_open(run, &failure);
                 }
                 Ok(Err(failure)) => {
                     if failure.place == DoorPlace::Inside {
@@ -1406,19 +1464,37 @@ impl Seat {
                         error: HANDSHAKE.to_owned(),
                         handshake: None,
                         door: Some(failure),
+                        turned_back: false,
                     });
                 }
             }
             if call_off.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(Ending::of(CANCELLED));
             }
+            *place = Place::end_of(&leg.through).unwrap_or(*place);
             if !drives_on
-                || (!leg.then.is_empty() && !self.drive_past_door(run, leg, unsettled).await?)
+                || (!leg.then.is_empty()
+                    && !self.drive_past_door(run, leg, *place, unsettled).await?)
             {
                 return Ok(());
             }
+            *place = Place::end_of(&leg.then).unwrap_or(*place);
+            legs.next();
         }
         Ok(())
+    }
+
+    /// Take `run` passed its door, and `failure` left it open behind the robot: the
+    /// next state frame names it.
+    fn says_left_open(&self, run: Run, failure: &DoorFailure) {
+        tracing::warn!(
+            "door {}: left open behind the robot, its stage {} failed",
+            failure.equipment_id,
+            failure.stage
+        );
+        self.link()
+            .left_door_open(run, &failure.equipment_id, failure.stage);
+        self.report();
     }
 
     /// Whether the robot is on automatic: off it the runtime refuses every path.
@@ -1426,33 +1502,22 @@ impl Seat {
         self.feed.duty.borrow().mode.is_automatic()
     }
 
-    /// Waits, standing, until the robot is on automatic, whoever or whatever took it off.
-    /// Returns `false` once the robot left take `run` instead.
-    async fn wait_automatic(&self, run: Run) -> bool {
-        let mut cycle = tokio::time::interval(DRIVE_CYCLE);
-        while self.link().on(run) {
-            if self.on_automatic() {
-                return true;
-            }
-            cycle.tick().await;
-        }
-        false
-    }
-
     /// Drives take `run` along the route past the door of `leg`, once the robot is on
-    /// automatic: a switch turned away ends no work. Returns whether the robot drove it
+    /// automatic at `place`, where the door left it: a switch turned away ends no work,
+    /// and one moved elsewhere waits for a route. Returns whether the robot drove it
     /// to its end; `false` once it left the take on the way. Holds `unsettled` while the
     /// path is out, for the path's end the worker is to act on. See ADR-018.
     async fn drive_past_door(
         &self,
         run: Run,
         leg: &DoorLeg,
+        place: Place,
         unsettled: &mut Option<Unsettled>,
     ) -> Result<bool, Ending> {
         loop {
-            if !self.on_automatic() {
+            if !self.on_automatic() || self.is_away(place) {
                 *unsettled = None;
-                if !self.wait_automatic(run).await {
+                if !self.wait_to_go_on(run, None, place).await {
                     return Ok(false);
                 }
             }
@@ -1682,6 +1747,7 @@ impl Seat {
                         error: HANDSHAKE.to_owned(),
                         handshake: Some(failure),
                         door: None,
+                        turned_back: ended.turned_back,
                     }),
                 }
             }
@@ -1704,6 +1770,43 @@ fn forget_confirmed<T>(sent: &mut VecDeque<(Instant, T)>, now: Instant) {
         .is_some_and(|(at, _)| now.duration_since(*at) > UNCONFIRMED)
     {
         sent.pop_front();
+    }
+}
+
+/// Where a drive of a take left the robot, for the next to go on from.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Place {
+    x: f64,
+    y: f64,
+    /// How far from there the robot still stands at it, m: the node's arrival
+    /// distance, which every drive ends within.
+    within: f64,
+}
+
+impl Place {
+    /// The end of `path`; `None` for no path.
+    pub(super) fn end_of(path: &[probe_robot::types::Waypoint]) -> Option<Self> {
+        path.last().map(|end| Self {
+            x: end.x,
+            y: end.y,
+            within: end
+                .arrival_m
+                .unwrap_or(0.0)
+                .max(probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M),
+        })
+    }
+
+    /// Where a robot with nothing to drive first stands as its take begins.
+    pub(super) fn at(pose: probe_robot::types::Pose) -> Self {
+        Self {
+            x: pose.x,
+            y: pose.y,
+            within: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+        }
+    }
+
+    fn is_far_from(self, pose: probe_robot::types::Pose) -> bool {
+        (pose.x - self.x).hypot(pose.y - self.y) > self.within
     }
 }
 

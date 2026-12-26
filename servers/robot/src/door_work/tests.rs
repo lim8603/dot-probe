@@ -42,6 +42,10 @@ fn through() -> Vec<Waypoint> {
 }
 
 /// The door, the robot's runtime and the clock, one cycle at a time.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag sets one thing apart for a test"
+)]
 struct Bench {
     now: u64,
     door: SimDoor,
@@ -53,6 +57,7 @@ struct Bench {
     dropped: Vec<Uuid>,
     stopped: Vec<(Uuid, RobotFaultState)>,
     left: bool,
+    away: bool,
     sent: Vec<Vec<Waypoint>>,
     seen: Vec<DoorCommands>,
     /// The PIO module never writes the lines the work declares.
@@ -85,6 +90,7 @@ impl Bench {
             dropped: Vec::new(),
             stopped: Vec::new(),
             left: false,
+            away: false,
             sent: Vec::new(),
             seen: Vec::new(),
             stale: false,
@@ -118,6 +124,7 @@ impl Bench {
             dropped: &self.dropped,
             stopped: &self.stopped,
             left: self.left,
+            away: self.away,
         };
         let commands = work.cycle(&sensed);
         self.completed.clear();
@@ -323,6 +330,54 @@ fn a_switch_off_automatic_only_delays_the_drive_through() {
         assert_eq!(end.finished, Some(Ok(())), "{told}");
         assert_eq!(bench.sent, vec![through()], "{told}: driven on, not again");
     }
+}
+
+/// A person who moved the robot off its way in the door and turned it back to
+/// automatic: it drives no further, and the door is held open over it until a person
+/// has seen to it.
+#[test]
+fn a_robot_moved_off_its_way_in_the_door_halts_there_with_the_door_held() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.run_until(&mut work, |c| c.navigate.is_some());
+    bench.cycle(&mut work);
+    bench.duty.mode = RobotModeState::Manual;
+    bench.cycle(&mut work);
+    bench.duty.mode = RobotModeState::Automatic;
+    bench.duty.awaits_route = true;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert_eq!(end.finished.unwrap().unwrap_err().place, DoorPlace::Inside);
+    assert!(end.halted_in_door);
+    assert_eq!(end.pio.lines & HOLD, HOLD);
+    assert_eq!(bench.sent.len(), 1, "sent through once");
+    assert_eq!(bench.duty.task, None, "the path is stopped");
+}
+
+/// A person moved the robot from in front of the door before it went in: back on
+/// automatic it is not sent through from where it stands. The door is let shut, and
+/// the pass is to be begun anew.
+#[test]
+fn a_robot_moved_from_in_front_of_the_door_is_not_sent_through() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.cycle(&mut work);
+    bench.duty.mode = RobotModeState::Manual;
+    bench.away = true;
+    for _ in 0..500 {
+        assert!(
+            bench.cycle(&mut work).finished.is_none(),
+            "waits off automatic"
+        );
+    }
+    bench.duty.mode = RobotModeState::Automatic;
+    let end = bench.run_until(&mut work, |_| false);
+
+    assert_eq!(end.finished, Some(Ok(())));
+    assert!(work.turned_back());
+    assert!(bench.sent.is_empty(), "sent nowhere");
+    assert_eq!(end.pio.lines, 0);
+    assert!(!bench.door.is_open());
 }
 
 /// A switch turned while the path waits in the runtime's queue has the runtime refuse
