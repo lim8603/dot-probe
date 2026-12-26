@@ -84,6 +84,14 @@ pub struct RobotConfig {
     /// It knows no more of the load than that it is there.
     #[serde(default)]
     pub start_loaded: bool,
+    /// Whether it does not know where it is at the start: it says so, and neither
+    /// drives nor takes an order until an `initializePosition` has it find itself.
+    #[serde(default)]
+    pub start_lost: bool,
+    /// How near where it stands an `initializePosition` must be, m. A robot that knows
+    /// its pose refuses one farther off, and a lost one does not find itself by it.
+    #[serde(default = "default_finds")]
+    pub finds_itself_within_m: f64,
     /// Charge used by each metre driven, %.
     #[serde(default = "default_drain")]
     pub drain_per_metre: f64,
@@ -288,6 +296,9 @@ const fn default_state_interval() -> f64 {
 const fn default_minimum_state_interval() -> f64 {
     0.1
 }
+const fn default_finds() -> f64 {
+    2.0
+}
 const fn default_rejoin() -> f64 {
     0.5
 }
@@ -389,6 +400,7 @@ impl RobotConfig {
             ("pauses_after_s", self.panel.pauses_after_s.unwrap_or(0.0)),
             ("resumes_after_s", self.panel.resumes_after_s.unwrap_or(0.0)),
             ("rejoins_within_m", self.rejoins_within_m),
+            ("finds_itself_within_m", self.finds_itself_within_m),
         ] {
             if !(value.is_finite() && value >= 0.0) {
                 return Err(format!("{name} must not be negative"));

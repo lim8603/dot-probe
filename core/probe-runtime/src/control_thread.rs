@@ -22,6 +22,7 @@ use probe_robot::{RobotFaultState, RobotModeState, RobotRunState};
 use uuid::Uuid;
 
 use crate::joystick_thread::SharedJoystickState;
+use crate::pose_follow::{Follow, Found, Heard, PoseFollow, Wheels};
 use crate::safety_thread::BootVerdict;
 use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
 use probe_robot::system_reset::{ResetButton, ResetPress};
@@ -106,6 +107,14 @@ pub enum ControlCommand {
     ClearEmergencyStop {
         through: Option<crate::safety_thread::ResetFrontier>,
     },
+    /// Let go of the emergency stop software asked for, by the requests `through`
+    /// covers, and stand on held as after a [`Self::Hold`]. Nothing is let go where
+    /// anything else stops the robot ([`probe_robot::RobotRuntime::stopped_by`]) or a
+    /// newer stop came. The async handle fills `through` as for
+    /// [`Self::ClearEmergencyStop`].
+    ReleaseStop {
+        through: Option<crate::safety_thread::ResetFrontier>,
+    },
     /// Cancel current task.
     CancelTask,
     /// The fleet holds the robot still (`true`) or lets it go on: its pause.
@@ -120,6 +129,9 @@ pub enum ControlCommand {
     /// however briefly it stood. Sent ahead of the path it warns. See
     /// [`probe_robot::RobotRuntime::warn_next_start`].
     WarnNextStart,
+    /// Where a person says the robot stands. A robot that does not know its place
+    /// looks for itself around it; one that knows, or that moves, drops it.
+    SetPose(Pose),
     /// Set navigation goal for `NavigationPort` plugin.
     SetGoal { goal: Pose },
     /// Cancel navigation goal.
@@ -220,6 +232,9 @@ pub struct DutySample {
     /// The robot holds `task` but a person moved it off the path it drives for it:
     /// it stands and waits for another ([`RobotRuntime::awaits_route`]).
     pub awaits_route: bool,
+    /// What keeps the robot stopped beside a stop software asked for
+    /// ([`RobotRuntime::stopped_by`]).
+    pub stopped_by: Option<probe_robot::StopCause>,
 }
 
 impl DutySample {
@@ -236,6 +251,7 @@ impl DutySample {
         path: None,
         steer_check: probe_robot::steer_check::SteerCheckReport::NONE,
         awaits_route: false,
+        stopped_by: None,
     };
 }
 
@@ -516,6 +532,15 @@ pub fn spawn(
 
     // Watch channels for algorithm outputs
     let (loc_tx, loc_rx) = watch_channel::<LocalizationSample>();
+    let (wheels_tx, wheels_rx) = watch_channel::<Wheels>();
+    let pose = PoseKeeper {
+        watch: pose_watch,
+        follow: PoseFollow::default(),
+        estimates: loc_rx,
+        wheels: wheels_tx,
+        timeout_ms: pose_timeout_ms,
+        localized: false,
+    };
     let (nav_tx, nav_rx) = watch_channel::<NavigationOutput>();
     let (per_tx, per_rx) = watch_channel::<PerceptionSample>();
     let perception_watch = PerceptionWatch::new(per_rx, perception.interval_ms());
@@ -531,7 +556,7 @@ pub fn spawn(
         thread::Builder::new()
             .name("probe-localization".into())
             .spawn(move || {
-                localization_loop(localization, imu, loc_tx, loc_shutdown);
+                localization_loop(localization, imu, wheels_rx, loc_tx, loc_shutdown);
             })
             .expect("failed to spawn localization thread"),
     );
@@ -574,12 +599,10 @@ pub fn spawn(
                 ctrl_shutdown,
                 hb,
                 ends,
-                loc_rx,
                 nav_rx,
                 perception_watch,
-                pose_watch,
+                pose,
                 nav_requests_tx,
-                pose_timeout_ms,
             );
         })
         .expect("failed to spawn control thread");
@@ -646,13 +669,34 @@ struct PoseVerdict {
     lost: bool,
 }
 
-/// What the localization thread publishes each cycle: its latest estimate, and how
-/// many cycles have completed so far. A failed cycle leaves the estimate as the port
-/// has it and the count where it was.
+/// What the localization thread publishes each cycle: its latest estimate, how many
+/// cycles have completed so far, and what the wheels said as the last of them began. A
+/// failed cycle leaves the estimate as the port has it and the other two as they were.
 #[derive(Debug, Clone, Copy)]
 struct LocalizationSample {
     estimate: LocalizationEstimate,
     completed: u64,
+    /// `None` for one that began before the control loop's first tick ended.
+    from: Option<Wheels>,
+}
+
+impl LocalizationSample {
+    /// What it says of the robot's place: a place only from a cycle that is `new`, and
+    /// only one set against the pose the robot has now.
+    fn heard(&self, new: bool, follow: &PoseFollow) -> Heard {
+        let tracks = matches!(
+            self.estimate.quality,
+            PoseQuality::Tracking | PoseQuality::Degraded
+        );
+        match self.from.filter(|from| follow.is_current(from.frame)) {
+            _ if !tracks => Heard::Lost,
+            Some(from) if new => Heard::Found(Found {
+                pose: self.estimate.pose,
+                from: from.pose,
+            }),
+            _ => Heard::Nothing,
+        }
+    }
 }
 
 /// Turns the latest pose estimate into the tick's envelope and localization alarms
@@ -688,14 +732,22 @@ impl PoseWatch {
     }
 
     /// Times the silence on the control loop's own clock, for a tick `delta_ms`
-    /// after the last one that read `completed` cycles.
-    fn heard(&mut self, completed: u64, delta_ms: u64) {
-        if completed == self.completed_seen {
-            self.silent_ms = self.silent_ms.saturating_add(delta_ms);
-        } else {
+    /// after the last one that read `completed` cycles. Returns whether a cycle
+    /// completed since.
+    fn heard(&mut self, completed: u64, delta_ms: u64) -> bool {
+        let new = completed != self.completed_seen;
+        if new {
             self.completed_seen = completed;
             self.silent_ms = 0;
+        } else {
+            self.silent_ms = self.silent_ms.saturating_add(delta_ms);
         }
+        new
+    }
+
+    /// Whether no cycle has completed for longer than the localization may take.
+    fn silent(&self) -> bool {
+        self.silent_ms > self.silent_limit_ms
     }
 
     fn verdict(
@@ -715,10 +767,107 @@ impl PoseWatch {
                 envelope
             },
             degraded,
-            lost: self.found
-                && (quality == Some(PoseQuality::Lost) || self.silent_ms > self.silent_limit_ms),
+            lost: self.found && (quality == Some(PoseQuality::Lost) || self.silent()),
         }
     }
+}
+
+/// The control loop's side of the localization: what the latest estimate says of the
+/// robot's pose, and what the next one is made from.
+struct PoseKeeper {
+    watch: PoseWatch,
+    follow: PoseFollow,
+    estimates: WatchReceiver<LocalizationSample>,
+    wheels: WatchSender<Wheels>,
+    /// How long start-up waits for the first pose, ms; `None` where it does not.
+    timeout_ms: Option<u64>,
+    /// The robot knew its pose as the last tick ended.
+    localized: bool,
+}
+
+impl PoseKeeper {
+    /// Whether start-up has the pose it waits for.
+    fn is_ready(&self) -> bool {
+        self.watch.found() || self.timeout_ms.is_none()
+    }
+
+    /// [`wait_for_start`] with the first pose as it stands.
+    fn start_up(
+        &self,
+        runtime: &mut RobotRuntime,
+        awaiting_start: &mut Option<u64>,
+        boot: BootVerdict,
+        delta_ms: u64,
+    ) -> bool {
+        let found = (self.watch.found(), boot);
+        wait_for_start(runtime, awaiting_start, found, self.timeout_ms, delta_ms)
+    }
+
+    /// Keeps the robot's pose where the latest estimate finds it, and returns what the
+    /// estimate imposes on the tick.
+    fn follow(
+        &mut self,
+        runtime: &mut RobotRuntime,
+        envelope: MotionEnvelope,
+        delta_ms: u64,
+    ) -> PoseVerdict {
+        let sample = self.estimates.latest().copied();
+        let new = self
+            .watch
+            .heard(sample.map_or(0, |s| s.completed), delta_ms);
+        let heard = match sample {
+            Some(_) if self.watch.silent() => Heard::Lost,
+            Some(sample) => sample.heard(new, &self.follow),
+            None => Heard::Nothing,
+        };
+        // The first place counts as found once it is the robot's.
+        let placed = self.watch.found() || matches!(heard, Heard::Found(_));
+        let sample = sample.filter(|_| placed);
+        let so_far = (!self.watch.found(), is_at_rest(runtime));
+        match self
+            .follow
+            .follow(heard, pose_of(runtime), so_far, delta_ms)
+        {
+            Follow::Leave => {}
+            Follow::Correct(to) => runtime.correct_pose(to),
+            Follow::Carry(to) => runtime.relocate(to, false),
+            Follow::Relocate(to) => runtime.relocate(to, true),
+        }
+        let mut verdict = self
+            .watch
+            .verdict(sample.as_ref().map(|s| &s.estimate), envelope);
+        verdict.lost |= self.watch.found() && self.follow.unplaced();
+        self.localized = self.is_ready() && !verdict.lost;
+        verdict
+    }
+
+    /// Has the localization look for the robot around `at`, where a person says it is.
+    /// A robot that knows its place, or that moves, keeps to its own.
+    fn look_around(&mut self, runtime: &mut RobotRuntime, at: Pose) {
+        if !self.localized && is_at_rest(runtime) {
+            runtime.relocate(at, false);
+            self.follow.take_hint(at);
+        }
+    }
+
+    /// Hands the pose the tick ended at over for the next estimate.
+    fn hand_over(&mut self, runtime: &RobotRuntime) {
+        self.wheels
+            .send_latest(self.follow.wheels(pose_of(runtime)));
+    }
+}
+
+/// Whether the robot's wheels do not move it: nothing asks them to, and what they read
+/// is no more than their own jitter.
+fn is_at_rest(runtime: &RobotRuntime) -> bool {
+    let measured = runtime.measured_velocity();
+    runtime.current_velocity().is_stopped()
+        && measured.vx.hypot(measured.vy) < 0.01
+        && measured.omega.abs() < 0.01
+}
+
+fn pose_of(runtime: &RobotRuntime) -> Pose {
+    Pose::new(runtime.x(), runtime.y(), runtime.theta())
 }
 
 // RATIONALE: this is the thread body; every by-value argument is owned for
@@ -739,12 +888,10 @@ fn control_loop(
     shutdown: ShutdownSignal,
     heartbeat: Heartbeat,
     mut ends: LoopEnds,
-    mut loc_rx: WatchReceiver<LocalizationSample>,
     mut nav_rx: WatchReceiver<NavigationOutput>,
     mut perception: PerceptionWatch,
-    mut pose: PoseWatch,
+    mut pose: PoseKeeper,
     mut nav_requests: NavRequests,
-    pose_timeout_ms: Option<u64>,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
     let mut reset_button = ResetButton::new(config.system_reset.long_press_ms);
@@ -790,9 +937,13 @@ fn control_loop(
             let boot = safety_inputs.boot_verdict();
             while let Ok(cmd) = ends.commands.pop() {
                 if matches!(cmd, ControlCommand::Initialize)
-                    && !start_up_over(pose.found() || pose_timeout_ms.is_none(), boot)
+                    && !start_up_over(pose.is_ready(), boot)
                 {
                     awaiting_start.get_or_insert(0);
+                    continue;
+                }
+                if let ControlCommand::SetPose(at) = cmd {
+                    pose.look_around(&mut runtime, at);
                     continue;
                 }
                 handle_command(
@@ -842,20 +993,12 @@ fn control_loop(
             if health.estop_clears < clears_seen {
                 safety_alarms.set(codes::ESTOP_REQUESTED, false);
             }
-            let sample = loc_rx.latest().copied();
-            pose.heard(sample.map_or(0, |s| s.completed), delta_ms);
-            let verdict = pose.verdict(sample.as_ref().map(|s| &s.estimate), health.envelope);
+            let verdict = pose.follow(&mut runtime, health.envelope, delta_ms);
             safety_alarms.set(codes::LOCALIZATION_DEGRADED, verdict.degraded);
             safety_alarms.set(codes::LOCALIZATION_LOST, verdict.lost);
-            let init_overdue = wait_for_start(
-                &mut runtime,
-                &mut awaiting_start,
-                (pose.found(), boot),
-                pose_timeout_ms,
-                delta_ms,
-            );
-            let first_pose = (pose.found(), awaiting_start);
-            check.publish(&mut ends, &runtime, first_pose, pose_timeout_ms);
+            let init_overdue = pose.start_up(&mut runtime, &mut awaiting_start, boot, delta_ms);
+            let first_pose = (pose.watch.found(), awaiting_start);
+            check.publish(&mut ends, &runtime, first_pose, pose.timeout_ms);
             safety_alarms.set(codes::LOCALIZATION_INIT_TIMEOUT, init_overdue);
             perception.raise_into(&mut safety_alarms, delta_ms);
             runtime.set_field_report(health.field_set, health.field_warnings);
@@ -876,9 +1019,14 @@ fn control_loop(
             last_fault = runtime.fault();
 
             // 6. Publish the latest motion, raised alarms and duty
-            let localized = (pose.found() || pose_timeout_ms.is_none()) && !verdict.lost;
+            pose.hand_over(&runtime);
             let battery = safety_inputs.known_battery();
-            publish_state(&mut ends, &runtime, &safety_inputs, (localized, battery));
+            publish_state(
+                &mut ends,
+                &runtime,
+                &safety_inputs,
+                (pose.localized, battery),
+            );
 
             // 7. Read the navigation output (not consumed yet)
             let _nav = nav_rx.latest();
@@ -1113,6 +1261,31 @@ fn alarm_reset(
     runtime.request_reset();
 }
 
+/// Lets go of the emergency stop software asked for, no other, and holds the robot
+/// where it stands: nothing it did before the stop starts again by this. Work faults
+/// stay for a person's reset. It warns before it next sets off, however briefly it
+/// stood: people walk up to a stopped robot. See ADR-088.
+fn release_stop(
+    runtime: &mut RobotRuntime,
+    safety_inputs: &crate::safety_thread::SafetyInputs,
+    clears_seen: &mut u64,
+    through: Option<crate::safety_thread::ResetFrontier>,
+) {
+    if runtime.stopped_by().is_some() {
+        permit_alloc(|| tracing::warn!("ReleaseStop: another cause stops the robot"));
+        return;
+    }
+    runtime.set_held(true);
+    if !safety_inputs.is_estop_requested() {
+        return;
+    }
+    runtime.warn_next_start();
+    let stops = through
+        .unwrap_or_else(|| safety_inputs.frontier())
+        .stops_alone();
+    alarm_reset(runtime, safety_inputs, clears_seen, Some(stops));
+}
+
 /// Reads the system panel's reset button at `now_ms`: a short press resets the alarms,
 /// a long one asks for a system reset, which the robot takes or refuses as an event to
 /// publish. The indicators show the button while it has something to say. A panel lost
@@ -1211,6 +1384,7 @@ fn publish_state(
         path: runtime.path_progress(),
         steer_check: runtime.steer_check(),
         awaits_route: runtime.awaits_route(),
+        stopped_by: runtime.stopped_by(),
     });
 }
 
@@ -1296,6 +1470,9 @@ fn handle_command(
         ControlCommand::ClearEmergencyStop { through } => {
             alarm_reset(runtime, safety_inputs, clears_seen, through);
         }
+        ControlCommand::ReleaseStop { through } => {
+            release_stop(runtime, safety_inputs, clears_seen, through);
+        }
         ControlCommand::CancelTask => {
             runtime.cancel_task();
         }
@@ -1305,6 +1482,8 @@ fn handle_command(
             runtime.set_work_stage(stage);
         }
         ControlCommand::WarnNextStart => runtime.warn_next_start(),
+        // The loop takes it, with what it knows of the localization.
+        ControlCommand::SetPose(_) => {}
         ControlCommand::SetGoal { goal } => nav_requests.ask(Some(goal)),
         ControlCommand::CancelGoal => nav_requests.ask(None),
         ControlCommand::SetLegDeviation(deviation) => {
@@ -1330,6 +1509,7 @@ fn handle_command(
 fn localization_loop(
     mut port: Box<dyn LocalizationPort>,
     mut imu: crate::imu_feed::ImuInput,
+    mut wheels: WatchReceiver<Wheels>,
     mut tx: WatchSender<LocalizationSample>,
     shutdown: ShutdownSignal,
 ) {
@@ -1346,15 +1526,22 @@ fn localization_loop(
     // 50 ms loop must not turn that into log spam.
     let mut last_err: Option<String> = None;
     let mut completed = 0_u64;
+    let mut made_from = None;
+    let mut hint_taken = 0;
     while !shutdown.is_triggered() {
         let started = timer.begin();
 
         let timestamp_ms = epoch.elapsed().as_millis() as u64;
         let (imu, imu_health) = imu.latest();
-        // Uses its own previous output as an odometry placeholder.
-        // TODO: wire actual odometry pose from ControlThread via watch channel.
+        let from = wheels.latest().copied();
+        if let Some((frame, place)) = from.and_then(|w| w.hint)
+            && frame != hint_taken
+        {
+            hint_taken = frame;
+            port.reset(place);
+        }
         let input = LocalizationInput {
-            odometry_pose: port.output().pose,
+            odometry_pose: from.map_or_else(|| port.output().pose, |w| w.pose),
             scan: None, // TODO: wire ScannerPort data
             scan_health: None,
             imu,
@@ -1364,6 +1551,7 @@ fn localization_loop(
         match port.update(&input) {
             Ok(()) => {
                 completed = completed.wrapping_add(1);
+                made_from = from;
                 if last_err.take().is_some() {
                     tracing::info!("LocalizationThread: {} recovered", port.name());
                 }
@@ -1381,6 +1569,7 @@ fn localization_loop(
         tx.send_latest(LocalizationSample {
             estimate: port.output(),
             completed,
+            from: made_from,
         });
         timer.wait(started);
     }
@@ -2827,6 +3016,14 @@ mod tests {
     const HANGING: u8 = 4;
     /// The robot is found at [`CARRIED_TO`], where its wheels did not drive it.
     const CARRIED: u8 = 5;
+    /// The robot is at [`CARRIED_TO`], and is found only by looking around there.
+    const HIDDEN: u8 = 6;
+    /// Something carries the robot at 1 m/s, across its path or along it, and the
+    /// localization follows it all the way.
+    const LIFTED_ACROSS: u8 = 7;
+    const LIFTED_ALONG: u8 = 8;
+    /// The localization finds the robot at [`CARRIED_TO`] once and then fails.
+    const CARRIED_ONCE: u8 = 9;
     const CARRIED_TO: Pose = Pose {
         x: 50.0,
         y: 5.0,
@@ -2837,6 +3034,12 @@ mod tests {
     struct SwitchedLocalization {
         quality: std::sync::Arc<std::sync::atomic::AtomicU8>,
         estimate: LocalizationEstimate,
+        /// Where it was last told to look.
+        looks_around: Option<Pose>,
+        /// Where the robot has been carried to so far.
+        lifted: Option<Pose>,
+        /// It has found the robot as [`CARRIED_ONCE`] says.
+        said: bool,
     }
 
     impl LocalizationPort for SwitchedLocalization {
@@ -2861,15 +3064,35 @@ mod tests {
                         what: "switched off",
                     });
                 }
+                CARRIED_ONCE if std::mem::replace(&mut self.said, true) => {
+                    return Err(probe_localization::LocalizationError::MissingInput {
+                        what: "said once",
+                    });
+                }
                 DEGRADED => PoseQuality::Degraded,
                 LOST => PoseQuality::Lost,
+                HIDDEN
+                    if self
+                        .looks_around
+                        .is_none_or(|p| p.distance_to(&CARRIED_TO) > 2.0) =>
+                {
+                    PoseQuality::Lost
+                }
                 _ => PoseQuality::Tracking,
             };
+            let step = |by: (f64, f64)| {
+                let at = self.lifted.unwrap_or(input.odometry_pose);
+                Some(Pose::new(at.x + by.0, at.y + by.1, at.theta))
+            };
+            self.lifted = match read {
+                LIFTED_ACROSS => step((0.0, 0.01)),
+                LIFTED_ALONG => step((0.01, 0.0)),
+                _ => None,
+            };
             self.estimate = LocalizationEstimate {
-                pose: if read == CARRIED {
-                    CARRIED_TO
-                } else {
-                    input.odometry_pose
+                pose: match read {
+                    CARRIED | HIDDEN | CARRIED_ONCE => CARRIED_TO,
+                    _ => self.lifted.unwrap_or(input.odometry_pose),
                 },
                 timestamp_ms: input.timestamp_ms,
                 ..estimate(quality)
@@ -2880,7 +3103,7 @@ mod tests {
             self.estimate
         }
         fn reset(&mut self, pose: Pose) {
-            self.estimate.pose = pose;
+            self.looks_around = Some(pose);
         }
     }
 
@@ -2903,6 +3126,9 @@ mod tests {
             Box::new(SwitchedLocalization {
                 quality: quality.clone(),
                 estimate: estimate(PoseQuality::Tracking),
+                looks_around: None,
+                lifted: None,
+                said: false,
             }),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
@@ -3258,6 +3484,9 @@ mod tests {
             Box::new(SwitchedLocalization {
                 quality,
                 estimate: estimate(PoseQuality::Lost),
+                looks_around: None,
+                lifted: None,
+                said: false,
             }),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
@@ -3298,6 +3527,9 @@ mod tests {
             Box::new(SwitchedLocalization {
                 quality: quality.clone(),
                 estimate: estimate(PoseQuality::Lost),
+                looks_around: None,
+                lifted: None,
+                said: false,
             }),
             Box::new(StubNavigation::new()),
             Box::new(StubPerception::new()),
@@ -3518,8 +3750,6 @@ mod tests {
     /// Moved without its wheels turning, as on a forklift, the robot reports and drives
     /// from where its localization finds it.
     #[test]
-    #[ignore = "the localization's quality alone reaches the runtime, not its pose: the \
-                robot drives on along its path as if it had not been moved"]
     fn a_robot_carried_elsewhere_stands_where_its_localization_finds_it() {
         let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
         let (mut robot, shutdown) = start_driving(&quality);
@@ -3534,15 +3764,144 @@ mod tests {
                 .latest()
                 .map_or(Pose::ORIGIN, |motion| motion.pose)
         };
+        assert!(
+            eventually(|| !latest_duty(&mut robot).localized),
+            "it does not take the other place on one word"
+        );
         let found = eventually(|| (pose(&mut robot).y - CARRIED_TO.y).abs() < 1.0);
         let reported = pose(&mut robot);
         let speed = peak_speed(&mut robot, 200, |_| false);
-        shutdown.trigger();
-        robot.join().unwrap();
         assert!(
             found,
             "reported {reported:?}, driving at {speed:.2} m/s; found at {CARRIED_TO:?}"
         );
+        assert!(eventually(|| latest_duty(&mut robot).awaits_route));
+        let duty = latest_duty(&mut robot);
+        assert!(duty.localized && duty.task.is_some());
+        assert!(peak_speed(&mut robot, 4_000, |_| false) < 1e-9);
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    fn latest_pose(handle: &mut ControlThreadHandle) -> Pose {
+        link(handle)
+            .motion
+            .latest()
+            .map_or(Pose::ORIGIN, |motion| motion.pose)
+    }
+
+    /// A robot its fleet holds on its path, standing, is lifted and carried off at a
+    /// walk, its localization following it. It does not set off while it is carried,
+    /// whatever it is told, and has its path judged from where it is put down.
+    #[test]
+    fn a_standing_robot_carried_slowly_has_its_path_judged_where_it_is_put_down() {
+        use std::sync::atomic::Ordering::Relaxed;
+        for (lifted, off_path) in [(LIFTED_ACROSS, true), (LIFTED_ALONG, false)] {
+            let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
+            let (mut robot, shutdown) = start_driving(&quality);
+            send(
+                &mut robot,
+                ControlCommand::SetLegDeviation(probe_robot::LegDeviation {
+                    line_m: 0.5,
+                    heading_rad: 0.785,
+                }),
+            );
+            assert!(peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3);
+            send(&mut robot, ControlCommand::Hold(true));
+            assert!(eventually(|| {
+                let motion = link(&mut robot).motion.latest().copied();
+                motion.is_some_and(|m| m.speed.abs() < 1e-9 && m.velocity.vx.abs() < 1e-9)
+            }));
+
+            let stood = latest_pose(&mut robot);
+            quality.store(lifted, Relaxed);
+            let far = |robot: &mut ControlThreadHandle| latest_pose(robot).distance_to(&stood);
+            assert!(eventually(|| far(&mut robot) > 0.4));
+            send(&mut robot, ControlCommand::Hold(false));
+            assert!(eventually(|| far(&mut robot) > 1.2), "its pose follows it");
+            let duty = latest_duty(&mut robot);
+            assert_eq!(duty.fault, RobotFaultState::None, "carried, not astray");
+            let peak = peak_speed(&mut robot, 200, |_| false);
+            assert!(peak < 1e-9, "set off at {peak} m/s as it was carried");
+            assert!(duty.task.is_some() && !duty.awaits_route && !duty.localized);
+
+            quality.store(TRACKING, Relaxed);
+            assert!(eventually(|| latest_duty(&mut robot).localized));
+            if off_path {
+                assert!(eventually(|| latest_duty(&mut robot).awaits_route));
+                assert!(peak_speed(&mut robot, 4_000, |_| false) < 1e-9);
+            } else {
+                assert!(peak_speed(&mut robot, 8_000, |peak| peak > 0.3) > 0.3);
+            }
+            let duty = latest_duty(&mut robot);
+            assert!(duty.task.is_some() && duty.fault == RobotFaultState::None);
+            shutdown.trigger();
+            robot.join().unwrap();
+        }
+    }
+
+    /// One estimate is one word, however long it stands with none after it.
+    #[test]
+    fn one_estimate_of_another_place_is_not_agreement() {
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
+        let (mut robot, shutdown) = start_driving(&quality);
+        assert!(peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3);
+        quality.store(CARRIED_ONCE, std::sync::atomic::Ordering::Relaxed);
+        assert!(eventually(|| !latest_duty(&mut robot).localized));
+        assert!(peak_speed(&mut robot, 3_000, |_| false).is_finite());
+        let at = latest_pose(&mut robot);
+        assert!(at.y.abs() < 0.1, "taken on one word: {at:?}");
+        assert!(!latest_duty(&mut robot).localized);
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    /// A robot that knows its place drops the one a person gives. Lost, it looks around
+    /// the place given: a wrong one leaves it lost, the right one has it found.
+    #[test]
+    fn a_lost_robot_is_found_by_looking_where_a_person_says_it_is() {
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
+        let (mut robot, shutdown) = start_driving(&quality);
+        assert!(peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3);
+        send(
+            &mut robot,
+            ControlCommand::SetPose(Pose::new(-9.0, -9.0, 0.0)),
+        );
+        let pose = |robot: &mut ControlThreadHandle| {
+            link(robot)
+                .motion
+                .latest()
+                .map_or(Pose::ORIGIN, |motion| motion.pose)
+        };
+        assert!(peak_speed(&mut robot, 500, |_| false) > 0.3);
+        assert!(pose(&mut robot).y.abs() < 0.1, "it knows better");
+
+        quality.store(HIDDEN, std::sync::atomic::Ordering::Relaxed);
+        let stands = |robot: &mut ControlThreadHandle| {
+            !latest_duty(robot).localized
+                && link(robot)
+                    .motion
+                    .latest()
+                    .is_some_and(|m| m.speed.abs() < 1e-9)
+        };
+        assert!(eventually(|| stands(&mut robot)));
+        let wrong = Pose::new(20.0, -30.0, 0.0);
+        send(&mut robot, ControlCommand::SetPose(wrong));
+        assert!(eventually(|| pose(&mut robot).distance_to(&wrong) < 1e-6));
+        assert!(peak_speed(&mut robot, 2_000, |_| false) < 1e-9);
+        let duty = latest_duty(&mut robot);
+        assert!(!duty.localized && !duty.awaits_route, "still lost");
+
+        let near = Pose::new(49.0, 4.5, 0.3);
+        send(&mut robot, ControlCommand::SetPose(near));
+        assert!(eventually(|| latest_duty(&mut robot).localized));
+        assert!(
+            pose(&mut robot).distance_to(&CARRIED_TO) < 1e-6,
+            "where it measured itself, not where it was told"
+        );
+        assert!(eventually(|| latest_duty(&mut robot).awaits_route));
+        shutdown.trigger();
+        robot.join().unwrap();
     }
 
     /// A navigation port held inside its cycle while `hold` stands, recording the

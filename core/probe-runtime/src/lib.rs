@@ -44,6 +44,7 @@ pub mod joystick_thread;
 pub mod maintenance;
 pub mod payload_sensor;
 pub mod pio_binding;
+mod pose_follow;
 pub mod process;
 pub mod realtime;
 pub mod recording;

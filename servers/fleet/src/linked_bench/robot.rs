@@ -43,7 +43,7 @@ use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, Rob
 use probe_robot_server::boot::{Boot, local_offset};
 use probe_robot_server::fleet_link::mqtt::changed;
 use probe_robot_server::fleet_link::{
-    Dispatch, Handover, Identity, Link, Observed, Orders, RobotOrder, Run,
+    Dispatch, Handover, Identity, Link, Observed, Orders, RobotOrder, Run, Stance, interrupt_ack,
 };
 use probe_robot_server::port_work::DockingModel;
 use probe_runtime::control_thread::DutySample;
@@ -750,20 +750,22 @@ impl Body {
     /// Carries an interrupt out, all but sending its answer.
     pub(super) fn take_interrupt(&mut self, asked: &pb::InterruptRequest) -> pb::InterruptAck {
         self.note(&format!("is asked {:?} `{}`", asked.kind(), asked.task_id));
-        let taken = self.on().link.take_interrupt(asked);
-        let reason = match taken {
+        let (pose, moving) = (self.pose, self.speed > 0.0);
+        let on = self.on();
+        let stance = Stance {
+            pose,
+            localized: on.duty.localized,
+            moving,
+            stopped_by: on.duty.stopped_by,
+        };
+        let refused = match on.link.answer(asked, stance) {
             Ok(orders) => {
                 self.carry_out(orders);
                 None
             }
-            Err(reason) => Some(reason),
+            Err(refusal) => Some(refusal),
         };
-        pb::InterruptAck {
-            request_id: asked.request_id.clone(),
-            accepted: reason.is_none(),
-            reason: reason.unwrap_or_default(),
-            pose_off_mm: None,
-        }
+        interrupt_ack(asked.request_id.clone(), refused)
     }
 
     fn carry_out(&mut self, orders: Orders) {
@@ -787,7 +789,13 @@ impl Body {
                     on.duty.task = None;
                     on.duty.path = None;
                 }
+                RobotOrder::ReleaseStop => {
+                    on.duty.fault = RobotFaultState::None;
+                    on.duty.held = true;
+                }
                 RobotOrder::Hold(held) => on.duty.held = held,
+                // Whether it finds itself there is for the scene to say.
+                RobotOrder::SetPose(_) => {}
                 RobotOrder::SetDeviation(limits) => {
                     on.may_stray = Some(f64::from(limits.path_mm) / 1000.0);
                 }

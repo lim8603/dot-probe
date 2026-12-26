@@ -61,7 +61,8 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 
 use super::{
-    Dispatch, DoorLeg, Handover, Job, Link, Observed, Orders, RobotOrder, Run, bundle_ref,
+    Dispatch, DoorLeg, Handover, Job, Link, Observed, Orders, RobotOrder, Run, Stance, bundle_ref,
+    interrupt_ack,
 };
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
@@ -70,6 +71,10 @@ use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
 use crate::port_work::{self, ChargeStop, DockingModel, Robot};
+
+/// Slower than this the robot does not move: its wheels read it at rest.
+const MOVING_MPS: f64 = 0.01;
+const MOVING_RADPS: f64 = 0.01;
 
 /// How often the link looks for a change worth a state frame of its own.
 const CHANGE_POLL: Duration = Duration::from_millis(100);
@@ -912,6 +917,20 @@ impl Seat {
         }
     }
 
+    fn stance(&self) -> Stance {
+        let motion = *self.feed.motion.borrow();
+        let duty = *self.feed.duty.borrow();
+        let v = motion.velocity;
+        Stance {
+            pose: motion.pose,
+            localized: duty.localized,
+            stopped_by: duty.stopped_by,
+            moving: motion.speed.abs() > 0.0
+                || v.vx.hypot(v.vy) > MOVING_MPS
+                || v.omega.abs() > MOVING_RADPS,
+        }
+    }
+
     /// Raises an emergency stop the fleet sent on the safety inputs as the link
     /// receives it.
     ///
@@ -954,7 +973,9 @@ impl Seat {
             let command = match order {
                 RobotOrder::CancelTask => ControlCommand::CancelTask,
                 RobotOrder::EmergencyStop => ControlCommand::EmergencyStop,
+                RobotOrder::ReleaseStop => ControlCommand::ReleaseStop { through: None },
                 RobotOrder::Hold(held) => ControlCommand::Hold(held),
+                RobotOrder::SetPose(place) => ControlCommand::SetPose(place),
                 RobotOrder::SetDeviation(limits) => {
                     ControlCommand::SetLegDeviation(super::leg_deviation(limits))
                 }
@@ -1121,24 +1142,16 @@ impl Seat {
             return;
         };
         let order = self.order.lock().await;
-        let taken = self.link().take_interrupt(&req);
-        let ack = match taken {
+        let stance = self.stance();
+        let taken = self.link().answer(&req, stance);
+        let refused = match taken {
             Ok(orders) => {
                 self.carry_out(orders).await;
-                pb::InterruptAck {
-                    request_id: req.request_id,
-                    accepted: true,
-                    reason: String::new(),
-                    pose_off_mm: None,
-                }
+                None
             }
-            Err(reason) => pb::InterruptAck {
-                request_id: req.request_id,
-                accepted: false,
-                reason,
-                pose_off_mm: None,
-            },
+            Err(refusal) => Some(refusal),
         };
+        let ack = interrupt_ack(req.request_id, refused);
         drop(order);
         self.send(interrupt_ack_topic(self.robot()), &ack).await;
     }
@@ -1326,8 +1339,10 @@ impl Seat {
     async fn wait_to_go_on(&self, run: Run, node: Option<u32>, place: Place) -> bool {
         let mut cycle = tokio::time::interval(DRIVE_CYCLE);
         loop {
-            // Off automatic a person has it: where they leave it is what counts.
-            let away = self.on_automatic().then(|| self.is_away(place));
+            // Off automatic a person has it: where they leave it is what counts. Nor
+            // is one that does not know its pose anywhere.
+            let placed = self.on_automatic() && self.feed.duty.borrow().localized;
+            let away = placed.then(|| self.is_away(place));
             let (on, news, released) = {
                 let mut link = self.link();
                 (
