@@ -268,6 +268,49 @@ fn a_transfer_left_short_by_hand_is_an_error() {
     }
 }
 
+/// The payload a person moved counts for as long as the robot's sensors read it there. The
+/// switch turned again before the equipment has seen it, and the payload carried off or the
+/// device moved, the run waits for them again and does not end as done. Turned with nothing
+/// touched, it goes on to its end.
+#[test]
+fn a_payload_moved_by_hand_and_taken_off_again_is_not_handed_over() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        for left in [Left::Moved, Left::Untouched, Left::DeviceElsewhere] {
+            let told = format!("{direction:?}, {left:?}");
+            let mut run = ByHand::begun(waiting_plan(direction));
+            let before = run.world.equipment();
+            let unseen = |inputs: &mut Inputs| inputs.pio.as_mut().unwrap().inputs = before;
+            run.world.on_equipment = !run.world.on_equipment;
+            run.world.mode = Mode::Automatic;
+            for _ in 0..3 {
+                run.cycle(unseen);
+                assert_eq!(run.world.finished(), None, "{told}: counted as moved");
+            }
+
+            run.world.mode = Mode::People;
+            let now = |inputs: &mut Inputs| match left {
+                Left::Untouched => inputs.own_load = Some(direction == Direction::Deliver),
+                Left::DeviceElsewhere => inputs.device_at_goal = false,
+                Left::Moved | Left::Halfway => {}
+            };
+            for _ in 0..5 {
+                run.cycle(now);
+                assert_eq!(run.world.finished(), None, "{told}");
+            }
+            run.world.mode = Mode::Automatic;
+            let limit = run.world.now + HOUR;
+            while !run.executor.is_over() && run.world.now < limit {
+                run.cycle(now);
+            }
+            if left == Left::Moved {
+                assert_eq!(run.world.finished(), Some(Ok(())), "{told}");
+            } else {
+                assert!(run.ended_by_people(), "{told}: {:?}", run.world.finished());
+            }
+        }
+    }
+}
+
 /// The person has the time of the step the robot is in and no more. The equipment's error
 /// ends the run at once, and an emergency stop raises the robot's own as ever.
 #[test]

@@ -612,7 +612,8 @@ enum ByHand {
     No,
     /// They have the robot, and the run waits for them.
     Moving,
-    /// They moved it all the way: the robot's device has nothing left to do.
+    /// They moved it all the way: the robot's device has nothing left to do. Whether the
+    /// payload is still there is for the sensors to say.
     Moved,
 }
 
@@ -1037,10 +1038,12 @@ impl Executor {
 
     /// Whether the transfer device is done and the robot's load sensor reads the goal.
     /// A robot without one, at equipment that trades no signals, has nothing to read
-    /// and trusts the upstream; with signals it is no robot to hand a payload to.
+    /// and trusts the upstream; with signals it is no robot to hand a payload to. After a
+    /// person moved it the device has nothing to report: where it stands is asked instead,
+    /// each time anew, as they may take the robot over again.
     fn landed(&self, inputs: &Inputs) -> bool {
         if self.by_hand == ByHand::Moved {
-            return true;
+            return self.moved_all_the_way(inputs);
         }
         self.transfer_progress(inputs) == Some(Progress::Done)
             && self.plan.direction.is_some_and(|d| {
