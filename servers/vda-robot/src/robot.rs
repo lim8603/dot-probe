@@ -16,12 +16,14 @@ use serde_json::Value;
 use crate::catalogue::{self, ActionKind, Scope};
 use crate::message::{
     Action, ActionState, ActionStatus, Edge, EdgeState, EmergencyStop, Error, ErrorLevel, Events,
-    Header, Load, MobileRobotPosition, Node, NodePosition, NodeState, Order, OrientationType,
-    PowerSupply, SafetyState, State, Velocity,
+    Header, Load, MobileRobotPosition, Node, NodePosition, NodeState, OperatingMode, Order,
+    OrientationType, PowerSupply, SafetyState, State, Velocity,
 };
 use crate::order::{self, error, refusal, within};
 use crate::path::{self, Leg, TrajectoryError};
-use crate::roster::RobotConfig;
+use crate::roster::{Place, RobotConfig};
+
+mod hands;
 
 /// How near a node's position the robot counts as on it where the node allows no
 /// deviation, m.
@@ -115,9 +117,14 @@ pub struct Robot {
     decision: (String, u32),
     /// Whether the order was canceled: it takes no more updates.
     canceled: bool,
+    /// Whether the robot no longer goes on from the last node of its base: the order
+    /// was cleared for a mode, or a person drove the robot away from it.
+    cleared: bool,
     last_node_id: String,
     last_node_sequence_id: u32,
     since_last_node: f64,
+    /// Where the robot reached its last node.
+    reached_at: [f64; 2],
     /// The nodes and edges ahead, the horizon with them; an edge leads to the node
     /// of the same index.
     nodes: VecDeque<Node>,
@@ -145,6 +152,21 @@ pub struct Robot {
     /// The `cancelOrder` actions under way.
     canceling: Vec<String>,
 
+    mode: OperatingMode,
+    /// The mode that clears the order the robot is on its way to, which it does not
+    /// report yet.
+    leaving_for: Option<OperatingMode>,
+    /// How long ago the person last turned the key, s.
+    person_s: f64,
+    /// How many times the person took the robot over.
+    taken_over: usize,
+    /// Where the person is going to drive the robot.
+    wanted_at: Option<Place>,
+    /// Where the person is driving it now.
+    hand_to: Option<Place>,
+    /// Whether the robot was moved by hand since it last ran its order.
+    driven_by_hand: bool,
+
     loads: Vec<Load>,
     charge: f64,
     charging: bool,
@@ -167,9 +189,11 @@ impl Robot {
             content: Value::Null,
             decision: (String::new(), 0),
             canceled: false,
+            cleared: false,
             last_node_id: config.start.node.clone(),
             last_node_sequence_id: 0,
             since_last_node: 0.0,
+            reached_at: [config.start.x, config.start.y],
             nodes: VecDeque::new(),
             edges: VecDeque::new(),
             plans: VecDeque::new(),
@@ -185,6 +209,13 @@ impl Robot {
             panel_holds: false,
             pause_changed_s: 0.0,
             canceling: Vec::new(),
+            mode: config.operating_mode,
+            leaving_for: None,
+            person_s: 0.0,
+            taken_over: 0,
+            wanted_at: None,
+            hand_to: None,
+            driven_by_hand: false,
             loads: config
                 .start_loaded
                 .then(|| Load {
@@ -232,10 +263,10 @@ impl Robot {
     fn take_order(&mut self, payload: &[u8]) -> Result<(), Error> {
         let order::Read { order, content } = order::read(payload, &self.config)?;
         let id = (order.order_id.as_str(), order.order_update_id);
-        if !self.config.operating_mode.takes_orders() {
+        if !self.takes_orders() {
             return Err(refusal(
                 NOT_AVAILABLE,
-                format!("in {:?}", self.config.operating_mode),
+                format!("in {:?}", self.leaving_for.unwrap_or(self.mode)),
                 id,
                 &[],
             ));
@@ -261,6 +292,7 @@ impl Robot {
             self.jobs.clear();
             self.action_states.clear();
             self.canceled = false;
+            self.cleared = false;
             self.order_id.clone_from(&order.order_id);
         } else {
             self.drop_horizon();
@@ -374,6 +406,14 @@ impl Robot {
                     &[],
                 ))
             };
+        }
+        if self.cleared {
+            return Err(refusal(
+                "VALIDATION_FAILURE",
+                "the robot is no longer where the order would go on",
+                id,
+                &[],
+            ));
         }
         let first = &order.nodes[0];
         if (&first.node_id, first.sequence_id) != (&self.decision.0, self.decision.1) {
@@ -604,12 +644,14 @@ impl Robot {
         {
             return;
         }
-        let mode = self.config.operating_mode;
         let kind = catalogue::usable(action, Scope::Instant, &self.config).and_then(|kind| {
-            if mode.runs_orders() || (mode.takes_orders() && kind == ActionKind::CancelOrder) {
+            if self.runs_orders() || (self.takes_orders() && kind == ActionKind::CancelOrder) {
                 Ok(kind)
             } else {
-                Err(format!("not in {mode:?}"))
+                Err(format!(
+                    "not in {:?}",
+                    self.leaving_for.unwrap_or(self.mode)
+                ))
             }
         });
         let kind = match kind {
@@ -823,15 +865,17 @@ impl Robot {
         }
         self.bring_on(dt);
         self.work_panel(dt);
+        self.work_person(dt);
         self.work(dt);
         self.drive(dt);
         self.settle();
+        self.settle_mode();
         self.watch_battery();
     }
 
     /// Ends a pause and a cancel that wait for the robot to stand.
     fn settle(&mut self) {
-        let stands = self.v <= 0.0 && self.omega.abs() <= 0.0;
+        let stands = self.stands();
         if self.stopping_for_pause() && stands {
             self.paused = true;
             self.panel_pausing = false;
@@ -840,7 +884,9 @@ impl Robot {
                 set(&mut self.instant_action_states, &id, ActionStatus::Finished);
             }
         }
-        let where_it_ends = !self.config.cancels_at_node || self.nodes.is_empty();
+        // One that does not drive by its order comes to no further node.
+        let where_it_ends =
+            !self.config.cancels_at_node || self.nodes.is_empty() || !self.runs_orders();
         if !self.canceling.is_empty() && stands && self.jobs.is_empty() && where_it_ends {
             self.nodes.clear();
             self.edges.clear();
@@ -870,7 +916,7 @@ impl Robot {
     fn held(&self) -> bool {
         self.paused
             || self.stopping_for_pause()
-            || !self.config.operating_mode.runs_orders()
+            || !self.runs_orders()
             || self
                 .errors
                 .iter()
@@ -882,7 +928,10 @@ impl Robot {
     /// Runs the actions of the nodes traversed, by the standard's Figure 11: in the
     /// order of their lists, side by side but for those that run alone.
     fn work(&mut self, dt: f64) {
-        let pause = self.paused || self.stopping_for_pause();
+        // Whoever intervenes has the load handling device too. An order being cleared
+        // waits for what runs of it, so nothing holds that up.
+        let pause = self.leaving_for.is_none()
+            && (self.paused || self.stopping_for_pause() || !self.mode.runs_orders());
         for i in 0..self.jobs.len() {
             let job = &mut self.jobs[i];
             let id = job.action.action_id.clone();
@@ -1017,6 +1066,7 @@ impl Robot {
         self.last_node_id.clone_from(&node.node_id);
         self.last_node_sequence_id = node.sequence_id;
         self.since_last_node = 0.0;
+        self.reached_at = [self.x, self.y];
         for action in &node.actions {
             // A canceled order's actions have failed already.
             if status(&self.action_states, &action.action_id) == Some(ActionStatus::Waiting)
@@ -1033,6 +1083,10 @@ impl Robot {
     }
 
     fn drive(&mut self, dt: f64) {
+        if let Some(to) = self.hand_to {
+            self.drive_by_hand(to, dt);
+            return;
+        }
         self.omega = 0.0;
         let halt = self.held()
             || self
@@ -1096,6 +1150,11 @@ impl Robot {
             }
             return;
         }
+        self.traverse();
+    }
+
+    /// Leaves the edge ahead and the node it leads to behind.
+    fn traverse(&mut self) {
         self.plans.pop_front();
         self.edges.pop_front();
         if let Some(node) = self.nodes.pop_front() {
@@ -1212,7 +1271,7 @@ impl Robot {
                 && base < NEW_BASE_M,
             action_states: self.action_states.clone(),
             instant_action_states: self.instant_action_states.clone(),
-            operating_mode: self.config.operating_mode,
+            operating_mode: self.mode,
             errors: self.errors.clone(),
             safety_state: SafetyState {
                 active_emergency_stop: EmergencyStop::None,
@@ -1225,7 +1284,7 @@ impl Robot {
     /// The state message that carries `events`, read off the robot just now.
     #[must_use]
     pub fn state(&self, header: Header, events: Events) -> State {
-        let backwards = self.plans.front().is_some_and(|p| p.backwards);
+        let backwards = self.hand_to.is_none() && self.plans.front().is_some_and(|p| p.backwards);
         State {
             header,
             power_supply: PowerSupply {
