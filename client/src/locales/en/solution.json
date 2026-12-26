@@ -1280,6 +1280,140 @@
       "overrideRemoveConfirm": "Deletes the drive limits for {{payload}}"
     }
   },
+  "robotSettings": {
+    "tab": "Settings",
+    "readFailed": "Could not read the settings: {{detail}}",
+    "byFile": "Robot's file",
+    "default": "default {{value}}",
+    "unchecked": "not checked",
+    "range": "{{min}} to {{max}} {{unit}}",
+    "leaveWithin": "{{mm}} mm before height",
+    "saved": "Settings saved. Each robot takes them when it can.",
+    "group": {
+      "startWarning": "Start warning",
+      "afterCharge": "Checks after a charge",
+      "dockAndTransfer": "Docking and transfer",
+      "startAndReset": "Start-up and reset"
+    },
+    "name": {
+      "start_warning-standstill_ms": "Standing time",
+      "start_warning-warning_ms": "Warning time",
+      "start_up-block_work_until_tested": "No new work before brake test",
+      "start_up-first_pose_timeout_ms": "First position limit",
+      "after_charge-contactor": "Contactor check",
+      "after_charge-steer": "Steering check",
+      "after_charge-every_charges": "Check interval",
+      "docking-position_um": "Docking distance",
+      "docking-heading_urad": "Docking angle",
+      "fork-leave": "Lift departure",
+      "fork-leave-within_mm": "Height left",
+      "fork-wait_ms": "Lift wait limit",
+      "fork-under_mm": "Room below load",
+      "fork-over_mm": "Lift above load",
+      "panel-long_press_ms": "Reset button press",
+      "battery_temperature-warning_c": "Battery temperature warning",
+      "battery_temperature-danger_c": "Battery temperature danger",
+      "battery_temperature-emergency_c": "Battery temperature emergency",
+      "battery_temperature-low_c": "Battery temperature low",
+      "alarms-codes": "Alarm",
+      "alarms-codes-grade": "Alarm grade",
+      "alarms-codes-debounce_ms": "Alarm debounce",
+      "alarms-codes-stop": "Alarm stop",
+      "alarms-codes-resume_hold_ms": "Alarm resume wait",
+      "alarms-codes-slow_permille": "Alarm slowdown",
+      "alarms-codes-blocks_work": "Alarm refuses new work",
+      "alarms-resume_hold_ms": "Time before moving on",
+      "faces-transfer_mrad": "Transfer side",
+      "faces-charge_mrad": "Charging side",
+      "braking-without_regen": "Slows without regeneration",
+      "precise_drive-align_urad": "Align angle",
+      "precise_drive-depart_urad": "Departure angle",
+      "precise_drive-approach_zone_mm": "Slow zone",
+      "precise_drive-creep_mmps": "Slow speed",
+      "precise_drive-settle_mmps": "Final speed",
+      "precise_drive-stop_um": "Stop distance",
+      "precise_drive-node_stop_um": "Node stop distance",
+      "precise_drive-arrive_offset_um": "Arrival distance",
+      "start_warning": "Start warning",
+      "start_up": "Start-up",
+      "after_charge": "Checks after a charge",
+      "docking": "Docking",
+      "fork": "Lift",
+      "panel": "Reset button",
+      "battery_temperature": "Battery temperature",
+      "alarms": "Alarms",
+      "faces": "Fitted sides",
+      "braking": "Braking",
+      "precise_drive": "Precise approach",
+      "drive": "Drive settings",
+      "settings": "All settings",
+      "unknown": "Unknown setting"
+    },
+    "hint": {
+      "start_warning-standstill_ms": "A robot that stood longer than this warns before it sets off by itself",
+      "start_warning-warning_ms": "How long it stands and warns. Only the robot's own file turns the warning off",
+      "start_up-first_pose_timeout_ms": "How long it may look for its position after starting. Past it, an alarm is raised. Applies from the next start",
+      "after_charge-contactor": "After a charge the robot checks that its charging contactor opened. One without a contact to read refuses this",
+      "after_charge-every_charges": "The check runs after every this many charges",
+      "docking-position_um": "Farther than this from the docking position, the robot does no work at the equipment. Set together with the angle",
+      "docking-heading_urad": "Turned more than this from the docking heading, the robot does no work at the equipment. Set together with the distance",
+      "fork-leave": "How long a robot waits for its lift at the entry node before it drives in. One without a lift refuses this",
+      "fork-leave-within_mm": "It drives in once the lift is this close to its height",
+      "fork-wait_ms": "How long it waits for that height. Past it, an alarm is raised",
+      "panel-long_press_ms": "Holding the reset button this long resets the system"
+    },
+    "choice": {
+      "yes": "Checked",
+      "no": "Not checked",
+      "at_once": "At once",
+      "within": "Once near its height"
+    },
+    "unit": {
+      "seconds": "s",
+      "mm": "mm",
+      "degrees": "°",
+      "charges": "charges"
+    },
+    "value": {
+      "seconds": "{{value}} s",
+      "mm": "{{value}} mm",
+      "degrees": "{{value}}°",
+      "charges": "every {{value}} charges"
+    },
+    "invalid": {
+      "range": "Must be a number from {{min}} to {{max}}",
+      "pair": "Set the distance and the angle together"
+    },
+    "reason": {
+      "not_fitted": "not fitted",
+      "out_of_range": "out of range",
+      "conflicts": "does not go with another value",
+      "stop_lowered": "stop grade cannot be lowered",
+      "safety_bound": "bound to safety",
+      "unknown_alarm": "no such alarm",
+      "unsupported": "software does not take it yet",
+      "unknown": "reason unknown"
+    },
+    "live": {
+      "refused": "Refused",
+      "refusedCount": "{{count}} refused",
+      "waitingCount": "{{count}} waiting",
+      "takesNone": "Takes no settings",
+      "failed": "Not read",
+      "fromFile": "Robot's file",
+      "unsaid": "Not said yet",
+      "until": {
+        "standing": "Applies once idle",
+        "next_start": "Applies after restart"
+      },
+      "column": {
+        "name": "Name",
+        "set": "Set",
+        "now": "Now",
+        "status": "Status"
+      }
+    }
+  },
   "payloadTags": {
     "title": "Drive profiles",
     "filterPlaceholder": "Search by name…",
