@@ -293,8 +293,11 @@ impl FleetCore {
     /// How long (sim ms) `robot`, at `soc`, has still to charge to its cycle's
     /// target: at the rate this charge has gone at, or early in it at the rate
     /// the robot last charged at. `None` for a robot not charging, or one
-    /// whose rate is not known yet.
+    /// whose charge, or rate, is not known.
     fn charge_left_ms(&self, robot: Uuid, soc: f64, now: u64) -> Option<u64> {
+        if !soc.is_finite() {
+            return None;
+        }
         let cycle = self
             .charge_assignments
             .get(&robot)
@@ -528,6 +531,17 @@ mod tests {
             reading(false),
             [("C".to_owned(), 5_000), ("M".to_owned(), 5_000)]
         );
+    }
+
+    /// A robot that charges and does not say how full it is has not finished: how long it
+    /// still takes is not known.
+    #[test]
+    fn a_charging_robot_of_unknown_charge_has_no_time_left_told() {
+        let robot = Uuid::new_v4();
+        let mut core = super::super::tests::charging_core(robot);
+        core.charge_rates.insert(robot, 0.000_001);
+        assert!(core.charge_left_ms(robot, 0.3, 0).is_some_and(|ms| ms > 0));
+        assert_eq!(core.charge_left_ms(robot, f64::NAN, 0), None);
     }
 
     /// A robot on the link `A` (0, 0) → `B` (10, 0), facing along it, turns at

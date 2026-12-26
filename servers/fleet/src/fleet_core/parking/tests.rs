@@ -5,8 +5,8 @@ use super::super::tests::{
 };
 use super::super::{
     CHARGE_WAITING_AFTER_MS, CHARGE_WAITING_CODE, CONTRACT_VERSION, DEFAULT_TICK_DT_MS, FleetCore,
-    GiveWayTo, Interrupt, RobotInput, RouteGraph, TaskBinding, TickDecision, UpdateReadySignal,
-    Uuid, WAIT_RETRY_MS, node_constraint,
+    GiveWayTo, Interrupt, ParkMove, RobotInput, RouteGraph, TaskBinding, TickDecision,
+    UpdateReadySignal, Uuid, WAIT_RETRY_MS, node_constraint,
 };
 use probe_charger::StubCharger;
 use probe_fleet_interface::{Capabilities, ReleaseHeld, RobotTaskEvent};
@@ -661,4 +661,54 @@ fn a_charged_robot_with_nowhere_to_go_is_named_by_the_alarm_of_the_one_that_wait
     assert_eq!(alarms[0].source, low.to_string());
     assert_eq!(alarms[0].params["variant"], "no_free_charger");
     assert_eq!(alarms[0].params["holders"], "DONE");
+}
+
+/// The end of a move of another robot that has yet to go out is no place to wait at, be it a
+/// park or a rejoin.
+#[test]
+fn a_node_another_robots_move_is_to_end_on_is_passed_over() {
+    for which in ["none", "park", "rejoin"] {
+        let mut core = core_on_line(&dock_off_a_junction(), Vec::new());
+        let robot = input(Uuid::new_v4(), 0.0, 10.0, true);
+        let other = input(Uuid::new_v4(), -10.0, 0.0, false);
+        let find = |core: &mut FleetCore| {
+            let inputs = [robot.clone(), other.clone()];
+            core.read_spots(&inputs);
+            core.free_wait_node(&robot, &inputs)
+        };
+        let first = find(&mut core).expect("a place to wait at");
+        let to_go = ParkMove {
+            task: Uuid::new_v4(),
+            node: first.clone(),
+            accepted: false,
+            keeps_off_ends: false,
+            aside: false,
+        };
+        match which {
+            "park" => core.park_moves.insert(other.robot_id, to_go),
+            "rejoin" => core.rejoin_moves.insert(other.robot_id, to_go),
+            _ => None,
+        };
+        let then = find(&mut core);
+        assert_eq!(then.as_ref() == Some(&first), which == "none", "{which}");
+    }
+}
+
+/// A node on the edge of a zone is no place to rest at: a robot there is read in the zone as
+/// often as not.
+#[test]
+fn a_node_on_the_edge_of_a_zone_is_no_place_to_rest_at() {
+    for (from, to, rests) in [
+        (-2.0, 4.0, false),
+        (0.0, 4.0, false),
+        (-4.0, 0.0, false),
+        (0.5, 4.0, true),
+        (-4.0, -0.5, true),
+    ] {
+        let core = core_on_line(&dock_off_a_junction(), vec![square_zone("Z", from, to)]);
+        let world = core.world.as_ref().expect("a world");
+        let nodes = world.yield_nodes();
+        let p = nodes.iter().find(|n| n.id == "P").expect("P");
+        assert_eq!(world.rests_a_robot(p), rests, "{from} to {to}");
+    }
 }

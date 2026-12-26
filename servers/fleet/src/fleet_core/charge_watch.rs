@@ -9,7 +9,7 @@ use super::{
     HashMap, HashSet, Interrupt, InterruptIntent, Reach, ReportedAlarm, RobotInput, SOC_FELL_CODE,
     SOC_JUMP, SOC_JUMP_WINDOW_MS, SOC_UNKNOWN_AFTER_MS, SOC_UNKNOWN_CODE, SocJump,
     TRIP_ARRIVE_CLEAR_SOC, TRIP_ARRIVE_FLOOR_SOC, TRIP_CHECK_MS, TRIP_STALL_MS, TripLate, Uuid,
-    alarm_params, arrival_soc, clearly_sooner, fell_faster_than_drains,
+    alarm_params, arrival_soc, clearly_sooner, fell_faster_than_drains, may_be_sent,
 };
 
 /// The rise in `SoC` that counts as a charge making progress.
@@ -282,8 +282,9 @@ impl FleetCore {
     /// The [`CHARGE_WAITING_CODE`] alarm for `input`'s robot once it has needed
     /// charging with no charge cycle for [`CHARGE_WAITING_AFTER_MS`], unless
     /// another alarm already says why (`named`, a fault or a refused-work alarm
-    /// among them), it carries a payload toward its drop, or it is on work
-    /// (`on_work`, the robots bound to a mission).
+    /// among them), it carries a payload toward its drop, it is on work
+    /// (`on_work`, the robots bound to a mission), or it may be sent on no drive
+    /// ([`Self::is_stray`], [`may_be_sent`]), which is no want of a charger.
     ///
     /// A robot on work went below the threshold part-way through it: it takes
     /// no new work and is sent to charge once this work ends, so it waits for
@@ -310,6 +311,8 @@ impl FleetCore {
             && !self.laden.contains(&robot)
             && !carrying.contains(&robot)
             && !on_work.contains(&robot)
+            && !self.is_stray(robot)
+            && may_be_sent(input)
             && !self.stopped_charges.contains_key(&robot)
             && !self.failed_charges.contains_key(&robot)
             && !self.off_graph.contains(&robot)
