@@ -22,10 +22,10 @@ fn a_released_robot_is_not_resumed_as_one_left_paused() {
     let mut stands = input(robot, 0.0, 0.0, false);
     stands.paused = true;
     let mut core = core_with_world();
-    core.keep_stopped(HashSet::from([robot]), false);
+    core.keep_stopped(HashSet::from([robot]), HashSet::new(), false);
     assert_eq!(core.held_by(&stands), None);
     assert!(!resumed(&mut core, &stands));
-    core.keep_stopped(HashSet::new(), false);
+    core.keep_stopped(HashSet::new(), HashSet::new(), false);
     assert!(resumed(&mut core, &stands));
 
     core.paused.insert(robot);
@@ -42,10 +42,10 @@ fn a_robot_traffic_let_go_under_the_stop_is_resumed_after_it() {
     let mut stands = input(robot, 0.0, 0.0, false);
     stands.paused = true;
     let mut core = core_with_world();
-    core.keep_stopped(HashSet::from([robot]), false);
+    core.keep_stopped(HashSet::from([robot]), HashSet::new(), false);
     core.released.insert(robot);
     assert!(!resumed(&mut core, &stands));
-    core.keep_stopped(HashSet::new(), false);
+    core.keep_stopped(HashSet::new(), HashSet::new(), false);
     assert!(resumed(&mut core, &stands));
 }
 
@@ -66,10 +66,10 @@ fn a_handover_leaves_a_stopped_robot_standing() {
     };
     for unread in [false, true] {
         let mut core = core_with_world();
-        core.keep_stopped(HashSet::from([robot]), unread);
+        core.keep_stopped(HashSet::from([robot]), HashSet::new(), unread);
         assert_eq!(named(&mut core, heard(true)), [true]);
         let mut core = core_with_world();
-        core.keep_stopped(HashSet::from([robot]), unread);
+        core.keep_stopped(HashSet::from([robot]), HashSet::new(), unread);
         let mut silent = heard(false);
         silent.handover.heard_wall_ms = None;
         let expected: &[bool] = if unread { &[] } else { &[false] };

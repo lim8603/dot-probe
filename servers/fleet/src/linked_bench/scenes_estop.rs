@@ -12,9 +12,10 @@ use super::robot::OurRobot;
 use super::scenes_places::{FAR, before_the_crossing, crossing, ours_at};
 use super::vda::VdaRobot;
 use super::wire::BenchRobot;
-use super::{Bench, Log};
+use super::{Bench, Log, Site};
 use crate::estop_latch::{EstopLatch, LatchCause, Person, StopScope, StoppedBy};
 use crate::estop_live::{EstopLive, EstopPhase, StandReason};
+use crate::fleet_core::tests::{node, two_way};
 
 /// How long a scene's work may take; far past what any of them needs.
 const PATIENCE: Duration = Duration::from_mins(4);
@@ -466,6 +467,152 @@ async fn a_stop_after_the_resume_wins() {
         scene.release(None);
         scene.nobody_moves(A_WHILE).await;
         scene.resume();
+        scene.both_work().await;
+    }
+}
+
+/// Whether an alarm with the code `code` stands about `robot`.
+fn stands_about(scene: &Scene, robot: Uuid, code: &str) -> bool {
+    let run = scene.bench.run.as_ref().expect("a fleet runs");
+    let mut alarms = run.fleet.active_alarms();
+    alarms.any(|alarm| alarm.code.as_str() == code && alarm.source == robot.to_string())
+}
+
+const NOT_TAKEN: &str = "robot_estop_not_taken";
+
+/// How far apart the nodes of [`a_long_way`] are, m, and how many they are.
+const APART: f64 = 10.0;
+const NODES: u32 = 10;
+
+/// A way of [`NODES`] nodes east of `FAR`, `N0` first.
+fn a_long_way() -> Site {
+    let name = |i: u32| format!("N{i}");
+    let nodes = (0..NODES).map(|i| node(&name(i), FAR.0 + APART * f64::from(i), FAR.1));
+    let links = (1..NODES).flat_map(|i| two_way(&name(i), &name(i - 1), &name(i)));
+    Site {
+        nodes: nodes.collect(),
+        links: links.collect(),
+        policy: "{}",
+    }
+}
+
+/// A robot that is heard and does not stop is let no further than it was as the stop was set,
+/// whatever it does about it.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_does_not_stop_is_let_no_further() {
+    let log = Log::new();
+    let ours = ours_at(FAR, &log);
+    let mut bench = Bench::new(a_long_way(), vec![Arc::new(ours.clone())], log);
+    bench.may_give_up = true;
+    bench.knows(&ours);
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(5)).await;
+    ours.heeds_no_stop(true);
+    bench.submit(HostOrder::moving("O-1", "N9"));
+    let robot = ours.clone();
+    let drives = move |_: &Bench| robot.standing().0 > FAR.0 + 3.0;
+    bench.until(PATIENCE, "it drives", drives).await;
+    let latch = bench.fleet().estop_latch();
+    let (cause, by) = (LatchCause::RobotStoppedByPerson, StoppedBy::unknown());
+    latch.stop(StopScope::Fleet, cause, by);
+    bench.pass(Duration::from_mins(2)).await;
+    let east = ours.standing().0 - FAR.0;
+    let end = APART * f64::from(NODES - 1);
+    assert!(east < end - 1.0, "it went {east} m of {end}");
+    assert!(!bench.is_completed("O-1"));
+}
+
+/// The fleet says of a robot that is heard and does not stop that it may be driving, until it
+/// says that it stopped.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_does_not_stop_is_told_of() {
+    let mut scene = Scene::new().await;
+    let ours = scene.ours.id();
+    scene.ours.heeds_no_stop(true);
+    scene.stop(StopScope::Robot(ours));
+    scene.pass(Duration::from_secs(3)).await;
+    assert_eq!(scene.live().standing, [], "it may be about to say so");
+    scene.pass(Duration::from_secs(5)).await;
+    assert_eq!(scene.live().phase, EstopPhase::Engaged);
+    assert_eq!(scene.why(ours), Some(StandReason::StopNotTaken));
+    assert!(stands_about(&scene, ours, NOT_TAKEN));
+
+    // Out of reach it is no surer that it stands.
+    scene.ours.lose_reach();
+    scene.pass(A_WHILE).await;
+    assert_eq!(scene.why(ours), Some(StandReason::StopUnconfirmed));
+    assert!(stands_about(&scene, ours, NOT_TAKEN));
+    scene.ours.regain_reach();
+    scene.ours.heeds_no_stop(false);
+    scene.pass(Duration::from_secs(5)).await;
+    assert!(scene.ours_is_stopped());
+    assert_eq!(scene.live().standing, []);
+    assert!(!stands_about(&scene, ours, NOT_TAKEN));
+
+    scene.release(None);
+    scene.pass(Duration::from_secs(3)).await;
+    scene.resume();
+    scene.both_work().await;
+}
+
+/// A robot out of reach as the stop is set may be driving: the frame names it until it is
+/// heard stopped. One heard stopped and then lost stands.
+#[tokio::test(start_paused = true)]
+async fn a_robot_not_heard_since_the_stop_is_named() {
+    let mut scene = Scene::new().await;
+    let ours = scene.ours.id();
+    scene.ours.lose_reach();
+    scene.pass(A_WHILE).await;
+    scene.stop(StopScope::Fleet);
+    scene.pass(Duration::from_secs(2)).await;
+    assert_eq!(scene.why(ours), Some(StandReason::StopUnconfirmed));
+    assert_eq!(scene.live().standing.len(), 1);
+    scene.ours.regain_reach();
+    scene.pass(Duration::from_secs(5)).await;
+    assert_eq!(scene.live().standing, []);
+    assert!(!stands_about(&scene, ours, NOT_TAKEN));
+    scene.ours.lose_reach();
+    scene.pass(A_WHILE).await;
+    assert_eq!(scene.live().standing, []);
+}
+
+/// The stops are released and resumed on a fleet just started, before the solution named it a
+/// robot. Those that come and stand by them are let out all the same; a stop set meanwhile
+/// wins.
+#[tokio::test(start_paused = true)]
+async fn robots_that_come_after_the_resume_are_let_go_on() {
+    for (one, again) in [(false, false), (true, false), (false, true)] {
+        let mut scene = Scene::new().await;
+        let ours = scene.ours.id();
+        let scope = if one {
+            StopScope::Robot(ours)
+        } else {
+            StopScope::Fleet
+        };
+        scene.stop(scope);
+        scene.pass(Duration::from_secs(3)).await;
+        scene.bench.cut_fleet();
+        scene.pass(Duration::from_secs(2)).await;
+        let early = move |latch: &EstopLatch| {
+            latch.release(None, person("admin")).unwrap();
+            latch.resume(person("admin")).unwrap();
+            if again {
+                let by = StoppedBy::from(person("operator"));
+                latch.stop(scope, LatchCause::RobotStoppedByPerson, by);
+            }
+        };
+        scene.bench.start_fleet_and(Some(&early)).await;
+        if again {
+            scene.nobody_moves(A_WHILE).await;
+            assert!(scene.ours_is_stopped());
+            continue;
+        }
+        scene.pass(Duration::from_secs(10)).await;
+        assert!(!scene.ours_is_stopped(), "one {one}");
+        if !one {
+            // A person may have paused it while no fleet ran.
+            scene.vda.pause_by_hand(false);
+        }
         scene.both_work().await;
     }
 }

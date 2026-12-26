@@ -131,13 +131,12 @@ pub struct SettingsNotice {
 
 impl InitIntent {
     /// The handover as the robot receives it, completed with the fleet run, the
-    /// emergency stop latch, the fleet clock (Unix ms, UTC), the layout and the
-    /// robot's settings.
+    /// fleet clock (Unix ms, UTC), the layout and the robot's settings. How the
+    /// fleet's emergency stops stand with the robot is said as it goes out.
     #[must_use]
     pub fn into_init(
         self,
         fleet_epoch: &str,
-        emergency_stop: bool,
         fleet_clock_ms: i64,
         layout: LayoutNotices,
         settings: SettingsNotice,
@@ -154,7 +153,7 @@ impl InitIntent {
             reclaim: self.reclaim,
             layout_current: layout.current,
             layout_next: layout.next,
-            emergency_stop,
+            emergency_stop: false,
             paused: self.paused,
             fleet_clock_ms,
             not_ready: self.not_ready,

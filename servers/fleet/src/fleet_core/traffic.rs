@@ -645,7 +645,8 @@ impl FleetCore {
                     holds,
                     self.site.release_nodes,
                 );
-                step.stays |= !self.shadow_judges(input)
+                step.stays |= self.is_stopped(input.robot_id)
+                    || !self.shadow_judges(input)
                     || self.calling_back.contains_key(&input.robot_id)
                     || self.cancel_out(release.task);
                 occupancy.extend(step.holds());

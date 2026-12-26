@@ -25,7 +25,7 @@ pub enum EstopPhase {
     Resuming,
 }
 
-/// Why a robot of a released stop still stands.
+/// Why a robot of a released stop still stands, or one of a stop in force may not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StandReason {
@@ -51,6 +51,12 @@ pub enum StandReason {
     StartWarning,
     /// The fleet does not hear it. It is judged again once it does.
     Offline,
+    /// A stop is in force on it, and it goes on reporting without saying that it stopped: it
+    /// may be driving. Someone has to stop it at the robot.
+    StopNotTaken,
+    /// A stop is in force on it, and the fleet has not heard it say that it stopped: it does
+    /// not hear the robot, which may be driving to the end of what it was let drive.
+    StopUnconfirmed,
 }
 
 impl StandReason {
@@ -116,7 +122,7 @@ impl From<&Stop> for EstopStop {
     }
 }
 
-/// A robot that still stands, and why.
+/// A robot that still stands, or may not have stopped, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub struct EstopStanding {
     pub robot_id: Uuid,
@@ -137,8 +143,9 @@ pub struct EstopLive {
     pub resumed_by: Option<String>,
     pub resumed_ms: Option<u64>,
     /// The robots of released stops that do not stand for the resume alone, or after it have
-    /// not gone on. Empty in the phase `none`, though a robot a person has to go to may
-    /// still stand: its own alarm says so.
+    /// not gone on, and those of stops in force not known to have stopped (`stop_not_taken`,
+    /// `stop_unconfirmed`). Empty in the phase `none`, though a robot a person has to go to
+    /// may still stand: its own alarm says so.
     pub standing: Vec<EstopStanding>,
 }
 

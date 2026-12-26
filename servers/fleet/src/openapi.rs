@@ -786,7 +786,8 @@ fn status_doc() {}
         (status = 400, description = "Malformed body", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "The role is below Administrator", body = ErrorBody),
-        (status = 409, description = "No emergency stop is in force, or not the one named", body = ErrorBody)
+        (status = 409, description = "No emergency stop is in force, or not the one named", body = ErrorBody),
+        (status = 503, description = "None is known to be, and the stored emergency stops are not read yet", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -794,7 +795,8 @@ fn estop_release_doc() {}
 
 /// `POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets
 /// off when it finds it safe; one a person has, paused or stopped at the robot goes on once
-/// that is over, and `estop.standing` says so. Administrator. See ADR-088.
+/// that is over, and `estop.standing` says so. One the fleet does not know yet, as just after
+/// it started, goes on once it comes. Administrator. See ADR-088.
 #[utoipa::path(
     post,
     path = "/estop/resume",

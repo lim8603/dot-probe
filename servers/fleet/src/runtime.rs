@@ -669,8 +669,9 @@ impl RobotActor {
                     }
                     Some(Command::WasOn(known, after)) => self.session.was_on(known, after),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
-                    Some(Command::Init(init)) => {
+                    Some(Command::Init(mut init)) => {
                         let robot = self.session.robot_id();
+                        self.name_stops_in(&mut init);
                         match self.guarded("init", |actor| off_worker(|| actor.session.init(&init))) {
                             Some(Ok(true)) | None => {}
                             Some(Ok(false)) => tracing::warn!(%robot, "the adapter refused the handover; sent again later"),
@@ -1445,6 +1446,11 @@ pub const LAYOUT_NOT_TAKEN_CODE: &str = "robot_layout_not_taken";
 /// table reads it by: a robot let stand next to it may be inside them. A
 /// `Caution`: the robot keeps its work. See ADR-105.
 pub const FIELD_REACH_BEYOND_MARGIN_CODE: &str = "robot_field_reach_beyond_margin";
+
+/// Alarm code of a robot that is heard and does not say that it stopped for the fleet's
+/// emergency stop: it may be driving. A `Danger`, and it stands until the robot says it
+/// stopped or the stop is released, also while the robot is not heard.
+pub const ESTOP_NOT_TAKEN_CODE: &str = "robot_estop_not_taken";
 
 /// A boot waiting for its solution's handover, timed on the monotonic clock.
 struct HandoverWait {
@@ -2762,19 +2768,9 @@ impl FleetRuntime {
                 continue;
             };
             let settings = self.settings_notice(handle);
-            let stage = self.estop_latch.stage_of(intent.robot_id);
-            let emergency_stop = matches!(stage, Stage::Stopped(_));
-            let mut intent = intent.clone();
-            // The robot takes its hold from the handover: one that stands until the resume
-            // stands on.
-            intent.paused |= matches!(stage, Stage::Released(_));
-            let init = intent.clone().into_init(
-                &self.fleet_epoch,
-                emergency_stop,
-                clock,
-                layout.clone(),
-                settings,
-            );
+            let init = intent
+                .clone()
+                .into_init(&self.fleet_epoch, clock, layout.clone(), settings);
             if let Err(e) = handle.command_tx.try_send(Command::Init(Box::new(init))) {
                 tracing::warn!(robot = %intent.robot_id, error = %e, "handover not handed to the robot's actor; sent again later");
             }

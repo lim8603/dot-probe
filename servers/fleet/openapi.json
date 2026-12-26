@@ -996,6 +996,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "None is known to be, and the stored emergency stops are not read yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -1003,7 +1013,7 @@
     "/estop/resume": {
       "post": {
         "tags": [],
-        "summary": "`POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets\noff when it finds it safe; one a person has, paused or stopped at the robot goes on once\nthat is over, and `estop.standing` says so. Administrator. See ADR-088.",
+        "summary": "`POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets\noff when it finds it safe; one a person has, paused or stopped at the robot goes on once\nthat is over, and `estop.standing` says so. One the fleet does not know yet, as just after\nit started, goes on once it comes. Administrator. See ADR-088.",
         "operationId": "estop_resume_doc",
         "responses": {
           "200": {
@@ -4099,7 +4109,7 @@
             "items": {
               "$ref": "#/components/schemas/EstopStanding"
             },
-            "description": "The robots of released stops that do not stand for the resume alone, or after it have\nnot gone on. Empty in the phase `none`, though a robot a person has to go to may\nstill stand: its own alarm says so."
+            "description": "The robots of released stops that do not stand for the resume alone, or after it have\nnot gone on, and those of stops in force not known to have stopped (`stop_not_taken`,\n`stop_unconfirmed`). Empty in the phase `none`, though a robot a person has to go to\nmay still stand: its own alarm says so."
           },
           "stops": {
             "type": "array",
@@ -4122,7 +4132,7 @@
       },
       "EstopStanding": {
         "type": "object",
-        "description": "A robot that still stands, and why.",
+        "description": "A robot that still stands, or may not have stopped, and why.",
         "required": [
           "robot_id",
           "reason"
@@ -7124,7 +7134,7 @@
       },
       "StandReason": {
         "type": "string",
-        "description": "Why a robot of a released stop still stands.",
+        "description": "Why a robot of a released stop still stands, or one of a stop in force may not.",
         "enum": [
           "not_automatic",
           "paused_at_robot",
@@ -7135,7 +7145,9 @@
           "field_occupied",
           "traffic",
           "start_warning",
-          "offline"
+          "offline",
+          "stop_not_taken",
+          "stop_unconfirmed"
         ]
       },
       "StartUpSettings": {

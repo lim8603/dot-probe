@@ -7,18 +7,20 @@
 //! resume itself is the pause's ordinary end, which the core sends each robot nothing else
 //! holds. See ADR-088.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use probe_fleet_interface::{Interrupt, ReleaseAnswer, ReleaseReceipt, RobotFaultState};
-use probe_fleet_interface::{RobotModeState, RobotRunState};
+use probe_alarm::AlarmGrade;
+
+use probe_fleet_interface::{InitRobot, Interrupt, ReleaseAnswer, ReleaseReceipt};
+use probe_fleet_interface::{RobotFaultState, RobotModeState, RobotRunState, capability};
 use uuid::Uuid;
 
-use super::{FleetRuntime, LATCH_RESEND_EVERY, RobotActor, off_worker};
+use super::{ESTOP_NOT_TAKEN_CODE, FleetRuntime, LATCH_RESEND_EVERY, RobotActor, off_worker};
 use crate::clock;
 use crate::estop_latch::Stage;
 use crate::estop_live::{EstopLive, EstopStanding, StandReason};
-use crate::fleet_core::{PauseEnds, RobotInput};
+use crate::fleet_core::{FleetCore, PauseEnds, RobotInput};
 use crate::snapshot::RobotSnapshot;
 
 /// How long a robot may take to answer a release, or to be seen going on once it may, before
@@ -28,9 +30,12 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 const ASK_AGAIN: Duration = Duration::from_secs(2);
 /// How long before one that refused is asked again: what kept it from it may be over.
 const ASK_REFUSED_AGAIN: Duration = Duration::from_secs(10);
-/// How long a robot that let go of its stop may go on reporting it: its next report may have
-/// left before. A stop reported after that is another, and not the fleet's to release.
+/// How long after a robot was sent something its reports may still be from before: it may go on
+/// reporting a stop it let go of, or none that it was just sent. A stop reported after that is
+/// another, and not the fleet's to release.
 const SEEN_WITHIN: Duration = Duration::from_secs(3);
+/// How long a robot that is heard may take to say that it stopped, before it is said not to.
+const STOPS_WITHIN: Duration = Duration::from_secs(5);
 /// How long a fleet that just started waits to hear a robot before it counts as offline.
 const HEARD_WITHIN: Duration = Duration::from_secs(30);
 
@@ -42,6 +47,10 @@ const STOPPED_BY: [(&str, StandReason); 3] = [
 ];
 /// The alarm of a robot that stands in a pause a person set at it, or may have.
 const PAUSED_AT_ROBOT: &str = "VDA5050_PAUSED_AT_ROBOT";
+/// The alarm of a VDA 5050 robot that stands in the pause the fleet's stop is to it.
+const STOPPED_BY_PAUSE: &str = "VDA5050_STOPPED_BY_PAUSE";
+/// Its alarm once it has not taken that pause.
+const PAUSE_NOT_TAKEN: &str = "VDA5050_STOP_NOT_TAKEN";
 
 /// What of a robot's report its release goes by.
 #[expect(
@@ -54,6 +63,8 @@ struct Seen {
     stopped: bool,
     paused: bool,
     automatic: bool,
+    /// It may have been sent before the fleet's last stop reached the robot.
+    dated: bool,
 }
 
 impl Seen {
@@ -63,6 +74,7 @@ impl Seen {
             stopped: robot.fault == RobotFaultState::EmergencyStop,
             paused: robot.paused,
             automatic: robot.mode.is_automatic(),
+            dated: false,
         }
     }
 }
@@ -131,7 +143,7 @@ impl Release {
             return None;
         }
         let free = !seen.stopped && !seen.paused;
-        if resumed && free && self.so_far.said.is_none() {
+        if resumed && free && !seen.dated && self.so_far.said.is_none() {
             // It never took the stop, or a person let it out: asked now, it would stand.
             self.so_far.said = Some((ReleaseAnswer::Taken, now));
         }
@@ -164,7 +176,14 @@ impl RobotActor {
     pub(super) fn tend_stop(&mut self) {
         let robot = self.session.robot_id();
         let stage = self.latch.stage_of(robot);
-        let seen = Seen::of(self.session.snapshot());
+        let heard = self.session.last_heard();
+        let since_stop = |sent| heard.map(|heard| heard.saturating_duration_since(sent));
+        let seen = Seen {
+            dated: self
+                .latch_sent
+                .is_some_and(|sent| since_stop(sent) < Some(SEEN_WITHIN)),
+            ..Seen::of(self.session.snapshot())
+        };
         if let Stage::Stopped(stop) = stage {
             let due = self.latch_stop != stop
                 || self
@@ -192,6 +211,21 @@ impl RobotActor {
             }
             None => {}
         }
+    }
+
+    /// Says in the handover `init`, which goes out now, how the fleet's stops stand with the
+    /// robot: that may have changed while it waited behind an answer. The robot takes its hold
+    /// from the handover, so one that stands until the resume stands on, and so does one
+    /// resumed until it is seen free of what else holds it.
+    pub(super) fn name_stops_in(&self, init: &mut InitRobot) {
+        let stage = self.latch.stage_of(self.session.robot_id());
+        let seen = Seen::of(self.session.snapshot());
+        init.emergency_stop = matches!(stage, Stage::Stopped(_));
+        init.paused |= match stage {
+            Stage::Clear | Stage::Stopped(_) => false,
+            Stage::Released(_) => true,
+            Stage::Resumed(_) => !seen.heard || seen.paused,
+        };
     }
 
     /// Hands the robot a stop broadcast to all at once, unless it was just sent it from the
@@ -266,14 +300,18 @@ impl Judged {
     }
 }
 
+fn raises(robot: &RobotSnapshot, code: &str) -> bool {
+    let mut alarms = robot.frame_alarms().iter();
+    alarms.any(|alarm| alarm.code == code)
+}
+
 impl View<'_> {
     fn long(&self, since: Instant) -> bool {
         self.now.saturating_duration_since(since) >= ANSWER_WITHIN
     }
 
     fn raises(&self, code: &str) -> bool {
-        let mut alarms = self.robot.frame_alarms().iter();
-        alarms.any(|alarm| alarm.code == code)
+        raises(self.robot, code)
     }
 
     /// What its alarms name that keeps it stopped.
@@ -327,7 +365,9 @@ impl View<'_> {
             return Judged::kept(None);
         }
         let moves = robot.run_state == RobotRunState::Navigating || robot.velocity.abs() > 0.0;
-        if !robot.paused {
+        // Until then its report may be from before the stop.
+        let let_go = self.release.said.is_some();
+        if !robot.paused && let_go {
             return if robot.field_violation && !moves {
                 Judged::goes_on(StandReason::FieldOccupied)
             } else {
@@ -338,7 +378,7 @@ impl View<'_> {
                 }
             };
         }
-        if self.release.said.is_none() {
+        if !let_go {
             let late = self.release.asked.is_some_and(|at| self.long(at));
             return Judged::kept(Some(if late {
                 StandReason::ReleaseRefused
@@ -347,13 +387,60 @@ impl View<'_> {
             }));
         }
         Judged::goes_on(match self.held_by {
-            _ if robot.field_violation => StandReason::FieldOccupied,
             Some(PauseEnds::ByPerson) => StandReason::Fault,
+            _ if robot.field_violation => StandReason::FieldOccupied,
             None if self.may_go_since.is_some_and(|at| self.long(at)) => {
                 StandReason::ReleaseRefused
             }
             Some(PauseEnds::ByItself) | None => StandReason::Traffic,
         })
+    }
+}
+
+/// What a robot makes of the stop in force on it, as far as the fleet knows.
+#[derive(Debug)]
+struct Heeding {
+    /// The stop, by its number.
+    stop: u64,
+    /// The robot was last heard stopped for it.
+    stopped: bool,
+    /// Since when it is heard and does not say so.
+    since: Instant,
+    /// It took too long. That stands until it says it stopped, heard or not.
+    not_taken: bool,
+}
+
+impl Heeding {
+    const fn new(stop: u64, now: Instant) -> Self {
+        Self {
+            stop,
+            stopped: false,
+            since: now,
+            not_taken: false,
+        }
+    }
+
+    /// Takes the robot's latest report, and says why it may not have stopped.
+    fn judge(&mut self, stop: u64, robot: &RobotSnapshot, now: Instant) -> Option<StandReason> {
+        if self.stop != stop {
+            self.stop = stop;
+            self.stopped = false;
+        }
+        if robot.silent || !robot.reported {
+            self.since = now;
+            return (!self.stopped).then_some(StandReason::StopUnconfirmed);
+        }
+        let by_pause = [STOPPED_BY_PAUSE, PAUSED_AT_ROBOT];
+        self.stopped = robot.fault == RobotFaultState::EmergencyStop
+            || robot.paused && by_pause.into_iter().any(|code| raises(robot, code));
+        if self.stopped {
+            self.since = now;
+            self.not_taken = false;
+            return None;
+        }
+        self.not_taken |= now.saturating_duration_since(self.since) >= STOPS_WITHIN
+            || raises(robot, PAUSE_NOT_TAKEN);
+        self.not_taken.then_some(StandReason::StopNotTaken)
     }
 }
 
@@ -364,6 +451,8 @@ pub(super) struct Standing {
     began: Instant,
     /// Since when each resumed robot that stands could go on.
     may_go_since: HashMap<Uuid, Instant>,
+    /// The robots a stop is in force on.
+    heeding: HashMap<Uuid, Heeding>,
     live: Option<EstopLive>,
 }
 
@@ -372,9 +461,21 @@ impl Default for Standing {
         Self {
             began: clock::now(),
             may_go_since: HashMap::new(),
+            heeding: HashMap::new(),
             live: Some(EstopLive::default()),
         }
     }
+}
+
+/// Stands [`ESTOP_NOT_TAKEN_CODE`] on `robot`, or takes it down.
+fn stand_not_taken(core: &mut FleetCore, robot: Uuid, not_taken: bool) {
+    let text = not_taken.then(|| {
+        let text = "the robot does not say that it stopped for the fleet's emergency stop and \
+                    may be driving - stop it at the robot; the fleet goes on asking and lets it \
+                    no further";
+        (text.to_owned(), BTreeMap::new())
+    });
+    core.stand_robot_alarm(ESTOP_NOT_TAKEN_CODE, robot, AlarmGrade::Danger, text);
 }
 
 impl FleetRuntime {
@@ -394,8 +495,9 @@ impl FleetRuntime {
         }
     }
 
-    /// Tells the history what was done to the stops, judges every robot of a released one, and
-    /// tells the core whom nothing may set going.
+    /// Tells the history what was done to the stops, judges every robot of one, and tells the
+    /// core whom nothing may set going. Stands [`ESTOP_NOT_TAKEN_CODE`] on one that does not
+    /// stop; the adapter of a VDA 5050 robot says as much of it itself.
     pub(super) fn judge_stops(&mut self, inputs: &[RobotInput]) {
         for act in self.estop_latch.take_acts() {
             self.core.note_stop_act(act);
@@ -404,6 +506,7 @@ impl FleetRuntime {
         let unread = self.estop_latch.is_unread();
         let stops = self.estop_latch.state();
         let mut kept = HashSet::new();
+        let mut stopped = HashSet::new();
         let mut standing = Vec::new();
         let mut resuming = false;
         for handle in &self.handles {
@@ -411,6 +514,22 @@ impl FleetRuntime {
             let stage = stops.stage_of(robot_id);
             if unread || stage.holds() {
                 kept.insert(robot_id);
+            }
+            if stage.holds() {
+                stopped.insert(robot_id);
+            }
+            if let Stage::Stopped(stop) = stage {
+                let heeding = self.standing.heeding.entry(robot_id);
+                let heeding = heeding.or_insert(Heeding::new(stop, now));
+                let robot = handle.latest_report().snapshot;
+                if let Some(reason) = heeding.judge(stop, &robot, now) {
+                    standing.push(EstopStanding { robot_id, reason });
+                }
+                let told_by_adapter = handle.capabilities().has(capability::VDA5050);
+                let not_taken = heeding.not_taken && !told_by_adapter;
+                stand_not_taken(&mut self.core, robot_id, not_taken);
+            } else if self.standing.heeding.remove(&robot_id).is_some() {
+                stand_not_taken(&mut self.core, robot_id, false);
             }
             let (stop, resumed) = match stage {
                 Stage::Clear | Stage::Stopped(_) => {
@@ -457,9 +576,11 @@ impl FleetRuntime {
             }
         }
         self.standing.live = (!unread).then(|| EstopLive::of(&stops, standing, resuming));
-        self.core.keep_stopped(kept, unread);
+        self.core.keep_stopped(kept, stopped, unread);
     }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod told_tests;
