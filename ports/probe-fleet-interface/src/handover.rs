@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::robot_settings::ModelSettings;
+
 /// The conduit contract version this build speaks, and the only one a fleet of
 /// it gives work to: a robot announcing another is not given work. One version
 /// carries the handover, the doors, the route window, the rejoin, the link report
@@ -261,6 +263,11 @@ pub mod features {
     /// checking the target it names. A robot that carried a restore naming none
     /// announced another name, so it is never sent one.
     pub const COUNTERS_RESTORE_TARGET: &str = "counters.restore_target";
+    /// It takes the robot settings its model's data sets beside the deviation limits
+    /// and the drive settings ([`ModelSettings`](crate::ModelSettings)), and reports
+    /// what it makes of them. One that does not name it is sent none: it would drop
+    /// them unread and report another hash than the fleet's for good.
+    pub const SETTINGS_MODEL: &str = "settings.model";
 }
 
 impl RobotAnnounce {
@@ -418,8 +425,7 @@ pub struct DeviationLimits {
 }
 
 /// What the fleet sets on a robot from its model's master data: the robot
-/// settings scope (ADR-088). A field left `None` is one the fleet does not set:
-/// the robot changes nothing for it and runs on what it already holds.
+/// settings scope (ADR-088). A field left `None` is one the fleet does not set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RobotSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,18 +434,32 @@ pub struct RobotSettings {
     /// drive settings are far larger than the rest of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive: Option<Box<DriveSettings>>,
+    /// The rest of what the model sets, by group. Boxed as `drive` is.
+    #[serde(default, skip_serializing_if = "ModelSettings::is_empty")]
+    pub model: Box<ModelSettings>,
 }
 
 impl RobotSettings {
-    /// SHA-256 (hex) of the settings in a fixed text form. Fleet and robot both
-    /// compute it with this one function: the robot reports the hash of the
-    /// settings it holds, and the fleet sends them again until it reads back
-    /// the hash of its own.
+    /// These settings as a robot that does not name
+    /// [`features::SETTINGS_MODEL`] takes them: the deviation limits and the drive
+    /// settings alone.
+    #[must_use]
+    pub fn without_model(self) -> Self {
+        Self {
+            model: Box::default(),
+            ..self
+        }
+    }
+
+    /// SHA-256 (hex) of the settings in a fixed text form, which names them: the
+    /// fleet hands it over with the settings, the robot reports it back as it got
+    /// it, and the fleet sends them again until it reads back its own. A robot
+    /// works it out itself only for a fleet that hands over none.
     ///
     /// Settings that set nothing hash empty, as holding none does, so a robot
     /// never handed any and one told that a withdrawn roster's settings are
-    /// gone report the same. Without drive settings the text is what it was
-    /// before they existed, so a robot that has none keeps its hash.
+    /// gone report the same. What is not set adds nothing to the text, so
+    /// settings without a part keep the hash they had before that part existed.
     #[must_use]
     pub fn hash(&self) -> String {
         if *self == Self::default() {
@@ -455,6 +475,14 @@ impl RobotSettings {
             // so equal settings write equal text.
             let json = serde_json::to_string(drive).unwrap_or_default();
             text.push_str("drive=");
+            text.push_str(&json);
+            text.push('\n');
+        }
+        if !self.model.is_empty() {
+            // Field order is fixed by the type, the alarm codes are sorted, and a
+            // value not set writes nothing.
+            let json = serde_json::to_string(&self.model).unwrap_or_default();
+            text.push_str("model=");
             text.push_str(&json);
             text.push('\n');
         }
@@ -583,6 +611,11 @@ pub struct InitRobot {
     /// The generation of the robot settings scope this handover carries.
     #[serde(default)]
     pub robot_settings_generation: u64,
+    /// The fleet's hash of `robot_settings`, which the robot reports back as it
+    /// stands. Empty for settings that set nothing, and from a fleet that does not
+    /// say it: the robot then works it out with [`RobotSettings::hash`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub robot_settings_hash: String,
 }
 
 /// One scope of what changes while a robot runs.
@@ -791,6 +824,7 @@ mod tests {
             layout_generation,
             robot_settings: None,
             robot_settings_generation: 0,
+            robot_settings_hash: String::new(),
         }
     }
 
@@ -884,7 +918,7 @@ mod tests {
                 path_mm,
                 heading_mrad,
             }),
-            drive: None,
+            ..RobotSettings::default()
         };
         assert_eq!(limits(500, 785).hash(), limits(500, 785).hash());
         assert_ne!(limits(500, 785).hash(), limits(501, 785).hash());
@@ -922,7 +956,7 @@ mod tests {
         });
         let without = RobotSettings {
             deviation,
-            drive: None,
+            ..RobotSettings::default()
         };
         let earlier = format!("{:x}", Sha256::digest(b"deviation=500/785\n"));
         assert_eq!(without.hash(), earlier);
@@ -930,15 +964,67 @@ mod tests {
         let with = |speed| RobotSettings {
             deviation,
             drive: Some(Box::new(drive(speed))),
+            ..RobotSettings::default()
         };
         assert_ne!(with(1.2).hash(), earlier);
         assert_eq!(with(1.2).hash(), with(1.2).hash());
         assert_ne!(with(1.2).hash(), with(1.3).hash());
         let only_drive = RobotSettings {
-            deviation: None,
             drive: Some(Box::new(drive(1.2))),
+            ..RobotSettings::default()
         };
         assert_eq!(only_drive.hash().len(), 64);
+    }
+
+    /// The hash of settings that existed before the model's own is the value a
+    /// robot or fleet of an earlier build works out for them.
+    #[test]
+    fn settings_of_an_earlier_build_keep_their_hash() {
+        let deviation = Some(DeviationLimits {
+            path_mm: 500,
+            heading_mrad: 785,
+        });
+        let limits = RobotSettings {
+            deviation,
+            ..RobotSettings::default()
+        };
+        let both = RobotSettings {
+            deviation,
+            drive: Some(Box::new(drive(1.2))),
+            ..RobotSettings::default()
+        };
+        assert_eq!(
+            limits.hash(),
+            "cf2a7b8077509a85f8a1248015544c7079a61be809654fd3ac9856a3885c3225"
+        );
+        assert_eq!(
+            both.hash(),
+            "7d29638a196b116e7cabd8371c58d80b980633f8f0ed4b8dc3d097816430ae37"
+        );
+        assert_eq!(
+            serde_json::to_string(&limits).unwrap(),
+            r#"{"deviation":{"path_mm":500,"heading_mrad":785}}"#
+        );
+    }
+
+    /// The model's own settings change the hash with any value in them, and a robot
+    /// that takes none of them is told the settings without, under the hash those had.
+    #[test]
+    fn the_models_settings_join_the_hash_and_can_be_left_out() {
+        let set = |json| RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
+            drive: None,
+            model: serde_json::from_value(json).unwrap(),
+        };
+        let without = set(serde_json::json!({}));
+        let warned = set(serde_json::json!({ "start_warning": { "warning_ms": 3_000 } }));
+        let longer = set(serde_json::json!({ "start_warning": { "warning_ms": 4_000 } }));
+        assert_ne!(warned.hash(), without.hash());
+        assert_ne!(warned.hash(), longer.hash());
+        assert_eq!(warned.without_model().hash(), without.hash());
     }
 
     /// The kernel's own check decides: a number it would refuse to drive by is

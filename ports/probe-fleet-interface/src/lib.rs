@@ -13,6 +13,7 @@ pub mod error;
 pub mod handover;
 pub mod link_report;
 pub mod policy;
+pub mod robot_settings;
 pub mod self_check;
 pub mod state;
 pub mod system_reset;
@@ -39,6 +40,9 @@ pub use handover::{
     SyncOrder, SyncRobot, SyncScope, TAKEN_OVER, alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
+pub use robot_settings::{
+    ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting,
+};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,

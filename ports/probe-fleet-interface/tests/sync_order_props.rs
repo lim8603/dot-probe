@@ -164,6 +164,7 @@ fn init(run: usize, layout: u64, settings: u64) -> InitRobot {
         layout_generation: layout,
         robot_settings: None,
         robot_settings_generation: settings,
+        robot_settings_hash: String::new(),
     }
 }
 

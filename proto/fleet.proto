@@ -614,6 +614,116 @@ message RobotConfig {
   // the way it comes in (mm). Absent = the side margin: a Solution that does
   // not send it, or a model whose site did not enter it. See ADR-105.
   optional uint32 field_front_margin_mm = 16;
+  // What the model sets on its robots beside the deviation limits and the drive.
+  // Absent = it sets none, or a Solution that does not send it. A value the fleet
+  // refuses leaves its group out and the rest of the roster stands. See ADR-088.
+  RobotModelSettings settings = 17;
+}
+
+// The robot settings of a model: field for field and number for number the groups
+// of conduit's RobotSettings, where each is described. 1 and 2 there are the
+// deviation limits and the drive settings, which the fleet makes from the fields
+// of RobotConfig.
+message RobotModelSettings {
+  reserved 1, 2;
+  StartWarningSettings start_warning = 3;
+  StartUpSettings start_up = 4;
+  AfterChargeSettings after_charge = 5;
+  DockTolerance docking = 6;
+  ForkSettings fork = 7;
+  PanelSettings panel = 8;
+  BatteryTemperature battery_temperature = 9;
+  AlarmSettings alarms = 10;
+  Faces faces = 11;
+  BrakingSettings braking = 12;
+  PreciseDriveSettings precise_drive = 13;
+}
+
+message StartWarningSettings {
+  optional uint32 standstill_ms = 1;
+  optional uint32 warning_ms = 2;
+}
+
+message StartUpSettings {
+  optional bool block_work_until_tested = 1;
+  optional uint32 first_pose_timeout_ms = 2;
+}
+
+message AfterChargeSettings {
+  optional bool contactor = 1;
+  optional bool steer = 2;
+  optional uint32 every_charges = 3;
+}
+
+message DockTolerance {
+  double position_m = 1;
+  double heading_rad = 2;
+}
+
+message PanelSettings {
+  optional uint32 long_press_ms = 1;
+}
+
+message BrakingSettings {
+  optional bool without_regen = 1;
+}
+
+message ForkSettings {
+  oneof leave {
+    uint32 leave_within_mm = 1;
+    bool leave_at_once = 2;
+  }
+  optional uint32 wait_ms = 3;
+  optional uint32 under_mm = 4;
+  optional uint32 over_mm = 5;
+}
+
+message BatteryTemperature {
+  sint32 warning_c = 1;
+  sint32 danger_c = 2;
+  sint32 emergency_c = 3;
+  sint32 low_c = 4;
+}
+
+message Faces {
+  FaceSet transfer = 1;
+  FaceSet charge = 2;
+}
+
+message FaceSet {
+  repeated sint32 angle_mrad = 1;
+}
+
+message PreciseDriveSettings {
+  optional uint32 align_urad = 1;
+  optional uint32 depart_urad = 2;
+  optional uint32 approach_zone_mm = 3;
+  optional uint32 creep_mmps = 4;
+  optional uint32 settle_mmps = 5;
+  optional uint32 stop_um = 6;
+  optional uint32 node_stop_um = 7;
+  optional uint32 arrive_offset_um = 8;
+}
+
+message AlarmSettings {
+  repeated AlarmSetting codes = 1;
+  optional uint32 resume_hold_ms = 2;
+}
+
+message AlarmSetting {
+  string code = 1;
+  string grade = 2;
+  optional uint32 debounce_ms = 3;
+  AlarmStop stop = 4;
+  optional uint32 resume_hold_ms = 5;
+  optional uint32 slow_permille = 6;
+  optional bool blocks_work = 7;
+}
+
+enum AlarmStop {
+  ALARM_STOP_UNSPECIFIED = 0;
+  ALARM_STOP_DECELERATE = 1;
+  ALARM_STOP_IMMEDIATE = 2;
 }
 
 // One job template: its id and ordered steps. A step `target` may hold a `{slot}`
