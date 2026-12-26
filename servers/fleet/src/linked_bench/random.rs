@@ -476,7 +476,8 @@ impl Play {
     }
 
     /// Gives back each robot a person has brought to where it goes, once no other is near it;
-    /// where one is, it is brought to the node farthest from the others.
+    /// where one is, it is brought to the node farthest from the others and from where those
+    /// a person has are taken: two that stand on one node would go to the same one ever after.
     fn give_back(&mut self) {
         let standing: Vec<(f64, f64)> = self.bench.robots.iter().map(|r| r.standing()).collect();
         for number in 0..standing.len() {
@@ -499,8 +500,15 @@ impl Play {
                 self.taken_over[number] = None;
                 continue;
             }
+            let taken = self.taken_over.iter().enumerate();
+            let taken = taken.filter(|(i, _)| *i != number);
+            let going: Vec<(f64, f64)> = taken.filter_map(|(_, to)| to.map(|to| to.0)).collect();
+            let free = |at: (f64, f64)| {
+                let far = going.iter().map(|to| (at.0 - to.0).hypot(at.1 - to.1));
+                far.fold(clear(at), f64::min)
+            };
             let nodes = (0..self.bench.site.nodes.len()).map(|i| self.node_at(i));
-            let farthest = nodes.max_by(|a, b| clear(*a).total_cmp(&clear(*b)));
+            let farthest = nodes.max_by(|a, b| free(*a).total_cmp(&free(*b)));
             let place = farthest.expect("a node");
             if place != at {
                 robot.is_driven_to(place);
