@@ -104,6 +104,19 @@ function chargerHolders(t: FleetT, params: Params): Params {
 }
 
 /**
+ * The orders whose work an alarm says is held back, in words (`waiting_orders`): the few the fleet
+ * names of `order_count`, and how many more. None when it names no `orders`, as for work no order
+ * asked for, so the sentence reads without them.
+ */
+function waitingOrders(t: FleetT, params: Params): Params {
+  const orders = params?.orders;
+  if (!orders) return { ...params, waiting_orders: '' };
+  const more = Number(params.order_count) - orders.split(', ').length;
+  const words = more > 0 ? t('alarm.waitingOrders.more', { orders, more }) : t('alarm.waitingOrders.all', { orders });
+  return { ...params, waiting_orders: words };
+}
+
+/**
  * The settings an alarm lists (`path`) by their names on the robot model's card. The fleet writes them
  * as the contract does, each with its reason beside it where they differ, and counts the rest:
  * `fork (not_fitted), alarms.MOTOR_STALL.grade (stop_lowered), +3`.
@@ -125,6 +138,10 @@ function settingNames(t: FleetT, params: Params): Params {
 
 /** Codes with values the console puts into words before the sentence takes them. */
 const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
+  fleet_order_behind_idle: waitingOrders,
+  fleet_port_protocol_missing: waitingOrders,
+  fleet_robot_pio_missing: waitingOrders,
+  fleet_route_unavailable: waitingOrders,
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,

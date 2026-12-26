@@ -577,6 +577,23 @@ describe('alarmSentence', () => {
     }
   });
 
+  it.each([
+    'fleet_route_unavailable',
+    'fleet_order_behind_idle',
+    'fleet_port_protocol_missing',
+    'fleet_robot_pio_missing',
+  ])('%s names the orders that wait, and reads whole where none asked for the work', (code) => {
+    const behind = { limit_s: '30', holders: 'R-2' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const say = (params: Record<string, string>) => alarmSentence(tOf(lng), code, { ...behind, ...params }, 'server text')!;
+      expect(say({ orders: 'WMS-1, WMS-2', order_count: '2' }), lng).toContain('WMS-1, WMS-2');
+      expect(say({ orders: 'WMS-1, WMS-2', order_count: '9' }), lng).toMatch(/WMS-1, WMS-2\D*7/);
+      const none = say({});
+      expect(none, lng).not.toBe('server text');
+      expect(none, lng).not.toMatch(/\{\{|\(주문 |\(order |（订单 /);
+    }
+  });
+
   it('names the robot two paused for each other stand with', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const headOn = alarmSentence(tOf(lng), 'traffic_shadow_head_on', { holders: 'R-2' }, 'fallback');
