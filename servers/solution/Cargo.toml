@@ -143,6 +143,8 @@ probe-agent-server = { path = "../agent", features = ["serve"] }
 # itself, its broker and a conduit robot: two readings of one message would not show a
 # value either of them drops.
 probe-fleet-server = { path = "../fleet", features = ["serve"] }
+probe-robot-server = { path = "../robot" }
+probe-runtime = { path = "../../core/probe-runtime" }
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"] }
 probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
 probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
