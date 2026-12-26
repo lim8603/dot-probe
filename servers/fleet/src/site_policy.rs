@@ -10,9 +10,9 @@
 use serde_json::Value;
 
 pub use probe_fleet_interface::policy::{
-    Charge, ChargeDone, EvidenceGrade, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield,
-    PolicyDocument, Quarantine, SpeedCapMode, TargetNaming, UnstartedOnStop, WaitingOrders,
-    WorkDone,
+    Charge, ChargeDone, EvidenceGrade, ExceptionReport, GiveWayTo, HeldOnStop, LadenCancel,
+    LadenYield, PolicyDocument, Quarantine, SpeedCapMode, TargetNaming, UnstartedOnStop,
+    WaitingOrders, WorkDone,
 };
 
 /// The site's options the fleet core acts on at every tick, read out of the
@@ -25,6 +25,8 @@ pub struct SitePolicy {
     pub exception_report: ExceptionReport,
     /// See [`HeldOnStop`].
     pub on_stop: HeldOnStop,
+    /// See [`LadenCancel`].
+    pub on_cancel: LadenCancel,
     /// See [`TargetNaming`].
     pub order_targets: TargetNaming,
     /// See [`ChargeDone`]. `when_done` of the document's `charge` object.
@@ -66,6 +68,7 @@ impl From<&PolicyDocument> for SitePolicy {
             min_grade: doc.payload_hold.min_grade,
             exception_report: doc.payload_hold.exception_report,
             on_stop: doc.payload_hold.on_stop,
+            on_cancel: doc.payload_hold.on_cancel,
             order_targets: doc.order_targets,
             charge_done: doc.charge.when_done,
             work_done: doc.work.when_done,
@@ -146,6 +149,7 @@ mod tests {
             min_grade: EvidenceGrade::L2,
             exception_report: ExceptionReport::Silent,
             on_stop: HeldOnStop::Inherit,
+            on_cancel: LadenCancel::RefuseContinue,
             order_targets: TargetNaming::Auto,
             charge_done: ChargeDone::WaitNode,
             work_done: WorkDone::WaitNode,
@@ -188,6 +192,7 @@ mod tests {
                     "min_grade": "L3",
                     "exception_report": "notify",
                     "on_stop": "wait",
+                    "on_cancel": "accept_hold",
                     "later": true
                 }
             }"#,
@@ -199,6 +204,7 @@ mod tests {
                 min_grade: EvidenceGrade::L3,
                 exception_report: ExceptionReport::Notify,
                 on_stop: HeldOnStop::Wait,
+                on_cancel: LadenCancel::AcceptHold,
                 order_targets: TargetNaming::Id,
                 charge_done: ChargeDone::Stay,
                 work_done: WorkDone::Stay,
@@ -227,6 +233,7 @@ mod tests {
         let err = SitePolicy::parse(r#"{"payload_hold": {"min_grade": "L4"}}"#).unwrap_err();
         assert!(err.contains("policy_json"), "{err}");
         assert!(SitePolicy::parse(r#"{"payload_hold": {"on_stop": "linger"}}"#).is_err());
+        assert!(SitePolicy::parse(r#"{"payload_hold": {"on_cancel": "refuse"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"order_targets": "label"}"#).is_err());
         assert!(SitePolicy::parse(r#"{"charge": {"when_done": "home"}}"#).is_err());
         assert!(SitePolicy::parse(r#"{"charge": {"low_soc": 1.2}}"#).is_err());

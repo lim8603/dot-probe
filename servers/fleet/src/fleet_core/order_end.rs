@@ -33,6 +33,10 @@ struct LedgerBindings<'a> {
     /// when empty.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     withdrawn: BTreeMap<String, &'a Withdrawn>,
+    /// The missions that are to stop and wait for where their payload is to go
+    /// ([`FleetCore::to_wait`]). Left out when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    to_wait: Vec<String>,
     /// Why the order began to end and where its payload was, noted where a
     /// mission of it ended with others still going: no robot reports why
     /// another robot's mission ended. Left out until then.
@@ -184,6 +188,7 @@ impl FleetCore {
             .iter()
             .filter_map(|id| self.withdrawn.get(id).map(|w| (id.to_string(), w)))
             .collect();
+        let to_wait = mission_ids.iter().filter(|id| self.to_wait.contains(id));
         LedgerBindings {
             missions,
             tasks,
@@ -191,6 +196,7 @@ impl FleetCore {
             holds,
             redirects,
             withdrawn,
+            to_wait: to_wait.map(MissionId::to_string).collect(),
             ending: self.endings.get(&record.order().id()),
         }
     }

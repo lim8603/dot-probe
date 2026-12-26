@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::drive_limits::checked_profile;
+use super::robot_settings::check_departure;
 use super::{empty_array, empty_cell_array, empty_object, validate_cell_array};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult};
@@ -233,8 +234,9 @@ pub struct RobotModel {
 }
 
 /// Body of `POST /robot-models` and of `PUT /robot-models/{id}`, which replaces the
-/// whole row. Sizes and the turning radius are positive mm; `max_payload_kg` is
-/// non-negative.
+/// whole row but for the settings the model sets on its robots
+/// (`/robot-models/{id}/robot-settings`). Sizes and the turning radius are positive mm;
+/// `max_payload_kg` is non-negative.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpsertRobotModel {
     pub name: String,
@@ -669,7 +671,8 @@ async fn update(
     validate(&body)?;
     let drive_profile = checked_profile(&body.drive_profile, "drive_profile")?;
     slot_payloads_exist(&state.pool, &body.payload_slots).await?;
-    let updated: Option<Uuid> = sqlx::query_scalar(
+    let mut tx = state.pool.begin().await?;
+    let updated: Option<Value> = sqlx::query_scalar(
         "UPDATE robot_models SET
             name = $2, manufacturer_id = $3, robot_type = $4, capabilities = $5,
             capability_params = $6, kinematics_model = $7, localization_strategy = $8,
@@ -682,7 +685,7 @@ async fn update(
             deck_height_mm = $31, body_cog_height_mm = $32, stability_margin = $33,
             field_side_margin_mm = $34, field_front_margin_mm = $35, updated_at = now()
          WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
-         RETURNING id",
+         RETURNING robot_settings",
     )
     .bind(id)
     .bind(&body.name)
@@ -719,11 +722,20 @@ async fn update(
     .bind(body.stability_margin)
     .bind(body.field_side_margin_mm)
     .bind(body.field_front_margin_mm)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    if updated.is_none() {
+    let Some(robot_settings) = updated else {
+        tx.rollback().await?;
         return Err(stale_or_missing(&state.pool, SPEC.table, id).await);
-    }
+    };
+    // Judged by what the row holds as it is written: the settings have a route of their
+    // own, and a save of them may have come in since this model was read.
+    check_departure(
+        &robot_settings,
+        body.path_deviation_mm,
+        body.heading_deviation_deg,
+    )?;
+    tx.commit().await?;
     // Every unit of this model that does not override a field inherits the change,
     // so a running fleet gets it now. See ADR-039.
     crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)

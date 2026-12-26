@@ -367,7 +367,11 @@ impl FleetCore {
     /// ([`OthersEnds::KeepOff`]): its route keeps off those ends too, as a way
     /// round does, and goes through them only where no way keeps off them.
     /// See ADR-103 D5.
-    fn wait_move_keeping_off_ends(&mut self, input: &RobotInput, node: String) -> ParkMove {
+    pub(super) fn wait_move_keeping_off_ends(
+        &mut self,
+        input: &RobotInput,
+        node: String,
+    ) -> ParkMove {
         let task = Uuid::new_v4();
         let off = self.off_past_ends(input, &BTreeSet::new());
         if !off.is_empty() {
@@ -663,8 +667,12 @@ impl FleetCore {
     /// None is moved while a swap is reserved, the fleet stops or a hand-over
     /// is awaited, as with the wait move after a charge. See ADR-104.
     ///
+    /// The robots held with a payload that nobody has said a place for are sent first,
+    /// whatever the site says of idle ones ([`Self::send_held_to_wait`]).
+    ///
     /// Policy TP-11.
     pub(super) fn send_idle_to_wait(&mut self, inputs: &[RobotInput], given: &HashSet<Uuid>) {
+        self.send_held_to_wait(inputs, given);
         if self.site.work_done != WorkDone::WaitNode
             || self.reserved_world.is_some()
             || self.stopping
@@ -852,7 +860,7 @@ impl FleetCore {
     }
 
     /// Whether `input`'s robot stands on a wait node its model may wait on.
-    fn on_a_wait_node(&self, input: &RobotInput) -> bool {
+    pub(super) fn on_a_wait_node(&self, input: &RobotInput) -> bool {
         let Some((world, (x, y))) = self.world.as_ref().zip(input.place_now()) else {
             return false;
         };

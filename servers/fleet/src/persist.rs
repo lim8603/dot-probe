@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use probe_host_interface::HostOrder;
+use probe_host_interface::{HostOrder, HostWithdrawal};
 use uuid::Uuid;
 
 use crate::ids::MissionId;
@@ -74,6 +74,9 @@ pub struct FleetPersistSnapshot {
     /// By mission taken away: which robots may still have some of it and why it was taken
     /// away, as the fleet core shaped it.
     pub withdrawn: Vec<(MissionId, serde_json::Value)>,
+    /// Missions that were to stop and wait for where their payload is to go, the upstream's
+    /// withdrawal of their order refused, and had yet to.
+    pub to_wait: Vec<MissionId>,
     /// By order: why it began to end and where its payload was, as the fleet
     /// core shaped it, for an order whose first mission ended with others
     /// still going.
@@ -81,10 +84,10 @@ pub struct FleetPersistSnapshot {
     /// Orders accepted into the ledger that no tick took in yet, with where
     /// they came from. The next tick takes them in as if just submitted.
     pub received: Vec<(OrderSource, HostOrder)>,
-    /// Upstream ids of unfinished orders whose withdrawal the fleet
-    /// acknowledged and no tick carried out (ADR-077 Amendment 2). Not read
-    /// from the order rows: whoever reads the ledger fills it in.
-    pub withdrawals: Vec<String>,
+    /// Withdrawals of unfinished orders that the fleet acknowledged and no tick
+    /// carried out or refused (ADR-077 Amendment 2). Not read from the order rows:
+    /// whoever reads the ledger fills it in.
+    pub withdrawals: Vec<HostWithdrawal>,
     /// Tasks of orders that finished lately. A robot still on one is told to
     /// stop rather than taken for a stranger (ADR-051). Filled in like
     /// [`withdrawals`](Self::withdrawals).
@@ -152,7 +155,8 @@ pub struct StoredOrder {
     pub missions: serde_json::Value,
     /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}, "named":
     /// {id: robot}}`, with holds and redirects, the missions taken away that wait for their
-    /// robots (`withdrawn`) and the order's `ending`.
+    /// robots (`withdrawn`), those that are to wait for a new destination (`to_wait`) and
+    /// the order's `ending`.
     pub bindings: serde_json::Value,
 }
 
@@ -254,6 +258,12 @@ impl FleetPersistSnapshot {
                     .push((MissionId::from_uuid(mission), row.clone()));
             }
         }
+        let to_wait = bindings
+            .get("to_wait")
+            .and_then(serde_json::Value::as_array);
+        let to_wait = to_wait.into_iter().flatten().filter_map(|id| id.as_str());
+        let to_wait = to_wait.filter_map(|id| Uuid::parse_str(id).ok());
+        self.to_wait.extend(to_wait.map(MissionId::from_uuid));
         let redirects = bindings
             .get("redirects")
             .and_then(serde_json::Value::as_object)
