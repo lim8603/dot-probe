@@ -941,7 +941,9 @@ impl FleetCore {
     /// changed its course until it has stood there
     /// [`SAME_NODE_CHANGE_AFTER_MS`] (see [`Self::may_change_course`]), and one
     /// still driving to the end of its release is sent round once it stands
-    /// there, never on a link (see [`Self::where_course_changes`]). Runs after
+    /// there, never on a link (see [`Self::where_course_changes`]). Nor is one sent round
+    /// whose drive would only go out again the way it came (see
+    /// [`Self::would_go_out_as_before`]). Runs after
     /// the idle robots in the way were moved aside. See ADR-103 and ADR-106.
     ///
     /// Policy TP-06.
@@ -1034,7 +1036,7 @@ impl FleetCore {
                 .world
                 .as_ref()
                 .is_some_and(|world| world.reaches_round(input, &target, &doors, &keep_off));
-            if !way_round {
+            if !way_round || self.would_go_out_as_before(input, task, &target, &keep_off, inputs) {
                 self.no_way_round.insert(robot);
                 continue;
             }
@@ -1057,6 +1059,38 @@ impl FleetCore {
         self.note_zone_waits_in_rings(inputs, &cancels);
         self.find_stuck_behind_stopped(inputs);
         cancels
+    }
+
+    /// Whether the drive `task` of `input`'s robot to `target`, sent round the nodes
+    /// `keep_off`, would be planned over them again: every way round them runs through an
+    /// idle robot with nowhere to go, which keeps work off as well (see
+    /// [`Self::plan_route_round_idle`]), and the way over them does not. Sent round all the
+    /// same, the robot would let its task go and get it back without end, and its stall alarm
+    /// would never stand. A move of the fleet's own is not kept off idle robots.
+    fn would_go_out_as_before(
+        &self,
+        input: &RobotInput,
+        task: Uuid,
+        target: &str,
+        keep_off: &BTreeSet<String>,
+        inputs: &[RobotInput],
+    ) -> bool {
+        let Some(world) = self.world.as_ref() else {
+            return false;
+        };
+        if self.mission_of_task(task).is_none() {
+            return false;
+        }
+        let at = input.place_now().and_then(|(x, y)| world.node_at(x, y));
+        let idle: BTreeSet<String> = self
+            .idle_with_nowhere(inputs)
+            .into_iter()
+            .filter(|(node, robot)| *robot != input.robot_id && Some(node.as_str()) != at)
+            .map(|(node, _)| node)
+            .collect();
+        let doors = self.door_detours.get(&task).cloned().unwrap_or_default();
+        let reaches = |off: &BTreeSet<String>| world.reaches_round(input, target, &doors, off);
+        !idle.is_empty() && !reaches(&(keep_off | &idle)) && reaches(&idle)
     }
 
     /// The nodes the robots in `inputs` stand at.
