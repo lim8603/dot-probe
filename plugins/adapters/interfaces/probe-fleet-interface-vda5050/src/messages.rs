@@ -489,6 +489,36 @@ pub struct RobotAction {
     pub action_type: String,
     /// Where it may be asked for: `INSTANT`, `NODE`, `EDGE`, `ZONE`.
     pub action_scopes: Vec<String>,
+    /// The parameters it takes; one that lists none has none.
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub action_parameters: Vec<TakenParameter>,
+}
+
+/// A parameter of an action, as the factsheet describes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TakenParameter {
+    pub key: String,
+}
+
+/// A load the robot handles.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LoadSet {
+    /// What the `loadType` of a `pick` or a `drop` names it by.
+    pub load_type: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LoadSpecification {
+    /// Empty where the robot does not say which loads it handles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub load_sets: Vec<LoadSet>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -511,6 +541,19 @@ pub struct Factsheet {
     pub protocol_limits: ProtocolLimits,
     #[serde(default)]
     pub protocol_features: ProtocolFeatures,
+    #[serde(default, deserialize_with = "or_default")]
+    pub load_specification: LoadSpecification,
+}
+
+/// Reads a value the fleet can do without: one of another shape reads as none, not as a
+/// factsheet that cannot be read, which would leave the robot with no work at all.
+fn or_default<'de, D, T>(from: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[cfg(test)]

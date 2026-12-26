@@ -108,6 +108,10 @@ pub struct RobotConfig {
     /// `state_interval_s`, the robot speaks at that interval and at no event.
     #[serde(default = "default_minimum_state_interval")]
     pub minimum_state_interval_s: f64,
+    /// Shortest time it asks for between two orders or updates sent to it, s, as its
+    /// factsheet says. It takes one that comes sooner all the same.
+    #[serde(default)]
+    pub minimum_order_interval_s: f64,
     /// Whether it follows an edge's `trajectory`. It refuses one otherwise.
     #[serde(default = "yes")]
     pub trajectories: bool,
@@ -119,6 +123,10 @@ pub struct RobotConfig {
     /// no orders it refuses each.
     #[serde(default = "default_mode")]
     pub operating_mode: OperatingMode,
+    /// The types of the loads its factsheet says it handles; empty, it names none. It takes
+    /// on whatever it is told to pick.
+    #[serde(default)]
+    pub load_types: Vec<String>,
     /// Predefined actions it does not support, by name. Its factsheet leaves them
     /// out. `cancelOrder`, `startPause` and `stopPause` are every robot's.
     #[serde(default)]
@@ -394,6 +402,7 @@ impl RobotConfig {
             ("drain_per_metre", self.drain_per_metre),
             ("charge_per_second", self.charge_per_second),
             ("minimum_state_interval_s", self.minimum_state_interval_s),
+            ("minimum_order_interval_s", self.minimum_order_interval_s),
             ("waiting_s", self.instant_action_phases.waiting_s),
             ("initializing_s", self.instant_action_phases.initializing_s),
             ("running_s", self.instant_action_phases.running_s),

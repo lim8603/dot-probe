@@ -3809,6 +3809,7 @@ mod mqtt_tracer {
             contract_version: CONTRACT_VERSION,
             model: String::new(),
             capabilities: Vec::new(),
+            load_types: None,
             announced_at_ms: 0,
             drive: None,
             hardware: None,

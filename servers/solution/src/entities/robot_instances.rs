@@ -1038,6 +1038,10 @@ async fn update(
 /// `DELETE /robot-instances/{id}`: 409 while a software update of the robot is
 /// unfinished. The update's record goes with the robot, and with it the way to
 /// end the hold the fleet keeps for that update.
+///
+/// 409 too while the assignments of a live or running solution name the robot: its fleet
+/// would drop it from the roster and, once it is not heard, take the place it stands at
+/// for free and send others there. A person takes it out of the assignments first.
 async fn delete(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -1077,6 +1081,34 @@ async fn delete(
             format!(
                 "this robot has {unfinished} unfinished software update(s) — finish them in the \
                  update history first"
+            ),
+        ));
+    }
+    // The assignments have no FK behind them (they are JSON). A save of one locks its
+    // robots, so it has either committed by now or waits for this delete and is refused.
+    let assigned: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM solutions
+          WHERE robot_assignments @> $1
+            AND (lifecycle = 'live' OR state LIKE 'Running%' OR state = 'Stopping')
+          ORDER BY name
+          FOR SHARE",
+    )
+    .bind(serde_json::json!([{ "instances": [id] }]))
+    .fetch_all(&mut *tx)
+    .await?;
+    if !assigned.is_empty() {
+        let names = assigned.join(", ");
+        return Err(ApiError::coded(
+            StatusCode::CONFLICT,
+            codes::ROBOT_INSTANCE_ASSIGNED,
+            [
+                ("count", assigned.len().to_string()),
+                ("names", names.clone()),
+            ],
+            format!(
+                "this robot is assigned in {} live or running solution(s): {names} — take it out \
+                 of their robot assignments first",
+                assigned.len()
             ),
         ));
     }

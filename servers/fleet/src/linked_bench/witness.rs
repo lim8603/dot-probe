@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use probe_fleet_interface::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use probe_fleet_interface::{
@@ -434,6 +434,10 @@ impl FleetInterfacePort for WatchedPort {
 
     fn release_stop(&mut self) -> Result<ReleaseReceipt, AdapterError> {
         self.port.release_stop()
+    }
+
+    fn set_offline_after(&mut self, offline_after: Duration) {
+        self.port.set_offline_after(offline_after);
     }
 
     fn takes_pose(&self) -> Option<bool> {

@@ -4,8 +4,8 @@
 use super::{
     AboardPayload, CapabilityId, Dock, FleetCore, HashMap, HashSet, HostOrder, LoadAboard, Mission,
     MissionId, MissionState, OrderIntent, PayloadBusy, PayloadJudgement, PayloadMark, RobotInput,
-    RobotView, SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskState, TaskView, TransferDirection,
-    Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
+    RobotView, SOFTWARE_UPDATE, StepKind, Task, TaskId, TaskSpec, TaskState, TaskView,
+    TransferDirection, Uuid, WorldContext, dock_fit, may_be_sent, payload_fit,
 };
 
 impl FleetCore {
@@ -416,7 +416,14 @@ impl FleetCore {
         }
     }
 
-    /// The payload type of the transport order `mission_id` serves, if any.
+    /// The payload type `spec` takes on or puts down, if its order names one.
+    pub(super) fn payload_handled_by(&self, spec: &TaskSpec) -> Option<String> {
+        let hands_over = crate::payload_hold::HANDOVER_STEPS.contains(&spec.task_type.as_str());
+        let mission = self.mission_of_task(spec.task_id).filter(|_| hands_over)?;
+        self.payload_type_of(mission)
+    }
+
+    /// The payload type of the transport order `mission_id` serves, if it names one.
     fn payload_type_of(&self, mission_id: MissionId) -> Option<String> {
         self.orders
             .record_of_mission(mission_id)
@@ -424,6 +431,25 @@ impl FleetCore {
                 OrderIntent::Transport { payload_type, .. } => Some(payload_type.clone()),
                 _ => None,
             })
+            .filter(|payload| !payload.is_empty())
+    }
+
+    /// Whether `input`'s robot handles `payload` by its own word. One that lists no loads is
+    /// taken at its roster ([`PayloadFacts::carries`]).
+    pub(super) fn handles_load(input: &RobotInput, payload: &str) -> bool {
+        let announce = input.handover.announce.as_ref();
+        let listed = announce.and_then(|announce| announce.load_types.as_ref());
+        listed.is_none_or(|listed| listed.iter().any(|one| one == payload))
+    }
+
+    /// Whether `mission` is one `input`'s robot can start by the loads it says it handles, or
+    /// one to go on with whatever it says: it has begun, or puts down what is aboard.
+    pub(super) fn handles_load_of(&self, input: &RobotInput, mission: &Mission) -> bool {
+        Self::under_way(mission)
+            || crate::payload_hold::starts_laden(mission)
+            || self
+                .payload_type_of(mission.id())
+                .is_none_or(|payload| Self::handles_load(input, &payload))
     }
 
     pub(super) fn gather_task_views(&self) -> Vec<TaskView> {
@@ -510,24 +536,20 @@ impl FleetCore {
     }
 
     /// The payload `mission` carries, as the capability a robot needs to be
-    /// given it, when its type is judged. See ADR-086.
+    /// given it. See ADR-086.
     pub(super) fn mission_payload(&self, mission: &Mission) -> Option<String> {
         self.payload_type_of(mission.id())
-            .filter(|p| self.payload_facts.judged(p))
             .map(|p| payload_fit::capability(&p))
     }
 
-    /// The judged payloads of the running missions, each as its capability and
-    /// its type.
+    /// The payloads of the running missions, each as its capability and its type.
     pub(super) fn wanted_payloads(&self) -> Vec<(String, String)> {
         let mut wanted: Vec<(String, String)> = Vec::new();
         for mission in &self.missions {
             if mission.state() != MissionState::Running {
                 continue;
             }
-            if let Some(payload) = self
-                .payload_type_of(mission.id())
-                .filter(|p| self.payload_facts.judged(p))
+            if let Some(payload) = self.payload_type_of(mission.id())
                 && !wanted.iter().any(|(_, p)| *p == payload)
             {
                 wanted.push((payload_fit::capability(&payload), payload));

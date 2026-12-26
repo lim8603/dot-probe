@@ -119,7 +119,7 @@
     "/config/comms": {
       "get": {
         "tags": [],
-        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline or its alarm turns Danger, the restart claim window and the new-place\nwait, with the accepted ranges. Any access token reads.",
+        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline or its alarm turns Danger, the restart claim window, the new-place\nwait and what is noted of a robot's wireless link, with the accepted ranges.\nAny access token reads.",
         "operationId": "config_comms_get_doc",
         "responses": {
           "200": {
@@ -146,7 +146,7 @@
       },
       "put": {
         "tags": [],
-        "summary": "`PUT /config/comms` — set the offline threshold, the danger threshold, the\nrestart claim window and the new-place wait. Administrator and above only;\nsaved to the fleet database first, then applied on the next poll.",
+        "summary": "`PUT /config/comms` — set the offline threshold, the danger threshold, the\nrestart claim window, the new-place wait and what is noted of a robot's\nwireless link. Administrator and above only; saved to the fleet database\nfirst, then applied on the next poll.",
         "operationId": "config_comms_put_doc",
         "requestBody": {
           "content": {
@@ -3531,7 +3531,7 @@
       },
       "CommsSettings": {
         "type": "object",
-        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, how long one may stay\nsilent holding work before its alarm turns Danger, how long a restarted fleet\nwaits for a robot it has not heard, and how long a robot is heard before a\nplace nothing speaks for is believed, with the accepted ranges.",
+        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, how long one may stay\nsilent holding work before its alarm turns Danger, how long a restarted fleet\nwaits for a robot it has not heard, how long a robot is heard before a place\nnothing speaks for is believed, and what the fleet notes of a robot's wireless\nlink, with the accepted ranges.",
         "required": [
           "offline_after_secs",
           "min_offline_after_secs",
@@ -3548,7 +3548,23 @@
           "new_place_wait_secs",
           "min_new_place_wait_secs",
           "max_new_place_wait_secs",
-          "default_new_place_wait_secs"
+          "default_new_place_wait_secs",
+          "weak_wifi_dbm",
+          "min_weak_wifi_dbm",
+          "max_weak_wifi_dbm",
+          "default_weak_wifi_dbm",
+          "weak_cellular_dbm",
+          "min_weak_cellular_dbm",
+          "max_weak_cellular_dbm",
+          "default_weak_cellular_dbm",
+          "weak_after_secs",
+          "min_weak_after_secs",
+          "max_weak_after_secs",
+          "default_weak_after_secs",
+          "link_drop_gap_secs",
+          "min_link_drop_gap_secs",
+          "max_link_drop_gap_secs",
+          "default_link_drop_gap_secs"
         ],
         "properties": {
           "danger_after_mins": {
@@ -3561,6 +3577,12 @@
             "type": "integer",
             "format": "int64",
             "description": "The danger threshold a fleet runs with when none was saved, in minutes.",
+            "minimum": 0
+          },
+          "default_link_drop_gap_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The link-drop gap a fleet runs with when none was saved, in seconds.",
             "minimum": 0
           },
           "default_new_place_wait_secs": {
@@ -3581,10 +3603,38 @@
             "description": "The claim window of a fleet whose host and administrator set none, in\nseconds.",
             "minimum": 0
           },
+          "default_weak_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The wait before the weak-signal alarm of a fleet when none was saved, in\nseconds.",
+            "minimum": 0
+          },
+          "default_weak_cellular_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The cellular threshold a fleet runs with when none was saved, in dBm."
+          },
+          "default_weak_wifi_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The Wi-Fi threshold a fleet runs with when none was saved, in dBm."
+          },
+          "link_drop_gap_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds between two reports of a robot from which on the gap is recorded as\na link drop, with where the robot was. Never longer than\n`offline_after_secs`.",
+            "minimum": 0
+          },
           "max_danger_after_mins": {
             "type": "integer",
             "format": "int64",
             "description": "Longest accepted danger threshold, in minutes.",
+            "minimum": 0
+          },
+          "max_link_drop_gap_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted link-drop gap, in seconds; `offline_after_secs` bounds it\ntoo.",
             "minimum": 0
           },
           "max_new_place_wait_secs": {
@@ -3605,10 +3655,32 @@
             "description": "Longest accepted claim window, in seconds.",
             "minimum": 0
           },
+          "max_weak_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted wait before the weak-signal alarm, in seconds.",
+            "minimum": 0
+          },
+          "max_weak_cellular_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Strongest accepted cellular threshold, in dBm."
+          },
+          "max_weak_wifi_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Strongest accepted Wi-Fi threshold, in dBm."
+          },
           "min_danger_after_mins": {
             "type": "integer",
             "format": "int64",
             "description": "Shortest accepted danger threshold, in minutes.",
+            "minimum": 0
+          },
+          "min_link_drop_gap_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted link-drop gap, in seconds.",
             "minimum": 0
           },
           "min_new_place_wait_secs": {
@@ -3629,6 +3701,22 @@
             "description": "Shortest accepted claim window, in seconds.",
             "minimum": 0
           },
+          "min_weak_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted wait before the weak-signal alarm, in seconds.",
+            "minimum": 0
+          },
+          "min_weak_cellular_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Weakest accepted cellular threshold, in dBm."
+          },
+          "min_weak_wifi_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Weakest accepted Wi-Fi threshold, in dBm."
+          },
           "new_place_wait_secs": {
             "type": "integer",
             "format": "int64",
@@ -3646,6 +3734,22 @@
             "format": "int64",
             "description": "The restart claim window in seconds. After a restart, the fleet waits\nthis long from the solution's hand-over for a robot it has not heard:\nrestored work the robot does not report then fails or is held for a\nperson, the fleet's own moves for it are let go, and a way or work still\nheld for it raises its `robot_comms_lost` alarm. Outside the accepted\nrange only when the host set it so (`FLEET_RECOVERY_CLAIM_S`).",
             "minimum": 0
+          },
+          "weak_after_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a signal stays weak before the alarm.",
+            "minimum": 0
+          },
+          "weak_cellular_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A cellular signal (RSRP) below this is weak, in dBm, as `weak_wifi_dbm`."
+          },
+          "weak_wifi_dbm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A Wi-Fi signal (RSSI) below this is weak, in dBm. A robot that stays weak\nfor `weak_after_secs` raises its `robot_link_weak` alarm, which clears more\nthan 5 dB above this. The alarm only tells: no robot is stopped, slowed or\nsent elsewhere for it."
           }
         }
       },
@@ -3663,6 +3767,15 @@
             ],
             "format": "int64",
             "description": "New danger threshold in minutes, within the range the `GET` reports.\nLeft out, the threshold stays as it is.",
+            "minimum": 0
+          },
+          "link_drop_gap_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New link-drop gap in seconds, within the range the `GET` reports. Left out,\nit stays as it is. Longer than the offline threshold it would run beside, a\nnew or a kept one refuses the whole change\n(`fleet.link_drop_gap_over_offline`).",
             "minimum": 0
           },
           "new_place_wait_secs": {
@@ -3688,6 +3801,31 @@
             "format": "int64",
             "description": "New restart claim window in seconds, within the range the `GET` reports;\nwaits already running go by it. A value given here also replaces the one\nthe host set, at later starts too. Left out, the window stays as it is.",
             "minimum": 0
+          },
+          "weak_after_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New wait before the weak-signal alarm in seconds, within the range the `GET`\nreports. Left out, it stays as it is.",
+            "minimum": 0
+          },
+          "weak_cellular_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "New cellular weak-signal threshold in dBm, within the range the `GET`\nreports. Left out, it stays as it is."
+          },
+          "weak_wifi_dbm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "New Wi-Fi weak-signal threshold in dBm, within the range the `GET` reports.\nLeft out, it stays as it is."
           }
         }
       },
@@ -4941,6 +5079,7 @@
           "fleet.ledger_not_reached",
           "fleet.database_not_reached",
           "fleet.setting_not_saved",
+          "fleet.link_drop_gap_over_offline",
           "fleet.retention_not_saved",
           "fleet.retention_not_saved_for_pair",
           "fleet.recording_off",

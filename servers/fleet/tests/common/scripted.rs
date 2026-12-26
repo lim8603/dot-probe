@@ -5,8 +5,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use probe_fleet_interface::{
-    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, RobotRunState,
-    RobotStateUpdated, RobotTaskEvent, TaskSpec,
+    AdapterAck, AdapterError, Capabilities, FleetInterfacePort, Interrupt, LinkSample,
+    RobotRunState, RobotStateUpdated, RobotTaskEvent, TaskSpec,
 };
 use uuid::Uuid;
 
@@ -91,6 +91,13 @@ impl PortHandles {
     pub fn state(&self, robot_id: Uuid, x: f64, y: f64, battery: f64) {
         let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
         state.set_battery(battery);
+        self.state_tx.send(state).unwrap();
+    }
+    /// Report the robot idle at `(x, y)`, fully charged, over `link`.
+    pub fn state_over(&self, robot_id: Uuid, x: f64, y: f64, link: LinkSample) {
+        let mut state = RobotStateUpdated::new(robot_id, x, y, 0.0, RobotRunState::Idle);
+        state.set_battery(1.0);
+        state.link = Some(link);
         self.state_tx.send(state).unwrap();
     }
     /// Report the robot idle at `(x, y)` listing `tasks` as completed, the only way

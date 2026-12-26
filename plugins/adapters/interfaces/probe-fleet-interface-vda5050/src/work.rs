@@ -9,11 +9,18 @@ use crate::messages::{Action, ActionParameter, BlockingType};
 pub const START_CHARGING: &str = "startCharging";
 /// The action that ends it.
 pub const STOP_CHARGING: &str = "stopCharging";
+/// The action, and the fleet's task, of taking a load on.
+pub const PICK: &str = "pick";
+/// The parameter by which a `pick` or a `drop` names the type of its load.
+pub const LOAD_TYPE: &str = "loadType";
 /// The fleet's task of charging, which lasts until the fleet calls it off.
 pub const CHARGE: &str = "charge";
 
 /// The actions a robot does on the last node of `task`'s route: none for a task
 /// that only drives. The order gives them their ids.
+///
+/// `names_load` says whether the robot is to be told the payload type of the work.
+/// What the upstream itself gives as the load type stands.
 ///
 /// The standard names the common ones (`pick`, `drop`, `startCharging`), and has
 /// the robot itself talk to the station while they run. A task of another type
@@ -24,7 +31,10 @@ pub const CHARGE: &str = "charge";
 /// [`AdapterError::UnsupportedCapability`] for what an order has no place for: a
 /// payload slot by its name, a door the robot would have to signal, and equipment that is
 /// to let the robot in first (ADR-094 D5).
-pub fn task_actions(task: &TaskSpec) -> Result<Vec<Action>, AdapterError> {
+pub fn task_actions(
+    task: &TaskSpec,
+    names_load: impl Fn(&str) -> bool,
+) -> Result<Vec<Action>, AdapterError> {
     if let Some(slot) = task.equipment.as_ref().and_then(|e| e.slot.as_ref()) {
         return Err(AdapterError::UnsupportedCapability(format!(
             "a VDA5050 order cannot name payload slot `{slot}`"
@@ -56,6 +66,14 @@ pub fn task_actions(task: &TaskSpec) -> Result<Vec<Action>, AdapterError> {
         });
     }
     parameters.extend(host_extra(task));
+    if let Some(kind) = task.payload.as_deref().filter(|kind| names_load(kind))
+        && !parameters.iter().any(|p| p.key == LOAD_TYPE)
+    {
+        parameters.push(ActionParameter {
+            key: LOAD_TYPE.to_owned(),
+            value: kind.into(),
+        });
+    }
     Ok(vec![Action {
         action_type: task.task_type.clone(),
         action_id: String::new(),
@@ -155,7 +173,7 @@ mod tests {
     #[test]
     fn a_task_that_only_drives_has_no_action() {
         let task = TaskSpec::new(Uuid::new_v4(), "navigate");
-        assert_eq!(task_actions(&task).unwrap(), Vec::new());
+        assert_eq!(task_actions(&task, |_| false).unwrap(), Vec::new());
     }
 
     #[test]
@@ -166,7 +184,7 @@ mod tests {
                 HOST_EXTRA_KEY,
                 serde_json::json!({"recipe": "R-77", "height_mm": 350}),
             );
-        let actions = task_actions(&task).unwrap();
+        let actions = task_actions(&task, |_| false).unwrap();
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].action_type, "pick");
         assert_eq!(actions[0].blocking_type, BlockingType::Hard);
@@ -184,7 +202,7 @@ mod tests {
     fn a_task_that_names_a_slot_is_refused() {
         let task = TaskSpec::new(Uuid::new_v4(), "pick").with_equipment(step(Some("A2")));
         assert!(matches!(
-            task_actions(&task),
+            task_actions(&task, |_| false),
             Err(AdapterError::UnsupportedCapability(why)) if why.contains("A2")
         ));
     }

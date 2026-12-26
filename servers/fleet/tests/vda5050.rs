@@ -243,6 +243,36 @@ async fn a_lost_robot_is_sent_its_place_and_works() {
     assert!(site.alarms().is_empty(), "{:?}", site.alarms());
 }
 
+/// A robot that leaves longer between two reports than the fleet waits before it takes one
+/// for lost has an alarm that says so, and no work. A change of that threshold reaches it
+/// while it stays connected, either way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_offline_threshold_judges_how_rarely_a_connected_robot_reports() {
+    let mut site = site("minimum_state_interval_s = 3.5\nstate_interval_s = 3.5");
+    let rarely = |fleet: &FleetRuntime, robot: Uuid| {
+        let robot = robot.to_string();
+        let mut alarms = fleet.active_alarms();
+        alarms.any(|a| a.source == robot && a.code.as_str() == "VDA5050_REPORTS_RARELY")
+    };
+    let up = |fleet: &FleetRuntime, robot| snapshot(fleet, robot).is_available();
+    assert!(site.until(PATIENCE, up).await);
+    assert!(
+        !rarely(&site.fleet, site.robot),
+        "often enough for ten seconds"
+    );
+
+    site.fleet.comms().apply_secs(3).unwrap();
+    assert!(site.until(Duration::from_secs(8), rarely).await);
+    let task = site.drive_to("B");
+    let taken = |fleet: &FleetRuntime, _| fleet.robot_of_task(task).is_some();
+    assert!(!site.until(Duration::from_secs(5), taken).await);
+
+    site.fleet.comms().apply_secs(10).unwrap();
+    let cleared = |fleet: &FleetRuntime, robot| !rarely(fleet, robot);
+    assert!(site.until(Duration::from_secs(8), cleared).await);
+    site.arrives(task, (20.0, 0.0)).await;
+}
+
 /// The standard lets a robot stay quiet for 30 s; the fleet's threshold here is 3.
 /// Asked for its state in time, an idle robot never reads as lost.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

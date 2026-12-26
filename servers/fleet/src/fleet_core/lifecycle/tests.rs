@@ -896,11 +896,21 @@ fn a_bound_robot_that_did_not_announce_the_ports_pio_module_is_not_sent_the_pick
 
 /// A pick no robot has been given yet, whose only candidate robot booted and
 /// has not announced the port's PIO module, stands the PIO alarm once the
-/// announcement is overdue, as a pick already bound to that robot does.
+/// announcement is overdue, as a pick already bound to that robot does. So it
+/// does for a payload the solution declares, which the robot takes as well.
 #[test]
 fn an_unassigned_pick_stands_the_pio_alarm_on_a_robot_that_does_not_announce() {
+    for declared in [true, false] {
+        an_unassigned_pick_for_a_robot_that_does_not_announce(declared);
+    }
+}
+
+fn an_unassigned_pick_for_a_robot_that_does_not_announce(declared: bool) {
     use probe_host_interface::HostStepKind::Pick;
     let mut core = core_at_port(equipment_port(ProtocolExecutor::Robot), vec![pinned("p-1")]);
+    if declared {
+        declare_pallet(&mut core, None);
+    }
     steps_order(&mut core, "MES-UNBOUND-RF", vec![(Pick, "P-RACK")]);
     let robot = Uuid::new_v4();
     let alarm_up = |core: &FleetCore| {

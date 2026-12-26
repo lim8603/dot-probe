@@ -220,6 +220,11 @@ pub struct RobotAnnounce {
     /// See ADR-088.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsaid: Vec<String>,
+    /// The payload types it says it handles, by the names it is sent them under
+    /// ([`TaskSpec::payload`](crate::TaskSpec::payload)): the fleet gives it no work with
+    /// another. `None` from a robot that lists none, which is taken at its roster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_types: Option<Vec<String>>,
     /// Its wall clock when it announced, Unix ms, UTC.
     pub announced_at_ms: i64,
     /// How its model drives into a dock, so the fleet gives a dock's work only

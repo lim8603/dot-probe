@@ -12,7 +12,8 @@
 //! 3. **Background**: the row carries `solution_count` (view `maps_rows`), and the
 //!    delete also removes the version folder (`<root>/maps/<map_id>`).
 //! 4. **Robot instance**: 409 while a software update of it is unfinished, as its
-//!    update records would go with it.
+//!    update records would go with it, and 409 while the assignments of a live or
+//!    running solution name it, as its fleet would send others to where it stands.
 //!
 //! Skips without `TEST_DATABASE_URL`.
 //!
@@ -111,6 +112,132 @@ async fn a_robot_with_an_unfinished_software_update_refuses_deletion() {
     assert_eq!(code, StatusCode::NO_CONTENT, "{body}");
     let (code, _) = delete(app, &uri).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
+}
+
+/// A solution whose assignments name a robot of its own, with that robot and its
+/// model.
+async fn assigned(app: &Router, tag: &str) -> (String, String, String) {
+    let model = create(
+        app,
+        "/api/v1/robot-models",
+        json!({ "name": name(&format!("{tag}-model")), "robot_kind": "amr" }),
+    )
+    .await;
+    let robot = create(
+        app,
+        "/api/v1/robot-instances",
+        json!({ "model_id": model, "serial_number": name(&format!("{tag}-robot")) }),
+    )
+    .await;
+    let map = create(
+        app,
+        "/api/v1/maps",
+        json!({ "name": name(&format!("{tag}-map")) }),
+    )
+    .await;
+    let solution = create(
+        app,
+        "/api/v1/solutions",
+        json!({
+            "name": name(&format!("{tag}-sol")),
+            "map_id": map,
+            "robot_assignments": [{ "model_id": model, "instances": [robot] }]
+        }),
+    )
+    .await;
+    (solution, robot, model)
+}
+
+/// Rule 4: a robot that a live or running solution's assignments name is not
+/// deleted, and the answer names the solution. Taken out of the assignments it
+/// goes, and so does one that only a stopped draft or a retired solution names.
+#[tokio::test]
+async fn a_robot_assigned_in_a_solution_in_use_refuses_deletion() {
+    let Some(fx) = fixture().await else { return };
+    let app = &fx.app;
+    let stands = async |solution: &str, lifecycle: &str, state: &str| -> String {
+        sqlx::query_scalar(
+            "UPDATE solutions SET lifecycle = $2, state = $3 WHERE id = $1 RETURNING name",
+        )
+        .bind(Uuid::parse_str(solution).expect("solution id"))
+        .bind(lifecycle)
+        .bind(state)
+        .fetch_one(&fx.pool)
+        .await
+        .expect("set how the solution stands")
+    };
+    for (lifecycle, state) in [
+        ("live", "Stopped"),
+        ("draft", "Running(Simulation)"),
+        ("draft", "Stopping"),
+    ] {
+        let (solution, robot, _) = assigned(app, "del-asg").await;
+        let called = stands(&solution, lifecycle, state).await;
+        let uri = format!("/api/v1/robot-instances/{robot}");
+        let (code, body) = delete(app, &uri).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{lifecycle} {state}: {body}");
+        assert_eq!(body["reason_code"], "robot_instance.assigned", "{body}");
+        assert_eq!(body["reason_params"]["count"], "1", "{body}");
+        assert_eq!(body["reason_params"]["names"], json!(called), "{body}");
+
+        let (code, body) = send(
+            app,
+            "PUT",
+            &format!("/api/v1/solutions/{solution}/robot-assignments"),
+            Some(json!({ "robot_assignments": [] })),
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let (code, body) = delete(app, &uri).await;
+        assert_eq!(code, StatusCode::NO_CONTENT, "taken out: {body}");
+        stands(&solution, "retired", "Stopped").await;
+    }
+    for lifecycle in ["draft", "retired"] {
+        let (solution, robot, _) = assigned(app, "del-free").await;
+        stands(&solution, lifecycle, "Stopped").await;
+        let (code, body) = delete(app, &format!("/api/v1/robot-instances/{robot}")).await;
+        assert_eq!(code, StatusCode::NO_CONTENT, "{lifecycle}: {body}");
+    }
+}
+
+/// A save of an assignment and a delete of its robot wait for each other:
+/// whichever comes second sees what the first left, so no assignment names a robot
+/// deleted meanwhile.
+#[tokio::test]
+async fn an_assignment_saved_while_its_robot_is_deleted_is_refused() {
+    let Some(fx) = fixture().await else { return };
+    let app = &fx.app;
+    let (solution, robot, model) = assigned(app, "del-race").await;
+    let uri = format!("/api/v1/solutions/{solution}/robot-assignments");
+    let (code, body) = send(app, "PUT", &uri, Some(json!({ "robot_assignments": [] }))).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+
+    // A delete as far as its lock on the robot.
+    let mut deleting = fx.pool.begin().await.expect("a transaction");
+    let holder = common::backend_pid(&mut deleting).await;
+    let id = Uuid::parse_str(&robot).expect("robot id");
+    sqlx::query("SELECT id FROM robot_instances WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *deleting)
+        .await
+        .expect("lock the robot");
+    let rows = json!({ "robot_assignments": [{ "model_id": model, "instances": [robot] }] });
+    let saving = send(app, "PUT", &uri, Some(rows));
+    let rest_of_delete = async {
+        common::wait_until_blocked_by(&fx.pool, holder).await;
+        sqlx::query("DELETE FROM robot_instances WHERE id = $1")
+            .bind(id)
+            .execute(&mut *deleting)
+            .await
+            .expect("delete the robot");
+        deleting.commit().await.expect("commit");
+    };
+    let ((code, body), ()) = tokio::join!(saving, rest_of_delete);
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        body["reason_code"], "solution.assignment_not_instance",
+        "{body}"
+    );
 }
 
 /// Rule 1: a robot model is not deleted while instances exist or a solution

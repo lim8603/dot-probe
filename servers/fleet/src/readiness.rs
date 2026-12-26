@@ -314,6 +314,7 @@ mod tests {
                 contract_version,
                 model: "m".into(),
                 capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
+                load_types: None,
                 announced_at_ms: 0,
                 drive: None,
                 hardware: None,

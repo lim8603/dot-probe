@@ -347,7 +347,7 @@ pub fn factsheet(header: &Header, robot: &RobotConfig) -> Value {
                 "state.loads": 1,
             },
             "timing": {
-                "minimumOrderInterval": 0.0,
+                "minimumOrderInterval": robot.minimum_order_interval_s,
                 "minimumStateInterval": robot.minimum_state_interval_s,
                 "defaultStateInterval": robot.state_interval_s,
             },
@@ -371,8 +371,19 @@ pub fn factsheet(header: &Header, robot: &RobotConfig) -> Value {
                 ],
             }],
         },
-        "loadSpecification": { "loadPositions": [LOAD_POSITION] },
+        "loadSpecification": loads(&robot.load_types),
     })
+}
+
+fn loads(types: &[String]) -> Value {
+    let mut loads = json!({ "loadPositions": [LOAD_POSITION] });
+    if !types.is_empty() {
+        loads["loadSets"] = types
+            .iter()
+            .map(|kind| json!({ "setName": kind, "loadType": kind }))
+            .collect();
+    }
+    loads
 }
 
 fn described(spec: &Spec) -> Value {
