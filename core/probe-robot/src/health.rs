@@ -19,6 +19,7 @@
 use probe_device::bms::BmsProtectionFlags;
 use serde::{Deserialize, Serialize};
 
+use crate::battery_temperature::BatteryTemperatureLimits;
 use crate::charge_progress::ChargeProgressFault;
 use crate::snapshot::BatteryStatus;
 
@@ -146,8 +147,8 @@ impl HealthDemand {
     ///   [`SocThresholds`]. Callers typically pass the same thresholds
     ///   the [`SafetyMonitor`](crate::safety::SafetyMonitor) uses, so
     ///   demand transitions line up with local safety grade changes.
-    /// - `thermal` — from the battery's worst-case cell temperature
-    ///   and the `THERMAL_RUNAWAY` flag.
+    /// - `thermal` — from the battery's worst-case cell temperature against
+    ///   the limits its alarms are raised at, and the `THERMAL_RUNAWAY` flag.
     /// - `service` — from the battery's protection flags and the
     ///   charge-progress monitor's latest fault, in priority order.
     #[must_use]
@@ -155,10 +156,11 @@ impl HealthDemand {
         battery: &BatteryStatus,
         progress_fault: Option<ChargeProgressFault>,
         soc_thresholds: SocThresholds,
+        temperature: BatteryTemperatureLimits,
     ) -> Self {
         Self {
             charge: ChargeDemand::from_soc(battery.preferred_soc, soc_thresholds),
-            thermal: ThermalDemand::from_battery(battery),
+            thermal: ThermalDemand::from_battery(battery, temperature),
             service: ServiceDemand::from_signals(battery.protection_flags, progress_fault),
         }
     }
@@ -227,35 +229,30 @@ impl ChargeDemand {
 // ── ThermalDemand builder ─────────────────────────────────────────────
 
 impl ThermalDemand {
-    /// Cell temperature above which the fleet should `Monitor`.
-    pub const MONITOR_ENTRY_C: f32 = 45.0;
-    /// Cell temperature above which the fleet should `Isolate`.
-    pub const ISOLATE_HOT_C: f32 = 50.0;
-    /// Cell temperature below which the fleet should `Isolate`.
-    pub const ISOLATE_COLD_C: f32 = -10.0;
-
     /// Derive a thermal demand from the battery's worst-case cell
-    /// temperature and the `THERMAL_RUNAWAY` protection flag.
+    /// temperature and the `THERMAL_RUNAWAY` protection flag: `Monitor`
+    /// above the temperature to watch it from, `Isolate` above the
+    /// warning and below the emergency on the cold side.
     ///
     /// `Evacuate` is produced when the runaway flag is set, regardless
     /// of temperature. Out-of-range or non-finite temperatures produce
     /// `Isolate` so an unknown-temperature pack is handled as cold /
     /// hot worst-case until fresh telemetry arrives.
     #[must_use]
-    pub fn from_battery(battery: &BatteryStatus) -> Self {
+    pub fn from_battery(battery: &BatteryStatus, limits: BatteryTemperatureLimits) -> Self {
         if battery
             .protection_flags
             .contains(BmsProtectionFlags::THERMAL_RUNAWAY)
         {
             return Self::Evacuate;
         }
-        let temp = battery.max_cell_temp_c;
+        let temp = f64::from(battery.max_cell_temp_c);
         if !temp.is_finite() {
             return Self::Isolate;
         }
-        if !(Self::ISOLATE_COLD_C..=Self::ISOLATE_HOT_C).contains(&temp) {
+        if !(limits.low_c()..=limits.warning_c()).contains(&temp) {
             Self::Isolate
-        } else if temp > Self::MONITOR_ENTRY_C {
+        } else if temp > limits.watch_c() {
             Self::Monitor
         } else {
             Self::None
@@ -490,32 +487,47 @@ mod tests {
     #[test]
     fn thermal_demand_none_in_operating_band() {
         let b = battery_with_soc_and_temp(0.8, 25.0);
-        assert_eq!(ThermalDemand::from_battery(&b), ThermalDemand::None);
+        assert_eq!(
+            ThermalDemand::from_battery(&b, BatteryTemperatureLimits::DEFAULT),
+            ThermalDemand::None
+        );
     }
 
     #[test]
     fn thermal_demand_monitor_above_45c() {
         let b = battery_with_soc_and_temp(0.8, 47.0);
-        assert_eq!(ThermalDemand::from_battery(&b), ThermalDemand::Monitor);
+        assert_eq!(
+            ThermalDemand::from_battery(&b, BatteryTemperatureLimits::DEFAULT),
+            ThermalDemand::Monitor
+        );
     }
 
     #[test]
     fn thermal_demand_isolate_above_50c() {
         let b = battery_with_soc_and_temp(0.8, 55.0);
-        assert_eq!(ThermalDemand::from_battery(&b), ThermalDemand::Isolate);
+        assert_eq!(
+            ThermalDemand::from_battery(&b, BatteryTemperatureLimits::DEFAULT),
+            ThermalDemand::Isolate
+        );
     }
 
     #[test]
     fn thermal_demand_isolate_below_minus_10c() {
         let b = battery_with_soc_and_temp(0.8, -15.0);
-        assert_eq!(ThermalDemand::from_battery(&b), ThermalDemand::Isolate);
+        assert_eq!(
+            ThermalDemand::from_battery(&b, BatteryTemperatureLimits::DEFAULT),
+            ThermalDemand::Isolate
+        );
     }
 
     #[test]
     fn thermal_demand_runaway_flag_wins_over_temperature() {
         let mut b = battery_with_soc_and_temp(0.8, 25.0);
         b.protection_flags = BmsProtectionFlags::THERMAL_RUNAWAY;
-        assert_eq!(ThermalDemand::from_battery(&b), ThermalDemand::Evacuate);
+        assert_eq!(
+            ThermalDemand::from_battery(&b, BatteryTemperatureLimits::DEFAULT),
+            ThermalDemand::Evacuate
+        );
     }
 
     #[test]
@@ -524,7 +536,10 @@ mod tests {
         // request to move the robot to isolation, so the fleet can react
         // even though the robot itself doesn't know why.
         let b = battery_with_soc_and_temp(0.8, f32::NAN);
-        assert_eq!(ThermalDemand::from_battery(&b), ThermalDemand::Isolate);
+        assert_eq!(
+            ThermalDemand::from_battery(&b, BatteryTemperatureLimits::DEFAULT),
+            ThermalDemand::Isolate
+        );
     }
 
     // ── ServiceDemand::from_signals ───────────────────────────────────
@@ -590,7 +605,12 @@ mod tests {
     fn from_signals_low_soc_hot_pack_trip() {
         let mut b = battery_with_soc_and_temp(0.10, 48.0); // warning / monitor
         b.protection_flags = BmsProtectionFlags::CELL_OVERVOLTAGE;
-        let d = HealthDemand::from_signals(&b, None, SocThresholds::default());
+        let d = HealthDemand::from_signals(
+            &b,
+            None,
+            SocThresholds::default(),
+            BatteryTemperatureLimits::DEFAULT,
+        );
         assert_eq!(d.charge, ChargeDemand::Warning);
         assert_eq!(d.thermal, ThermalDemand::Monitor);
         assert_eq!(d.service, ServiceDemand::ProtectionTripped);
@@ -600,7 +620,12 @@ mod tests {
     fn from_signals_charging_stagnation_during_hot_swap_zone() {
         let b = battery_with_soc_and_temp(0.60, 52.0); // no charge demand, isolate
         let fault = ChargeProgressFault::NoCurrentFlow { elapsed_ms: 30_000 };
-        let d = HealthDemand::from_signals(&b, Some(fault), SocThresholds::default());
+        let d = HealthDemand::from_signals(
+            &b,
+            Some(fault),
+            SocThresholds::default(),
+            BatteryTemperatureLimits::DEFAULT,
+        );
         assert_eq!(d.charge, ChargeDemand::None);
         assert_eq!(d.thermal, ThermalDemand::Isolate);
         assert_eq!(d.service, ServiceDemand::ChargerNotProgressing);
@@ -609,7 +634,12 @@ mod tests {
     #[test]
     fn from_signals_healthy_produces_no_demand() {
         let b = battery_with_soc_and_temp(0.80, 25.0);
-        let d = HealthDemand::from_signals(&b, None, SocThresholds::default());
+        let d = HealthDemand::from_signals(
+            &b,
+            None,
+            SocThresholds::default(),
+            BatteryTemperatureLimits::DEFAULT,
+        );
         assert_eq!(d, HealthDemand::NONE);
         assert!(!d.has_any_demand());
     }
@@ -618,7 +648,12 @@ mod tests {
     fn from_signals_runaway_sets_evacuate_even_at_room_temp() {
         let mut b = battery_with_soc_and_temp(0.80, 25.0);
         b.protection_flags = BmsProtectionFlags::THERMAL_RUNAWAY;
-        let d = HealthDemand::from_signals(&b, None, SocThresholds::default());
+        let d = HealthDemand::from_signals(
+            &b,
+            None,
+            SocThresholds::default(),
+            BatteryTemperatureLimits::DEFAULT,
+        );
         assert_eq!(d.thermal, ThermalDemand::Evacuate);
     }
 

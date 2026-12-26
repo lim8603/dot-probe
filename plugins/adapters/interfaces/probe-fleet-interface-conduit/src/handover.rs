@@ -7,11 +7,12 @@ use probe_fleet_interface::handover::{
     InitRobot, Kinematics, LayoutRef, LayoutSlot, ReclaimAction, ReclaimVerdict, RobotAnnounce,
     RobotSettings, SyncRobot, SyncScope,
 };
+use probe_fleet_interface::robot_settings::{SettingRefused, refusal};
 use probe_fleet_interface::state::{RobotModeState, RobotRunState};
 use probe_motion::drive_limits as motion;
 use uuid::Uuid;
 
-use crate::pb;
+use crate::{model_settings_from_pb, model_settings_to_pb, pb};
 
 pub use probe_fleet_interface::handover::CONTRACT_VERSION;
 
@@ -73,34 +74,44 @@ pub fn settings_to_pb(settings: &RobotSettings) -> pb::RobotSettings {
             heading_mrad: d.heading_mrad,
         }),
         drive: settings.drive.as_deref().map(drive_settings_to_pb),
+        ..model_settings_to_pb(&settings.model)
     }
 }
 
-/// Limits with a zero read as not set: a robot does not watch against a zero.
-///
-/// # Errors
-/// Drive settings the motion kernel refuses: a robot does not take a part of
-/// its settings and drive by the rest.
-pub fn settings_from_pb(settings: &pb::RobotSettings) -> Result<RobotSettings, String> {
+/// The settings a robot is handed, and what of them it refuses: a group it cannot
+/// take is left out, as if it had not been sent, and the others stand. The drive
+/// settings are one group, refused whole when the motion kernel refuses any number
+/// in them. Limits with a zero read as not set: a robot does not watch against a
+/// zero.
+#[must_use]
+pub fn settings_from_pb(settings: &pb::RobotSettings) -> (RobotSettings, Vec<SettingRefused>) {
+    let deviation = settings
+        .deviation
+        .filter(|d| d.path_mm > 0 && d.heading_mrad > 0)
+        .map(|d| DeviationLimits {
+            path_mm: d.path_mm,
+            heading_mrad: d.heading_mrad,
+        });
+    let (model, mut refused) = model_settings_from_pb(settings, deviation);
     let drive = settings
         .drive
         .as_ref()
-        .map(|d| Box::new(drive_settings_from_pb(d)));
-    if let Some(drive) = &drive {
-        drive
-            .check()
-            .map_err(|e| format!("robot_settings.drive: {e}"))?;
-    }
-    Ok(RobotSettings {
-        deviation: settings
-            .deviation
-            .filter(|d| d.path_mm > 0 && d.heading_mrad > 0)
-            .map(|d| DeviationLimits {
-                path_mm: d.path_mm,
-                heading_mrad: d.heading_mrad,
-            }),
-        drive,
-    })
+        .map(|d| Box::new(drive_settings_from_pb(d)))
+        .filter(|drive| {
+            let taken = drive.check().is_ok();
+            if !taken {
+                refused.push(SettingRefused::new("drive", refusal::OUT_OF_RANGE));
+            }
+            taken
+        });
+    (
+        RobotSettings {
+            deviation,
+            drive,
+            model: Box::new(model),
+        },
+        refused,
+    )
 }
 
 fn drive_settings_to_pb(drive: &DriveSettings) -> pb::DriveSettings {
@@ -420,10 +431,13 @@ pub fn init_to_pb(init: &InitRobot) -> pb::InitRobot {
         layout_generation: init.layout_generation,
         robot_settings: init.robot_settings.as_ref().map(settings_to_pb),
         robot_settings_generation: init.robot_settings_generation,
+        robot_settings_hash: init.robot_settings_hash.clone(),
     }
 }
 
-/// A robot's reading of a handover.
+/// A robot's reading of a handover. Settings it cannot take are left out of it
+/// ([`settings_from_pb`] says which): a robot with one wrong setting still takes its
+/// handover, and with it its work.
 ///
 /// # Errors
 /// Why it cannot be taken: no robot or boot, or a verdict the robot cannot read.
@@ -462,12 +476,9 @@ pub fn init_from_pb(msg: &pb::InitRobot) -> Result<InitRobot, String> {
         fleet_clock_ms: msg.fleet_clock_ms,
         not_ready: msg.not_ready.clone(),
         layout_generation: msg.layout_generation,
-        robot_settings: msg
-            .robot_settings
-            .as_ref()
-            .map(settings_from_pb)
-            .transpose()?,
+        robot_settings: msg.robot_settings.as_ref().map(|s| settings_from_pb(s).0),
         robot_settings_generation: msg.robot_settings_generation,
+        robot_settings_hash: msg.robot_settings_hash.clone(),
     })
 }
 
@@ -490,7 +501,8 @@ pub fn sync_to_pb(sync: &SyncRobot) -> pb::SyncRobot {
     }
 }
 
-/// A robot's reading of one sync scope.
+/// A robot's reading of one sync scope, settings it cannot take left out as in
+/// [`init_from_pb`].
 ///
 /// # Errors
 /// No robot, or a scope this robot does not know: it ignores what it cannot read
@@ -503,7 +515,7 @@ pub fn sync_from_pb(msg: &pb::SyncRobot) -> Result<SyncRobot, String> {
             next: layout.next.as_ref().map(notice_from_pb),
         },
         Some(pb::sync_robot::Scope::RobotSettings(settings)) => SyncScope::RobotSettings {
-            settings: settings_from_pb(settings)?,
+            settings: settings_from_pb(settings).0,
         },
         None => return Err("sync.scope: no scope this robot knows".to_owned()),
     };
@@ -550,14 +562,9 @@ mod tests {
             fleet_clock_ms: 1_791_000_000_000,
             not_ready: vec!["layout".into()],
             layout_generation: 4,
-            robot_settings: Some(RobotSettings {
-                deviation: Some(DeviationLimits {
-                    path_mm: 500,
-                    heading_mrad: 785,
-                }),
-                drive: Some(Box::new(drive())),
-            }),
+            robot_settings: Some(every_part()),
             robot_settings_generation: 2,
+            robot_settings_hash: "h".into(),
         };
         let wire = init_to_pb(&init).encode_to_vec();
         assert_eq!(
@@ -588,7 +595,7 @@ mod tests {
                         path_mm: 300,
                         heading_mrad: 175,
                     }),
-                    drive: None,
+                    ..RobotSettings::default()
                 },
             },
             ..sync
@@ -722,6 +729,7 @@ mod tests {
             layout_generation: 0,
             robot_settings: None,
             robot_settings_generation: 0,
+            robot_settings_hash: String::new(),
         });
         msg.reclaim[0].action = pb::ReclaimAction::Unspecified.into();
         assert!(init_from_pb(&msg).unwrap_err().starts_with("init.reclaim"));
@@ -763,9 +771,27 @@ mod tests {
                 path_mm: 0,
                 heading_mrad: 785,
             }),
-            drive: None,
+            ..Default::default()
         };
-        assert_eq!(settings_from_pb(&zero), Ok(RobotSettings::default()));
+        assert_eq!(
+            settings_from_pb(&zero),
+            (RobotSettings::default(), Vec::new())
+        );
+    }
+
+    /// Settings of every part: the deviation limits, the drive and the model's own.
+    fn every_part() -> RobotSettings {
+        RobotSettings {
+            deviation: Some(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
+            drive: Some(Box::new(drive())),
+            model: serde_json::from_value(serde_json::json!({
+                "fork": { "leave": "at_once" },
+            }))
+            .unwrap(),
+        }
     }
 
     /// Drive settings in every field: axes, masses, the body's geometry and
@@ -819,18 +845,54 @@ mod tests {
         }
     }
 
-    /// A robot does not take drive settings the kernel refuses, nor the rest
-    /// of a handover or sync that carries them.
+    /// A robot takes a handover, and a sync, with settings it refuses in them: the
+    /// groups it cannot take are left out and named, and the others stand. Refused as
+    /// a whole, they would keep the robot from its handover, and so from work.
     #[test]
-    fn drive_settings_the_kernel_refuses_are_not_taken() {
+    fn settings_refused_do_not_cost_the_robot_its_handover() {
         let mut bad = drive();
         bad.loads[0].pinned.bands[0].low_mps = 0.6;
         let settings = RobotSettings {
-            deviation: None,
+            deviation: Some(DeviationLimits {
+                path_mm: 500,
+                heading_mrad: 785,
+            }),
             drive: Some(Box::new(bad)),
+            model: serde_json::from_value(serde_json::json!({
+                "start_warning": { "warning_ms": 0 },
+                "panel": { "long_press_ms": 10_000 },
+            }))
+            .unwrap(),
         };
-        let refused = settings_from_pb(&settings_to_pb(&settings)).unwrap_err();
-        assert!(refused.starts_with("robot_settings.drive:"), "{refused}");
+        let taken = RobotSettings {
+            drive: None,
+            model: serde_json::from_value(serde_json::json!({
+                "panel": { "long_press_ms": 10_000 },
+            }))
+            .unwrap(),
+            ..settings.clone()
+        };
+        assert_eq!(
+            settings_from_pb(&settings_to_pb(&settings)),
+            (
+                taken.clone(),
+                vec![
+                    SettingRefused::new("start_warning.warning_ms", refusal::OUT_OF_RANGE),
+                    SettingRefused::new("drive", refusal::OUT_OF_RANGE),
+                ]
+            )
+        );
+
+        let msg = pb::InitRobot {
+            robot_id: Uuid::new_v4().to_string(),
+            boot_id: "boot-1".into(),
+            robot_settings: Some(settings_to_pb(&settings)),
+            robot_settings_hash: settings.hash(),
+            ..Default::default()
+        };
+        let init = init_from_pb(&msg).expect("taken");
+        assert_eq!(init.robot_settings, Some(taken.clone()));
+        assert_eq!(init.robot_settings_hash, settings.hash());
 
         let sync = SyncRobot {
             robot_id: Uuid::new_v4(),
@@ -839,6 +901,9 @@ mod tests {
             fleet_epoch: "epoch-1".into(),
             generation: 1,
         };
-        assert!(sync_from_pb(&sync_to_pb(&sync)).is_err());
+        assert_eq!(
+            sync_from_pb(&sync_to_pb(&sync)).map(|sync| sync.scope),
+            Ok(SyncScope::RobotSettings { settings: taken })
+        );
     }
 }

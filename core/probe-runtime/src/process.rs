@@ -114,6 +114,17 @@ impl RobotProcessConfig {
         self
     }
 
+    /// The cell temperatures the battery is judged by. Set after
+    /// [`with_safety`](Self::with_safety), which replaces them.
+    #[must_use]
+    pub fn with_battery_temperature(
+        mut self,
+        limits: probe_robot::BatteryTemperatureLimits,
+    ) -> Self {
+        self.safety.battery_temperature = limits;
+        self
+    }
+
     /// The pack's capacity, Ah, by which the charge-progress monitor sets the
     /// current that flowed against the `SoC` rise; `None` judges only a rise with
     /// no current. Set after [`with_safety`](Self::with_safety), which replaces it.

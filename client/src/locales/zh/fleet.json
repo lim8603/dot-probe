@@ -3,13 +3,16 @@
   "seed": {
     "rewindBlocked": "回放中无法指定初始位置",
     "title": "初始位置",
-    "assign": "设置初始位置",
-    "reassign": "重新设置初始位置",
+    "stored": "画面上的初始位置",
+    "storedHint": "机器人上报位置之前在地图上绘制的位置。不会发送给机器人。",
+    "place": "在地图上指定",
+    "replace": "重新指定",
     "clear": "清除",
     "cancel": "取消",
     "hint": {
       "position": "{{robot}} — 请在地图上点击机器人所在位置",
-      "heading": "{{robot}} — 请点击机器人朝向"
+      "heading": "{{robot}} — 请点击机器人朝向",
+      "review": "{{robot}} — 确认位置和朝向"
     },
     "error": {
       "unregistered": "基准信息中没有匹配 {{robot}} 的机器人。请先登记机器人。",
@@ -369,7 +372,9 @@
       "robot_route_unconfirmed_own_move_left": "管控未能确认机器人为管控自身的移动（驶向停车位、等待节点、返回路线或驶向充电桩）所持有的路径（原因：$t(alarm.routeCause.{{cause}})） — 管控不会重新派发该移动。请到现场检查机器人及其代理。机器人持有与管控相同的路径、完成该移动或放下该移动后自动解除",
       "door_left_open": "机器人 {{robot}} 通过门后未能将其关闭（阶段 {{stage}}）— 门保持打开，下一台机器人仍会照常通过。请检查门及门控制器。机器人通过时关上门后自动解除",
       "fleet_policy_keys_ignored": "方案策略中有此管控不认识的键，这些键不读取而保持默认值：{{keys}} — 请检查键名是否拼写错误，或管控软件版本是否早于策略",
-      "robot_settings_undelivered": "机器人尚未接收管控发送的机器人设置（如路径偏离阈值）— 仍可接收任务，机器人按当前持有的值运行。请检查机器人的连接和软件版本。机器人接收设置后自动解除",
+      "robot_settings_undelivered": "机器人尚未接收管控发送的机器人设置 — 仍可接收任务，机器人按当前持有的值运行。请检查机器人的连接和软件版本。机器人接收设置后自动解除",
+      "robot_settings_refused": "机器人型号中设定的部分数值未在此机器人上生效：{{path}}（原因：$t(alarm.settingReason.{{reason}})）— 仍可接收任务，这些数值按机器人自身配置文件运行。但若其中包含行驶设置（drive），则不接收新任务。请修正机器人型号的设置。全部生效后自动解除",
+      "robot_settings_unsupported": "机器人的软件版本过低，无法接收机器人型号中设定的部分数值：{{path}} — 仍可接收任务，这些数值按机器人自身配置文件运行。请更新机器人的软件。机器人升级到可接收的版本后自动解除",
       "robot_circuit_breaker_tripped": "机器人连续多次任务失败，管控不再分配新任务 — 指定该机器人的订单也在等待。请查明失败原因后解除该机器人的熔断。完成一次任务或解除熔断后自动解除",
       "robot_layout_not_taken": "机器人尚未接收管控通知的布局 — 在持有该布局之前不分配新任务。请检查机器人的连接，以及管控提供布局文件的服务是否在运行。机器人持有布局后自动解除",
       "robot_field_reach_beyond_margin": "机器人的前方安全区在停车位置前方伸出 {{reach_mm}} mm，但管控按 {{margin_mm}} mm 的前方余量看待该机器人 — 停在相邻节点的机器人可能进入其安全区而引发保护停止。仍可接收任务。请增大机器人型号的前方余量或降低停车减速度（行驶调校）。安全区回到余量以内后自动解除",
@@ -452,6 +457,16 @@
       "no_answer": "已询问路径，但未及时收到相符的回答",
       "mismatch": "回答的路径与其所报名称、管控布局或管控的尝试不符",
       "none": "机器人称未持有路径"
+    },
+    "settingReason": {
+      "not_fitted": "此机器人未安装该设备",
+      "out_of_range": "超出可设定范围",
+      "conflicts": "与其他数值不符（顺序不对，或缺少须一同设定的数值）",
+      "stop_lowered": "使机器人停止的报警不能降级",
+      "safety_bound": "与安全传感器或制动绑定，管控无法更改",
+      "unknown_alarm": "此机器人没有该报警",
+      "unsupported": "机器人的软件尚不接收该数值",
+      "several": "因数值而异，请见括号内"
     },
     "onChargers": "有机器人空闲停在充电桩上（{{holders}}）— 请将其移到别处。",
     "tripDrain": {
@@ -912,6 +927,42 @@
     "Working": "作业中",
     "paused": "暂停"
   },
+  "poseSend": {
+    "action": "发送位置",
+    "send": "发送",
+    "retake": "重新点选",
+    "moving": "行驶中 · 可能被拒绝",
+    "failed": "发送失败 · {{reason}}",
+    "rewindBlocked": "回放中无法发送",
+    "blocked": {
+      "pose_not_supported": "不支持 · 请在机器人上定位",
+      "offline": "已离线",
+      "unsaid": "当前无法发送"
+    },
+    "stage": {
+      "sent": "已发送位置 · 等待应答",
+      "working": "定位中",
+      "finding": "查找位置中",
+      "lost": "未找到位置 · 请检查机器人",
+      "found": "已找到位置",
+      "refused": "位置被拒绝",
+      "noAnswer": "无应答 · 请重新发送"
+    },
+    "answer": {
+      "taken": "已接受",
+      "refused": "已拒绝",
+      "noAnswer": "无应答"
+    },
+    "refusal": {
+      "pose_too_far": "与测量值相差过大",
+      "pose_too_far_by": "相差 {{m}} m · {{deg}}°",
+      "pose_other_map": "其他地图",
+      "pose_while_driving": "行驶中",
+      "pose_not_supported": "不支持",
+      "pose_invalid": "无效值",
+      "unsaid": "无原因"
+    }
+  },
   "estop": {
     "Manual": "需现场解除",
     "Remote": "远程解除"
@@ -949,6 +1000,8 @@
     "TaskCompleted": "作业完成",
     "TaskFailed": "作业失败",
     "RobotStateUpdated": "机器人状态更新",
+    "RobotPoseSent": "已发送位置",
+    "RobotPoseAnswered": "位置发送结果",
     "ZoneEntryGranted": "区域进入许可",
     "ZoneEntryDenied": "区域进入拒绝",
     "AlarmRaised": "报警发生",

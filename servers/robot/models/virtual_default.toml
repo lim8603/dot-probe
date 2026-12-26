@@ -38,6 +38,14 @@ localization_motion = "none"   # none | rotate_in_place
 # grade = "Danger"           # Caution | Warning | Danger | Emergency | Critical
 # debounce_ms = 200
 
+# The cell temperatures the battery's alarms are raised at, °C. The slowing of the drive
+# and what the fleet is told follow them; the battery's own protection does not.
+# [battery_temperature]
+# warning_c = 50
+# danger_c = 55
+# emergency_c = 60
+# low_c = -10                # the emergency on the cold side
+
 # A simulated robot (ADR-011). "localization" simulates the pose itself: it is
 # always found and the localization algorithm below does not run. "sensor" would
 # run that algorithm on simulated sensors; no simulated scanner exists yet.

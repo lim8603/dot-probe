@@ -96,6 +96,7 @@ pub mod retention_config;
 #[cfg(feature = "serve")]
 pub mod robot_counters;
 pub mod robot_handover;
+pub mod robot_settings;
 pub mod runtime;
 #[cfg(feature = "serve")]
 pub mod serve;

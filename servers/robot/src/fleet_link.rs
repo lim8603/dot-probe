@@ -57,6 +57,7 @@
 pub mod mqtt;
 mod rejoin;
 mod self_check;
+mod settings;
 
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{
@@ -68,14 +69,14 @@ use probe_fleet_interface::handover::{
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
-    BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
-    NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason, alarm_refusal,
-    route_hash,
+    BUSY, CANCELLED, DRIVE_SETTINGS_REFUSED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH,
+    NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason,
+    alarm_refusal, route_hash,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
     equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_to_pb, pb,
-    self_check_to_pb, sync_from_pb, system_reset_refusals_to_pb,
+    self_check_to_pb, settings_report_to_pb, sync_from_pb, system_reset_refusals_to_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -248,8 +249,8 @@ pub struct Orders {
     /// Layout bundles to fetch and hand to [`Link::receive_layout`].
     pub fetch: Vec<BundleNotice>,
     /// Settings the fleet set on the robot from its model, when they changed:
-    /// for the robot's runtime to watch its drives by.
-    pub settings: Option<RobotSettings>,
+    /// for the robot's runtime to watch its drives by. Boxed as `report` is.
+    pub settings: Option<Box<RobotSettings>>,
 }
 
 /// What became of a handover the fleet sent.
@@ -620,9 +621,8 @@ pub struct Link {
     notices: Vec<BundleNotice>,
     /// The hash of the layout update last applied.
     layout_hash: Option<String>,
-    /// What the fleet set on this robot from its model; `None` until a fleet
-    /// sets any. Its hash goes back in every state frame.
-    settings: Option<RobotSettings>,
+    /// What the fleet set on this robot from its model.
+    settings: settings::HeldSettings,
     /// The hashes of the bundles being fetched.
     fetching: Vec<String>,
     frontier: Frontier,
@@ -694,7 +694,7 @@ impl Link {
             layout_told: None,
             notices: Vec::new(),
             layout_hash: None,
-            settings: None,
+            settings: settings::HeldSettings::default(),
             fetching: Vec::new(),
             frontier: Frontier::default(),
             attempt: 0,
@@ -723,10 +723,21 @@ impl Link {
         self.identity.robot_id
     }
 
-    /// What the fleet set on this robot from its model, if it set any.
+    /// What the fleet set on this robot from its model, if it set any, without what
+    /// the robot refused of it.
     #[must_use]
-    pub fn settings(&self) -> Option<&RobotSettings> {
-        self.settings.as_ref()
+    pub const fn settings(&self) -> Option<&RobotSettings> {
+        self.settings.settings()
+    }
+
+    /// What the robot makes of the settings the fleet handed it, those it refused
+    /// among them.
+    #[must_use]
+    pub fn settings_report(&self) -> pb::RobotSettingsReport {
+        settings_report_to_pb(
+            self.identity.robot_id,
+            &self.settings.report(self.boot.id.to_string()),
+        )
     }
 
     /// The task the robot is on, if any.
@@ -837,11 +848,7 @@ impl Link {
             layout_active: Some(slot(self.layouts.active())),
             layout_ready: Some(slot(self.layouts.ready())),
             run_state: self.run_state(seen.duty.run).into(),
-            robot_settings_hash: Some(
-                self.settings
-                    .as_ref()
-                    .map_or_else(String::new, RobotSettings::hash),
-            ),
+            robot_settings_hash: Some(self.settings.hash().to_owned()),
             self_check: seen.self_check.map(self_check_to_pb),
             route_next: self
                 .progress
@@ -928,8 +935,8 @@ impl Link {
     /// whatever run it is from: a pause or resume sent while the robot was off its
     /// broker was lost, and a hold verdict on a task the fleet gave another robot
     /// meanwhile has no other way to the robot.
-    pub fn take_init(&mut self, init: &pb::InitRobot) -> Handover {
-        let init = match init_from_pb(init) {
+    pub fn take_init(&mut self, msg: &pb::InitRobot) -> Handover {
+        let init = match init_from_pb(msg) {
             Ok(init) => init,
             Err(e) => return Handover::Unreadable(e),
         };
@@ -969,11 +976,10 @@ impl Link {
         }
         // A handover that leaves the settings open sets nothing.
         if current.robot_settings
-            && let Some(settings) = &init.robot_settings
-            && self.settings.as_ref() != Some(settings)
+            && let Some(sent) = &msg.robot_settings
+            && let Some(settings) = self.settings.take(sent, &msg.robot_settings_hash)
         {
-            self.settings = Some(settings.clone());
-            orders.set(settings.clone());
+            orders.set(settings);
         }
         Handover::Taken(orders)
     }
@@ -981,8 +987,8 @@ impl Link {
     /// Takes the fleet's update when it is to be applied; one the robot cannot
     /// read, one before this boot's handover, from another fleet run, or not
     /// above the generation held is left (`None`).
-    pub fn take_sync(&mut self, sync: &pb::SyncRobot) -> Option<Orders> {
-        let sync = sync_from_pb(sync).ok()?;
+    pub fn take_sync(&mut self, msg: &pb::SyncRobot) -> Option<Orders> {
+        let sync = sync_from_pb(msg).ok()?;
         if !self.sync_order.take(&sync) {
             return None;
         }
@@ -994,9 +1000,10 @@ impl Link {
                     orders.fetch = self.notice(current, next);
                 }
             }
-            SyncScope::RobotSettings { settings } => {
-                if self.settings.as_ref() != Some(&settings) {
-                    self.settings = Some(settings.clone());
+            SyncScope::RobotSettings { .. } => {
+                if let Some(pb::sync_robot::Scope::RobotSettings(sent)) = &msg.scope
+                    && let Some(settings) = self.settings.take(sent, &msg.hash)
+                {
                     orders.set(settings);
                 }
             }
@@ -1162,6 +1169,9 @@ impl Link {
         }
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
             return Err(NO_HANDOVER.to_owned());
+        }
+        if self.settings.refuses_drive() {
+            return Err(DRIVE_SETTINGS_REFUSED.to_owned());
         }
         // Read as a plain route, the node a rejoin goes to would be where the robot
         // starts, and it would turn there off the node.
@@ -2336,7 +2346,7 @@ impl Orders {
         if let Some(limits) = settings.deviation {
             self.robot.push(RobotOrder::SetDeviation(limits));
         }
-        self.settings = Some(settings);
+        self.settings = Some(Box::new(settings));
     }
 }
 

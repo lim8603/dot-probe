@@ -23,8 +23,9 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::state::{AlarmGrade, AlarmRecovery, HeldRoute, HeldRouteReport};
 use probe_fleet_interface::{
     AdapterAck, AdapterError, BUSY, BundleNotice, DispatchReceipt, EMERGENCY_STOP, InitRobot,
-    Interrupt, LayoutRef, LayoutSlot, ReportedAlarm, RobotAnnounce, RobotStateUpdated,
-    RobotTaskEvent, SyncRobot, SyncScope, TaskSpec, route_hash,
+    Interrupt, LayoutRef, LayoutSlot, PoseAnswer, PoseGiven, PoseReceipt, PoseRefusal, PoseRefused,
+    ReportedAlarm, RobotAnnounce, RobotStateUpdated, RobotTaskEvent, SyncRobot, SyncScope,
+    TaskSpec, route_hash,
 };
 use uuid::Uuid;
 
@@ -36,15 +37,16 @@ use crate::messages::{
 };
 use crate::order::{
     LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in, charges_for_order,
-    cut_short_in, finished_in,
+    cut_short_in, cut_short_once_still, finished_in,
 };
+use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 /// How long a message waits to be confirmed before it goes out again.
-const AGAIN_AFTER: Duration = Duration::from_secs(2);
+pub(crate) const AGAIN_AFTER: Duration = Duration::from_secs(2);
 /// How old the last state may get before the robot is asked for one. The standard
 /// lets a robot stay quiet for 30 s; the fleet takes one quiet for a few seconds for
 /// lost.
@@ -209,6 +211,12 @@ struct Job {
     /// Why the order is being given up, as the fleet hears it once it is.
     ending: Option<String>,
     ending_since: Option<Instant>,
+    /// `ending` is what the robot said went wrong, and not the fleet's word.
+    went_wrong: bool,
+    /// Why the fleet wants the order given up, whether that went wrong first or not.
+    called_off: Option<&'static str>,
+    /// The robot said that a person has it, with the order given up for what went wrong.
+    by_hand: bool,
 }
 
 /// A pause or its end, until the robot lists it.
@@ -337,6 +345,11 @@ pub struct RobotLink {
     go_since: Option<Instant>,
     /// The order that ended last other than well.
     given_up: Option<String>,
+    /// Where a person last said the robot stands, until it answers.
+    given: Option<Given>,
+    /// The order the fleet called off when the robot had let it go, and nobody had been
+    /// told yet.
+    called_off: Option<String>,
 
     orders_sent: u32,
     instants_sent: u32,
@@ -404,6 +417,8 @@ impl RobotLink {
             stands_for_traffic: false,
             go_since: None,
             given_up: None,
+            given: None,
+            called_off: None,
             orders_sent: 0,
             instants_sent: 0,
             actions_made: 0,
@@ -492,6 +507,7 @@ impl RobotLink {
         if settled {
             self.taken_back = None;
         }
+        self.given.take_if(|given| given.read(&state));
         self.note_refusal(&state);
         self.note_over(&state);
         self.note_stop(&state, now);
@@ -534,6 +550,9 @@ impl RobotLink {
                 answer_by: now.at,
                 ending: None,
                 ending_since: None,
+                went_wrong: false,
+                called_off: None,
+                by_hand: false,
             });
         }
         self.read_order(&state, taken_over, now, out);
@@ -541,7 +560,7 @@ impl RobotLink {
         if self.stopped()
             && let Some(job) = &mut self.job
         {
-            job.give_up(EMERGENCY_STOP, now);
+            job.call_off(EMERGENCY_STOP, now);
         }
         self.read_end_unheard(&state, taken_over, out);
         self.state = Some(state);
@@ -561,9 +580,10 @@ impl RobotLink {
                 && !self.finished.contains(&task_id)
             {
                 self.given_up = Some(state.order_id.clone());
+                let called_off = self.called_off.take_if(|id| *id == state.order_id);
                 let error = if self.stopped() {
                     EMERGENCY_STOP
-                } else if told {
+                } else if told || called_off.is_some() {
                     CANCELLED
                 } else if taken_over || !called_off_in(state) {
                     // Nobody heard it let the order go. The standard has a robot do that of
@@ -590,22 +610,14 @@ impl RobotLink {
     /// state before; it names no last node, as one moved by hand; or it was unheard so long
     /// that the switch may have been turned and turned back.
     fn may_be_taken_over(&self, state: &State, now: Now) -> bool {
-        let by_hand = |state: &State| {
-            matches!(
-                state.operating_mode,
-                OperatingMode::Manual
-                    | OperatingMode::Intervened
-                    | OperatingMode::Service
-                    | OperatingMode::TeachIn
-            )
-        };
         let last = self.state.as_ref();
+        let same_order = last.is_some_and(|last| last.order_id == state.order_id);
+        // One that took an order was on a node of it.
+        let moved = state.last_node_id.is_empty() && !state.order_id.is_empty();
         by_hand(state)
             || last.is_some_and(by_hand)
-            || last.is_some_and(|last| {
-                last.order_id == state.order_id
-                    && (state.last_node_id.is_empty() || self.unheard(now))
-            })
+            || moved && (same_order || last.is_none())
+            || same_order && self.unheard(now)
     }
 
     /// Counts that the robot may have restarted between its last state and `state`, which
@@ -955,11 +967,16 @@ impl RobotLink {
     /// Reads what became of the order, and lets it go once it is over. One the robot
     /// cleared for a person ([`Self::may_be_taken_over`]) short of its work is let go and
     /// has not failed; with work begun nobody can tell from here how far that got.
+    ///
+    /// A robot says that it is on manual only once it stands with the order cleared. What it
+    /// had yet to do may fail before, and an update that comes meanwhile is refused: neither
+    /// is why the order ended, once the robot is heard to have a person at it.
     fn read_order(&mut self, state: &State, taken_over: bool, now: Now, out: &mut Vec<Out>) {
         let Some(job) = self.job.as_mut() else {
             return;
         };
         let outcome = job.order.read(state);
+        job.by_hand |= job.went_wrong && by_hand(state);
         if job.order.taken()
             && let Some(answer) = job.answer.take()
         {
@@ -985,15 +1002,18 @@ impl RobotLink {
             // is called off, and the fleet hears of it once it stands.
             Outcome::Refused(why) => {
                 tracing::warn!(robot = %self.serial, task = %job.task, %why, "the robot refused an update of its order");
-                job.give_up(PATH_REFUSED, now);
+                job.fail(PATH_REFUSED, now);
                 return;
             }
             Outcome::Failed(why) => {
                 if under_way(state) {
-                    job.give_up(&why, now);
+                    job.fail(&why, now);
                     return;
                 }
                 Some(why)
+            }
+            Outcome::Cancelled if job.by_hand && job.order.let_go_short(state) => {
+                Some(job.called_off.unwrap_or(TAKEN_OVER).to_owned())
             }
             Outcome::Cancelled => Some(job.ending.take().unwrap_or_else(|| CANCELLED.to_owned())),
             Outcome::Dropped => Some(PATH_DROPPED.to_owned()),
@@ -1150,6 +1170,9 @@ impl RobotLink {
             answer_by: now.at + ANSWER_WITHIN,
             ending: None,
             ending_since: None,
+            went_wrong: false,
+            called_off: None,
+            by_hand: false,
         });
         Ok(Some(answers))
     }
@@ -1161,12 +1184,16 @@ impl RobotLink {
         let accepted = match interrupt {
             Interrupt::CancelTask { task_id } => {
                 let job = self.job.as_mut().filter(|job| job.task == *task_id);
-                let held = job.is_some();
                 if let Some(job) = job {
-                    job.give_up(CANCELLED, now);
+                    job.call_off(CANCELLED, now);
                     self.send_cancel(now, &mut out);
+                    Ok(())
+                } else if let Some(order) = self.let_go_untold(*task_id) {
+                    self.called_off = Some(order);
+                    Ok(())
+                } else {
+                    Err("the robot does not hold the task")
                 }
-                held.then_some(()).ok_or("the robot does not hold the task")
             }
             Interrupt::EmergencyStop => {
                 self.stop(now, &mut out);
@@ -1231,6 +1258,58 @@ impl RobotLink {
         (ack, out)
     }
 
+    /// Whether the robot can be told where it stands: its factsheet says that it does the
+    /// standard's action for it.
+    #[must_use]
+    pub fn takes_pose(&self) -> bool {
+        let facts = self.facts.as_ref();
+        facts.is_some_and(|facts| facts.does_at_once(INITIALIZE_POSITION))
+    }
+
+    /// Tells the robot where a person says it stands, in place of what it was told before.
+    /// Told again until the robot lists it.
+    ///
+    /// # Errors
+    ///
+    /// [`AdapterError::NotConnected`] with the robot off the broker.
+    pub fn send_pose(
+        &mut self,
+        given: &PoseGiven,
+        now: Now,
+    ) -> (Result<PoseReceipt, AdapterError>, Vec<Out>) {
+        let mut out = Vec::new();
+        self.given = None;
+        if !self.takes_pose() {
+            let refused = PoseRefused::because(PoseRefusal::NotSupported);
+            return (Ok(PoseReceipt::answered(PoseAnswer::Refused(refused))), out);
+        }
+        if self.online_since.is_none() || self.named.is_none() {
+            let gone = AdapterError::NotConnected("the robot is not connected".to_owned());
+            return (Err(gone), out);
+        }
+        let layout = self.active.as_ref();
+        let node = layout
+            .filter(|layout| layout.reference().map == given.map)
+            .and_then(|layout| layout.node_at((given.x, given.y)))
+            .unwrap_or_default()
+            .to_owned();
+        let action = initialize_position(given, &node, self.action_id(ASK));
+        let (given, receipt) = Given::sent(action.clone(), now.at);
+        self.given = Some(given);
+        self.send_instant(action, now, &mut out);
+        (Ok(receipt), out)
+    }
+
+    /// The order for `task` that the robot let go of and nobody was told of yet, as it still
+    /// drives by a person's hand: its end is told once it stands.
+    fn let_go_untold(&self, task: Uuid) -> Option<String> {
+        let state = self.state.as_ref().filter(|_| self.job.is_none())?;
+        let untold = self.given_up.as_ref() != Some(&state.order_id)
+            && !self.finished.contains(&task)
+            && cut_short_once_still(state).is_some_and(|(gone, ..)| gone == task);
+        untold.then(|| state.order_id.clone())
+    }
+
     /// The nearest the standard has to an emergency stop: the robot stops driving and
     /// gives its order up. Its own safety functions stay what they are.
     fn stop(&mut self, now: Now, out: &mut Vec<Out>) {
@@ -1253,7 +1332,7 @@ impl RobotLink {
             self.ask_pause("startPause", STOP, now, out);
         }
         if let Some(job) = self.job.as_mut() {
-            job.give_up(EMERGENCY_STOP, now);
+            job.call_off(EMERGENCY_STOP, now);
         }
         if self.cancel_due(now) {
             self.send_cancel(now, out);
@@ -1412,6 +1491,11 @@ impl RobotLink {
         {
             self.send_order(now, &mut out);
         }
+        self.given.take_if(|given| given.is_lost(now.at));
+        let again = self.given.as_mut();
+        if let Some(action) = again.and_then(|given| given.once_more(now.at)) {
+            self.send_instant(action, now, &mut out);
+        }
         self.clear_instants(now, &mut out);
         out
     }
@@ -1435,6 +1519,7 @@ impl RobotLink {
     /// before the robot connected: a pause may have got to it since.
     fn clear_instants(&mut self, now: Now, out: &mut Vec<Out>) {
         let unread = matches!(self.stop, Stop::Asked | Stop::Refused)
+            || self.given.is_some()
             || self.job.as_ref().is_some_and(|j| j.ending.is_some());
         let waits = !self.said
             || self.pause.is_some()
@@ -1823,6 +1908,18 @@ impl RobotLink {
 }
 
 impl Job {
+    /// Gives the order up as the fleet wants it to, for `why`.
+    fn call_off(&mut self, why: &'static str, now: Now) {
+        self.called_off.get_or_insert(why);
+        self.give_up(why, now);
+    }
+
+    /// Gives the order up for `why`, which the robot says went wrong.
+    fn fail(&mut self, why: &str, now: Now) {
+        self.went_wrong |= self.ending.is_none();
+        self.give_up(why, now);
+    }
+
     /// Gives the order up, to be told to the fleet as `why` once the robot has. The
     /// first reason stands.
     fn give_up(&mut self, why: &str, now: Now) {
@@ -1860,6 +1957,17 @@ fn alarm(code: &str, blocks: bool, message: &str, params: &[(&str, &str)]) -> Re
 
 const fn ended(status: ActionStatus) -> bool {
     matches!(status, ActionStatus::Finished | ActionStatus::Failed)
+}
+
+/// Whether the robot says that a person has it.
+const fn by_hand(state: &State) -> bool {
+    matches!(
+        state.operating_mode,
+        OperatingMode::Manual
+            | OperatingMode::Intervened
+            | OperatingMode::Service
+            | OperatingMode::TeachIn
+    )
 }
 
 /// Whether the robot still carries out the order it names.

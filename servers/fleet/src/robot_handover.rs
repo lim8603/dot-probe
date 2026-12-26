@@ -142,6 +142,11 @@ impl InitIntent {
         layout: LayoutNotices,
         settings: SettingsNotice,
     ) -> InitRobot {
+        let hash = settings
+            .settings
+            .as_ref()
+            .map(RobotSettings::hash)
+            .unwrap_or_default();
         InitRobot {
             robot_id: self.robot_id,
             boot_id: self.boot_id,
@@ -156,6 +161,7 @@ impl InitIntent {
             layout_generation: layout.generation,
             robot_settings: settings.settings,
             robot_settings_generation: settings.generation,
+            robot_settings_hash: hash,
         }
     }
 }

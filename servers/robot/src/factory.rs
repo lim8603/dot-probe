@@ -1572,7 +1572,8 @@ situations = ["forward"]
         let robot = probe_robot::runtime::RobotRuntimeConfig::new(uuid::Uuid::new_v4(), caps)
             .with_kinematics(kinematics, wheelbase);
         let mut process_config = probe_runtime::RobotProcessConfig::new(robot)
-            .with_brakes_without_regen(config.brakes_without_regen());
+            .with_brakes_without_regen(config.brakes_without_regen())
+            .with_battery_temperature(config.battery_temperature().unwrap());
         if takes_battery_from_device(config) {
             process_config = process_config.with_battery_from_device();
         }

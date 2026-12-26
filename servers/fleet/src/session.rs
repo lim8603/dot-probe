@@ -1,12 +1,13 @@
 //! Robot Session: the server-side owner of one robot's interface. See ADR-015.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, FleetInterfacePort, InitRobot, Interrupt,
-    RobotAnnounce, RobotCounters, RobotFaultState, RobotStateUpdated, RobotTaskEvent, SyncRobot,
-    TaskSpec,
+    RobotAnnounce, RobotCounters, RobotFaultState, RobotSettingsReport, RobotStateUpdated,
+    RobotTaskEvent, SyncRobot, TaskSpec,
 };
 use uuid::Uuid;
 
@@ -43,6 +44,10 @@ pub struct RobotSession {
     announce_rx: Option<Receiver<RobotAnnounce>>,
     /// `None` for an adapter that carries no lifetime counters. See ADR-091.
     counters_rx: Option<Receiver<RobotCounters>>,
+    /// `None` for an adapter that carries no reports on the settings. See ADR-088.
+    settings_rx: Option<Receiver<RobotSettingsReport>>,
+    /// The robot's latest report on the settings it was handed.
+    settings_report: Option<Arc<RobotSettingsReport>>,
     snapshot: RobotSnapshot,
     /// Task endings in a row that were the robot failing, since it last carried
     /// a mission to its end (the circuit breaker's input). A task completed on
@@ -125,13 +130,18 @@ impl RobotSession {
         let event_rx = port.subscribe_events();
         let announce_rx = port.subscribe_announce();
         let counters_rx = port.subscribe_counters();
+        let mut snapshot = RobotSnapshot::initial(robot_id);
+        snapshot.takes_pose = port.takes_pose();
+        let settings_rx = port.subscribe_settings();
         Self {
             port,
             state_rx,
             event_rx,
             announce_rx,
             counters_rx,
-            snapshot: RobotSnapshot::initial(robot_id),
+            settings_rx,
+            settings_report: None,
+            snapshot,
             consecutive_failures: 0,
             ended_by_fleet: None,
             ended: std::collections::VecDeque::new(),
@@ -350,12 +360,21 @@ impl RobotSession {
             }
         }
         self.snapshot.expire_brief_alarms(clock::now());
+        self.snapshot.takes_pose = self.port.takes_pose();
 
         if let Some(announce_rx) = &self.announce_rx {
             while let Ok(announce) = announce_rx.try_recv() {
                 self.snapshot.handover.announce = Some(announce);
                 self.snapshot.handover.announcement = next_announcement();
             }
+        }
+
+        if let Some(report) = self
+            .settings_rx
+            .as_ref()
+            .and_then(|rx| rx.try_iter().last())
+        {
+            self.settings_report = Some(Arc::new(report));
         }
 
         let mut events = Vec::new();
@@ -453,6 +472,13 @@ impl RobotSession {
     /// See ADR-110.
     pub fn take_link_drops(&mut self) -> Vec<LinkDrop> {
         std::mem::take(&mut self.link_drops)
+    }
+
+    /// What the robot last said it makes of the settings it was handed. Past the
+    /// snapshot, like the counters: the core judges nothing by it.
+    #[must_use]
+    pub fn settings_report(&self) -> Option<Arc<RobotSettingsReport>> {
+        self.settings_report.clone()
     }
 
     /// Takes the counter rows the robot reported since the last call, oldest
@@ -615,6 +641,18 @@ impl RobotSession {
         command: &probe_fleet_interface::CountersCommand,
     ) -> probe_fleet_interface::CountersReceipt {
         self.port.send_counters(command)
+    }
+
+    /// Tell the robot where a person says it stands, without waiting for its answer. See
+    /// [`FleetInterfacePort::send_pose`].
+    ///
+    /// # Errors
+    /// Propagates [`AdapterError`] from the underlying interface.
+    pub fn send_pose(
+        &mut self,
+        given: &probe_fleet_interface::PoseGiven,
+    ) -> Result<probe_fleet_interface::PoseReceipt, AdapterError> {
+        self.port.send_pose(given)
     }
 
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot

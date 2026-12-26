@@ -15,7 +15,8 @@ use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{RobotStateUpdated, RobotTaskEvent};
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec, capability};
 use probe_fleet_interface::{
-    CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, RobotCounters,
+    CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, PoseGiven, PoseReceipt,
+    RobotCounters, RobotSettingsReport,
 };
 use prost::Message as _;
 use rumqttd::local::{LinkRx, LinkTx};
@@ -23,11 +24,11 @@ use rumqttd::{Broker, Notification};
 use uuid::Uuid;
 
 use crate::{
-    CountersReplies, DispatchAcks, RobotReports, ack_topic, announce_topic, await_interrupt_ack,
-    awaits_ack, cmd_topic, counters_cmd_topic, counters_reply_topic, counters_topic,
-    drop_unawaited_acks, event_topic, init_to_pb, init_topic, interrupt_ack_topic, interrupt_topic,
-    not_in_contract, pb, state_topic, sync_to_pb, sync_topic, take_once, tenant, to_pb_dispatch,
-    to_pb_interrupt,
+    CountersReplies, DispatchAcks, PoseReplies, RobotReports, ack_topic, announce_topic,
+    await_interrupt_ack, awaits_ack, cmd_topic, counters_cmd_topic, counters_reply_topic,
+    counters_topic, drop_unawaited_acks, event_topic, init_to_pb, init_topic, interrupt_ack_topic,
+    interrupt_topic, not_in_contract, pb, settings_topic, state_topic, sync_to_pb, sync_topic,
+    take_once, tenant, to_pb_dispatch, to_pb_interrupt,
 };
 
 /// The client id of the fleet's link, as the broker's logs name it.
@@ -58,7 +59,7 @@ struct Route {
 }
 
 /// The topics the fleet's link listens on for one robot.
-fn report_topics(robot_id: Uuid) -> [String; 7] {
+fn report_topics(robot_id: Uuid) -> [String; 8] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
@@ -67,6 +68,7 @@ fn report_topics(robot_id: Uuid) -> [String; 7] {
         announce_topic(robot_id),
         counters_topic(robot_id),
         counters_reply_topic(robot_id),
+        settings_topic(robot_id),
     ]
 }
 
@@ -156,6 +158,8 @@ impl ConduitHub {
             announce_rx: Mutex::new(Some(streams.announce)),
             counters_rx: Mutex::new(Some(streams.counters)),
             counters_replies: streams.counters_replies,
+            pose_replies: streams.pose_replies,
+            settings_rx: Mutex::new(Some(streams.settings)),
         })
     }
 }
@@ -231,6 +235,8 @@ pub struct HubConduitAdapter {
     counters_rx: Mutex<Option<mpsc::Receiver<RobotCounters>>>,
     /// Counters replies the hub routes here, handed to the command each answers.
     counters_replies: CountersReplies,
+    pose_replies: PoseReplies,
+    settings_rx: Mutex<Option<mpsc::Receiver<RobotSettingsReport>>>,
 }
 
 impl std::fmt::Debug for HubConduitAdapter {
@@ -320,6 +326,20 @@ impl FleetInterfacePort for HubConduitAdapter {
         })
     }
 
+    fn takes_pose(&self) -> Option<bool> {
+        None
+    }
+
+    fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
+        let (hub, robot_id) = (&self.hub, self.robot_id);
+        self.pose_replies.send(given, |request| {
+            hub.tx()
+                .publish(interrupt_topic(robot_id), request.encode_to_vec())
+                .map(|_| ())
+                .map_err(link_lost)
+        })
+    }
+
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
         take_once(&self.state_rx, "subscribe_state")
     }
@@ -334,6 +354,10 @@ impl FleetInterfacePort for HubConduitAdapter {
 
     fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
         Some(take_once(&self.counters_rx, "subscribe_counters"))
+    }
+
+    fn subscribe_settings(&self) -> Option<mpsc::Receiver<RobotSettingsReport>> {
+        Some(take_once(&self.settings_rx, "subscribe_settings"))
     }
 
     /// Accepted once the router has it: the robot takes it by reporting the boot
@@ -444,6 +468,43 @@ mod tests {
                 hash: vec![9; 32],
             }
         );
+    }
+
+    /// What a robot refused of its settings reaches an adapter opened after it was
+    /// said, and again the one opened next: the broker keeps the report.
+    #[test]
+    fn a_settings_report_waits_on_the_broker_for_the_adapter() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let report = RobotSettingsReport {
+            boot_id: "boot-1".into(),
+            hash: "h".into(),
+            refused: vec![probe_fleet_interface::SettingRefused::new(
+                "fork",
+                "not_fitted",
+            )],
+            ..RobotSettingsReport::default()
+        };
+        let (client, _seen) = raw_client("settings", port, None);
+        client
+            .publish(
+                settings_topic(robot_id),
+                rumqttc::QoS::AtLeastOnce,
+                true,
+                crate::settings_report_to_pb(robot_id, &report).encode_to_vec(),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..2 {
+            let adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+            let reports = adapter
+                .subscribe_settings()
+                .expect("a hub carries settings reports");
+            assert_eq!(
+                reports.recv_timeout(Duration::from_secs(5)).unwrap(),
+                report
+            );
+        }
     }
 
     /// Two dispatches awaited at once each take their own ack, whichever the

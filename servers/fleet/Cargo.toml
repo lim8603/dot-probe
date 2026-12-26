@@ -66,6 +66,8 @@ probe-fleet-interface-stub = { path = "../../plugins/adapters/interfaces/probe-f
 # rumqttd turns off by default and without which client certificates are not
 # enforced at all.
 probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"], optional = true }
+# The roster's robot settings are read as conduit's message from their bytes.
+prost = { workspace = true, optional = true }
 # The channel of the robots that speak VDA 5050, on the same broker (ADR-052).
 probe-fleet-interface-vda5050 = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-vda5050", features = ["embedded-broker"], optional = true }
 rumqttd = { workspace = true, features = ["validate-tenant-prefix"], optional = true }
@@ -111,6 +113,7 @@ serve = [
     "dep:probe-traffic-basic",
     "dep:probe-fleet-interface-stub",
     "dep:probe-fleet-interface-conduit",
+    "dep:prost",
     "dep:probe-fleet-interface-vda5050",
     "dep:rumqttd",
     "dep:tracing-subscriber",

@@ -129,6 +129,7 @@ fn hand_over(fleet: &mut MqttConduitAdapter, robot_id: Uuid, boot: &str) {
         layout_generation: 0,
         robot_settings: None,
         robot_settings_generation: 0,
+        robot_settings_hash: String::new(),
     });
 }
 

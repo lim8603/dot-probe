@@ -11,6 +11,7 @@ use probe_fleet_interface_vda5050::messages::{
 use probe_fleet_interface_vda5050::order::{
     Heading, OrderBook, Route, RouteLink, RouteNode, trajectory,
 };
+use probe_fleet_interface_vda5050::pose::initialize_position;
 use probe_fleet_interface_vda5050::work::instant;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -117,9 +118,16 @@ fn instant_actions_pass_their_schema() {
         };
         OrderBook::new(Uuid::from_u128(1), 1, route, Vec::new(), 0).unwrap()
     };
+    let given = probe_fleet_interface::PoseGiven {
+        x: 1.0,
+        y: 2.0,
+        theta: 0.5,
+        map: "floor-1".into(),
+    };
     let message = InstantActions {
         header: header(),
         actions: vec![
+            initialize_position(&given, "", "i-1".into()),
             instant("startPause", "p-1".into()),
             instant("stateRequest", "s-1".into()),
             book_cancel.cancel(),

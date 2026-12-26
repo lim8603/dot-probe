@@ -79,6 +79,11 @@ const SILENCE_NOTICED: Duration = Duration::from_secs(10);
 /// node of a layout a robot counts as at it.
 const STRAYS: f64 = 0.2;
 
+/// How near where it stands a lost robot must look for itself to find itself, m.
+const FINDS_ITSELF_WITHIN_M: f64 = 1.0;
+/// How long its estimates must agree before it takes them for its pose.
+const FINDS_ITSELF: Duration = Duration::from_secs(1);
+
 /// What a scene sets of its robot.
 pub(super) struct OurSpec {
     pub(super) id: Uuid,
@@ -116,6 +121,10 @@ pub(super) struct Body {
     pose: Pose,
     /// Where it says it is, being elsewhere (m).
     misplaced: Option<(f64, f64)>,
+    /// Where it takes itself to be while it is not localized.
+    guess: Option<Pose>,
+    /// When it finds itself there.
+    finds_itself_at: Option<Instant>,
     /// It goes off on its own while it has no path.
     strays: Option<Strays>,
     /// Where a person drives it, its key on manual (m).
@@ -146,6 +155,7 @@ pub(super) struct Body {
     drives_on_when_cancelled: bool,
     /// How many cancels of the task it drives for it took.
     cancels_taken: usize,
+    places_given: usize,
     log: Arc<Log>,
 }
 
@@ -198,6 +208,8 @@ impl OurRobot {
             serial: spec.serial,
             pose: Pose { x, y, theta: 0.0 },
             misplaced: None,
+            guess: None,
+            finds_itself_at: None,
             strays: None,
             driven_to: None,
             limits: None,
@@ -214,6 +226,7 @@ impl OurRobot {
             heard: None,
             drives_on_when_cancelled: false,
             cancels_taken: 0,
+            places_given: 0,
             log: Arc::clone(log),
         };
         body.start(Duration::ZERO);
@@ -238,6 +251,19 @@ impl OurRobot {
         let mut body = self.body();
         body.note(&format!("says from now on that it is at {place:?}"));
         body.misplaced = place;
+    }
+
+    /// No longer knows where it is, and goes on saying the last it knew.
+    pub(super) fn loses_itself(&self) {
+        let mut body = self.body();
+        body.note("no longer knows where it is");
+        body.guess = Some(body.pose);
+        body.on().duty.localized = false;
+    }
+
+    /// Looks for itself around `place`, and says that place meanwhile.
+    pub(super) fn looks_for_itself_at(&self, (x, y): (f64, f64)) {
+        self.body().look_for_itself(Pose::new(x, y, 0.0));
     }
 
     /// Goes off on its own from now on, or no longer.
@@ -301,6 +327,11 @@ impl OurRobot {
         self.body().cancels_taken
     }
 
+    /// How many places it was given, taken or not.
+    pub(super) fn places_given(&self) -> usize {
+        self.body().places_given
+    }
+
     /// What it would say of itself now, sent or not. Its power is on.
     pub(super) fn says(&self) -> pb::RobotState {
         self.body().frame(&ActiveAlarms::NONE)
@@ -332,6 +363,7 @@ impl BenchRobot for OurRobot {
             longer_side_m: Some(1.0),
             deviation: self.body().limits,
             drive: crate::drive_settings::ModelDrive::default(),
+            settings: crate::robot_settings::DeclaredSettings::default(),
             model_id: None,
             footprint: Some(Footprint {
                 length_m: 1.0,
@@ -492,6 +524,7 @@ impl Body {
         on.kept
             .clone_from(self.disk.as_ref().expect("just written"));
         self.start_up();
+        self.find_itself();
         if let Some((since, noticed @ false)) = &mut self.off
             && (!self.out_of_reach || clock::since(*since) >= SILENCE_NOTICED)
         {
@@ -606,7 +639,7 @@ impl Body {
         let mut pose = if on.duty.localized {
             self.pose
         } else {
-            Pose::ORIGIN
+            self.guess.unwrap_or(Pose::ORIGIN)
         };
         if let Some((x, y)) = self.misplaced {
             (pose.x, pose.y) = (x, y);
@@ -747,6 +780,7 @@ impl Body {
     /// Carries an interrupt out, all but sending its answer.
     pub(super) fn take_interrupt(&mut self, asked: &pb::InterruptRequest) -> pb::InterruptAck {
         self.note(&format!("is asked {:?} `{}`", asked.kind(), asked.task_id));
+        self.places_given += usize::from(asked.kind() == pb::InterruptKind::SetPose);
         let (pose, moving) = (self.pose, self.speed > 0.0);
         let on = self.on();
         let stance = Stance {
@@ -771,6 +805,7 @@ impl Body {
         let cancels = orders.robot.iter();
         let cancels = cancels.filter(|order| matches!(order, RobotOrder::CancelTask));
         self.cancels_taken += cancels.count();
+        let mut given = None;
         let on = self.on();
         for order in orders.robot {
             match order {
@@ -792,8 +827,7 @@ impl Body {
                     on.duty.held = true;
                 }
                 RobotOrder::Hold(held) => on.duty.held = held,
-                // Whether it finds itself there is for the scene to say.
-                RobotOrder::SetPose(_) => {}
+                RobotOrder::SetPose(place) => given = Some(place),
                 RobotOrder::SetDeviation(limits) => {
                     on.may_stray = Some(f64::from(limits.path_mm) / 1000.0);
                 }
@@ -809,6 +843,9 @@ impl Body {
                 }
             }
         }
+        if let Some(place) = given {
+            self.look_for_itself(place);
+        }
         let on = self.on();
         if on.duty.awaits_route && on.duty.mode.is_automatic() {
             self.look_for_its_path();
@@ -822,6 +859,26 @@ impl Body {
         }
         if let Some(report) = orders.report {
             self.send("event", &route_report_event(*report));
+        }
+    }
+
+    /// Takes itself to be at `place`, and finds itself a while later if it is near there.
+    fn look_for_itself(&mut self, place: Pose) {
+        self.note(&format!(
+            "looks for itself at {:.1} {:.1}",
+            place.x, place.y
+        ));
+        let near = place.distance_to(&self.pose) <= FINDS_ITSELF_WITHIN_M;
+        self.guess = Some(place);
+        self.finds_itself_at = near.then(|| clock::now() + FINDS_ITSELF);
+    }
+
+    fn find_itself(&mut self) {
+        let found = self.finds_itself_at.take_if(|at| clock::now() >= *at);
+        if found.is_some() {
+            self.note("finds itself");
+            self.guess = None;
+            self.on().duty.localized = true;
         }
     }
 

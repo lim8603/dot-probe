@@ -13,7 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, DispatchReceipt, FleetInterfacePort, InitRobot,
-    Interrupt, RobotAnnounce, RobotStateUpdated, RobotTaskEvent, SyncRobot, TaskSpec,
+    Interrupt, PoseGiven, PoseReceipt, RobotAnnounce, RobotStateUpdated, RobotTaskEvent, SyncRobot,
+    TaskSpec,
 };
 use rumqttd::local::{LinkError, LinkRx, LinkTx};
 use rumqttd::{Broker, Notification};
@@ -317,6 +318,15 @@ impl FleetInterfacePort for Vda5050Adapter {
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
         self.hub
             .with(&self.channel, |link, now| link.interrupt(interrupt, now))
+    }
+
+    fn takes_pose(&self) -> Option<bool> {
+        Some(lock(&self.channel.link).takes_pose())
+    }
+
+    fn send_pose(&mut self, given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
+        self.hub
+            .with(&self.channel, |link, now| link.send_pose(given, now))?
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {
