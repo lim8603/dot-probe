@@ -2891,10 +2891,11 @@ mod tests {
 
     /// A robot whose battery is a device reports no charge until the device has given
     /// its first frame: the level its battery starts at is a placeholder, and a fleet
-    /// that read it would see the charge fall as the first frame came in. A simulated
-    /// battery has its level from the first tick.
+    /// that read it would see the charge fall as the first frame came in. Nor does it
+    /// once the device falls silent, until it answers again: the last level grows old and
+    /// would pass for the battery's. A simulated battery has its level from the first tick.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_battery_device_not_yet_answered_reports_no_charge() {
+    async fn a_battery_device_that_does_not_answer_reports_no_charge() {
         use std::sync::atomic::Ordering::Relaxed;
 
         let mut process = RobotProcess::spawn(
@@ -2918,6 +2919,10 @@ mod tests {
             .await,
             "the device's level once it answers"
         );
+        silent.store(true, Relaxed);
+        assert!(duty_until(&process, |d| d.battery.is_none()).await);
+        silent.store(false, Relaxed);
+        assert!(duty_until(&process, |d| d.battery.is_some()).await);
         process.shutdown().await.unwrap();
 
         let simulated = RobotProcess::spawn(

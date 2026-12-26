@@ -54,6 +54,10 @@ use crate::port_work::{DRIVE_TAKE_UP_MS, PIO_SILENT_MS};
 /// How often the executor runs, in ms.
 pub const CYCLE_MS: u64 = 20;
 
+/// How long after the event of an emergency stop the robot's fault may take to show it,
+/// in ms: the two reach the door's work apart, a cycle of the bridge between them.
+const STOP_SHOWS_MS: u64 = 100;
+
 /// What the robot senses on one cycle.
 #[derive(Debug, Clone, Copy)]
 pub struct DoorSensed<'a> {
@@ -119,6 +123,9 @@ struct Pass {
     /// turned while it waited in the command queue; it is sent again once the robot may
     /// drive.
     stopped: bool,
+    /// Until when, in ms, a fault that reads clear does not mean the stop was reset: the
+    /// runtime's event of the stop may be read before its fault shows it.
+    stop_shows_by: u64,
     progress: Progress,
     /// The runtime may still hold the path: stop it if the pass gives up on it.
     may_run: bool,
@@ -248,6 +255,7 @@ impl DoorWork {
                         take_up: TakeUp::Sent,
                         leg: 0,
                         stopped: false,
+                        stop_shows_by: 0,
                         progress: Progress::Running,
                         may_run: true,
                     });
@@ -315,7 +323,10 @@ impl DoorWork {
         // runtime.
         if let Some((_, stop)) = sensed.stopped.iter().find(|(path, _)| *path == pass.path) {
             pass.take_up = TakeUp::TakenUp;
-            pass.stopped |= *stop == RobotFaultState::EmergencyStop;
+            if *stop == RobotFaultState::EmergencyStop {
+                pass.stopped = true;
+                pass.stop_shows_by = now + STOP_SHOWS_MS;
+            }
         }
         if duty.task == Some(pass.path) {
             pass.take_up = TakeUp::TakenUp;
@@ -336,7 +347,10 @@ impl DoorWork {
             pass.may_run = false;
             if sensed.left {
                 pass.progress = Progress::Failed(ActionFailure::Blocked);
-            } else if !stopped && duty.mode == RobotModeState::Automatic {
+            } else if !stopped
+                && now >= pass.stop_shows_by
+                && duty.mode == RobotModeState::Automatic
+            {
                 let path = Uuid::new_v4();
                 commands.navigate = Some((path, rest_of(through, pass.leg)));
                 *pass = Pass {
