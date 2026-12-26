@@ -285,7 +285,8 @@ impl ModelConfig {
         }
         let fork = |model: &Self| model.fork.as_ref().map(|f| (f.under_mm, f.over_mm));
         let (a, b) = (fork(self).unzip(), fork(runs).unzip());
-        let drive = |model: &Self| model.precise_drive.clone().unwrap_or_default();
+        // As driven, the defaults of what neither names among them. Both parsed already.
+        let drive = |model: &Self| model.leg_tuning().unwrap_or_default();
         let (p, q) = (drive(self), drive(runs));
         let faces = |sides: &[TransferSideSection]| angles(sides);
         [
@@ -680,6 +681,14 @@ mod tests {
             ]
         );
         assert_eq!(want.held_back(&want), Vec::<&str>::new());
+
+        let mut same = set(serde_json::json!({ "precise_drive": { "creep_mmps": 50 } }));
+        let (want, _) = file.overlaid(&mut same, FITTED);
+        assert_eq!(
+            want.held_back(&file),
+            Vec::<&str>::new(),
+            "the default named is no change"
+        );
     }
 
     #[test]

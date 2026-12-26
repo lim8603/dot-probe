@@ -1440,6 +1440,23 @@ fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
 /// frame shows the check, and nothing is raised for it.
 #[test]
 fn a_robot_checking_its_steering_after_a_charge_drives_out_once_it_passed() {
+    checks_its_steering_after_a_charge("steer-check", "\"steer\"", None);
+}
+
+/// As above, on a model whose file leaves the check off and whose fleet turns it on.
+#[test]
+fn a_fleet_turns_the_steering_check_after_a_charge_on() {
+    let on = model_settings(serde_json::json!({ "after_charge": { "steer": true } }));
+    checks_its_steering_after_a_charge("steer-set", "", Some(on));
+}
+
+/// Charges a single-steer robot whose file checks `after_charge` and which is handed
+/// `settings`, and sees the steering check pass.
+fn checks_its_steering_after_a_charge(
+    name: &str,
+    after_a_charge: &str,
+    settings: Option<RobotSettings>,
+) {
     let model = format!(
         "{}
 [drive]
@@ -1447,11 +1464,11 @@ kinematics = \"SingleSteer\"
 max_steer_deg = 90
 
 [behavior_check]
-after_charge = [\"steer\"]
+after_charge = [{after_a_charge}]
 ",
         charging_model("normal", 0.9, 0.0005)
     );
-    let mut linked = Linked::start("steer-check", &model);
+    let mut linked = Linked::start_full(name, &model, false, layout(), settings);
     let charge = linked.work("charge", charge_step());
     let charged = linked.done(charge);
     assert!(charged.x.abs() < 0.05, "drove out: {}", charged.x);
