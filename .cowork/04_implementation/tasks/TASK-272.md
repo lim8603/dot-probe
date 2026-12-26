@@ -111,6 +111,7 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 ## 9. 기록
 
 - (#649) S1 의 서버와 화면을 함께 합침(develop `875ec63e4`): 관제 일곱 값 · `auth.*` 넷 · `traffic.release_nodes`. 남음 = `ORDER_SIM_START` · 이중화의 셋(설치 때 넘기는 길이 먼저).
+- (#652) S2 차례 ③ 저장과 전달(`forge/robot-settings-store`): 솔루션 `GET · PUT /robot-models/{id}/robot-settings`(마이그레이션 `0018` · 412 · 틀린 값을 모두 말하는 422 · 감사) · 명단과 그 해시 · 관제 `GET /robots/{id}/settings` · 두 서버가 같이 쓰는 닫힌 이름표 `SettingPath`. 저장에서 conduit 로봇까지 이어진 시험이 있음. 남음 = 로봇이 실제로 듣기(②) · 화면(④).
 - (#645) 등재.
 - (#645) S0 끝(여덟 · develop). 길을 내주는 노드 수 N 을 설정으로 되살림(Master 「설정으로 두고 기본값 3」 · `traffic.release_nodes` · 서버는 `forge/release-nodes` · 화면 칸은 Lux).
 - (#649) S2 의 계약을 정함. 물은 것 하나 = 일시정지 알람을 콘솔에서 감속으로 낮출 수 있게 할지.
