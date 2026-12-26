@@ -6748,20 +6748,24 @@ async fn config_comms_put_handler(
     };
     // Saved and applied as one step, so a restore cannot land in between.
     let _writes = crate::fleet_settings::write_lock().await;
-    let danger_after_mins = update
-        .danger_after_mins
-        .unwrap_or_else(|| state.run.comms.danger_after_mins());
-    let restart_claim_secs = update
-        .restart_claim_secs
-        .or_else(|| state.run.comms.saved_restart_claim_secs());
+    let kept = match saved_setting(ledger.as_ref(), crate::fleet_settings::COMMS).await {
+        Ok(kept) => kept.unwrap_or_else(|| crate::fleet_settings::StoredComms {
+            offline_after_secs: update.offline_after_secs,
+            danger_after_mins: state.run.comms.danger_after_mins(),
+            restart_claim_secs: state.run.comms.saved_restart_claim_secs(),
+            new_place_wait_secs: state.run.comms.saved_new_place_wait_secs(),
+        }),
+        Err(refused) => return refused,
+    };
+    let danger_after_mins = update.danger_after_mins.unwrap_or(kept.danger_after_mins);
+    let restart_claim_secs = update.restart_claim_secs.or(kept.restart_claim_secs);
+    let new_place_wait_secs = update.new_place_wait_secs.or(kept.new_place_wait_secs);
     if let Some(ledger) = ledger {
         let stored = crate::fleet_settings::StoredComms {
             offline_after_secs: update.offline_after_secs,
             danger_after_mins,
             restart_claim_secs,
-            new_place_wait_secs: update
-                .new_place_wait_secs
-                .or_else(|| state.run.comms.saved_new_place_wait_secs()),
+            new_place_wait_secs,
         };
         if let Err(e) =
             crate::fleet_settings::save(&ledger, crate::fleet_settings::COMMS, &stored).await
@@ -6776,17 +6780,17 @@ async fn config_comms_put_handler(
             );
         }
     }
-    // Checked above, so these cannot refuse.
+    // The change is checked above, so it cannot be refused.
     let _ = state.run.comms.apply_secs(update.offline_after_secs);
     let _ = state.run.comms.apply_danger_mins(danger_after_mins);
     state
         .run
         .comms
-        .apply_saved_restart_claim(update.restart_claim_secs);
+        .apply_saved_restart_claim(restart_claim_secs);
     state
         .run
         .comms
-        .apply_saved_new_place_wait(update.new_place_wait_secs);
+        .apply_saved_new_place_wait(new_place_wait_secs);
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 
@@ -7238,6 +7242,29 @@ async fn keep_setting<T: serde::Serialize>(
         })
 }
 
+/// The setting saved under `key`, for a change of some of its values to keep the rest of as
+/// they are saved. The run's own may be what it started with: its restore has not come to
+/// the setting yet, or could not read it, or another host changed it since. `None` with none
+/// saved, or no ledger. The caller holds [`write_lock`](crate::fleet_settings::write_lock).
+async fn saved_setting<T: serde::de::DeserializeOwned>(
+    ledger: Option<&crate::ledger::Ledger>,
+    key: &str,
+) -> Result<Option<T>, AxumResponse> {
+    let Some(ledger) = ledger else {
+        return Ok(None);
+    };
+    crate::fleet_settings::load(ledger, key).await.map_err(|e| {
+        tracing::error!("fleet setting `{key}` could not be read for a change of it: {e}");
+        refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorBody::coded(
+                codes::SETTING_NOT_SAVED,
+                "the setting could not be saved; nothing changed",
+            ),
+        )
+    })
+}
+
 /// The `/config/intake` body for the guard the run goes by now.
 fn intake_settings_body(
     config: &crate::intake_config::IntakeConfig,
@@ -7375,10 +7402,19 @@ async fn config_network_put_handler(
         return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
     let _writes = crate::fleet_settings::write_lock().await;
-    let stored = chosen.or(state.run.network_config.saved());
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => Some(ledger),
+        _ => None,
+    };
+    let kept = match saved_setting(ledger.as_ref(), crate::fleet_settings::NETWORK).await {
+        Ok(kept) => kept,
+        Err(refused) => return refused,
+    };
+    let stored = chosen.or(kept.unwrap_or_else(|| state.run.network_config.saved()));
     if let Err(refused) = keep_setting(&state, crate::fleet_settings::NETWORK, &stored).await {
         return refused;
     }
+    state.run.network_config.apply_saved(kept);
     // Checked above, so this cannot refuse.
     let _ = state.run.network_config.apply(chosen);
     with_cors(axum::Json(network_settings_body(&state.run.network_config)).into_response())
@@ -7485,6 +7521,16 @@ async fn config_retention_put_handler(
     };
     // Applied and saved as one step, so a restore cannot land in between.
     let _writes = crate::fleet_settings::write_lock().await;
+    let key = crate::fleet_settings::RETENTION;
+    let kept: Option<crate::fleet_settings::StoredRetention> =
+        match saved_setting(ledger.as_ref(), key).await {
+            Ok(kept) => kept,
+            Err(refused) => return refused,
+        };
+    let order_retention_days = update.order_retention_days.or(kept.map_or_else(
+        || state.run.order_retention.saved_days(),
+        |kept| kept.order_retention_days,
+    ));
     match retention.set(
         update.ops_history_retention_days,
         update.rewind_retention_hours,
@@ -7494,14 +7540,9 @@ async fn config_retention_put_handler(
                 let stored = crate::fleet_settings::StoredRetention {
                     ops_history_retention_days: retention.ops_history_days(),
                     rewind_retention_hours: retention.rewind_hours(),
-                    order_retention_days: update
-                        .order_retention_days
-                        .or_else(|| state.run.order_retention.saved_days()),
+                    order_retention_days,
                 };
-                if let Err(e) =
-                    crate::fleet_settings::save(&ledger, crate::fleet_settings::RETENTION, &stored)
-                        .await
-                {
+                if let Err(e) = crate::fleet_settings::save(&ledger, key, &stored).await {
                     tracing::error!("/config/retention could not reach the fleet database: {e}");
                     return refuse(
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -7512,11 +7553,7 @@ async fn config_retention_put_handler(
                     );
                 }
             }
-            // Checked above, so this cannot refuse.
-            state
-                .run
-                .order_retention
-                .apply_saved(update.order_retention_days);
+            state.run.order_retention.apply_saved(order_retention_days);
             with_cors(
                 axum::Json(retention_settings_body(
                     &retention,
