@@ -1148,7 +1148,8 @@ fn route_from_e1(core: &mut FleetCore, robot: Uuid, other: RobotInput) -> Vec<St
 /// the lane's start, and the two finishing work at either end with the
 /// other's node next would each wait for the other. With no way round it is
 /// routed through the lane to wait there. A robot driving through the far
-/// end does not stand there.
+/// end does not stand there. One that is not believed there may, and one at a
+/// switched-off node beside it is as much in the way.
 #[test]
 fn a_dispatch_keeps_round_a_lane_whose_far_end_a_robot_stands_at() {
     let (robot, other, task) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
@@ -1181,4 +1182,40 @@ fn a_dispatch_keeps_round_a_lane_whose_far_end_a_robot_stands_at() {
         ["E1", "E2", "G"],
         "driving through"
     );
+
+    let mut core = core_on_line(&entry_pair_graph(true), Vec::new());
+    let mut unsure = input(other, 9.0, 9.0, false);
+    unsure.localized = false;
+    unsure.last_place = Some((9.0, 9.0));
+    unsure.placing.unsure = Some((4.0, 0.0));
+    assert_eq!(
+        route_from_e1(&mut core, robot, unsure),
+        ["E1", "O1", "P", "G"],
+        "round where one says it is"
+    );
+
+    let round = entry_pair_graph(true);
+    let mut nodes: Vec<RouteNode> = round.nodes().cloned().collect();
+    nodes.extend([node("S", 4.0, 0.9), node("T", 4.0, 9.0)]);
+    let mut links = round.links().to_vec();
+    links.push(link("ST", "S", "T"));
+    let beside = RouteGraph::from_nodes_and_links(nodes, &links);
+    for off in [false, true] {
+        let mut core = core_on_line(&beside, Vec::new());
+        if off {
+            core.set_overrides(Overrides::from_wire([("node", "S", false)]));
+        }
+        let mut at_s = input(other, 4.0, 0.9, false);
+        at_s.footprint = Some(crate::node_pairs::Footprint {
+            length_m: 1.2,
+            width_m: 0.8,
+            field_side_margin_m: 0.2,
+            field_front_margin_m: 0.3,
+        });
+        assert_eq!(
+            route_from_e1(&mut core, robot, at_s),
+            ["E1", "O1", "P", "G"],
+            "round one beside its far end, switched off: {off}"
+        );
+    }
 }

@@ -1119,13 +1119,13 @@ impl FleetCore {
         !idle.is_empty() && !reaches(&(keep_off | &idle)) && reaches(&idle)
     }
 
-    /// The nodes the robots in `inputs` stand at.
-    fn nodes_stood_on(&self, inputs: &[RobotInput]) -> HashSet<String> {
+    /// The nodes the robots in `inputs` stand at, or say they do and are not believed.
+    pub(super) fn nodes_stood_on(&self, inputs: &[RobotInput]) -> HashSet<String> {
         let world = self.world.as_ref();
         inputs
             .iter()
-            .filter_map(RobotInput::place)
-            .filter_map(|(x, y)| world?.node_at(x, y))
+            .flat_map(|input| input.place().into_iter().chain(input.placing.unsure))
+            .filter_map(|(x, y)| world?.stood_at(x, y))
             .map(str::to_owned)
             .collect()
     }

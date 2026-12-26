@@ -529,7 +529,7 @@ impl FleetCore {
                 .world
                 .as_ref()
                 .zip(input.place())
-                .is_some_and(|(world, (x, y))| world.node_at(x, y).is_none())
+                .is_some_and(|(world, (x, y))| world.stood_at(x, y).is_none())
     }
 
     /// How far along its route each robot in `inputs` is, and what each holds
@@ -1478,7 +1478,8 @@ impl FleetCore {
     /// The nodes robots other than `robot` stand at and are not let past: the
     /// node each is at where it holds no route, or where its route or its
     /// release ends, with the nodes that interfere with it, which it holds as
-    /// well. A robot driving through a node is not counted.
+    /// well. A robot driving through a node is not counted, but one is that says it is at
+    /// a node and is not believed: it is let no further before it is.
     pub(super) fn standing_nodes(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<String> {
         let Some(world) = self.world.as_ref() else {
             return HashSet::new();
@@ -1487,19 +1488,22 @@ impl FleetCore {
         inputs
             .iter()
             .filter(|input| input.robot_id != robot)
-            .filter_map(|input| {
-                let (x, y) = input.place()?;
-                let at = world.node_at(x, y)?;
-                let stays = self.routes.get(&input.robot_id).is_none_or(|route| {
-                    route.last().is_some_and(|last| last == at)
-                        || self
-                            .releases
-                            .get(&input.robot_id)
-                            .filter(|_| drives_by_release(input))
-                            .and_then(|release| route.get(release.until))
-                            .is_some_and(|until| until == at)
-                });
-                stays.then_some(at)
+            .flat_map(|input| {
+                let at = input.place().and_then(|(x, y)| world.stood_at(x, y));
+                let says = input.placing.unsure;
+                let says = says.and_then(|(x, y)| world.stood_at(x, y));
+                let stays = |at: &&str| {
+                    self.routes.get(&input.robot_id).is_none_or(|route| {
+                        route.last().is_some_and(|last| last == at)
+                            || self
+                                .releases
+                                .get(&input.robot_id)
+                                .filter(|_| drives_by_release(input))
+                                .and_then(|release| route.get(release.until))
+                                .is_some_and(|until| until == at)
+                    })
+                };
+                at.filter(stays).into_iter().chain(says)
             })
             .flat_map(|at| {
                 std::iter::once(at.to_owned())

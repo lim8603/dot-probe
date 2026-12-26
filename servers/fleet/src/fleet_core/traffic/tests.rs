@@ -2564,6 +2564,34 @@ pub(in super::super) fn mid_link(
     (core, [on_link, other])
 }
 
+/// A robot is at a node that was switched off under it all the same: it stands there and not
+/// on a link, and turning there it faces along none of the links drawn. So is one not
+/// believed at the node it says it is at.
+#[test]
+fn a_robot_at_a_switched_off_node_stands_at_it() {
+    for off in [false, true] {
+        let mut core = core_with_world();
+        if off {
+            core.set_overrides(Overrides::from_wire([("node", "M", false)]));
+        }
+        let robot = Uuid::new_v4();
+        let mut at = input(robot, 10.0, 0.0, true);
+        assert!(!core.only_stands_on_a_link(&at), "switched off: {off}");
+        let stood_on = core.nodes_stood_on(std::slice::from_ref(&at));
+        assert!(stood_on.contains("M"), "switched off: {off}");
+        let world = core.world.as_ref().expect("a world");
+        assert!(!world.turning_on_a_node(&at), "switched off: {off}");
+        at.theta = 2.0;
+        assert!(world.turning_on_a_node(&at), "switched off: {off}");
+
+        at.localized = false;
+        at.last_place = Some((0.0, 0.0));
+        at.placing.unsure = Some((10.0, 0.0));
+        let stood_on = core.nodes_stood_on(&[at]);
+        assert!(stood_on.contains("A") && stood_on.contains("M"), "{off}");
+    }
+}
+
 /// Work for a robot standing on a link goes out only once the zones on the way
 /// to the link's end are free: no release holds it short of that node.
 #[test]
