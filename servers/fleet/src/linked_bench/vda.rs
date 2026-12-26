@@ -114,6 +114,8 @@ struct Body {
     order_lies: (f64, f64),
     /// It leaves its speed out of what it says.
     speed_unsaid: bool,
+    /// It leaves out whether it is paused.
+    pause_unsaid: bool,
     /// How fast it moves by other means than the virtual robot's own drive, m/s.
     moved_at: f64,
     /// Where it stands until it first knows where it is (m): lost, it does not drive, and
@@ -168,6 +170,7 @@ impl VdaRobot {
                 strayed: (0.0, 0.0),
                 order_lies: (0.0, 0.0),
                 speed_unsaid: false,
+                pause_unsaid: false,
                 moved_at: 0.0,
                 starts_at: (x, y),
                 places_given: Vec::new(),
@@ -222,6 +225,11 @@ impl VdaRobot {
 
     pub(super) fn leaves_out_its_speed(&self) {
         self.body().speed_unsaid = true;
+    }
+
+    /// Before the fleet hears it: one that said it once is taken at that.
+    pub(super) fn leaves_out_its_pause(&self) {
+        self.body().pause_unsaid = true;
     }
 
     /// A person at the robot pauses it, or ends the pause.
@@ -535,6 +543,10 @@ impl Body {
         if self.speed_unsaid {
             let fields = state.as_object_mut().expect("a state is an object");
             fields.remove("velocity");
+        }
+        if self.pause_unsaid {
+            let fields = state.as_object_mut().expect("a state is an object");
+            fields.remove("paused");
         }
         if self.position_lost {
             let fields = state.as_object_mut().expect("a state is an object");

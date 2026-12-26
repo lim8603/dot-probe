@@ -235,7 +235,8 @@ async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
 }
 
 /// Two robots on their ways each say for a moment that they are on the way of the other.
-/// Both stop for that, and neither waits for the other for good.
+/// Both stop for that, and neither waits for the other for good, whether they say that they
+/// are paused or leave it out.
 #[tokio::test(start_paused = true)]
 async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
     let ends = [("P0", 0.0, 0.0), ("P1", 40.0, 0.0), ("Q0", 0.0, 20.0)];
@@ -252,11 +253,14 @@ async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
         policy: "{}",
     };
     // For a moment, and for long enough to be believed there.
-    for for_s in [3, 10] {
+    for (for_s, pause_unsaid) in [(3, false), (10, false), (3, true)] {
         let log = Log::new();
         let first = VdaRobot::new(&VdaSpec::new("VDA-01", (0.0, 0.0)), &log);
         let other = VdaRobot::new(&VdaSpec::new("VDA-02", (0.0, 20.0)), &log);
         let robots: [&VdaRobot; 2] = [&first, &other];
+        if pause_unsaid {
+            robots.iter().for_each(|robot| robot.leaves_out_its_pause());
+        }
         let each = robots.map(|r| Arc::new(r.clone()) as Arc<dyn BenchRobot>);
         let mut bench = Bench::new(site(), each.to_vec(), log);
         bench.may_accuse = true;

@@ -58,7 +58,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         } else {
             RobotRunState::Idle
         },
-        paused: state.paused,
+        paused: state.is_paused(),
         fault: fault(state),
         estop_release: estop_release(state),
         // A person in the protective field, not a broken robot.

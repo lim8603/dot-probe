@@ -57,7 +57,7 @@ fn a_charge_that_is_no_percentage_is_not_known() {
 fn a_pause_does_not_erase_the_mode() {
     let mut state = least();
     state.operating_mode = OperatingMode::Manual;
-    state.paused = true;
+    state.paused = Some(true);
     let robot = read(&state);
     assert_eq!(robot.mode, RobotModeState::Manual);
     assert!(robot.paused);
