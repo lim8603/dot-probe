@@ -9,9 +9,9 @@ use serde::Serialize;
 
 /// How many times one request is sent before the simulator lets it be.
 ///
-/// With the waits of [`wait_after`] the last goes out some four and a half minutes after the
-/// first: past a fleet that restarts or hands over to its pair, and time for a person to look
-/// at a held payload, but not without end where nobody does.
+/// The waits between them grow from a second to ten, so the last goes out some four and a
+/// half minutes after the first: past a fleet that restarts or hands over to its pair, and
+/// time for a person to look at a held payload, but not without end where nobody does.
 pub const CHANGE_SENDS: u32 = 30;
 
 /// The longest wait before a request is sent again, ms.
