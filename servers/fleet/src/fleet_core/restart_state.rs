@@ -467,7 +467,11 @@ impl FleetCore {
     /// did not end: what the person saw to is whether its word counts, not where it stands.
     pub fn trust_place(&mut self, robot: Uuid) -> bool {
         self.place_doubts_untold.remove(&robot);
-        self.place_doubts.remove(&robot).is_some()
+        let doubted = self.place_doubts.remove(&robot).is_some();
+        if doubted {
+            self.note_released(robot);
+        }
+        doubted
     }
 
     /// Where `robot` was known to stand as the latest tick began, or before a restart

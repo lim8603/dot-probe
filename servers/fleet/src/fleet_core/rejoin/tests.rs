@@ -3,9 +3,10 @@ use super::super::tests::{
     square_zone, through_the_ledger, tick,
 };
 use super::super::{
-    CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, Overrides,
+    BTreeMap, CONTRACT_VERSION, FleetCore, HeldRoute, HeldRouteReport, Interrupt, Overrides,
     REJOIN_AFTER_AUTO_MS, RobotInput, RobotRunState, RouteGraph, STRANDED_ON_LINK_CODE, Uuid,
 };
+use crate::place_check::PlaceDoubt;
 use crate::task::RouteSent;
 use probe_fleet_interface::ReleaseHeld;
 use probe_router_astar::AstarRouter;
@@ -506,5 +507,52 @@ fn a_robot_out_of_service_is_not_brought_back_onto_the_network() {
             let sent = tick(&mut core, std::slice::from_ref(&at));
             assert_eq!(rejoins_to(&sent, robot), 1, "{before}: {sent:?}");
         }
+    }
+}
+
+/// A person at the console lets go of a robot found moving with no order, or whose place the
+/// fleet did not believe. They may still stand by it: it waits as long as after its key came
+/// to automatic, though that has long been on it.
+#[test]
+fn a_rejoin_waits_for_the_person_who_released_the_robot_to_step_away() {
+    use super::super::uncommanded::Stray;
+    for what in ["stray", "place"] {
+        let mut core = rejoin_core(None);
+        let robot = Uuid::new_v4();
+        let mut at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
+        let step = core.clock.tick_interval_ms();
+        if what == "stray" {
+            core.restore_stray(robot, Stray::kept("no_task", None, BTreeMap::new()));
+        } else {
+            at.placing.doubt = Some(PlaceDoubt {
+                variant: "moved",
+                from: (0.0, 0.0),
+                to: (9.4, 0.0),
+                times: 1,
+                lasting: true,
+            });
+            at.localized = false;
+        }
+        let held = |core: &mut FleetCore, at: &RobotInput| {
+            let sent = tick(core, std::slice::from_ref(at));
+            assert!(sent.dispatches.is_empty(), "{what}: {sent:?}");
+        };
+        held(&mut core, &at);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+        held(&mut core, &at);
+
+        let let_go = if what == "stray" {
+            core.let_stray_go(robot)
+        } else {
+            core.trust_place(robot)
+        };
+        assert!(let_go, "{what}");
+        at.placing.doubt = None;
+        at.localized = true;
+        held(&mut core, &at);
+        core.clock.advance(REJOIN_AFTER_AUTO_MS - 3 * step).unwrap();
+        held(&mut core, &at);
+        let sent = tick(&mut core, std::slice::from_ref(&at));
+        assert_eq!(rejoins_to(&sent, robot), 1, "{what}: {sent:?}");
     }
 }

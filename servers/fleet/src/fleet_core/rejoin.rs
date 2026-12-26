@@ -284,6 +284,11 @@ impl FleetCore {
                 .iter()
                 .any(|i| i.robot_id == *robot && heard_on_automatic(i))
         });
+        let since = &self.automatic_since;
+        self.released_at.retain(|robot, at| {
+            let settled = now.saturating_sub(*at) >= REJOIN_AFTER_AUTO_MS;
+            !settled && since.contains_key(robot)
+        });
         for input in inputs.iter().filter(|i| heard_on_automatic(i)) {
             self.automatic_since.entry(input.robot_id).or_insert(now);
         }
@@ -354,12 +359,19 @@ impl FleetCore {
     }
 
     /// Whether `robot`'s key has been on automatic long enough
-    /// ([`REJOIN_AFTER_AUTO_MS`]) for the fleet to bring it back onto the network.
+    /// ([`REJOIN_AFTER_AUTO_MS`]) for the fleet to bring it back onto the network, and as
+    /// long has passed since a person last released it ([`Self::note_released`]).
     pub(super) fn rejoin_settled(&self, robot: Uuid) -> bool {
         let now = self.clock.sim_time_ms();
-        self.automatic_since
-            .get(&robot)
-            .is_some_and(|since| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS)
+        let settled = |since: &u64| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS;
+        self.automatic_since.get(&robot).is_some_and(settled)
+            && self.released_at.get(&robot).is_none_or(settled)
+    }
+
+    /// Takes in that a person let go of `robot` just now from what kept it standing until
+    /// one had seen to it: they may still be by it. See ADR-107.
+    pub(super) fn note_released(&mut self, robot: Uuid) {
+        self.released_at.insert(robot, self.clock.sim_time_ms());
     }
 
     /// The zones `input`'s robot enters on its way to `node`, where it is to be

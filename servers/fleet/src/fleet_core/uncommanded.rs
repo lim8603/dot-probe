@@ -341,6 +341,7 @@ impl FleetCore {
         let stray = self.is_stray(robot);
         if stray {
             self.uncommanded.remove(&robot);
+            self.note_released(robot);
         }
         stray
     }
