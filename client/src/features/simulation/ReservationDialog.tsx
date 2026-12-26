@@ -143,10 +143,10 @@ function ReservationForm({
   // show why, not just disable the button. The server has the final say.
   const incomplete =
     !name.trim() || !origin.trim() || !destination.trim() || !payloadType.trim();
-  const badPeriod = !Number.isInteger(period) || period <= 0;
-  const badJitter = jitterSecs.trim() === '' || !Number.isInteger(jitter) || jitter < 0;
+  const badPeriod = !Number.isSafeInteger(period) || period <= 0;
+  const badJitter = jitterSecs.trim() === '' || !Number.isSafeInteger(jitter) || jitter < 0;
   const limit = limitText.trim() === '' ? null : Number(limitText);
-  const badLimit = limit !== null && !(Number.isInteger(limit) && limit >= 1);
+  const badLimit = limit !== null && !(Number.isSafeInteger(limit) && limit >= 1);
   const badSteps = dictated && (steps.length === 0 || steps.some((s) => !s.target.trim()));
   const nameTaken = takenNames.includes(name.trim());
 

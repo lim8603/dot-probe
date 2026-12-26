@@ -47,8 +47,17 @@ import { newestFirst, placedOnFrameWall } from './fleetOpsHistory';
  *    without a cap memory leaks and timeline rendering slows as the session grows.
  */
 
-/** Timeline cap; the oldest events are dropped first (older history is rewind's job, on the server). */
+/** Timeline cap; the oldest events leave it first, for `opsMore.older` behind it. */
 export const TIMELINE_LIMIT = 200;
+
+/**
+ * How many events of a long connection are held behind the timeline, unless a person pulled more.
+ * The feed draws every row it holds, so a console left open for days must not keep them all.
+ */
+export const OLDER_LIMIT = 300;
+
+/** How far past its room the older list grows before it is cut, so a cut is not made on every event. */
+const OLDER_SLACK = 100;
 
 /**
  * Identity key of a timeline event, used to drop boundary duplicates between listed (server) and
@@ -92,6 +101,29 @@ export function mergedFeed(
     return n === 0;
   });
   return newestFirst([...timeline, ...rest], wallOffsetMs);
+}
+
+/** The rows of a list page that neither the live `timeline` nor `older` holds yet. */
+export function notHeld(
+  rows: readonly FleetEvent[],
+  timeline: readonly FleetEvent[],
+  older: readonly FleetEvent[],
+): FleetEvent[] {
+  const held = new Set([...older, ...timeline].map(timelineKey));
+  return rows.filter((e) => !held.has(timelineKey(e)));
+}
+
+/**
+ * The older list with the events that just left the timeline put in front, so none is missing
+ * between the two. Past its room the oldest are let go of and paging starts over from the newest
+ * page: no cursor is known for where the list then ends, as a live event carries no row id. Nothing
+ * is let go of while a page is on its way, as that page follows on from the end the list had.
+ */
+function withSpilled(opsMore: OpsMoreState, spilled: FleetEvent[]): OpsMoreState {
+  const older = mergedFeed(spilled, opsMore.older, null);
+  const room = Math.max(OLDER_LIMIT, opsMore.pulled);
+  if (opsMore.loading || older.length <= room + OLDER_SLACK) return { ...opsMore, older };
+  return { ...opsMore, older: older.slice(0, room), nextCursor: null, exhausted: false };
 }
 
 /** Trail cap in points; on a 5 Hz stream the trail would otherwise grow with the session. */
@@ -229,9 +261,11 @@ export type RewindError = 'unavailable' | { detail: string };
 
 /** State of "show more" on today's list: accumulated `/timeline/list` pages. See ADR-056. */
 export interface OpsMoreState {
-  /** Older events of today behind `timeline`, pulled from server pages. */
+  /** Older events of today behind `timeline`: those that left it, and those pulled from server pages. */
   older: FleetEvent[];
-  /** Cursor of the next (older) page; `null` = before the first page or exhausted. */
+  /** How many `older` held when a person last pulled a page; it is not cut below that. */
+  pulled: number;
+  /** Cursor of the next (older) page; `null` = from the newest page, or exhausted. */
   nextCursor: number | null;
   /** Whether the first page has arrived (once per connection). */
   initialized: boolean;
@@ -244,6 +278,7 @@ export interface OpsMoreState {
 
 const initialOpsMore: OpsMoreState = {
   older: [],
+  pulled: 0,
   nextCursor: null,
   initialized: false,
   exhausted: false,
@@ -314,7 +349,8 @@ export interface FleetState {
   unreadAlarms: number;
   /**
    * Today's list extended through server-paged **show more** (ADR-056): events older than the live
-   * `timeline` (last 200) back to midnight, pulled from `/timeline/list`. The panel feed merges
+   * `timeline` (last 200) back to midnight, those that left it and, before them, those pulled from
+   * `/timeline/list`. The panel feed merges
    * `timeline` and `older` with dedup; once everything is pulled, count and list match exactly.
    * Limited to today, live or rewinding.
    */
@@ -467,9 +503,11 @@ const fleetSlice = createSlice({
         // when they happened.
         const placed = placedOnFrameWall(events, action.payload.wall_time_ms);
         // Newest first. The server sends a tick's events in occurrence order, so they are reversed.
-        state.timeline.unshift(...[...placed].reverse());
-        if (state.timeline.length > TIMELINE_LIMIT) {
-          state.timeline.length = TIMELINE_LIMIT;
+        // Read from the base state, as the robots are: the draft would proxy every event listed.
+        const timeline = [...placed].reverse().concat(base.timeline);
+        state.timeline = timeline.slice(0, TIMELINE_LIMIT);
+        if (timeline.length > TIMELINE_LIMIT) {
+          state.opsMore = withSpilled(base.opsMore, timeline.slice(TIMELINE_LIMIT));
         }
         state.unreadAlarms += events.filter(isRaisedAlarm).length;
       }
@@ -636,9 +674,9 @@ const fleetSlice = createSlice({
     ) {
       const { rows, nextCursor, first } = action.payload;
       const held = new Set(state.opsMore.older.map(timelineKey));
-      const seen = new Set([...held, ...state.timeline.map(timelineKey)]);
-      const fresh = rows.filter((e) => !seen.has(timelineKey(e)));
+      const fresh = notHeld(rows, state.timeline, state.opsMore.older);
       state.opsMore.older = newestFirst(state.opsMore.older.concat(fresh), null);
+      if (!first) state.opsMore.pulled = state.opsMore.older.length;
       if (!first || !rows.some((e) => held.has(timelineKey(e)))) {
         state.opsMore.nextCursor = nextCursor;
         state.opsMore.exhausted = nextCursor === null;

@@ -256,7 +256,10 @@ export function stepped(config: HeldConfig, typed: Typed, field: SettingField, d
   const from = Number.isFinite(typedValue) ? typedValue : 0;
   // A step of 0.1 must not show the binary remainder of the sum.
   const next = Math.round((from + direction * field.step) * 1000) / 1000;
-  return String(Math.min(max, Math.max(min, next)));
+  if (field.decimal) return String(Math.min(max, Math.max(min, next)));
+  // From a fraction, a press stops at the last whole number on its way.
+  const whole = direction > 0 ? Math.floor(next) : Math.ceil(next);
+  return String(Math.min(max, Number.MAX_SAFE_INTEGER, Math.max(min, whole)));
 }
 
 /** One part to save, its body already in the shape its `PUT` takes. */
@@ -292,7 +295,7 @@ export function readSettings(config: HeldConfig, typed: Typed): SettingsReading 
     changed.add(field.key);
     if (value === null) continue;
     const { min, max } = boundsOf(config, field);
-    if (!(field.decimal ? Number.isFinite(value) : Number.isInteger(value)) || value < min || value > max) {
+    if (!(field.decimal ? Number.isFinite(value) : Number.isSafeInteger(value)) || value < min || value > max) {
       problems[field.key] = 'range';
     } else if (field.shrinkDeletes && applied !== null && value < applied) {
       deletes.push({ field, from: applied, to: value });
