@@ -18,7 +18,7 @@ use probe_vda_robot::roster::Roster;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::wire::{BenchRobot, STEP, Strays, Wire};
+use super::wire::{BY_HAND, BenchRobot, STEP, Strays, Wire, step_by_hand};
 use super::{Log, MAP};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
@@ -35,6 +35,9 @@ const GONE_AFTER: Duration = Duration::from_millis(7_500);
 /// How fast it charges, % a second. A charge takes two minutes: longer than a robot stands
 /// before the fleet wonders why, and no longer than a run has patience for.
 const CHARGES: f64 = 0.5;
+
+/// Names what the robot does of itself as a person takes it over.
+const KEY: &str = "key";
 
 /// What a scene sets of its robot.
 pub(super) struct VdaSpec {
@@ -67,6 +70,15 @@ impl VdaSpec {
     }
 }
 
+/// How a person has the robot, by table 10 of the standard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TakenOver {
+    /// `MANUAL`: it clears its order as it goes into it.
+    Manual,
+    /// `INTERVENED`: it keeps its order, and goes on with it afterwards.
+    Intervened,
+}
+
 /// See the module. Clones are the same robot.
 #[derive(Clone)]
 pub(super) struct VdaRobot {
@@ -96,12 +108,21 @@ struct Body {
     misplaced: Option<(f64, f64)>,
     /// It goes off on its own, saying nothing of it but its place.
     strays: Option<Strays>,
-    /// How far that took it (m).
+    /// How far that took it, or a person who drove it (m).
     strayed: (f64, f64),
+    /// How far off that it was as it took the order it has: the floor of that order lies so
+    /// far from the floor the virtual robot knows, which nothing but an order moves.
+    order_lies: (f64, f64),
     /// It leaves its speed out of what it says.
     speed_unsaid: bool,
-    /// A person drives it by hand, and it says so.
-    by_hand: bool,
+    /// A person has it, and it says so.
+    by_hand: Option<TakenOver>,
+    /// Where that person drives it (m).
+    driven_to: Option<(f64, f64)>,
+    /// How fast it moves by other means than the virtual robot's own drive, m/s.
+    moved_at: f64,
+    /// It was driven off its last node on `MANUAL`, and has had no order since.
+    left_its_node: bool,
     /// The last state that got to a fleet.
     heard: Value,
     log: Arc<Log>,
@@ -145,8 +166,12 @@ impl VdaRobot {
                 misplaced: None,
                 strays: None,
                 strayed: (0.0, 0.0),
+                order_lies: (0.0, 0.0),
                 speed_unsaid: false,
-                by_hand: false,
+                by_hand: None,
+                driven_to: None,
+                moved_at: 0.0,
+                left_its_node: false,
                 heard: Value::Null,
                 log: Arc::clone(log),
             })),
@@ -188,25 +213,35 @@ impl VdaRobot {
         self.body().speed_unsaid = true;
     }
 
-    /// Says from now on whether a person drives it by hand.
+    /// Says from now on whether a person drives it by hand, on `MANUAL`.
     pub(super) fn is_driven_by_hand(&self, by_hand: bool) {
+        self.is_taken_over(by_hand.then_some(TakenOver::Manual));
+    }
+
+    /// A person takes it over, or gives it back. It stands at once.
+    pub(super) fn is_taken_over(&self, by_hand: Option<TakenOver>) {
         let mut body = self.body();
-        body.note(&format!("says a person drives it: {by_hand}"));
+        body.note(&format!("says how a person has it: {by_hand:?}"));
+        body.stand_for(by_hand);
         body.by_hand = by_hand;
+        body.driven_to = None;
         body.said = None;
+    }
+
+    /// The person who has it drives it straight to `place`.
+    pub(super) fn is_driven_to(&self, place: (f64, f64)) {
+        let mut body = self.body();
+        assert!(body.by_hand.is_some(), "nobody drives it");
+        body.note(&format!("is driven by hand to {place:?}"));
+        body.driven_to = Some(place);
     }
 
     /// A person at the robot pauses it, or ends the pause.
     pub(super) fn pause_by_hand(&self, pause: bool) {
         let mut body = self.body();
-        let mut asked = json!(body.header());
         let kind = if pause { "startPause" } else { "stopPause" };
-        let id = format!("panel-{}", asked["headerId"]);
-        asked["actions"] = json!([{
-            "actionType": kind, "actionId": id, "blockingType": "NONE", "actionParameters": [],
-        }]);
         body.note(&format!("has a person at it: {kind}"));
-        body.robot.on_instant_actions(asked.to_string().as_bytes());
+        body.do_itself(kind, "panel");
     }
 
     fn body(&self) -> MutexGuard<'_, Body> {
@@ -243,7 +278,7 @@ impl BenchRobot for VdaRobot {
 
     fn step(&self) {
         let mut body = self.body();
-        body.robot.tick(STEP.as_secs_f64());
+        body.run();
         if let Some(strays) = body.strays {
             let step = strays.step(body.robot.events().paused);
             body.strayed.0 += step.0;
@@ -326,9 +361,7 @@ impl BenchRobot for VdaRobot {
     }
 
     fn standing(&self) -> (f64, f64) {
-        let mut body = self.body();
-        let at = body.state().mobile_robot_position;
-        (at.x + body.strayed.0, at.y + body.strayed.1)
+        self.body().standing()
     }
 
     fn charge(&self) -> f64 {
@@ -358,6 +391,82 @@ impl Body {
             manufacturer: robot.manufacturer.clone(),
             serial_number: robot.serial_number.clone(),
         }
+    }
+
+    /// Has the virtual robot do an instant action nobody sent it, named after `whose`.
+    fn do_itself(&mut self, kind: &str, whose: &str) {
+        let mut asked = json!(self.header());
+        let id = format!("{whose}-{}", asked["headerId"]);
+        asked["actions"] = json!([{
+            "actionType": kind, "actionId": id, "blockingType": "NONE", "actionParameters": [],
+        }]);
+        self.robot.on_instant_actions(asked.to_string().as_bytes());
+    }
+
+    /// Stands and does with its order what `by_hand` has it do, all in no time.
+    fn stand_for(&mut self, by_hand: Option<TakenOver>) {
+        let left = |robot: &Robot| !robot.events().node_states.is_empty();
+        if by_hand.is_none() || !left(&self.robot) {
+            return;
+        }
+        let dt = STEP.as_secs_f64();
+        if by_hand == Some(TakenOver::Manual) {
+            self.do_itself("cancelOrder", KEY);
+            while left(&self.robot) {
+                self.robot.tick(dt);
+            }
+        } else if !self.robot.events().paused {
+            self.do_itself("startPause", KEY);
+            while !self.robot.events().paused {
+                self.robot.tick(dt);
+            }
+            self.do_itself("stopPause", KEY);
+        }
+    }
+
+    /// Lets a step pass for the virtual robot. It drives its order only on automatic and
+    /// from where it left it: driven elsewhere, it goes straight back there first. The
+    /// standard has it go on with its order and does not say by what way.
+    fn run(&mut self) {
+        self.moved_at = 0.0;
+        let events = self.robot.events();
+        let ordered = !events.node_states.is_empty();
+        let mut asked = events.instant_action_states.iter();
+        let asked = asked.any(|a| !a.action_status.ended());
+        let (x, y) = (
+            self.strayed.0 - self.order_lies.0,
+            self.strayed.1 - self.order_lies.1,
+        );
+        let elsewhere = x.hypot(y) > 1e-9;
+        if self.by_hand.is_some() {
+            if asked || !ordered {
+                self.robot.tick(STEP.as_secs_f64());
+            }
+            if let Some(to) = self.driven_to {
+                let from = self.standing();
+                let at = step_by_hand(from, to);
+                self.move_to(from, at);
+                self.left_its_node |=
+                    self.moved_at > 0.0 && self.by_hand == Some(TakenOver::Manual);
+            }
+        } else if asked || !ordered || !elsewhere || self.strays.is_some() {
+            self.robot.tick(STEP.as_secs_f64());
+        } else if !events.paused {
+            let from = self.standing();
+            let at = step_by_hand(from, (from.0 - x, from.1 - y));
+            self.move_to(from, at);
+        }
+    }
+
+    fn move_to(&mut self, from: (f64, f64), to: (f64, f64)) {
+        self.strayed.0 += to.0 - from.0;
+        self.strayed.1 += to.1 - from.1;
+        self.moved_at = if from == to { 0.0 } else { BY_HAND };
+    }
+
+    fn standing(&mut self) -> (f64, f64) {
+        let at = self.state().mobile_robot_position;
+        (at.x + self.strayed.0, at.y + self.strayed.1)
     }
 
     fn state(&mut self) -> State {
@@ -418,6 +527,9 @@ impl Body {
         let header = self.header();
         let events = self.robot.events();
         let mut state = json!(self.robot.state(header, events.clone()));
+        for ahead in ["nodeStates", "edgeStates"] {
+            move_places(&mut state[ahead], self.order_lies);
+        }
         for (axis, off) in [("x", self.strayed.0), ("y", self.strayed.1)] {
             let at = state["mobileRobotPosition"][axis].as_f64();
             state["mobileRobotPosition"][axis] = json!(at.expect("metres") + off);
@@ -426,9 +538,24 @@ impl Body {
             state["mobileRobotPosition"]["x"] = json!(x);
             state["mobileRobotPosition"]["y"] = json!(y);
         }
-        if self.by_hand {
-            state["operatingMode"] = json!("MANUAL");
+        if let Some(by_hand) = self.by_hand {
+            state["operatingMode"] = json!(match by_hand {
+                TakenOver::Manual => "MANUAL",
+                TakenOver::Intervened => "INTERVENED",
+            });
         }
+        if self.left_its_node {
+            state["lastNodeId"] = json!("");
+        }
+        if self.moved_at > 0.0 {
+            state["driving"] = json!(true);
+            state["velocity"]["vx"] = json!(self.moved_at);
+        }
+        // What the bench asked for in the robot's own name is no instant action to it.
+        let actions = state["instantActionStates"].as_array_mut();
+        actions
+            .expect("actions")
+            .retain(|a| !a["actionId"].as_str().is_some_and(|id| id.starts_with(KEY)));
         if self.speed_unsaid {
             let fields = state.as_object_mut().expect("a state is an object");
             fields.remove("velocity");
@@ -465,7 +592,7 @@ impl Body {
     }
 
     fn robot_hears(&mut self, message: &Message) {
-        let text: Value = serde_json::from_slice(&message.payload).expect("a message");
+        let mut text: Value = serde_json::from_slice(&message.payload).expect("a message");
         if message.topic == "order" {
             let nodes = text["nodes"].as_array().expect("nodes");
             let way: Vec<String> = nodes
@@ -483,7 +610,14 @@ impl Body {
                 "gets order {} update {}: {way:?}",
                 text["orderId"], text["orderUpdateId"]
             ));
-            self.robot.on_order(&message.payload);
+            let events = self.robot.events();
+            if events.node_states.is_empty() && text["orderId"] != json!(events.order_id) {
+                self.order_lies = self.strayed;
+                self.left_its_node = false;
+            }
+            let (x, y) = self.order_lies;
+            move_places(&mut text, (-x, -y));
+            self.robot.on_order(text.to_string().as_bytes());
         } else {
             for action in text["actions"].as_array().into_iter().flatten() {
                 self.note(&format!(
@@ -537,6 +671,24 @@ impl Body {
     fn note(&self, what: &str) {
         let serial = &self.robot.config().serial_number;
         self.log.note(&format!("{serial} {what}"));
+    }
+}
+
+/// Moves every place `message` names by `by`, m.
+fn move_places(message: &mut Value, by: (f64, f64)) {
+    match message {
+        Value::Array(items) => items.iter_mut().for_each(|item| move_places(item, by)),
+        Value::Object(fields) => {
+            if let (Some(x), Some(y)) = (
+                fields.get("x").and_then(Value::as_f64),
+                fields.get("y").and_then(Value::as_f64),
+            ) {
+                fields.insert("x".to_owned(), json!(x + by.0));
+                fields.insert("y".to_owned(), json!(y + by.1));
+            }
+            fields.values_mut().for_each(|field| move_places(field, by));
+        }
+        _ => {}
     }
 }
 
