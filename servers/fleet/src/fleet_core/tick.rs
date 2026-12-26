@@ -309,6 +309,10 @@ impl FleetCore {
                 continue;
             }
             if self.missions[i].is_completable() {
+                if self.to_turn.contains(&self.missions[i].id()) {
+                    // It came where the payload was to go first, and goes on from there.
+                    continue;
+                }
                 if self.redirects.contains_key(&self.missions[i].id()) {
                     arrived.push(self.missions[i].id());
                     continue;

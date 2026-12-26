@@ -11,18 +11,25 @@ use super::robot::{Dials, OurRobot, OurSpec};
 use super::scenes::line_with_a_spur;
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, PAST_THE_WINDOW};
+use super::{Bench, Log, PAST_THE_WINDOW, Site};
 
 /// How long a scene's work may take; far past what any of them needs.
-const PATIENCE: Duration = Duration::from_mins(4);
+pub(super) const PATIENCE: Duration = Duration::from_mins(4);
 /// How long the fleet is gone at a restart.
 const GONE: Duration = Duration::from_secs(2);
 /// Where the wait node of the site stands, off the way of the order (m).
-const WAITS_AT: (f64, f64) = (10.0, 5.0);
+pub(super) const WAITS_AT: (f64, f64) = (10.0, 5.0);
 
 /// One robot, ours or one of a maker, on its way with the payload of `T-1` from M to D, not
 /// yet past the node its wait node lies off.
-async fn loaded(is_ours: bool, policy: &'static str) -> (Bench, Arc<dyn BenchRobot>) {
+pub(super) async fn loaded(is_ours: bool, policy: &'static str) -> (Bench, Arc<dyn BenchRobot>) {
+    let mut site = line_with_a_spur();
+    site.policy = policy;
+    loaded_on(site, is_ours).await
+}
+
+/// [`loaded`] on `site`, which has the nodes of [`line_with_a_spur`].
+pub(super) async fn loaded_on(mut site: Site, is_ours: bool) -> (Bench, Arc<dyn BenchRobot>) {
     let log = Log::new();
     let at = (-5.0, 0.0);
     let robot: Arc<dyn BenchRobot> = if is_ours {
@@ -37,8 +44,6 @@ async fn loaded(is_ours: bool, policy: &'static str) -> (Bench, Arc<dyn BenchRob
     } else {
         Arc::new(VdaRobot::new(&VdaSpec::new("VDA-01", at), &log))
     };
-    let mut site = line_with_a_spur();
-    site.policy = policy;
     for node in site.nodes.iter_mut().filter(|n| n.id == "S") {
         node.service_point = true;
     }
@@ -59,13 +64,13 @@ async fn loaded(is_ours: bool, policy: &'static str) -> (Bench, Arc<dyn BenchRob
     (bench, robot)
 }
 
-async fn restart(bench: &mut Bench) {
+pub(super) async fn restart(bench: &mut Bench) {
     bench.cut_fleet();
     bench.pass(GONE).await;
     bench.start_fleet().await;
 }
 
-fn is_at(robot: &Arc<dyn BenchRobot>, (x, y): (f64, f64)) -> bool {
+pub(super) fn is_at(robot: &Arc<dyn BenchRobot>, (x, y): (f64, f64)) -> bool {
     let at = robot.standing();
     (at.0 - x).hypot(at.1 - y) < 0.1
 }

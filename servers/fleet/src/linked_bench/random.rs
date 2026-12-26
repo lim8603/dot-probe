@@ -1,6 +1,6 @@
 //! Runs of the linked bench that a seed decides whole: the floor, the robots and how
-//! late their messages are, the orders, and when the upstream withdraws one, a robot
-//! goes out of reach, a person takes one over and brings it elsewhere, and the fleet is cut
+//! late their messages are, the orders, and when the upstream withdraws one or gives its
+//! payload another destination, a robot goes out of reach, a person takes one over and brings it elsewhere, and the fleet is cut
 //! off.
 //!
 //! What tends to break is where these meet, so most of them come together, within
@@ -129,6 +129,9 @@ enum Event {
     Submit(Box<HostOrder>),
     /// The upstream withdraws one of its open orders, the number taken modulo how many.
     Withdraw(usize),
+    /// The upstream sends the payload of one of its open orders, the number taken as for
+    /// [`Self::Withdraw`], to the place of the second.
+    SendElsewhere(usize, usize),
     /// The fleet is cut off at a place inside a tick or after one, for so long.
     CutFleet(Option<Cut>, Duration),
     /// The robot of that number goes out of reach, for so long.
@@ -144,7 +147,7 @@ impl Event {
     fn needs_fleet(&self) -> bool {
         matches!(
             self,
-            Self::Submit(_) | Self::Withdraw(_) | Self::CutFleet(..)
+            Self::Submit(_) | Self::Withdraw(_) | Self::SendElsewhere(..) | Self::CutFleet(..)
         )
     }
 }
@@ -337,6 +340,7 @@ impl Play {
         let mut events = events(dice, &serials, &places);
         // Of dice of their own, so that a seed keeps all the rest it had.
         people(&mut Dice(!dice.0), &mut events, serials.len());
+        changes(&mut Dice(dice.0.rotate_left(32)), &mut events);
         for (at, event) in &events {
             log.note(&format!("to come at {:.1}: {event:?}", at.as_secs_f64()));
         }
@@ -405,6 +409,9 @@ impl Play {
                 match event {
                     Event::Submit(order) => self.bench.submit(*order),
                     Event::Withdraw(number) => self.withdraw_one(number),
+                    Event::SendElsewhere(number, place) => {
+                        self.send_one_elsewhere(number, place).await;
+                    }
                     Event::CutFleet(place, gone) => armed = Some((place, gone, clock::now())),
                     Event::LoseReach(robot, time) => {
                         if !std::mem::replace(&mut self.out_of_reach[robot], true) {
@@ -543,6 +550,28 @@ impl Play {
         }
     }
 
+    /// Not to where the payload comes from: the witness could not tell that it was fetched
+    /// there from that it was brought there.
+    async fn send_one_elsewhere(&mut self, number: usize, place: usize) {
+        let open = self.bench.ledger.under_way(&[]);
+        let open: Vec<(String, String)> = open
+            .iter()
+            .filter(|order| !self.bench.elsewhere.contains_key(order.external_id))
+            .filter_map(|order| {
+                let from = self.bench.witness.fetched_from(order.external_id)?;
+                Some((order.external_id.to_owned(), from))
+            })
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        let (order, from) = &open[number % open.len()];
+        let to = self.places[place % self.places.len()].clone();
+        if to != *from {
+            let _ = self.bench.send_elsewhere(order, &to).await;
+        }
+    }
+
     /// Gives every robot with nothing held aboard an order only it can do, each to a place
     /// of its own: work it still holds in some way would keep it from it.
     fn order_each_robot_once(&mut self) {
@@ -602,6 +631,9 @@ impl Play {
                 let mut refused = self.bench.asked.keys().cloned().collect::<Vec<_>>();
                 refused.retain(|order| self.bench.is_refused(order));
                 *ends.entry("withdrawal refused".to_owned()).or_default() += refused.len();
+                for (answer, count) in &self.bench.changes {
+                    *ends.entry(format!("sent elsewhere: {answer}")).or_default() += count;
+                }
                 for told in self.bench.orders.values().flatten() {
                     if told.state.is_final() {
                         *ends.entry(format!("{:?}", told.state)).or_default() += 1;
@@ -630,6 +662,21 @@ fn people(dice: &mut Dice, events: &mut Vec<(Duration, Event)>, robots: usize) {
         let robot = dice.below(robots);
         let time = dice.time(Duration::from_secs(20));
         events.push((at, Event::TakeOver(robot, dice.below(64), time)));
+    }
+    events.sort_by_key(|(at, _)| *at);
+}
+
+/// Adds where the upstream sends payloads instead to `events`: two to five of them, most near
+/// another part of the trouble.
+fn changes(dice: &mut Dice, events: &mut Vec<(Duration, Event)>) {
+    for _ in 0..dice.between(2, 5) {
+        let near = events[dice.below(events.len())].0;
+        let at = if dice.chance(2, 3) {
+            near + dice.time(TOGETHER)
+        } else {
+            dice.time(Duration::from_secs(BUSY_S))
+        };
+        events.push((at, Event::SendElsewhere(dice.below(64), dice.below(64))));
     }
     events.sort_by_key(|(at, _)| *at);
 }

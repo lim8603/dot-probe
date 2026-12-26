@@ -295,6 +295,32 @@ fn a_robot_that_came_to_the_old_place_drives_on_from_there() {
     }
 }
 
+/// The robot's word that it came to the old place is read in the tick that has yet to read its
+/// answer to the drive there: it is not done all the same, and nothing is put down.
+#[test]
+fn a_drive_done_before_its_answer_is_read_is_not_the_delivery() {
+    for by_people in [false, true] {
+        let steps: &[_] = if by_people { &[] } else { &PICK_AND_DROP };
+        let mut run = run_of(LadenCancel::RefuseContinue, steps);
+        run.until(NAVIGATE, 2);
+        let (drive, _) = run.on.take().expect("the drive");
+        let awaited = HashMap::from([(drive, run.robot)]);
+        run.core.set_awaited_answers(awaited);
+        ask(&mut run, "P-ALT", "r-1").expect("taken");
+        run.at = (20.0, 0.0);
+        let mut said = run.input();
+        said.reported_completed = vec![drive];
+        let sent = tick(&mut run.core, &[said]);
+        assert!(sent.dispatches.is_empty(), "{by_people}: its answer is out");
+        let told = run.host.status_of(ORDER).expect("told");
+        assert_eq!(told.state, HostOrderState::Processing);
+        run.core.set_awaited_answers(HashMap::new());
+        let sent = run.tick();
+        assert_eq!(drives_to(&sent.dispatches), ["C"], "{by_people}");
+        assert_eq!(sent.dispatches.len(), 1);
+    }
+}
+
 /// The new place is another level at the stand the robot drives to: its payload goes there.
 #[test]
 fn another_level_at_the_same_stand_is_another_place() {

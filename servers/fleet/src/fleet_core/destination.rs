@@ -388,7 +388,9 @@ impl FleetCore {
         let node = world.node_of(&to).to_owned();
         let task = |id: TaskId| dag.task(id);
         let (drive, drop) = (delivery.drive.and_then(task), delivery.drop.and_then(task));
-        if drive.is_some_and(|t| Self::is_out(t) || self.is_unanswered(t)) {
+        // One said to be done is not out, though its answer be still to come.
+        let out = |t: &Task| is_open(t) && (Self::is_out(t) || self.is_unanswered(t));
+        if drive.is_some_and(out) {
             return drive.is_none_or(|t| t.target() == Some(&node))
                 && drop.is_none_or(|t| t.target() == Some(&to));
         }
@@ -496,8 +498,8 @@ impl FleetCore {
     ///
     /// It lets go of the drive where the course of any robot may be changed (see
     /// [`Self::where_course_changes`]) and is stopped nowhere else: one let drive to the end
-    /// of its route goes there first, and on from there. Its drop does not go out meanwhile,
-    /// for work is given out only after this. See ADR-106.
+    /// of its route goes there first, and on from there. Nothing after that drive goes out
+    /// meanwhile, nor is its mission done with it. See ADR-106.
     pub(super) fn turn_to_new_destinations(
         &mut self,
         inputs: &[RobotInput],
