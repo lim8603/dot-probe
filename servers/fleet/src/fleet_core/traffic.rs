@@ -644,7 +644,9 @@ impl FleetCore {
                     holds,
                     self.site.release_nodes,
                 );
-                step.stays |= !self.shadow_judges(input);
+                step.stays |= !self.shadow_judges(input)
+                    || self.calling_back.contains_key(&input.robot_id)
+                    || self.cancel_out(release.task);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -892,7 +894,7 @@ impl FleetCore {
                         .way_out(step, &holds, progress)
                         .or_else(|| self.shadowed_out(step));
                     // Let no further, it asks for nothing (see `grow_release`).
-                    let asks = if step.stays || self.calling_back.contains_key(&step.robot) {
+                    let asks = if step.stays {
                         Vec::new()
                     } else {
                         step.asks(way_out.as_ref())
@@ -1563,8 +1565,9 @@ impl FleetCore {
     /// held short of another's node is kept with that node for the stall alarm
     /// and for moving an idle holder aside. One being called back for work is
     /// let no further: it is to stop at the end of what it holds (ADR-106 D3). Nor
-    /// is one that is not believed where it says it is, until it is again, nor one that
-    /// nothing tells yet what it would meet ([`ReleaseStep::stays`]).
+    /// is one whose drive is called off, one that is not believed where it says it is, until
+    /// it is again, nor one that nothing tells yet what it would meet (see
+    /// [`ReleaseStep::stays`]).
     /// See ADR-103.
     fn grow_release(
         &mut self,
@@ -1573,7 +1576,7 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
-        if step.stays || self.calling_back.contains_key(&step.robot) {
+        if step.stays {
             return None;
         }
         let world = self.world.as_ref()?;

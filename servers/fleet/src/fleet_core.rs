@@ -497,8 +497,9 @@ struct HeldForLedger {
 #[derive(Debug)]
 struct ReleaseStep {
     robot: Uuid,
-    /// The robot is let no further than it was, and asks for nothing: it is not believed
-    /// where it says it is, or nothing tells yet what it would meet on its way (see
+    /// The robot is let no further than it was, and asks for nothing: it is called back or
+    /// its drive is called off ([`FleetCore::cancel_out`]), it is not believed where it says
+    /// it is, or nothing tells yet what it would meet on its way (see
     /// [`FleetCore::shadow_judges`]).
     stays: bool,
     held: Vec<String>,

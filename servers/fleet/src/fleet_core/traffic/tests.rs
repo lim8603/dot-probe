@@ -161,6 +161,37 @@ fn unheard_way_scene() -> (FleetCore, Uuid, RobotInput) {
     (core, robot, at)
 }
 
+/// A robot whose drive is called off, to send it round, to give way, to take the work back or
+/// for a link switched off, is let no further meanwhile: it would hold nodes others wait for,
+/// and drive farther than it is to. A pause traffic held it under ends all the same, for it
+/// answers the cancel only once a turn it was stopped in is done.
+#[test]
+fn a_robot_whose_drive_is_called_off_is_let_no_further() {
+    for by in 0..5 {
+        let (mut core, robot, at) = unheard_way_scene();
+        let task = core.route_heads[&robot].task;
+        core.releases.get_mut(&robot).expect("a release").until = 1;
+        match by {
+            0 => {}
+            1 => drop(core.reroute_cancels.insert(task, BTreeSet::new())),
+            2 => {
+                let to = super::super::GiveWay {
+                    node: "N0".to_owned(),
+                    off: BTreeSet::new(),
+                };
+                core.yield_cancels.insert(task, to);
+            }
+            3 => drop(core.take_backs.insert(task, robot)),
+            _ => drop(core.switched_off_cancels.insert(task)),
+        }
+        core.paused.insert(robot);
+        let verdicts = core.gate_traffic(&[at]);
+        assert_eq!(released(&verdicts, robot).is_empty(), by > 0, "{by}");
+        let resumed = |i: &InterruptIntent| i.robot_id == robot && i.interrupt == Interrupt::Resume;
+        assert!(verdicts.iter().any(resumed), "{by}: {verdicts:?}");
+    }
+}
+
 /// Whether the robot of `at` holds `N4`.
 fn holds_n4(core: &mut FleetCore, at: &RobotInput) -> bool {
     let inputs = std::slice::from_ref(at);
