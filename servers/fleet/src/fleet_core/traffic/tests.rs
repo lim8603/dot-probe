@@ -2450,7 +2450,7 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
     let turn = |robot: Uuid, zones: &[&str]| {
         TrafficTurn::Release(ReleaseStep {
             robot,
-            unsure: false,
+            stays: false,
             held: Vec::new(),
             window: 3,
             row: false,
@@ -2497,7 +2497,11 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
 /// A robot standing on the link `A` → `B`, off every node and facing `B`, that
 /// joins links or not, and another standing at `other_at`, out of service:
 /// `A` → `B` → `C`, and `D` → `B`, with `zones`.
-fn mid_link(joins: bool, other_at: (f64, f64), zones: Vec<Zone>) -> (FleetCore, [RobotInput; 2]) {
+pub(in super::super) fn mid_link(
+    joins: bool,
+    other_at: (f64, f64),
+    zones: Vec<Zone>,
+) -> (FleetCore, [RobotInput; 2]) {
     let graph = RouteGraph::from_nodes_and_links(
         vec![
             node("A", 0.0, 0.0),

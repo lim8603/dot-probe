@@ -43,7 +43,8 @@ impl<'a> Shadows<'a> {
     ///
     /// One that stands for `robot` counts by its body alone (see [`Self::stands_for`]).
     ///
-    /// None before the world's link stretch table is in.
+    /// None before the world's link stretch table is in, which says nothing: until then no
+    /// robot is let on (see [`FleetCore::shadow_judges`]).
     pub(super) fn near(&self, world: &WorldContext, robot: Uuid, way: &[Place]) -> Vec<Uuid> {
         let Some(mine) = self.places.get(&robot).filter(|_| world.shadow.ready()) else {
             return Vec::new();
@@ -180,6 +181,16 @@ impl FleetCore {
             longest: lengths.values().map(|l| l.0).fold(0.0, f64::max),
             lengths,
         }
+    }
+
+    /// Whether it can be told what `input`'s robot would meet on its way: the world's link
+    /// stretch table for its outline is in (see [`ShadowTable::judges`]). Until then it is
+    /// let on nowhere, or it would be let across another as if that one were not there.
+    ///
+    /// [`ShadowTable::judges`]: crate::drive_shadow::ShadowTable::judges
+    pub(super) fn shadow_judges(&self, input: &RobotInput) -> bool {
+        let world = self.world.as_ref();
+        world.is_none_or(|world| world.shadow.judges(robot_outline(input).as_ref()))
     }
 
     pub(super) fn shadows(&self) -> Shadows<'_> {

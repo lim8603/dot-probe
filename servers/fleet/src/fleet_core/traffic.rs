@@ -633,7 +633,7 @@ impl FleetCore {
                     .get(&input.robot_id)
                     .copied()
                     .unwrap_or_else(|| world.knows(route));
-                let step = world.release_step(
+                let mut step = world.release_step(
                     input,
                     (x, y),
                     route,
@@ -644,6 +644,7 @@ impl FleetCore {
                     holds,
                     self.site.release_nodes,
                 );
+                step.stays |= !self.shadow_judges(input);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -890,8 +891,8 @@ impl FleetCore {
                     let way_out = self
                         .way_out(step, &holds, progress)
                         .or_else(|| self.shadowed_out(step));
-                    // Called back or in doubt, it is let no further (see `grow_release`).
-                    let asks = if step.unsure || self.calling_back.contains_key(&step.robot) {
+                    // Let no further, it asks for nothing (see `grow_release`).
+                    let asks = if step.stays || self.calling_back.contains_key(&step.robot) {
                         Vec::new()
                     } else {
                         step.asks(way_out.as_ref())
@@ -1562,7 +1563,8 @@ impl FleetCore {
     /// held short of another's node is kept with that node for the stall alarm
     /// and for moving an idle holder aside. One being called back for work is
     /// let no further: it is to stop at the end of what it holds (ADR-106 D3). Nor
-    /// is one that is not believed where it says it is, until it is again.
+    /// is one that is not believed where it says it is, until it is again, nor one that
+    /// nothing tells yet what it would meet ([`ReleaseStep::stays`]).
     /// See ADR-103.
     fn grow_release(
         &mut self,
@@ -1571,7 +1573,7 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
-        if step.unsure || self.calling_back.contains_key(&step.robot) {
+        if step.stays || self.calling_back.contains_key(&step.robot) {
             return None;
         }
         let world = self.world.as_ref()?;
@@ -2301,4 +2303,4 @@ impl WaitKind {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

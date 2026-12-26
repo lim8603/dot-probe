@@ -497,9 +497,10 @@ struct HeldForLedger {
 #[derive(Debug)]
 struct ReleaseStep {
     robot: Uuid,
-    /// The robot is not believed where it says it is: it is let no further than it was,
-    /// and asks for nothing.
-    unsure: bool,
+    /// The robot is let no further than it was, and asks for nothing: it is not believed
+    /// where it says it is, or nothing tells yet what it would meet on its way (see
+    /// [`FleetCore::shadow_judges`]).
+    stays: bool,
     held: Vec<String>,
     window: usize,
     /// Whether the window reaches past a row of nodes the robot may not stand

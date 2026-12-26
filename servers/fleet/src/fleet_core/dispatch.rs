@@ -938,6 +938,12 @@ impl FleetCore {
         if self.waits_out_refusal(spec.task_id, robot_id) {
             return Routed::Refused(spec);
         }
+        // The first robot of a run may be sent before traffic has asked for the table.
+        if let Some(input) = inputs.iter().find(|i| i.robot_id == robot_id)
+            && !self.shadow_judges(input)
+        {
+            self.refresh_node_pairs(inputs);
+        }
         let req = {
             let Some(world) = self.world.as_ref() else {
                 return Routed::Planned(spec);
@@ -951,6 +957,12 @@ impl FleetCore {
             let Some(from) = input.place_now().filter(|_| may_be_sent(input)) else {
                 return Routed::NotYet(spec);
             };
+            // Off every node, or driving by no release, it would drive all of its way to a
+            // node with nothing to hold it.
+            let held_at_node = drives_by_release(input) && world.node_at(from.0, from.1).is_some();
+            if !held_at_node && !self.shadow_judges(input) {
+                return Routed::NotYet(spec);
+            }
             let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
