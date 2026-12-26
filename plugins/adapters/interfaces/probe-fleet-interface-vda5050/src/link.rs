@@ -596,6 +596,8 @@ impl RobotLink {
                     // Nobody heard it let the order go. The standard has a robot do that of
                     // itself for a person alone.
                     TAKEN_OVER
+                } else if self.stopped_itself(state) {
+                    EMERGENCY_STOP
                 } else {
                     PATH_DROPPED
                 };
@@ -626,6 +628,14 @@ impl RobotLink {
             || last.is_some_and(by_hand)
             || moved && (same_order || last.is_none())
             || last.is_some() && self.unheard(now)
+    }
+
+    /// Whether the robot stands in an emergency stop of its own by `state`, or did by the
+    /// state before: an order it let go of in between ended for that, and not on its way.
+    fn stopped_itself(&self, state: &State) -> bool {
+        let stop = |state: &State| state.safety_state.active_emergency_stop;
+        let mut states = std::iter::once(state).chain(&self.state);
+        states.any(|state| stop(state) != ActiveEmergencyStop::None)
     }
 
     /// Counts that the robot may have restarted between its last state and `state`, which
@@ -1015,6 +1025,7 @@ impl RobotLink {
     /// had yet to do may fail before, and an update that comes meanwhile is refused: neither
     /// is why the order ended, once the robot is heard to have a person at it.
     fn read_order(&mut self, state: &State, taken_over: bool, now: Now, out: &mut Vec<Out>) {
+        let own_stop = self.stopped_itself(state);
         let Some(job) = self.job.as_mut() else {
             return;
         };
@@ -1059,6 +1070,7 @@ impl RobotLink {
                 Some(job.called_off.unwrap_or(TAKEN_OVER).to_owned())
             }
             Outcome::Cancelled => Some(job.ending.take().unwrap_or_else(|| CANCELLED.to_owned())),
+            Outcome::Dropped if own_stop => Some(EMERGENCY_STOP.to_owned()),
             Outcome::Dropped => Some(PATH_DROPPED.to_owned()),
         };
         let (robot_id, task_id, attempt) = (self.robot_id, job.task, job.attempt);
@@ -1898,8 +1910,11 @@ impl RobotLink {
             );
         }
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;
+        // One that took the cancel drives on to its next node first, however long that is.
+        let on_its_way = at_cancel_in(state) && state.driving;
         if let Some(job) = &self.job
             && job.ending_since.is_some_and(late)
+            && !on_its_way
         {
             raise(
                 CANCEL_UNANSWERED,
