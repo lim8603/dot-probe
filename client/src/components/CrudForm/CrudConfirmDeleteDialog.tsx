@@ -12,6 +12,8 @@ export interface CrudConfirmDeleteDialogProps<
    * serial number or similar.
    */
   targetName?: (row: T) => string;
+  /** What deleting this row brings about beyond the row itself, if anything. */
+  warning?: (row: T) => string | undefined;
 }
 
 /**
@@ -21,7 +23,7 @@ export interface CrudConfirmDeleteDialogProps<
 export default function CrudConfirmDeleteDialog<
   T extends { id: string; updated_at: string },
   TUpsert,
->({ edit, targetName }: CrudConfirmDeleteDialogProps<T, TUpsert>) {
+>({ edit, targetName, warning }: CrudConfirmDeleteDialogProps<T, TUpsert>) {
   const row = edit.deleting?.row;
   const name = row
     ? (targetName?.(row) ?? (row as { name?: string }).name ?? '')
@@ -34,6 +36,7 @@ export default function CrudConfirmDeleteDialog<
       onConfirm={() => void edit.confirmDelete()}
       onClose={edit.closeDelete}
       deleting={edit.removing}
+      warning={row ? warning?.(row) : undefined}
     />
   );
 }

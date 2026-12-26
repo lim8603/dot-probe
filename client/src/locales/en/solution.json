@@ -743,6 +743,7 @@
         "seedAllOrNone": "Fill in all of x, y and heading — or none"
       },
       "unplaced": "Unassigned",
+      "deleteAssigned": "This robot is assigned to a live solution — delete it only once it is cleared off the floor. Once a deleted robot goes quiet, the fleet counts its place as empty and sends other robots there. Cancel the order it is on as well: its way stays closed until then.",
       "morePlacements": "+{{count}} more",
       "noSoftware": "No software installed",
       "softwareLink": "Manage in Software",
@@ -1890,7 +1891,15 @@
       "addTitle": "Add assignment",
       "listTitle": "Assignments",
       "pickPlaceholder": "Select robots",
-      "empty": "No robots assigned"
+      "empty": "No robots assigned",
+      "remove": {
+        "title": "Take robots off the solution",
+        "place": "Once a robot taken off goes quiet, the fleet counts its place as empty and sends other robots there.",
+        "orders": "Cancel the order it is on as well: its way stays closed until then.",
+        "check": "The robots above are cleared off the floor",
+        "checkFirst": "Check first that the robots are cleared off the floor",
+        "submit": "Take off and save"
+      }
     },
     "policies": {
       "groups": {
