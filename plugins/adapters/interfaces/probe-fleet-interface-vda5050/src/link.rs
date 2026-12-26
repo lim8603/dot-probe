@@ -32,8 +32,8 @@ use uuid::Uuid;
 use crate::facts::Facts;
 use crate::layout::Layout;
 use crate::messages::{
-    Action, ActionState, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState, Factsheet,
-    Header, InstantActions, OperatingMode, State,
+    Action, ActionState, ActionStatus, ActiveEmergencyStop, Connection, ConnectionState,
+    ErrorLevel, Factsheet, Header, InstantActions, OperatingMode, State,
 };
 use crate::order::{
     CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in,
@@ -93,7 +93,7 @@ pub const CANCEL_UNANSWERED: &str = "VDA5050_CANCEL_UNANSWERED";
 /// The robot says an emergency stop stands on it.
 pub const EMERGENCY_STOPPED: &str = "VDA5050_EMERGENCY_STOPPED";
 /// The fleet stopped the robot by a pause, the nearest the standard has to an
-/// emergency stop. A person lets it go on, at the robot.
+/// emergency stop. It goes on once the fleet resumes it.
 pub const STOPPED_BY_PAUSE: &str = "VDA5050_STOPPED_BY_PAUSE";
 /// The robot refused the pause of the fleet's emergency stop, or says nothing of it: it
 /// may be driving.
@@ -102,7 +102,7 @@ pub const STOP_NOT_TAKEN: &str = "VDA5050_STOP_NOT_TAKEN";
 pub const PAUSED_AT_ROBOT: &str = "VDA5050_PAUSED_AT_ROBOT";
 /// The robot refused a pause of traffic's, or says nothing of it.
 pub const PAUSE_NOT_TAKEN: &str = "VDA5050_PAUSE_NOT_TAKEN";
-/// Traffic lets the robot go, and it stays in traffic's pause.
+/// The fleet lets the robot go, and it stays in the fleet's pause.
 pub const PAUSE_NOT_ENDED: &str = "VDA5050_PAUSE_NOT_ENDED";
 
 /// Marks the id of a pause: for traffic, which the fleet itself ends.
@@ -246,7 +246,8 @@ enum Stop {
     None,
     /// Asked for; the robot has not said a word of it.
     Asked,
-    /// The robot stands in it, or brakes for it. Only a person at the robot ends it.
+    /// The robot stands in it, or brakes for it. The fleet ends it once it let go of it
+    /// ([`RobotLink::release_stop`]), and a person at the robot at any time.
     Stands,
     /// The robot refused it. Asked for again for as long as the fleet wants it.
     Refused,
@@ -298,6 +299,9 @@ pub struct RobotLink {
     stop: Stop,
     /// Since when a stop the robot has not taken is asked for.
     stop_since: Option<Instant>,
+    /// The fleet let go of its last stop, and the robot has not gone on since: a resume
+    /// ends that stop's pause too, and any only once nothing stands in the robot's way.
+    released: bool,
     /// When the robot was first heard after the fleet last asked for a stop.
     unwanted_since: Option<Instant>,
     /// The pauses known to be over: the last number of each fleet run.
@@ -396,6 +400,7 @@ impl RobotLink {
             pause: None,
             stop: Stop::None,
             stop_since: None,
+            released: false,
             unwanted_since: None,
             over: BTreeMap::new(),
             connected: false,
@@ -762,6 +767,9 @@ impl RobotLink {
             } else {
                 self.stop_since.get_or_insert(now.at);
             }
+        } else if self.stop == Stop::Stands && self.went_on(state) {
+            // Still paused, it stands in one a person set since.
+            self.stop = Stop::None;
         } else if self
             .taken_back
             .as_ref()
@@ -798,11 +806,37 @@ impl RobotLink {
         }
         self.stands_for_traffic =
             state.paused && by_traffic && !self.by_person && !self.in_doubt && !self.stopped();
-        if self.by_person || !by_traffic {
+        if self.by_person || !by_traffic && !self.ends_stop() {
             self.pause.take_if(|p| is_for(&p.action.action_id, GO));
             self.passed_go = None;
             self.go_since = None;
         }
+        if self.let_go && !state.paused && !self.stopped() {
+            self.released = false;
+        }
+    }
+
+    /// Whether the end of a pause the robot was asked for last is done.
+    fn went_on(&self, state: &State) -> bool {
+        self.last_ask.as_ref().is_some_and(|last| {
+            is_for(&last.id, GO) && status_of(state, &last.id) == Some(ActionStatus::Finished)
+        })
+    }
+
+    /// Whether the pause of the fleet's emergency stop is to end: the fleet let go of the
+    /// stop and resumed the robot since. Not one whose pause may be a person's by now.
+    fn ends_stop(&self) -> bool {
+        self.stop == Stop::Stands
+            && self.released
+            && self.let_go
+            && !self.by_person
+            && !self.in_doubt
+    }
+
+    /// Whether the robot stands in the pause of a stop the fleet let go of, and a person may
+    /// have set one since: they end it.
+    fn stop_in_doubt(&self) -> bool {
+        self.stop == Stop::Stands && self.released && self.in_doubt
     }
 
     /// Takes back the pause asked for as `why` if the robot has not listed it, and says
@@ -836,11 +870,13 @@ impl RobotLink {
 
     /// Asks for what traffic wants and the robot does not do yet.
     fn settle_pause(&mut self, state: &State, now: Now, out: &mut Vec<Out>) {
-        if self.stopped() || self.pause.is_some() || self.unheard(now) {
+        let ends_stop = self.ends_stop();
+        if self.stopped() && !ends_stop || self.pause.is_some() || self.unheard(now) {
             return;
         }
         let leaving = leaves(state);
-        if self.let_go && !self.by_person && !self.in_doubt && self.held_by_traffic(state) {
+        let ours = ends_stop || self.held_by_traffic(state);
+        if self.let_go && !self.by_person && !self.in_doubt && ours {
             // A person has taken it over, and may stand by it.
             if !matches!(
                 state.operating_mode,
@@ -849,11 +885,15 @@ impl RobotLink {
                 self.go_since = None;
                 return;
             }
+            if self.released && !free_to_go(state) {
+                self.go_since = None;
+                return;
+            }
             self.go_since.get_or_insert(now.at);
             if !leaving && !self.waits_to_ask(GO, now) {
                 self.ask_pause("stopPause", GO, now, out);
             }
-        } else if self.owes_hold && !state.paused {
+        } else if self.owes_hold && !state.paused && !(self.released && by_hand(state)) {
             self.hold_for_traffic(now, out);
         }
     }
@@ -924,7 +964,7 @@ impl RobotLink {
         self.owes_hold = false;
         self.hold_since = None;
         self.take_back(HOLD, now);
-        if !self.said || self.stopped() || self.unheard(now) {
+        if !self.said || self.stopped() && !self.ends_stop() || self.unheard(now) {
             return;
         }
         // Told as the same action: a new one, should the first have got there, could end
@@ -1208,9 +1248,9 @@ impl RobotLink {
             }
             Interrupt::Resume => {
                 self.let_traffic_go(now, &mut out);
-                if self.stopped() {
+                if self.stopped() && !self.ends_stop() {
                     Err(
-                        "stopped by the fleet's emergency stop: a person ends the pause at the robot",
+                        "stopped by the fleet's emergency stop, which the fleet has not let go of or a person may have taken over",
                     )
                 } else {
                     Ok(())
@@ -1313,17 +1353,38 @@ impl RobotLink {
         untold.then(|| state.order_id.clone())
     }
 
+    /// The fleet lets go of its emergency stop, and the robot stands on. One in that stop's
+    /// pause is told nothing: only the resume ends it. One that did not take the stop, or a
+    /// person let go of it, is held as by traffic; not while a person has it. See ADR-088.
+    pub fn release_stop(&mut self, now: Now) -> Vec<Out> {
+        let mut out = Vec::new();
+        self.released = true;
+        self.let_go = false;
+        self.let_stop_go(now);
+        if self.stop != Stop::Stands {
+            if self.state.as_ref().is_some_and(by_hand) {
+                self.owes_hold = true;
+            } else {
+                self.hold_for_traffic(now, &mut out);
+            }
+        }
+        self.report(now, &mut out);
+        out
+    }
+
     /// The nearest the standard has to an emergency stop: the robot stops driving and
     /// gives its order up. Its own safety functions stay what they are.
     fn stop(&mut self, now: Now, out: &mut Vec<Out>) {
         self.unwanted_since = None;
         let coming = self.pause.as_ref();
         let coming = coming.is_some_and(|p| is_for(&p.action.action_id, STOP));
-        let anew = matches!(self.stop, Stop::None | Stop::TakenBack);
+        // The end of the pause it stands in may be on its way: the new one goes out after it.
+        let ending = std::mem::take(&mut self.released) && self.let_go;
+        let anew = matches!(self.stop, Stop::None | Stop::TakenBack) || ending;
         // One it stands in already, or that is on its way, is not asked for as another: a
         // person would have to end it twice. Off the broker it is taken to stand in it
         // until it says otherwise, and the fleet asks again then.
-        let stands = self.stop == Stop::Stands;
+        let stands = self.stop == Stop::Stands && !ending;
         if !coming && !stands && (anew || !self.waits_to_ask(STOP, now)) {
             if anew {
                 self.stop = Stop::Asked;
@@ -1875,7 +1936,7 @@ impl RobotLink {
                 &[],
             );
         }
-        if self.by_person {
+        if self.by_person || self.stop_in_doubt() {
             raise(
                 PAUSED_AT_ROBOT,
                 true,
@@ -1895,15 +1956,15 @@ impl RobotLink {
             raise(
                 PAUSE_NOT_ENDED,
                 true,
-                "the robot was told to leave the pause traffic held it in and has not - check that it takes stopPause, or end the pause at the robot",
+                "the robot was told to leave the pause the fleet held it in and has not - check that it takes stopPause, or end the pause at the robot",
                 &[],
             );
         }
-        if self.stop == Stop::Stands && paused {
+        if self.stop == Stop::Stands && paused && !self.stop_in_doubt() {
             raise(
                 STOPPED_BY_PAUSE,
                 true,
-                "the fleet's emergency stop paused this robot: a VDA 5050 robot cannot be put into an emergency stop from here - once it is safe, end the pause at the robot",
+                "the fleet's emergency stop paused this robot - it goes on once the stop is released and all robots are resumed at the fleet",
                 &[],
             );
         }
@@ -1971,6 +2032,15 @@ const fn by_hand(state: &State) -> bool {
             | OperatingMode::Service
             | OperatingMode::TeachIn
     )
+}
+
+/// Whether nothing the robot says of itself stands in the way of its going on.
+fn free_to_go(state: &State) -> bool {
+    let safety = &state.safety_state;
+    let mut errors = state.errors.iter();
+    safety.active_emergency_stop == ActiveEmergencyStop::None
+        && !safety.field_violation
+        && !errors.any(|e| e.error_level == ErrorLevel::Fatal)
 }
 
 /// Whether the robot still carries out the order it names.

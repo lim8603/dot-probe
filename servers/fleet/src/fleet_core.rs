@@ -2443,6 +2443,8 @@ pub struct FleetCore {
     place_doubts: HashMap<Uuid, PlaceDoubt>,
     /// Those of them read back whose own check has not been heard to hold it yet.
     place_doubts_untold: HashSet<Uuid>,
+    /// Whom the fleet's emergency stops keep standing.
+    kept_stopped: estops::KeptStopped,
     /// The place last sent to each robot, and what became of it (see [`pose_requests`]).
     pose_requests: HashMap<Uuid, PoseRequest>,
     /// The task each robot last said it is on ([`RobotInput::said_on`]): as the latest tick
@@ -2967,6 +2969,7 @@ pub use setup::default_max_live_orders;
 mod congestion;
 pub(crate) use congestion::STANDING_MPS;
 mod dispatch;
+mod estops;
 mod give_way;
 mod holds;
 mod interrupts;
@@ -2974,6 +2977,7 @@ mod lifecycle;
 mod node_holds;
 mod order_end;
 mod parking;
+pub use estops::PauseEnds;
 pub(crate) mod pose_requests;
 pub use pose_requests::{PoseRequest, PoseRequestState, PoseSender};
 mod priority;

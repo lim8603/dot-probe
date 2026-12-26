@@ -642,7 +642,8 @@ enum OrderState {
 | 배차(`TaskSpec`)와 허가 연장 | `order` 와 그 갱신 | §4.4.1 |
 | `Interrupt::CancelTask` | `cancelOrder` · 충전이면 `stopCharging` | 10 초 안에 끝나지 않으면 알람 |
 | `Interrupt::Pause` · `Resume` | `startPause` · `stopPause` | 사람이 건 정지는 풀지 않는다 |
-| `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 화면과 알람은 「일시 정지로 세움」이라고 말하고, 해제는 로봇에서 사람이 한다 |
+| `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 알람(`VDA5050_STOPPED_BY_PAUSE`)은 「일시 정지로 세움」이라고 말한다 |
+| `FleetInterfacePort::release_stop` | 없음 | 선 채로 두고, 전체 재개 때 `stopPause` 를 보낸다(§4.11) |
 | `FleetInterfacePort::send_pose` | `initializePosition` | §4.10 |
 | `Interrupt::SpeedCap` | 없음 | 받지 않는 로봇이라고 알린다. 링크의 속도 제한은 엣지의 `maximumSpeed` 로 나간다 |
 | 로봇의 인계(`RobotAnnounce`) | `connection` + `factsheet` | 관제의 인계는 어댑터가 대신 받는다 |
@@ -837,6 +838,24 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 - 로봇마다 진행 중인 요청은 하나다. 새로 보내면 앞의 것은 다시 보내지 않고 그 답도 버린다.
 - `localized = false` 인 동안의 자리로는 노드를 잡거나 놓지 않는다(ADR-103 D11). 우리 로봇은 받은 자리를 곧바로 상태에 싣는다.
 - 관제를 다시 켜면 진행 중이던 요청은 잊고 다시 보내지 않는다.
+
+### 4.11 관제가 건 비상정지를 풀기 (ADR-088 D6)
+
+정지 → **해제**(로봇이 비상정지를 내려놓고 선 채로 있음) → **전체 재개**(로봇이 저마다 안전할 때 움직임)의 차례다. 콘솔 쪽 = §5.3.7 · 정한 까닭 = [S0 계약](design_notes/TASK-268_271_S0_contract.md) §2.
+
+| | conduit | VDA5050 |
+|---|---|---|
+| 정지 | `EMERGENCY_STOP`. 서지 않았다고 말하는 동안 1 초마다 다시 보낸다 | `startPause` |
+| 해제 | `RELEASE_STOP = 9`. 답이 없으면 2 초마다, 거절하면 10 초마다 다시 묻는다. 관제는 답을 기다리느라 서 있지 않으므로 그사이의 새 정지가 바로 나간다 | 보낼 것이 없다. 서지 않은 로봇에만 `startPause` |
+| 해제의 거절 | `reason` = `estop_input` · `hw_protective` · `fault`. 다른 글이면 이 명령을 모르는 옛 로봇이다(`release_refused`) | — |
+| 해제와 재개 사이 | `paused = true`. 로봇에서 풀려 `paused = false` 가 되면 `PAUSE` 를 보낸다(자동 모드일 때만). 그사이의 `InitRobot` 은 `paused = true` 를 싣는다 | 같음(`startPause`) |
+| 재개 | `RESUME`. 보호 필드와 출발 경고는 로봇이 판정한다 | `stopPause`. 고장 · 비상정지 · `fieldViolation` 이 없고 자동 모드일 때 보내고, 아니면 그것이 풀릴 때 보낸다 |
+| 재개하지 않음 | 자동이 아님 · 다른 까닭으로 선 로봇 | 같음 + 누가 건 정지인지 모르는 로봇: 관제가 다시 켜졌거나 10 초 넘게 듣지 못한 사이에 서 있던 로봇(`VDA5050_PAUSED_AT_ROBOT`) |
+
+- **재개는 교통의 판단을 거친다.** 교통이 세워 둔 로봇은 교통이 풀 때 간다.
+- **나중의 정지가 이긴다.** 로봇에 보낼 것은 보내는 순간의 정지 기록에서 정하고 줄에 세워 두지 않는다. 해제나 재개가 가는 중이면 로봇이 이미 섰다고 말해도 새 정지를 보낸다.
+- 해제를 받은 로봇이 3 초 뒤에도 비상정지라고 말하면 그것은 관제가 건 정지가 아니다. 다시 풀지 않는다.
+- 저장된 정지를 읽기 전의 관제는 서 있는 로봇에 `paused = true` 로 인계하고, 상태를 아직 듣지 못한 로봇에는 인계를 미룬다.
 
 ---
 
@@ -1083,6 +1102,35 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 새 요청이 대신한 요청과 관제를 다시 켜 잊은 요청에는 `RobotPoseAnswered` 가 없다.
 
+#### 5.3.7 비상정지 · 해제 · 전체 재개
+
+| 요청 | 역할 | 하는 일 |
+|---|---|---|
+| `POST /robots/{id}/estop` | 로그인한 누구나(회로 차단 해제와 같음) | 그 로봇만 세운다. `200 { stop_id }`. 이미 걸린 정지가 있으면 그 `stop_id`. 연결이 끊긴 로봇은 돌아오는 대로 선다 |
+| `POST /estop/release` · 본문 `{ stop_id }` | 관리자 | 그 정지를, `stop_id` 가 없거나 본문이 비면 걸린 정지를 모두 푼다. `200`. 아무도 움직이지 않는다 |
+| `POST /estop/resume` | 관리자 | 푼 정지의 로봇을 모두 재개한다. `200`. 자기 정지가 아직 걸린 로봇만 빼고, 그 로봇이 다른 로봇의 재개를 막지 않는다 |
+
+| 답 | 언제 |
+|---|---|
+| `400` | `stop_id` 를 읽을 수 없음 |
+| `404` `fleet.unknown_robot` | 없는 로봇 |
+| `409` `fleet.no_estop_latched` | 풀 정지가 없거나, 그 `stop_id` 는 걸려 있지 않음 |
+| `409` `fleet.estop_not_released` | 재개: 전체의 정지가 걸려 있음 · 한 대의 정지뿐이고 푼 것이 없음 |
+| `409` `fleet.no_estop_released` | 재개: 푼 정지가 없음 |
+| `503` `fleet.estop_unread` | 재개: 저장된 정지를 아직 읽지 못함 |
+
+솔루션의 즉시 정지는 `ShutdownFleetRequest.requested_by`(`sub` · `role`)로 누른 사람을 싣는다. 비어 있으면 주체는 `unknown` 이다.
+
+운영 이력(`category` = `Alarm`):
+
+| `kind` | `params` |
+|---|---|
+| `EstopEngaged`(등급 `Emergency`) | `stop_id` · `scope` · `cause` · `actor` · `by` · `role` |
+| `EstopReleased`(정지 한 건마다) | `stop_id` · `scope` · `by` · `role` |
+| `EstopResumed` | `by` · `role` |
+
+기록 = `ledger.estop_latch` 의 정지 한 건마다 한 줄(누가 걸고 · 풀고 · 재개했는가 · 재개한 뒤 아직 움직일 수 있게 되지 않은 로봇). 관제를 다시 켜거나 대기 서버가 넘겨받으면 여기서 같은 단계로 잇는다. 한 판 앞의 관제는 마지막 줄의 `engaged` 만 읽으므로 이 칸은 재개할 때까지 true 다.
+
 ---
 
 ## 6. WebSocket 계약 (클라이언트 ↔ 서버)
@@ -1205,6 +1253,24 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 까닭이다. 관제를 다시 켜면 없어진다. `pose_blocked` = 지금 보낼 수 없는 까닭 하나
 > (`pose_not_supported` · `offline`) · `null` = 보낼 수 있음. 달리는 중인지는 로봇이
 > 판정하므로 여기 없다.
+>
+> **`estop`(ADR-088 · 로봇이 아니라 프레임의 칸)** — 관제가 건 비상정지. `phase` =
+> `none` · `engaged`(전체의 정지가 걸림 · 또는 한 대의 정지만 있음) · `released`(푼 정지가
+> 재개를 기다림 · 전체 재개는 이 단계에서만 받는다) · `resuming`(저절로 갈 로봇이 아직 서
+> 있음) · `stops` = 단계와 상관없이 걸린 정지(푼 것은 뺌) · `released_by` · `released_ms` ·
+> `resumed_by` · `resumed_ms` = 마지막 해제와 재개 · `standing` = 푼 정지의 로봇 가운데
+> 재개만으로는 가지 못하는 로봇과 까닭. 저장된 정지를 읽기 전에는 `estop` 이 `null` 이다.
+>
+> | `reason` | 뜻 |
+> |---|---|
+> | `not_automatic` · `paused_at_robot` · `estop_input` · `hw_protective` · `fault` | 로봇으로 가야 함 |
+> | `release_refused` | 로봇으로 가야 함. 해제를 모르는 로봇 · 해제나 재개를 10 초 안에 따르지 않은 로봇 |
+> | `field_occupied` · `traffic` | 저절로 감. `traffic` 에는 업데이트로 붙잡힌 로봇과 관제의 말이 가는 중인 로봇도 든다 |
+> | `start_warning` | 저절로 감. 로봇이 출발 경고 중임을 상태로 말하지 않아 **지금은 나오지 않는다** |
+> | `offline` | 다시 들리면 판정한다. 해제와 재개도 그때 마저 한다 |
+>
+> `resuming` 은 저절로 갈 로봇이 없으면 `none` 이 되고 `standing` 도 빈다. 다시 켜진
+> 관제는 한 번도 듣지 못한 로봇을 30 초까지 기다린 뒤에 끝낸다.
 
 #### 6.3.2 솔루션 관리 서버 WebSocket 채널
 

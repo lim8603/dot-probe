@@ -36,6 +36,7 @@ pub mod drive_shadow;
 pub mod drive_stall_config;
 pub mod error;
 pub mod estop_latch;
+pub mod estop_live;
 pub mod fleet_core;
 #[cfg(feature = "serve")]
 pub mod fleet_settings;

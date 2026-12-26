@@ -1,13 +1,12 @@
 //! Telling a robot where it stands over conduit, and waiting for its answer off to the side:
 //! the adapter goes on with the robot's other interrupts meanwhile. See ADR-011.
 
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
-
 use probe_fleet_interface::{
     AdapterError, PoseAnswer, PoseGiven, PoseOff, PoseReceipt, PoseRefusal, PoseRefused,
 };
 use uuid::Uuid;
 
+use crate::one_reply::OneReply;
 use crate::pb;
 
 /// The answer of a robot to the last place it was given.
@@ -15,12 +14,7 @@ use crate::pb;
 /// One at a time: a place given takes the place of the one before, whose answer is dropped
 /// should it still come.
 #[derive(Clone, Default)]
-pub struct PoseReplies(Arc<Mutex<Option<Awaited>>>);
-
-struct Awaited {
-    request_id: String,
-    answer: mpsc::Sender<PoseAnswer>,
-}
+pub struct PoseReplies(OneReply<PoseAnswer>);
 
 impl std::fmt::Debug for PoseReplies {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -48,29 +42,12 @@ impl PoseReplies {
             pose_map: Some(given.map.clone()),
             ..pb::InterruptRequest::default()
         };
-        let (answer, answers) = mpsc::channel();
-        // Before it is sent, so that a fast answer finds its place.
-        *self.awaited() = Some(Awaited {
-            request_id: request.request_id.clone(),
-            answer,
-        });
-        publish(&request).inspect_err(|_| *self.awaited() = None)?;
-        Ok(PoseReceipt::due(answers))
+        self.0.send(&request, publish).map(PoseReceipt::due)
     }
 
     /// Hands `ack` on if it answers the place given last, and says whether it does.
     pub(crate) fn deliver(&self, ack: &pb::InterruptAck) -> bool {
-        let answers = |awaited: &mut Awaited| awaited.request_id == ack.request_id;
-        let awaited = self.awaited().take_if(answers);
-        let Some(awaited) = awaited else {
-            return false;
-        };
-        let _ = awaited.answer.send(answer_of(ack));
-        true
-    }
-
-    fn awaited(&self) -> std::sync::MutexGuard<'_, Option<Awaited>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.deliver(ack, answer_of)
     }
 }
 

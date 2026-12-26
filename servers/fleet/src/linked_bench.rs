@@ -49,6 +49,7 @@ use probe_world::{RouteGraph, RouteLink, RouteNode};
 use uuid::Uuid;
 
 use crate::clock;
+use crate::estop_latch::{EstopLatch, Stored, StoredStop};
 use crate::fleet_core::{
     CHARGE_SOC_JUMP_CODE, DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, POSITION_IMPLAUSIBLE_CODE,
     WorldParts,
@@ -72,6 +73,7 @@ mod random;
 mod robot;
 mod scenes;
 mod scenes_by_hand;
+mod scenes_estop;
 mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;
@@ -100,6 +102,9 @@ const PAST_THE_WINDOW: Duration = CLAIM_WINDOW.saturating_add(Duration::from_sec
 /// How long an order may stand still with no alarm about it. Longer than the window
 /// restored work waits for its robot in, which is a wait of its own.
 const STANDS_STILL: Duration = CLAIM_WINDOW.saturating_add(Duration::from_secs(30));
+
+/// How long a started fleet serves before it has read its stored emergency stops.
+const STOPS_READ_AFTER: Duration = Duration::from_secs(3);
 
 /// How long into a tick a run is cut off that is to go while it waits for an answer. All
 /// before that wait takes no time on a paused clock, and the wait is a little longer than
@@ -137,6 +142,25 @@ impl Log {
         let at = clock::since(self.began).as_secs_f64();
         let mut lines = self.lines.lock().expect("the log");
         lines.push(format!("{at:8.2}  {what}"));
+    }
+}
+
+/// What the fleet database would hold of the stops of `latch`.
+fn stored_stops(latch: &EstopLatch) -> Stored {
+    let state = latch.state();
+    let stops = state.stops.iter().map(|stop| StoredStop {
+        id: stop.id,
+        scope: stop.scope,
+        by: stop.by.clone(),
+        cause: stop.cause.clone(),
+        since_ms: stop.since_ms,
+        released: stop.released.clone(),
+    });
+    Stored {
+        stops: stops.collect(),
+        owed: state.owed().collect(),
+        released: state.released.clone(),
+        resumed: state.resumed.clone(),
     }
 }
 
@@ -200,6 +224,8 @@ struct Bench {
     requests: usize,
     /// The held orders a person settled.
     settled: BTreeSet<String>,
+    /// The emergency stops as the fleet database holds them, while no fleet runs.
+    stops: Stored,
     /// By unfinished order: all that shows it move, and since when it is the same with no
     /// alarm about it.
     unmoved: HashMap<String, (String, Instant)>,
@@ -250,6 +276,7 @@ impl Bench {
             asked: BTreeMap::new(),
             requests: 0,
             settled: BTreeSet::new(),
+            stops: Stored::default(),
             unmoved: HashMap::new(),
             may_give_up: false,
             may_accuse: false,
@@ -274,6 +301,10 @@ impl Bench {
             Box::new(AstarRouter::new(RouteGraph::default())),
             Box::new(BasicTrafficManager::new()),
         );
+        let stops_to_read = self.stops != Stored::default();
+        if stops_to_read {
+            fleet.estop_latch().await_stored();
+        }
         fleet.await_handover(Duration::from_secs(30), None);
         let host = QueuedHost::new("mes", HostSystem::Mes);
         self.ledger.connect(&host);
@@ -314,12 +345,21 @@ impl Bench {
         self.fleet().apply_policy(policy);
         self.tick().await;
         self.fleet().begin_service(SOLUTION).expect("serves");
+        if stops_to_read {
+            Box::pin(self.pass(STOPS_READ_AFTER)).await;
+            let stops = std::mem::take(&mut self.stops);
+            let latch = self.fleet().estop_latch();
+            latch.restore(stops);
+            latch.mark_read();
+        }
     }
 
     /// Cuts the fleet run off as a power cut would: nobody is told, and what was on its
     /// way is lost. Between two ticks the ledger holds all the last one decided.
     fn cut_fleet(&mut self) {
         self.log.note("--- the fleet is cut off");
+        let latch = self.fleet().estop_latch();
+        self.stops = stored_stops(&latch);
         self.run = None;
         for held in self.ledger.holds() {
             self.log.note(&format!("the ledger holds {held}"));

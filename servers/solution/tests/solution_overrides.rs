@@ -1252,6 +1252,17 @@ async fn overrides_wait_for_the_fleet_to_take_the_start() {
     .await;
     assert_eq!(status, StatusCode::OK, "stop: {body}");
     assert_eq!(fleet.sessions_of("shutdown"), opened);
+    // The fleet is told who stopped it, the person the audit log has.
+    let who: (String, String) = sqlx::query_as(
+        "SELECT u.id::text, u.role FROM audit_log a JOIN users u ON u.id = a.user_id
+         WHERE a.action = 'solution.stop' AND a.target_id::text = $1",
+    )
+    .bind(&id)
+    .fetch_one(&fx.pool)
+    .await
+    .unwrap();
+    let asked = fleet.stopped_by().pop().flatten().expect("a person");
+    assert_eq!((asked.sub, asked.role), who);
     assert_eq!(
         session_row(&fx, &id).await,
         None,
@@ -1492,7 +1503,7 @@ async fn a_late_stop_reply_leaves_the_next_runs_session() {
     fleet.hold_next_shutdown();
     let pool = fx.pool.clone();
     let stop = tokio::spawn(async move {
-        probe_solution_server::fleet_client::shutdown_fleet(&pool, uuid, false).await
+        probe_solution_server::fleet_client::shutdown_fleet(&pool, uuid, false, None).await
     });
     fleet.shutdown_held().await;
 
@@ -1531,7 +1542,7 @@ async fn a_stop_for_a_solution_running_again_is_not_sent() {
     let uuid: Uuid = id.parse().unwrap();
     let session = session_row(&fx, &id).await;
 
-    let asked = probe_solution_server::solution_stop::ask(&fx.pool, uuid, false, false)
+    let asked = probe_solution_server::solution_stop::ask(&fx.pool, uuid, false, false, None)
         .await
         .expect("nothing to ask");
     assert_eq!(
@@ -1712,7 +1723,7 @@ async fn an_ask_settles_only_the_stop_it_read() {
     };
 
     transition(&fx, uuid, "Running(Live)").await;
-    let asked = ask(&fx.pool, uuid, false, false).await.unwrap();
+    let asked = ask(&fx.pool, uuid, false, false, None).await.unwrap();
     assert_eq!(asked, StopAsked::NotStopping);
     transition(&fx, uuid, "Stopping").await;
     assert!(!settle_asked(&fx.pool, uuid, &asked).await.unwrap());
@@ -1722,7 +1733,7 @@ async fn an_ask_settles_only_the_stop_it_read() {
         "an ask that found it running settles nothing"
     );
 
-    let asked = ask(&fx.pool, uuid, false, false).await.unwrap();
+    let asked = ask(&fx.pool, uuid, false, false, None).await.unwrap();
     assert!(
         matches!(asked, StopAsked::Unasked { .. }),
         "no fleet to ask: {asked:?}"
@@ -1733,7 +1744,7 @@ async fn an_ask_settles_only_the_stop_it_read() {
     assert!(!settle_asked(&fx.pool, uuid, &asked).await.unwrap());
     assert_eq!(state().await, "Stopping", "the newer run's stop is its own");
 
-    let asked = ask(&fx.pool, uuid, false, false).await.unwrap();
+    let asked = ask(&fx.pool, uuid, false, false, None).await.unwrap();
     assert!(settle_asked(&fx.pool, uuid, &asked).await.unwrap());
     assert_eq!(state().await, "Stopped", "the stop it read settles");
 }

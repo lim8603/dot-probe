@@ -61,10 +61,6 @@
     "unreadNoOrders": "The running solutions are not known, so no order can be sent",
     "unreadNoOrdersWhy": "The running solutions are not known, so no order can be sent: {{detail}}",
     "disconnectedNoOrders": "Not connected to the fleet server, so no order can be sent",
-    "estopLatched": "The fleet is holding its emergency stop, so no work is assigned or resumed. An administrator releases it.",
-    "estopRelease": "Release emergency stop",
-    "estopReleaseLine": "Ends the fleet's hold on its emergency stop. Assigning and resuming start again. A robot whose own emergency stop is set moves only once it is released at the vehicle.",
-    "estopReleaseFailed": "Could not release — {{reason}}",
     "switching": "Connecting to the {{name}} fleet…",
     "fleetSilent": "Fleet server not answering · {{s}} s",
     "consoleUnknown": "Could not read where the {{name}} fleet is",
@@ -179,7 +175,7 @@
       "VDA5050_MAP_NOT_ENABLED": "The robot does not have the fleet's current map ({{map}}) switched on, so it is given no work — load the map on the robot or switch it on",
       "VDA5050_CANCEL_UNANSWERED": "The robot was told to give up its order and has not said it did. The fleet goes on telling it — check the robot",
       "VDA5050_EMERGENCY_STOPPED": "The robot stands in an emergency stop — release it at the robot once it is safe",
-      "VDA5050_STOPPED_BY_PAUSE": "The fleet's emergency stop paused this robot, which cannot be put into an emergency stop from here — once it is safe, end the pause at the robot",
+      "VDA5050_STOPPED_BY_PAUSE": "The fleet's emergency stop paused this robot, which takes no emergency stop command — once it is safe, release the emergency stop at the fleet and resume all, and it goes on",
       "VDA5050_STOP_NOT_TAKEN": "The robot has not taken the fleet's emergency stop and may still be driving — stop it at the robot. The fleet goes on asking",
       "VDA5050_PAUSE_NOT_ENDED": "Traffic told the robot to go, but it has not left its pause — end the pause at the robot, or check that it takes stopPause",
       "VDA5050_PAUSED_AT_ROBOT": "The robot stands in a pause that only a person can end. Someone may have paused it at the robot, or it was paused while the fleet could not hear it — once it is safe, end the pause at the robot",
@@ -965,6 +961,64 @@
       "unsaid": "No reason given"
     }
   },
+  "estopStatus": {
+    "stage": {
+      "engaged": "Emergency stop",
+      "robots": "Emergency stop · {{count}} robot(s)",
+      "released": "Released · not resumed",
+      "resuming": "Resuming · {{count}} stopped",
+      "unread": "Emergency stop not read"
+    },
+    "unreadWhy": "The fleet has not read its stored emergency stops yet. No work is assigned or resumed until it has",
+    "release": "Release emergency stop",
+    "releaseOne": "Release",
+    "releasedAct": "Released",
+    "resumedAct": "Resumed",
+    "releaseAll": "Release all",
+    "resume": "Resume all",
+    "nothingToRelease": "Already released",
+    "releaseFirst": "Release first",
+    "releaseLine": "Releasing alone moves no robot. Press “Resume all” next.",
+    "resumeLine": "Each robot sets off when it finds it safe. Is nobody beside a robot?",
+    "resumeExcept": "{{count}} robot(s) with an emergency stop of their own stay stopped.",
+    "byAdministrator": "Administrators only",
+    "failed": "Not sent · {{reason}}",
+    "wholeFleet": "All robots",
+    "stopRobot": "Emergency stop",
+    "stopFailed": "Not sent · press the button on the robot ({{reason}})",
+    "alreadyStopped": "Already stopped",
+    "rewindBlocked": "Not available during rewind",
+    "actor": {
+      "person": "person",
+      "robot": "robot",
+      "equipment": "equipment",
+      "unknown": "unknown"
+    },
+    "cause": {
+      "immediate_stop": "Solution stopped at once",
+      "robot_emergency_stop": "Robot emergency stop",
+      "robot_stopped_by_person": "One robot stopped",
+      "unknown": "Unknown cause"
+    },
+    "group": {
+      "go": "On site {{count}}",
+      "itself": "Resumes by itself {{count}}",
+      "offline": "Offline {{count}}"
+    },
+    "reason": {
+      "not_automatic": "Not automatic",
+      "paused_at_robot": "Paused at robot",
+      "estop_input": "Emergency stop button",
+      "hw_protective": "HW protection",
+      "fault": "Fault",
+      "release_refused": "Release refused",
+      "field_occupied": "Protective field",
+      "traffic": "Traffic",
+      "start_warning": "Start warning",
+      "offline": "Offline",
+      "unsaid": "Unknown"
+    }
+  },
   "estop": {
     "Manual": "Release at the vehicle",
     "Remote": "Remote release"
@@ -1009,6 +1063,9 @@
     "AlarmRaised": "Alarm raised",
     "AlarmNoted": "Event noted",
     "AlarmCleared": "Alarm cleared",
+    "EstopEngaged": "Emergency stop",
+    "EstopReleased": "Emergency stop released",
+    "EstopResumed": "All robots resumed",
     "ChargingStarted": "Charging started",
     "ChargingCompleted": "Charging completed",
     "WorldStateChanged": "World state changed",
@@ -1547,7 +1604,10 @@
       "standby": "A standby fleet takes no orders — send it to the active fleet",
       "starting": "The fleet is starting and waits for its solution's handover — send it again shortly",
       "stopping": "The fleet is stopping — send it again once it is back up",
-      "no_estop_latched": "No emergency stop is latched, so there is nothing to release",
+      "no_estop_latched": "There is no emergency stop to release — check whether that was done already",
+      "estop_not_released": "An emergency stop is still in force — release it first",
+      "no_estop_released": "No robot waits to be resumed — check whether that was done already",
+      "estop_unread": "The fleet has not read its stored emergency stops yet — press again in a moment",
       "mission_not_held": "The mission is not on hold — it has already been dealt with. Check the list again",
       "mission_not_resumable": "The order is not wanted any more, so it cannot be resumed — settle it by saying where the payload is",
       "mission_not_redirectable": "The work left is not a single drive, so it cannot be sent elsewhere — settle it instead",

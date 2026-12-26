@@ -19,6 +19,7 @@ import type {
   Robot,
   ZoneLive,
 } from './fleetTypes';
+import type { EstopLive } from './estop';
 import { loggedOut } from '../auth/authSlice';
 import { robotFromLive } from './fleetTypes';
 import {
@@ -304,6 +305,11 @@ export interface FleetState {
    * resolved alarm leaves with the next frame.
    */
   alarms: AlarmLive[];
+  /**
+   * The fleet's emergency stops, replaced every frame; `null` = its stored ones are not read yet,
+   * `undefined` = the fleet does not send them.
+   */
+  estop: EstopLive | null | undefined;
   /** Alarms the operator has not read yet (chip badge). */
   unreadAlarms: number;
   /**
@@ -359,6 +365,7 @@ const initialState: FleetState = {
   zones: [],
   chargers: [],
   alarms: [],
+  estop: undefined,
   opsMore: initialOpsMore,
   rewind: initialRewind,
   unreadAlarms: 0,
@@ -445,12 +452,13 @@ const fleetSlice = createSlice({
 
       // Lists are state the server resends whole every frame; an unchanged one keeps its array.
       if (Array.isArray(missions) && !sameJson(base.missions, missions)) state.missions = missions;
-      const { orders, zones, chargers, alarms } = action.payload;
+      const { orders, zones, chargers, alarms, estop } = action.payload;
       if (Array.isArray(orders) && !sameJson(base.orders, orders)) state.orders = orders;
       if (Array.isArray(zones) && !sameJson(base.zones, zones)) state.zones = zones;
       if (Array.isArray(chargers) && !sameJson(base.chargers, chargers)) state.chargers = chargers;
       // Standing active alarms: state the frame resends whole, not events.
       if (Array.isArray(alarms) && !sameJson(base.alarms, alarms)) state.alarms = alarms;
+      if (!sameJson(base.estop, estop)) state.estop = estop;
 
       if (Array.isArray(events) && events.length > 0) {
         // A live event has only its run's sim clock, which restarts with each fleet run and runs

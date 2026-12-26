@@ -162,6 +162,43 @@ pub enum ProbeEvent {
         source: String,
         alarm_code: String,
     },
+    /// An emergency stop was set from the fleet, on all its robots or on one. See ADR-088.
+    EstopEngaged {
+        envelope: EventEnvelope,
+        stop_id: String,
+        /// `fleet` or `robot`.
+        scope: String,
+        /// The one robot it stops.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        robot_id: Option<String>,
+        /// `immediate_stop`, `robot_stopped_by_person`, `robot_emergency_stop` or `unknown`.
+        cause: String,
+        /// What set it: `person`, `robot`, `equipment` or `unknown`.
+        actor: String,
+        /// User id of the person.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    /// A person released one emergency stop. Its robots stand on until the resume.
+    EstopReleased {
+        envelope: EventEnvelope,
+        stop_id: String,
+        scope: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        robot_id: Option<String>,
+        /// User id of the person.
+        by: String,
+        role: String,
+    },
+    /// A person let the robots of every released stop go on.
+    EstopResumed {
+        envelope: EventEnvelope,
+        /// User id of the person.
+        by: String,
+        role: String,
+    },
 
     // ── Energy / Charging (ADR-015) ──────────────────────────────
     /// A robot began drawing power at a charge station (fleet energy policy
@@ -249,6 +286,9 @@ impl ProbeEvent {
             | Self::ZoneEntryDenied { envelope, .. }
             | Self::AlarmRaised { envelope, .. }
             | Self::AlarmCleared { envelope, .. }
+            | Self::EstopEngaged { envelope, .. }
+            | Self::EstopReleased { envelope, .. }
+            | Self::EstopResumed { envelope, .. }
             | Self::ChargingStarted { envelope, .. }
             | Self::ChargingCompleted { envelope, .. }
             | Self::WorldStateChanged { envelope, .. }
@@ -294,6 +334,9 @@ impl ProbeEvent {
             | Self::ZoneEntryDenied { .. }
             | Self::AlarmRaised { .. }
             | Self::AlarmCleared { .. }
+            | Self::EstopEngaged { .. }
+            | Self::EstopReleased { .. }
+            | Self::EstopResumed { .. }
             | Self::ChargingStarted { .. }
             | Self::ChargingCompleted { .. }
             | Self::WorldStateChanged { .. } => false,
@@ -332,6 +375,9 @@ impl ProbeEvent {
             Self::ZoneEntryDenied { .. } => "ZoneEntryDenied",
             Self::AlarmRaised { .. } => "AlarmRaised",
             Self::AlarmCleared { .. } => "AlarmCleared",
+            Self::EstopEngaged { .. } => "EstopEngaged",
+            Self::EstopReleased { .. } => "EstopReleased",
+            Self::EstopResumed { .. } => "EstopResumed",
             Self::ChargingStarted { .. } => "ChargingStarted",
             Self::ChargingCompleted { .. } => "ChargingCompleted",
             Self::WorldStateChanged { .. } => "WorldStateChanged",
@@ -465,6 +511,29 @@ mod tests {
                 source: "R1".into(),
                 alarm_code: "battery_low".into(),
             },
+            ProbeEvent::EstopEngaged {
+                envelope: env(),
+                stop_id: "s".into(),
+                scope: "robot".into(),
+                robot_id: Some("R1".into()),
+                cause: "robot_stopped_by_person".into(),
+                actor: "person".into(),
+                by: Some("u".into()),
+                role: Some("Operator".into()),
+            },
+            ProbeEvent::EstopReleased {
+                envelope: env(),
+                stop_id: "s".into(),
+                scope: "fleet".into(),
+                robot_id: None,
+                by: "u".into(),
+                role: "Administrator".into(),
+            },
+            ProbeEvent::EstopResumed {
+                envelope: env(),
+                by: "u".into(),
+                role: "Administrator".into(),
+            },
             ProbeEvent::ChargingStarted {
                 envelope: env(),
                 robot_id: "R1".into(),
@@ -505,7 +574,7 @@ mod tests {
                 robot_id: Some("R1".into()),
             },
         ];
-        assert_eq!(events.len(), 23, "should cover all 23 variants");
+        assert_eq!(events.len(), 26, "should cover all 26 variants");
         for event in &events {
             let json = serde_json::to_string(event).unwrap();
             let parsed: ProbeEvent = serde_json::from_str(&json).unwrap();
@@ -615,6 +684,29 @@ mod tests {
                 envelope: env(),
                 source: "r".into(),
                 alarm_code: "a".into(),
+            },
+            ProbeEvent::EstopEngaged {
+                envelope: env(),
+                stop_id: "s".into(),
+                scope: "robot".into(),
+                robot_id: Some("r".into()),
+                cause: "robot_stopped_by_person".into(),
+                actor: "person".into(),
+                by: Some("u".into()),
+                role: Some("Operator".into()),
+            },
+            ProbeEvent::EstopReleased {
+                envelope: env(),
+                stop_id: "s".into(),
+                scope: "fleet".into(),
+                robot_id: None,
+                by: "u".into(),
+                role: "Administrator".into(),
+            },
+            ProbeEvent::EstopResumed {
+                envelope: env(),
+                by: "u".into(),
+                role: "Administrator".into(),
             },
             ProbeEvent::ChargingStarted {
                 envelope: env(),
