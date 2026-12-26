@@ -639,9 +639,9 @@ pub fn whole_link(graph: &RouteGraph, route: &[String], i: usize) -> Option<Plac
 /// reads only the robots on the links the table pairs with its own.
 pub type LinkIndex<K> = HashMap<LinkKey, Vec<(K, Place, Option<usize>)>>;
 
-/// `places` of robots, each with its outline, by link.
+/// `places` of robots, each with its outline, by link and there by robot.
 #[must_use]
-pub fn index_places<'a, K: Copy + 'a>(
+pub fn index_places<'a, K: Copy + Ord + 'a>(
     places: impl IntoIterator<Item = (K, Option<usize>, &'a [Place])>,
 ) -> LinkIndex<K> {
     let mut index: LinkIndex<K> = HashMap::new();
@@ -652,6 +652,9 @@ pub fn index_places<'a, K: Copy + 'a>(
                 .or_default()
                 .push((k, place.clone(), outline));
         }
+    }
+    for on_link in index.values_mut() {
+        on_link.sort_by_key(|(k, ..)| *k);
     }
     index
 }
@@ -810,6 +813,12 @@ mod tests {
         ];
         let index = index_places(bodies.iter().map(|(k, p)| (*k, None, p.as_slice())));
         assert_eq!(on_the_way(&graph, &here, 0, &index, |_| 1.5), [1, 2]);
+        let otherwise = bodies.iter().rev();
+        let otherwise = index_places(otherwise.map(|(k, p)| (*k, None, p.as_slice())));
+        assert_eq!(
+            otherwise, index,
+            "whichever way the robots are gone through"
+        );
     }
 
     /// Carriers side by side 1.5 m apart meet; 1.7 m apart, or 5 m along
