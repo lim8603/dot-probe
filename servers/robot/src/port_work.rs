@@ -94,13 +94,13 @@ use probe_handshake::{
 };
 use probe_math::angle::delta_theta;
 use probe_robot::alarm::PioRun;
+use probe_robot::path_follower::NODE_PRECISE_M;
 use probe_robot::runtime::RuntimeEvent;
 use probe_robot::self_check::{CheckItem, CheckOccasion, CheckStep, SelfCheck, StepState};
 use probe_robot::steer_check::{SteerOutcome, SteerUnconfirmed};
 use probe_robot::types::{Attitude, KinematicsModel, Leg, Pose, TransferSide, Waypoint};
 use probe_robot::{
-    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotModeState, RobotRunState,
-    WorkStage,
+    ActiveAlarms, AlarmCode, AlarmTable, LegTuning, PathFollower, RobotRunState, WorkStage,
 };
 use probe_runtime::attachment_runtime::{Answered, AttachmentCommand, AttachmentEnds};
 use probe_runtime::config::ForkSection;
@@ -526,6 +526,9 @@ pub struct PortWork {
     docked: bool,
     /// See [`PortWork::on_dock`].
     on_dock: bool,
+    /// People had the robot, or it did not know its place, since it last set off by
+    /// itself: it may stand elsewhere in the dock than its drives left it, or out of it.
+    handled: bool,
     /// The PIO module's read count and when it last moved.
     reads: (u64, u64),
     events: Vec<Event>,
@@ -677,6 +680,7 @@ impl PortWork {
             transfer: None,
             docked: in_place,
             on_dock: in_place,
+            handled: false,
             reads: (0, now_ms),
             events: Vec::new(),
             charge: step.direction.is_none().then(ChargeWatch::default),
@@ -975,6 +979,7 @@ impl PortWork {
 
     /// What the executor hears this cycle, from what the robot senses.
     fn inputs(&mut self, sensed: &Sensed<'_>) -> Inputs {
+        self.handled |= self.on_dock && mode_of(&sensed.duty) != Mode::Automatic;
         Inputs {
             now_ms: sensed.now_ms,
             pio: self.pio(sensed.pio, sensed.now_ms),
@@ -993,8 +998,9 @@ impl PortWork {
                 .fork
                 .as_ref()
                 .is_none_or(|fork| fork.at(sensed.lift_mm, fork.work_mm)),
+            docked: !self.handled || self.stands_docked(sensed.pose),
             full_stop: !sensed.duty.fault.is_clear(),
-            mode: mode_of(sensed.duty.mode),
+            mode: mode_of(&sensed.duty),
             charge_contactor: sensed.charge_contactor,
         }
     }
@@ -1139,7 +1145,12 @@ impl PortWork {
                     // that found no payload for the robot back at the entry node: done
                     // once the handshake ends there, never while the robot stands in it.
                     commands.settle_timeouts = (self.timed_out || absent) && !self.on_dock;
-                    commands.halted_in_dock = self.timed_out && self.on_dock;
+                    // Nor does a robot whose drive out failed stand there unsaid.
+                    let stuck = self.drive.is_some_and(|drive| {
+                        drive.to == DriveTo::EntryNode
+                            && matches!(drive.progress, Progress::Failed(_))
+                    });
+                    commands.halted_in_dock = self.on_dock && (self.timed_out || stuck);
                 }
                 Event::StepEntered(_) => {}
             }
@@ -1326,13 +1337,35 @@ impl PortWork {
             Verdict::Go if sensed.left => {
                 self.drive = Some(unmoved(Progress::Failed(ActionFailure::Blocked)));
             }
+            // Nor does it drive out from where people left it off the way out: that is
+            // across the floor, or aslant along the equipment. Left where the way out
+            // ends, it is out.
+            Verdict::Go
+                if to == DriveTo::EntryNode
+                    && self.handled
+                    && mode_of(&sensed.duty) == Mode::Automatic
+                    && self.way.stands_on_way_out(sensed.pose) != Some(true) =>
+            {
+                let out = self.way.stands_on_way_out(sensed.pose).is_none();
+                self.drive = Some(unmoved(if out {
+                    Progress::Done
+                } else {
+                    Progress::Failed(ActionFailure::Blocked)
+                }));
+                if out {
+                    (self.on_dock, self.docked, self.way.in_place) = (false, false, false);
+                    self.began = (sensed.pose.x, sensed.pose.y);
+                } else {
+                    commands.moved_off_way = true;
+                }
+            }
             // Sent in from where a person left it, the robot would come into the
             // equipment aslant. Nothing has moved: the work is to be begun anew once
             // it stands at the entry node again.
             Verdict::Go
                 if to == DriveTo::Dock
                     && !self.on_dock
-                    && sensed.duty.mode.is_automatic()
+                    && mode_of(&sensed.duty) == Mode::Automatic
                     && (sensed.pose.x - self.began.0).hypot(sensed.pose.y - self.began.1)
                         > self.way.near_entry_m =>
             {
@@ -1341,7 +1374,7 @@ impl PortWork {
             }
             // It waits, but the drive before is given up now: left in the runtime, that
             // one would go on as the switch turns back.
-            Verdict::Go if !sensed.duty.mode.is_automatic() => {
+            Verdict::Go if mode_of(&sensed.duty) != Mode::Automatic => {
                 if let Some(before) = self.drive.take_if(|drive| drive.order != order) {
                     commands.cancel_navigation |= before.may_run;
                 }
@@ -1468,6 +1501,7 @@ impl PortWork {
     /// robot turns, if at all, there and not in the equipment ([`Way`]).
     fn start_drive(&mut self, order: u32, to: DriveTo, now: u64) -> (Uuid, Vec<Waypoint>) {
         let path = Uuid::new_v4();
+        self.handled = false;
         if to == DriveTo::EntryNode {
             self.docked = false;
             self.way.in_place = false;
@@ -1525,6 +1559,15 @@ impl PortWork {
             }
             _ => self.docked.then_some(WorkStage::Transfer),
         }
+    }
+
+    /// Whether `pose` is one a docking ends on, for a robot people may have moved since:
+    /// within the docking tolerance, and as near the line as a precise drive goes on from.
+    fn stands_docked(&self, pose: Pose) -> bool {
+        let dock = self.way.dock;
+        within(pose, dock, self.tolerance)
+            && (pose.x - dock.x).hypot(pose.y - dock.y) <= NODE_PRECISE_M
+            && delta_theta(pose.theta, dock.theta).abs() <= self.way.depart_rad
     }
 
     fn goal(&self, to: DriveTo) -> Pose {
@@ -2086,6 +2129,8 @@ struct Way {
     /// How far from where it stood the robot still stands in front of the dock, m: the
     /// entry node's arrival distance.
     near_entry_m: f64,
+    /// The largest heading error a drive sets off with in the dock, rad.
+    depart_rad: f64,
     /// The robot stands docked at the charger it charges at, as after a restart
     /// there or a charge people stopped: the drive in is done where it stands,
     /// until the robot first drives out.
@@ -2126,8 +2171,29 @@ impl Way {
             out: held(&dock.out),
             near_m: dock.into.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
             near_entry_m: dock.out.arrival_m.unwrap_or(DEFAULT_NODE_ARRIVAL_RADIUS_M),
+            depart_rad: model.tuning.depart_rad,
             in_place,
         })
+    }
+
+    /// Whether a robot people left at `at` stands on the way out of the dock, on its line
+    /// between the two nodes and headed as it is driven; `None` where the way out ends,
+    /// within the entry node's arrival distance.
+    fn stands_on_way_out(&self, at: Pose) -> Option<bool> {
+        let (from, to) = (self.undock, self.dock);
+        if (at.x - from.x).hypot(at.y - from.y) <= self.near_entry_m {
+            return None;
+        }
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let length = dx.hypot(dy).max(f64::EPSILON);
+        let (ox, oy) = (at.x - from.x, at.y - from.y);
+        let ahead = (ox * dx + oy * dy) / length;
+        let aside = (ox * dy - oy * dx).abs() / length;
+        Some(
+            (0.0..=length + NODE_PRECISE_M).contains(&ahead)
+                && aside <= NODE_PRECISE_M
+                && delta_theta(at.theta, from.theta).abs() <= self.depart_rad,
+        )
     }
 }
 
@@ -2210,12 +2276,14 @@ fn approach(dock: &Dock, at: Pose, model: &DockingModel) -> Option<Waypoint> {
     })
 }
 
-/// Who moves the robot in `mode`, for the handshake executor.
-pub(crate) const fn mode_of(mode: RobotModeState) -> Mode {
-    if mode.is_automatic() {
-        Mode::Automatic
-    } else if mode.is_taken_over() {
+/// Who moves the robot, for the handshake executor. A robot on automatic that does not know
+/// its place is nobody's to drive: what waits for automatic waits for its place too, its
+/// step's time standing still.
+pub(crate) const fn mode_of(duty: &DutySample) -> Mode {
+    if duty.mode.is_taken_over() {
         Mode::People
+    } else if duty.mode.is_automatic() && duty.localized {
+        Mode::Automatic
     } else {
         Mode::Unknown
     }

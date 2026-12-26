@@ -326,6 +326,7 @@ impl SimRobot {
             duty: DutySample {
                 run: RobotRunState::Idle,
                 mode: probe_robot::RobotModeState::Automatic,
+                localized: true,
                 ..DutySample::START
             },
             loaded,

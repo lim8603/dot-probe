@@ -96,6 +96,7 @@ fn run(direction: TransferDirection, retries: u8, script: Script) -> Run {
             drive,
             transfer: transfer.map(|(r, _)| r),
             device_at_goal: true,
+            docked: true,
             full_stop: false,
             mode: Mode::Automatic,
             charge_contactor: None,

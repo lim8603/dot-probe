@@ -66,7 +66,7 @@ use super::{
 };
 use crate::bundle_fetch;
 use crate::dock_marker::DockMarker;
-use crate::door_work::{self, DoorRobot, Passed};
+use crate::door_work::{self, DoorRobot, Passed, Stands, in_the_way};
 use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
@@ -1540,7 +1540,7 @@ impl Seat {
             self.report();
             let on_task = || lock(&self.link).on(run);
             let before = *place;
-            let away = || self.is_away(before);
+            let stands = || before.stands(self.feed.motion.borrow().pose, &leg.through);
             let robot = DoorRobot {
                 control: self.feed.control.clone(),
                 duty: &self.feed.duty,
@@ -1548,7 +1548,7 @@ impl Seat {
                 pio: handle,
                 call_off: &call_off,
                 on_task: &on_task,
-                away: &away,
+                stands: &stands,
             };
             let ended = door_work::run(robot, &leg.door, leg.through.clone(), path).await;
             drop(pio);
@@ -1936,6 +1936,21 @@ impl Place {
             x: pose.x,
             y: pose.y,
             within: probe_world::DEFAULT_NODE_ARRIVAL_RADIUS_M,
+        }
+    }
+
+    /// Where a robot at `pose` stands that waits here for a door it passes along `through`.
+    fn stands(
+        self,
+        pose: probe_robot::types::Pose,
+        through: &[probe_robot::types::Waypoint],
+    ) -> Stands {
+        if !self.is_far_from(pose) {
+            Stands::InFront
+        } else if in_the_way((pose.x, pose.y), (self.x, self.y), self.within, through) {
+            Stands::InTheWay
+        } else {
+            Stands::Elsewhere
         }
     }
 

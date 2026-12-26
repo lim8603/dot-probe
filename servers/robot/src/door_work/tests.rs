@@ -10,7 +10,7 @@ use probe_runtime::pio_binding::PioHeard;
 use probe_world::protocol::PinnedProtocol;
 use uuid::Uuid;
 
-use super::{CYCLE_MS, DoorCommands, DoorSensed, DoorWork};
+use super::{CYCLE_MS, DoorCommands, DoorSensed, DoorWork, Stands, in_the_way};
 
 // Robot → door, as the standard door maps them.
 const VALID: u8 = 1 << 0;
@@ -57,11 +57,13 @@ struct Bench {
     dropped: Vec<Uuid>,
     stopped: Vec<(Uuid, RobotFaultState)>,
     left: bool,
-    away: bool,
+    stands: Stands,
     sent: Vec<Vec<Waypoint>>,
     seen: Vec<DoorCommands>,
     /// The PIO module never writes the lines the work declares.
     stale: bool,
+    /// The runtime refuses every path, as one under a stop does.
+    refuses: bool,
     /// The PIO module's device thread lags while this is set: the work hears the
     /// first sample read since, `frozen`, again and again, its read count standing.
     freeze: bool,
@@ -83,6 +85,7 @@ impl Bench {
             lines: 0,
             duty: DutySample {
                 mode: RobotModeState::Automatic,
+                localized: true,
                 ..DutySample::START
             },
             driving: None,
@@ -90,10 +93,11 @@ impl Bench {
             dropped: Vec::new(),
             stopped: Vec::new(),
             left: false,
-            away: false,
+            stands: Stands::InFront,
             sent: Vec::new(),
             seen: Vec::new(),
             stale: false,
+            refuses: false,
             freeze: false,
             frozen: None,
             take_up_ms: 0,
@@ -124,7 +128,7 @@ impl Bench {
             dropped: &self.dropped,
             stopped: &self.stopped,
             left: self.left,
-            away: self.away,
+            stands: self.stands,
         };
         let commands = work.cycle(&sensed);
         self.completed.clear();
@@ -143,7 +147,7 @@ impl Bench {
             && self.now >= at
         {
             self.taking_up = None;
-            if self.duty.mode.is_automatic() {
+            if self.duty.mode.is_automatic() && !self.refuses {
                 self.driving = Some((path, 100));
                 self.duty.task = Some(path);
                 self.duty.path = Some((path, 1));
@@ -363,7 +367,7 @@ fn a_robot_moved_from_in_front_of_the_door_is_not_sent_through() {
     let mut bench = Bench::new(None);
     bench.cycle(&mut work);
     bench.duty.mode = RobotModeState::Manual;
-    bench.away = true;
+    bench.stands = Stands::Elsewhere;
     for _ in 0..500 {
         assert!(
             bench.cycle(&mut work).finished.is_none(),
@@ -634,4 +638,100 @@ fn a_door_left_open_is_reported_past_it() {
     assert!(end.settle_timeouts);
     assert!(!end.halted_in_door);
     assert_eq!(end.pio.lines, 0);
+}
+
+/// A robot a person left between the nodes before and past the door may stand in it: the
+/// door is held open over it and the run ends there for people, whether the robot is back
+/// on automatic there or the fleet calls the pass off meanwhile.
+#[test]
+fn a_robot_left_in_the_doorway_keeps_the_door_open() {
+    for called_off in [false, true] {
+        let mut work = start();
+        let mut bench = Bench::new(None);
+        bench.cycle(&mut work);
+        bench.duty.mode = RobotModeState::Manual;
+        for _ in 0..3_000 {
+            assert!(bench.cycle(&mut work).finished.is_none());
+        }
+        assert!(bench.door.is_open() && bench.lines & HOLD == HOLD);
+        bench.stands = Stands::InTheWay;
+        for _ in 0..500 {
+            assert!(bench.cycle(&mut work).finished.is_none());
+        }
+        assert!(bench.door.is_open(), "the person has the robot in it");
+
+        if called_off {
+            work.call_off();
+        } else {
+            bench.duty.mode = RobotModeState::Automatic;
+        }
+        let end = bench.run_until(&mut work, |_| false);
+        assert!(end.halted_in_door, "{called_off}: says why it stands");
+        let failure = end.finished.unwrap().unwrap_err();
+        assert_eq!(failure.place, DoorPlace::Inside, "{called_off}");
+        assert!(!work.turned_back() && bench.sent.is_empty());
+        assert!(bench.door.is_open(), "{called_off}: shut over the robot");
+        assert_eq!(bench.lines & HOLD, HOLD, "{called_off}");
+    }
+}
+
+/// A robot that does not know its place is not taken for moved: the door waits for it to
+/// find itself, and it drives through from where it stood all along.
+#[test]
+fn a_robot_that_lost_its_place_is_not_taken_for_moved() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.cycle(&mut work);
+    bench.duty.localized = false;
+    bench.stands = Stands::Elsewhere;
+    for _ in 0..3_000 {
+        let waiting = bench.cycle(&mut work);
+        assert!(waiting.finished.is_none() && waiting.navigate.is_none());
+    }
+    bench.duty.localized = true;
+    bench.stands = Stands::InFront;
+    let end = bench.run_until(&mut work, |_| false);
+    assert_eq!(end.finished, Some(Ok(())));
+    assert!(!work.turned_back());
+    assert_eq!(bench.sent, vec![through()]);
+}
+
+/// Where a robot stands against the way through a door, by the way's nearest point.
+#[test]
+fn a_robot_is_in_the_way_between_the_nodes_and_near_the_line() {
+    let way = [Waypoint::new(2.0, 0.0), Waypoint::new(4.0, 0.0)];
+    let at = |x, y| in_the_way((x, y), (0.0, 0.0), 0.2, &way);
+    for inside in [(0.3, 0.0), (1.0, 0.5), (2.0, 1.9), (3.9, 0.0)] {
+        assert!(at(inside.0, inside.1), "{inside:?}");
+    }
+    for clear in [(0.1, 0.0), (-0.5, 0.0), (4.3, 0.0), (2.0, 2.5), (-1.0, 1.0)] {
+        assert!(!at(clear.0, clear.1), "{clear:?}");
+    }
+}
+
+/// The robot's fault may show an emergency stop long after the event of it on a busy host:
+/// the path sent again meanwhile is refused, which is no failure of the pass.
+#[test]
+fn a_fault_that_shows_late_does_not_fail_the_pass() {
+    let mut work = start();
+    let mut bench = Bench::new(None);
+    bench.run_until(&mut work, |c| c.navigate.is_some());
+    for _ in 0..5 {
+        bench.cycle(&mut work);
+    }
+    let (path, _) = bench.driving.take().unwrap();
+    bench.duty.task = None;
+    bench.stopped.push((path, RobotFaultState::EmergencyStop));
+    bench.refuses = true;
+    for _ in 0..50 {
+        assert_eq!(bench.cycle(&mut work).finished, None, "a second late");
+    }
+    bench.duty.fault = RobotFaultState::EmergencyStop;
+    for _ in 0..50 {
+        assert_eq!(bench.cycle(&mut work).finished, None);
+    }
+    bench.duty.fault = RobotFaultState::None;
+    bench.refuses = false;
+    let end = bench.run_until(&mut work, |_| false);
+    assert_eq!(end.finished, Some(Ok(())));
 }

@@ -291,6 +291,10 @@ pub enum Mode {
 
 /// What the robot knows on one cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact the robot senses"
+)]
 pub struct Inputs {
     /// Monotonic time, in ms.
     pub now_ms: u64,
@@ -314,6 +318,9 @@ pub struct Inputs {
     /// height sensor tells; `true` for a device with nothing to read. Asked where a
     /// person moved the payload, the device having reported nothing.
     pub device_at_goal: bool,
+    /// The robot stands where a docking leaves it, as far as anything tells: `false` for
+    /// one people moved since. Asked before the payload may move.
+    pub docked: bool,
     /// The robot is stopped until a person clears it: in an emergency stop, or for a
     /// critical fault.
     pub full_stop: bool,
@@ -504,6 +511,8 @@ enum Ask {
     MovedOff,
     /// Call a door run off.
     CallOff,
+    /// The robot stands in the door's way before its pass.
+    InTheDoor,
 }
 
 /// Whether a charge is ending early, and how it ends.
@@ -746,6 +755,16 @@ impl Executor {
         }
     }
 
+    /// Ends a door run whose robot stands in the door though it never drove in: people
+    /// left it there. The run halts for people with its lines as they are, or the door
+    /// would shut on the robot. Changes nothing once the pass is ordered, nor in a run
+    /// that passes no door.
+    pub fn halt_in_door(&mut self) {
+        if self.plan.pass_index().is_some() {
+            self.asked = Some(Ask::InTheDoor);
+        }
+    }
+
     /// What the robot does in step `number`, as [`Event::StepEntered`] numbers it,
     /// on the branch the run has taken; `None` for a step with no action or one
     /// the plan does not have.
@@ -839,6 +858,10 @@ impl Executor {
                 false
             }
             Some(Ask::CallOff) => self.take_call_off(inputs, seen, events),
+            Some(Ask::InTheDoor) => {
+                self.take_in_door(inputs, seen, events);
+                false
+            }
             None => false,
         };
         // A step entered on a call-off shows its lines before it reads an answer:
@@ -1429,12 +1452,15 @@ impl Executor {
         if !ready {
             return;
         }
-        // The step after the docking may have the equipment move the payload.
-        if step.action == Some(StepAction::Dock)
-            && self.plan.direction.is_some()
-            && !self.may_drive(inputs)
-        {
-            return;
+        // The step after the docking may have the equipment move the payload. Whoever
+        // had the robot meanwhile may have moved it off where it docked.
+        if step.action == Some(StepAction::Dock) && self.plan.direction.is_some() {
+            if !self.may_drive(inputs) {
+                return;
+            }
+            if !inputs.docked {
+                return self.fail(inputs, seen, index, Cause::PoseTolerance, events);
+            }
         }
 
         let next = index + 1;
@@ -1581,6 +1607,23 @@ impl Executor {
             _ => {}
         }
         false
+    }
+
+    /// Takes up the robot standing in the door before its pass. See
+    /// [`Executor::halt_in_door`].
+    fn take_in_door(&mut self, inputs: &Inputs, seen: Seen, events: &mut Vec<Event>) {
+        let pass = self.plan.pass_index().unwrap_or_default();
+        let index = match self.state {
+            State::Run { index, acted, .. } if index > pass || (index == pass && acted) => return,
+            State::Run { index, .. } => index,
+            State::Halted | State::Finished => return,
+            _ => 0,
+        };
+        let failure = Failure {
+            phase: Phase::During,
+            ..self.failure(inputs, seen, index, Cause::RobotAction)
+        };
+        self.halt(failure, events);
     }
 
     /// Drives back to the entry node, if the robot may stand away from it, and

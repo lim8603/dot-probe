@@ -526,6 +526,7 @@ mod tests {
                     drive,
                     transfer: None,
                     device_at_goal: true,
+                    docked: true,
                     full_stop: false,
                     mode: probe_handshake::Mode::Automatic,
                     charge_contactor: Some(self.charge_closed()),
