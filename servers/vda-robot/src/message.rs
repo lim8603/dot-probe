@@ -417,6 +417,7 @@ pub enum ErrorLevel {
     Warning,
     Urgent,
     Critical,
+    Fatal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
