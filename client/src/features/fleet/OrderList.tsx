@@ -5,9 +5,12 @@ import { useTranslation } from 'react-i18next';
 import { Schedule as ClockIcon } from '../../components/icons';
 import EmptyState from '../../components/EmptyState';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import { formatDateTime } from '../../lib/dateFormat';
 import { fs } from '../../theme/tokens';
+import { localShort } from './fleetRewind';
 import type { OrderLive } from './fleetTypes';
 import { PRIORITY_LEVELS, priorityLevel, type PriorityLevel } from './orderPriority';
+import { cancelRefusedWhy, drawsAlike } from './orderRow';
 
 export interface OrderListProps {
   /** Open orders to list, in the order to show them. */
@@ -51,19 +54,6 @@ export default function OrderList({ orders, waiting, onChangePriority, blockedRe
   );
 }
 
-/** Whether two frames draw one order's row alike; frames replace every order several times a second. */
-function drawsAlike(a: OrderLive, b: OrderLive): boolean {
-  return (
-    a.order_id === b.order_id &&
-    a.external_id === b.external_id &&
-    a.origin === b.origin &&
-    a.destination === b.destination &&
-    a.payload_type === b.payload_type &&
-    a.priority === b.priority &&
-    a.priority_by === b.priority_by
-  );
-}
-
 const OrderRow = memo(
   function OrderRow({
     order,
@@ -78,6 +68,7 @@ const OrderRow = memo(
     const route = [order.origin, order.destination].filter(Boolean).join(' → ');
     // A recording made before the fleet said who set it leaves it out.
     const setBy = order.priority_by && order.priority_by !== 'order' ? order.priority_by : null;
+    const refusal = order.cancel_refusal;
     return (
       <Stack
         role="listitem"
@@ -95,6 +86,27 @@ const OrderRow = memo(
           <Typography noWrap title={route} sx={{ fontSize: fs.help, color: 'text.secondary' }}>
             {[route, order.payload_type].filter(Boolean).join(' · ')}
           </Typography>
+        )}
+        {order.destination_changed_from && (
+          <Typography data-destination-changed sx={{ fontSize: fs.help, color: 'text.secondary', overflowWrap: 'anywhere' }}>
+            {t('orderList.destinationChanged', { from: order.destination_changed_from })}
+          </Typography>
+        )}
+        {refusal && (
+          <Stack direction="row" spacing={1} alignItems="baseline" data-cancel-refused={refusal.reason} sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: fs.help, minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}>
+              <Box component="span" sx={{ fontWeight: 700 }}>
+                {t('orderList.cancelRefused')}
+              </Box>
+              {` · ${cancelRefusedWhy(t, refusal.reason)}`}
+            </Typography>
+            <Typography
+              title={formatDateTime(refusal.at_ms)}
+              sx={{ flex: 'none', fontSize: fs.help, color: 'probe.textFaint', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {localShort(refusal.at_ms)}
+            </Typography>
+          </Stack>
         )}
         {(setBy || onChange) && (
           <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>

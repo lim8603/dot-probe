@@ -626,6 +626,12 @@
     "rewindBlocked": "回放期间无法更改",
     "noneWaiting": "没有等待机器人的订单",
     "noneAssigned": "没有已分配给机器人的订单",
+    "destinationChanged": "上位系统已更改目的地 · 原目的地 {{from}}",
+    "cancelRefused": "已拒绝上位取消",
+    "cancelRefusedWhy": {
+      "payload_aboard": "运载物在机器人上",
+      "payload_may_be_aboard": "运载物可能在机器人上"
+    },
     "result": {
       "changed": "{{order}} 优先级：{{level}}",
       "unrecorded": "{{order}} 优先级：{{level}} — 已生效，记录随后写入"
@@ -1331,6 +1337,8 @@
     "destination": "目的地",
     "payload": "载货",
     "prioritySetBy": "优先级设定方",
+    "destinationBefore": "原目的地",
+    "cancelRefusedAt": "拒绝上位取消的时间",
     "serial": "机器人",
     "status": "状态",
     "battery": "电量(%)",

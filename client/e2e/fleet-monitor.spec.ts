@@ -3350,8 +3350,61 @@ test('monitor order tab - while rewinding no priority can be changed, and the bu
   await expect(change).toBeEnabled();
 });
 
+test('monitor order tab - an order says its withdrawal was refused, why and when, and where it went before', async ({ page }) => {
+  const at = Date.UTC(2026, 11, 26, 5, 3);
+  const { orders, missions } = ordersByPriority();
+  const plain = order('105', 'Processing');
+  const before = 'LINE-A-INBOUND-EQUIPMENT-0012-PORT-03';
+  await mockFleetSocket(
+    page,
+    frame({
+      missions,
+      orders: [
+        ...orders,
+        { ...plain, cancel_refusal: { at_ms: at, reason: 'payload_aboard' } },
+        {
+          ...order('106', 'Processing'),
+          destination: 'N-WH-S',
+          destination_changed_from: before,
+          cancel_refusal: { at_ms: at, reason: 'payload_may_be_aboard' },
+        },
+      ],
+    }),
+  );
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="assigned"]').click();
+  const row = (id: string) => ops.locator(`[data-order="${id}"]`);
+  const said = ko.orderList;
+  const time = await page.evaluate((ms) => {
+    const d = new Date(ms);
+    return [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+  }, at);
+
+  await expect(row('105').locator('[data-cancel-refused]')).toHaveText(
+    `${said.cancelRefused} · ${said.cancelRefusedWhy.payload_aboard}${time}`,
+  );
+  await expect(row('105').locator('[data-destination-changed]')).toHaveCount(0);
+  await expect(row('106').locator('[data-cancel-refused]')).toContainText(said.cancelRefusedWhy.payload_may_be_aboard);
+  await expect(row('106')).toContainText('N-WH-N → N-WH-S');
+  await expect(row('106').locator('[data-destination-changed]')).toHaveText(
+    said.destinationChanged.replace('{{from}}', before),
+  );
+  // An order nobody asked to withdraw or send elsewhere says neither.
+  await expect(row('104').locator('[data-cancel-refused], [data-destination-changed]')).toHaveCount(0);
+  // Neither line is cut off, however long the place's name is.
+  for (const line of await ops.locator('[data-cancel-refused] p:first-child, [data-destination-changed]').all()) {
+    expect(await line.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+});
+
 test('monitor order tab - the listed orders are exported in their order, with who set each priority', async ({ page }) => {
-  await mockFleetSocket(page, frame(ordersByPriority()));
+  const at = Date.UTC(2026, 11, 26, 5, 3);
+  const { orders, missions } = ordersByPriority();
+  const [first, ...rest] = orders;
+  const changed = { ...first, destination_changed_from: 'N-WH-S', cancel_refusal: { at_ms: at, reason: 'payload_aboard' } };
+  await mockFleetSocket(page, frame({ missions, orders: [changed, ...rest] }));
   await page.goto('/fleet');
   const ops = page.getByRole('region', { name: ko.ops.title });
   await ops.locator('[data-chip="order"]').click();
@@ -3368,13 +3421,23 @@ test('monitor order tab - the listed orders are exported in their order, with wh
   expect(download.suggestedFilename()).toBe('probe-orders-unassigned.csv');
 
   const e = ko.export;
-  const line = (id: string, level: '1' | '2' | '3', by: 'order' | 'waiting' | 'person') =>
-    [id, 'N-WH-N', 'N-SHIP', 'pallet', ko.orderList.level[level], ko.orderList.by[by]].join(',');
+  const line = (id: string, level: '1' | '2' | '3', by: 'order' | 'waiting' | 'person', ...upstream: string[]) =>
+    [id, 'N-WH-N', 'N-SHIP', 'pallet', ko.orderList.level[level], ko.orderList.by[by], ...upstream].join(',');
+  const told = await page.evaluate((ms) => {
+    const d = new Date(ms);
+    const [month, day, hour, minute] = [d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()].map((n) =>
+      String(n).padStart(2, '0'),
+    );
+    return `${d.getFullYear()}-${month}-${day} ${hour}:${minute}`;
+  }, at);
   expect((await readFile(await download.path(), 'utf8')).replace(/^\uFEFF/, '').split('\r\n')).toEqual([
-    [e.order, e.origin, e.destination, e.payload, ko.orderList.priority, e.prioritySetBy].join(','),
-    line('103', '3', 'person'),
-    line('102', '2', 'waiting'),
-    line('101', '1', 'order'),
+    [
+      ...[e.order, e.origin, e.destination, e.payload, ko.orderList.priority, e.prioritySetBy],
+      ...[e.destinationBefore, ko.orderList.cancelRefused, e.cancelRefusedAt],
+    ].join(','),
+    line('103', '3', 'person', '', '', ''),
+    line('102', '2', 'waiting', '', '', ''),
+    line('101', '1', 'order', 'N-WH-S', ko.orderList.cancelRefusedWhy.payload_aboard, told),
   ]);
 });
 

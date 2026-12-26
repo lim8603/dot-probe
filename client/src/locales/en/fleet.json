@@ -626,6 +626,12 @@
     "rewindBlocked": "Cannot be changed during rewind",
     "noneWaiting": "No order is waiting for a robot",
     "noneAssigned": "No order is assigned to a robot",
+    "destinationChanged": "Destination changed by the upstream · was {{from}}",
+    "cancelRefused": "Upstream cancel refused",
+    "cancelRefusedWhy": {
+      "payload_aboard": "payload on the robot",
+      "payload_may_be_aboard": "payload may be on the robot"
+    },
     "result": {
       "changed": "{{order}} priority: {{level}}",
       "unrecorded": "{{order}} priority: {{level}} — in effect; the record follows"
@@ -1331,6 +1337,8 @@
     "destination": "Destination",
     "payload": "Payload",
     "prioritySetBy": "Priority set by",
+    "destinationBefore": "Previous destination",
+    "cancelRefusedAt": "Upstream cancel refused at",
     "serial": "Robot",
     "status": "Status",
     "battery": "Battery (%)",

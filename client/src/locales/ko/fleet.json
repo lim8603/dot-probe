@@ -626,6 +626,12 @@
     "rewindBlocked": "되감기 중에는 바꿀 수 없습니다",
     "noneWaiting": "로봇을 기다리는 주문이 없습니다",
     "noneAssigned": "로봇에 배정된 주문이 없습니다",
+    "destinationChanged": "상위가 목적지를 바꿈 · 앞 목적지 {{from}}",
+    "cancelRefused": "상위 취소 거절",
+    "cancelRefusedWhy": {
+      "payload_aboard": "운반물이 로봇에 있음",
+      "payload_may_be_aboard": "운반물이 로봇에 있을 수 있음"
+    },
     "result": {
       "changed": "{{order}} 우선순위: {{level}}",
       "unrecorded": "{{order}} 우선순위: {{level}} — 적용됐고, 기록은 뒤따릅니다"
@@ -1331,6 +1337,8 @@
     "destination": "목적지",
     "payload": "운반물",
     "prioritySetBy": "우선순위를 정한 쪽",
+    "destinationBefore": "앞 목적지",
+    "cancelRefusedAt": "상위 취소 거절 시각",
     "serial": "로봇",
     "status": "상태",
     "battery": "배터리(%)",
