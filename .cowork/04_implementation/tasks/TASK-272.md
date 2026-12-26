@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#649)** — S0 끝 · 지금 = S1(서버는 검수 끝 · 화면 칸은 Lux · 함께 합침) |
+| 상태 | **In Progress (#649)** — S0 끝 · S1 은 `ORDER_SIM_START` 와 이중화 셋만 남음 · S2 계약 끝 · 지금 = S2 차례 ① |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(콘솔) + Forge(관제 · Solution · 계약) + Pulse(로봇) · 검증 = Sage |
 | 근거 | Master 12-26 「옵션(설정)으로 하자고 했는데 화면에서 못고르면 무슨 그게 설정이야. 이전에도 그렇게 옵션, 설정으로 하자고 했는데 화면에 없는것들 전수 조사해서 lux가 표현할 수 있게 만들어」 |
@@ -110,6 +110,7 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 
 ## 9. 기록
 
+- (#649) S1 의 서버와 화면을 함께 합침(develop `875ec63e4`): 관제 일곱 값 · `auth.*` 넷 · `traffic.release_nodes`. 남음 = `ORDER_SIM_START` · 이중화의 셋(설치 때 넘기는 길이 먼저).
 - (#645) 등재.
 - (#645) S0 끝(여덟 · develop). 길을 내주는 노드 수 N 을 설정으로 되살림(Master 「설정으로 두고 기본값 3」 · `traffic.release_nodes` · 서버는 `forge/release-nodes` · 화면 칸은 Lux).
 - (#649) S2 의 계약을 정함. 물은 것 하나 = 일시정지 알람을 콘솔에서 감속으로 낮출 수 있게 할지.
