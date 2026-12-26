@@ -419,6 +419,8 @@ struct Hands {
 /// Who holds the robot still on its path. Each lets go of its own hold only.
 #[derive(Debug, Clone, Copy, Default)]
 struct Holds {
+    /// The robot was found elsewhere than it was driven, and has yet to take the place.
+    place: bool,
     /// The fleet, for traffic.
     fleet: bool,
     /// The robot's own work at equipment.
@@ -1199,6 +1201,13 @@ impl RobotRuntime {
     /// and waits.
     pub fn set_held(&mut self, held: bool) {
         self.holds.fleet = held;
+    }
+
+    /// Holds the robot still on its path while it is known to be elsewhere than its pose
+    /// has it, whatever its model grades the alarm of it: driving, it would never take the
+    /// place it was found at. See ADR-011.
+    pub fn set_misplaced(&mut self, misplaced: bool) {
+        self.holds.place = misplaced;
     }
 
     /// Whether the fleet holds the robot still.
@@ -2378,12 +2387,14 @@ impl RobotRuntime {
 
     /// Whether the robot slows to a stand on its path at its deceleration, short of
     /// a safety pause: the operating switch is off automatic, a person moved it off the
-    /// path, the fleet or its own work holds it, or a cancel waits for it to stand.
+    /// path, it does not know its place, the fleet or its own work holds it, or a cancel
+    /// waits for it to stand.
     fn slows_to_stand(&self) -> bool {
         !self.mode.is_automatic()
             || self.hands.off_path
             || self.hands.swept
             || self.hands.unplaced
+            || self.holds.place
             || self.holds.fleet
             || self.holds.work
             || self.cancel_when_still.is_some()

@@ -830,9 +830,6 @@ impl PoseKeeper {
             Some(sample) => sample.heard(new, &self.follow),
             None => Heard::Nothing,
         };
-        // The first place counts as found once it is the robot's.
-        let placed = self.watch.found() || matches!(heard, Heard::Found(_));
-        let sample = sample.filter(|_| placed);
         let so_far = (!self.watch.found(), is_at_rest(runtime));
         match self
             .follow
@@ -843,6 +840,11 @@ impl PoseKeeper {
             Follow::Carry(to) => runtime.relocate(to, false),
             Follow::Relocate(to) => runtime.relocate(to, true),
         }
+        runtime.set_misplaced(self.follow.unplaced());
+        // The first place counts as found once it is the robot's: one far from where a
+        // person said to look has yet to be agreed on.
+        let first = matches!(heard, Heard::Found(_)) && !self.follow.unplaced();
+        let sample = sample.filter(|_| self.watch.found() || first);
         let mut verdict = self
             .watch
             .verdict(sample.as_ref().map(|s| &s.estimate), envelope);
@@ -3337,13 +3339,23 @@ mod tests {
     fn start_driving(
         quality: &std::sync::Arc<std::sync::atomic::AtomicU8>,
     ) -> (ControlThreadHandle, ShutdownSignal) {
+        start_driving_by(quality, |_| {})
+    }
+
+    /// As [`start_driving`], with the loop configured by `tune`.
+    fn start_driving_by(
+        quality: &std::sync::Arc<std::sync::atomic::AtomicU8>,
+        tune: impl FnOnce(&mut ControlThreadConfig),
+    ) -> (ControlThreadHandle, ShutdownSignal) {
+        let mut config = test_config();
+        tune(&mut config);
         let shutdown = ShutdownSignal::new();
         let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
         // No safety loop runs here to make the start-up check's verdict.
         safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
         let (_publisher, health) = crate::thread::health_channel();
         let mut handle = spawn(
-            test_config(),
+            config,
             std::sync::Arc::new(safety_inputs),
             safety_feeds,
             health,
@@ -3808,6 +3820,93 @@ mod tests {
         );
         assert_eq!(duty.mode, probe_robot::RobotModeState::Automatic);
 
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    /// Found elsewhere than it was driven, the robot stands until it has its place again,
+    /// whatever its model grades that alarm: it would drive on by a pose known to be wrong.
+    #[test]
+    fn a_robot_found_elsewhere_stands_however_its_model_grades_it() {
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(TRACKING));
+        let (mut robot, shutdown) = start_driving_by(&quality, |config| {
+            config.robot_config.alarm_table = config
+                .robot_config
+                .alarm_table
+                .with_grade(codes::LOCALIZATION_LOST, probe_robot::AlarmGrade::Warning);
+        });
+        assert!(peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3);
+        quality.store(CARRIED, std::sync::atomic::Ordering::Relaxed);
+        assert!(eventually(|| latest_duty(&mut robot).awaits_route));
+        let pose = link(&mut robot).motion.latest().expect("motion").pose;
+        assert!(pose.distance_to(&CARRIED_TO) < 1e-6, "{pose:?}");
+        assert!(latest_duty(&mut robot).localized);
+        shutdown.trigger();
+        robot.join().unwrap();
+    }
+
+    /// Told where to look before it was ever found, the robot has its first pose only
+    /// once the estimates agree on one: a single one elsewhere starts nothing up.
+    #[test]
+    fn a_first_pose_far_from_the_place_given_is_taken_only_once_agreed_on() {
+        use std::sync::atomic::Ordering;
+
+        let quality = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(LOST));
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
+        let (_publisher, health) = crate::thread::health_channel();
+        let mut robot = spawn(
+            ControlThreadConfig {
+                initial_pose: InitialPose::Wait {
+                    timeout: Some(std::time::Duration::from_mins(1)),
+                },
+                ..test_config()
+            },
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            health,
+            shutdown.clone(),
+            Box::new(SwitchedLocalization {
+                quality: quality.clone(),
+                estimate: estimate(PoseQuality::Lost),
+                looks_around: None,
+                lifted: None,
+                said: false,
+            }),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
+        );
+        send(&mut robot, ControlCommand::Initialize);
+        let near = Pose::new(49.5, 5.0, 0.0);
+        send(&mut robot, ControlCommand::SetPose(near));
+        let pose = |robot: &mut ControlThreadHandle| {
+            link(robot)
+                .motion
+                .latest()
+                .map_or(Pose::ORIGIN, |motion| motion.pose)
+        };
+        assert!(eventually(|| pose(&mut robot).distance_to(&near) < 1e-6));
+        quality.store(CARRIED_ONCE, Ordering::Relaxed);
+        let _ = peak_speed(&mut robot, 1_000, |_| false);
+        let duty = latest_duty(&mut robot);
+        assert_eq!(duty.run, probe_robot::RobotRunState::Initializing);
+        assert!(!duty.localized);
+        let state = |robot: &mut ControlThreadHandle| {
+            latest_check(robot)
+                .step(CheckItem::FirstPose)
+                .map(|step| step.state)
+        };
+        assert_eq!(state(&mut robot), Some(StepState::Running));
+
+        quality.store(CARRIED, Ordering::Relaxed);
+        assert!(eventually(|| {
+            latest_duty(&mut robot).run == probe_robot::RobotRunState::Idle
+        }));
+        assert!(latest_duty(&mut robot).localized);
+        assert!(pose(&mut robot).distance_to(&CARRIED_TO) < 1e-6);
+        assert_eq!(state(&mut robot), Some(StepState::Passed));
         shutdown.trigger();
         robot.join().unwrap();
     }
