@@ -10,13 +10,15 @@ import { fs } from '../../theme/tokens';
 import { localShort } from './fleetRewind';
 import type { OrderLive } from './fleetTypes';
 import { PRIORITY_LEVELS, priorityLevel, type PriorityLevel } from './orderPriority';
-import { cancelRefusedWhy, drawsAlike } from './orderRow';
+import { cancelRefusedWhy, cancelWaitsWhy, drawsAlike } from './orderRow';
 
 export interface OrderListProps {
   /** Open orders to list, in the order to show them. */
   orders: OrderLive[];
   /** Whether these wait for a robot, whose priority can still change. */
   waiting: boolean;
+  /** Runtime robot id to display name; null when unresolved. */
+  robotName: (robotId: string) => string | null;
   /** Changes an order's priority; absent for a role that may not. Rejects with the fleet's reason. */
   onChangePriority?: (order: OrderLive, priority: PriorityLevel) => Promise<void>;
   /** Why no priority can be changed now (rewind); the buttons stay visible and disabled. */
@@ -24,7 +26,7 @@ export interface OrderListProps {
 }
 
 /** Orders under the order tab's "assigned" and "unassigned" cells: what is open now, not a timeline. */
-export default function OrderList({ orders, waiting, onChangePriority, blockedReason }: OrderListProps) {
+export default function OrderList({ orders, waiting, robotName, onChangePriority, blockedReason }: OrderListProps) {
   const { t } = useTranslation('fleet');
   const [changing, setChanging] = useState<OrderLive | null>(null);
   const label = t(waiting ? 'stats.unassigned' : 'stats.assigned');
@@ -40,6 +42,7 @@ export default function OrderList({ orders, waiting, onChangePriority, blockedRe
             <OrderRow
               key={order.order_id}
               order={order}
+              cancelling={order.cancel_waits_for ? cancelWaitsWhy(t, order.cancel_waits_for, robotName) : null}
               onChange={waiting && onChangePriority ? pick : undefined}
               blockedReason={blockedReason}
             />
@@ -57,10 +60,13 @@ export default function OrderList({ orders, waiting, onChangePriority, blockedRe
 const OrderRow = memo(
   function OrderRow({
     order,
+    cancelling,
     onChange,
     blockedReason,
   }: {
     order: OrderLive;
+    /** What the cancel under way waits for, in words; null when the order was not cancelled. */
+    cancelling: string | null;
     onChange?: (order: OrderLive) => void;
     blockedReason?: string;
   }) {
@@ -85,6 +91,14 @@ const OrderRow = memo(
         {(route || order.payload_type) && (
           <Typography noWrap title={route} sx={{ fontSize: fs.help, color: 'text.secondary' }}>
             {[route, order.payload_type].filter(Boolean).join(' · ')}
+          </Typography>
+        )}
+        {cancelling && (
+          <Typography data-cancel-waits={order.cancel_waits_for?.cause} sx={{ fontSize: fs.help, overflowWrap: 'anywhere' }}>
+            <Box component="span" sx={{ fontWeight: 700 }}>
+              {t('orderList.cancelling')}
+            </Box>
+            {` · ${cancelling}`}
           </Typography>
         )}
         {order.destination_changed_from && (
@@ -148,7 +162,11 @@ const OrderRow = memo(
       </Stack>
     );
   },
-  (a, b) => drawsAlike(a.order, b.order) && a.onChange === b.onChange && a.blockedReason === b.blockedReason,
+  (a, b) =>
+    drawsAlike(a.order, b.order) &&
+    a.cancelling === b.cancelling &&
+    a.onChange === b.onChange &&
+    a.blockedReason === b.blockedReason,
 );
 
 /**

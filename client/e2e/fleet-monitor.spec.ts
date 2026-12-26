@@ -3466,11 +3466,59 @@ test('monitor order tab - an order says its withdrawal was refused, why and when
   }
 });
 
+test('monitor order tab - a cancelled order that is still listed says what for and which robot it waits for', async ({ page }) => {
+  const { orders, missions } = ordersByPriority();
+  const waits = (cause: string, ...robots: Array<{ robot_id: string }>) => ({
+    cancel_waits_for: { cause, robot_ids: robots.map((r) => r.robot_id) },
+  });
+  const sent = (over: object) =>
+    frame({
+      missions,
+      orders: [
+        ...orders,
+        { ...order('105', 'Processing'), ...over },
+        { ...order('106', 'Processing'), ...waits('world_swap') },
+      ],
+    });
+  let say: ((text: string) => void) | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    say = (text) => ws.send(text);
+    ws.send(sent({}));
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="assigned"]').click();
+  const line = (id: string) => ops.locator(`[data-order="${id}"] [data-cancel-waits]`);
+  const said = ko.orderList;
+  const cause = ko.held.causes;
+  await expect(line('106')).toHaveText(`${said.cancelling} · ${cause.world_swap} · ${said.cancelWaitsUnnamed}`);
+  await expect(line('105')).toHaveCount(0);
+  await expect(line('104')).toHaveCount(0);
+
+  // A row on screen follows the frames: cancelled, one robot's answer in, and the other's left.
+  const both = `${READY_ROBOT.serial_number}, ${FAULT_ROBOT.serial_number}`;
+  say!(sent(waits('operator_cancel', READY_ROBOT, FAULT_ROBOT)));
+  await expect(line('105')).toHaveText(
+    `${said.cancelling} · ${cause.operator_cancel} · ${said.cancelWaits.replace('{{robots}}', both)}`,
+  );
+  say!(sent(waits('operator_cancel', FAULT_ROBOT)));
+  await expect(line('105')).toHaveText(
+    `${said.cancelling} · ${cause.operator_cancel} · ${said.cancelWaits.replace('{{robots}}', FAULT_ROBOT.serial_number)}`,
+  );
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cancel-waits.png` });
+});
+
 test('monitor order tab - the listed orders are exported in their order, with who set each priority', async ({ page }) => {
   const at = Date.UTC(2026, 11, 26, 5, 3);
   const { orders, missions } = ordersByPriority();
   const [first, ...rest] = orders;
-  const changed = { ...first, destination_changed_from: 'N-WH-S', cancel_refusal: { at_ms: at, reason: 'payload_aboard' } };
+  const changed = {
+    ...first,
+    destination_changed_from: 'N-WH-S',
+    cancel_refusal: { at_ms: at, reason: 'payload_aboard' },
+    cancel_waits_for: { cause: 'operator_cancel', robot_ids: [READY_ROBOT.robot_id] },
+  };
   await mockFleetSocket(page, frame({ missions, orders: [changed, ...rest] }));
   await page.goto('/fleet');
   const ops = page.getByRole('region', { name: ko.ops.title });
@@ -3501,10 +3549,14 @@ test('monitor order tab - the listed orders are exported in their order, with wh
     [
       ...[e.order, e.origin, e.destination, e.payload, ko.orderList.priority, e.prioritySetBy],
       ...[e.destinationBefore, ko.orderList.cancelRefused, e.cancelRefusedAt],
+      ...[ko.orderList.cancelling, e.cancelWaitsRobots],
     ].join(','),
-    line('103', '3', 'person', '', '', ''),
-    line('102', '2', 'waiting', '', '', ''),
-    line('101', '1', 'order', 'N-WH-S', ko.orderList.cancelRefusedWhy.payload_aboard, told),
+    line('103', '3', 'person', '', '', '', '', ''),
+    line('102', '2', 'waiting', '', '', '', '', ''),
+    line(
+      ...(['101', '1', 'order', 'N-WH-S', ko.orderList.cancelRefusedWhy.payload_aboard, told] as const),
+      ...[ko.held.causes.operator_cancel, READY_ROBOT.serial_number],
+    ),
   ]);
 });
 
