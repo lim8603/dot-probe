@@ -941,29 +941,17 @@ async fn restore_from_ledger(
     probe_fleet_server::estop_latch::await_stored(intake, &runtime.estop_latch());
     let claim_s = wire_claim_window(runtime)?;
     let mut last_solution = None;
-    let mut before = None;
     match intake {
         Intake::Ledger(ledger) => {
             let host_name = ledger::host_name();
-            match ledger
-                .begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION"))
-                .await
-            {
-                Ok(previous) => {
-                    ledger.spawn_beat(epoch);
-                    for alarm in ledger::boot_alarms(
-                        previous.as_ref(),
-                        &host_name,
-                        env!("CARGO_PKG_VERSION"),
-                    ) {
-                        eprintln!("{}", alarm.1);
-                        runtime.note_fleet_event(alarm);
-                    }
-                    last_solution = previous.as_ref().and_then(|p| p.serving_solution.clone());
-                    before = previous;
-                }
-                Err(e) => eprintln!("order ledger: this run was not recorded: {e}"),
+            let before = ledger_restore::record_run(ledger, epoch).await;
+            let raised =
+                ledger::boot_alarms(before.as_ref(), &host_name, env!("CARGO_PKG_VERSION"));
+            for alarm in raised {
+                eprintln!("{}", alarm.1);
+                runtime.note_fleet_event(alarm);
             }
+            last_solution = before.as_ref().and_then(|p| p.serving_solution.clone());
             let restored =
                 ledger_restore::restore_at_boot(ledger, runtime, &mut order_host.clone())
                     .await
