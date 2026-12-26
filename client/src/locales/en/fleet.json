@@ -645,6 +645,7 @@
     "resume": "Resume",
     "resumeAnyway": "Resume anyway",
     "cannotResume": "This order cannot resume ({{cause}}) — settle it",
+    "waitsForPlace": "Cancel refused · awaiting destination",
     "causes": {
       "task_failed": "Task failed",
       "emergency_stop": "Emergency stop",
@@ -681,6 +682,7 @@
     "pickWhere": "Pick where the payload is",
     "enterPlace": "Enter the location",
     "resumeLine": "{{robot}} continues from where it stopped.",
+    "resumeLineWaiting": "{{robot}} goes on to its original destination.",
     "resumeLineNoRobot": "Continues from where it stopped · task assignment picks the robot.",
     "causeStillActive": "Cause still active · {{cause}}",
     "failed": "Could not complete — {{reason}}",

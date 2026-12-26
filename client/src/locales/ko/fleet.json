@@ -645,6 +645,7 @@
     "resume": "재개",
     "resumeAnyway": "그대로 재개",
     "cannotResume": "{{cause}} 주문은 재개할 수 없습니다 — 정리만 합니다",
+    "waitsForPlace": "취소 거절 · 새 목적지 대기",
     "causes": {
       "task_failed": "태스크 실패",
       "emergency_stop": "비상정지",
@@ -681,6 +682,7 @@
     "pickWhere": "운반물이 있는 곳을 고르세요",
     "enterPlace": "위치를 적으세요",
     "resumeLine": "{{robot}} 이 멈춘 구간부터 이어 갑니다.",
+    "resumeLineWaiting": "{{robot}} 이 원래 목적지로 이어 갑니다.",
     "resumeLineNoRobot": "멈춘 구간부터 이어 갑니다 · 로봇은 작업 할당이 정합니다.",
     "causeStillActive": "원인이 아직 남아 있습니다 · {{cause}}",
     "failed": "처리하지 못했습니다 — {{reason}}",

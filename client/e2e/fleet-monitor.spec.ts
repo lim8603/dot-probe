@@ -4107,6 +4107,29 @@ test('held missions - settling elsewhere needs the place and sends it', async ({
   ]);
 });
 
+test('held missions - an order whose cancel was refused waits for a destination and ends as cancelled', async ({ page }) => {
+  const row = { ...HELD_ROWS[0], cause: 'upstream_cancel', resumable: true };
+  await mockHeld(page, [row]);
+  await mockFleetSocket(page, frame());
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+
+  const card = page.locator(`[data-held="${row.mission_id}"]`);
+  await expect(card).toContainText(ko.held.waitsForPlace);
+  // Nothing that stopped it is there to clear.
+  await expect(card.locator('[data-held-resolved]')).toHaveCount(0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+
+  await card.locator('[data-held-settle]').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('[data-settle-option="elsewhere"]').click();
+  await expect(dialog.locator('[data-settle-option="elsewhere"]')).toContainText(ko.held.outcomes.cancelled);
+  await page.keyboard.press('Escape');
+
+  await card.locator('[data-held-resume]').click();
+  await expect(dialog).toContainText('원래 목적지로 이어 갑니다');
+});
+
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({
   page,
   request,
@@ -4150,8 +4173,8 @@ test('held missions - sending a payload elsewhere takes a place the layout has a
   await place.fill('');
   await expect(dialog.locator('[data-redirect-suggestion]').first()).toHaveAttribute('data-redirect-suggestion', 'n2');
   await dialog.locator('[data-redirect-suggestion="n2"]').click();
-  const reported = dialog.locator('[data-redirect-reported]');
-  await expect(reported).toHaveAttribute('data-redirect-reported', 'completed');
+  const reported = dialog.locator('[data-redirect-home]');
+  await expect(reported).toHaveAttribute('data-redirect-home', 'true');
   await expect(reported).toContainText(ko.held.outcomes.completed);
   // Anywhere else the order ends as it would have when it stopped.
   await place.fill('n1');
