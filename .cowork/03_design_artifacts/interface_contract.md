@@ -675,7 +675,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `RobotState.awaits_route`(41) | 작업은 쥐고 있으나 그 길 위에 서 있지 않다: 사람이 옮겼다. 서서 새 길을 기다린다. 길 위인지는 로봇만 판정하고, 관제는 로봇이 자동일 때만 이 말을 듣고 작업을 거두어 같은 로봇에 선 자리에서 다시 내보낸다. 새 길을 받거나 제자리로 돌아오거나 작업이 끝나면 거짓. 알람이 아니다. **없음 = 말하지 않는 로봇**(전과 같이 다룬다). ADR-018 #645 |
 | `DispatchRequest.route`(10) | 관제가 허락한 경로의 노드 id 목록. 좌표는 싣지 않는다 — 좌표의 원천은 로봇이 켠 레이아웃 하나다. 주행하지 않는 태스크는 빈 목록 |
 | `DispatchRequest.layout`(11) | 그 경로를 짠 레이아웃 `LayoutRef {map, hash}`. 없음 = 레이아웃을 이름 짓지 않는 관제 |
-| `DispatchAck.reason` | `"layout_mismatch"` = 켠 레이아웃과 참조가 다름 · 경로의 노드가 레이아웃에 없음 · 경로가 있는데 참조가 없음. `"no_handover"` = 이 부팅의 인계를 아직 받지 않음 |
+| `DispatchAck.reason` | `"layout_mismatch"` = 켠 레이아웃과 참조가 다름 · 경로의 노드가 레이아웃에 없음 · 경로가 있는데 참조가 없음. `"no_handover"` = 이 부팅의 인계를 아직 받지 않음. `"drive_settings_refused"` = 마지막에 받은 주행 설정을 받을 수 없음(§4.9) |
 
 **로봇의 켜기 · 보고**(로봇 서버 `servers/robot/src/layout_store.rs` · `fleet_link.rs`)
 
@@ -761,7 +761,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `RobotSettingsReport`(토픽 `settings` · 보관) | `boot_id` · `hash`(어느 설정에 대한 답인지) · `in_force`(지금 도는 값 · 파일의 값 포함 · 없음 = 말하지 않음) · `refused[]` · `waiting[]`(서면 · 다시 켜면). 연결마다, 그리고 바뀔 때 |
 | `SettingRefused {path, reason}` | `path` = `after_charge.contactor` · `alarms.<코드>.grade` · 묶음 이름. `reason` = `not_fitted` · `out_of_range` · `conflicts` · `stop_lowered` · `safety_bound` · `unknown_alarm` · `unsupported` |
 
-- **거절은 묶음마다**다. 받을 수 없는 묶음만 빠지고 나머지와 인계는 받는다. 주행(2)도 한 묶음이다. 알람은 코드 하나가 묶음 하나다.
+- **거절은 묶음마다**다. 받을 수 없는 묶음만 빠지고 나머지와 인계는 받는다. 주행(2)도 한 묶음이되, **거절한 동안 로봇은 새 일을 받지 않는다**(`drive_settings_refused` · 하던 일은 앞서 받은 값으로 마침): 현장의 속도와 짐마다의 한계는 로봇의 파일에 없다. 알람은 코드 하나가 묶음 하나다.
 - 관제가 명단을 받을 때도 같다: 틀린 묶음은 로봇에 보내지 않고 아래 알람에 함께 싣는다.
 - **관제 알람**(둘 다 Caution · 일은 계속 줌) — `robot_settings_refused`(값 `path` · `reason` · 까닭이 여럿이면 `several` 이고 까닭은 `path` 의 괄호 안) · `robot_settings_unsupported`(값 `path`). 지금 설정에 대한 답에 거절이 없거나 로봇이 듣는 판으로 올라오면 내려간다.
 

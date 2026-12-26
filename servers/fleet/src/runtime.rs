@@ -2742,9 +2742,10 @@ impl FleetRuntime {
     ///
     /// `wanted` is the hash of the fleet's settings by robot, for those heard and past
     /// their handover; the others are left as they stand. So is one whose report answers
-    /// other settings than the fleet's: it has yet to say what it makes of these. What an earlier boot said counts for nothing. A robot behind a
-    /// channel that carries no settings, which reports no hash of any, takes none by
-    /// its nature and stands nothing.
+    /// other settings than the fleet's: it has yet to say what it makes of these. What an
+    /// earlier boot said counts for nothing. A robot behind a channel that carries no
+    /// settings, which reports no hash of any, takes none by its nature and stands
+    /// nothing.
     fn judge_settings(&mut self, wanted: &HashMap<Uuid, String>) {
         let mut verdicts = Vec::new();
         for handle in &self.handles {

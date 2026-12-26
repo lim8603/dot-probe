@@ -69,9 +69,9 @@ use probe_fleet_interface::handover::{
 };
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
-    BUSY, CANCELLED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER,
-    NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason, alarm_refusal,
-    route_hash,
+    BUSY, CANCELLED, DRIVE_SETTINGS_REFUSED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH,
+    NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason,
+    alarm_refusal, route_hash,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
@@ -1169,6 +1169,9 @@ impl Link {
         }
         if self.handover_boot.as_deref() != Some(self.boot.id.to_string().as_str()) {
             return Err(NO_HANDOVER.to_owned());
+        }
+        if self.settings.refuses_drive() {
+            return Err(DRIVE_SETTINGS_REFUSED.to_owned());
         }
         // Read as a plain route, the node a rejoin goes to would be where the robot
         // starts, and it would turn there off the node.

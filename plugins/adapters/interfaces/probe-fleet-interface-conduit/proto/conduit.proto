@@ -275,7 +275,7 @@ message DispatchAck {
   bool accepted = 1;
   // Set when accepted = false. "no_handover": the robot has not taken the
   // handover of this boot yet (ADR-088); "layout_mismatch": see
-  // DispatchRequest.layout.
+  // DispatchRequest.layout; "drive_settings_refused": see RobotSettings.
   string reason = 2;
   string task_id = 3;         // uuid — the dispatch this acks; correlates the reply over MQTT's pub/sub
 }
@@ -840,6 +840,10 @@ message InitRobot {
 // A robot judges the groups one by one. One it cannot take is refused whole, of
 // the alarms each code on its own, and it runs by its file's value for it; it takes
 // the others, and the handover with them. RobotSettingsReport says what was refused.
+//
+// Refused drive settings leave those it held in force for the work it is on, and it
+// refuses new work with reason "drive_settings_refused" until it takes some: its file
+// does not say how fast the site lets it drive or carry each payload.
 message RobotSettings {
   DeviationLimits deviation = 1;
   DriveSettings drive = 2;

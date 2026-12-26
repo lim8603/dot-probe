@@ -53,6 +53,11 @@ pub const ROUTE_DIFFERS: &str = "route_differs";
 /// boot (ADR-088).
 pub const NO_HANDOVER: &str = "no_handover";
 
+/// The reason a robot refuses a dispatch while it could not take the drive settings
+/// the fleet last handed it: it does not know how fast it may carry a payload. See
+/// ADR-088.
+pub const DRIVE_SETTINGS_REFUSED: &str = "drive_settings_refused";
+
 /// The reason a robot refuses a dispatch while it is still starting up, before it
 /// has found its first pose. The reasons a robot's state and alarms give follow
 /// this one, in the order the robot checks them; the fleet keeps the order open and

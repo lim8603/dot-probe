@@ -2934,10 +2934,7 @@ fn a_robot_that_refuses_a_setting_takes_its_handover_and_works() {
             path_mm: 500,
             heading_mrad: 785,
         }),
-        drive: Some(Box::new(probe_fleet_interface::DriveSettings {
-            body_mass_kg: Some(-1.0),
-            ..Default::default()
-        })),
+        drive: None,
         model: serde_json::from_value(serde_json::json!({
             "start_warning": { "warning_ms": 1 },
             "panel": { "long_press_ms": 10_000 },
@@ -2979,7 +2976,6 @@ fn a_robot_that_refuses_a_setting_takes_its_handover_and_works() {
         refused,
         [
             ("start_warning.warning_ms", "out_of_range"),
-            ("drive", "out_of_range"),
             ("panel", "unsupported"),
             ("alarms", "unsupported"),
         ]
@@ -3003,6 +2999,59 @@ fn a_robot_that_refuses_a_setting_takes_its_handover_and_works() {
     assert_eq!(orders, Orders::default());
     assert_eq!(state(&link).robot_settings_hash, Some(held.hash()));
     assert_eq!(link.settings_report().refused, []);
+}
+
+/// A robot that cannot take the drive settings does not know how fast it may carry a
+/// payload: it refuses new work, and drives on by the settings it held with the work it
+/// is on. It takes work again once it is handed settings it can take.
+#[test]
+fn a_robot_that_refuses_its_drive_settings_takes_no_new_work() {
+    use probe_fleet_interface::{DRIVE_SETTINGS_REFUSED, DriveSettings, RobotSettings};
+
+    let massed = |kg| RobotSettings {
+        drive: Some(Box::new(DriveSettings {
+            body_mass_kg: Some(kg),
+            ..DriveSettings::default()
+        })),
+        ..RobotSettings::default()
+    };
+    let update = |settings: &RobotSettings, generation| pb::SyncRobot {
+        hash: settings.hash(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(
+            probe_fleet_interface_conduit::settings_to_pb(settings),
+        )),
+        ..sync("e1", generation)
+    };
+    let (good, bad) = (massed(120.0), massed(-1.0));
+    let (notice, bytes) = layout("F1", 2.0);
+    let handed = |settings: &RobotSettings| {
+        let mut link = link();
+        taken(link.take_init(&pb::InitRobot {
+            robot_settings: Some(probe_fleet_interface_conduit::settings_to_pb(settings)),
+            robot_settings_generation: 1,
+            robot_settings_hash: settings.hash(),
+            layout_current: Some(notice_pb(&notice)),
+            ..this_boot()
+        }));
+        link.receive_layout(&notice, &bytes).expect("kept");
+        link
+    };
+    let work = navigate(&task(1), MISSION, &["A", "B"], &notice);
+
+    let mut fresh = handed(&bad);
+    assert_eq!(
+        fresh.offer(&work),
+        Dispatch::Refuse(DRIVE_SETTINGS_REFUSED.to_owned())
+    );
+    fresh.take_sync(&update(&good, 2)).expect("applied");
+    take(&mut fresh, &work);
+
+    let mut busy = handed(&good);
+    take(&mut busy, &work);
+    let orders = busy.take_sync(&update(&bad, 2)).expect("applied");
+    assert_eq!(orders, Orders::default(), "the work goes on as it was");
+    assert_eq!(busy.settings(), Some(&good));
+    assert_eq!(state(&busy).robot_settings_hash, Some(bad.hash()));
 }
 
 /// The robot reports back the hash the fleet hands over, whatever it would work out

@@ -107,8 +107,8 @@ pub fn refused_text(refused: &[SettingRefused]) -> Option<(String, BTreeMap<Stri
     Some((
         format!(
             "the robot does not run by some of its model's settings: {path} ({reason}) — it \
-             keeps its work and runs by its own file's values for them; correct them on the \
-             robot model"
+             keeps its work and runs by its own file's values for them, but takes no new work \
+             while its drive settings are among them; correct them on the robot model"
         ),
         BTreeMap::from([
             ("path".to_owned(), path),

@@ -6,6 +6,9 @@ use probe_fleet_interface_conduit::{pb, settings_from_pb};
 
 use super::RobotSettings;
 
+/// The name the drive settings are refused by.
+const DRIVE: &str = "drive";
+
 /// What the fleet set, the hash it named it by, and what of it the robot refused.
 #[derive(Debug, Default)]
 pub(super) struct HeldSettings {
@@ -27,15 +30,24 @@ impl HeldSettings {
         &self.hash
     }
 
+    /// Whether the robot could not take the drive settings sent last.
+    pub(super) fn refuses_drive(&self) -> bool {
+        self.refused.iter().any(|refused| refused.path == DRIVE)
+    }
+
     /// Takes the settings the fleet sent under `hash`, and returns those the robot
     /// runs by now when they are others than before. A fleet that names no hash is
     /// answered with the one worked out from the settings.
+    ///
+    /// Drive settings it cannot take leave those it held in force, for the work it is
+    /// on: its own file knows neither the site's speeds nor what each payload allows,
+    /// and may let it drive faster. New work is refused meanwhile.
     ///
     /// Beside the deviation limits and the drive settings the robot runs by its own
     /// file yet, so it refuses the model's other groups, each by name: the fleet shows
     /// them as not taken rather than set.
     pub(super) fn take(&mut self, sent: &pb::RobotSettings, hash: &str) -> Option<RobotSettings> {
-        let (settings, mut refused) = settings_from_pb(sent);
+        let (mut settings, mut refused) = settings_from_pb(sent);
         self.hash = if hash.is_empty() {
             settings.hash()
         } else {
@@ -55,6 +67,9 @@ impl HeldSettings {
             );
         }
         self.refused = refused;
+        if self.refuses_drive() {
+            settings.drive = self.settings.as_ref().and_then(|held| held.drive.clone());
+        }
         let settings = settings.without_model();
         if self.settings.as_ref() == Some(&settings) {
             return None;
