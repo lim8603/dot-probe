@@ -588,6 +588,15 @@ enum OrderState {
 | `safetyState` | 비상정지. 관제는 읽기만 한다 |
 | `errors` | `WARNING` → 주의 · `URGENT` → 경고 · `CRITICAL` → 위험 · `FATAL` → 그 로봇의 고장. 다른 로봇을 세우지 않는다 |
 
+**시키지 않았는데 비운 주문** — 남은 노드가 없고 끝에 닿지 않은 주문을 어댑터는 둘로 가른다(ADR-018 #645).
+
+| 끝난 까닭 | 언제 | 관제 |
+|------|------|------|
+| `taken_over` | `operatingMode` 가 `MANUAL` · `INTERVENED` · `SERVICE` · `TEACH_IN` 이거나 바로 앞 보고에서 그랬음 · `lastNodeId` 가 비었음 · 비우는 것을 듣지 못했음(관제가 꺼졌거나 10 초 넘게 끊김). 마지막 노드에 닿기 전에만 | 실패가 아니다. 같은 로봇이 일을 받을 수 있게 되면 선 자리에서 다시 내보낸다 |
+| `path_dropped` | 자동인 채로 듣는 앞에서 비웠음 · 취소를 거절한 뒤 비웠음 | 실패. 짐이 있거나 모르면 사람에게 보류 |
+
+마지막 노드에 닿은 뒤 비운 주문의 싣기 · 내리기는 어느 까닭이든 `taken_over` 가 아니다: 어디까지 했는지 보고만으로는 알 수 없다. 동작이 모두 `FINISHED` 면 그 뒤 사람이 로봇을 몰고 가 `lastNodeId` 가 비었어도 완료다.
+
 로봇은 바뀔 때마다, 바뀌지 않으면 30 초마다 보낸다. **`minimumStateInterval` 이 10 초 이상인 로봇에는 일을 주지 않는다.**
 
 #### 4.4.4 connection
@@ -659,6 +668,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `InitRobot.layout_generation`(11) | 인계가 실은 레이아웃 범위의 세대 — 지금 0. 같은 범위의 `SyncRobot` 은 이보다 높은 세대만 적용된다 |
 | `SyncRobot {hash, layout: LayoutSync, fleet_epoch, generation}` | 운행 중의 레이아웃 변경. 로봇은 **그 부팅의 인계를 받은 뒤 · 같은 관제 실행(`fleet_epoch`) · 쥔 세대보다 높을 때만** 적용하고, 범위의 마지막과 같은 `hash` 면 할 일이 없다. 관제의 `hash` = `"<current 해시>|<next 해시>"` |
 | `RobotState.layout_active`(18) · `layout_ready`(19) | 켠 것 · 받아 검증했지만 켜지 않은 것. 각 `LayoutSlot { LayoutRef layout }` — **메시지가 없음 = 그 칸을 모르는 로봇**, **메시지는 있고 `layout` 이 없음 = 아직 아무것도 없는 로봇**. 빈 `hash` 의 `LayoutRef` 는 「없음」으로 읽는다 |
+| `RobotState.awaits_route`(41) | 작업은 쥐고 있으나 그 길 위에 서 있지 않다: 사람이 옮겼다. 서서 새 길을 기다린다. 길 위인지는 로봇만 판정하고, 관제는 로봇이 자동일 때만 이 말을 듣고 작업을 거두어 같은 로봇에 선 자리에서 다시 내보낸다. 새 길을 받거나 제자리로 돌아오거나 작업이 끝나면 거짓. 알람이 아니다. **없음 = 말하지 않는 로봇**(전과 같이 다룬다). ADR-018 #645 |
 | `DispatchRequest.route`(10) | 관제가 허락한 경로의 노드 id 목록. 좌표는 싣지 않는다 — 좌표의 원천은 로봇이 켠 레이아웃 하나다. 주행하지 않는 태스크는 빈 목록 |
 | `DispatchRequest.layout`(11) | 그 경로를 짠 레이아웃 `LayoutRef {map, hash}`. 없음 = 레이아웃을 이름 짓지 않는 관제 |
 | `DispatchAck.reason` | `"layout_mismatch"` = 켠 레이아웃과 참조가 다름 · 경로의 노드가 레이아웃에 없음 · 경로가 있는데 참조가 없음. `"no_handover"` = 이 부팅의 인계를 아직 받지 않음 |
