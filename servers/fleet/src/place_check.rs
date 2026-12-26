@@ -160,6 +160,12 @@ impl<'a> Said<'a> {
     fn says_it_drives(&self) -> bool {
         self.speed.is_some_and(|speed| speed >= STANDING_MPS)
     }
+
+    /// The most it can drive (m/s), or is taken to.
+    fn top(&self) -> f64 {
+        let top = self.top_mps.filter(|top| top.is_finite() && *top > 0.0);
+        top.unwrap_or(UNSAID_TOP_MPS)
+    }
 }
 
 /// A place a report gave.
@@ -423,11 +429,9 @@ impl PlaceCheck {
     /// Whether `fix` is where the robot is, as far as can be told. Where it is not, starts
     /// or goes on trying the place.
     fn believes(&mut self, said: &Said<'_>, fix: &Fix) -> bool {
-        let top = said.top_mps.filter(|top| top.is_finite() && *top > 0.0);
-        let top = top.unwrap_or(UNSAID_TOP_MPS);
         let in_reach = |from: &Fix| {
             let far = apart(from.at, fix.at);
-            far <= top.mul_add(from.until(fix).as_secs_f64(), MARGIN_M)
+            far <= said.top().mul_add(from.until(fix).as_secs_f64(), MARGIN_M)
         };
         let known = self.known.nearest(fix.at);
         let where_known = known.is_some_and(|(far, _)| far <= MARGIN_M);
@@ -522,11 +526,22 @@ impl PlaceCheck {
             made: None,
         });
         let far = apart(step.to.at, fix.at);
-        if far >= STEP_M {
+        let ago = |when: Instant| fix.heard.saturating_duration_since(when);
+        if far < STEP_M && step.made.is_none_or(|(when, _)| ago(when) >= MOVES_FOR) {
+            // It stands: the next step takes from here on, and is the first of its row.
+            step.to = Fix {
+                at: step.to.at,
+                ..*fix
+            };
+            self.step = Some(step);
+            self.disagreed = 0;
+        } else if far >= STEP_M {
             let took_s = step.to.until(fix).as_secs_f64();
+            // Reports held up on the way arrive all at once.
+            let mps = (far / took_s).min(said.top());
             step = Step {
                 to: *fix,
-                mps: if took_s > 0.0 { far / took_s } else { step.mps },
+                mps: if took_s > 0.0 { mps } else { step.mps },
                 made: Some((fix.heard, said.says_it_drives())),
             };
             self.step = Some(step);
@@ -542,7 +557,7 @@ impl PlaceCheck {
             }
         }
         match step.made {
-            Some((when, agrees)) if fix.heard.saturating_duration_since(when) < MOVES_FOR => {
+            Some((when, agrees)) if ago(when) < MOVES_FOR => {
                 if agrees {
                     PlaceMotion::Moves
                 } else {
