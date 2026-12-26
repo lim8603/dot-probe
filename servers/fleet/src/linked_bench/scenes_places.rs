@@ -8,9 +8,10 @@ use probe_host_interface::HostOrder;
 use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
+use super::scenes_unanswered::is_named_unheard;
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, PAST_THE_WINDOW, Site};
+use super::{Bench, Log, PAST_THE_WINDOW, SOLUTION, Site};
 use crate::clock;
 use crate::fleet_core::tests::{node, two_way};
 
@@ -89,6 +90,89 @@ pub(super) fn ours_at(at: (f64, f64), log: &Arc<Log>) -> OurRobot {
 fn heard_localized(robot: &OurRobot) -> bool {
     let heard = robot.heard().expect("it was heard");
     heard.localized == Some(true)
+}
+
+/// Where people put a robot they take off the floor.
+const OFF_THE_FLOOR: (f64, f64) = (FAR.0 - 60.0, FAR.1 - 60.0);
+
+/// People take `bench`'s robots off the roster but for `left`.
+fn only_on_the_roster(bench: &mut Bench, left: &dyn BenchRobot) {
+    let roster = vec![left.declaration()];
+    bench.fleet().apply_robot_roster(SOLUTION, roster, None);
+}
+
+/// People switch a robot off, carry it away and take it off the roster, in either order, the
+/// fleet started anew between the two or not. Its place is free once it is both off the
+/// roster and not heard, and is its own again as it is put back and heard after all.
+#[tokio::test(start_paused = true)]
+async fn a_robot_taken_off_the_roster_keeps_its_place_until_it_is_not_heard() {
+    for (off_first, restarted) in [(false, false), (false, true), (true, false)] {
+        let log = Log::new();
+        let robot = ours_on_the_crossing(&log);
+        let (mut bench, other) = one_on_the_crossing(Arc::new(robot.clone()), log).await;
+        let taken_away = || {
+            robot.power_cut();
+            robot.is_carried_to(OFF_THE_FLOOR);
+        };
+        if off_first {
+            taken_away();
+            bench.pass(Duration::from_secs(20)).await;
+        } else {
+            only_on_the_roster(&mut bench, &other);
+        }
+        sent_over_the_crossing(&mut bench);
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(1)).await;
+        if restarted {
+            taken_away();
+            bench.cut_fleet();
+            bench.pass(GONE).await;
+            bench.start_fleet().await;
+            kept_off_the_crossing(&mut bench, &other, PAST_THE_WINDOW).await;
+        }
+        if off_first || restarted {
+            only_on_the_roster(&mut bench, &other);
+        } else {
+            taken_away();
+        }
+        bench
+            .until(PATIENCE, "the other gets across", |b| b.is_completed("O-2"))
+            .await;
+        assert!(!is_named_unheard(&bench, robot.id()), "nobody looks for it");
+
+        robot.is_carried_to(FAR);
+        robot.power_on();
+        bench.pass(Duration::from_secs(2)).await;
+        let localized = |_: &Bench| heard_localized(&robot);
+        bench.until(PATIENCE, "it is heard again", localized).await;
+        bench.submit(HostOrder::moving("O-3", "B").pinned_to(Some("VDA-02".to_owned())));
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(1)).await;
+    }
+}
+
+/// A robot breaks down on its way over the crossing with an order, and people take it away and
+/// off the roster. It keeps the floor as long as its order is not cancelled: neither its place
+/// nor its way keeps the others out from then on.
+#[tokio::test(start_paused = true)]
+async fn a_robot_broken_down_at_its_work_frees_the_floor_once_it_is_taken_off() {
+    let log = Log::new();
+    let robot = ours_at((FAR.0 - 40.0, FAR.1), &log);
+    let (mut bench, other) = one_on_the_crossing(Arc::new(robot.clone()), log).await;
+    bench.may_give_up = true;
+    bench.submit(HostOrder::moving("O-1", "X").pinned_to(Some("OUR-01".to_owned())));
+    let there = |_: &Bench| robot.standing().0 > FAR.0 - 0.6;
+    bench.until(PATIENCE, "it is about there", there).await;
+    robot.power_cut();
+    robot.is_carried_to(OFF_THE_FLOOR);
+    sent_over_the_crossing(&mut bench);
+    kept_off_the_crossing(&mut bench, &other, Duration::from_mins(1)).await;
+    only_on_the_roster(&mut bench, &other);
+    kept_off_the_crossing(&mut bench, &other, Duration::from_mins(1)).await;
+    assert!(is_named_unheard(&bench, robot.id()), "its order waits");
+    bench.withdraw("O-1");
+    bench
+        .until(PATIENCE, "the other gets across", |b| b.is_completed("O-2"))
+        .await;
+    assert!(!is_named_unheard(&bench, robot.id()));
 }
 
 /// A robot of the roster that was never heard stands nowhere the fleet knows: it keeps
