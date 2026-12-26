@@ -475,12 +475,18 @@ impl PlaceCheck {
             return true;
         };
         trying.last = *fix;
+        // This boot found itself there before: the place is no first match of a robot that has
+        // not looked round.
+        let stood_here = self.known.is_empty()
+            && self
+                .believed
+                .is_some_and(|from| apart(from.at, fix.at) <= MARGIN_M);
         // One that drives is not to stand still for it: that no jump comes is enough.
         let drives = said.at_work || said.says_it_drives();
         if !drives && apart(trying.from, fix.at) > WITHIN_M {
             (trying.from, trying.since) = (fix.at, fix.heard);
         }
-        !starts && fix.heard.saturating_duration_since(trying.since) >= SETTLES
+        (!starts || stood_here) && fix.heard.saturating_duration_since(trying.since) >= SETTLES
     }
 
     fn try_at(&mut self, fix: &Fix, doubted: bool) {

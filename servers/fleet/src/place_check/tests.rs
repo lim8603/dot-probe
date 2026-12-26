@@ -239,6 +239,25 @@ fn a_robot_not_where_it_was_known_is_believed_after_a_minute() {
     }
 }
 
+/// A robot believed since it booted loses its place and finds itself again within its first
+/// minute. Where it stood it is believed as soon as that holds; elsewhere it may have taken a
+/// wrong place, and is heard for the whole minute.
+#[test]
+fn a_robot_that_finds_itself_again_where_it_stood_is_not_heard_for_the_whole_minute() {
+    for (place, soon) in [(0.0, true), (0.6, true), (30.0, false)] {
+        let mut robot = Heard::first(at(0.0));
+        for _ in 0..5 {
+            assert_eq!(robot.says(0.0).unsure, None);
+        }
+        robot.said.at = None;
+        robot.at_s += 1.0;
+        robot.hear();
+        let (took, _) = robot.until_believed(place);
+        assert_eq!(took <= SETTLES.as_secs_f64() + 1.0, soon, "{place}: {took}");
+        assert!(soon || took > 50.0, "{place}: {took}");
+    }
+}
+
 /// The fleet alone was started again, or the robot booted where it stood, or it came to the
 /// end of the way it was on.
 #[test]
