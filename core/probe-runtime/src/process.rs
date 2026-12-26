@@ -114,6 +114,17 @@ impl RobotProcessConfig {
         self
     }
 
+    /// The cell temperatures the battery is judged by. Set after
+    /// [`with_safety`](Self::with_safety), which replaces them.
+    #[must_use]
+    pub fn with_battery_temperature(
+        mut self,
+        limits: probe_robot::BatteryTemperatureLimits,
+    ) -> Self {
+        self.safety.battery_temperature = limits;
+        self
+    }
+
     /// The pack's capacity, Ah, by which the charge-progress monitor sets the
     /// current that flowed against the `SoC` rise; `None` judges only a rise with
     /// no current. Set after [`with_safety`](Self::with_safety), which replaces it.
@@ -2436,6 +2447,21 @@ mod tests {
         })
         .await
         .ok()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_press_set_anew_reaches_the_reset_button() {
+        // Far longer than the press below, however late a slow host lets it go.
+        let (process, button, mut events) = with_panel(true, 600_000).await;
+        process
+            .send_command(ControlCommand::SetLongPress(100))
+            .await
+            .unwrap();
+        let (from, _) = control_ticks(&process);
+        assert!(robot_until(&process, || control_ticks(&process).0 >= from + 2).await);
+        press(&button, 400).await;
+        assert!(system_reset_event(&mut events).await.is_some());
+        process.shutdown().await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

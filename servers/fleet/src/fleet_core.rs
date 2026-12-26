@@ -36,7 +36,7 @@ use probe_fleet_interface::{
 };
 use probe_host_interface::{
     HostEndReason, HostEquipmentFailure, HostInterfacePort, HostOrder, HostOrderState,
-    OrderStatusReport,
+    HostWithdrawal, OrderStatusReport,
 };
 use probe_orchestration::{
     Allocation, AllocationContext, Busy, DriveTimes, ExecutionPlan, PlaceEstimates, PlanError,
@@ -76,8 +76,8 @@ use crate::place_check::PlaceDoubt;
 use crate::readiness::{ClockFrame, ClockLevel, ClockTolerance, Readiness, Unready};
 use crate::robot_handover::{HandoverInput, HandoverTracker, InitIntent};
 use crate::site_policy::{
-    ChargeDone, ExceptionReport, GiveWayTo, HeldOnStop, LadenYield, SitePolicy, TargetNaming,
-    WorkDone,
+    ChargeDone, ExceptionReport, GiveWayTo, HeldOnStop, LadenCancel, LadenYield, SitePolicy,
+    TargetNaming, WorkDone,
 };
 use crate::task::{RouteSent, Task, TaskDag, TaskState};
 use crate::template::{TemplateError, TemplateRegistry};
@@ -2841,10 +2841,14 @@ pub struct FleetCore {
     /// The orders a restart brought back, the first received first, until the last of
     /// [`Self::restored_intake`] is taken in.
     received_before_restart: Vec<Uuid>,
-    /// Withdrawals asked of an order no tick has taken in yet, by upstream id.
-    /// Each is carried out once its order is in: dropping one would let an
-    /// order the upstream was told is withdrawn run.
-    waiting_withdrawals: Vec<String>,
+    /// Withdrawals asked of an order no tick has taken in yet. Each is judged
+    /// once its order is in: dropping one would let an order the upstream was
+    /// told is withdrawn run.
+    waiting_withdrawals: Vec<HostWithdrawal>,
+    /// The missions with a payload aboard whose withdrawal was refused and that are to stop
+    /// and wait for where the payload is to go, until each is held for that. See
+    /// [`hold_those_to_wait`](Self::hold_those_to_wait).
+    to_wait: BTreeSet<MissionId>,
     /// See [`Retirement`].
     retirement: Retirement,
     /// Orders retired on commit, newest last, kept for the console's order lane
@@ -2979,6 +2983,7 @@ pub use pose_requests::{PoseRequest, PoseRequestState, PoseSender};
 mod priority;
 pub use priority::{OrderKey, PriorityChange, PriorityRefusal};
 mod progress;
+mod refused_cancels;
 mod rejoin;
 mod restart_state;
 pub use restart_state::SENT_RECORDS;

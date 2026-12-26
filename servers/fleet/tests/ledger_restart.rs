@@ -25,7 +25,7 @@ use probe_fleet_server::ledger::{Intake, Ledger};
 use probe_fleet_server::serve::{OrderGrpc, spawn_fleet_loop};
 use probe_fleet_server::{FleetRuntime, RobotSession, ledger_outbox, ledger_restore};
 use probe_host_interface::{
-    HostCancelKind, HostOrder, HostOrderState, HostSystem, OrderStatusReport,
+    HostCancelKind, HostOrder, HostOrderState, HostSystem, HostWithdrawal, OrderStatusReport,
 };
 use probe_proto::order::order_service_server::OrderService;
 use probe_proto::order::{GetOrderStatusRequest, OrderState};
@@ -1642,6 +1642,12 @@ async fn holds_the_ledger_refuses_are_written_before_the_boot_goes_on() {
     assert_eq!(stored, bindings);
 }
 
+/// Whether a restart from `snapshot` asks again to withdraw `order`.
+fn asks_again(snapshot: &probe_fleet_server::persist::FleetPersistSnapshot, order: &str) -> bool {
+    let mut asked = snapshot.withdrawals.iter();
+    asked.any(|request| request.external_id == order)
+}
+
 /// A withdrawal the fleet acknowledged is in the ledger: a fleet that stops before
 /// a tick carries it out leaves it to the next one, which withdraws the order. One
 /// a tick already carried out is not asked again, so an order it put on hold stays
@@ -1688,7 +1694,7 @@ async fn a_withdrawal_acknowledged_before_a_restart_is_carried_out_after_it() {
 
     // Fleet A stops before a tick of its own. What either restore path reads:
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
-    assert_eq!(snapshot.withdrawals, std::slice::from_ref(&waiting));
+    assert_eq!(snapshot.withdrawals, [HostWithdrawal::new(&waiting, "")]);
 
     // Fleet B boots from the ledger and its first ticks carry the one out.
     let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
@@ -1747,7 +1753,7 @@ async fn a_withdrawal_carried_out_into_a_silent_hold_is_not_asked_again() {
 
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
     assert!(
-        !snapshot.withdrawals.contains(&left.under_way),
+        !asks_again(&snapshot, &left.under_way),
         "carried out into the hold: {:?}",
         snapshot.withdrawals
     );
@@ -1810,16 +1816,9 @@ async fn a_withdrawal_carried_out_into_a_hold_since_sent_on_is_not_asked_again()
 
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
     assert!(
-        !snapshot.withdrawals.contains(&left.under_way),
+        !asks_again(&snapshot, &left.under_way),
         "carried out into the hold it was sent on from: {:?}",
         snapshot.withdrawals
-    );
-    assert!(
-        ledger
-            .pending_withdrawal_requests("simulator")
-            .await
-            .unwrap()
-            .is_empty()
     );
     assert_eq!(
         ledger
@@ -1878,7 +1877,7 @@ async fn a_withdrawal_carried_out_stays_so_once_its_redirect_is_held_again() {
 
     let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
     assert!(
-        !snapshot.withdrawals.contains(&left.under_way),
+        !asks_again(&snapshot, &left.under_way),
         "carried out into the hold its redirect is held again under: {:?}",
         snapshot.withdrawals
     );
@@ -1920,10 +1919,200 @@ async fn a_restored_withdrawal_is_not_handed_in_again_by_its_resend() {
     host.cancel_request(&left.under_way, "m-2");
     assert_eq!(
         host.poll_cancellations().unwrap(),
-        std::slice::from_ref(&left.under_way),
+        [HostWithdrawal::new(&left.under_way, "m-2")],
         "only the new request"
     );
     rt.shutdown().await;
+}
+
+/// Takes `order` under way with a slow robot and waits until its payload is aboard. Returns
+/// its ledger id.
+async fn load_a_robot(pool: &PgPool, host: &QueuedHost, grpc: &OrderGrpc, order: &str) -> Uuid {
+    let receipt = grpc.submit_order(Request::new(transport(order, "B"))).await;
+    assert!(receipt.unwrap().into_inner().success);
+    wait_until("the order to be taken in", || {
+        host.status_of(order).is_some()
+    })
+    .await;
+    let order_id = host.status_of(order).unwrap().order_id;
+    wait_for_row(
+        pool,
+        "the robot to drive with the payload",
+        "SELECT COALESCE((SELECT count(*) = 1 FROM ledger.orders o, \
+                                 jsonb_path_query(o.missions, '$[*].dag.tasks[*].state') s \
+                           WHERE o.order_id = $1 AND s = '\"InProgress\"' \
+                             AND o.missions @? '$[*].dag.tasks[*] ? (@.state == \"Completed\")'), \
+                         false)",
+        order_id,
+    )
+    .await;
+    order_id
+}
+
+/// The withdrawals of an order whose payload is aboard that a fleet refused are over: the one
+/// started next judges none of them again, with a message id or without, and tells the
+/// upstream of the last refusal beside where the order stands. One no tick had judged stands
+/// after the restart, and is refused then.
+#[tokio::test]
+async fn a_refused_withdrawal_is_not_judged_again_after_a_restart() {
+    use probe_fleet_server::ledger::Withdrawal;
+    use probe_proto::common::MessageEnvelope;
+    use probe_proto::order::{CancelOrderRequest, CancelRefusalReason};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let host_a = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port_a, outbox_a) = ledger_outbox::spawn(&ledger, host_a.clone());
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let robot = Uuid::new_v4();
+    let mut rt_a = runtime_of(robot, 0.2, caps.clone(), 0.0);
+    rt_a.set_host(Box::new(port_a));
+    let every = Duration::from_millis(50);
+    let handle_a = spawn_fleet_loop(rt_a, every, None, None, None, Some(outbox_a));
+    let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()));
+    let order = external_id(PREFIX);
+    let order_id = load_a_robot(&pool, &host_a, &grpc_a, &order).await;
+
+    for message in ["m-1", ""] {
+        let envelope = MessageEnvelope {
+            message_id: message.to_owned(),
+            ..MessageEnvelope::default()
+        };
+        let request = CancelOrderRequest {
+            envelope: Some(envelope),
+            external_id: order.clone(),
+        };
+        let answer = grpc_a.cancel_order(Request::new(request)).await;
+        assert!(answer.unwrap().into_inner().accepted);
+        wait_until("the refusal", || {
+            let refused = host_a.status_of(&order).and_then(|r| r.cancel_refusal);
+            refused.is_some_and(|r| r.message_id.unwrap_or_default() == message)
+        })
+        .await;
+    }
+    let refusals = "SELECT count(*) FROM ledger.order_events \
+                     WHERE order_id = $1 AND kind = 'OrderStatus' AND body ? 'cancel_refusal'";
+    let refusals = || async {
+        let counted = sqlx::query_scalar::<_, i64>(refusals).bind(order_id);
+        counted.fetch_one(&pool).await.unwrap()
+    };
+    assert_eq!(refusals().await, 2);
+    drop(grpc_a);
+    drop(handle_a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let asked_again = || async {
+        let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+        let mut asked = snapshot.withdrawals;
+        asked.retain(|request| request.external_id == order);
+        asked
+    };
+    assert_eq!(asked_again().await, []);
+    let withdraw = |message| ledger.record_withdrawal("simulator", &order, message);
+    let repeated = |pending| Withdrawal::Repeated { pending };
+    assert_eq!(withdraw("m-1").await.unwrap(), repeated(false));
+    assert_eq!(withdraw("m-2").await.unwrap(), Withdrawal::Recorded);
+    assert_eq!(withdraw("m-2").await.unwrap(), repeated(true));
+    assert_eq!(asked_again().await, [HostWithdrawal::new(&order, "m-2")]);
+
+    // A status since says nothing of a refusal; the answer to where the order stands does.
+    let plain = OrderStatusReport::new(&order, order_id, HostOrderState::Processing, 1);
+    sqlx::query(
+        "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
+         VALUES ($1, 'OrderStatus', $2, now())",
+    )
+    .bind(order_id)
+    .bind(serde_json::to_value(&plain).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let grpc_b = OrderGrpc::new(host_b.clone(), Intake::Ledger(ledger.clone()));
+    let request = GetOrderStatusRequest {
+        envelope: None,
+        order_id: order.clone(),
+    };
+    let told = grpc_b.get_order_status(Request::new(request)).await;
+    let refused = told.unwrap().into_inner().cancel_refusal.expect("refused");
+    assert_eq!(refused.message_id, "");
+    assert_eq!(
+        refused.reason(),
+        CancelRefusalReason::CancelRefusalPayloadAboard
+    );
+
+    let (port_b, outbox_b) = ledger_outbox::spawn(&ledger, host_b.clone());
+    let mut rt_b = runtime_of(robot, 0.2, caps, 5.0);
+    rt_b.set_host(Box::new(port_b));
+    ledger_restore::restore_at_boot(&ledger, &mut rt_b, &mut host_b)
+        .await
+        .unwrap();
+    assert!(host_b.status_of(&order).unwrap().cancel_refusal.is_some());
+    let handle_b = spawn_fleet_loop(rt_b, every, None, None, None, Some(outbox_b));
+    wait_until("the one not judged to be refused", || {
+        let refused = host_b.status_of(&order).and_then(|r| r.cancel_refusal);
+        refused.is_some_and(|r| r.message_id.as_deref() == Some("m-2"))
+    })
+    .await;
+    assert_eq!(refusals().await, 3, "and none but that");
+    assert_eq!(asked_again().await, []);
+    drop(handle_b);
+}
+
+/// An order whose robot was held to wait, its withdrawal refused, is held for the upstream's
+/// cancel, and that answers no request but the one refused: one made since, that no tick
+/// judged, stands after a restart.
+#[tokio::test]
+async fn a_withdrawal_made_after_a_refused_one_held_the_order_stands_after_a_restart() {
+    use probe_fleet_server::ledger::Withdrawal;
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let left = fleet_a_goes_away(&pool, &ledger).await;
+    let withdraw = |message| ledger.record_withdrawal("simulator", &left.under_way, message);
+    assert_eq!(withdraw("m-1").await.unwrap(), Withdrawal::Recorded);
+    assert_eq!(withdraw("m-2").await.unwrap(), Withdrawal::Recorded);
+    let (mission, _) = hold_on_a_laden_robot(&pool, left.under_way_id).await;
+    sqlx::query(
+        "UPDATE ledger.orders SET bindings = \
+                jsonb_set(bindings, ARRAY['holds', $2, 'outcome'], '{\"kind\": \"mission_failed\"}') \
+          WHERE order_id = $1",
+    )
+    .bind(left.under_way_id)
+    .bind(mission.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The answer to the first, and that the order is held, as a site that has the upstream
+    // hear of holds tells it.
+    for body in [
+        serde_json::json!({"state": "Processing", "cancel_refusal": {"message_id": "m-1", "reason": "PayloadAboard"}}),
+        serde_json::json!({"state": "Exception", "end_reason": "UpstreamCancel"}),
+    ] {
+        sqlx::query(
+            "INSERT INTO ledger.order_events (order_id, kind, body, upstream_sent_at) \
+             VALUES ($1, 'OrderStatus', $2, now())",
+        )
+        .bind(left.under_way_id)
+        .bind(body)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+    let mut asked = snapshot.withdrawals;
+    asked.retain(|request| request.external_id == left.under_way);
+    assert_eq!(asked, [HostWithdrawal::new(&left.under_way, "m-2")]);
+    for (message, pending) in [("m-1", false), ("m-2", true)] {
+        let again = withdraw(message).await.unwrap();
+        assert_eq!(again, Withdrawal::Repeated { pending }, "{message}");
+    }
 }
 
 /// A late restore whose read of the unfinished orders does not come back, as

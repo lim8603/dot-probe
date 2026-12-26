@@ -13,7 +13,7 @@
 #![cfg(feature = "virtual")]
 
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,8 @@ use probe_fleet_interface::types::{
 };
 use probe_fleet_interface::{
     AlarmCategory, CANCELLED, FleetInterfacePort, HANDSHAKE, INITIALIZING, InitRobot,
-    RobotRunState, RobotStateUpdated, RobotTaskEvent, alarm_refusal,
+    RobotAnnounce, RobotRunState, RobotSettings, RobotStateUpdated, RobotTaskEvent, SyncRobot,
+    SyncScope, alarm_refusal,
 };
 use probe_fleet_interface_conduit::MqttConduitAdapter;
 use probe_world::protocol::{PinnedProtocol, ProtocolBody};
@@ -59,6 +60,17 @@ struct Robot {
 
 impl Drop for Robot {
     fn drop(&mut self) {
+        // Told before the log goes: why it ended by itself, or what it was at.
+        if std::thread::panicking() {
+            let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+            let lines: Vec<&str> = log.lines().collect();
+            let last = &lines[lines.len().saturating_sub(25)..];
+            eprintln!(
+                "robot-serve {:?}\n{}",
+                self.child.try_wait(),
+                last.join("\n")
+            );
+        }
         let _ = self.child.kill();
         // Windows keeps the files of a killed process open until it has exited.
         let _ = self.child.wait();
@@ -308,6 +320,10 @@ struct Linked {
     fleet: MqttConduitAdapter,
     states: mpsc::Receiver<RobotStateUpdated>,
     events: mpsc::Receiver<RobotTaskEvent>,
+    /// What the robot announces after its first word of this boot.
+    introductions: mpsc::Receiver<RobotAnnounce>,
+    /// The handover it took.
+    init: InitRobot,
     capabilities: Vec<String>,
     /// The robot said it follows curves.
     follows_curves: bool,
@@ -364,6 +380,7 @@ impl Linked {
         if data_blocked {
             std::fs::write(&data, b"not a directory").expect("block the data directory");
         }
+        let said = std::fs::File::create(&log).expect("the robot's log");
         let child = Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .arg(&model_path)
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{peer}"))
@@ -375,8 +392,8 @@ impl Linked {
             .env_remove("PROBE_TLS_CA")
             .env_remove("PROBE_TLS_CLIENT_CERT")
             .env_remove("PROBE_TLS_CLIENT_KEY")
-            .stdout(std::fs::File::create(&log).expect("the robot's log"))
-            .stderr(Stdio::null())
+            .stderr(said.try_clone().expect("the robot's log"))
+            .stdout(said)
             .spawn()
             .expect("start robot-serve");
         let robot = Robot {
@@ -395,9 +412,10 @@ impl Linked {
         .unwrap();
         let states = fleet.subscribe_state();
         let events = fleet.subscribe_events();
-        let announced = fleet
+        let introductions = fleet
             .subscribe_announce()
-            .expect("a conduit robot announces itself")
+            .expect("a conduit robot announces itself");
+        let announced = introductions
             .recv_timeout(Duration::from_secs(30))
             .expect("robot-serve's announcement");
         let boot = announced.boot_id;
@@ -407,7 +425,7 @@ impl Linked {
             map: notice.map.clone(),
             hash: notice.hash.clone(),
         };
-        let _ = fleet.init(&InitRobot {
+        let init = InitRobot {
             robot_id,
             boot_id: boot.clone(),
             fleet_epoch: "epoch-1".into(),
@@ -425,12 +443,15 @@ impl Linked {
             robot_settings_generation: u64::from(settings.is_some()),
             robot_settings_hash: String::new(),
             robot_settings: settings,
-        });
+        };
+        let _ = fleet.init(&init);
         let mut linked = Self {
             robot,
             fleet,
             states,
             events,
+            introductions,
+            init,
             capabilities: announced.capabilities,
             follows_curves: announced.drive.is_some_and(|d| d.follows_curves),
             peer,
@@ -598,6 +619,19 @@ impl Linked {
         }
     }
 
+    /// Sets the model's settings `json` on the robot as the fleet's update of
+    /// `generation`.
+    fn set(&mut self, json: serde_json::Value, generation: u64) {
+        let settings = model_settings(json);
+        let _ = self.fleet.sync(&SyncRobot {
+            robot_id: self.init.robot_id,
+            hash: settings.hash(),
+            scope: SyncScope::RobotSettings { settings },
+            fleet_epoch: self.init.fleet_epoch.clone(),
+            generation,
+        });
+    }
+
     /// Waits for task `task` to fail, and returns its error and the handshake's
     /// failure.
     fn failed(&mut self, task: Uuid) -> (String, Option<HandshakeFailure>) {
@@ -632,6 +666,14 @@ impl Linked {
                 return state;
             }
         }
+    }
+}
+
+/// The robot settings that set the model's `json` alone.
+fn model_settings(json: serde_json::Value) -> RobotSettings {
+    RobotSettings {
+        model: serde_json::from_value(json).expect("settings"),
+        ..RobotSettings::default()
     }
 }
 
@@ -677,6 +719,91 @@ fn a_robot_with_a_pio_module_picks_a_payload_up_and_drops_it_off() {
     let drop = linked.work("drop", step(load, TransferDirection::Deliver));
     let dropped = linked.done(drop);
     assert_eq!(dropped.load, Some(false), "the payload is handed over");
+}
+
+/// How a precise leg is driven, as the fleet set it, is what the robot drives a dock by:
+/// creeping the whole way in, it never goes faster than the creep speed set.
+#[test]
+fn a_robot_drives_a_dock_by_the_precise_drive_set_on_it() {
+    let [transfer, _, _] = seeded_bodies();
+    let settings = model_settings(serde_json::json!({
+        "precise_drive": { "approach_zone_mm": 2_000, "creep_mmps": 100 },
+    }));
+    let mut linked = Linked::start_full(
+        "precise",
+        &model(400, "normal"),
+        false,
+        layout(),
+        Some(settings),
+    );
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
+    let fastest = std::cell::Cell::new(0.0_f64);
+    linked.await_state("with the payload aboard", |s| {
+        fastest.set(fastest.get().max(s.velocity.abs()));
+        s.completed_tasks.contains(&pick)
+    });
+    let fastest = fastest.get();
+    assert!((0.05..=0.105).contains(&fastest), "{fastest} m/s");
+}
+
+/// The faces set anew on a robot at work wait for the work to end, which goes on by the
+/// faces it was judged by. Then the robot tells its fleet of them, and refuses a dock no
+/// face of it turns into. The handover its fleet answers with leaves the task the robot
+/// has taken meanwhile as it is.
+#[test]
+fn a_robot_at_work_changes_its_faces_and_tells_them_once_the_work_ends() {
+    use probe_fleet_interface::equipment::dock_refusal::TRANSFER_SIDE_AWAY;
+
+    let [transfer, load, _] = seeded_bodies();
+    let mut linked = Linked::start("faces", &model(1_500, "normal"));
+    let sides = |announced: &RobotAnnounce| {
+        let drive = announced.drive.as_ref().expect("how it drives");
+        drive.transfer_sides_mrad.clone()
+    };
+    let pick = linked.work("pick", step(transfer.clone(), TransferDirection::Receive));
+    linked.set(
+        serde_json::json!({ "faces": { "transfer_mrad": [0, 1_571] } }),
+        1,
+    );
+    linked.await_state("docked", |s| s.x > 0.55);
+    assert!(
+        linked.introductions.try_recv().is_err(),
+        "told of nothing while at work"
+    );
+    linked.done(pick);
+    let told = linked
+        .introductions
+        .recv_timeout(Duration::from_secs(30))
+        .expect("announced again");
+    assert_eq!(sides(&told), [0, 1_571]);
+    assert_eq!(told.boot_id, linked.init.boot_id, "the same boot");
+
+    let drop = linked.work("drop", step(load, TransferDirection::Deliver));
+    let answer = InitRobot {
+        robot_settings: None,
+        ..linked.init.clone()
+    };
+    linked.fleet.init(&answer).unwrap();
+    assert_eq!(linked.done(drop).load, Some(false), "worked through");
+
+    linked.set(
+        serde_json::json!({ "faces": { "transfer_mrad": [3_142] } }),
+        2,
+    );
+    let told = linked
+        .introductions
+        .recv_timeout(Duration::from_secs(30))
+        .expect("announced again");
+    assert_eq!(sides(&told), [3_142]);
+    let away = TaskSpec::new(Uuid::new_v4(), "pick")
+        .with_equipment(step(transfer, TransferDirection::Receive))
+        .with_route(Vec::new(), linked.layout.clone());
+    assert_eq!(
+        linked.fleet.dispatch(&away).unwrap(),
+        AdapterAck::Rejected {
+            reason: TRANSFER_SIDE_AWAY.into()
+        }
+    );
 }
 
 /// A drop starts on the fleet's word on the load and ends on the robot's own: once
@@ -1325,6 +1452,23 @@ fn a_charge_contactor_whose_aux_contact_hangs_keeps_the_robot_on_the_charger() {
 /// frame shows the check, and nothing is raised for it.
 #[test]
 fn a_robot_checking_its_steering_after_a_charge_drives_out_once_it_passed() {
+    checks_its_steering_after_a_charge("steer-check", "\"steer\"", None);
+}
+
+/// As above, on a model whose file leaves the check off and whose fleet turns it on.
+#[test]
+fn a_fleet_turns_the_steering_check_after_a_charge_on() {
+    let on = model_settings(serde_json::json!({ "after_charge": { "steer": true } }));
+    checks_its_steering_after_a_charge("steer-set", "", Some(on));
+}
+
+/// Charges a single-steer robot whose file checks `after_charge` and which is handed
+/// `settings`, and sees the steering check pass.
+fn checks_its_steering_after_a_charge(
+    name: &str,
+    after_a_charge: &str,
+    settings: Option<RobotSettings>,
+) {
     let model = format!(
         "{}
 [drive]
@@ -1332,11 +1476,11 @@ kinematics = \"SingleSteer\"
 max_steer_deg = 90
 
 [behavior_check]
-after_charge = [\"steer\"]
+after_charge = [{after_a_charge}]
 ",
         charging_model("normal", 0.9, 0.0005)
     );
-    let mut linked = Linked::start("steer-check", &model);
+    let mut linked = Linked::start_full(name, &model, false, layout(), settings);
     let charge = linked.work("charge", charge_step());
     let charged = linked.done(charge);
     assert!(charged.x.abs() < 0.05, "drove out: {}", charged.x);

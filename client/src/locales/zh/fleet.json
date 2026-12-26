@@ -3,13 +3,16 @@
   "seed": {
     "rewindBlocked": "回放中无法指定初始位置",
     "title": "初始位置",
-    "assign": "设置初始位置",
-    "reassign": "重新设置初始位置",
+    "stored": "画面上的初始位置",
+    "storedHint": "机器人上报位置之前在地图上绘制的位置。不会发送给机器人。",
+    "place": "在地图上指定",
+    "replace": "重新指定",
     "clear": "清除",
     "cancel": "取消",
     "hint": {
       "position": "{{robot}} — 请在地图上点击机器人所在位置",
-      "heading": "{{robot}} — 请点击机器人朝向"
+      "heading": "{{robot}} — 请点击机器人朝向",
+      "review": "{{robot}} — 确认位置和朝向"
     },
     "error": {
       "unregistered": "基准信息中没有匹配 {{robot}} 的机器人。请先登记机器人。",
@@ -642,6 +645,7 @@
     "resume": "恢复",
     "resumeAnyway": "仍然恢复",
     "cannotResume": "{{cause}} 的订单不能恢复 — 只能处理",
+    "waitsForPlace": "已拒绝取消 · 等待新目的地",
     "causes": {
       "task_failed": "任务失败",
       "emergency_stop": "急停",
@@ -678,6 +682,7 @@
     "pickWhere": "请选择搬运物所在位置",
     "enterPlace": "请填写位置",
     "resumeLine": "{{robot}} 从停止的区段继续。",
+    "resumeLineWaiting": "{{robot}} 继续前往原目的地。",
     "resumeLineNoRobot": "从停止的区段继续 · 由作业分配决定机器人。",
     "causeStillActive": "原因仍然存在 · {{cause}}",
     "failed": "未能处理 — {{reason}}",
@@ -924,6 +929,42 @@
     "Working": "作业中",
     "paused": "暂停"
   },
+  "poseSend": {
+    "action": "发送位置",
+    "send": "发送",
+    "retake": "重新点选",
+    "moving": "行驶中 · 可能被拒绝",
+    "failed": "发送失败 · {{reason}}",
+    "rewindBlocked": "回放中无法发送",
+    "blocked": {
+      "pose_not_supported": "不支持 · 请在机器人上定位",
+      "offline": "已离线",
+      "unsaid": "当前无法发送"
+    },
+    "stage": {
+      "sent": "已发送位置 · 等待应答",
+      "working": "定位中",
+      "finding": "查找位置中",
+      "lost": "未找到位置 · 请检查机器人",
+      "found": "已找到位置",
+      "refused": "位置被拒绝",
+      "noAnswer": "无应答 · 请重新发送"
+    },
+    "answer": {
+      "taken": "已接受",
+      "refused": "已拒绝",
+      "noAnswer": "无应答"
+    },
+    "refusal": {
+      "pose_too_far": "与测量值相差过大",
+      "pose_too_far_by": "相差 {{m}} m · {{deg}}°",
+      "pose_other_map": "其他地图",
+      "pose_while_driving": "行驶中",
+      "pose_not_supported": "不支持",
+      "pose_invalid": "无效值",
+      "unsaid": "无原因"
+    }
+  },
   "estop": {
     "Manual": "需现场解除",
     "Remote": "远程解除"
@@ -961,8 +1002,8 @@
     "TaskCompleted": "作业完成",
     "TaskFailed": "作业失败",
     "RobotStateUpdated": "机器人状态更新",
-    "RobotPoseSent": "已发送机器人位置",
-    "RobotPoseAnswered": "机器人位置应答",
+    "RobotPoseSent": "已发送位置",
+    "RobotPoseAnswered": "位置发送结果",
     "ZoneEntryGranted": "区域进入许可",
     "ZoneEntryDenied": "区域进入拒绝",
     "AlarmRaised": "报警发生",

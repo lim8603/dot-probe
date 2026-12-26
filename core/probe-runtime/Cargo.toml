@@ -45,6 +45,8 @@ test-support = []
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }
+# Settings written as the fleet stores them.
+serde_json = { workspace = true }
 
 # Model checker for `exchange`; only built under `RUSTFLAGS="--cfg loom"`.
 [target.'cfg(loom)'.dev-dependencies]

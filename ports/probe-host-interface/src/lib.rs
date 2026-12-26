@@ -468,6 +468,57 @@ pub enum HostCancelKind {
     InFlight,
 }
 
+/// One request of the upstream to withdraw an order.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HostWithdrawal {
+    /// The upstream's identifier of the order.
+    pub external_id: String,
+    /// The upstream's identifier of the request, which it keeps as it sends the request
+    /// again; `None` when it gave none.
+    pub message_id: Option<String>,
+}
+
+impl HostWithdrawal {
+    /// The request `message_id` to withdraw `external_id`. An empty id is none.
+    #[must_use]
+    pub fn new(external_id: impl Into<String>, message_id: impl Into<String>) -> Self {
+        Self {
+            external_id: external_id.into(),
+            message_id: Some(message_id.into()).filter(|id| !id.is_empty()),
+        }
+    }
+}
+
+/// Why the fleet refused to withdraw an order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum HostCancelRefusalReason {
+    /// A robot carries the payload.
+    PayloadAboard,
+    /// The payload is being handed over, or nothing tells where it is.
+    PayloadMayBeAboard,
+}
+
+/// The fleet's refusal of one request to withdraw an order. The order goes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct HostCancelRefusal {
+    /// The request it answers, as [`HostWithdrawal::message_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    /// Why.
+    pub reason: HostCancelRefusalReason,
+}
+
+impl HostCancelRefusal {
+    /// The refusal of the request `message_id` for `reason`.
+    #[must_use]
+    pub const fn new(message_id: Option<String>, reason: HostCancelRefusalReason) -> Self {
+        Self { message_id, reason }
+    }
+}
+
 /// Why a finished order ended (TASK-169 design §3-b): one closed code the
 /// upstream counts by, beside the free-text `detail`. Absent on a plain
 /// completion and on a refusal, whose reason is [`HostRejectionReason`].
@@ -625,11 +676,14 @@ pub struct OrderStatusReport {
     pub mission_ids: Vec<Uuid>,
     /// Why it ended, once it has; see [`HostEndReason`].
     pub end_reason: Option<HostEndReason>,
-    /// Where its payload is, once it has ended.
+    /// Where its payload is, once it has ended or a request to withdraw it is refused.
     pub payload_location: Option<HostPayloadLocation>,
     /// The equipment handshake it ended on, when a failed one ended it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equipment_failure: Option<HostEquipmentFailure>,
+    /// The refusal this report answers a request to withdraw the order with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_refusal: Option<HostCancelRefusal>,
 }
 
 impl OrderStatusReport {
@@ -653,6 +707,7 @@ impl OrderStatusReport {
             end_reason: None,
             payload_location: None,
             equipment_failure: None,
+            cancel_refusal: None,
         }
     }
 
@@ -706,6 +761,13 @@ impl OrderStatusReport {
     ) -> Self {
         self.end_reason = reason;
         self.payload_location = location;
+        self
+    }
+
+    /// Answer a request to withdraw the order with `refusal`.
+    #[must_use]
+    pub fn with_cancel_refusal(mut self, refusal: HostCancelRefusal) -> Self {
+        self.cancel_refusal = Some(refusal);
         self
     }
 
@@ -793,7 +855,7 @@ pub trait HostInterfacePort: Send + Sync {
     /// **our** clock, so the order of "cancel arrived" against "mission
     /// dispatched" is defined rather than racing the caller's thread.
     ///
-    /// Returns the upstream identifiers to withdraw. A cancellation naming an
+    /// Returns the requests to withdraw an order. A cancellation naming an
     /// order that is unknown or already finished is **not an error** — the
     /// upstream's view lags ours by design.
     ///
@@ -802,7 +864,7 @@ pub trait HostInterfacePort: Send + Sync {
     ///
     /// # Errors
     /// Returns [`HostInterfaceError`] if the upstream link cannot be read.
-    fn poll_cancellations(&mut self) -> Result<Vec<String>, HostInterfaceError> {
+    fn poll_cancellations(&mut self) -> Result<Vec<HostWithdrawal>, HostInterfaceError> {
         Ok(Vec::new())
     }
 
@@ -917,6 +979,30 @@ mod tests {
         let json = serde_json::to_value(&report).expect("serialize");
         let parsed: OrderStatusReport = serde_json::from_value(json).expect("deserialize");
         assert_eq!(parsed, report);
+    }
+
+    /// A refusal survives the round trip, and a report written before refusals were kept
+    /// reads as one that answers no request.
+    #[test]
+    fn a_report_with_a_refusal_round_trips() {
+        let plain = OrderStatusReport::new("MES-1", Uuid::new_v4(), HostOrderState::Processing, 1);
+        let json = serde_json::to_value(&plain).expect("serialize");
+        assert!(json.get("cancel_refusal").is_none());
+        assert_eq!(
+            serde_json::from_value::<OrderStatusReport>(json).expect("deserialize"),
+            plain
+        );
+        for request in [
+            HostWithdrawal::new("MES-1", "m-1"),
+            HostWithdrawal::new("MES-1", ""),
+        ] {
+            let refusal =
+                HostCancelRefusal::new(request.message_id, HostCancelRefusalReason::PayloadAboard);
+            let report = plain.clone().with_cancel_refusal(refusal);
+            let json = serde_json::to_value(&report).expect("serialize");
+            let parsed: OrderStatusReport = serde_json::from_value(json).expect("deserialize");
+            assert_eq!(parsed, report);
+        }
     }
 
     #[test]

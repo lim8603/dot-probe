@@ -13,6 +13,7 @@
 
 pub mod admission;
 pub mod alarm;
+pub mod battery_temperature;
 pub mod charge_progress;
 pub mod corners;
 pub mod curve;
@@ -48,6 +49,7 @@ pub use admission::Refusal;
 pub use alarm::{
     ActiveAlarms, AlarmCategory, AlarmCode, AlarmFilter, AlarmSpec, AlarmTable, Pause, StopMode,
 };
+pub use battery_temperature::BatteryTemperatureLimits;
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use curve::{LegCurve, LegCurveError, OnCurve};
 pub use drive::{

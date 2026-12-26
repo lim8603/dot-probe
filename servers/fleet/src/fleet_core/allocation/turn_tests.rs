@@ -12,7 +12,7 @@ use probe_host_interface::{
 };
 use uuid::Uuid;
 
-use super::super::tests::{core_with_world, sensing};
+use super::super::tests::{core_with_world, holds_when_withdrawn, sensing};
 use super::super::{CHARGE_HELD_LADEN_CODE, FleetCore, PAYLOAD_MISMATCH_CODE, RobotInput};
 use crate::host_queue::QueuedHost;
 use crate::payload_hold::{Hold, PayloadPlace};
@@ -181,6 +181,7 @@ impl Play {
                 7_000.0,
             )))
             .with_energy_policy(0.3, 0.9);
+        holds_when_withdrawn(&mut core);
         let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         core.set_host(Box::new(host.clone()));
         let robot = Uuid::new_v4();

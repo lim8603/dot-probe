@@ -3,13 +3,16 @@
   "seed": {
     "rewindBlocked": "되감기 중에는 초기 위치를 지정할 수 없습니다",
     "title": "초기 위치 지정",
-    "assign": "초기 위치 지정",
-    "reassign": "초기 위치 다시 지정",
+    "stored": "화면의 초기 위치",
+    "storedHint": "로봇이 위치를 알리기 전까지 지도에 그릴 자리입니다. 로봇에는 보내지 않습니다.",
+    "place": "지도에서 지정",
+    "replace": "다시 지정",
     "clear": "해제",
     "cancel": "취소",
     "hint": {
       "position": "{{robot}} — 지도에서 로봇이 서 있는 위치를 클릭하세요",
-      "heading": "{{robot}} — 로봇이 바라보는 방향을 클릭하세요"
+      "heading": "{{robot}} — 로봇이 바라보는 방향을 클릭하세요",
+      "review": "{{robot}} — 위치와 방향 확인"
     },
     "error": {
       "unregistered": "기준정보에 등록되지 않은 로봇입니다({{robot}}). 로봇을 먼저 등록해야 초기 위치가 저장됩니다.",
@@ -642,6 +645,7 @@
     "resume": "재개",
     "resumeAnyway": "그대로 재개",
     "cannotResume": "{{cause}} 주문은 재개할 수 없습니다 — 정리만 합니다",
+    "waitsForPlace": "취소 거절 · 새 목적지 대기",
     "causes": {
       "task_failed": "태스크 실패",
       "emergency_stop": "비상정지",
@@ -678,6 +682,7 @@
     "pickWhere": "운반물이 있는 곳을 고르세요",
     "enterPlace": "위치를 적으세요",
     "resumeLine": "{{robot}} 이 멈춘 구간부터 이어 갑니다.",
+    "resumeLineWaiting": "{{robot}} 이 원래 목적지로 이어 갑니다.",
     "resumeLineNoRobot": "멈춘 구간부터 이어 갑니다 · 로봇은 작업 할당이 정합니다.",
     "causeStillActive": "원인이 아직 남아 있습니다 · {{cause}}",
     "failed": "처리하지 못했습니다 — {{reason}}",
@@ -924,6 +929,42 @@
     "Working": "작업중",
     "paused": "보류"
   },
+  "poseSend": {
+    "action": "위치 보내기",
+    "send": "보내기",
+    "retake": "다시 찍기",
+    "moving": "주행 중 · 거절될 수 있음",
+    "failed": "전송 실패 · {{reason}}",
+    "rewindBlocked": "되감기 중에는 보낼 수 없습니다",
+    "blocked": {
+      "pose_not_supported": "지원 안 함 · 로봇에서 위치를 잡으세요",
+      "offline": "연결 끊김",
+      "unsaid": "지금 보낼 수 없음"
+    },
+    "stage": {
+      "sent": "위치 보냄 · 응답 대기",
+      "working": "위치 잡는 중",
+      "finding": "위치 찾는 중",
+      "lost": "위치 못 찾음 · 로봇 확인",
+      "found": "위치 찾음",
+      "refused": "위치 거절",
+      "noAnswer": "응답 없음 · 다시 보내세요"
+    },
+    "answer": {
+      "taken": "받음",
+      "refused": "거절",
+      "noAnswer": "응답 없음"
+    },
+    "refusal": {
+      "pose_too_far": "측정값과 차이 큼",
+      "pose_too_far_by": "{{m}} m · {{deg}}° 차이",
+      "pose_other_map": "다른 지도",
+      "pose_while_driving": "주행 중",
+      "pose_not_supported": "지원 안 함",
+      "pose_invalid": "잘못된 값",
+      "unsaid": "까닭 없음"
+    }
+  },
   "estop": {
     "Manual": "현장 해제 필요",
     "Remote": "원격 해제"
@@ -961,8 +1002,8 @@
     "TaskCompleted": "작업 완료",
     "TaskFailed": "작업 실패",
     "RobotStateUpdated": "로봇 상태 갱신",
-    "RobotPoseSent": "로봇 위치 보냄",
-    "RobotPoseAnswered": "로봇 위치 응답",
+    "RobotPoseSent": "위치 보냄",
+    "RobotPoseAnswered": "위치 보내기 결과",
     "ZoneEntryGranted": "구역 진입 허가",
     "ZoneEntryDenied": "구역 진입 거부",
     "AlarmRaised": "알람 발생",

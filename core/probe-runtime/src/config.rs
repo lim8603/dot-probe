@@ -13,8 +13,9 @@
 use std::collections::BTreeMap;
 
 use probe_robot::{
-    AlarmCode, AlarmGrade, AlarmTable, FieldSet, FieldSetConfig, FieldSetSpec, FieldSizing,
-    KinematicsModel, LegTuning, Situation, SpeedGuard, StartWarningConfig, StopMode, TransferSide,
+    AlarmCode, AlarmGrade, AlarmTable, BatteryTemperatureLimits, FieldSet, FieldSetConfig,
+    FieldSetSpec, FieldSizing, KinematicsModel, LegTuning, Situation, SpeedGuard,
+    StartWarningConfig, StopMode, TransferSide,
 };
 use serde::Deserialize;
 
@@ -61,9 +62,16 @@ pub enum ConfigError {
     /// `[self_test]` asks for a step this build cannot carry out.
     #[error("[self_test] {0}")]
     SelfTest(&'static str),
+    /// The `[battery_temperature]` limits, the defaults standing in for any left out,
+    /// are out of range or out of order.
+    #[error("[battery_temperature] {0}")]
+    BatteryTemperature(&'static str),
     /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
     #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
     StartWarning(&'static str),
+    /// The first-pose timeout is not a number of seconds from 0 up.
+    #[error("[algorithms.localization] initial_pose_timeout_s must be a number of seconds from 0")]
+    FirstPoseTimeout,
     /// A `[docking]` tolerance is not a positive, finite number.
     #[error("[docking] {0} must be a positive number")]
     Docking(&'static str),
@@ -114,7 +122,7 @@ pub enum ConfigError {
 /// after_charge = ["contactor", "steer"]
 /// every_charges = 1
 ///
-/// [behavior_check.steer]        # optional; left out, each value is its default
+/// [behavior_check.steer]        # optional, "steer" above or not; a value left out is its default
 /// sweep_deg = 10
 /// tolerance_deg = 1
 /// settle_ms = 100
@@ -199,6 +207,15 @@ impl BehaviorCheckSection {
         1
     }
 
+    /// A model that checks nothing.
+    pub(crate) const fn nothing() -> Self {
+        Self {
+            after_charge: Vec::new(),
+            every_charges: Self::every_charge(),
+            steer: None,
+        }
+    }
+
     fn check(&self) -> Result<(), ConfigError> {
         if self.every_charges == 0 {
             return Err(ConfigError::BehaviorCheck(
@@ -217,13 +234,18 @@ impl BehaviorCheckSection {
     /// How the robot checks its steering after a charge; `None` when it does not.
     #[must_use]
     pub fn steer_check(&self) -> Option<probe_robot::steer_check::SteerCheckSpec> {
+        self.after_charge
+            .contains(&AfterChargeCheck::Steer)
+            .then(|| self.steer_spec())
+    }
+
+    /// How the steering is checked when it is, whether or not the robot does after a
+    /// charge.
+    fn steer_spec(&self) -> probe_robot::steer_check::SteerCheckSpec {
         use probe_robot::drive::{SteerSwitch, SwitchInput};
-        if !self.after_charge.contains(&AfterChargeCheck::Steer) {
-            return None;
-        }
         let mut spec = probe_robot::steer_check::SteerCheckSpec::default();
         let Some(section) = &self.steer else {
-            return Some(spec);
+            return spec;
         };
         if let Some(deg) = section.sweep_deg {
             spec.sweep_rad = deg.to_radians();
@@ -247,7 +269,7 @@ impl BehaviorCheckSection {
                 to_rad: entry.to_deg.to_radians(),
             })
             .collect();
-        Some(spec)
+        spec
     }
 
     /// Whether the checks after a charge are due once the robot has begun `charges`
@@ -302,6 +324,10 @@ pub struct ModelConfig {
     /// The safety scanner's field sets, for a model whose scanner switches them.
     #[serde(default)]
     pub safety_fields: Option<SafetyFieldsSection>,
+    /// The cell temperatures the battery is judged by. Absent, or one left out, takes
+    /// the defaults: 50, 55 and 60 °C, and −10 on the cold side.
+    #[serde(default)]
+    pub battery_temperature: Option<BatteryTemperatureSection>,
     /// The warning before an automatic start after a long standstill. Absent, or a time
     /// left out, takes the defaults: warned after 10 s standing, for 2 s.
     #[serde(default)]
@@ -665,6 +691,30 @@ pub struct DockingSection {
     pub tolerance_rad: f64,
 }
 
+/// `[battery_temperature]`: the cell temperatures the alarms are raised at. The derate
+/// of the drive and what the fleet is told follow them. The battery's own protection is
+/// apart: raising these does not raise the temperature it cuts out at.
+///
+/// ```toml
+/// [battery_temperature]
+/// warning_c = 50
+/// danger_c = 55
+/// emergency_c = 60
+/// low_c = -10
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatteryTemperatureSection {
+    /// At or above this the warning is raised, °C.
+    pub warning_c: Option<f64>,
+    /// At or above this the danger is raised, °C.
+    pub danger_c: Option<f64>,
+    /// At or above this the emergency is raised, °C.
+    pub emergency_c: Option<f64>,
+    /// At or below this the emergency is raised, °C.
+    pub low_c: Option<f64>,
+}
+
 /// `[start_warning]`: how long a standstill calls for the warning before an automatic
 /// start, and how long the robot warns and holds still.
 ///
@@ -916,18 +966,8 @@ impl ModelConfig {
         config.self_test.check()?;
         if let Some(checks) = &config.behavior_check {
             checks.check()?;
-            if checks.steer.is_some() && !checks.after_charge.contains(&AfterChargeCheck::Steer) {
-                return Err(ConfigError::BehaviorCheck(
-                    "[behavior_check.steer] needs \"steer\" in after_charge",
-                ));
-            }
-            if let Some(spec) = checks.steer_check() {
-                let (model, _) = config.kinematics()?;
-                spec.check(
-                    probe_robot::drive::steering_wheels(model),
-                    config.max_steer_angle()?,
-                )
-                .map_err(ConfigError::BehaviorCheck)?;
+            if checks.steer.is_some() || checks.after_charge.contains(&AfterChargeCheck::Steer) {
+                config.fitting_steer_check()?;
             }
         }
         if let Some(fault) = config.simulation.and_then(|s| s.steer_fault) {
@@ -942,6 +982,8 @@ impl ModelConfig {
         // A misspelt code must stop the start, not silently keep the default.
         config.alarm_table()?;
         config.field_sets()?;
+        config.battery_temperature()?;
+        config.first_pose_timeout()?;
         Ok(config)
     }
 
@@ -1004,6 +1046,65 @@ impl ModelConfig {
             Some(s) if (1.0..=60.0).contains(&s) => Ok((s * 1000.0).round() as u64),
             Some(_) => Err(ConfigError::LongPress),
         }
+    }
+
+    /// How this robot checks its steering when it is asked to.
+    ///
+    /// # Errors
+    /// [`ConfigError::BehaviorCheck`] when the check does not fit the drive: it has no
+    /// steering wheel, or the check turns one past its limit. The drive's own errors
+    /// when `[drive]` does not parse.
+    pub fn fitting_steer_check(
+        &self,
+    ) -> Result<probe_robot::steer_check::SteerCheckSpec, ConfigError> {
+        let spec = self
+            .behavior_check
+            .as_ref()
+            .map_or_else(Default::default, BehaviorCheckSection::steer_spec);
+        let (model, _) = self.kinematics()?;
+        spec.check(
+            probe_robot::drive::steering_wheels(model),
+            self.max_steer_angle()?,
+        )
+        .map_err(ConfigError::BehaviorCheck)?;
+        Ok(spec)
+    }
+
+    /// How long start-up looks for the first pose before it raises an alarm; `None`
+    /// takes the localization algorithm's own time.
+    ///
+    /// # Errors
+    /// [`ConfigError::FirstPoseTimeout`] for a time below 0, or none a [`Duration`] holds.
+    ///
+    /// [`Duration`]: std::time::Duration
+    pub fn first_pose_timeout(&self) -> Result<Option<std::time::Duration>, ConfigError> {
+        self.algorithms
+            .localization
+            .initial_pose_timeout_s
+            .map(|s| {
+                std::time::Duration::try_from_secs_f64(s).map_err(|_| ConfigError::FirstPoseTimeout)
+            })
+            .transpose()
+    }
+
+    /// The cell temperatures the battery is judged by, the defaults standing in for any
+    /// left out.
+    ///
+    /// # Errors
+    /// [`ConfigError::BatteryTemperature`] when the four are not in order or one is no
+    /// temperature a battery has ([`BatteryTemperatureLimits::new`]).
+    pub fn battery_temperature(&self) -> Result<BatteryTemperatureLimits, ConfigError> {
+        let defaults = BatteryTemperatureLimits::DEFAULT;
+        let Some(section) = &self.battery_temperature else {
+            return Ok(defaults);
+        };
+        BatteryTemperatureLimits::new(
+            section.warning_c.unwrap_or(defaults.warning_c()),
+            section.danger_c.unwrap_or(defaults.danger_c()),
+            section.emergency_c.unwrap_or(defaults.emergency_c()),
+            section.low_c.unwrap_or(defaults.low_c()),
+        )
+        .map_err(ConfigError::BatteryTemperature)
     }
 
     /// The start warning's times, the defaults standing in for any left out.
@@ -1367,7 +1468,7 @@ pub struct AlgoChoice {
     /// Localization only: overrides the algorithm's own timeout for finding the first
     /// pose, in seconds (ADR-011).
     #[serde(default)]
-    pub initial_pose_timeout_s: Option<u64>,
+    pub initial_pose_timeout_s: Option<f64>,
 }
 
 impl Default for AlgoChoice {
@@ -1627,9 +1728,9 @@ to_deg = -5
                 "steering limit",
             ),
             (
-                single,
-                "after_charge = [\"contactor\"]\n[behavior_check.steer]\n",
-                "after_charge",
+                "kinematics = \"Differential\"",
+                "after_charge = []\n[behavior_check.steer]\n",
+                "steering wheels",
             ),
             (
                 single,
@@ -1646,6 +1747,13 @@ to_deg = 2
             let err = steering(drive, checks).unwrap_err();
             assert!(err.to_string().contains(says), "{checks}: {err}");
         }
+        let off = steering(
+            single,
+            "after_charge = []\n[behavior_check.steer]\nsweep_deg = 5\n",
+        )
+        .expect("the switches are the drive's, whether or not it checks");
+        assert_eq!(off.behavior_check.as_ref().unwrap().steer_check(), None);
+        assert!((off.fitting_steer_check().unwrap().sweep_rad - 5_f64.to_radians()).abs() < 1e-9);
     }
 
     #[test]
@@ -2337,6 +2445,67 @@ name = \"r\"
             parse("[robot]\nname = \"r\"\n[curve_drive]\n").is_err(),
             "the limit is written, not assumed"
         );
+    }
+
+    #[test]
+    fn the_battery_temperatures_are_the_models_and_a_bad_set_stops_the_load() {
+        let model = |section: &str| parse(&format!("[robot]\nname = \"r\"\n{section}"));
+        let limits = |section: &str| model(section).unwrap().battery_temperature().unwrap();
+        assert_eq!(limits(""), BatteryTemperatureLimits::DEFAULT);
+        assert_eq!(
+            limits("[battery_temperature]\nlow_c = -20\n"),
+            BatteryTemperatureLimits::new(50.0, 55.0, 60.0, -20.0).unwrap(),
+            "one named, the rest left at their defaults"
+        );
+        assert_eq!(
+            limits(
+                "[battery_temperature]\nwarning_c = 55\ndanger_c = 60\nemergency_c = 65.5\n\
+                 low_c = -20\n"
+            ),
+            BatteryTemperatureLimits::new(55.0, 60.0, 65.5, -20.0).unwrap()
+        );
+        for bad in ["warning_c = 55", "emergency_c = 140", "low_c = nan"] {
+            assert!(
+                matches!(
+                    model(&format!("[battery_temperature]\n{bad}\n")),
+                    Err(ConfigError::BatteryTemperature(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert!(
+            model("[battery_temperature]\nwarn_c = 50\n").is_err(),
+            "a misspelt key is refused"
+        );
+    }
+
+    #[test]
+    fn the_first_pose_timeout_is_the_models_or_the_algorithms_own() {
+        let model = |line: &str| {
+            parse(&format!(
+                "[robot]\nname = \"r\"\n[algorithms.localization]\ntype = \"stub\"\n{line}\n"
+            ))
+        };
+        let timeout = |line: &str| model(line).unwrap().first_pose_timeout().unwrap();
+        assert_eq!(timeout(""), None);
+        assert_eq!(
+            timeout("initial_pose_timeout_s = 90"),
+            Some(std::time::Duration::from_secs(90))
+        );
+        assert_eq!(
+            timeout("initial_pose_timeout_s = 1000000"),
+            Some(std::time::Duration::from_secs(1_000_000)),
+            "a file is not held to the limits of a fleet"
+        );
+        for bad in ["-1", "nan", "1e30"] {
+            assert!(
+                matches!(
+                    model(&format!("initial_pose_timeout_s = {bad}")),
+                    Err(ConfigError::FirstPoseTimeout)
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

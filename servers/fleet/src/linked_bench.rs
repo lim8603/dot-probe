@@ -11,7 +11,7 @@
 //! another started from the ledger, the robots driving on meanwhile. A scene picks
 //! the moment by what happened ([`Bench::until`]), not by the time.
 //!
-//! After every tick the bench holds the run to seven rules, and a broken one fails
+//! After every tick the bench holds the run to eight rules, and a broken one fails
 //! the test with all that was said and done until then. The [`Witness`] says what
 //! really became of the work.
 //!
@@ -27,6 +27,8 @@
 //!
 //! - No robot that does as it is told, and says what is so, stands under an alarm that
 //!   its places do not add up or that it moves on its own.
+//! - An order whose withdrawal the upstream was told is refused does not end withdrawn,
+//!   and is held only where the site has its robot wait.
 //!
 //! And no two robots drive into each other: no robot of the bench has a scanner, which
 //! would stop it.
@@ -38,7 +40,7 @@ use std::time::{Duration, Instant};
 use probe_charger::StubCharger;
 use probe_fleet_interface::capability;
 use probe_host_interface::{
-    HostOrder, HostOrderState, HostRejectionReason, HostSystem, OrderStatusReport,
+    HostOrder, HostOrderState, HostRejectionReason, HostSystem, HostWithdrawal, OrderStatusReport,
 };
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
@@ -76,6 +78,7 @@ mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;
 mod scenes_places;
+mod scenes_refused;
 mod scenes_set_pose;
 mod scenes_strays;
 mod scenes_unanswered;
@@ -161,6 +164,10 @@ fn stored_stops(latch: &EstopLatch) -> Stored {
     }
 }
 
+/// The policy of a site that takes the withdrawal of an order whose payload is aboard, and
+/// holds the order.
+const HOLDS_WHEN_WITHDRAWN: &str = r#"{"payload_hold": {"on_cancel": "accept_hold"}}"#;
+
 /// The floor and what the site set for it.
 struct Site {
     nodes: Vec<RouteNode>,
@@ -209,8 +216,12 @@ struct Bench {
     orders: BTreeMap<String, Option<OrderStatusReport>>,
     /// By order: the robots that could do it, or the one it names.
     could_do: HashMap<String, Vec<Uuid>>,
-    /// The orders the upstream withdrew.
+    /// The orders the upstream withdrew, but for those last refused.
     withdrawn: BTreeSet<String>,
+    /// The last the upstream asked to withdraw each order by, and how many times it has
+    /// asked for any.
+    asked: BTreeMap<String, HostWithdrawal>,
+    requests: usize,
     /// The held orders a person settled.
     settled: BTreeSet<String>,
     /// The emergency stops as the fleet database holds them, while no fleet runs.
@@ -262,6 +273,8 @@ impl Bench {
             orders: BTreeMap::new(),
             could_do: HashMap::new(),
             withdrawn: BTreeSet::new(),
+            asked: BTreeMap::new(),
+            requests: 0,
             settled: BTreeSet::new(),
             stops: Stored::default(),
             unmoved: HashMap::new(),
@@ -421,12 +434,29 @@ impl Bench {
         run.host.submit(order);
     }
 
-    /// The upstream withdraws `order`.
+    /// The upstream withdraws `order`, as a request of its own each time.
     fn withdraw(&mut self, order: &str) {
-        self.log.note(&format!("the upstream withdraws {order}"));
-        assert!(self.ledger.withdraw(order), "{order} has ended");
+        self.requests += 1;
+        let request = HostWithdrawal::new(order, format!("m-{}", self.requests));
+        self.log
+            .note(&format!("the upstream withdraws: {request:?}"));
+        assert!(self.ledger.withdraw(&request), "{order} has ended");
         self.withdrawn.insert(order.to_owned());
-        self.run.as_ref().expect("a fleet runs").host.cancel(order);
+        let message = request.message_id.as_deref().expect("its id");
+        let run = self.run.as_ref().expect("a fleet runs");
+        run.host.cancel_request(order, message);
+        self.asked.insert(order.to_owned(), request);
+    }
+
+    /// Whether the upstream was told that its last request to withdraw `order` is refused.
+    fn is_refused(&self, order: &str) -> bool {
+        let asked = self.asked.get(order);
+        asked.is_some_and(|request| self.ledger.is_refused(request))
+    }
+
+    /// Whether the site has a robot wait, held, once the withdrawal of its order is refused.
+    fn waits_once_refused(&self) -> bool {
+        self.site.policy.contains("refuse_wait")
     }
 
     /// What the upstream last heard of `order`.
@@ -494,6 +524,10 @@ impl Bench {
                 *told = now.cloned();
                 ended.extend(last.filter(|(_, now)| now.state.is_final()).cloned());
             }
+        }
+        let refused = self.withdrawn.iter().filter(|order| self.is_refused(order));
+        for order in refused.cloned().collect::<Vec<_>>() {
+            self.withdrawn.remove(&order);
         }
         self.judge(&ended);
         false
@@ -592,7 +626,9 @@ impl Bench {
             }
             let withdrawn =
                 told.state == HostOrderState::Cancelled && self.withdrawn.contains(order);
-            if !withdrawn && !self.may_give_up {
+            // What a person takes off a robot that waits with it ends as they left it.
+            let waited = self.waits_once_refused() && self.settled.contains(order);
+            if !withdrawn && !waited && !self.may_give_up {
                 self.fail(&format!("{ended}, though nothing was wrong with its robot"));
             }
         }
@@ -607,7 +643,10 @@ impl Bench {
         }
         let held = run.fleet.held_missions();
         let mut unasked = held.iter();
-        let unasked = unasked.find(|held| !self.withdrawn.contains(&held.external_id));
+        let unasked = unasked.find(|held| {
+            let waits = self.waits_once_refused() && self.is_refused(&held.external_id);
+            !waits && !self.withdrawn.contains(&held.external_id)
+        });
         if let Some(held) = unasked.filter(|_| !self.may_give_up) {
             self.fail(&format!(
                 "held though nothing was wrong with its robot: {held:?}"

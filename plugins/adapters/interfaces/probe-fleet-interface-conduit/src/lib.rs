@@ -1367,6 +1367,10 @@ struct Live {
     /// The report chain the robot answers counters commands from; `None` = it
     /// keeps no counters.
     counters_chain: Option<Vec<pb::CounterChainRow>>,
+    /// What it makes of the settings its model sets; `None` = it takes none.
+    settings_verdict: Option<SettingsVerdict>,
+    /// The settings it holds and the hash they came under; empty before any.
+    settings: (probe_fleet_interface::RobotSettings, String),
 }
 
 /// How a task the robot carries out ended. A completion rides the state report
@@ -1571,8 +1575,20 @@ impl Live {
             // does not say it is localized as not.
             mode: pb::OperatingMode::Automatic.into(),
             localized: Some(true),
+            robot_settings_hash: self.settings_verdict.map(|_| self.settings.1.clone()),
             ..Default::default()
         }
+    }
+
+    /// What the robot makes of the settings it holds; `None` from one that takes none.
+    fn settings_report(&self) -> Option<RobotSettingsReport> {
+        let verdict = self.settings_verdict?;
+        let (settings, hash) = &self.settings;
+        Some(RobotSettingsReport {
+            boot_id: self.boot_id.clone(),
+            hash: hash.clone(),
+            ..verdict(&settings.model)
+        })
     }
 
     /// The robot's announcement of this boot.
@@ -1587,7 +1603,14 @@ impl Live {
             announced_at_ms: wall_clock_ms(),
             drive: None,
             hardware: None,
-            software_features: counters_features(self.counters_chain.is_some()),
+            software_features: counters_features(self.counters_chain.is_some())
+                .into_iter()
+                .chain(
+                    self.settings_verdict.map(|_| {
+                        probe_fleet_interface::handover::features::SETTINGS_MODEL.to_owned()
+                    }),
+                )
+                .collect(),
             // A stand-in writes no rows, so no command that writes is ever for it.
             counters_chain_id: String::new(),
             host_id: String::new(),
@@ -1719,7 +1742,15 @@ pub struct MqttConduitRobot {
     counters_chain: Option<Vec<pb::CounterChainRow>>,
     /// System resets refused, for its first report to carry.
     system_reset_refusals: Vec<pb::SystemResetRefusal>,
+    /// What it makes of the settings its model sets; `None` = it takes none.
+    settings_verdict: Option<SettingsVerdict>,
+    /// The settings it holds.
+    settings_seen: watch::Sender<probe_fleet_interface::RobotSettings>,
 }
+
+/// What a stand-in makes of the settings its model sets: what of them it runs by, what
+/// it refuses and what it waits with. The stand-in names the boot and the hash.
+pub type SettingsVerdict = fn(&probe_fleet_interface::ModelSettings) -> RobotSettingsReport;
 
 /// Why the stand-in refuses `task_type`: it takes the types a robot carries out
 /// and no other, so a fleet that sends one more is found out.
@@ -1811,7 +1842,25 @@ impl MqttConduitRobot {
             syncs_seen: watch::channel(Vec::new()).0,
             counters_chain: None,
             system_reset_refusals: Vec::new(),
+            settings_verdict: None,
+            settings_seen: watch::channel(probe_fleet_interface::RobotSettings::default()).0,
         }
+    }
+
+    /// The robot taking the settings the fleet hands it: it announces the feature, holds
+    /// what a handover or a sync brings, says their hash back in its state and reports
+    /// what `verdict` makes of them. Without it a stand-in names no hash, as a robot
+    /// whose channel carries no settings.
+    #[must_use]
+    pub fn taking_settings(mut self, verdict: SettingsVerdict) -> Self {
+        self.settings_verdict = Some(verdict);
+        self
+    }
+
+    /// Watch the settings this robot holds. Take it before [`serve`](Self::serve).
+    #[must_use]
+    pub fn settings_receiver(&self) -> watch::Receiver<probe_fleet_interface::RobotSettings> {
+        self.settings_seen.subscribe()
     }
 
     /// The robot with `layout` switched on: it refuses a dispatch planned on
@@ -2158,8 +2207,10 @@ impl MqttConduitRobot {
                 layout: self.layout,
                 counters_chain: self.counters_chain,
                 system_reset_refusals: self.system_reset_refusals,
+                settings_verdict: self.settings_verdict,
                 ..Live::default()
             }),
+            settings_seen: self.settings_seen,
             handovers_seen: self.handovers_seen,
             syncs_seen: self.syncs_seen,
             reject_reason: self.reject_reason,
@@ -2191,6 +2242,7 @@ struct Reactor {
     equipment: EquipmentScenario,
     handovers_seen: watch::Sender<Vec<String>>,
     syncs_seen: watch::Sender<Vec<probe_fleet_interface::SyncRobot>>,
+    settings_seen: watch::Sender<probe_fleet_interface::RobotSettings>,
 }
 
 impl Reactor {
@@ -2205,7 +2257,7 @@ impl Reactor {
         } else if topic == init_topic(robot) {
             self.on_init(payload).await;
         } else if topic == sync_topic(robot) {
-            self.on_sync(payload);
+            self.on_sync(payload).await;
         } else if topic == counters_cmd_topic(robot) {
             self.on_counters(payload).await;
         }
@@ -2263,7 +2315,35 @@ impl Reactor {
             )
             .await;
         }
+        self.say_settings().await;
         self.announce().await;
+    }
+
+    /// Reports, retained, what the robot makes of the settings it holds; one that takes
+    /// none says nothing.
+    async fn say_settings(&self) {
+        let Some(report) = self.live().settings_report() else {
+            return;
+        };
+        self.publish(
+            settings_topic(self.robot_id),
+            true,
+            settings_report_to_pb(self.robot_id, &report).encode_to_vec(),
+        )
+        .await;
+    }
+
+    /// Takes the settings a handover or a sync brings, on a robot that takes any.
+    async fn hold_settings(&self, settings: probe_fleet_interface::RobotSettings, hash: String) {
+        {
+            let mut live = self.live();
+            if live.settings_verdict.is_none() {
+                return;
+            }
+            live.settings = (settings.clone(), hash);
+        }
+        self.settings_seen.send_replace(settings);
+        self.say_settings().await;
     }
 
     /// Takes a handover for this boot and reports the boot back; one for another
@@ -2288,12 +2368,16 @@ impl Reactor {
         }
         self.handovers_seen
             .send_modify(|seen| seen.push(init.boot_id));
+        if let Some(settings) = init.robot_settings {
+            self.hold_settings(settings, init.robot_settings_hash).await;
+        }
         self.announce().await;
     }
 
-    /// Records a sync as read. The stand-in applies none: it switches no layout
-    /// on, so it keeps no generation to tell a late sync by.
-    fn on_sync(&self, payload: &[u8]) {
+    /// Records a sync as read. Of what it brings the stand-in takes the settings alone,
+    /// and only when it was built to: it switches no layout on, so it keeps no
+    /// generation to tell a late sync by.
+    async fn on_sync(&self, payload: &[u8]) {
         if self.in_shadow() {
             return;
         }
@@ -2303,7 +2387,11 @@ impl Reactor {
         else {
             return;
         };
-        self.syncs_seen.send_modify(|seen| seen.push(sync));
+        self.syncs_seen.send_modify(|seen| seen.push(sync.clone()));
+        if let probe_fleet_interface::SyncScope::RobotSettings { settings } = sync.scope {
+            self.hold_settings(settings, sync.hash).await;
+            self.announce().await;
+        }
     }
 
     /// Repeats the current state, retained like every report. It does not wait

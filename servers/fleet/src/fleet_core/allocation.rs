@@ -306,6 +306,9 @@ impl FleetCore {
             for robot in &left.named {
                 if let Some(at) = waiting.iter().position(|r| r.robot_id == *robot) {
                     picked.push(waiting.remove(at).robot_id);
+                } else if self.goes_on_with_work(*robot) && self.callable_from_wait(*robot, inputs)
+                {
+                    picked.push(*robot);
                 }
             }
             for task in &left.free {
@@ -517,6 +520,15 @@ impl FleetCore {
         holds.holders_of(&entry, robot).is_empty()
     }
 
+    /// Whether work `robot` had begun waits for it: held for a while with its payload
+    /// aboard, and since let go on. That the robot is loaded keeps it from any other work,
+    /// not from this.
+    fn goes_on_with_work(&self, robot: Uuid) -> bool {
+        let its = |m: &&Mission| self.mission_robot.get(&m.id()) == Some(&robot);
+        let mut its = self.missions.iter().filter(its);
+        its.any(|m| Self::under_way(m) && !self.held.contains_key(&m.id()))
+    }
+
     /// Whether `robot`, on its way to a wait node, can be called back for work
     /// now: its move is accepted, it is not giving way (stopped at the end of
     /// its release, it may still stand in the way it moves out of), and it may
@@ -535,13 +547,17 @@ impl FleetCore {
 
     /// Whether `input`'s robot, on its way to a wait node, may be called back
     /// for work from where it is now (see [`Self::call_back_from_wait`]).
-    fn may_be_called_back(&self, input: &RobotInput) -> bool {
+    pub(super) fn may_be_called_back(&self, input: &RobotInput) -> bool {
         if !self.may_change_course(input, false) {
             return false;
         }
-        if drives_by_release(input) && self.releases.contains_key(&input.robot_id) {
-            return true;
-        }
+        drives_by_release(input) && self.releases.contains_key(&input.robot_id)
+            || self.sets_off_from(input)
+    }
+
+    /// Whether `input`'s robot, stopped where it is now, could set off again from there: not
+    /// by no node, as on a link it cannot turn on, nor from partway through a turn at a node.
+    pub(super) fn sets_off_from(&self, input: &RobotInput) -> bool {
         self.world
             .as_ref()
             .is_none_or(|world| !world.starts(input).is_empty() && !world.turning_on_a_node(input))

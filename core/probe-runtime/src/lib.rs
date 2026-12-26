@@ -42,6 +42,7 @@ pub mod host_clock;
 pub mod imu_feed;
 pub mod joystick_thread;
 pub mod maintenance;
+pub mod model_settings;
 pub mod payload_sensor;
 pub mod pio_binding;
 mod pose_follow;

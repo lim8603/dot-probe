@@ -120,7 +120,7 @@ impl BatteryStatus {
 }
 
 /// What a battery with no temperature to watch reads as, in °C: inside every band.
-const ROOM_TEMPERATURE_C: f32 = 25.0;
+pub(crate) const ROOM_TEMPERATURE_C: f32 = 25.0;
 
 /// The highest of `temps`, NaN when any is: `f32::max` alone would pass over a NaN
 /// reading.

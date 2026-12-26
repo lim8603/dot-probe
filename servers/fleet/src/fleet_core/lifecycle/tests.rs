@@ -38,7 +38,9 @@ use crate::task::{Task, TaskDag};
 use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::{Capabilities, capability};
-use probe_host_interface::{HostCancelKind, HostEndReason, HostRejectionReason, HostSystem};
+use probe_host_interface::{
+    HostCancelKind, HostEndReason, HostRejectionReason, HostSystem, HostWithdrawal,
+};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -3344,7 +3346,7 @@ fn a_restored_withdrawal_waits_for_its_order() {
             OrderSource::OrderSimulator,
             HostOrder::new("MES-GONE", "M", "B", "pallet").with_order_id(Uuid::new_v4()),
         )],
-        withdrawals: vec!["MES-GONE".to_owned()],
+        withdrawals: vec![HostWithdrawal::new("MES-GONE", "")],
         ..FleetPersistSnapshot::default()
     });
     let robot = input(Uuid::new_v4(), 0.0, 0.0, true);

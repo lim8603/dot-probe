@@ -1597,6 +1597,12 @@ pub(super) fn fail_handover(
     (core, host)
 }
 
+/// Has the site take the upstream's withdrawal of an order whose payload is aboard, and hold
+/// the order.
+pub(super) fn holds_when_withdrawn(core: &mut FleetCore) {
+    core.site.on_cancel = crate::site_policy::LadenCancel::AcceptHold;
+}
+
 // ── A cancel the robot refuses until its handshake ends ──────────────
 
 /// Drive `MES-H` with `robot` (fitted by `fit`) until its `kind` step is
@@ -1610,6 +1616,7 @@ pub(super) fn withdrawn_mid_step(
     fit: fn(Uuid, f64) -> RobotInput,
     kind: &str,
 ) -> Uuid {
+    holds_when_withdrawn(core);
     let mut pending: Vec<RobotTaskEvent> = Vec::new();
     for _ in 0..12 {
         let mut tick = fit(robot, 0.0);

@@ -462,6 +462,7 @@ async fn serve(
     });
     robot.start().await?;
     let kept = robot.kept_work();
+    let kept_settings = robot.kept_settings();
     let alarm_params = robot.alarm_params.clone();
     let process = robot.process;
     let sender = process.async_handle.sender();
@@ -503,6 +504,12 @@ async fn serve(
         && !kept.flush(deadline.saturating_sub(began.elapsed())).await
     {
         tracing::warn!("kept work: the newest record did not reach the disk before the stop");
+    }
+    // So are the settings its fleet set, which the next start may run by with it down.
+    if let Some(kept) = kept_settings
+        && !kept.flush(deadline.saturating_sub(began.elapsed())).await
+    {
+        tracing::warn!("kept settings: the newest did not reach the disk before the stop");
     }
     if let Some((path, threads, task)) = tick_report {
         task.abort();

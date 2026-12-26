@@ -147,7 +147,7 @@ fn assigned_instances(assignments: &Value) -> Vec<Uuid> {
 /// makes re-sending free (ADR-039).
 ///
 /// Covers the robot id, the serial, the capability ids and their parameters, the footprint, the
-/// deviation limits, the drive facts and the model, in a fixed order. Position
+/// deviation limits, the drive facts, the model and what it sets, in a fixed order. Position
 /// must not matter: two rosters
 /// that declare the same thing have to hash the same, or the no-op never fires
 /// and every save re-applies. The drive facts come in query order (slots as the
@@ -160,8 +160,14 @@ fn roster_hash(configs: &[RobotConfig]) -> String {
             caps.sort_unstable();
             let mut params: Vec<_> = c.capability_params.iter().collect();
             params.sort_unstable();
+            // Nothing for a model that sets nothing, as before there was any to set.
+            let settings = c
+                .settings
+                .as_ref()
+                .map(|settings| format!("\u{1f}{settings:?}"))
+                .unwrap_or_default();
             format!(
-                "{}\u{1f}{}\u{1f}{}\u{1f}{params:?}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
+                "{}\u{1f}{}\u{1f}{}\u{1f}{params:?}\u{1f}{}x{}\u{1f}{}/{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}{settings}",
                 c.robot_id,
                 c.serial_number,
                 caps.join("\u{1e}"),
@@ -251,6 +257,7 @@ pub async fn own_roster(
     models.sort_unstable();
     models.dedup();
     let mut drives = crate::fleet_drive::model_drives(pool, &models).await?;
+    let settings = crate::entities::robot_settings::of_models(pool, &models).await?;
 
     Ok(Some(
         rows.iter()
@@ -284,7 +291,9 @@ pub async fn own_roster(
                     field_front_margin_mm: row
                         .field_front_margin_mm
                         .and_then(|mm| u32::try_from(mm).ok()),
-                    settings: None,
+                    settings: settings
+                        .get(&row.model_id)
+                        .and_then(crate::fleet_robot_settings::to_pb),
                 }
             })
             .collect(),
@@ -2029,6 +2038,33 @@ mod tests {
             roster_hash(std::slice::from_ref(&before)),
             roster_hash(&[swapped])
         );
+    }
+
+    /// A robot whose model sets nothing hashes as it did before a model could set
+    /// anything, so an upgrade alone sends no fleet its roster again; what a model sets
+    /// is a new roster, and so is taking it back.
+    #[test]
+    fn what_a_model_sets_changes_the_hash_and_setting_nothing_does_not() {
+        let mut bare = config("SIM-01", &["navigation"]);
+        bare.path_deviation_mm = 500;
+        bare.heading_deviation_deg = 45;
+        assert_eq!(
+            roster_hash(std::slice::from_ref(&bare)),
+            "d71b467a31be8be4a7177cfde6e39c19a72a147da2cc9af97f36814c56cfd4dc"
+        );
+        let with = |json| {
+            let settings = serde_json::from_value(json).unwrap();
+            roster_hash(&[RobotConfig {
+                settings: crate::fleet_robot_settings::to_pb(&settings),
+                ..bare.clone()
+            }])
+        };
+        let longer = with(serde_json::json!({ "start_warning": { "warning_ms": 3_000 } }));
+        let shorter = with(serde_json::json!({ "start_warning": { "warning_ms": 2_000 } }));
+        let none = with(serde_json::json!({}));
+        assert_ne!(longer, none);
+        assert_ne!(longer, shorter);
+        assert_eq!(none, roster_hash(&[bare]));
     }
 
     /// Withdrawing the last robot must not hash like "nothing changed" — an

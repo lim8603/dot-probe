@@ -1,24 +1,138 @@
-//! The settings the fleet set on the robot from its model, as the link holds them.
-//! See ADR-088.
+//! The settings the fleet set on the robot from its model, as the link holds them, and
+//! the model the robot runs by with them. See ADR-088.
 
-use probe_fleet_interface::robot_settings::{RobotSettingsReport, SettingRefused, refusal};
+use std::time::Duration;
+
+use probe_fleet_interface::robot_settings::{
+    ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting, refusal,
+};
 use probe_fleet_interface_conduit::{pb, settings_from_pb};
+use probe_runtime::config::ModelConfig;
+use probe_runtime::model_settings::Fitted;
 
 use super::RobotSettings;
+use crate::kept_settings::KeptSettings;
 
 /// The name the drive settings are refused by.
 const DRIVE: &str = "drive";
+
+/// How long a robot looks for its first pose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstPose {
+    /// As this start did.
+    pub now: Duration,
+    /// As the localization algorithm does where neither the file nor the fleet says.
+    pub algorithm: Duration,
+}
+
+/// The robot's model as it runs: its own file, with what the fleet set laid over it.
+#[derive(Debug, Clone)]
+pub struct ModelInForce {
+    file: ModelConfig,
+    fitted: Fitted,
+    first_pose: FirstPose,
+    /// The file with the settings held laid over it.
+    laid: ModelConfig,
+    /// The same but for the values that wait for the robot to stand with no work.
+    runs: ModelConfig,
+}
+
+impl ModelInForce {
+    /// The model of `file` with nothing set yet, on a robot that has what `fitted`
+    /// says.
+    #[must_use]
+    pub fn new(file: ModelConfig, fitted: Fitted, first_pose: FirstPose) -> Self {
+        Self {
+            laid: file.clone(),
+            runs: file.clone(),
+            file,
+            fitted,
+            first_pose,
+        }
+    }
+
+    /// The model the robot runs by, but for what waits for its next start.
+    #[must_use]
+    pub const fn model(&self) -> &ModelConfig {
+        &self.runs
+    }
+
+    /// Lays `set` over the file, to run by from now on but for what waits for the robot
+    /// to stand; what it refuses is taken out of `set`.
+    fn lay(&mut self, set: &mut ModelSettings) -> Vec<SettingRefused> {
+        let (laid, refused) = self.file.overlaid(set, self.fitted);
+        let mut runs = laid.clone();
+        runs.hold_back_from(&self.runs);
+        self.laid = laid;
+        self.runs = runs;
+        refused
+    }
+
+    /// Runs by what waited for the robot to stand with no work, which it does.
+    fn stand(&mut self) {
+        self.runs.clone_from(&self.laid);
+    }
+
+    /// What the robot holds and does not run by yet: until it stands with no work, or
+    /// its next start.
+    fn waiting(&self) -> Vec<SettingWaiting> {
+        let mut waiting: Vec<_> = self
+            .laid
+            .held_back(&self.runs)
+            .into_iter()
+            .map(|path| SettingWaiting {
+                path: path.to_owned(),
+                until: SettingWait::Standing,
+            })
+            .collect();
+        let next = self
+            .laid
+            .first_pose_timeout()
+            .ok()
+            .flatten()
+            .unwrap_or(self.first_pose.algorithm);
+        if next != self.first_pose.now {
+            waiting.push(SettingWaiting {
+                path: "start_up.first_pose_timeout_ms".to_owned(),
+                until: SettingWait::NextStart,
+            });
+        }
+        waiting
+    }
+}
 
 /// What the fleet set, the hash it named it by, and what of it the robot refused.
 #[derive(Debug, Default)]
 pub(super) struct HeldSettings {
     /// `None` until a fleet sets any.
     settings: Option<RobotSettings>,
+    /// The same as the fleet sent it, what the robot refused among it: another build of
+    /// the robot may take more.
+    sent: Option<pb::RobotSettings>,
     hash: String,
     refused: Vec<SettingRefused>,
+    /// `None` for a robot that runs by no model file, which refuses the model's groups.
+    model: Option<ModelInForce>,
 }
 
 impl HeldSettings {
+    /// Lays the model's groups over `model` from now on.
+    pub(super) fn run_by(&mut self, model: ModelInForce) {
+        self.model = Some(model);
+    }
+
+    /// The model the robot runs by; `None` for a robot without a model file.
+    pub(super) const fn model(&self) -> Option<&ModelInForce> {
+        self.model.as_ref()
+    }
+
+    /// The robot stands with no work: it runs by what waited for that.
+    pub(super) fn stand(&mut self) {
+        if let Some(model) = &mut self.model {
+            model.stand();
+        }
+    }
+
     /// What the fleet set, without what the robot refused of it.
     pub(super) const fn settings(&self) -> Option<&RobotSettings> {
         self.settings.as_ref()
@@ -41,11 +155,8 @@ impl HeldSettings {
     ///
     /// Drive settings it cannot take leave those it held in force, for the work it is
     /// on: its own file knows neither the site's speeds nor what each payload allows,
-    /// and may let it drive faster. New work is refused meanwhile.
-    ///
-    /// Beside the deviation limits and the drive settings the robot runs by its own
-    /// file yet, so it refuses the model's other groups, each by name: the fleet shows
-    /// them as not taken rather than set.
+    /// and may let it drive faster. New work is refused meanwhile. Any other group it
+    /// cannot take leaves the robot to its file for that group.
     pub(super) fn take(&mut self, sent: &pb::RobotSettings, hash: &str) -> Option<RobotSettings> {
         let (mut settings, mut refused) = settings_from_pb(sent);
         self.hash = if hash.is_empty() {
@@ -53,13 +164,15 @@ impl HeldSettings {
         } else {
             hash.to_owned()
         };
-        refused.extend(
-            settings
-                .model
+        self.sent = Some(sent.clone());
+        refused.extend(match &mut self.model {
+            Some(model) => model.lay(&mut settings.model),
+            None => std::mem::take(&mut settings.model)
                 .groups()
                 .into_iter()
-                .map(|group| SettingRefused::new(group, refusal::UNSUPPORTED)),
-        );
+                .map(|group| SettingRefused::new(group, refusal::UNSUPPORTED))
+                .collect(),
+        });
         if refused != self.refused && !refused.is_empty() {
             tracing::warn!(
                 ?refused,
@@ -70,7 +183,6 @@ impl HeldSettings {
         if self.refuses_drive() {
             settings.drive = self.settings.as_ref().and_then(|held| held.drive.clone());
         }
-        let settings = settings.without_model();
         if self.settings.as_ref() == Some(&settings) {
             return None;
         }
@@ -78,15 +190,58 @@ impl HeldSettings {
         Some(settings)
     }
 
-    /// What the robot makes of them, as `boot_id` reports it. It does not say what it
-    /// runs by.
+    /// What of them must outlive the program; `None` before a fleet set any.
+    ///
+    /// The drive settings in force are kept beside the ones sent while the robot
+    /// refuses those, so a start in between neither drives by its file nor takes work.
+    pub(super) fn kept(&self) -> Option<KeptSettings> {
+        let sent = self.sent.clone()?;
+        let drive = self
+            .settings
+            .as_ref()
+            .filter(|_| self.refuses_drive())
+            .map(probe_fleet_interface_conduit::settings_to_pb)
+            .and_then(|held| held.drive);
+        Some(KeptSettings {
+            model: self
+                .model
+                .as_ref()
+                .map(|m| m.file.robot.name.clone())
+                .unwrap_or_default(),
+            hash: self.hash.clone(),
+            settings: Some(sent),
+            drive,
+        })
+    }
+
+    /// Takes back what an earlier run [`kept`](Self::kept), as if the fleet sent it
+    /// again.
+    pub(super) fn take_back(&mut self, kept: &KeptSettings) {
+        if kept.drive.is_some() {
+            let (held, _) = settings_from_pb(&pb::RobotSettings {
+                drive: kept.drive.clone(),
+                ..pb::RobotSettings::default()
+            });
+            self.settings = Some(held);
+        }
+        self.take(&kept.settings.clone().unwrap_or_default(), &kept.hash);
+    }
+
+    /// What the robot makes of them and the values it runs by, as `boot_id` reports it.
     pub(super) fn report(&self, boot_id: String) -> RobotSettingsReport {
         RobotSettingsReport {
             boot_id,
             hash: self.hash.clone(),
-            in_force: None,
+            in_force: self
+                .model
+                .as_ref()
+                .map(|m| m.runs.in_force(m.first_pose.now)),
             refused: self.refused.clone(),
-            waiting: Vec::new(),
+            waiting: self
+                .model
+                .as_ref()
+                .map(ModelInForce::waiting)
+                .unwrap_or_default(),
         }
     }
 }

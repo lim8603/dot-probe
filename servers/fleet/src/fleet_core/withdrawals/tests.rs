@@ -1,8 +1,8 @@
 use super::super::tests::{
     announcing, back_without, comms_lost_alarm, core_with_service_points, core_with_world,
-    declare_pallet, finished, full_fidelity, input, line_world, node, on_boot, order_state,
-    parts_of, sent_to, silent, stop_sent, task_mismatch, through_the_ledger, tick,
-    transport_past_the_pickup, two_way, with_serial, with_upstream,
+    declare_pallet, finished, full_fidelity, holds_when_withdrawn, input, line_world, node,
+    on_boot, order_state, parts_of, sent_to, silent, stop_sent, task_mismatch, through_the_ledger,
+    tick, transport_past_the_pickup, two_way, with_serial, with_upstream,
 };
 use super::super::{
     DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, HeldOutcome, Interrupt,
@@ -12,7 +12,7 @@ use crate::host_queue::QueuedHost;
 use crate::place_check::PlaceMotion;
 use probe_host_interface::{
     HostCancelKind, HostEndReason, HostOrder, HostOrderState, HostPayloadLocation, HostSystem,
-    OrderIntent,
+    HostWithdrawal, OrderIntent,
 };
 use probe_world::RouteGraph;
 
@@ -618,7 +618,7 @@ fn an_order_taken_away_waits_for_a_robot_not_heard_since_a_restart() {
     let before = sent(By::Upstream);
     let (robot, task) = (before.robot, before.task);
     let mut snapshot = through_the_ledger(&before.core, &[on(robot, task)]);
-    snapshot.withdrawals.push(ORDER.to_owned());
+    snapshot.withdrawals.push(HostWithdrawal::new(ORDER, ""));
     snapshot.fleet_state.clear();
 
     let mut core = core_of(By::Upstream);
@@ -898,6 +898,7 @@ fn the_way_of_work_called_off_is_kept_until_its_robot_stands() {
     assert!(sent.core.unheard_ways.is_empty());
 
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     tick(&mut core, &[drives(carrier)]);
     host.cancel("MES-H");
     for _ in 0..3 {

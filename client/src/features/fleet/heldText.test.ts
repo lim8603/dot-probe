@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next';
 
 import ko from '../../locales/ko/fleet.json';
 import { NIL_ROBOT, type HeldMission } from './heldApi';
-import { hasRobot, heldPlace, oldestHeldMinutes } from './heldText';
+import { hasRobot, heldBecause, heldEndsAs, heldPlace, oldestHeldMinutes } from './heldText';
 
 /** A `t` over the Korean fleet bundle, enough for these words. */
 const t = ((key: string, opts?: { defaultValue?: string }) => {
@@ -36,6 +36,14 @@ describe('held mission words', () => {
     // An unknown place already says it is unknown.
     expect(heldPlace(t, row({ judgement: 'unknown', place: { kind: 'unknown' } }))).toBe('모름');
     expect(heldPlace(t, row({ place: { kind: 'named', place: '창고 뒤편' } }))).toBe('창고 뒤편');
+  });
+
+  it('tells a cancel the fleet refused from one it took, and says what each ends as', () => {
+    const waits = row({ cause: 'upstream_cancel', outcome: 'mission_failed' });
+    expect([heldBecause(t, waits), heldEndsAs(t, waits)]).toEqual(['취소 거절 · 새 목적지 대기', '취소']);
+    const taken = row({ cause: 'upstream_cancel', outcome: 'cancelled' });
+    expect([heldBecause(t, taken), heldEndsAs(t, taken)]).toEqual(['상위 취소', '취소']);
+    expect([heldBecause(t, row({})), heldEndsAs(t, row({}))]).toEqual(['태스크 실패', '실패']);
   });
 
   it('knows a row without a robot', () => {

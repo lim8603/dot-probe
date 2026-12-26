@@ -52,6 +52,7 @@ import type { AlarmLive, FleetEvent, MissionLive, OrderLive, Robot, RobotStatus 
 import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark } from './robotStatus';
 import { groupAlarmQueues } from './alarmQueues';
 import AlarmQueueRow, { AlarmGradeChip } from './AlarmQueueRow';
+import { useUserName } from '../auth/userNames';
 import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence } from './alarmText';
 import { HeldList } from './HeldMissions';
 import OrderList from './OrderList';
@@ -1249,7 +1250,10 @@ const TimelineRow = memo(function TimelineRow({
   // only human-readable values remain (mission names, task content, zones, alarm text).
   const what = eventHeadline(t, event);
   const headline = [what, who].filter(Boolean).join(' · ');
-  const extra = detail && !UUID_RE.test(detail) ? detail : null;
+  // Who sent a position is what its record is read for; the account's id is not shown for it.
+  const sender = useUserName(event.kind === 'RobotPoseSent' ? (event.params?.by ?? null) : null);
+  const said = sender === null ? t('popup.unknownUser') : (sender ?? detail);
+  const extra = said && !UUID_RE.test(said) ? said : null;
   return (
     <Stack direction="row" spacing={1.25}>
       {/* Rail: icon badge plus connecting line */}

@@ -210,6 +210,13 @@ pub const ROBOT_MODEL_SLOT_PAYLOADS_MISSING: &str = "robot_model.slot_payloads_m
 pub const ROBOT_MODEL_SYSTEM_UNDELETABLE: &str = "robot_model.system_undeletable";
 pub const ROBOT_MODEL_IN_USE: &str = "robot_model.in_use";
 pub const ROBOT_MODEL_ASSIGNED: &str = "robot_model.assigned";
+/// Settings a model may not set. The answer names each beside the code. Params:
+/// `count`, `names`.
+pub const ROBOT_MODEL_SETTINGS_REFUSED: &str = "robot_model.settings_refused";
+/// A heading deviation no wider than the departure angle the model sets. Params:
+/// `depart`, `least`, degrees.
+pub const ROBOT_MODEL_HEADING_DEVIATION_WITHIN_DEPARTURE: &str =
+    "robot_model.heading_deviation_within_departure";
 pub const SETTINGS_PREFIX_TOO_LONG: &str = "settings.prefix_too_long";
 
 // Protocols. `stage` is the stage number, or `branch · number` in a branch.
@@ -476,6 +483,8 @@ pub const ERRORS: &[&str] = &[
     ROBOT_MODEL_SYSTEM_UNDELETABLE,
     ROBOT_MODEL_IN_USE,
     ROBOT_MODEL_ASSIGNED,
+    ROBOT_MODEL_SETTINGS_REFUSED,
+    ROBOT_MODEL_HEADING_DEVIATION_WITHIN_DEPARTURE,
     SETTINGS_PREFIX_TOO_LONG,
     PROTOCOL_MEDIUM_NONE_WITH_SIGNALS,
     PROTOCOL_RUN_TOO_LONG,
