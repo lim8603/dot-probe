@@ -605,6 +605,9 @@ pub struct Link {
     /// The fleet's flow cap last taken for the task the robot is on; `None` until
     /// one comes. A new task starts with none.
     speed_cap: Option<HeldCap>,
+    /// The take whose next drive waits as a person moved the robot from where the
+    /// last one left it; see [`Self::moved_away`].
+    away: Option<Run>,
     /// How a simulation has the robot fail the fleet's flow cap; empty on a real
     /// robot.
     cap_fault: CapFaultHandle,
@@ -651,6 +654,7 @@ impl Link {
             resets_refused: 0,
             released: None,
             speed_cap: None,
+            away: None,
             cap_fault: CapFaultHandle::default(),
             door_spans: Vec::new(),
             last_failure: None,
@@ -815,7 +819,13 @@ impl Link {
             }),
             map_id: None,
             z: None,
-            awaits_route: None,
+            // At a dock or a door the robot's own work decides, not a new route.
+            awaits_route: Some(
+                !self.frontier.task.is_empty()
+                    && self.handshake.is_none()
+                    && self.door.is_none()
+                    && (seen.duty.awaits_route || self.away.is_some_and(|run| self.on(run))),
+            ),
         }
     }
 
@@ -1858,6 +1868,14 @@ impl Link {
             .as_ref()
             .filter(|p| p.run == run && self.on(run))
             .map(|p| std::sync::Arc::clone(&p.docked))
+    }
+
+    /// Whether a person moved the robot `away` from where take `run` goes on from: it
+    /// stands between two drives of it, its runtime on no path to judge it by.
+    /// Returns whether that is news to the fleet.
+    pub fn moved_away(&mut self, run: Run, away: bool) -> bool {
+        let now = away.then_some(run);
+        std::mem::replace(&mut self.away, now) != now
     }
 
     /// The handshake of take `run` begins. Returns `false`, beginning none, when

@@ -16,7 +16,7 @@ use probe_fleet_interface::equipment::{
 use probe_handshake::Scenario;
 use probe_robot::alarm::PioRun;
 use probe_robot::types::{Attitude, Leg, Pose, Waypoint};
-use probe_robot::{RobotRunState, WorkStage};
+use probe_robot::{RobotFaultState, RobotRunState, WorkStage};
 use probe_runtime::attachment_runtime::{Answered, AttachmentCommand};
 use probe_runtime::control_runtime::RuntimeMode;
 use probe_runtime::control_thread::DutySample;
@@ -253,6 +253,7 @@ struct SimRobot {
     settled: bool,
     /// The work raised `PIO_HALTED_IN_DOCK`.
     halted_in_dock: bool,
+    moved_off_way: bool,
     /// What the work asked of the PIO module on its last cycle.
     pio_out: PioCommand,
     /// The work said, on its last cycle, that the charger is left live.
@@ -395,6 +396,7 @@ impl SimRobot {
             stage_timeouts: Vec::new(),
             settled: false,
             halted_in_dock: false,
+            moved_off_way: false,
             pio_out: PioCommand::default(),
             charger_live: false,
             device_sent: 0,
@@ -517,6 +519,11 @@ impl SimRobot {
             self.stage_timeouts.extend(commands.stage_timeout);
             self.settled |= commands.settle_timeouts;
             self.halted_in_dock |= commands.halted_in_dock;
+            if commands.moved_off_way {
+                // The alarm it raises is an emergency stop.
+                self.moved_off_way = true;
+                self.duty.fault = RobotFaultState::EmergencyStop;
+            }
             self.charger_live = commands.charger_live;
             if self.charge_closed && !commands.charger.close {
                 self.charge_opened_at = Some(now);

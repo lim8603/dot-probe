@@ -71,6 +71,8 @@ pub struct DoorSensed<'a> {
     pub stopped: &'a [(Uuid, RobotFaultState)],
     /// The robot is no longer on the task the pass belongs to.
     pub left: bool,
+    /// The robot does not stand where it waits for the door: a person moved it.
+    pub away: bool,
 }
 
 /// What the robot should do after one cycle.
@@ -147,6 +149,8 @@ pub struct DoorWork {
     reads: (u64, u64),
     events: Vec<Event>,
     timed_out: bool,
+    /// See [`Self::turned_back`].
+    turned_back: bool,
 }
 
 impl DoorWork {
@@ -174,12 +178,21 @@ impl DoorWork {
             reads: (0, now_ms),
             events: Vec::new(),
             timed_out: false,
+            turned_back: false,
         })
     }
 
     /// Calls the pass off: see [`Executor::call_off_door`].
     pub fn call_off(&mut self) {
         self.executor.call_off_door();
+    }
+
+    /// Whether the run was called off as a person moved the robot from in front of
+    /// the door: ended as done, it has passed nothing, and the door is to be passed
+    /// anew once the robot stands there again.
+    #[must_use]
+    pub fn turned_back(&self) -> bool {
+        self.turned_back
     }
 
     /// Runs one cycle on what the robot senses.
@@ -193,6 +206,12 @@ impl DoorWork {
         // so a reset and a door opening after it send the robot nowhere.
         if sensed.left && self.pass.is_none() {
             self.executor.call_off_door();
+        }
+        // Sent through from where a person left it, the robot would cross the floor
+        // to the door on no way the fleet gave it.
+        if sensed.away && self.pass.is_none() && sensed.duty.mode.is_automatic() {
+            self.executor.call_off_door();
+            self.turned_back = true;
         }
         self.watch_pass(sensed, &mut commands);
         let inputs = Inputs {
@@ -303,6 +322,12 @@ impl DoorWork {
             if let Some((_, leg)) = duty.path.filter(|&(id, _)| id == pass.path) {
                 pass.leg = pass.leg.max(leg);
             }
+            // A person moved the robot off its way through the door: no route the
+            // fleet gives starts in one, and the door is held open until a person has
+            // seen to it.
+            if duty.awaits_route {
+                pass.progress = Progress::Failed(ActionFailure::Blocked);
+            }
             return;
         }
         let stopped = duty.fault == RobotFaultState::EmergencyStop;
@@ -391,6 +416,16 @@ pub struct DoorRobot<'a> {
     pub call_off: &'a AtomicBool,
     /// Whether the robot is still on the task the pass belongs to.
     pub on_task: &'a (dyn Fn() -> bool + Send + Sync),
+    /// Whether the robot stands elsewhere than in front of the door.
+    pub away: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+/// How a pass ended, and whether it was called off for a robot a person moved from in
+/// front of the door ([`DoorWork::turned_back`]).
+#[derive(Debug)]
+pub struct Passed {
+    pub result: Result<(), DoorFailure>,
+    pub turned_back: bool,
 }
 
 /// Takes the runtime's events since the last cycle: the paths completed, those
@@ -448,7 +483,7 @@ pub async fn run(
     door: &DoorPass,
     through: Vec<Waypoint>,
     path: Uuid,
-) -> Result<Result<(), DoorFailure>, String> {
+) -> Result<Passed, String> {
     let started = tokio::time::Instant::now();
     let now_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut work = DoorWork::start(door, through, path, now_ms())?;
@@ -483,6 +518,7 @@ pub async fn run(
             dropped: &dropped,
             stopped: &stopped,
             left,
+            away: (robot.away)(),
         };
         let commands = work.cycle(&sensed);
         robot.pio.command(commands.pio);
@@ -505,7 +541,10 @@ pub async fn run(
         }
         if let Some(result) = commands.finished {
             robot.control.set_door_not_open(false);
-            return Ok(result);
+            return Ok(Passed {
+                result,
+                turned_back: work.turned_back(),
+            });
         }
     }
 }

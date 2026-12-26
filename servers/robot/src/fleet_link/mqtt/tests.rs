@@ -1454,7 +1454,8 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
     runtime.block_on(seat.on_interrupt(&cancel));
     assert!(!seat.link().on(job.run), "the cancel ended the task");
 
-    let drove_on = runtime.block_on(seat.drive_past_door(job.run, leg, &mut None));
+    let here = super::Place::at(probe_robot::types::Pose::ORIGIN);
+    let drove_on = runtime.block_on(seat.drive_past_door(job.run, leg, here, &mut None));
     assert!(matches!(drove_on, Ok(false)), "no drive on past the door");
     let mut duty = process.async_handle.duty_rx.clone();
     let path = runtime.block_on(async {
@@ -1463,6 +1464,77 @@ fn a_cancel_taken_after_a_door_keeps_the_robot_from_driving_on_past_it() {
             .map(|seen| seen.map(|d| d.task))
     });
     assert!(path.is_err(), "no path starts past the door: {path:?}");
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// Between two drives of its task, no path on its runtime, a robot a person moved from
+/// where the last one left it says that it waits for a route, and is sent nowhere until
+/// it stands there again or its task is withdrawn. Off automatic it is not judged.
+#[test]
+fn a_robot_moved_between_two_drives_waits_for_a_route() {
+    use crate::fleet_link::tests::{Offer as _, door, interrupt, ready, row, task, through_doors};
+    use prost::Message as _;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    runtime
+        .block_on(process.send_command(ControlCommand::Initialize))
+        .unwrap();
+    started(&runtime, &process);
+    let on = row("f1");
+    let mut link = ready(&on);
+    let job = match link.offer(&through_doors(
+        &["B", "C", "D"],
+        &[door("door-1", "B", "C", "RF")],
+        &on.0,
+    )) {
+        crate::fleet_link::Dispatch::Take(job) => *job,
+        other => panic!("expected the task taken, got {other:?}"),
+    };
+    let mut feed = feed_of(&process, Keeps::default());
+    let motion = tokio::sync::watch::Sender::new(*feed.motion.borrow());
+    let duty = tokio::sync::watch::Sender::new(*feed.duty.borrow());
+    (feed.motion, feed.duty) = (motion.subscribe(), duty.subscribe());
+    let seat = seat_on(link, feed);
+    let place = super::Place::end_of(&job.doors[0].through[..1]).expect("in front of the door");
+    let node = job.doors[0].through[0].clone();
+    let stand = |x: f64, y: f64| {
+        motion.send_modify(|m| m.pose = probe_robot::types::Pose::new(x, y, 0.0));
+    };
+    let turn = |mode| duty.send_modify(|d| d.mode = mode);
+    let waits = || seat.frame().awaits_route;
+    let settle = || std::thread::sleep(Duration::from_millis(200));
+
+    turn(probe_robot::RobotModeState::Manual);
+    stand(node.x, node.y + 1.0);
+    let waiting = runtime.spawn({
+        let seat = Arc::clone(&seat);
+        async move { seat.wait_to_go_on(job.run, None, place).await }
+    });
+    settle();
+    assert_eq!(waits(), Some(false), "a person has it");
+    turn(probe_robot::RobotModeState::Automatic);
+    settle();
+    assert_eq!(waits(), Some(true));
+    assert!(!waiting.is_finished());
+
+    turn(probe_robot::RobotModeState::Manual);
+    stand(node.x, node.y + 0.1);
+    turn(probe_robot::RobotModeState::Automatic);
+    assert!(runtime.block_on(waiting).unwrap(), "put back, it goes on");
+    assert_eq!(waits(), Some(false));
+
+    stand(node.x + 5.0, node.y);
+    let waiting = runtime.spawn({
+        let seat = Arc::clone(&seat);
+        async move { seat.wait_to_go_on(job.run, None, place).await }
+    });
+    settle();
+    assert_eq!(waits(), Some(true));
+    let cancel = interrupt(pb::InterruptKind::CancelTask, &task(1)).encode_to_vec();
+    runtime.block_on(seat.on_interrupt(&cancel));
+    assert!(!runtime.block_on(waiting).unwrap(), "its task withdrawn");
+    assert_eq!(waits(), Some(false));
     runtime.block_on(process.shutdown()).unwrap();
 }
 
@@ -1514,7 +1586,8 @@ fn past_a_door_the_robot_waits_for_automatic_and_drives_on() {
         let off = |d: &DutySample| !d.mode.is_automatic();
         actual.wait_for(off).await.unwrap();
         let mut unsettled = None;
-        let drive = seat.drive_past_door(job.run, leg, &mut unsettled);
+        let here = super::Place::at(probe_robot::types::Pose::ORIGIN);
+        let drive = seat.drive_past_door(job.run, leg, here, &mut unsettled);
         let refusals = std::cell::Cell::new(0);
         let relaying = async {
             loop {
@@ -1597,7 +1670,8 @@ fn a_cancel_after_a_path_past_a_door_was_refused_ends_the_task() {
             turn(Manual);
             actual.wait_for(|d| !d.mode.is_automatic()).await.unwrap();
             let mut unsettled = None;
-            let drive = seat.drive_past_door(job.run, leg, &mut unsettled);
+            let here = super::Place::at(probe_robot::types::Pose::ORIGIN);
+            let drive = seat.drive_past_door(job.run, leg, here, &mut unsettled);
             let relaying = async {
                 loop {
                     let event = events.recv().await.unwrap();
