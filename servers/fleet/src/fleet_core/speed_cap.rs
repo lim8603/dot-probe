@@ -632,8 +632,9 @@ impl FleetCore {
             return None;
         }
         let travel = world.travel(&Reach::of(holder));
-        let (set_off, speed) = if holder.drive.speed >= STANDING_MPS {
-            (0.0, holder.drive.speed)
+        let drives = holder.drive.speed.abs();
+        let (set_off, speed) = if drives >= STANDING_MPS {
+            (0.0, drives)
         } else {
             (
                 self.turning_in_place(world, holder, &travel)?,

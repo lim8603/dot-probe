@@ -1127,9 +1127,9 @@ impl Ledger {
         Ok(())
     }
 
-    /// Records that a person released `robot`'s tripped circuit breaker after
-    /// `failures` failures in a row, with who did it: the robot is offered work
-    /// again on that person's word.
+    /// Records that a person released `robot`, which had `failures` failures in a row,
+    /// from what held it (`held_for`, see [`Released`](crate::runtime::Released)), with who
+    /// did it: the robot is offered work again on that person's word.
     ///
     /// # Errors
     ///
@@ -1138,14 +1138,16 @@ impl Ledger {
         &self,
         robot: Uuid,
         failures: u32,
+        held_for: &[&str],
         actor: &Actor,
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "INSERT INTO ledger.breaker_releases (robot_id, failures, actor_sub, actor_role) \
-             VALUES ($1, $2, $3, $4)",
+            "INSERT INTO ledger.breaker_releases \
+             (robot_id, failures, held_for, actor_sub, actor_role) VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(robot)
         .bind(i64::from(failures))
+        .bind(held_for)
         .bind(&actor.sub)
         .bind(&actor.role)
         .execute(&self.pool)

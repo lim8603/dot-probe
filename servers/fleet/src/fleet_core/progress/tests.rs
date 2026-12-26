@@ -782,3 +782,41 @@ fn a_robot_held_for_work_that_is_not_its_own_stands_until_it_is_off_it() {
         assert!(resumed(&mut core, &[held]), "taken: {taken}");
     }
 }
+
+/// A robot that comes up anew says in one frame that it is on nothing and how the fleet's move
+/// ended. The move is not lost: it goes by how it ended, and one that failed is not sent again
+/// at once under another id.
+#[test]
+fn a_move_whose_robot_comes_up_anew_with_its_end_is_not_taken_for_lost() {
+    let mut core = rejoin_core(None);
+    let robot = Uuid::new_v4();
+    let mut at = facing_back(robot, (9.4, 0.0), CONTRACT_VERSION);
+    at.capabilities.add(capability::FULL_FIDELITY_STATE);
+    tick(&mut core, std::slice::from_ref(&at));
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, std::slice::from_ref(&at));
+    let task = sent.dispatches[0].task_uuid;
+    core.confirm_dispatch(task, robot);
+    let driving = RobotInput {
+        reported_executing: Some(task),
+        ..at.clone()
+    };
+    tick(&mut core, std::slice::from_ref(&driving));
+
+    let mut back = announcing(on_boot(at, "b2", Some("b2")), "b2");
+    back.task_events.push(RobotTaskEvent::TaskFailed {
+        robot_id: robot,
+        task_id: task,
+        error: "blocked".to_owned(),
+        attempt: 0,
+        door: None,
+        handshake: None,
+    });
+    let heard = tick(&mut core, std::slice::from_ref(&back));
+    assert!(heard.dispatches.is_empty(), "{heard:?}");
+    back.task_events.clear();
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let later = tick(&mut core, std::slice::from_ref(&back));
+    assert!(later.dispatches.is_empty(), "it is refused: {later:?}");
+    assert!(alarm_on(&core, STRANDED_ON_LINK_CODE, robot));
+}

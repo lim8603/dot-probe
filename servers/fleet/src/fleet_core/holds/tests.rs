@@ -2432,3 +2432,56 @@ fn a_quarantined_order_withdrawn_waits_for_the_robot_that_turns_out_to_have_it()
         }
     }
 }
+
+/// A person sends the payload of an order nobody wants any more elsewhere, and that drive
+/// fails too. It is held as one the upstream withdrew still: whatever stopped the drive, the
+/// order ends for the withdrawal, by itself once the payload is off the robot.
+#[test]
+fn a_withdrawn_hold_sent_elsewhere_is_withdrawn_still_once_that_drive_fails() {
+    for withdrawn_first in [false, true] {
+        let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+        holds_when_withdrawn(&mut core);
+        let failed = |task: Uuid, attempt: u32| RobotTaskEvent::TaskFailed {
+            door: None,
+            robot_id: carrier,
+            task_id: task,
+            error: "blocked".into(),
+            handshake: None,
+            attempt,
+        };
+        if !withdrawn_first {
+            report(&mut core, carrier, vec![failed(delivery, 0)]);
+        }
+        host.cancel("MES-H");
+        report(&mut core, carrier, Vec::new());
+        let mission = *core.held().keys().next().expect("held");
+        if withdrawn_first {
+            // The robot stops for the cancel.
+            report(&mut core, carrier, vec![failed(delivery, 0)]);
+        }
+        assert_eq!(
+            core.redirect_held(mission.as_uuid(), "A", None),
+            Ok(carrier)
+        );
+        let sent = core.begin_tick(&[input(carrier, 10.0, 0.0, true)]);
+        let drive = sent.dispatches[0].task_uuid;
+        core.confirm_dispatch(drive, carrier);
+        core.finish_tick();
+        report(&mut core, carrier, vec![failed(drive, 0)]);
+        let hold = core.held().get(&mission).expect("held again");
+        assert!(hold.withdrawn, "withdrawn first: {withdrawn_first}");
+        assert!(matches!(hold.outcome, HeldOutcome::Cancelled { .. }));
+
+        let empty = RobotInput {
+            reported_load: Some(false),
+            ..input(carrier, 10.0, 0.0, true)
+        };
+        for _ in 0..5 {
+            tick(&mut core, std::slice::from_ref(&empty));
+        }
+        assert_eq!(order_state(&core, "MES-H"), OrderState::Cancelled);
+        let (state, reason, _) = ending_of(&host);
+        assert_eq!(state, HostOrderState::Cancelled);
+        assert_eq!(reason, Some(HostEndReason::UpstreamCancel));
+    }
+}

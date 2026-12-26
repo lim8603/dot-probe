@@ -23,6 +23,9 @@ impl FleetCore {
 
     /// [`Self::traffic_case`] for the robots of one ring of waits.
     fn ring_case(&self, ring: &[Uuid]) -> Option<&'static str> {
+        if self.closed_by_a_field(ring) {
+            return None;
+        }
         // One the drive shadow stopped on a link for a robot that stands off
         // it and waits for a node the stopped one holds.
         let beside_a_link = ring.iter().any(|stopped| {
@@ -40,9 +43,6 @@ impl FleetCore {
         });
         if beside_a_link {
             return Some("TC-33");
-        }
-        if self.closed_by_a_field(ring) {
-            return None;
         }
         let (mut on_zones, mut on_nodes, mut all_on_the_node) = (false, false, true);
         for robot in ring {

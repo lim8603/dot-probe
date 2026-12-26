@@ -6,17 +6,20 @@
 //! the payload put on it, and an order ended before that would say the payload is where it
 //! no longer is. See ADR-034 and ADR-035.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet, HeldOutcome, Hold,
-    Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement, PayloadPlace,
-    RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, stands_still,
+    AlarmCode, CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet,
+    HeldOutcome, Hold, Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement,
+    PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, order_alarm,
+    stands_still,
 };
+use crate::order_manager::OrderRecord;
 use crate::place_check::PlaceMotion;
+use crate::wire::CancelWaitsFor;
 
 /// A mission the fleet took away while a robot may have had some of it. Its order stays
 /// open and nothing more of it goes out.
@@ -339,6 +342,24 @@ impl FleetCore {
     pub(super) fn all_withdrawn(&self, missions: &[MissionId]) -> bool {
         let live = self.live_of(missions);
         !live.is_empty() && live.iter().all(|m| self.withdrawn.contains_key(m))
+    }
+
+    /// What `record`'s order waits for where it was cancelled and has not ended: the robots
+    /// that may still have some of it. `None` for any other.
+    #[must_use]
+    pub fn cancel_waits_for(&self, record: &OrderRecord) -> Option<CancelWaitsFor> {
+        if record.order().state().is_terminal() || !self.all_withdrawn(record.missions()) {
+            return None;
+        }
+        let missions = record.missions().iter();
+        let withdrawn: Vec<&Withdrawn> = missions.filter_map(|m| self.withdrawn.get(m)).collect();
+        let cause = serde_json::to_value(withdrawn.first()?.cause).unwrap_or_default();
+        let robots = withdrawn.iter().flat_map(|w| w.out.values());
+        let robots: BTreeSet<Uuid> = robots.map(|out| out.robot).collect();
+        Some(CancelWaitsFor {
+            cause: cause.as_str().unwrap_or_default().to_owned(),
+            robot_ids: robots.into_iter().collect(),
+        })
     }
 
     /// Whether every task of `mission` is done, none of them cancelled.
@@ -696,6 +717,11 @@ impl FleetCore {
         if let Some(held) = self.hold_order(&missions, cause, outcome) {
             held
         } else if overdue {
+            // One that ends in the very tick it is taken away in had no alarm stand for it.
+            let standing = AlarmCode::new(order_alarm::DEADLINE_CODE);
+            if self.alarms.get(&standing, &order.to_string()).is_none() {
+                self.note_overdue(order, &external_id);
+            }
             self.end_overdue(order, &external_id, missions, place)
         } else {
             self.end_cancelled(order, &external_id, missions, cause, place)

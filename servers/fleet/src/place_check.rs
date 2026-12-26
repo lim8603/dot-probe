@@ -580,7 +580,7 @@ fn on(way: &[Stretch], at: (f64, f64)) -> bool {
 }
 
 /// How far (m) `at` lies off the straight stretch from `a` to `b`.
-fn off(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(crate) fn off(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = dx.mul_add(dx, dy * dy);
     let along = if length > 0.0 {

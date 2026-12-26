@@ -345,3 +345,26 @@ fn a_ring_two_cases_look_alike_in_names_none() {
     assert_eq!(alarm.params["protective_stop"], "true");
     assert!(!alarm.params.contains_key("case"), "{:?}", alarm.params);
 }
+
+/// A robot stopped on its field closes a ring in which the drive shadow stopped another beside
+/// a link: the ring has the shape of no case, whatever else it looks like.
+#[test]
+fn a_ring_a_field_closes_beside_a_link_names_no_case() {
+    let graph = line_graph(10, None);
+    let mut core = core_on_line(&graph, Vec::new());
+    let (stopped, near) = (Uuid::new_v4(), Uuid::new_v4());
+    let wait = |holder, kind| NodeWait {
+        node: "N1".to_owned(),
+        holders: vec![holder],
+        kind,
+    };
+    let link = ("N0".to_owned(), "N1".to_owned());
+    core.shadow_paused.insert(stopped, vec![near]);
+    core.node_waits
+        .insert(stopped, wait(near, WaitKind::Shadow(link)));
+    core.node_waits.insert(near, wait(stopped, WaitKind::Node));
+    core.find_wait_rings(&[]);
+    assert_eq!(core.traffic_case(stopped), Some("TC-33"));
+    core.field_waits.insert(near, stopped);
+    assert_eq!(core.traffic_case(stopped), None);
+}

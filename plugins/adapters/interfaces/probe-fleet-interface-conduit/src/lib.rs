@@ -66,6 +66,8 @@ pub use counters_cmd::{
     chain_reply, counters_answer_from_pb, counters_command_from_pb, counters_command_to_pb,
     failed_reply, refused_reply, unsupported_reply, written_reply, wrong_controller_reply,
 };
+mod dispatch_acks;
+pub use dispatch_acks::DispatchAcks;
 mod drive_report;
 pub use drive_report::{drive_limits_from_pb, drive_limits_to_pb};
 mod equipment;
@@ -762,65 +764,6 @@ fn await_reply<T>(
 /// How much longer a receipt waits than the bound its adapter puts on the
 /// robot's answer, so the adapter's own verdict (an error, say) reaches it.
 const RECEIPT_SLACK: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// Where one dispatch's ack goes, and when the place is let go if none came.
-type AckPlace = (
-    mpsc::Sender<Result<AdapterAck, AdapterError>>,
-    std::time::Instant,
-);
-
-/// The robot's dispatch acks, handed to the dispatch each answers by task id.
-///
-/// Over pub/sub the ack comes back on a topic of its own. Several dispatches may
-/// await their acks at once (`send_dispatch` returns before the ack), so each
-/// waits on a channel of its own instead of all reading one stream and taking
-/// one another's. An ack no dispatch awaits, one given up on, is dropped.
-#[derive(Clone, Default)]
-pub struct DispatchAcks(Arc<Mutex<std::collections::HashMap<String, AckPlace>>>);
-
-impl std::fmt::Debug for DispatchAcks {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DispatchAcks").finish_non_exhaustive()
-    }
-}
-
-impl DispatchAcks {
-    /// Where the ack to the dispatch of `task_id` will come. Called before the
-    /// dispatch is sent, so a fast ack finds its place.
-    #[must_use]
-    pub fn expect(&self, task_id: Uuid) -> mpsc::Receiver<Result<AdapterAck, AdapterError>> {
-        let (tx, rx) = mpsc::channel();
-        let now = std::time::Instant::now();
-        let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        // Places given up on long ago are let go here rather than kept forever.
-        waiting.retain(|_, (_, given_up_at)| *given_up_at > now);
-        waiting.insert(
-            task_id.to_string(),
-            (tx, now + DISPATCH_ACK_TIMEOUT + RECEIPT_SLACK),
-        );
-        rx
-    }
-
-    /// Hands `ack` to the dispatch awaiting it.
-    pub(crate) fn deliver(&self, ack: pb::DispatchAck) {
-        let waiting = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&ack.task_id);
-        if let Some((tx, _)) = waiting {
-            let _ = tx.send(Ok(ack_of(ack.accepted, ack.reason)));
-        }
-    }
-
-    /// Lets go of the place for `task_id`: its dispatch was never sent.
-    pub fn forget(&self, task_id: Uuid) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&task_id.to_string());
-    }
-}
 
 /// Whether the fleet waits for the robot's answer to `interrupt` over MQTT. It
 /// does not for a release or a speed cap: one goes out at every node a robot

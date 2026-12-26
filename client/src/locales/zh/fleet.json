@@ -1640,6 +1640,7 @@
       "unknown_place": "当前世界中该位置不可停留 — 请选择其他目的地；仅通行的节点和充电位不可选",
       "unknown_robot": "此管控中没有该机器人 — 请确认管控正在服务的解决方案",
       "breaker_not_tripped": "该机器人没有需要解除的内容",
+      "release_not_taken": "机器人会话未接受解除操作，状态没有改变。请稍后再次解除",
       "door_not_left_open": "该门没有未关闭报警 — 门已关闭或他人已确认",
       "no_world_swap_reserved": "没有预约的世界替换 — 已经替换或已撤回",
       "order_not_unreadable": "这不是管控无法读取的未完成订单 — 已处理完毕或管控已重新接手",

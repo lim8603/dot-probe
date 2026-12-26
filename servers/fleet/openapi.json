@@ -2047,7 +2047,7 @@
             }
           },
           "503": {
-            "description": "The fleet loop is not running",
+            "description": "The fleet loop is not running, or the robot's session did not take the release: nothing changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3265,6 +3265,28 @@
           "reason": {
             "$ref": "#/components/schemas/CancelRefusalReason",
             "description": "Why."
+          }
+        }
+      },
+      "CancelWaitsFor": {
+        "type": "object",
+        "description": "What a cancelled order that has not ended yet waits for.",
+        "required": [
+          "cause",
+          "robot_ids"
+        ],
+        "properties": {
+          "cause": {
+            "type": "string",
+            "description": "What it was cancelled for: `upstream_cancel` · `operator_cancel` ·\n`deadline_exceeded` · `solution_stop` · `world_swap`."
+          },
+          "robot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The robots whose word it waits for. Empty for the moment after a restart in which\nnone is known."
           }
         }
       },
@@ -4886,6 +4908,7 @@
           "held",
           "under_way",
           "fleet.breaker_not_tripped",
+          "fleet.release_not_taken",
           "fleet.door_not_left_open",
           "fleet.no_world_swap_reserved",
           "fleet.order_not_unreadable",
@@ -5344,6 +5367,17 @@
               {
                 "$ref": "#/components/schemas/CancelRefused",
                 "description": "The last withdrawal by the upstream that the fleet refused, the payload being, or\nmaybe being, aboard a robot. Absent when none was. It stays once the order has ended."
+              }
+            ]
+          },
+          "cancel_waits_for": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CancelWaitsFor",
+                "description": "The order was cancelled and stays open until the robots that may still have some of it\nsay what became of that. Absent for any other order, one that ended, and one held for a\nperson, which `/missions/held` lists."
               }
             ]
           },
