@@ -6,7 +6,8 @@ use super::super::tests::{
 };
 use super::super::{
     DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, HeldOutcome, Interrupt,
-    OrderState, ParkMove, RobotInput, RobotTaskEvent, TickDecision, Uuid, WorldParts, order_alarm,
+    OrderState, ParkMove, ProbeEvent, RobotInput, RobotTaskEvent, TickDecision, Uuid, WorldParts,
+    order_alarm,
 };
 use crate::host_queue::QueuedHost;
 use crate::place_check::PlaceMotion;
@@ -1353,4 +1354,29 @@ fn a_robot_held_by_traffic_is_told_to_stop_its_work_before_it_is_let_go() {
     let stop = place(&Interrupt::CancelTask { task_id: task }).expect("told to stop");
     let go = place(&Interrupt::Resume).expect("let go");
     assert!(stop < go, "{:?}", told.interrupts);
+}
+
+/// An order past its deadline whose robot is gone for good ends in the tick that finds it so.
+/// The timeline says why, once, as it does of one that waited for its robot.
+#[test]
+fn an_overdue_order_that_ends_at_once_is_noted_as_overdue() {
+    for waits in [false, true] {
+        let mut sent = sent(By::Deadline);
+        let (robot, task) = (sent.robot, sent.task);
+        if waits {
+            sent.take_away(By::Deadline, &unheard(robot, task));
+            assert!(sent.deadline_alarm_stands());
+        }
+        sent.core.robot_taken_off(robot, 0);
+        for _ in 0..2_600 / DEFAULT_TICK_DT_MS {
+            tick(&mut sent.core, &[]);
+        }
+        sent.ended(By::Deadline, &HostPayloadLocation::Unknown);
+        let mut noted = 0;
+        for event in sent.core.event_log().events() {
+            noted += usize::from(matches!(event, ProbeEvent::AlarmRaised { alarm_code, .. }
+                if alarm_code == order_alarm::DEADLINE_CODE));
+        }
+        assert_eq!(noted, 1, "it waited: {waits}");
+    }
 }

@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet, HeldOutcome, Hold,
-    Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement, PayloadPlace,
-    RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, stands_still,
+    AlarmCode, CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet,
+    HeldOutcome, Hold, Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement,
+    PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, order_alarm,
+    stands_still,
 };
 use crate::place_check::PlaceMotion;
 
@@ -696,6 +697,11 @@ impl FleetCore {
         if let Some(held) = self.hold_order(&missions, cause, outcome) {
             held
         } else if overdue {
+            // One that ends in the very tick it is taken away in had no alarm stand for it.
+            let standing = AlarmCode::new(order_alarm::DEADLINE_CODE);
+            if self.alarms.get(&standing, &order.to_string()).is_none() {
+                self.note_overdue(order, &external_id);
+            }
             self.end_overdue(order, &external_id, missions, place)
         } else {
             self.end_cancelled(order, &external_id, missions, cause, place)
