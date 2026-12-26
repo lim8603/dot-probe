@@ -45,6 +45,22 @@ message SimulationSnapshot {
   // seeded RNG is drawn per reservation in sequence, so a reordered list is a
   // different scenario even with identical rows.
   repeated ReservationRule reservations = 6;
+  // Where a payload goes when the fleet refuses to withdraw its order, for a robot has
+  // it: the simulator asks for it with ChangeOrderDestination. Named as an order's
+  // destination is. Empty = back to where the order took the payload from.
+  string cancel_destination = 7;
+  // When each reservation publishes first after a start or a reset. UNSPECIFIED = as the
+  // simulator itself is set up (ORDER_SIM_START).
+  FirstFiring first_firing = 8;
+}
+
+// When a reservation publishes first after a start or a reset.
+enum FirstFiring {
+  FIRST_FIRING_UNSPECIFIED = 0;
+  // One period out.
+  FIRST_FIRING_ONE_PERIOD_OUT = 1;
+  // At a moment drawn evenly over its first period: a site already in its steady state.
+  FIRST_FIRING_SPREAD = 2;
 }
 
 message ReservationRule {

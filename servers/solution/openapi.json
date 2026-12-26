@@ -1179,15 +1179,31 @@
       },
       "CreateSimulationJob": {
         "type": "object",
-        "description": "Body of `POST /simulation-jobs`. `rate` defaults to 1.0, `seed` to 1 and\n`cancel_rate` to 0; a new job starts inactive.",
+        "description": "Body of `POST /simulation-jobs`. `rate` defaults to 1.0, `seed` to 1 and\n`cancel_rate` to 0; a new job starts inactive. `cancel_destination` and\n`first_firing` left out are `null`: see [`SimulationJob`].",
         "required": [
           "solution_id",
           "name"
         ],
         "properties": {
+          "cancel_destination": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cancel_rate": {
             "type": "number",
             "format": "double"
+          },
+          "first_firing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FirstFiring"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -1773,6 +1789,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "FirstFiring": {
+        "type": "string",
+        "description": "When a scenario's reservations publish first after a start or a reset.",
+        "enum": [
+          "one_period_out",
+          "spread"
+        ]
       },
       "FleetConsole": {
         "type": "object",
@@ -3825,6 +3849,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "on_cancel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LadenCancel",
+                "description": "What the fleet does when the upstream withdraws an order while a payload of\nthis type is, or may be, aboard a robot. `null` = as the solution policy's\n`payload_hold.on_cancel` says. See ADR-035."
+              }
+            ]
           },
           "solution_count": {
             "type": "integer",
@@ -6249,6 +6284,13 @@
             "type": "boolean",
             "description": "At most one job per solution is active: the one the push sends."
           },
+          "cancel_destination": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where a payload goes when the fleet refuses to withdraw its order, since a robot\nhas it: named as a reservation's `destination` is. `null` = back to the order's\nown origin. See ADR-035."
+          },
           "cancel_rate": {
             "type": "number",
             "format": "double",
@@ -6257,6 +6299,17 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "first_firing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FirstFiring",
+                "description": "When the reservations publish first after a start or a reset. `null` = as the\norder simulator itself is set up (`ORDER_SIM_START`, one period out unless set)."
+              }
+            ]
           },
           "id": {
             "type": "string",
@@ -7740,7 +7793,7 @@
       },
       "UpdateSimulationJob": {
         "type": "object",
-        "description": "Body of `PUT /simulation-jobs/{id}`.",
+        "description": "Body of `PUT /simulation-jobs/{id}`. It replaces the whole row: `cancel_destination`\nand `first_firing` left out are `null`.",
         "required": [
           "name",
           "rate",
@@ -7748,9 +7801,26 @@
           "cancel_rate"
         ],
         "properties": {
+          "cancel_destination": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Not empty, and at most 200 characters."
+          },
           "cancel_rate": {
             "type": "number",
             "format": "double"
+          },
+          "first_firing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FirstFiring"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -8180,6 +8250,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "on_cancel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LadenCancel",
+                "description": "What the fleet does when the upstream withdraws an order while a payload of\nthis type is, or may be, aboard a robot: stands above the solution policy's\n`payload_hold.on_cancel`. `null` or omitted = by that policy."
+              }
+            ]
           },
           "tag_ids": {
             "type": "array",

@@ -96,6 +96,9 @@ pub struct CatalogPayload {
     pub cog_height_mm: Option<f64>,
     /// The longest it may stay exposed, seconds; `None` = no limit.
     pub max_exposure_secs: Option<u64>,
+    /// What becomes of the upstream's withdrawal while it is aboard, in the word the
+    /// solution sent; `None` = by the site's policy.
+    pub on_cancel: Option<String>,
     pub pinned: Declared,
     pub tags: Vec<Tag>,
 }

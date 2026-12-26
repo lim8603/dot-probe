@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#658)** — S0 끝 · S2 = 계약과 차례 ① – ⑥ 끝(화면 2 까지 develop `e42c6a286`) · 차례 ⑦ 의 로봇 몫 끝 · 지금 = S1 의 남은 것(이중화 셋 · `ORDER_SIM_START`) · S4 · 다음 = ⑦ 의 화면 3(Lux) · S3 |
+| 상태 | **In Progress (#658)** — S0 끝 · S2 = 계약과 차례 ① – ⑥ 끝(화면 2 까지 develop `e42c6a286`) · 차례 ⑦ 의 로봇 몫 끝 · 지금 = S1 의 남은 것(이중화 셋 · `ORDER_SIM_START` 의 화면 칸) · S4 · 다음 = ⑦ 의 화면 3(Lux) · S3 |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(콘솔) + Forge(관제 · Solution · 계약) + Pulse(로봇) · 검증 = Sage |
 | 근거 | Master 12-26 「옵션(설정)으로 하자고 했는데 화면에서 못고르면 무슨 그게 설정이야. 이전에도 그렇게 옵션, 설정으로 하자고 했는데 화면에 없는것들 전수 조사해서 lux가 표현할 수 있게 만들어」 |
@@ -69,7 +69,7 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 | `/config/comms` | `new_place_wait_secs` | 초 · 30 – 600 · 60 | 뺀 칸은 그대로 |
 | `/api/v1/settings/{key}` | `auth.max_failed_logins` · `auth.lock_duration_secs` · `auth.access_ttl_secs` · `auth.refresh_ttl_secs` | 번 · 3 – 20 · 5 / 초 · 60 – 86400 · 900 / 초 · 300 – 3600 · 900 / 초 · 7200 – 2592000 · 604800 | 응답의 `range` · 저장한 적 없으면 `updated_at` 이 `null` · 이미 나간 토큰과 이미 잠긴 계정은 그대로 |
 
-값을 바꾼 칸만 보낸다: 보낸 값은 서버의 환경 변수를 대신한다. 아직 = `ORDER_SIM_START` 와 이중화의 셋.
+값을 바꾼 칸만 보낸다: 보낸 값은 서버의 환경 변수를 대신한다. `ORDER_SIM_START` 의 저장은 시나리오의 `first_firing`(#661 · 화면 칸은 Lux). 아직 = 이중화의 셋.
 
 경로 비용(`FLEET_ROUTE_BY` · `FLEET_PIVOT_*` · `FLEET_STEER_*` · `FLEET_BUSY_*`)은 지금처럼 보이기만 한다(TASK-252 S0). ADR-109 의 「관제 옵션」 문장을 그에 맞춘다.
 

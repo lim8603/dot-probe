@@ -403,7 +403,8 @@ enum CancelRefusalReason {
 }
 
 // An order whose payload no robot has is withdrawn. For one whose payload a robot
-// carries, or may carry, the site's `payload_hold.on_cancel` says what becomes of the
+// carries, or may carry, the payload type's `on_cancel`, or else the site's
+// `payload_hold.on_cancel`, says what becomes of the
 // request (ADR-035).
 //
 // With `refuse_continue`, the default, and `refuse_wait` it is refused, and a status with

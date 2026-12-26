@@ -475,6 +475,11 @@ message PayloadConfig {
   // Limits and bands a person pinned on the payload; they stand above its tags.
   DriveDeclared pinned = 10;
   repeated PayloadTagPreset tags = 11;
+  // What becomes of the upstream's withdrawal of an order whose robot carries, or may
+  // carry, a payload of this type: `refuse_continue`, `refuse_wait` or `accept_hold`, as
+  // `payload_hold.on_cancel` of the policy, above which it stands. Empty = by the policy.
+  // So is a word the fleet does not know, and an alarm of the fleet names it.
+  string on_cancel = 12;
 }
 
 // A site-made payload tag with its presets, which apply live to every payload

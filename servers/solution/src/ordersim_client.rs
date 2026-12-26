@@ -13,7 +13,9 @@
 
 use probe_proto::order::{OrderPriority, OrderStep, StepKind};
 use probe_proto::ordersim::order_sim_sync_service_client::OrderSimSyncServiceClient;
-use probe_proto::ordersim::{ReservationRule, SimulationSnapshot, SyncSimulationRequest};
+use probe_proto::ordersim::{
+    FirstFiring, ReservationRule, SimulationSnapshot, SyncSimulationRequest,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -41,6 +43,8 @@ struct JobRow {
     rate: f64,
     seed: i64,
     cancel_rate: f64,
+    cancel_destination: Option<String>,
+    first_firing: Option<String>,
 }
 
 /// One reservation row, in the order the simulator will consume it.
@@ -126,7 +130,16 @@ fn scenario_hash(snapshot: Option<&SimulationSnapshot>) -> String {
         None => hasher.update(b"no-active-scenario"),
         Some(snap) => {
             hasher.update(
-                format!("{}\u{1f}{}\u{1f}{}", snap.rate, snap.seed, snap.cancel_rate).as_bytes(),
+                [
+                    &snap.rate.to_string(),
+                    &snap.seed.to_string(),
+                    &snap.cancel_rate.to_string(),
+                    &snap.cancel_destination,
+                    &snap.first_firing.to_string(),
+                ]
+                .map(String::as_str)
+                .join("\u{1f}")
+                .as_bytes(),
             );
             hasher.update([b'\n']);
             for r in &snap.reservations {
@@ -161,6 +174,16 @@ fn scenario_hash(snapshot: Option<&SimulationSnapshot>) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// A stored `first_firing` as the wire wants it; one not stored leaves it to the
+/// simulator's own setting.
+fn wire_first_firing(stored: Option<&str>) -> FirstFiring {
+    match stored {
+        Some("one_period_out") => FirstFiring::OnePeriodOut,
+        Some("spread") => FirstFiring::Spread,
+        _ => FirstFiring::Unspecified,
+    }
+}
+
 /// The solution's active scenario as the wire wants it, or `None` when no job
 /// is active — which travels too, as an explicit clear (a deactivated scenario
 /// left running in the simulator would be the stale-config drift ADR-043
@@ -170,8 +193,9 @@ async fn active_snapshot(
     solution_id: Uuid,
 ) -> Result<Option<SimulationSnapshot>, String> {
     let job = sqlx::query_as::<_, JobRow>(
-        "SELECT id, name, rate, seed, cancel_rate FROM simulation_jobs
-         WHERE solution_id = $1 AND active",
+        "SELECT id, name, rate, seed, cancel_rate, cancel_destination, first_firing
+           FROM simulation_jobs
+          WHERE solution_id = $1 AND active",
     )
     .bind(solution_id)
     .fetch_optional(pool)
@@ -200,6 +224,8 @@ async fn active_snapshot(
         rate: job.rate,
         seed: u64::try_from(job.seed).unwrap_or_default(),
         cancel_rate: job.cancel_rate,
+        cancel_destination: job.cancel_destination.unwrap_or_default(),
+        first_firing: wire_first_firing(job.first_firing.as_deref()).into(),
         reservations: rows.iter().map(ReservationRow::wire_rule).collect(),
     }))
 }
@@ -445,6 +471,8 @@ mod tests {
             rate: 1.0,
             seed: 1,
             cancel_rate: 0.0,
+            cancel_destination: String::new(),
+            first_firing: FirstFiring::Unspecified.into(),
             reservations,
         }
     }
@@ -462,9 +490,31 @@ mod tests {
     #[test]
     fn changing_a_setting_changes_the_hash() {
         let a = snapshot(vec![rule("r0", 600)]);
-        let mut b = snapshot(vec![rule("r0", 600)]);
-        b.seed = 2;
-        assert_ne!(scenario_hash(Some(&a)), scenario_hash(Some(&b)));
+        let edits: [fn(&mut SimulationSnapshot); 5] = [
+            |s| s.rate = 2.0,
+            |s| s.seed = 2,
+            |s| s.cancel_rate = 0.5,
+            |s| s.cancel_destination = "port-9".to_owned(),
+            |s| s.first_firing = FirstFiring::Spread.into(),
+        ];
+        for (i, edit) in edits.iter().enumerate() {
+            let mut b = snapshot(vec![rule("r0", 600)]);
+            edit(&mut b);
+            assert_ne!(scenario_hash(Some(&a)), scenario_hash(Some(&b)), "{i}");
+        }
+    }
+
+    /// Every word a scenario stores reaches the simulator as itself.
+    #[test]
+    fn a_stored_first_firing_is_on_the_wire() {
+        use crate::entities::simulation_jobs::FirstFiring as Stored;
+        for (stored, wire) in [
+            (None, FirstFiring::Unspecified),
+            (Some(Stored::OnePeriodOut), FirstFiring::OnePeriodOut),
+            (Some(Stored::Spread), FirstFiring::Spread),
+        ] {
+            assert_eq!(wire_first_firing(stored.map(Stored::as_str)), wire);
+        }
     }
 
     /// "No active scenario" and "an active scenario with zero reservations"

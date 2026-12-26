@@ -25,6 +25,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use diversion::{
+    CancelRefusal, CancelRefusalReason, CancelRefusalTally, ChangeAnswer, ChangeRequest,
+    DestinationRefusalTally, OpenOrder, Settled,
+};
+
+pub mod diversion;
 #[cfg(feature = "serve")]
 pub mod http;
 #[cfg(feature = "serve")]
@@ -147,7 +153,8 @@ struct Slot {
 }
 
 /// When each rule fires first after a start or a reset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FirstFiring {
     /// One period out, jittered as every later firing is: a run warms up over its
     /// longest period, and a rule slower than the run never fires in it.
@@ -346,6 +353,12 @@ impl ScheduleSet {
         &self.schedules
     }
 
+    /// When each rule fires first after a start or a reset.
+    #[must_use]
+    pub const fn start(&self) -> FirstFiring {
+        self.start
+    }
+
     /// How many rules are active (not paused, not exhausted) — the number the console's
     /// total line reports.
     #[must_use]
@@ -499,7 +512,33 @@ pub enum Outcome {
         /// Where its payload is, once it has ended.
         #[serde(skip_serializing_if = "Option::is_none")]
         payload_location: Option<PayloadLocation>,
+        /// Why the fleet last refused to withdraw it. The order goes on.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cancel_refusal: Option<CancelRefusalReason>,
+        /// Where its payload goes instead of its destination, once the fleet has taken a
+        /// change of it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        diverted_to: Option<String>,
     },
+}
+
+impl Outcome {
+    /// An order the fleet has just taken under `order_id`: nothing else is known of it,
+    /// its missions included, until the fleet's status reports say so.
+    #[must_use]
+    pub const fn taken(order_id: String) -> Self {
+        Self::Accepted {
+            order_id,
+            state: OrderProgress::Received,
+            reason: None,
+            cancel_kind: None,
+            mission_ids: Vec::new(),
+            end_reason: None,
+            payload_location: None,
+            cancel_refusal: None,
+            diverted_to: None,
+        }
+    }
 }
 
 /// Why a finished order ended, as the fleet reports it. Absent on a plain
@@ -595,6 +634,8 @@ pub struct StatusUpdate {
     pub end_reason: Option<EndReason>,
     /// Where its payload is, once it has ended.
     pub payload_location: Option<PayloadLocation>,
+    /// The last withdrawal of it the fleet refused, whatever state it is in since.
+    pub cancel_refusal: Option<CancelRefusal>,
 }
 
 impl StatusUpdate {
@@ -608,6 +649,7 @@ impl StatusUpdate {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            cancel_refusal: None,
         }
     }
 
@@ -781,6 +823,20 @@ pub struct Tally {
     pub orphaned: u64,
     /// `rejected`, split by cause — the per-cause distribution bars read this.
     pub by_reason: RejectionTally,
+    /// Withdrawals the fleet refused, for a robot had the payload. Their orders go on and
+    /// end as any other: none of them is lost or failed for it.
+    pub cancel_refused: u64,
+    /// `cancel_refused`, split by cause; less than it by those of a cause not known here.
+    pub cancel_refused_by: CancelRefusalTally,
+    /// Payloads the fleet took elsewhere on being asked after a refused withdrawal.
+    pub destination_changed: u64,
+    /// Such requests it refused, each counted once however often it was sent.
+    pub destination_refused: u64,
+    /// `destination_refused`, split by cause; less than it by those of a cause not known
+    /// here.
+    pub destination_refused_by: DestinationRefusalTally,
+    /// Such requests that never had an answer. The fleet may have carried them out.
+    pub destination_unanswered: u64,
 }
 
 /// Refusals per cause, cumulative over the run.
@@ -857,7 +913,8 @@ impl Tally {
 /// - `entries` — the display ring. Capped, because a screen shows a window.
 /// - `pending` — accepted orders with no terminal state yet. Not capped: the safety
 ///   verdict and the orphan pass read it, and an order does not stop existing because
-///   it scrolled off a list.
+///   it scrolled off a list. What is to be asked of the fleet after a refused withdrawal
+///   waits here with its order, and is dropped with it.
 /// - `tally` — cumulative counters.
 ///
 /// Binding either of the last two to the ring makes a long run quietly lie: the
@@ -867,7 +924,7 @@ impl Tally {
 pub struct Journal {
     entries: std::collections::VecDeque<Publication>,
     /// Accepted, not yet terminal, in publication order.
-    pending: Vec<String>,
+    pending: Vec<OpenOrder>,
     cap: usize,
     tally: Tally,
 }
@@ -890,7 +947,12 @@ impl Journal {
         match &publication.outcome {
             Outcome::Accepted { order_id, .. } => {
                 self.tally.accepted += 1;
-                self.pending.push(order_id.clone());
+                self.pending.push(OpenOrder::new(
+                    order_id.clone(),
+                    publication.external_id.clone(),
+                    publication.origin.clone(),
+                    publication.destination.clone(),
+                ));
             }
             Outcome::Refused { .. } => self.tally.refused += 1,
             Outcome::Unreachable { .. } => self.tally.unreachable += 1,
@@ -918,10 +980,15 @@ impl Journal {
             mission_ids,
             end_reason,
             payload_location,
+            cancel_refusal,
         } = update;
-        let Some(index) = self.pending.iter().position(|id| id == order_id) else {
+        let Some(index) = self.pending.iter().position(|o| o.order_id == order_id) else {
             return false;
         };
+        let refused_for = cancel_refusal.as_ref().and_then(|refusal| refusal.reason);
+        if let Some(refusal) = cancel_refusal {
+            self.note_cancel_refused(index, refusal);
+        }
         if let Some(entry) = self.entries.iter_mut().find(
             |e| matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if id == order_id),
         ) && let Outcome::Accepted {
@@ -931,9 +998,12 @@ impl Journal {
             mission_ids: current_missions,
             end_reason: current_end,
             payload_location: current_place,
+            cancel_refusal: current_refusal,
             ..
         } = &mut entry.outcome
         {
+            // A report without one says nothing of the refusals before it.
+            *current_refusal = refused_for.or(*current_refusal);
             *current = state;
             *current_reason = reason;
             *current_kind = cancel_kind;
@@ -974,13 +1044,73 @@ impl Journal {
         true
     }
 
+    /// Counts a refused withdrawal of the open order at `index` and has its payload asked
+    /// to go elsewhere ([`Self::changes_due`]), once for each withdrawal.
+    fn note_cancel_refused(&mut self, index: usize, refusal: CancelRefusal) {
+        if !self.pending[index].hear_refused(refusal.message_id) {
+            return;
+        }
+        self.tally.cancel_refused += 1;
+        if let Some(reason) = refusal.reason {
+            self.tally.cancel_refused_by.record(reason);
+        }
+    }
+
+    /// The requests to send to the fleet at `now_ms` after refused withdrawals, each to be
+    /// answered to [`Self::change_answered`]. `place` is where the scenario has such
+    /// payloads go; `None` = back to where each came from.
+    ///
+    /// `now_ms` is of any clock that only goes forward, and not the run's own, which stands
+    /// while the run is stopped: the orders of a stopped run go on.
+    pub fn changes_due(&mut self, now_ms: u64, place: Option<&str>) -> Vec<ChangeRequest> {
+        let open = self.pending.iter_mut();
+        open.filter_map(|order| order.request_due(now_ms, place))
+            .collect()
+    }
+
+    /// Takes in what came of `request`. An order that ended meanwhile keeps the end it came
+    /// to: a change the fleet took of it is counted, and nothing else.
+    pub fn change_answered(&mut self, request: &ChangeRequest, answer: ChangeAnswer) {
+        let mut open = self.pending.iter_mut();
+        let settled = match open.find(|o| o.order_id == request.order_id) {
+            Some(order) => order.hear_answer(request, answer),
+            None => {
+                (answer == ChangeAnswer::Accepted && !request.goes_on).then_some(Settled::Changed)
+            }
+        };
+        match settled {
+            None => {}
+            Some(Settled::Changed) => {
+                self.tally.destination_changed += 1;
+                self.show_diverted(request);
+            }
+            Some(Settled::Unanswered) => self.tally.destination_unanswered += 1,
+            Some(Settled::Refused(why)) => {
+                self.tally.destination_refused += 1;
+                if let Some(why) = why {
+                    self.tally.destination_refused_by.record(why);
+                }
+            }
+        }
+    }
+
+    /// Has the row of the order, while it is still listed, say where its payload goes now.
+    fn show_diverted(&mut self, request: &ChangeRequest) {
+        if let Some(entry) = self.entries.iter_mut().find(
+            |e| matches!(&e.outcome, Outcome::Accepted { order_id: id, .. } if *id == request.order_id),
+        ) && let Outcome::Accepted { diverted_to, .. } = &mut entry.outcome
+        {
+            *diverted_to = Some(request.destination.clone());
+        }
+    }
+
     /// The restarted fleet does not know `order_id` (it answered `NOT_FOUND`):
     /// move it to [`OrderProgress::Orphaned`]. Returns whether it was pending.
     ///
     /// The fleet will never report on it, so leaving it in `pending` would strand
     /// it in flight forever and make the in-flight count lie.
     pub fn orphan(&mut self, order_id: &str) -> bool {
-        let Some(index) = self.pending.iter().position(|id| id == order_id) else {
+        let Some(index) = self.pending.iter().position(|o| o.order_id == order_id) else {
             return false;
         };
         self.pending.remove(index);
@@ -1000,7 +1130,7 @@ impl Journal {
     /// in-flight count on screen.
     #[must_use]
     pub fn outstanding(&self) -> Vec<String> {
-        self.pending.clone()
+        self.pending.iter().map(|o| o.order_id.clone()).collect()
     }
 
     /// The kept publications, newest first.
@@ -1131,6 +1261,13 @@ pub struct SimSnapshot {
     /// Share of publications this run withdraws on purpose (0.0 = none).
     /// On screen so injected noise reads as configured rather than as a bug.
     pub cancel_rate: f64,
+    /// Where a payload goes when the fleet refuses to withdraw its order; not there = back to
+    /// where the order took it from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_destination: Option<String>,
+    /// When each rule fires first after a start or a reset, as the run goes by it: what the
+    /// scenario says, or else this simulator's own setting.
+    pub first_firing: FirstFiring,
     /// Sim ms since start.
     pub elapsed_ms: u64,
     /// Wall clock at capture (Unix epoch ms).
@@ -1584,18 +1721,7 @@ mod tests {
     }
 
     fn accepted(external_id: &str, order_id: &str) -> Publication {
-        publication(
-            external_id,
-            Outcome::Accepted {
-                order_id: order_id.to_string(),
-                state: OrderProgress::Received,
-                reason: None,
-                cancel_kind: None,
-                mission_ids: Vec::new(),
-                end_reason: None,
-                payload_location: None,
-            },
-        )
+        publication(external_id, Outcome::taken(order_id.to_string()))
     }
 
     fn rejected(reason: RejectionReason) -> StatusUpdate {
@@ -1606,6 +1732,7 @@ mod tests {
             mission_ids: Vec::new(),
             end_reason: None,
             payload_location: None,
+            cancel_refusal: None,
         }
     }
 
@@ -1810,6 +1937,7 @@ mod tests {
                 mission_ids: vec!["m1".to_string()],
                 end_reason: None,
                 payload_location: None,
+                cancel_refusal: None,
             },
         );
         let t = j.tally();
@@ -1852,6 +1980,95 @@ mod tests {
             serde_json::to_value(payload_location).unwrap(),
             serde_json::json!({ "kind": "on_robot", "robot_id": "r1" })
         );
+    }
+
+    /// `o1`'s status as the fleet sends it once the withdrawal `message_id` is refused.
+    fn withdrawal_refused(message_id: &str) -> StatusUpdate {
+        StatusUpdate {
+            cancel_refusal: Some(CancelRefusal {
+                message_id: message_id.to_string(),
+                reason: Some(CancelRefusalReason::PayloadAboard),
+            }),
+            ..StatusUpdate::plain(OrderProgress::Processing)
+        }
+    }
+
+    /// The order whose withdrawal is refused goes on: it is neither lost nor failed, its
+    /// payload is asked for elsewhere, and it ends as any other. The refusal the fleet tells
+    /// of again is the same one.
+    #[test]
+    fn a_refused_withdrawal_takes_the_payload_elsewhere_and_the_order_to_its_end() {
+        let mut j = Journal::new(8);
+        j.record(accepted("OSIM-000001", "o1"));
+        assert_eq!(j.changes_due(0, None), []);
+        for _ in 0..2 {
+            assert!(j.report("o1", withdrawal_refused("c-1")));
+        }
+        let due = j.changes_due(0, None);
+        let [back] = &due[..] else {
+            panic!("one request: {due:?}");
+        };
+        assert_eq!(
+            (back.external_id.as_str(), back.destination.as_str()),
+            ("OSIM-000001", "P-1")
+        );
+        j.change_answered(back, ChangeAnswer::Accepted);
+        assert_eq!(j.changes_due(u64::MAX, None), []);
+        j.report("o1", StatusUpdate::plain(OrderProgress::Completed));
+
+        let tally = j.tally();
+        assert_eq!((tally.cancel_refused, tally.destination_changed), (1, 1));
+        assert_eq!(tally.cancel_refused_by.payload_aboard, 1);
+        assert_eq!((tally.completed, tally.in_flight()), (1, 0));
+        assert_eq!((tally.failed, tally.orphaned, tally.cancelled), (0, 0, 0));
+        let Outcome::Accepted {
+            cancel_refusal,
+            diverted_to,
+            ..
+        } = &j.recent()[0].outcome
+        else {
+            panic!("the order was taken");
+        };
+        assert_eq!(*cancel_refusal, Some(CancelRefusalReason::PayloadAboard));
+        assert_eq!(diverted_to.as_deref(), Some("P-1"));
+    }
+
+    /// Each request that comes to nothing counts once, under its reason; one the fleet
+    /// carries out as the order ends still counts as carried out, and none is asked for an
+    /// order that has ended.
+    #[test]
+    fn changes_are_counted_by_what_came_of_them() {
+        use diversion::DestinationRefusal::{NoRoute, Unavailable};
+        let mut j = Journal::new(1);
+        let answers = [
+            ("o1", ChangeAnswer::Refused(Some(Unavailable))),
+            ("o2", ChangeAnswer::Refused(Some(NoRoute))),
+            ("o3", ChangeAnswer::Refused(None)),
+            ("o4", ChangeAnswer::Accepted),
+        ];
+        for (order, answer) in answers {
+            j.record(accepted(&format!("OSIM-{order}"), order));
+            j.report(order, withdrawal_refused("c-1"));
+            let due = j.changes_due(0, Some("P-9"));
+            assert_eq!(due.len(), 1, "{order}: {due:?}");
+            assert_eq!(due[0].destination, "P-9");
+            if order == "o4" {
+                j.report(order, StatusUpdate::plain(OrderProgress::Completed));
+            }
+            j.change_answered(&due[0], answer);
+            // The one that is to go on after all.
+            for on in j.changes_due(0, Some("P-9")) {
+                assert_eq!((order, on.destination.as_str()), ("o1", "P-4"));
+                j.change_answered(&on, ChangeAnswer::Accepted);
+            }
+        }
+        assert_eq!(j.changes_due(u64::MAX, None), []);
+        let tally = j.tally();
+        assert_eq!((tally.cancel_refused, tally.destination_changed), (4, 1));
+        assert_eq!(tally.destination_refused, 3);
+        let by = tally.destination_refused_by;
+        assert_eq!((by.unavailable, by.no_route), (1, 1));
+        assert_eq!((tally.failed, tally.in_flight()), (0, 3), "they go on");
     }
 
     /// Deadline exceeded is terminal and counted apart from failure: no mission failed,

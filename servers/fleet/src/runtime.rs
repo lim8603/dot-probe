@@ -62,6 +62,7 @@ use crate::order_retention_config::OrderRetentionConfig;
 use crate::place_check::{Known, Placing, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
+use crate::site_policy::LadenCancel;
 use crate::snapshot::RobotSnapshot;
 use crate::tick_times::{Lap, Phase, TickTimes};
 
@@ -1388,11 +1389,18 @@ fn waiting_alarm(
     (waiting_alarm_code(reason), message, params)
 }
 
-/// Alarm code of a hand-over whose policy holds keys the fleet does not know.
-/// A `Warning` that stands until a hand-over without them: the site may believe
-/// it set an option the fleet is not acting on, as a mistyped or retired key
-/// leaves the option at its default.
+/// Alarm code of a hand-over whose policy holds keys the fleet does not know, or
+/// a payload type whose `on_cancel` is a word it does not. A `Warning` that
+/// stands until neither is there: the site may believe it set an option the
+/// fleet is not acting on, as a mistyped or retired key leaves the option at its
+/// default, and such a word the payload type to the policy.
 pub const POLICY_KEYS_IGNORED_CODE: &str = "fleet_policy_keys_ignored";
+
+/// The word a payload type's `on_cancel` says, when it is none the fleet knows.
+fn unknown_on_cancel(payload: &crate::drive_settings::CatalogPayload) -> Option<&str> {
+    let word = payload.on_cancel.as_deref()?;
+    LadenCancel::from_word(word).is_none().then_some(word)
+}
 
 /// Alarm code of a robot that has gone on reporting other settings than the
 /// fleet's past [`SETTINGS_UNDELIVERED_AFTER`](crate::robot_handover::SETTINGS_UNDELIVERED_AFTER).
@@ -2005,34 +2013,70 @@ impl FleetRuntime {
             self.declared_settings = settings;
             self.settings_generation += 1;
         }
+        self.judge_by_declared_payloads();
+    }
+
+    /// Has the core judge by the payload types declared now, and the alarm of
+    /// what the fleet does not know of them say so.
+    fn judge_by_declared_payloads(&mut self) {
         self.core.set_payload_facts(self.payload_facts());
+        self.stand_ignored_options();
+    }
+
+    /// The payload types every owner declares, by name. Where owners declare one
+    /// name, the served solution's stands.
+    fn declared_payloads(&self) -> BTreeMap<&str, &crate::drive_settings::CatalogPayload> {
+        let served = self.serving.as_deref();
+        // The later one overrides: the served solution goes last.
+        self.catalogs
+            .iter()
+            .filter(|(owner, _)| Some(owner.as_str()) != served)
+            .chain(
+                self.catalogs
+                    .iter()
+                    .filter(|(owner, _)| Some(owner.as_str()) == served),
+            )
+            .flat_map(|(_, catalog)| catalog.iter().map(|(name, p)| (name.as_str(), p)))
+            .collect()
+    }
+
+    /// Raises [`POLICY_KEYS_IGNORED_CODE`] with each option the serving solution
+    /// sent that the fleet does not know, or clears it when there is none.
+    fn stand_ignored_options(&mut self) {
+        let policy = self.applied_policy.iter().flat_map(|p| p.ignored.clone());
+        let payloads = self.declared_payloads();
+        let words = payloads.iter().filter_map(|(name, p)| {
+            let word = unknown_on_cancel(p)?;
+            Some(format!("{name}.on_cancel={word}"))
+        });
+        let ignored: Vec<String> = policy.chain(words).collect();
+        let text = (!ignored.is_empty()).then(|| {
+            let keys = ignored.join(", ");
+            (
+                format!(
+                    "The solution's policy or payload types hold options this fleet does not know, left at their defaults: {keys}"
+                ),
+                crate::fleet_core::alarm_params([("keys", keys)]),
+            )
+        });
+        self.core.stand_fleet_alarm(POLICY_KEYS_IGNORED_CODE, text);
     }
 
     /// What the core judges a transport's robots by: the payload types every
     /// owner declares, by name, and each rostered robot's carrier facts.
     fn payload_facts(&self) -> crate::payload_fit::PayloadFacts {
-        // Where owners declare one name, the later one overrides: the served
-        // solution goes last.
-        let served = self.serving.as_deref();
         let declared = (!self.catalogs.is_empty()).then(|| {
-            self.catalogs
-                .iter()
-                .filter(|(owner, _)| Some(owner.as_str()) != served)
-                .chain(
-                    self.catalogs
-                        .iter()
-                        .filter(|(owner, _)| Some(owner.as_str()) == served),
-                )
-                .flat_map(|(_, catalog)| {
-                    catalog.iter().map(|(name, p)| {
-                        (
-                            name.clone(),
-                            crate::payload_fit::DeclaredPayload {
-                                weight_kg: p.weight_kg,
-                                max_exposure_secs: p.max_exposure_secs,
-                            },
-                        )
-                    })
+            let payloads = self.declared_payloads().into_iter();
+            payloads
+                .map(|(name, p)| {
+                    (
+                        name.to_owned(),
+                        crate::payload_fit::DeclaredPayload {
+                            weight_kg: p.weight_kg,
+                            max_exposure_secs: p.max_exposure_secs,
+                            on_cancel: p.on_cancel.as_deref().and_then(LadenCancel::from_word),
+                        },
+                    )
                 })
                 .collect()
         });
@@ -2159,6 +2203,11 @@ impl FleetRuntime {
     ) -> bool {
         if self.catalogs.get(owner) == Some(&catalog) {
             return false;
+        }
+        for (payload, declared) in &catalog {
+            if let Some(word) = unknown_on_cancel(declared) {
+                tracing::warn!(%payload, %word, "the payload type's on_cancel is no word this fleet knows: the site's policy says instead");
+            }
         }
         self.catalogs.insert(owner.to_owned(), catalog);
         self.rebuild_settings();
@@ -2517,24 +2566,18 @@ impl FleetRuntime {
     /// Apply the policy a hand-over brought: the options the core acts on, the
     /// charge thresholds, and what a graceful stop does with unstarted work.
     /// Keys the fleet does not know raise [`POLICY_KEYS_IGNORED_CODE`]; a
-    /// policy without any clears it.
+    /// policy without any takes them out of it.
     pub fn apply_policy(&mut self, applied: crate::site_policy::AppliedPolicy) {
         self.core.set_site_policy(applied.site);
         self.core.set_charge_policy(&applied.document.charge);
         self.core
             .set_unstarted_on_stop(applied.document.stop.unstarted);
-        let text = (!applied.ignored.is_empty()).then(|| {
+        if !applied.ignored.is_empty() {
             let keys = applied.ignored.join(", ");
             tracing::warn!(%keys, "the solution's policy holds keys this fleet does not know: ignored");
-            (
-                format!(
-                    "The solution's policy holds keys this fleet does not know, left at their defaults: {keys}"
-                ),
-                crate::fleet_core::alarm_params([("keys", keys)]),
-            )
-        });
-        self.core.stand_fleet_alarm(POLICY_KEYS_IGNORED_CODE, text);
+        }
         self.applied_policy = Some(applied);
+        self.stand_ignored_options();
         self.policy_applied_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
@@ -3274,7 +3317,7 @@ impl FleetRuntime {
         self.ready_for_service()?;
         self.stop = None;
         self.serving = Some(owner.to_owned());
-        self.core.set_payload_facts(self.payload_facts());
+        self.judge_by_declared_payloads();
         self.let_go_unlisted();
         self.core.resume_service();
         self.end_handover();
@@ -5797,6 +5840,49 @@ mod tests {
             rt.core.payload_facts().max_exposure_secs("wafer"),
             Some(300)
         );
+    }
+
+    /// A payload type whose `on_cancel` is a word the fleet does not know is left to
+    /// the site's policy, and the alarm of ignored options names it beside the
+    /// policy's own unknown keys, for as long as each is there.
+    #[tokio::test]
+    async fn a_payload_types_unknown_word_is_left_to_the_policy_and_named() {
+        use crate::drive_settings::{Catalog, CatalogPayload};
+        use crate::site_policy::AppliedPolicy;
+        let says = |word: Option<&str>| {
+            Catalog::from([(
+                "wafer".to_owned(),
+                CatalogPayload {
+                    on_cancel: word.map(str::to_owned),
+                    ..CatalogPayload::default()
+                },
+            )])
+        };
+        let named = |rt: &FleetRuntime| {
+            rt.active_alarms()
+                .find(|a| a.code.as_str() == POLICY_KEYS_IGNORED_CODE)
+                .map(|a| a.params["keys"].clone())
+        };
+        let read = |rt: &FleetRuntime| rt.core.payload_facts().on_cancel("wafer");
+        let mut rt = runtime();
+        rt.set_payload_catalog("sol-1", says(Some("ask_first")));
+        rt.apply_policy(AppliedPolicy::read(r#"{"chrage": {}}"#).unwrap());
+        rt.begin_service("sol-1").expect("sol-1 starts");
+        assert_eq!(read(&rt), None);
+        assert_eq!(
+            named(&rt).as_deref(),
+            Some("chrage, wafer.on_cancel=ask_first")
+        );
+
+        rt.set_payload_catalog("sol-1", says(Some("accept_hold")));
+        assert_eq!(read(&rt), Some(LadenCancel::AcceptHold));
+        assert_eq!(named(&rt).as_deref(), Some("chrage"));
+
+        rt.set_payload_catalog("sol-1", says(Some("ask_first")));
+        rt.apply_policy(AppliedPolicy::read("").unwrap());
+        assert_eq!(named(&rt).as_deref(), Some("wafer.on_cancel=ask_first"));
+        rt.set_payload_catalog("sol-1", says(None));
+        assert_eq!(named(&rt), None);
     }
 
     /// Two solutions that both declare one payload name: the one the fleet

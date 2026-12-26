@@ -3751,6 +3751,7 @@ fn catalog_from_wire(
                 height_mm: payload.height_mm.map(f64::from),
                 cog_height_mm: payload.cog_height_mm.map(f64::from),
                 max_exposure_secs: payload.max_exposure_secs.map(u64::from),
+                on_cancel: (!payload.on_cancel.is_empty()).then_some(payload.on_cancel),
                 pinned: declared_from_wire(payload.pinned.as_ref()),
                 tags: payload
                     .tags
@@ -8724,6 +8725,28 @@ mod tests {
         assert_eq!(catalog["tote"].max_exposure_secs, None);
         let refused = catalog_from_wire(limited(Some(0))).expect_err("refused");
         assert!(refused.message().contains("tote"), "{}", refused.message());
+    }
+
+    /// What a declared type says of a withdrawal is read off the wire as sent. A word
+    /// the fleet does not know refuses no catalog: a Solution a version ahead still
+    /// hands over.
+    #[test]
+    fn a_declared_type_carries_what_becomes_of_a_withdrawal() {
+        let says = |word: &str| probe_proto::fleet::PayloadCatalog {
+            payloads: vec![probe_proto::fleet::PayloadConfig {
+                name: "tote".to_owned(),
+                on_cancel: word.to_owned(),
+                ..probe_proto::fleet::PayloadConfig::default()
+            }],
+        };
+        for (word, read) in [
+            ("", None),
+            ("refuse_wait", Some("refuse_wait")),
+            ("ask_first", Some("ask_first")),
+        ] {
+            let catalog = catalog_from_wire(says(word)).expect("read");
+            assert_eq!(catalog["tote"].on_cancel.as_deref(), read);
+        }
     }
 
     /// A failed mission's event keeps the English line for old readers and carries the name's

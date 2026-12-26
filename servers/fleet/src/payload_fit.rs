@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use probe_fleet_interface::policy::LadenCancel;
 use uuid::Uuid;
 
 /// The capability a mission carrying `payload` asks for, and a robot that can
@@ -29,6 +30,9 @@ pub struct DeclaredPayload {
     pub weight_kg: Option<f64>,
     /// The longest it may stay exposed, seconds; `None` = no limit.
     pub max_exposure_secs: Option<u64>,
+    /// What becomes of the upstream's withdrawal while it is aboard; `None` = by the
+    /// site's policy.
+    pub on_cancel: Option<LadenCancel>,
 }
 
 /// The payload facts the fleet judges by: what the serving solutions declare
@@ -59,6 +63,14 @@ impl PayloadFacts {
     #[must_use]
     pub fn max_exposure_secs(&self, payload: &str) -> Option<u64> {
         self.declared.as_ref()?.get(payload)?.max_exposure_secs
+    }
+
+    /// What `payload` itself says becomes of the upstream's withdrawal while it is
+    /// aboard. `None` for a type that leaves it to the site's policy and for one
+    /// not declared.
+    #[must_use]
+    pub fn on_cancel(&self, payload: &str) -> Option<LadenCancel> {
+        self.declared.as_ref()?.get(payload)?.on_cancel
     }
 
     /// Whether `payload` is judged when work goes to robots: a declared type.
@@ -190,5 +202,23 @@ mod tests {
         assert_eq!(facts.max_exposure_secs("roll"), None, "declared, no limit");
         assert_eq!(facts.max_exposure_secs("drum"), None, "not declared");
         assert_eq!(PayloadFacts::default().max_exposure_secs("wafer"), None);
+    }
+
+    /// What a declared type says of a withdrawal reads back; one that says nothing
+    /// and one not declared leave it to the site.
+    #[test]
+    fn only_a_declared_type_says_what_becomes_of_a_withdrawal() {
+        let mut facts = facts();
+        facts.declared.as_mut().unwrap().insert(
+            "wafer".to_owned(),
+            DeclaredPayload {
+                on_cancel: Some(LadenCancel::RefuseWait),
+                ..DeclaredPayload::default()
+            },
+        );
+        assert_eq!(facts.on_cancel("wafer"), Some(LadenCancel::RefuseWait));
+        assert_eq!(facts.on_cancel("roll"), None, "declared, says nothing");
+        assert_eq!(facts.on_cancel("drum"), None, "not declared");
+        assert_eq!(PayloadFacts::default().on_cancel("wafer"), None);
     }
 }

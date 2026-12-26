@@ -61,6 +61,54 @@ async fn a_payload_name_is_used_once() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
 }
 
+/// What becomes of the upstream's withdrawal while the payload is aboard is kept with
+/// its type: a word that is none of the choices is refused and changes nothing, a save
+/// of the row as it was read keeps it beside every other value, and `null` gives it back
+/// to the solution's policy.
+#[tokio::test]
+async fn a_payload_keeps_what_becomes_of_a_withdrawal() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let plain = payload(&app, "tote").await;
+    assert_eq!(plain["on_cancel"], Value::Null, "by the policy");
+
+    let path = format!("/api/v1/payloads/{}", plain["id"].as_str().unwrap());
+    let set = json!({
+        "name": plain["name"], "weight_kg": 12.5, "max_exposure_secs": 90, "handling": "fork_stacked",
+        "height_mm": 800, "cog_height_mm": 300, "drive_limits": { "limits": { "speed_mps": 0.8 } },
+        "on_cancel": "refuse_wait",
+    });
+    let (status, saved) = send(&app, "PUT", &path, Some(set)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["on_cancel"], "refuse_wait");
+
+    for word in ["ask_first", "", "RefuseWait"] {
+        let mut body = saved.clone();
+        body["on_cancel"] = json!(word);
+        let (status, refused) = send(&app, "PUT", &path, Some(body.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        body["name"] = json!(common::name("other"));
+        let (status, refused) = send(&app, "POST", "/api/v1/payloads", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    }
+
+    // As the reference loader sends it: the whole row, one value changed.
+    let mut body = saved.clone();
+    body["weight_kg"] = json!(13.0);
+    let (status, again) = send(&app, "PUT", &path, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    body["updated_at"] = again["updated_at"].clone();
+    assert_eq!(again, body, "every other value is as it was");
+
+    body["on_cancel"] = Value::Null;
+    let (status, given_back) = send(&app, "PUT", &path, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{given_back}");
+    assert_eq!(given_back["on_cancel"], Value::Null);
+    assert_eq!(given_back["max_exposure_secs"], 90);
+}
+
 #[tokio::test]
 async fn a_robot_slot_names_only_payloads_that_exist() {
     let Some(app) = router().await else {

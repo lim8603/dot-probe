@@ -285,8 +285,10 @@ export default function PayloadsView() {
     return computeDriveLimits(robotInputOf(previewModel), loadInputOf(shown, tags, pair));
   }, [selectedPayload, previewModel, editing, driveDraft, watched, pairs, tags]);
 
-  // The drive tab brings the three left out here.
-  const bodyOf = (values: PayloadFormValues): EveryField<UpsertPayload, 'cog_height_mm' | 'drive_limits' | 'tag_ids'> => ({
+  // The drive tab brings three of those left out here; `on_cancel` has no field on the form.
+  const bodyOf = (
+    values: PayloadFormValues,
+  ): EveryField<UpsertPayload, 'cog_height_mm' | 'drive_limits' | 'tag_ids' | 'on_cancel'> => ({
     name: values.name,
     length_mm: optionalNumber(values.length_mm),
     width_mm: optionalNumber(values.width_mm),
@@ -332,7 +334,7 @@ export default function PayloadsView() {
         crud.refresh();
         return;
       }
-      await crud.update(selectedPayload.id, { ...bodyOf(values), ...drive }, etag);
+      await crud.update(selectedPayload.id, { ...bodyOf(values), ...drive, on_cancel: data.on_cancel }, etag);
       cancelEdit();
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
