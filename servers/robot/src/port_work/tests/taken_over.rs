@@ -506,3 +506,127 @@ fn a_robot_moved_from_in_front_of_the_dock_is_not_sent_in() {
         }
     }
 }
+
+/// When a person turns the switch of a robot in the dock, to move it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moved {
+    /// The conveyor runs, and they finish the transfer.
+    Transferring,
+    /// The payload landed, the equipment yet to say so.
+    Landed,
+    /// The robot drives in, and the equipment fails there.
+    DrivingIn,
+}
+
+/// What came of a robot left at `to`, m, and back on automatic there: how the work
+/// ended, and how many paths it was sent.
+fn left_at(when: Moved, to: (f64, f64)) -> (SimRobot, Result<(), HandshakeFailure>) {
+    let spec = if when == Moved::Transferring {
+        waiting_port()
+    } else {
+        transfer_port()
+    };
+    let mut robot = SimRobot::new(&spec, false);
+    if when == Moved::DrivingIn {
+        robot.glides = true;
+        robot.path_cycles = 15;
+    }
+    let (mut turned, mut landed) = (None, 0);
+    let step = step(&spec, TransferDirection::Receive, 0);
+    let run = run_with(&mut robot, &step, |r, _, now| {
+        landed += u32::from(r.loaded && r.conveyor.is_none());
+        let turns = match when {
+            Moved::Transferring => r.conveyor.is_some(),
+            Moved::Landed => landed == 3,
+            Moved::DrivingIn => r.path.is_some() && r.pose.x > 0.5,
+        };
+        match turned {
+            None if turns => {
+                turned = Some(now);
+                r.duty.mode = RobotModeState::Manual;
+            }
+            Some(at) if now == at + 1_000 && when == Moved::DrivingIn => {
+                r.world.set_scenario("A1", Scenario::ErrorAt(0));
+            }
+            Some(at) if now == at + 30_000 => {
+                if when == Moved::Transferring {
+                    r.loaded = true;
+                    r.material.store(false, Ordering::Release);
+                }
+                (r.pose.x, r.pose.y) = to;
+                r.duty.mode = RobotModeState::Automatic;
+            }
+            _ => {}
+        }
+    });
+    assert!(turned.is_some());
+    (robot, run.result)
+}
+
+/// A robot a person moved while it stood in the dock is sent nowhere from where they left
+/// it: off the way out it stands there under its alarm. On the way out it drives out, and
+/// with the way out behind it, it is out.
+#[test]
+fn a_robot_moved_in_the_dock_drives_out_only_along_the_way_out() {
+    for when in [Moved::Transferring, Moved::Landed, Moved::DrivingIn] {
+        for to in [(1.4, 0.15), (-2.0, 3.0), (-1.0, 0.0), (1.7, 0.0)] {
+            let (robot, result) = left_at(when, to);
+            let told = format!("{when:?}, left at {to:?}: {result:?}");
+            assert_eq!(robot.paths.len(), 1, "{told}: only the way in");
+            assert!(robot.moved_off_way, "{told}: says why it stands");
+            assert!(result.is_err(), "{told}");
+        }
+        for (to, paths) in [((1.2, 0.03), 2), ((0.1, 0.1), 1)] {
+            let (robot, result) = left_at(when, to);
+            let told = format!("{when:?}, left at {to:?}: {result:?}");
+            assert_eq!(robot.paths.len(), paths, "{told}");
+            assert!(!robot.moved_off_way && !robot.halted_in_dock, "{told}");
+            assert_eq!(result.is_ok(), when != Moved::DrivingIn, "{told}");
+            assert_eq!(robot.on_dock.last(), Some(&false), "{told}");
+        }
+    }
+}
+
+/// The switch turned as the drive in ends, before the payload may move: a robot moved off
+/// its docked pose does not transfer there. Moved back along the way it docks anew.
+#[test]
+fn a_robot_moved_off_its_docked_pose_does_not_transfer_there() {
+    let spec = transfer_port();
+    for (aside, back, docks_anew) in [(0.4, 0.0, false), (0.0, 0.3, true)] {
+        let mut robot = SimRobot::new(&spec, false);
+        let (mut turned, mut ran_at) = (None, None);
+        let step = step(&spec, TransferDirection::Receive, 1);
+        let run = run_with(&mut robot, &step, |r, _, now| {
+            match turned {
+                None if !r.completed.is_empty() => {
+                    turned = Some(now);
+                    r.duty.mode = RobotModeState::Manual;
+                }
+                Some(at) if now == at + 30_000 => {
+                    r.pose.x -= back;
+                    r.pose.y += aside;
+                    r.duty.mode = RobotModeState::Automatic;
+                }
+                _ => {}
+            }
+            if r.conveyor.is_some() {
+                ran_at.get_or_insert((r.pose.x, r.pose.y));
+            }
+        });
+        assert!(turned.is_some());
+        assert_eq!(ran_at, docks_anew.then_some(DOCK), "{:?}", run.result);
+        assert_eq!(run.result.is_ok(), docks_anew, "{:?}", run.result);
+        assert_eq!(robot.moved_off_way, !docks_anew);
+    }
+}
+
+/// A drive out of the dock the runtime refuses leaves the robot there under its alarm.
+#[test]
+fn a_way_out_refused_says_the_robot_stands_in_the_dock() {
+    let spec = transfer_port();
+    let mut robot = SimRobot::new(&spec, false);
+    let step = step(&spec, TransferDirection::Receive, 0);
+    let run = run_with(&mut robot, &step, |r, _, _| r.refuses_aloud |= r.loaded);
+    assert_eq!(run.result.unwrap_err().phase, TransferPhase::After);
+    assert!(robot.halted_in_dock);
+}

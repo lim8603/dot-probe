@@ -122,6 +122,9 @@ pub struct SafetyInputs {
     estop_requests: std::sync::atomic::AtomicU64,
     estop_cleared_through: std::sync::atomic::AtomicU64,
     estop_clears: std::sync::atomic::AtomicU64,
+    /// Those of the clears that are a person's reset at the robot, which alone lets go
+    /// of a stop that has another cause than software's request.
+    resets: std::sync::atomic::AtomicU64,
     /// Work faults reported so far, of every kind.
     work_reports: std::sync::atomic::AtomicU64,
     /// Work fault reports a person's reset has covered.
@@ -564,14 +567,6 @@ pub struct ResetFrontier {
     pub work: u64,
 }
 
-impl ResetFrontier {
-    /// The same stops, and no work fault.
-    #[must_use]
-    pub fn stops_alone(self) -> Self {
-        Self { work: 0, ..self }
-    }
-}
-
 /// A fault in the robot's work, at equipment or on its path, that leaves it stopped
 /// for a person. See [`SafetyInputs::report_work_fault`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -782,6 +777,7 @@ impl SafetyInputs {
                 estop_requests: std::sync::atomic::AtomicU64::new(0),
                 estop_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 estop_clears: std::sync::atomic::AtomicU64::new(0),
+                resets: std::sync::atomic::AtomicU64::new(0),
                 work_reports: std::sync::atomic::AtomicU64::new(0),
                 work_cleared_through: std::sync::atomic::AtomicU64::new(0),
                 watched: std::array::from_fn(|_| std::sync::OnceLock::new()),
@@ -1946,18 +1942,36 @@ impl SafetyInputs {
         self.clear_estop_through(self.frontier());
     }
 
-    /// Clears the requests and work faults up to `through` and counts the clear; a
-    /// request made or a fault reported after `through` was captured still stands.
+    /// A person's reset: clears the requests and work faults up to `through` and counts
+    /// the clear; a request made or a fault reported after `through` was captured still
+    /// stands.
     ///
-    /// The flags go down before the count goes up, so a reader that loads the
-    /// count first and sees this clear also sees them down.
+    /// The flags go down before the counts go up, so a reader that loads the
+    /// counts first and sees this clear also sees them down.
     pub fn clear_estop_through(&self, through: ResetFrontier) {
-        self.estop_cleared_through
-            .fetch_max(through.stops, std::sync::atomic::Ordering::AcqRel);
         self.work_cleared_through
             .fetch_max(through.work, std::sync::atomic::Ordering::AcqRel);
+        self.estop_cleared_through
+            .fetch_max(through.stops, std::sync::atomic::Ordering::AcqRel);
+        self.resets
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         self.estop_clears
             .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Clears the requests up to `through` as nobody at the robot does, and counts the
+    /// clear. It is no reset: work faults stand, and so does a stop that has any other
+    /// cause, though the cause is gone.
+    pub fn release_estop_through(&self, through: ResetFrontier) {
+        self.estop_cleared_through
+            .fetch_max(through.stops, std::sync::atomic::Ordering::AcqRel);
+        self.estop_clears
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    /// How many times a person has reset the robot.
+    fn resets(&self) -> u64 {
+        self.resets.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// How many times the E-Stop request has been cleared.
@@ -1974,6 +1988,33 @@ impl SafetyInputs {
             .estop_cleared_through
             .load(std::sync::atomic::Ordering::Acquire);
         self.estop_requests() > cleared
+    }
+}
+
+/// The full stops people have to reset: every cause but software's own request, from the
+/// cycle that sees it until one that has sampled a reset made after. The cause may be
+/// gone long before.
+#[derive(Debug, Default)]
+struct UnresetStops {
+    causes: ActiveAlarms,
+    /// The resets the last cycle sampled.
+    resets: u64,
+}
+
+impl UnresetStops {
+    /// Takes in a cycle that raised `alarms`, having sampled `resets` before it read any
+    /// of them, and returns the causes that stand.
+    fn cycle(&mut self, resets: u64, alarms: &ActiveAlarms, table: &AlarmTable) -> ActiveAlarms {
+        if resets != self.resets {
+            *self = Self {
+                causes: ActiveAlarms::NONE,
+                resets,
+            };
+        }
+        let mut now = table.full_stops(alarms);
+        now.set(codes::ESTOP_REQUESTED, false);
+        self.causes.union(&now);
+        self.causes
     }
 }
 
@@ -3090,6 +3131,7 @@ fn safety_loop(
     let soc_thresholds = config.soc_thresholds;
     let mut filter = AlarmFilter::new();
     let mut devices = DeviceWatch::new();
+    let mut unreset = UnresetStops::default();
     // When the charge sequence last asked for the charge contactor closed.
     let mut charge_asked_ms: Option<u64> = None;
     let epoch = std::time::Instant::now();
@@ -3115,11 +3157,12 @@ fn safety_loop(
                 power_envelope = self::power_envelope(&config, &by);
                 judged = by;
             }
+            // The counts before what they clear: see `SafetyInputs::clear_estop_through`.
+            let estop_clears = inputs.estop_clears();
+            let resets = inputs.resets();
             let battery = readers.battery_status();
             let contactor = readers.contactor_status();
             let fields = readers.field_status();
-            // The count before the flag: see `SafetyInputs::clear_estop`.
-            let estop_clears = inputs.estop_clears();
             let estop = inputs.is_estop_requested();
 
             // Lossless: u64 milliseconds outlast any uptime.
@@ -3174,8 +3217,9 @@ fn safety_loop(
             let alarms = filter.apply(&raw, &judged.alarm_table, now_ms);
             inputs.note_safety_alarms(&alarms);
             let final_alarm = judged.alarm_table.worst(&alarms);
+            let stops = unreset.cycle(resets, &alarms, &judged.alarm_table);
             inputs.decide_full_stop(
-                brake_binding::engage_demanded(final_alarm, estop),
+                brake_binding::engage_demanded(final_alarm, estop) || !stops.is_empty(),
                 estop_clears,
             );
 
@@ -3192,6 +3236,7 @@ fn safety_loop(
                 demand,
                 estop_clears,
                 alarms,
+                stops,
                 representative: judged.alarm_table.representative(&alarms),
                 field_set: fields.active_set,
                 field_warnings: fields.warnings,

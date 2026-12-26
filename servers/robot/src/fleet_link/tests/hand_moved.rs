@@ -488,6 +488,49 @@ fn a_robot_that_lost_its_pose_stands_on_automatic_until_it_is_found() {
     }
 }
 
+/// Moved off its path while it still slows down after the switch left automatic, the
+/// robot is off it, whether it came to a stand off automatic or was turned back before.
+#[test]
+fn a_robot_moved_off_its_path_as_it_slows_waits_for_a_route() {
+    for setting in [Setting::EMPTY, Setting::LADEN] {
+        for stands_first in [false, true] {
+            let told = format!("{setting:?}, stands first: {stands_first}");
+            let mut robot = Robot::under_way(setting);
+            robot.mode = RobotModeState::Manual;
+            robot.step();
+            // A metre aside within a few ticks, faced along the path again.
+            robot.by_hand(0.0, 40.0, 0.04);
+            robot.by_hand(12.5, 0.0, 0.08);
+            robot.by_hand(0.0, -40.0, 0.04);
+            assert!(!robot.runtime.current_velocity().is_stopped(), "{told}");
+            if stands_first {
+                robot.wait(5_000);
+            }
+            let y = robot.runtime.y();
+            assert!(y > 0.8, "{told}: {y} m aside");
+            robot.back_to_automatic(20_000);
+            assert_eq!(robot.frame().awaits_route, Some(true), "{told}");
+            assert!((robot.runtime.y() - y).abs() < 0.1, "{told}: no way back");
+            assert_eq!(robot.ended, None, "{told}");
+            assert!(robot.faults.is_empty(), "{told}: {:?}", robot.raised);
+        }
+    }
+}
+
+/// Moved on along its path while it still slows down, the robot stands before it is
+/// judged, warns and drives on to the end.
+#[test]
+fn a_robot_moved_along_its_path_as_it_slows_stands_and_warns_first() {
+    let mut robot = Robot::under_way(Setting::EMPTY);
+    robot.mode = RobotModeState::Manual;
+    robot.step();
+    robot.by_hand(12.5, 0.0, 0.08);
+    assert!(!robot.runtime.current_velocity().is_stopped());
+    let back = robot.back_to_automatic(40_000);
+    assert_eq!(back.warned_ms, 2_000, "{:?}", robot.raised);
+    assert!(reached_the_end(&robot), "{:?}", robot.ended);
+}
+
 /// Turned on the spot by a person and faced along its path again, the robot stands
 /// where it stood: it keeps its task and drives on.
 #[test]
@@ -631,6 +674,10 @@ fn a_robot_moved_ahead_of_its_release_drives_on_once_it_is_released_there() {
     robot.take_over();
     robot.push(2.2);
     waits_for_a_route(&mut robot, 5_000, "past its release");
+    robot.take_over();
+    let waits = robot.frame().awaits_route;
+    assert_eq!(waits, Some(false), "a person has it again");
+    waits_for_a_route(&mut robot, 5_000, "left where it was");
 
     robot.runtime.release_path(robot.path, 5);
     robot.back_to_automatic(30_000);
@@ -665,6 +712,27 @@ fn a_robot_waiting_for_a_route_gives_its_task_up_and_takes_it_again() {
         assert!(reached_the_end(&robot), "{told}: {:?}", robot.ended);
         assert_eq!(back.warned_ms, 2_000, "{told}: warned of the first start");
         assert!(robot.raised.is_empty(), "{told}: {:?}", robot.raised);
+    }
+}
+
+/// Left aside of the node its route turns at, a hair short of it and facing off, the
+/// robot turns, finds itself beside the node and waits for a route: the fleet's
+/// withdrawal ends its task there, though the turn was the last it drove.
+#[test]
+fn a_robot_waiting_beside_a_node_it_turned_at_gives_its_task_up() {
+    for short in [0.002, 0.005, 0.009, 0.02] {
+        let mut robot = Robot::under_way(Setting::EMPTY);
+        robot.take_over();
+        robot
+            .runtime
+            .correct_pose(probe_robot::Pose::new(8.0 - short, 0.35, 0.7));
+        robot.wait(100);
+        robot.back_to_automatic(20_000);
+        assert_eq!(robot.frame().awaits_route, Some(true), "{short} m short");
+        robot.runtime.cancel_task();
+        robot.wait(1_000);
+        assert_eq!(robot.ended.as_deref(), Some(CANCELLED), "{short} m short");
+        assert!(robot.runtime.current_task().is_none(), "{short} m short");
     }
 }
 

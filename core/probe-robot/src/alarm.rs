@@ -987,6 +987,16 @@ impl AlarmTable {
         CATALOG[code.index()].grade.is_full_stop() || self.grade(code).is_full_stop()
     }
 
+    /// The alarms of `active` that stop the robot fully.
+    #[must_use]
+    pub fn full_stops(&self, active: &ActiveAlarms) -> ActiveAlarms {
+        let mut stops = ActiveAlarms::NONE;
+        for code in active.iter().filter(|c| self.grade(*c).is_full_stop()) {
+            stops.raise(code);
+        }
+        stops
+    }
+
     /// The worst grade among `active`, `None` when nothing is raised.
     #[must_use]
     pub fn worst(&self, active: &ActiveAlarms) -> Option<AlarmGrade> {

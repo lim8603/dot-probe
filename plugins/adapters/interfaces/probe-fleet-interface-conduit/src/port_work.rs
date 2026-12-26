@@ -133,6 +133,7 @@ impl PortWork {
             drive: self.drive_report,
             transfer: self.transfer_report,
             device_at_goal: true,
+            docked: true,
             full_stop: false,
             mode: probe_handshake::Mode::Automatic,
             charge_contactor: None,

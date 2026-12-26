@@ -62,6 +62,13 @@ fn settings_within_their_limits_are_taken_and_written_as_they_were_read() {
 }
 
 /// Every limit names a value there is, and is where its value stops being taken.
+/// A robot that stood longer than 10 s has people near it who expect it to stay put, and
+/// warns before it moves: a fleet may have it warn sooner and never later.
+#[test]
+fn a_fleet_puts_the_start_warning_off_by_no_more_than_ten_seconds() {
+    assert_eq!(limits::STANDSTILL_MS.max, 10_000);
+}
+
 #[test]
 fn every_limit_of_the_table_holds_at_both_ends() {
     for limit in limits::ALL {

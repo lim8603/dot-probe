@@ -126,9 +126,10 @@ pub fn refused(own: &AlarmTable, set: &AlarmSetting) -> Vec<SettingRefused> {
     let held = own.grade(code);
     let grade = set.grade.map(robot_grade);
     let ends_charge = ends_charge(own, code);
+    // By the catalog as by the file: a pause the file lowered may be set back to one.
+    let pauses = held.max(code.spec().grade) >= HELD_FROM;
     let lowered = grade.is_some_and(|grade| {
-        let stands = held.max(code.spec().grade) >= HELD_FROM;
-        grade < held && (stands || (ends_charge && grade < AlarmGrade::Warning))
+        grade < held && (pauses || (ends_charge && grade < AlarmGrade::Warning))
     });
     // Raised to a pause or a stop, a lost link would stand every robot at once whenever
     // the fleet restarts or the wireless drops, and a stop then waits for a person at
@@ -136,7 +137,6 @@ pub fn refused(own: &AlarmTable, set: &AlarmSetting) -> Vec<SettingRefused> {
     let stands_all =
         code == codes::FLEET_LINK_LOST && grade.is_some_and(|grade| grade > AlarmGrade::Warning);
     let stops = grade.unwrap_or(held).is_full_stop();
-    let pauses = held >= HELD_FROM;
     let later = set
         .debounce_ms
         .is_some_and(|ms| (pauses || ends_charge) && ms > own.debounce_ms(code));
@@ -321,6 +321,26 @@ mod tests {
         assert_eq!(whys(&own, &graded(lost, Danger)), Vec::<String>::new());
         assert_eq!(whys(&own, &graded(lost, Caution)), ["safety_bound"]);
         assert_eq!(whys(&own, &graded(stage, Warning)), ["safety_bound"]);
+    }
+
+    /// A pause the file lowered is held as one the catalog has: put off or softened by the
+    /// fleet, and raised to a pause again with it, it would come late.
+    #[test]
+    fn a_pause_the_file_lowered_is_not_put_off_or_softened_either() {
+        let lost = codes::LOCALIZATION_LOST;
+        let own = AlarmTable::catalog()
+            .with_grade(lost, AlarmGrade::Warning)
+            .with_stop_mode(lost, StopMode::Immediate);
+        assert_eq!(held(&own, lost), Some(Held::Pause));
+        for grade in [None, Some(FleetGrade::Danger)] {
+            let put_off = AlarmSetting {
+                grade,
+                debounce_ms: Some(own.debounce_ms(lost) + 1),
+                stop: Some(AlarmStop::Decelerate),
+                ..setting(lost.name())
+            };
+            assert_eq!(whys(&own, &put_off), ["safety_bound"; 2], "{grade:?}");
+        }
     }
 
     /// A stop of the robot's own takes none of a pause's values, whether or not the fleet
