@@ -731,7 +731,18 @@ impl FleetCore {
         docks: &[(String, Dock)],
         payloads: &[(String, String)],
     ) -> Capabilities {
-        let mut capabilities = self.usable_capabilities(input);
+        self.with_docks_and_payloads(self.usable_capabilities(input), input, docks, payloads)
+    }
+
+    /// `capabilities` of `input`'s robot with the docks and payloads of
+    /// [`Self::work_capabilities`] that it does as well.
+    pub(super) fn with_docks_and_payloads(
+        &self,
+        mut capabilities: Capabilities,
+        input: &RobotInput,
+        docks: &[(String, Dock)],
+        payloads: &[(String, String)],
+    ) -> Capabilities {
         for (cap, dock) in docks {
             if Self::drives_docks(input, std::iter::once(dock)) {
                 capabilities.add(cap.clone());

@@ -774,6 +774,11 @@ impl FleetCore {
                     && !self.announcing_soon(i.robot_id)
             })
             .collect();
+        let (docks, payloads) = if late.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            (self.wanted_docks(), self.wanted_payloads())
+        };
         for task in tasks.iter().filter(|t| !planned.contains(&t.task_id)) {
             // Work held so an earlier tick stands only while this tick holds it
             // again; work held for its robot's want stays as that rule keeps it.
@@ -788,11 +793,16 @@ impl FleetCore {
                     .iter()
                     .all(|c| caps.has(c.as_str()))
             };
-            if inputs
-                .iter()
-                .any(|i| !i.silent && self.robot_in_service(i) && all(&self.usable_capabilities(i)))
-                || !late.iter().any(|i| all(&i.capabilities))
-            {
+            let could_by_now = |i: &RobotInput| {
+                !i.silent
+                    && self.robot_in_service(i)
+                    && all(&self.work_capabilities(i, &docks, &payloads))
+            };
+            let could_by_roster = |i: &&RobotInput| {
+                let roster = i.capabilities.clone();
+                all(&self.with_docks_and_payloads(roster, i, &docks, &payloads))
+            };
+            if inputs.iter().any(could_by_now) || !late.iter().any(could_by_roster) {
                 continue;
             }
             let pio = [capability::PIO_RF, capability::PIO_IR]
