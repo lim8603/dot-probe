@@ -129,6 +129,82 @@
           }
         }
       },
+      "AlarmCategory": {
+        "type": "string",
+        "description": "What an alarm is about: the closed classification the fleet imposes on every\nrobot, whatever codes it raises (ADR-079 D5). A robot that does not say is filed\nunder [`Other`](Self::Other).",
+        "enum": [
+          "power",
+          "drive",
+          "safety_sensor",
+          "communication",
+          "localization",
+          "payload",
+          "system",
+          "other"
+        ]
+      },
+      "AlarmChoice": {
+        "type": "object",
+        "description": "One grade an alarm may be set to, what may be set beside it, and what the robot does at\nthat grade where the value is left open.",
+        "required": [
+          "grade",
+          "pauses",
+          "debounce_max_ms",
+          "stops",
+          "resume_hold",
+          "slow",
+          "grade_slow_permille",
+          "blocks_work",
+          "grade_blocks_work"
+        ],
+        "properties": {
+          "blocks_work": {
+            "type": "array",
+            "items": {
+              "type": "boolean"
+            },
+            "description": "What `blocks_work` may be set to."
+          },
+          "debounce_max_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest debounce that may be set: 0 = none.",
+            "minimum": 0
+          },
+          "grade": {
+            "$ref": "#/components/schemas/AlarmGrade"
+          },
+          "grade_blocks_work": {
+            "type": "boolean",
+            "description": "Whether the robot refuses new work at this grade where `blocks_work` is not set."
+          },
+          "grade_slow_permille": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The share of its speed the grade itself leaves the robot, thousandths. A\n`slow_permille` above it changes nothing: the stricter of the two holds.",
+            "minimum": 0
+          },
+          "pauses": {
+            "type": "boolean",
+            "description": "The robot pauses at this grade and goes on by itself. `stop` and `resume_hold_ms`\ndo something only where it does; at a milder grade they are saved to no effect."
+          },
+          "resume_hold": {
+            "type": "boolean",
+            "description": "Whether `resume_hold_ms` may be set."
+          },
+          "slow": {
+            "type": "boolean",
+            "description": "Whether `slow_permille` may be set."
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlarmStop"
+            },
+            "description": "The ways to come to rest that may be set."
+          }
+        }
+      },
       "AlarmGrade": {
         "type": "string",
         "description": "Alarm severity on the reporting contract (ADR-054).\n\nA contract-local copy of `probe_robot::AlarmGrade`: this crate deliberately\ndoes not depend on the domain (same reason as [`RobotFaultState`]); the fleet\ntranslates to the domain enum when it folds a report into its `AlarmManager`.\n\n**Ordering is load-bearing:** `Critical > Emergency`. `Emergency` is a full\nstop the robot can recover from; `Critical` means it needs service and will\nnot clear on its own, so it ranks highest even though `Emergency` sounds\nlouder.",
@@ -138,6 +214,17 @@
           "Danger",
           "Emergency",
           "Critical"
+        ]
+      },
+      "AlarmHeld": {
+        "type": "string",
+        "description": "Why an alarm cannot be set freely.",
+        "enum": [
+          "safety_bound",
+          "stop",
+          "pause",
+          "ends_charge",
+          "link_lost"
         ]
       },
       "AlarmSetting": {
@@ -4820,6 +4907,81 @@
           "restart_policy": {
             "type": "string",
             "description": "`off`, `on_failure` or `on_failure_rollback`."
+          }
+        }
+      },
+      "RobotAlarm": {
+        "type": "object",
+        "description": "One robot alarm: what it is without any setting, and what may be set of it.",
+        "required": [
+          "code",
+          "category",
+          "grade",
+          "debounce_ms",
+          "stop",
+          "resume_hold_ms",
+          "choices"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/AlarmCategory"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlarmChoice"
+            },
+            "description": "The grades it may be set to, mildest first, and what may be set beside each. With\nno grade set, the choice of the alarm's own `grade` holds. Empty: nothing of the\nalarm may be set."
+          },
+          "code": {
+            "type": "string"
+          },
+          "debounce_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long its cause must stand before it counts, where nothing sets it.",
+            "minimum": 0
+          },
+          "grade": {
+            "$ref": "#/components/schemas/AlarmGrade",
+            "description": "Its grade where nothing sets one."
+          },
+          "held": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AlarmHeld",
+                "description": "Why it cannot be set freely; not there for one that can."
+              }
+            ]
+          },
+          "resume_hold_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long its cause must stay clear before the robot moves on, where neither it nor\n`alarms.resume_hold_ms` is set.",
+            "minimum": 0
+          },
+          "stop": {
+            "$ref": "#/components/schemas/AlarmStop",
+            "description": "How it brings the robot to rest while it pauses it, where nothing sets it."
+          }
+        }
+      },
+      "RobotAlarmCatalog": {
+        "type": "object",
+        "description": "Body of `GET /robot-alarm-catalog`.",
+        "required": [
+          "alarms"
+        ],
+        "properties": {
+          "alarms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RobotAlarm"
+            },
+            "description": "Every alarm a robot may raise, in the catalog's order. A retired code is not\namong them."
           }
         }
       },

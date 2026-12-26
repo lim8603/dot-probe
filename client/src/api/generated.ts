@@ -77,6 +77,46 @@ export interface components {
             via: string[];
         };
         /**
+         * @description What an alarm is about: the closed classification the fleet imposes on every
+         *     robot, whatever codes it raises (ADR-079 D5). A robot that does not say is filed
+         *     under [`Other`](Self::Other).
+         * @enum {string}
+         */
+        AlarmCategory: "power" | "drive" | "safety_sensor" | "communication" | "localization" | "payload" | "system" | "other";
+        /**
+         * @description One grade an alarm may be set to, what may be set beside it, and what the robot does at
+         *     that grade where the value is left open.
+         */
+        AlarmChoice: {
+            /** @description What `blocks_work` may be set to. */
+            blocks_work: boolean[];
+            /**
+             * Format: int32
+             * @description The longest debounce that may be set: 0 = none.
+             */
+            debounce_max_ms: number;
+            grade: components["schemas"]["AlarmGrade"];
+            /** @description Whether the robot refuses new work at this grade where `blocks_work` is not set. */
+            grade_blocks_work: boolean;
+            /**
+             * Format: int32
+             * @description The share of its speed the grade itself leaves the robot, thousandths. A
+             *     `slow_permille` above it changes nothing: the stricter of the two holds.
+             */
+            grade_slow_permille: number;
+            /**
+             * @description The robot pauses at this grade and goes on by itself. `stop` and `resume_hold_ms`
+             *     do something only where it does; at a milder grade they are saved to no effect.
+             */
+            pauses: boolean;
+            /** @description Whether `resume_hold_ms` may be set. */
+            resume_hold: boolean;
+            /** @description Whether `slow_permille` may be set. */
+            slow: boolean;
+            /** @description The ways to come to rest that may be set. */
+            stops: components["schemas"]["AlarmStop"][];
+        };
+        /**
          * @description Alarm severity on the reporting contract (ADR-054).
          *
          *     A contract-local copy of `probe_robot::AlarmGrade`: this crate deliberately
@@ -90,6 +130,11 @@ export interface components {
          * @enum {string}
          */
         AlarmGrade: "Caution" | "Warning" | "Danger" | "Emergency" | "Critical";
+        /**
+         * @description Why an alarm cannot be set freely.
+         * @enum {string}
+         */
+        AlarmHeld: "safety_bound" | "stop" | "pause" | "ends_charge" | "link_lost";
         /** @description One alarm code's settings. */
         AlarmSetting: {
             /**
@@ -2295,6 +2340,41 @@ export interface components {
         RestartOptionRequest: {
             /** @description `off`, `on_failure` or `on_failure_rollback`. */
             restart_policy: string;
+        };
+        /** @description One robot alarm: what it is without any setting, and what may be set of it. */
+        RobotAlarm: {
+            category: components["schemas"]["AlarmCategory"];
+            /**
+             * @description The grades it may be set to, mildest first, and what may be set beside each. With
+             *     no grade set, the choice of the alarm's own `grade` holds. Empty: nothing of the
+             *     alarm may be set.
+             */
+            choices: components["schemas"]["AlarmChoice"][];
+            code: string;
+            /**
+             * Format: int32
+             * @description How long its cause must stand before it counts, where nothing sets it.
+             */
+            debounce_ms: number;
+            /** @description Its grade where nothing sets one. */
+            grade: components["schemas"]["AlarmGrade"];
+            held?: null | components["schemas"]["AlarmHeld"];
+            /**
+             * Format: int32
+             * @description How long its cause must stay clear before the robot moves on, where neither it nor
+             *     `alarms.resume_hold_ms` is set.
+             */
+            resume_hold_ms: number;
+            /** @description How it brings the robot to rest while it pauses it, where nothing sets it. */
+            stop: components["schemas"]["AlarmStop"];
+        };
+        /** @description Body of `GET /robot-alarm-catalog`. */
+        RobotAlarmCatalog: {
+            /**
+             * @description Every alarm a robot may raise, in the catalog's order. A retired code is not
+             *     among them.
+             */
+            alarms: components["schemas"]["RobotAlarm"][];
         };
         /** @description Body of `GET /robot-catalog`: the three lists the model form is built from. */
         RobotCatalog: {

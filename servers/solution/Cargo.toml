@@ -103,6 +103,9 @@ probe-world = { path = "../../core/probe-world", features = ["openapi"] }
 # Drive limits are saved only in the shape, and within the bounds, the robot
 # reads them by (ADR-099).
 probe-motion = { path = "../../core/probe-motion" }
+# The robot's alarm catalog and the rule of what a fleet may set of it: a robot model's
+# alarm settings are saved only as the robot takes them (ADR-079, ADR-088).
+probe-robot = { path = "../../core/probe-robot" }
 # Transport security — one place decides whether a surface listens over TLS
 # (ADR-041). `issue` is off: the certificate generator is a separate binary and
 # rcgen has no business in a shipped server.

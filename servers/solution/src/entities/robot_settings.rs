@@ -5,6 +5,12 @@
 //! that did not know this column would clear it with every save. The two share the
 //! model's version, since the departure angle here must stay under the heading deviation
 //! there: whoever changed either one meanwhile is told to read again.
+//!
+//! What it sets of the alarms is judged by the robot's own rule over the catalog this
+//! server was built with. A robot judges again by its own, as its file may grade an alarm
+//! otherwise and its release may know other codes.
+
+use std::collections::HashSet;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -18,6 +24,8 @@ use probe_fleet_interface::robot_settings::{
     ModelSettings, SettingLimit, SettingRefused, defaults, limits, refusal,
 };
 use probe_rest::ErrorBody;
+use probe_robot::alarm::AlarmTable;
+use probe_robot::fleet_alarms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -138,9 +146,8 @@ async fn replace(
     if expected.is_some_and(|seen| seen != row.updated_at) {
         return Err(ApiError::PreconditionFailed);
     }
-    let (mut settings, mut refused) = read(&body.settings);
-    refused
-        .extend(settings.take_refused(deviation(row.path_deviation_mm, row.heading_deviation_deg)));
+    let limits = deviation(row.path_deviation_mm, row.heading_deviation_deg);
+    let (settings, refused) = judged(&body.settings, limits);
     if !refused.is_empty() {
         return Ok(refusal_answer(&refused));
     }
@@ -169,6 +176,31 @@ async fn replace(
     crate::fleet_client::resync_running_solutions(&state.pool, crate::fleet_client::Scope::Robots)
         .await;
     Ok(answer(id, settings, updated_at))
+}
+
+/// The settings `sent` holds, and all of it that cannot be set: what is not read, what no
+/// reader takes, and what a robot would not take of its alarms. A value is named once.
+pub(super) fn judged(
+    sent: &Value,
+    limits: Option<DeviationLimits>,
+) -> (ModelSettings, Vec<SettingRefused>) {
+    let (mut settings, mut refused) = read(sent);
+    // Asked before a code is taken out for a number past its limit: what else is wrong
+    // with it would go unsaid until the next save.
+    let own = AlarmTable::catalog();
+    let codes = settings.alarms.iter().flat_map(|alarms| &alarms.codes);
+    let of_alarms: Vec<SettingRefused> = codes
+        .filter(|alarm| !alarm.code.is_empty())
+        .flat_map(|alarm| fleet_alarms::refused(&own, alarm))
+        .collect();
+    refused.extend(settings.take_refused(limits));
+    let mut named: HashSet<String> = refused.iter().map(|why| why.path.clone()).collect();
+    refused.extend(
+        of_alarms
+            .into_iter()
+            .filter(|why| named.insert(why.path.clone())),
+    );
+    (settings, refused)
 }
 
 /// `settings` written before, as this build reads them. A value it does not read, as a
