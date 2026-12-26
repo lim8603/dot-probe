@@ -674,6 +674,10 @@ fn a_robot_moved_ahead_of_its_release_drives_on_once_it_is_released_there() {
     robot.take_over();
     robot.push(2.2);
     waits_for_a_route(&mut robot, 5_000, "past its release");
+    robot.take_over();
+    let waits = robot.frame().awaits_route;
+    assert_eq!(waits, Some(false), "a person has it again");
+    waits_for_a_route(&mut robot, 5_000, "left where it was");
 
     robot.runtime.release_path(robot.path, 5);
     robot.back_to_automatic(30_000);

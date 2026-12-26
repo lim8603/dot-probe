@@ -311,6 +311,36 @@ fn a_payload_moved_by_hand_and_taken_off_again_is_not_handed_over() {
     }
 }
 
+/// Taken over again before the equipment was told that the payload arrived, the robot
+/// tells it nothing more while people have it, the payload where it belongs or not, and
+/// goes on once it is back on automatic.
+#[test]
+fn a_robot_taken_over_again_tells_the_equipment_nothing_meanwhile() {
+    for direction in [Direction::Receive, Direction::Deliver] {
+        let mut run = ByHand::begun(waiting_plan(direction));
+        let before = run.world.equipment();
+        run.world.on_equipment = !run.world.on_equipment;
+        run.world.mode = Mode::Automatic;
+        for _ in 0..3 {
+            run.cycle(|inputs| inputs.pio.as_mut().unwrap().inputs = before);
+        }
+        let held = run.out.lines;
+
+        run.world.mode = Mode::People;
+        for _ in 0..10 {
+            run.cycle(|_| {});
+            assert_eq!(run.out.lines, held, "{direction:?}: as they were");
+            assert_eq!(run.world.finished(), None, "{direction:?}");
+        }
+        run.world.mode = Mode::Automatic;
+        let mut world = run.world;
+        let limit = world.now + HOUR;
+        world.run(&mut run.executor, limit);
+        assert_eq!(world.finished(), Some(Ok(())), "{direction:?}");
+        assert!(!timed_out(&world), "{direction:?}");
+    }
+}
+
 /// The person has the time of the step the robot is in and no more. The equipment's error
 /// ends the run at once, and an emergency stop raises the robot's own as ever.
 #[test]

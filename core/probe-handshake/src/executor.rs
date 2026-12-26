@@ -1078,14 +1078,15 @@ impl Executor {
 
     /// Whether the payload may be changing hands in step `index`: past the docking the
     /// equipment may move it on the robot's lines alone, before the robot's own device
-    /// runs, and until it has landed either side may.
+    /// runs, and until it has landed either side may. One a person moved is theirs to
+    /// move again until the equipment is told that it arrived.
     fn hands_over(&self, inputs: &Inputs, index: usize) -> bool {
         let first = self.plan.dock_index(self.branch).map(|dock| dock + 1);
         let first = first.or_else(|| self.plan.action_index(StepAction::Transfer, self.branch));
         self.plan.direction.is_some()
             && self.carry != Carry::Arrived
             && first.is_some_and(|first| index >= first)
-            && !self.landed(inputs)
+            && (self.by_hand == ByHand::Moved || !self.landed(inputs))
     }
 
     /// Leaves the payload to the people who took the robot over: its device is told to

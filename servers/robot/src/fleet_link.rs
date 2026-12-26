@@ -1049,10 +1049,11 @@ impl Link {
             map_id: None,
             z: None,
             // At a dock or a door the robot's own work decides, not a new route. And no
-            // route starts where the robot does not know it is.
+            // route starts where the robot does not know it is, or while a person has it.
             awaits_route: Some(
                 !self.frontier.task.is_empty()
                     && seen.duty.localized
+                    && seen.duty.mode.is_automatic()
                     && self.handshake.is_none()
                     && self.door.is_none()
                     && (seen.duty.awaits_route || self.away.is_some_and(|run| self.on(run))),
