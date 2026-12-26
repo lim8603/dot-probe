@@ -25,6 +25,8 @@ import {
   equipmentCellOf,
   isBranchPick,
   mapSignalNames,
+  stagesOf,
+  withStages,
   type EquipmentCell,
   type ProtocolBody,
   type ProtocolSignal,
@@ -49,16 +51,18 @@ const ACTION_WIDTH = 132;
 const SEQUENCE_HEAD_WIDTH = 360;
 
 export interface ProtocolBodyEditorProps {
+  /** The whole body, on a branch's panel too: its signals are every stage's, so a rename reaches them all. */
   body: ProtocolBody;
   /** Omit for read-only (detail card). */
   onChange?: (next: ProtocolBody) => void;
   /** A standard template's body, whose stage names show in the viewer's language. */
   system?: boolean;
   /**
-   * On a branch's panel, the equipment signals that pick the branch: they stay on in its first
-   * stage, held there rather than turned, since the server refuses a branch without them.
+   * The place of the branch this panel is of; left out, it is of the shared stages. The equipment
+   * signals that pick a branch stay on in its first stage, held there rather than turned, since the
+   * server refuses a branch without them.
    */
-  branchWhen?: readonly string[];
+  branch?: number;
 }
 
 /**
@@ -72,27 +76,26 @@ export interface ProtocolBodyEditorProps {
  * references); the editor only makes impossible states unrepresentable, such as toggling the same
  * name twice.
  */
-export default function ProtocolBodyEditor({ body, onChange, system, branchWhen }: ProtocolBodyEditorProps) {
+export default function ProtocolBodyEditor({ body, onChange, system, branch }: ProtocolBodyEditorProps) {
   const { t } = useTranslation('solution');
   const stageName = (name: string) => systemStageName(t, name, system);
   const readOnly = !onChange;
   // One direction at a time; the grid and the bit table show the same direction.
   const [direction, setDirection] = useState<Direction>('robot_to_equipment');
-  const stages = body.stages;
+  const stages = stagesOf(body, branch);
+  const branchWhen = branch === undefined ? undefined : body.branches?.[branch]?.when;
 
   const emit = (next: ProtocolBody) => onChange?.(next);
+  const setStages = (next: ProtocolStage[]) => emit(withStages(body, next, branch));
 
   const setStage = (index: number, patch: Partial<ProtocolStage>) =>
-    emit({
-      ...body,
-      stages: stages.map((st, i) => (i === index ? { ...st, ...patch } : st)),
-    });
+    setStages(stages.map((st, i) => (i === index ? { ...st, ...patch } : st)));
 
   const toggle = (direction: Direction, signal: string, index: number) => {
     if (readOnly) return;
     if (direction === 'equipment_to_robot') {
       const turn = (st: ProtocolStage) => (branchWhen ? cycleBranchCell(st, index, signal, branchWhen) : cycleEquipmentCell(st, signal));
-      emit({ ...body, stages: stages.map((st, i) => (i === index ? turn(st) : st)) });
+      setStages(stages.map((st, i) => (i === index ? turn(st) : st)));
       return;
     }
     const key = STAGE_KEY[direction];
@@ -138,12 +141,9 @@ export default function ProtocolBodyEditor({ body, onChange, system, branchWhen 
   };
 
   const addStage = () =>
-    emit({
-      ...body,
-      stages: [...stages, { name: `${t('protocols.editor.stage')} ${stages.length}`, expect: [], output: [], timeout_s: 30 }],
-    });
+    setStages([...stages, { name: `${t('protocols.editor.stage')} ${stages.length}`, expect: [], output: [], timeout_s: 30 }]);
 
-  const removeLastStage = () => emit({ ...body, stages: stages.slice(0, -1) });
+  const removeLastStage = () => setStages(stages.slice(0, -1));
 
   const signals = body.signals[direction];
   // Signal behaviors, roles and stage actions show as localized words, not the stored code.

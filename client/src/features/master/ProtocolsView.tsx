@@ -48,6 +48,9 @@ import { useOrganizations, useOrganizationLabel } from './useOrganizations';
 import {
   EMPTY_PROTOCOL_BODY,
   PROTOCOL_MEDIA,
+  TAKEN_OVER,
+  bodyToSave,
+  canWaitForPerson,
   cloneBody,
   localStageNames,
   stageLabels,
@@ -228,7 +231,7 @@ export default function ProtocolsView() {
           template: selected.template,
           direction: selected.direction ?? null,
           active_low: draft.active_low,
-          body: draft.body,
+          body: bodyToSave(draft.medium, draft.body),
         },
         etag,
       );
@@ -295,7 +298,7 @@ export default function ProtocolsView() {
       template: origin.template,
       direction: origin.direction,
       active_low: values.active_low,
-      body,
+      body: bodyToSave(values.medium, body),
     };
     // Creating opens the detail card; the body is authored there.
     try {
@@ -372,6 +375,34 @@ export default function ProtocolsView() {
       default:
         return template;
     }
+  };
+
+  /** A choice about safety: each one says what follows from it in the list, and the one chosen under the field. */
+  const takenOverEditor = (edited: ProtocolBody) => {
+    const chosen = edited.taken_over ?? 'error';
+    return (
+      <TextField
+        select
+        fullWidth
+        label={t('protocols.takenOver.label')}
+        value={chosen}
+        onChange={(e) => patchDraft({ body: { ...edited, taken_over: e.target.value as ProtocolBody['taken_over'] } })}
+        helperText={t(`protocols.takenOver.${chosen}.then`)}
+        slotProps={{
+          htmlInput: { 'aria-label': t('protocols.takenOver.label') },
+          select: { renderValue: () => t(`protocols.takenOver.${chosen}.name`) },
+        }}
+      >
+        {TAKEN_OVER.map((choice) => (
+          <MenuItem key={choice} value={choice} sx={{ whiteSpace: 'normal', maxWidth: 460 }}>
+            <Box>
+              {t(`protocols.takenOver.${choice}.name`)}
+              <Typography sx={{ fontSize: fs.help, color: 'text.secondary' }}>{t(`protocols.takenOver.${choice}.then`)}</Typography>
+            </Box>
+          </MenuItem>
+        ))}
+      </TextField>
+    );
   };
 
   const columns: GridColDef[] = useMemo(
@@ -595,6 +626,16 @@ export default function ProtocolsView() {
                           draft: selected.referenced_by.draft,
                         }),
                       },
+                      ...(canWaitForPerson(current.medium, current.body)
+                        ? [
+                            {
+                              label: t('protocols.takenOver.label'),
+                              wide: true,
+                              value: <span data-taken-over>{t(`protocols.takenOver.${selected.body.taken_over ?? 'error'}.name`)}</span>,
+                              editor: editing ? takenOverEditor(current.body) : undefined,
+                            },
+                          ]
+                        : []),
                     ]
               }
               // Clone is shown regardless of tab, so switching tabs does not shift the header.
@@ -666,23 +707,10 @@ export default function ProtocolsView() {
                       </Stack>
                       <ProtocolBodyEditor
                         key={`${selected.id}@${selected.version}#${branch.key}`}
-                        body={{ signals: current.body.signals, stages: branch.stages }}
-                        branchWhen={branch.when}
+                        body={current.body}
+                        branch={index}
                         system={selected.is_system}
-                        onChange={
-                          editing
-                            ? (next) =>
-                                patchDraft({
-                                  body: {
-                                    ...current.body,
-                                    signals: next.signals,
-                                    branches: (current.body.branches ?? []).map((b, i) =>
-                                      i === index ? { ...b, stages: next.stages } : b,
-                                    ),
-                                  },
-                                })
-                            : undefined
-                        }
+                        onChange={editing ? (next) => patchDraft({ body: next }) : undefined}
                       />
                     </Stack>
                   ))}
