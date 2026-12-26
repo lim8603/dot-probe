@@ -8,11 +8,14 @@
 //!
 //! # What counts as observation
 //!
-//! `Supervisor` knows only the processes it started itself. Anything else is
-//! [`SoftwareState::Unreachable`]: *I cannot see it*, not *it is not running*. Writing both
-//! into the same cell would treat software a person started by hand as dead and start it
-//! again. Only the lower axis can promote something unseen to running (if `Alive` answers,
-//! it runs; `crate::control` does that combining).
+//! `Supervisor` holds a handle only to what it started itself, and an agent that starts again
+//! holds none: the programs outlive it. So whether one runs is told by three things
+//! ([`Supervisor::presence`]): the handle, an answer to `Alive`, and the pid an earlier run of
+//! the agent recorded. A program none of them could speak for is
+//! [`SoftwareState::Unreachable`], *I cannot see it*, which is not *it is not running*.
+//!
+//! What runs is stopped before anything takes its place, held or not. A second copy beside it
+//! could not open its port and would end, while the first went on answering for it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,7 +27,7 @@ pub use crate::restart::RestartPolicy;
 #[cfg(feature = "serve")]
 use crate::peers::client::PeerClient;
 #[cfg(feature = "serve")]
-use crate::peers::safety::SafetyIntent;
+use crate::peers::safety::{PeerAnswer, PeerVerdict, SafetyDecision, SafetyIntent, decide};
 #[cfg(feature = "serve")]
 use crate::restart::{Ended, RestartBook, Verdict};
 #[cfg(feature = "serve")]
@@ -110,6 +113,14 @@ pub const SW_INSTANCE_ID_ENV: &str = "PROBE_SW_INSTANCE_ID";
 
 /// Grace for a graceful stop when the manifest names none.
 pub const DEFAULT_STOP_GRACE_SECS: u32 = 30;
+
+/// How long a killed process may take to leave the OS process list.
+#[cfg(feature = "serve")]
+const KILL_BOUND: Duration = Duration::from_secs(10);
+
+/// How often a process this agent holds no handle to is looked for while it ends.
+#[cfg(feature = "serve")]
+const GONE_POLL: Duration = Duration::from_millis(500);
 
 fn loopback() -> String {
     "127.0.0.1".to_owned()
@@ -338,7 +349,8 @@ pub enum SoftwareState {
     /// to its own restart and found the process again in the OS process list. Unlike
     /// `Unreachable` (not there at all) it is recoverable, which is what enables force-stop.
     Unresponsive,
-    /// The agent cannot see it. That does not mean it is not running.
+    /// The agent cannot tell: nothing to ask, and no record of a process. That does not mean
+    /// it is not running.
     Unreachable,
     /// It kept dying and the agent stopped restarting it.
     CrashLoop,
@@ -357,12 +369,15 @@ pub enum SuperviseError {
     /// A stop is already under way; it ends in stopped or in a kill failure.
     #[error("`{0}` is already stopping")]
     Stopping(String),
-    /// This agent did not start it; with no handle, it cannot be stopped.
+    /// This agent did not start it, and it did not stop when asked to.
     #[error(
         "this agent did not start `{0}` — it holds no handle to that process. Start it through \
          the agent, or stop it where it was started."
     )]
     NotOurs(String),
+    /// Stopped by someone else between the stop and the start of a restart.
+    #[error("`{0}` was stopped while it was being started again")]
+    StoppedMeanwhile(String),
     /// The executable could not be started.
     #[error("starting `{package_name}` ({executable}): {source}")]
     Spawn {
@@ -384,11 +399,55 @@ pub enum SuperviseError {
     },
 }
 
+/// Whether a program runs, by all the agent can tell.
+#[cfg(feature = "serve")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// This agent holds its process, and it is alive.
+    Held,
+    /// It runs, and this agent holds no handle to it.
+    Unheld {
+        /// The process, when an earlier run of the agent started it.
+        pid: Option<u32>,
+        /// Whether it answers `Alive`.
+        answers: bool,
+    },
+    /// Nothing of it runs.
+    Gone,
+    /// Cannot be told: it was not started by this run of the agent, has no lower axis to ask
+    /// and left no record of a process, or the record cannot be read.
+    Unseen,
+}
+
+/// What became of the process an agent recorded for a program.
+#[cfg(feature = "serve")]
+enum Recorded {
+    /// The OS still runs it.
+    Runs(u32),
+    /// It is gone, or there never was one.
+    Gone {
+        /// Whether one was on record.
+        was: bool,
+    },
+    /// The record or the process list cannot be read.
+    Unknown,
+}
+
+/// How a program is ended.
+#[cfg(feature = "serve")]
+#[derive(Clone, Copy)]
+enum Way {
+    /// Asked to stop cleanly first, for this reason.
+    Asked(SafetyIntent),
+    /// Killed.
+    Forced,
+}
+
 /// The hand that starts and stops managed programs on this host.
 ///
-/// It holds on only to what it started itself. It does not take over processes a person
-/// started by hand because it was never delegated to stop them: a remote command reaches
-/// only as far as what was started remotely.
+/// A program an earlier run of the agent started is stopped as one it holds a handle to. One a
+/// person started by hand is asked to stop and never killed: a remote command reaches only as
+/// far as what was started remotely, or as the program itself agrees to.
 #[cfg(feature = "serve")]
 pub struct Supervisor {
     /// Installs change this ledger, hence the lock.
@@ -398,6 +457,8 @@ pub struct Supervisor {
     children: tokio::sync::Mutex<BTreeMap<String, Slot>>,
     /// Restarts per package within the window.
     restarts: std::sync::Mutex<RestartBook>,
+    /// Held while the pid file is read and written back.
+    pids: std::sync::Mutex<()>,
 }
 
 /// A program that died on its own, found by [`Supervisor::reap`].
@@ -429,10 +490,31 @@ enum Slot {
         /// When.
         at: std::time::Instant,
     },
-    /// Kept dying; left for a person.
-    CrashLoop,
+    /// Stopped by a restart that is about to start it.
+    Starting,
+    /// Kept dying; left for a person once `settled`: until then it may still go back a version.
+    CrashLoop {
+        /// Whether the watch is done with it.
+        settled: bool,
+    },
     /// Stopped by this agent (or what it started exited on its own).
     Stopped,
+}
+
+#[cfg(feature = "serve")]
+impl Slot {
+    /// The slot of a program that died and is to be treated as `verdict` says.
+    fn after(verdict: Verdict, policy: RestartPolicy, now: std::time::Instant) -> Self {
+        match verdict {
+            Verdict::RestartAfter(delay) | Verdict::Respawn(delay) => {
+                Self::Restarting { at: now + delay }
+            }
+            Verdict::CrashLoop => Self::CrashLoop {
+                settled: !policy.rolls_back(),
+            },
+            Verdict::Leave => Self::Stopped,
+        }
+    }
 }
 
 #[cfg(feature = "serve")]
@@ -445,6 +527,7 @@ impl Supervisor {
             data_dir: data_dir.to_path_buf(),
             children: tokio::sync::Mutex::new(BTreeMap::new()),
             restarts: std::sync::Mutex::new(RestartBook::default()),
+            pids: std::sync::Mutex::new(()),
         }
     }
 
@@ -475,13 +558,7 @@ impl Supervisor {
                 entry.map_or(&[][..], |e| &e.respawn_exit_codes),
             );
             let verdict = self.book().on_exit(package_name, ended, policy, now);
-            *slot = match verdict {
-                Verdict::RestartAfter(delay) | Verdict::Respawn(delay) => {
-                    Slot::Restarting { at: now + delay }
-                }
-                Verdict::CrashLoop => Slot::CrashLoop,
-                Verdict::Leave => Slot::Stopped,
-            };
+            *slot = Slot::after(verdict, policy, now);
             deaths.push(Death {
                 package_name: package_name.clone(),
                 code: status.code(),
@@ -526,16 +603,7 @@ impl Supervisor {
                         .on_exit(&package_name, Ended::Failed, policy, now);
                     let mut children = self.children.lock().await;
                     if matches!(children.get(&package_name), Some(Slot::Restarting { .. })) {
-                        children.insert(
-                            package_name.clone(),
-                            match verdict {
-                                Verdict::RestartAfter(delay) | Verdict::Respawn(delay) => {
-                                    Slot::Restarting { at: now + delay }
-                                }
-                                Verdict::CrashLoop => Slot::CrashLoop,
-                                Verdict::Leave => Slot::Stopped,
-                            },
-                        );
+                        children.insert(package_name.clone(), Slot::after(verdict, policy, now));
                         failed.push(Death {
                             package_name,
                             code: None,
@@ -546,6 +614,14 @@ impl Supervisor {
             }
         }
         failed
+    }
+
+    /// Notes that the watch is done with a program in a crash loop: it stays down.
+    pub(crate) async fn settle_crash_loop(&self, package_name: &str) {
+        if let Some(Slot::CrashLoop { settled }) = self.children.lock().await.get_mut(package_name)
+        {
+            *settled = true;
+        }
     }
 
     /// Sets what Solution owns about a program — its restart option, its install's ledger id,
@@ -646,15 +722,23 @@ impl Supervisor {
     /// # Errors
     ///
     /// When it is not in the ledger ([`SuperviseError::Unknown`]), is already running
-    /// ([`SuperviseError::AlreadyRunning`]), or the executable fails to start
-    /// ([`SuperviseError::Spawn`]).
+    /// ([`SuperviseError::AlreadyRunning`]) — also as a copy this agent holds no handle to — or
+    /// the executable fails to start ([`SuperviseError::Spawn`]).
     pub async fn start(&self, package_name: &str) -> Result<(), SuperviseError> {
+        if matches!(self.presence(package_name).await, Presence::Unheld { .. }) {
+            return Err(SuperviseError::AlreadyRunning(package_name.to_owned()));
+        }
+        self.start_stopped(package_name).await
+    }
+
+    /// [`Self::start`] for a caller that has just seen that nothing of the program runs.
+    pub(crate) async fn start_stopped(&self, package_name: &str) -> Result<(), SuperviseError> {
         self.book().clear(package_name);
         self.launch(package_name, false).await.map(|_| ())
     }
 
-    /// Starts a program; with `only_if_due`, only while its slot still waits for a restart
-    /// (a person may have stopped it meanwhile) — false when it no longer does.
+    /// Starts a program; with `only_if_due`, only while its slot still waits to be started
+    /// again (a person may have stopped it meanwhile) — false when it no longer does.
     async fn launch(&self, package_name: &str, only_if_due: bool) -> Result<bool, SuperviseError> {
         let entry = self
             .registry()
@@ -673,7 +757,12 @@ impl Supervisor {
         if matches!(children.get(package_name), Some(Slot::Stopping)) {
             return Err(SuperviseError::Stopping(package_name.to_owned()));
         }
-        if only_if_due && !matches!(children.get(package_name), Some(Slot::Restarting { .. })) {
+        if only_if_due
+            && !matches!(
+                children.get(package_name),
+                Some(Slot::Restarting { .. } | Slot::Starting)
+            )
+        {
             return Ok(false);
         }
 
@@ -725,7 +814,8 @@ impl Supervisor {
 
     /// Stops a program. When its lower axis offers `RequestStop` it is asked to stop cleanly and
     /// given its grace to exit; when it declines, does not answer or outstays the grace, it is
-    /// killed (ADR-048). Already stopped by us counts as success; without idempotence a
+    /// killed (ADR-048). A copy an earlier run of the agent started is ended the same way, and
+    /// its process seen gone. One that does not run counts as success; without idempotence a
     /// restart would trip on its first call.
     ///
     /// Safety is kept by the lower-axis veto, not here: `QuerySafety` is asked first, and a
@@ -733,124 +823,136 @@ impl Supervisor {
     ///
     /// # Errors
     ///
-    /// When it is not in the ledger ([`SuperviseError::Unknown`]), this agent never started it
-    /// ([`SuperviseError::NotOurs`]), a stop is already under way ([`SuperviseError::Stopping`])
-    /// or the kill fails ([`SuperviseError::Kill`]).
+    /// When it is not in the ledger ([`SuperviseError::Unknown`]), a copy started by hand did
+    /// not stop when asked, or whether one runs cannot be told ([`SuperviseError::NotOurs`]), a
+    /// stop is already under way ([`SuperviseError::Stopping`]) or the kill fails
+    /// ([`SuperviseError::Kill`]).
     pub async fn stop_for(
         &self,
         package_name: &str,
         intent: SafetyIntent,
     ) -> Result<(), SuperviseError> {
+        self.end(package_name, Way::Asked(intent), Slot::Stopped)
+            .await
+    }
+
+    /// Ends whatever runs of a program and leaves its slot as `after`.
+    async fn end(&self, package_name: &str, way: Way, after: Slot) -> Result<(), SuperviseError> {
         let entry = self
             .registry()
             .get(package_name)
             .cloned()
             .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
         // The lock is let go while the process winds down, so status queries are not held for
-        // the grace; the slot reads `Stopping` meanwhile.
-        let mut child = {
+        // the grace; the slot reads `Stopping` meanwhile, which also keeps a start out.
+        let (held, known) = {
             let mut children = self.children.lock().await;
-            match children.remove(package_name) {
-                Some(Slot::Running(child)) => {
-                    children.insert(package_name.to_owned(), Slot::Stopping);
-                    child
-                }
-                // Nothing runs: settle it as stopped, and a pending restart is off.
-                Some(Slot::Stopped | Slot::Restarting { .. } | Slot::CrashLoop) => {
-                    children.insert(package_name.to_owned(), Slot::Stopped);
-                    drop(children);
-                    self.book().clear(package_name);
-                    return Ok(());
-                }
-                Some(Slot::Stopping) => {
-                    children.insert(package_name.to_owned(), Slot::Stopping);
-                    return Err(SuperviseError::Stopping(package_name.to_owned()));
-                }
-                // Never started by us. Not answered as success: a person may have started it by
-                // hand, the lower axis reports it `Running` through `Alive`, and a stop that did
-                // nothing but answered *done* would leave the operator believing it stopped.
-                None => return Err(SuperviseError::NotOurs(package_name.to_owned())),
+            if matches!(children.get(package_name), Some(Slot::Stopping)) {
+                return Err(SuperviseError::Stopping(package_name.to_owned()));
             }
+            let was = children.insert(package_name.to_owned(), Slot::Stopping);
+            let known = was.is_some();
+            // One that has ended is no longer what a copy that still answers would be.
+            let held = match was {
+                Some(Slot::Running(mut child)) => {
+                    let alive = matches!(child.try_wait(), Ok(None));
+                    alive.then_some(child)
+                }
+                _ => None,
+            };
+            (held, known)
         };
 
-        let outcome = if stop_gracefully(&entry, &mut child, intent).await {
-            Ok(())
-        } else {
-            child.kill().await
-        };
-
-        let mut children = self.children.lock().await;
-        match outcome {
-            Ok(()) => {
-                // Not emptied: the next query must not answer *I cannot see it* for something
-                // this agent just stopped. What we stopped is not something to recover, so the
-                // pid record goes.
-                children.insert(package_name.to_owned(), Slot::Stopped);
-                self.clear_pid(package_name);
-                Ok(())
-            }
-            Err(source) => {
+        if let Some(mut child) = held {
+            let clean = match way {
+                Way::Asked(intent) => stop_gracefully(&entry, &mut child, intent).await,
+                Way::Forced => false,
+            };
+            if !clean && let Err(source) = child.kill().await {
                 // Not killed means still running. Unless the handle is put back, a failed stop
                 // would lose hold of that process for good.
-                children.insert(package_name.to_owned(), Slot::Running(child));
-                Err(SuperviseError::Kill {
+                self.children
+                    .lock()
+                    .await
+                    .insert(package_name.to_owned(), Slot::Running(child));
+                return Err(SuperviseError::Kill {
                     package_name: package_name.to_owned(),
                     source,
-                })
+                });
+            }
+        } else {
+            let ended = match self.unheld(&entry, known, true).await {
+                Presence::Unheld { pid, .. } => self.end_unheld(&entry, pid, way).await,
+                Presence::Unseen => Err(SuperviseError::NotOurs(package_name.to_owned())),
+                Presence::Held | Presence::Gone => Ok(()),
+            };
+            if let Err(e) = ended {
+                // An empty slot: what runs is told by its answer and its process again.
+                self.children.lock().await.remove(package_name);
+                return Err(e);
             }
         }
+
+        // Not emptied: the next query must not answer *I cannot see it* for something this agent
+        // just stopped. What we stopped is not something to recover, so the pid record goes.
+        let mut children = self.children.lock().await;
+        children.insert(package_name.to_owned(), after);
+        self.clear_pid(package_name);
+        self.book().clear(package_name);
+        Ok(())
     }
 
-    /// Stops and starts again.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::stop`] and [`Self::start`].
-    pub async fn restart(&self, package_name: &str) -> Result<(), SuperviseError> {
-        self.stop_for(package_name, SafetyIntent::Restart).await?;
-        self.start(package_name).await
+    /// Ends a program this agent holds no handle to and sees it gone. Killed only when `pid`
+    /// says that an earlier run of the agent started it.
+    async fn end_unheld(
+        &self,
+        entry: &ManagedEntry,
+        pid: Option<u32>,
+        way: Way,
+    ) -> Result<(), SuperviseError> {
+        let package_name = &entry.package_name;
+        if let Way::Asked(intent) = way {
+            let grace = Duration::from_secs(entry.stop_grace_secs().into());
+            if ask_to_stop(entry, intent).await && self.gone_within(entry, grace).await {
+                tracing::info!(package = %package_name, "agent: stopped cleanly");
+                return Ok(());
+            }
+        }
+        let Some(pid) = pid else {
+            return Err(SuperviseError::NotOurs(package_name.clone()));
+        };
+        self.kill_recorded(entry, pid).await;
+        if self.gone_within(entry, KILL_BOUND).await {
+            return Ok(());
+        }
+        Err(SuperviseError::Kill {
+            package_name: package_name.clone(),
+            source: std::io::Error::other("it is still running"),
+        })
     }
 
-    /// Kills by pid, bypassing both the safety query and the handle.
-    ///
-    /// Two reasons it stands apart from [`Self::stop`]. The target is `Unresponsive`: the
-    /// process runs but does not answer `Alive`, so safety cannot be asked, and an agent
-    /// restart has already lost the handle (`children`); all that remains is the pid recorded
-    /// on disk. So it goes through the OS process list instead of the handle, passing through
-    /// the pid-reuse guard (the name must match, in [`probe_system`]).
-    ///
-    /// Safety is not kept here: the caller (Solution) narrows the gate with the developer role
-    /// and a refusal while bound to an instance. Reaching this function means that gate passed.
-    ///
-    /// Succeeds even when nothing was killed (already gone, or the pid now belongs to another
-    /// process): either way the managed program is not running, so it is recorded `Stopped` and
-    /// the pid record is cleared.
-    ///
-    /// # Errors
-    ///
-    /// When it is not in the ledger ([`SuperviseError::Unknown`]) or this agent never started it
-    /// and has no pid to recover ([`SuperviseError::NotOurs`]).
-    pub async fn force_stop(&self, package_name: &str) -> Result<(), SuperviseError> {
-        let entry = self
-            .registry()
-            .get(package_name)
-            .cloned()
-            .ok_or_else(|| SuperviseError::Unknown(package_name.to_owned()))?;
-        // The pid to recover; by definition there is no handle. Without one this agent never
-        // started it, answered with the same `NotOurs` as `stop`: a process that is not ours is not
-        // killed, not even by force.
-        let pid = self
-            .persisted_pid(package_name)
-            .ok_or_else(|| SuperviseError::NotOurs(package_name.to_owned()))?;
-        let name = entry
-            .executable
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| SuperviseError::NotOurs(package_name.to_owned()))?
-            .to_owned();
+    /// Waits until nothing of a program that is not held runs any more; false at `bound`.
+    async fn gone_within(&self, entry: &ManagedEntry, bound: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + bound;
+        while matches!(
+            self.unheld(entry, true, false).await,
+            Presence::Unheld { .. }
+        ) {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(GONE_POLL).await;
+        }
+        true
+    }
 
-        // Pokes the OS and blocks, hence `spawn_blocking`. The name-reuse guard lives inside
-        // probe-system.
+    /// Kills the recorded process `pid`, guarded by its name against a pid that passed to
+    /// another program.
+    async fn kill_recorded(&self, entry: &ManagedEntry, pid: u32) {
+        let Some(name) = exe_name(entry) else {
+            return;
+        };
+        // Pokes the OS and blocks, hence `spawn_blocking`.
         let killed = tokio::task::spawn_blocking(move || {
             use probe_system::SystemMonitorPort as _;
             let mut backend = probe_system::SysinfoBackend::new().ok()?;
@@ -860,55 +962,201 @@ impl Supervisor {
         .ok()
         .flatten()
         .unwrap_or(false);
-        tracing::info!(%package_name, pid, killed, "agent: force-stopped");
-
-        // Killed (true) or already gone (false), the program is not running. Record the slot as
-        // `Stopped` and clear the pid: it is no longer something to recover, and the next query
-        // must not turn it back into `Unresponsive` or `Unreachable`.
-        let mut children = self.children.lock().await;
-        children.insert(package_name.to_owned(), Slot::Stopped);
-        self.clear_pid(package_name);
-        Ok(())
+        tracing::info!(package = %entry.package_name, pid, killed, "agent: killed by its pid");
     }
 
-    /// State judged only from what the agent saw itself.
+    /// Stops and starts again. Until it is started the program reads as one about to be, not as
+    /// one that stays down.
     ///
-    /// The lower axis is not asked: asking here would turn one status query into one network
-    /// round trip per managed program. Promoting [`SoftwareState::Unreachable`] through `Alive`
-    /// is done by the caller ([`crate::control`]).
+    /// # Errors
+    ///
+    /// As [`Self::stop`] and [`Self::start`]; [`SuperviseError::StoppedMeanwhile`] when
+    /// someone stopped it in between.
+    pub async fn restart(&self, package_name: &str) -> Result<(), SuperviseError> {
+        self.end(
+            package_name,
+            Way::Asked(SafetyIntent::Restart),
+            Slot::Starting,
+        )
+        .await?;
+        match self.launch(package_name, true).await {
+            Ok(true) => Ok(()),
+            Ok(false) if self.holds(package_name).await => Ok(()),
+            Ok(false) => Err(SuperviseError::StoppedMeanwhile(package_name.to_owned())),
+            Err(e) => {
+                let mut children = self.children.lock().await;
+                if matches!(children.get(package_name), Some(Slot::Starting)) {
+                    children.insert(package_name.to_owned(), Slot::Stopped);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Kills without the safety query and without asking it to stop.
+    ///
+    /// It stands apart from [`Self::stop`] for an `Unresponsive` target: the process runs but
+    /// does not answer `Alive`, so safety cannot be asked. It also ends one that is winding
+    /// down and does not come to an end.
+    ///
+    /// Safety is not kept here: the caller (Solution) narrows the gate with the developer role
+    /// and a refusal while bound to an instance. Reaching this function means that gate passed.
+    ///
+    /// Succeeds when nothing runs (already gone, or the pid now belongs to another process):
+    /// the program is not running, so it is recorded `Stopped` and the pid record is cleared.
+    ///
+    /// # Errors
+    ///
+    /// When it is not in the ledger ([`SuperviseError::Unknown`]), this agent never started it
+    /// ([`SuperviseError::NotOurs`]: a process that is not ours is not killed, not even by
+    /// force), or it survives the kill ([`SuperviseError::Kill`]).
+    pub async fn force_stop(&self, package_name: &str) -> Result<(), SuperviseError> {
+        match self.end(package_name, Way::Forced, Slot::Stopped).await {
+            // The stop under way holds the handle and settles the slot once the process is gone.
+            Err(SuperviseError::Stopping(_)) => {
+                let entry = self.registry().get(package_name).cloned();
+                if let Some(entry) = entry
+                    && let Recorded::Runs(pid) = self.recorded(&entry).await
+                {
+                    self.kill_recorded(&entry, pid).await;
+                }
+                Ok(())
+            }
+            ended => ended,
+        }
+    }
+
+    /// State judged only from what this run of the agent did itself.
+    ///
+    /// Neither the lower axis nor the OS is asked, so a program this run did not start reads as
+    /// [`SoftwareState::Unreachable`]; [`Self::presence`] says more.
     pub async fn tracked_state(&self, package_name: &str) -> SoftwareState {
+        self.standing(package_name).await.0
+    }
+
+    /// [`Self::tracked_state`], and whether this agent is about to start the program again: it
+    /// died and is due for it, or a restart is between its stop and its start.
+    ///
+    /// One reading, so that a restart cannot fall between the two.
+    pub async fn standing(&self, package_name: &str) -> (SoftwareState, bool) {
         let mut children = self.children.lock().await;
         match children.get_mut(package_name) {
             Some(Slot::Running(child)) => match child.try_wait() {
                 // Still alive.
-                Ok(None) => SoftwareState::Running,
-                // Exited (Some) or cannot be asked (Err); both mean *not running*.
-                _ => SoftwareState::Stopped,
+                Ok(None) => (SoftwareState::Running, false),
+                // Dead, and the watch has not come round to it yet.
+                Ok(Some(status)) => {
+                    let entry = self.registry().get(package_name).cloned();
+                    let again = entry.is_some_and(|entry| {
+                        Ended::of(status.code(), &entry.respawn_exit_codes)
+                            .is_started_again(entry.restart)
+                    });
+                    (SoftwareState::Stopped, again)
+                }
+                // Cannot be asked: not running.
+                Err(_) => (SoftwareState::Stopped, false),
             },
             // Winding down: it still runs until the stop ends.
-            Some(Slot::Stopping) => SoftwareState::Running,
-            Some(Slot::CrashLoop) => SoftwareState::CrashLoop,
-            // We stopped it, or it is dead until its restart comes due.
-            Some(Slot::Stopped | Slot::Restarting { .. }) => SoftwareState::Stopped,
+            Some(Slot::Stopping) => (SoftwareState::Running, false),
+            Some(Slot::CrashLoop { settled }) => (SoftwareState::CrashLoop, !*settled),
+            Some(Slot::Restarting { .. } | Slot::Starting) => (SoftwareState::Stopped, true),
+            Some(Slot::Stopped) => (SoftwareState::Stopped, false),
             // Never started by us. That does not mean it is not running.
-            None => SoftwareState::Unreachable,
+            None => (SoftwareState::Unreachable, false),
         }
     }
 
-    /// Whether the program died and waits to be started again by this agent.
-    pub async fn restart_pending(&self, package_name: &str) -> bool {
-        matches!(
-            self.children.lock().await.get(package_name),
-            Some(Slot::Restarting { .. })
-        )
+    /// Whether this agent holds the program's process and it is alive.
+    pub(crate) async fn holds(&self, package_name: &str) -> bool {
+        match self.children.lock().await.get_mut(package_name) {
+            Some(Slot::Running(child)) => matches!(child.try_wait(), Ok(None)),
+            Some(Slot::Stopping) => true,
+            _ => false,
+        }
     }
 
-    /// The pid this agent recorded for the program, while the OS still runs that process: how
-    /// a program is found that this agent holds no handle to.
-    pub async fn recorded_process(&self, package_name: &str) -> Option<u32> {
-        let entry = self.registry().get(package_name).cloned()?;
-        let pid = self.persisted_pid(package_name)?;
-        let name = entry.executable.file_name()?.to_str()?.to_owned();
+    /// Whether a program runs, by the handle this agent holds, its answer on the lower axis and
+    /// the process an earlier run of the agent recorded.
+    pub async fn presence(&self, package_name: &str) -> Presence {
+        self.look(package_name, true).await
+    }
+
+    /// [`Self::presence`] for a report made every few seconds: one that answers is not looked
+    /// up in the OS process list, and its `pid` is left out.
+    pub(crate) async fn presence_at_a_glance(&self, package_name: &str) -> Presence {
+        self.look(package_name, false).await
+    }
+
+    async fn look(&self, package_name: &str, whole: bool) -> Presence {
+        if self.holds(package_name).await {
+            return Presence::Held;
+        }
+        let Some(entry) = self.registry().get(package_name).cloned() else {
+            return Presence::Unseen;
+        };
+        let known = self.children.lock().await.contains_key(package_name);
+        self.unheld(&entry, known, whole).await
+    }
+
+    /// [`Self::presence`] of a program that is not held. `known` = this run of the agent has
+    /// handled it, so with nothing to tell otherwise it does not run. `whole` = the pid of one
+    /// that answers matters too.
+    async fn unheld(&self, entry: &ManagedEntry, known: bool, whole: bool) -> Presence {
+        let answers = answers(entry).await;
+        if answers && !whole {
+            return Presence::Unheld { pid: None, answers };
+        }
+        match self.recorded(entry).await {
+            Recorded::Runs(pid) => Presence::Unheld {
+                pid: Some(pid),
+                answers,
+            },
+            _ if answers => Presence::Unheld { pid: None, answers },
+            Recorded::Unknown if !known => Presence::Unseen,
+            Recorded::Gone { was: false } if !known && entry.peer_endpoint().is_none() => {
+                Presence::Unseen
+            }
+            _ => Presence::Gone,
+        }
+    }
+
+    /// Asks the program behind `peer` whether it may be stopped, restarted or replaced now. One
+    /// that does not run has nobody to answer and no work to endanger: its silence is no
+    /// refusal.
+    pub(crate) async fn clearance(
+        &self,
+        peer: &PeerClient,
+        package_name: &str,
+        intent: SafetyIntent,
+    ) -> SafetyDecision {
+        let verdict = peer.query_safety(intent, 0).await;
+        if matches!(verdict, PeerVerdict::Unreachable { .. })
+            && self.presence(package_name).await == Presence::Gone
+        {
+            return SafetyDecision::Proceed;
+        }
+        decide(&[PeerAnswer {
+            package_name: package_name.to_owned(),
+            verdict,
+        }])
+    }
+
+    /// Whether the process recorded for the program is still there. One that is not is struck
+    /// off, so the process list is not read for it again.
+    async fn recorded(&self, entry: &ManagedEntry) -> Recorded {
+        let pid = match self.load_pids() {
+            Ok(pids) => match pids.get(&entry.package_name) {
+                Some(pid) => *pid,
+                None => return Recorded::Gone { was: false },
+            },
+            Err(e) => {
+                tracing::warn!(error = %e, "agent: the record of what it started cannot be read");
+                return Recorded::Unknown;
+            }
+        };
+        let Some(name) = exe_name(entry) else {
+            return Recorded::Unknown;
+        };
         // Off the runtime threads, as reading the process list blocks. The pid alone could be
         // another program's by now; the name guards that.
         let runs = tokio::task::spawn_blocking(move || {
@@ -920,9 +1168,15 @@ impl Supervisor {
         })
         .await
         .ok()
-        .flatten()
-        .unwrap_or(false);
-        runs.then_some(pid)
+        .flatten();
+        match runs {
+            Some(true) => Recorded::Runs(pid),
+            Some(false) => {
+                self.strike_pid(&entry.package_name, |recorded| recorded == pid);
+                Recorded::Gone { was: true }
+            }
+            None => Recorded::Unknown,
+        }
     }
 
     /// File path of the running-pid map, which survives agent restarts.
@@ -930,20 +1184,30 @@ impl Supervisor {
         self.data_dir.join("running-pids.json")
     }
 
-    fn load_pids(&self) -> BTreeMap<String, u32> {
-        std::fs::read(self.pids_path())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    fn load_pids(&self) -> std::io::Result<BTreeMap<String, u32>> {
+        match std::fs::read(self.pids_path()) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(e),
+        }
     }
 
-    /// Writes the pid map back. A failure does not stop anything: the map is a recovery aid,
-    /// not a correctness contract. Failing to write means the process shows as `Unreachable`
-    /// after a restart, an error on the safe side (better than seeing something that is not
-    /// there).
-    fn write_pids(&self, pids: &BTreeMap<String, u32>) {
-        if let Ok(body) = serde_json::to_vec_pretty(pids) {
-            let _ = std::fs::write(self.pids_path(), body);
+    /// Changes the pid map and writes it back. A failure stops nothing: the program runs, and
+    /// what is lost is only that a later run of the agent finds one that hangs.
+    fn change_pids(&self, change: impl FnOnce(&mut BTreeMap<String, u32>) -> bool) {
+        let _held = self
+            .pids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut pids = self.load_pids().unwrap_or_default();
+        if !change(&mut pids) {
+            return;
+        }
+        let written = serde_json::to_vec_pretty(&pids)
+            .map_err(std::io::Error::other)
+            .and_then(|body| crate::files::write_atomic(&self.pids_path(), &body));
+        if let Err(e) = written {
+            tracing::warn!(error = %e, "agent: the record of what it started was not written");
         }
     }
 
@@ -951,45 +1215,73 @@ impl Supervisor {
     /// the agent, but children started with `kill_on_drop(false)` survive, so whether that
     /// process still runs after a restart can only be recovered from the pid on disk.
     fn record_pid(&self, package_name: &str, pid: u32) {
-        let mut pids = self.load_pids();
-        pids.insert(package_name.to_owned(), pid);
-        self.write_pids(&pids);
+        self.change_pids(|pids| pids.insert(package_name.to_owned(), pid) != Some(pid));
     }
 
     /// Clears the pid record: a process we stopped is not something to recover.
     fn clear_pid(&self, package_name: &str) {
-        let mut pids = self.load_pids();
-        if pids.remove(package_name).is_some() {
-            self.write_pids(&pids);
-        }
+        self.strike_pid(package_name, |_| true);
+    }
+
+    fn strike_pid(&self, package_name: &str, which: impl Fn(u32) -> bool) {
+        self.change_pids(|pids| {
+            let struck = pids.get(package_name).is_some_and(|pid| which(*pid));
+            if struck {
+                pids.remove(package_name);
+            }
+            struck
+        });
     }
 
     /// Pid of `package_name` as this agent last started it, recovered across restarts.
     #[must_use]
     pub fn persisted_pid(&self, package_name: &str) -> Option<u32> {
-        self.load_pids().get(package_name).copied()
+        self.load_pids().ok()?.get(package_name).copied()
+    }
+}
+
+/// File name of a program's executable: what guards its recorded pid against reuse.
+#[cfg(feature = "serve")]
+fn exe_name(entry: &ManagedEntry) -> Option<String> {
+    Some(entry.executable.file_name()?.to_str()?.to_owned())
+}
+
+#[cfg(feature = "serve")]
+fn peer_of(entry: &ManagedEntry) -> Option<PeerClient> {
+    PeerClient::connect_lazy(&entry.package_name, &entry.peer_endpoint()?).ok()
+}
+
+/// Whether something answers `Alive` where the program's lower axis is.
+#[cfg(feature = "serve")]
+pub(crate) async fn answers(entry: &ManagedEntry) -> bool {
+    match peer_of(entry) {
+        Some(peer) => peer.alive().await.is_some(),
+        None => false,
+    }
+}
+
+/// Asks for a clean stop. False when there is no lower axis, or it declined or did not answer.
+#[cfg(feature = "serve")]
+async fn ask_to_stop(entry: &ManagedEntry, intent: SafetyIntent) -> bool {
+    match peer_of(entry) {
+        Some(peer) => peer.request_stop(intent, entry.stop_grace_secs()).await,
+        None => false,
     }
 }
 
 /// Asks for a clean stop and waits out the grace. True when the process exited by itself;
-/// false when there is no lower axis, it declined or did not answer, or it outstayed the grace.
+/// false when it was not to be asked ([`ask_to_stop`]) or outstayed the grace.
 #[cfg(feature = "serve")]
 async fn stop_gracefully(
     entry: &ManagedEntry,
     child: &mut tokio::process::Child,
     intent: SafetyIntent,
 ) -> bool {
-    let Some(endpoint) = entry.peer_endpoint() else {
-        return false;
-    };
-    let Ok(peer) = PeerClient::connect_lazy(&entry.package_name, &endpoint) else {
-        return false;
-    };
-    let grace = entry.stop_grace_secs();
-    if !peer.request_stop(intent, grace).await {
+    if !ask_to_stop(entry, intent).await {
         return false;
     }
     let package = &entry.package_name;
+    let grace = entry.stop_grace_secs();
     if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(grace.into()), child.wait()).await {
         tracing::info!(%package, "agent: stopped cleanly");
         return true;
