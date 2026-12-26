@@ -90,6 +90,7 @@ struct Row {
     released_sub: Option<String>,
     released_role: Option<String>,
     released_ms: Option<i64>,
+    robots: Vec<Uuid>,
 }
 
 impl From<Row> for StoredStop {
@@ -109,6 +110,7 @@ impl From<Row> for StoredStop {
                 .unwrap_or(LatchCause::Unknown),
             since_ms: unsigned(row.at_ms),
             released: deed((row.released_sub, row.released_role, row.released_ms)),
+            robots: row.robots.into_iter().collect(),
         }
     }
 }
@@ -136,7 +138,7 @@ async fn load(ledger: &Ledger) -> Result<Stored, sqlx::Error> {
         "SELECT stop_id, robot_id, cause, actor_kind, actor_sub, actor_role,
                 (extract(epoch FROM at) * 1000)::bigint AS at_ms,
                 released_sub, released_role,
-                (extract(epoch FROM released_at) * 1000)::bigint AS released_ms
+                (extract(epoch FROM released_at) * 1000)::bigint AS released_ms, robots
          FROM ledger.estop_latch
          WHERE engaged AND id > COALESCE(
              (SELECT max(id) FROM ledger.estop_latch WHERE NOT engaged AND cause IS NULL), 0)
@@ -152,14 +154,14 @@ async fn load(ledger: &Ledger) -> Result<Stored, sqlx::Error> {
     let released: Option<DeedRow> = sqlx::query_as(
         "SELECT released_sub, released_role, (extract(epoch FROM released_at) * 1000)::bigint
          FROM ledger.estop_latch WHERE released_at IS NOT NULL
-         ORDER BY released_at DESC, id DESC LIMIT 1",
+         ORDER BY released_seq DESC NULLS LAST, released_at DESC, id DESC LIMIT 1",
     )
     .fetch_optional(pool)
     .await?;
     let resumed: Option<DeedRow> = sqlx::query_as(
         "SELECT resumed_sub, resumed_role, (extract(epoch FROM resumed_at) * 1000)::bigint
          FROM ledger.estop_latch WHERE resumed_at IS NOT NULL
-         ORDER BY resumed_at DESC, id DESC LIMIT 1",
+         ORDER BY resumed_seq DESC NULLS LAST, resumed_at DESC, id DESC LIMIT 1",
     )
     .fetch_optional(pool)
     .await?;
@@ -181,8 +183,10 @@ async fn save(ledger: &Ledger, write: &LatchWrite) -> Result<(), sqlx::Error> {
             let robot = stop.scope.robot();
             sqlx::query(
                 "INSERT INTO ledger.estop_latch
-                     (engaged, stop_id, robot_id, cause, actor_kind, actor_sub, actor_role, at)
-                 VALUES (true, $1, $2, $3, $4, $5, $6, to_timestamp(($7::bigint / 1000.0)::float8))
+                     (engaged, stop_id, robot_id, cause, actor_kind, actor_sub, actor_role, at,
+                      robots)
+                 VALUES (true, $1, $2, $3, $4, $5, $6,
+                         to_timestamp(($7::bigint / 1000.0)::float8), $8)
                  ON CONFLICT (stop_id) DO NOTHING",
             )
             .bind(stop.id)
@@ -192,6 +196,7 @@ async fn save(ledger: &Ledger, write: &LatchWrite) -> Result<(), sqlx::Error> {
             .bind(&stop.by.sub)
             .bind(&stop.by.role)
             .bind(signed(stop.since_ms))
+            .bind(stop.robots.iter().copied().collect::<Vec<_>>())
             .execute(&mut *tx)
             .await?;
             // The robots it stops have not gone on: it is what they wait for now.
@@ -205,11 +210,23 @@ async fn save(ledger: &Ledger, write: &LatchWrite) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
         }
+        LatchWrite::Reached { stops, robots } => {
+            sqlx::query(
+                "UPDATE ledger.estop_latch
+                 SET robots = ARRAY(SELECT DISTINCT unnest(robots || $2))
+                 WHERE stop_id = ANY($1)",
+            )
+            .bind(stops)
+            .bind(robots)
+            .execute(&mut *tx)
+            .await?;
+        }
         LatchWrite::Released { stops, by } => {
             sqlx::query(
                 "UPDATE ledger.estop_latch
                  SET released_sub = $2, released_role = $3,
-                     released_at = to_timestamp(($4::bigint / 1000.0)::float8)
+                     released_at = to_timestamp(($4::bigint / 1000.0)::float8),
+                     released_seq = nextval('ledger.estop_deeds')
                  WHERE stop_id = ANY($1)",
             )
             .bind(stops)
@@ -223,7 +240,8 @@ async fn save(ledger: &Ledger, write: &LatchWrite) -> Result<(), sqlx::Error> {
             sqlx::query(
                 "UPDATE ledger.estop_latch
                  SET engaged = false, resumed_sub = $2, resumed_role = $3,
-                     resumed_at = to_timestamp(($4::bigint / 1000.0)::float8), owed = $5
+                     resumed_at = to_timestamp(($4::bigint / 1000.0)::float8), owed = $5,
+                     resumed_seq = nextval('ledger.estop_deeds')
                  WHERE stop_id = ANY($1)",
             )
             .bind(stops)

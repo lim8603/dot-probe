@@ -6,9 +6,8 @@ use super::{
     FleetCore, HashSet, Kinematics, OFF_GRAPH_CODE, ParkMove, REJOIN_AFTER_AUTO_MS,
     REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReportedAlarm, RobotAnnounce, RobotInput,
     RobotRunState, RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid,
-    alarm_params, body_reach,
+    alarm_params, clear_apart, has_size,
 };
-use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
 use crate::place_check::off;
 
 /// Where a robot off the network is brought back onto it. See ADR-107.
@@ -362,17 +361,20 @@ impl FleetCore {
 
     /// Whether `robot`'s key has been on automatic long enough
     /// ([`REJOIN_AFTER_AUTO_MS`]) for the fleet to bring it back onto the network, and as
-    /// long has passed since a person last released it ([`Self::note_released`]).
-    pub(super) fn rejoin_settled(&self, robot: Uuid) -> bool {
+    /// long has passed since a person last released it ([`Self::released_by_person`]).
+    pub(crate) fn rejoin_settled(&self, robot: Uuid) -> bool {
         let now = self.clock.sim_time_ms();
         let settled = |since: &u64| now.saturating_sub(*since) >= REJOIN_AFTER_AUTO_MS;
         self.automatic_since.get(&robot).is_some_and(settled)
             && self.released_at.get(&robot).is_none_or(settled)
     }
 
-    /// Takes in that a person let go of `robot` just now from what kept it standing until
-    /// one had seen to it: they may still be by it. See ADR-107.
-    pub(super) fn note_released(&mut self, robot: Uuid) {
+    /// A person let go of `robot` just now from all that kept it standing until one had seen
+    /// to it: its place is taken at its word again, and it may be given work.
+    /// Whatever it was, they may still be by it. See ADR-107.
+    pub fn released_by_person(&mut self, robot: Uuid) {
+        self.trust_place(robot);
+        self.let_stray_go(robot);
         self.released_at.insert(robot, self.clock.sim_time_ms());
     }
 
@@ -439,11 +441,9 @@ impl FleetCore {
         if distance > REJOIN_REACH_M || spacing.is_some_and(|s| distance > s / 2.0) {
             return None;
         }
-        let toward = (ny - y).atan2(nx - x) - input.theta;
-        let off = toward.sin().atan2(toward.cos()).abs();
-        let off_axis = off.min(std::f64::consts::PI - off);
+        let off_axis = off_axis(input, (x, y), (nx, ny));
         let drive = announce.and_then(|a| a.drive.as_ref());
-        let mecanum = drive.is_some_and(|d| d.kinematics == Kinematics::Mecanum);
+        let mecanum = keeps_its_heading(input);
         let max_off_axis = match drive {
             Some(d) if d.follows_curves => REJOIN_MAX_OFF_AXIS_RAD,
             Some(d) => (f64::from(d.depart_mrad) / 1000.0).min(REJOIN_MAX_OFF_AXIS_RAD),
@@ -614,15 +614,26 @@ impl FleetCore {
     }
 
     /// Whether `other`, wherever it says it is or may be, stands clear of `input`'s robot all
-    /// the way from where that stands straight to `node`.
+    /// the way from where that stands to `node`: straight, or on the arc a robot swings out on
+    /// that comes in from off its axis.
     fn clear_of_the_way(&self, input: &RobotInput, node: &str, other: &RobotInput) -> bool {
         let to = self.world.as_ref().and_then(|w| w.drawn().get_node(node));
         let Some((from, to)) = input.place().zip(to.map(|n| (n.position.x, n.position.y))) else {
             return false;
         };
-        let clear = body_reach(other) + body_reach(input) + DEFAULT_FIELD_SIDE_MARGIN_M;
+        // One whose size is not entered may reach anywhere.
+        if !has_size(other) || !has_size(input) {
+            return false;
+        }
+        let clear = clear_apart(other, input);
+        let swings_out = if keeps_its_heading(input) {
+            0.0
+        } else {
+            let straight = (to.0 - from.0).hypot(to.1 - from.1);
+            straight / 2.0 * (off_axis(input, from, to) / 2.0).tan()
+        };
         let mut places = other.place().into_iter().chain(other.placing.unsure);
-        other.place().is_some() && places.all(|at| off(at, from, to) > clear)
+        other.place().is_some() && places.all(|at| off(at, from, to) > clear + swings_out)
     }
 
     /// Forgets `robot`'s rejoin, driven as `task`, and notes the task ended:
@@ -662,6 +673,20 @@ impl FleetCore {
             inputs,
         )
     }
+}
+
+/// How far (rad) the way from `from` to `to` lies off the fore-and-aft axis of `input`'s robot.
+fn off_axis(input: &RobotInput, from: (f64, f64), to: (f64, f64)) -> f64 {
+    let toward = (to.1 - from.1).atan2(to.0 - from.0) - input.theta;
+    let off = toward.sin().atan2(toward.cos()).abs();
+    off.min(std::f64::consts::PI - off)
+}
+
+/// Whether `input`'s robot goes straight whichever way it faces.
+fn keeps_its_heading(input: &RobotInput) -> bool {
+    let drive = input.handover.announce.as_ref();
+    let drive = drive.and_then(|announce| announce.drive.as_ref());
+    drive.is_some_and(|drive| drive.kinematics == Kinematics::Mecanum)
 }
 
 #[cfg(test)]

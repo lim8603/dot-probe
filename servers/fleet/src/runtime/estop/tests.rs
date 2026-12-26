@@ -9,6 +9,7 @@ const STANDING: Seen = Seen {
     stopped: false,
     paused: true,
     automatic: true,
+    dated: false,
 };
 const STOPPED: Seen = Seen {
     stopped: true,
@@ -344,4 +345,25 @@ fn after_the_resume_a_robot_goes_on_by_itself() {
         r.run_state = RobotRunState::Navigating;
     });
     assert_eq!(judge(&drives, true, taken, SOON), went_on);
+}
+
+/// What only a person ends keeps a robot standing past the clearing of its field: that is the
+/// reason said, and nobody waits for it.
+#[test]
+fn a_pause_a_person_ends_is_not_said_to_pass_with_the_field() {
+    let asked = Instant::now();
+    let robot = robot(|r| r.field_violation = true);
+    let view = View {
+        robot: &robot,
+        resumed: true,
+        release: Released {
+            stop: 1,
+            asked: Some(asked),
+            said: Some((ReleaseAnswer::Taken, asked)),
+        },
+        held_by: Some(PauseEnds::ByPerson),
+        may_go_since: None,
+        now: asked + SOON,
+    };
+    assert_eq!(view.judge(), Judged::goes_on(StandReason::Fault));
 }

@@ -190,7 +190,7 @@ fn timeline_throughput_doc() {}
     responses(
         (status = 200, description = "The two retention axes, the order retention and its range, and the read-only calendar-day boundary.", body = wire::RetentionSettings),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
-        (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
+        (status = 503, description = "No retention is configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -210,7 +210,7 @@ fn config_retention_get_doc() {}
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
         (status = 500, description = "Applied for this run but could not be persisted", body = ErrorBody),
-        (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
+        (status = 503, description = "No retention is configured, or an order retention is given and the fleet database, which keeps it, is not reached; nothing applied", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -786,7 +786,8 @@ fn status_doc() {}
         (status = 400, description = "Malformed body", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "The role is below Administrator", body = ErrorBody),
-        (status = 409, description = "No emergency stop is in force, or not the one named", body = ErrorBody)
+        (status = 409, description = "No emergency stop is in force, or not the one named", body = ErrorBody),
+        (status = 503, description = "None is known to be, and the stored emergency stops are not read yet", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -794,7 +795,8 @@ fn estop_release_doc() {}
 
 /// `POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets
 /// off when it finds it safe; one a person has, paused or stopped at the robot goes on once
-/// that is over, and `estop.standing` says so. Administrator. See ADR-088.
+/// that is over, and `estop.standing` says so. One the fleet does not know yet, as just after
+/// it started, goes on once it comes. Administrator. See ADR-088.
 #[utoipa::path(
     post,
     path = "/estop/resume",

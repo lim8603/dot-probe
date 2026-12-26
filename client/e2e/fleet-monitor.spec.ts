@@ -4002,6 +4002,28 @@ test('monitor view - shortening how long the fleet keeps records asks first, and
   expect(puts).toEqual([{ ops_history_retention_days: 30, rewind_retention_hours: 48, order_retention_days: 30 }]);
 });
 
+test('monitor view - fleet settings whose recording does not run say which periods have no effect', async ({ page }) => {
+  await mockFleetSocket(page, frame());
+  await routeFleetConfig(page);
+  let recording = false;
+  await page.route(/\/rewind\/manifest/, (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill(SETTINGS_PREFLIGHT);
+    return recording
+      ? route.fulfill(settingsReply({ segments: [], wall_from_ms: 0, wall_to_ms: 0, sim_from_ms: 0, sim_to_ms: 0 }))
+      : route.fulfill(settingsReply({ error: 'off', reason_code: 'fleet.recording_off' }, 503));
+  });
+  await page.goto('/fleet');
+  await page.locator('[data-fleet-settings]').click();
+  const note = page.locator('[data-settings-no-recording]');
+  await expect(note).toHaveText(ko.fleetSettings.noRecording);
+  await expect(page.locator('[data-settings-field="orderRetention"]')).toBeEnabled();
+  await page.getByRole('button', { name: ko.fleetSettings.cancel, exact: true }).click();
+  recording = true;
+  await page.locator('[data-fleet-settings]').click();
+  await expect(page.locator('[data-settings-field="orderRetention"]')).toBeEnabled();
+  await expect(note).toHaveCount(0);
+});
+
 test('monitor view - fleet settings without recording still set the offline threshold', async ({ page }) => {
   await mockFleetSocket(page, frame());
   await routeFleetConfig(page);
@@ -4363,6 +4385,39 @@ test('held missions - an order whose cancel was refused waits for a destination 
 
   await card.locator('[data-held-resume]').click();
   await expect(dialog).toContainText('이 주문의 목적지 P-9 (으)로 이어 갑니다');
+});
+
+test('held missions - an order whose destination the upstream changed says where it goes once resumed, and what it ends as', async ({
+  page,
+}) => {
+  // Stopped by a fault it stands until a person has it go on; withdrawn, it goes there and ends as cancelled.
+  const stopped = { ...HELD_ROWS[0], cause: 'task_failed', resumable: true };
+  const withdrawn = { ...HELD_ROWS[1], can_resume: true };
+  await mockHeld(page, [stopped, withdrawn]);
+  const orders = [stopped, withdrawn].map((row, i) => ({
+    order_id: row.order_id,
+    external_id: row.external_id,
+    state: 'Processing',
+    origin: 'P-1',
+    destination: `P-${i + 8}`,
+    destination_changed_from: 'P-2',
+    source: 'WMS',
+    priority: 1,
+    mission_ids: [row.mission_id],
+  }));
+  await mockFleetSocket(page, frame({ orders }));
+  await page.goto('/fleet');
+  await page.locator('[data-kpi="held"]').click();
+  const card = (row: { mission_id: string }) => page.locator(`[data-held="${row.mission_id}"]`);
+  const dialog = page.getByRole('dialog');
+  await expect(card(stopped)).toContainText(ko.held.changedResume.replace('{{destination}}', 'P-8'));
+  await card(stopped).locator('[data-held-resume]').click();
+  await expect(dialog).toContainText('이 주문의 목적지 P-8 (으)로 이어 갑니다');
+  await expect(dialog.locator('[data-resume-ends]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await card(withdrawn).locator('[data-held-resume]').click();
+  await expect(dialog).toContainText('이 주문의 목적지 P-9 (으)로 이어 갑니다');
+  await expect(dialog.locator('[data-resume-ends]')).toContainText(ko.held.outcomes.cancelled);
 });
 
 test('held missions - sending a payload elsewhere takes a place the layout has and says what arrival reports', async ({
@@ -5818,13 +5873,13 @@ test('monitor - what a robot makes of its model settings: refused and waiting fi
     robot_id: READY_ROBOT.robot_id,
     takes_settings: true,
     sent: {
-      start_warning: { standstill_ms: 20_000 },
+      start_warning: { standstill_ms: 8_000 },
       after_charge: { contactor: true },
       start_up: { first_pose_timeout_ms: 300_000 },
       faces: { transfer_mrad: [1_571, -1_571] },
     },
     in_force: {
-      start_warning: { standstill_ms: 20_000, warning_ms: 2_000 },
+      start_warning: { standstill_ms: 8_000, warning_ms: 2_000 },
       after_charge: { contactor: false },
       start_up: { first_pose_timeout_ms: 180_000 },
       faces: { transfer_mrad: [0] },
@@ -5855,7 +5910,7 @@ test('monitor - what a robot makes of its model settings: refused and waiting fi
     '컨택터 점검점검함점검 안 함거절 · 장치 없음',
     '첫 위치 찾기 한도300초180초다시 켜면 적용',
     '이재 쪽왼쪽 · 오른쪽앞일이 끝나고 운반물을 내리면 적용',
-    '서 있던 시간20초20초',
+    '서 있던 시간8초8초',
     '경고 시간—2초로봇 파일',
   ]);
   await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
@@ -6095,10 +6150,16 @@ async function openPopup(page: Page, serial: string) {
 }
 
 test('emergency stop - a stop the robot has not answered is not called standing, and says to press its button', async ({ page }) => {
-  // A robot out of contact takes the stop only once it is heard again.
-  const unheard = { ...FAULT_ROBOT, status: 'Offline', x: 4, y: 2 };
-  const asked = { ...estopFrame({ phase: 'engaged', stops: [OWN_STOP] }), robots: [READY_ROBOT, unheard] };
-  const fleet = await commandedFleet(page, asked, STOP_POSTS);
+  // Of a stop in force the fleet names the robots it does not know to have stopped, and why.
+  const told = (robot: Record<string, unknown>, reason?: string) => ({
+    ...estopFrame({
+      phase: 'engaged',
+      stops: [OWN_STOP],
+      standing: reason ? [{ robot_id: FAULT_ROBOT.robot_id, reason }] : [],
+    }),
+    robots: [READY_ROBOT, { ...FAULT_ROBOT, x: 4, y: 2, fault: 'None', ...robot }],
+  });
+  const fleet = await commandedFleet(page, told({ status: 'Offline' }, 'stop_unconfirmed'), STOP_POSTS);
   await page.goto('/fleet');
   const { cell, panel } = estopParts(page);
   await openPopup(page, FAULT_ROBOT.serial_number);
@@ -6108,7 +6169,14 @@ test('emergency stop - a stop the robot has not answered is not called standing,
   await expect(cell).toContainText(ko.estopStatus.unanswered.replace('{{count}}', '1'));
   await cell.click();
   await expect(panel.locator('[data-standing="unanswered"]')).toContainText(FAULT_ROBOT.serial_number);
-  await expect(panel.locator('[data-standing="unanswered"]')).toContainText(ko.estopStatus.reason.offline);
+  await expect(panel.locator('[data-standing="unanswered"]')).toContainText(ko.estopStatus.reason.stop_unconfirmed);
+  fleet.send(told({ status: 'Working' }, 'stop_not_taken'));
+  await expect(panel.locator('[data-standing="unanswered"]')).toContainText(ko.estopStatus.reason.stop_not_taken);
+  await expect(page.locator('[data-popup-estop-answer]')).toHaveText(ko.estopStatus.stopUnanswered);
+  // Asked just now it has yet to say, which is no reason to send anyone.
+  fleet.send(told({ status: 'Working' }));
+  await expect(panel.locator('[data-standing="unanswered"]')).toHaveCount(0);
+  await expect(page.locator('[data-popup-estop-answer]')).toHaveText(ko.estopStatus.stopAsked);
   await page.keyboard.press('Escape');
 
   // Heard, and saying it stands.
@@ -6254,6 +6322,17 @@ test('monitor view - fleet settings saved in part say what was saved', async ({ 
   await save.click();
   await expect(page.locator('[data-settings-applied]')).toBeVisible();
   await expect(save).toBeDisabled();
+});
+
+test('emergency stop - resumed with no robot there, it says that those to come set off by it too', async ({ page }) => {
+  const fleet = await commandedFleet(page, { ...estopFrame({ phase: 'released' }), robots: [] }, STOP_POSTS);
+  await page.goto('/fleet');
+  const { cell, resume, sure } = estopParts(page);
+  await cell.click();
+  await resume.click();
+  await expect(sure).toContainText(ko.estopStatus.resumeNoRobots);
+  fleet.send(estopFrame({ phase: 'released' }));
+  await expect(sure).not.toContainText(ko.estopStatus.resumeNoRobots);
 });
 
 test('emergency stop - the operations history says who stopped, released and resumed, and why', async ({ page }) => {

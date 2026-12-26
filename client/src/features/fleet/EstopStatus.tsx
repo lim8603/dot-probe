@@ -17,7 +17,7 @@ import {
   type EstopStage,
   type EstopStop,
   type StandingGroup,
-  type UnansweredRobot,
+  type StandingRobot,
 } from './estop';
 import { fleetFailureOf } from './fleetRest';
 import { localClockFrom } from './fleetRewind';
@@ -27,8 +27,8 @@ export interface EstopStatusProps {
   estop: EstopLive | null | undefined;
   /** No frame comes from the fleet, so `estop` is what held when the last one did. */
   stale: boolean;
-  /** Robots a stop holds that have not said that they stand. */
-  unanswered: readonly UnansweredRobot[];
+  /** No robot is with the fleet; those that come later take a release and a resume too. */
+  noRobots: boolean;
   /** The fleet's wall clock, which the stop's times are of. */
   nowMs: number;
   robotName: (robotId: string) => string;
@@ -109,7 +109,7 @@ export default function EstopStatus({ estop, ...rest }: EstopStatusProps) {
 function ReadStops({
   estop,
   stale,
-  unanswered,
+  noRobots,
   nowMs,
   robotName,
   onSelectRobot,
@@ -128,7 +128,8 @@ function ReadStops({
   const engaged = estop.phase === 'engaged';
   const resuming = estop.phase === 'resuming';
   const left = estop.stops.length;
-  const standing = standingByGroup(engaged ? [] : estop.standing);
+  const standing = standingByGroup(estop.standing);
+  const unanswered = standing.unanswered.length;
   const ask = (next: Asked) => {
     setError(null);
     setAsked(next);
@@ -141,11 +142,11 @@ function ReadStops({
   const resumeBlocked = staleWhy || (engaged ? t('estopStatus.releaseFirst') : '');
   // A robot's own stop outlasts the release and the resume of the others, so it is told beside them.
   const own = !engaged && left > 0;
-  const stageWords = t(`estopStatus.stage.${stage}`, { count: resuming ? estop.standing.length : left });
+  const stageWords = t(`estopStatus.stage.${stage}`, { count: resuming ? estop.standing.length - unanswered : left });
   const words = [
     stageWords,
     own ? t('estopStatus.stage.robots', { count: left }) : null,
-    unanswered.length > 0 ? t('estopStatus.unanswered', { count: unanswered.length }) : null,
+    unanswered > 0 ? t('estopStatus.unanswered', { count: unanswered }) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -185,18 +186,7 @@ function ReadStops({
           {stale && (
             <Typography sx={{ fontSize: fs.help, fontWeight: 600, color: 'probe.warningText' }}>{staleWhy}</Typography>
           )}
-          {unanswered.length > 0 && (
-            <RobotGroup
-              group="unanswered"
-              urgent
-              robots={unanswered.map(({ robotId, offline }) => ({
-                robotId,
-                why: t(offline ? 'estopStatus.reason.offline' : 'estopStatus.notSaid'),
-              }))}
-              robotName={robotName}
-              onSelectRobot={pick}
-            />
-          )}
+          {unanswered > 0 && <RobotGroup group="unanswered" robots={standing.unanswered} robotName={robotName} onSelectRobot={pick} />}
           {!engaged && (
             <Act
               act={t(resuming ? 'estopStatus.resumedAct' : 'estopStatus.releasedAct')}
@@ -220,19 +210,10 @@ function ReadStops({
               ))}
             </Stack>
           )}
-          {STANDING_GROUPS.some((group) => standing[group].length > 0) && (
+          {estop.standing.length > unanswered && (
             <Stack spacing={1} sx={{ maxHeight: 280, overflowY: 'auto' }}>
-              {STANDING_GROUPS.filter((group) => standing[group].length > 0).map((group) => (
-                <RobotGroup
-                  key={group}
-                  group={group}
-                  robots={standing[group].map(({ robotId, reason }) => ({
-                    robotId,
-                    why: t(`estopStatus.reason.${reason ?? 'unsaid'}`),
-                  }))}
-                  robotName={robotName}
-                  onSelectRobot={pick}
-                />
+              {STANDING_GROUPS.filter((group) => group !== 'unanswered' && standing[group].length > 0).map((group) => (
+                <RobotGroup key={group} group={group} robots={standing[group]} robotName={robotName} onSelectRobot={pick} />
               ))}
             </Stack>
           )}
@@ -315,6 +296,9 @@ function ReadStops({
           <Typography sx={{ fontSize: fs.body }}>
             {t(asked.act === 'resume' ? 'estopStatus.resumeLine' : 'estopStatus.releaseLine')}
           </Typography>
+          {asked.act === 'resume' && noRobots && (
+            <Typography sx={{ fontSize: fs.body, color: 'text.secondary' }}>{t('estopStatus.resumeNoRobots')}</Typography>
+          )}
           {asked.act === 'resume' && left > 0 && (
             <Typography data-estop-stays sx={{ fontSize: fs.body, color: 'text.secondary' }}>
               {t('estopStatus.resumeExcept', { count: left })}
@@ -335,24 +319,23 @@ function ByAdministrator() {
 /** Robots under one heading, each with why; pressed, one is picked on the map. */
 function RobotGroup({
   group,
-  urgent = false,
   robots,
   robotName,
   onSelectRobot,
 }: {
-  group: 'unanswered' | StandingGroup;
-  urgent?: boolean;
-  robots: readonly { robotId: string; why: string }[];
+  group: StandingGroup;
+  robots: readonly StandingRobot[];
   robotName: (robotId: string) => string;
   onSelectRobot: (robotId: string) => void;
 }) {
   const { t } = useTranslation('fleet');
+  const urgent = group === 'unanswered';
   return (
     <Box data-standing={group} sx={urgent ? { maxHeight: 200, overflowY: 'auto' } : undefined}>
       <Typography sx={{ fontSize: fs.help, fontWeight: 700, color: urgent ? 'probe.errorText' : 'text.secondary' }}>
         {t(`estopStatus.group.${group}`, { count: robots.length })}
       </Typography>
-      {robots.map(({ robotId, why }) => (
+      {robots.map(({ robotId, reason }) => (
         <Stack
           key={robotId}
           direction="row"
@@ -364,7 +347,7 @@ function RobotGroup({
             {robotName(robotId)}
           </Typography>
           <Typography noWrap sx={{ fontSize: fs.caption, color: 'text.secondary', ml: 'auto', flex: 'none' }}>
-            {why}
+            {t(`estopStatus.reason.${reason ?? 'unsaid'}`)}
           </Typography>
         </Stack>
       ))}

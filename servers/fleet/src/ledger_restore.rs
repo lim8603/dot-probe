@@ -21,11 +21,14 @@ use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 use crate::host_queue::{Published, QueuedHost};
-use crate::ledger::{EVENT_ORDER_STATUS, Ledger, snake_name};
+use crate::ledger::{EVENT_ORDER_STATUS, Ledger, PreviousRun, snake_name};
 use crate::order::OrderSource;
 use crate::persist::{FleetPersistSnapshot, StoredOrder};
 use crate::runtime::FleetRuntime;
 use crate::serve::ServerCommand;
+
+/// How often a start tries to record its run before it goes on without.
+const RECORD_TRIES: u32 = 5;
 
 /// First retry delay when a late restore hits a database error.
 const RETRY_MIN: Duration = Duration::from_secs(1);
@@ -630,6 +633,34 @@ async fn restore_through(
     Ok(restored)
 }
 
+/// Records run `epoch` in `ledger`, reached as the fleet starts, and returns the run before
+/// it.
+///
+/// Tried [`RECORD_TRIES`] times: without the run before this one, neither what it served is
+/// asked for again nor a crash loop seen. The robots drive on unled the while, so the start
+/// waits no longer, and the run's beat records it once the ledger takes that.
+pub async fn record_run(ledger: &Ledger, epoch: Uuid) -> Option<PreviousRun> {
+    let host = crate::ledger::host_name();
+    let mut previous = None;
+    for left in (0..RECORD_TRIES).rev() {
+        let begun = ledger.begin_run(epoch, &host, env!("CARGO_PKG_VERSION"));
+        match begun.await {
+            Ok(before) => {
+                previous = before;
+                break;
+            }
+            Err(e) => {
+                eprintln!("order ledger: this run is not recorded yet, {left} tries left: {e}");
+                if left > 0 {
+                    tokio::time::sleep(RETRY_MIN).await;
+                }
+            }
+        }
+    }
+    ledger.spawn_beat(epoch);
+    previous
+}
+
 /// For a ledger reached after boot: once `connected` holds it, restore through
 /// the tick loop behind `commands`, tell `host`, and only then hand the ledger
 /// to `open` — what intake and the ledger writer wait on. Intake refused every
@@ -649,28 +680,32 @@ pub async fn restore_then_open(
     let host_name = crate::ledger::host_name();
     let mut stall = Stall::new(&commands);
     stall.started();
-    match stall
-        .watch(
-            "record this run",
-            ledger.begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION")),
-        )
-        .await
-    {
-        Ok(previous) => {
-            ledger.spawn_beat(epoch);
-            for (code, message, params) in
-                crate::ledger::boot_alarms(previous.as_ref(), &host_name, env!("CARGO_PKG_VERSION"))
-            {
-                tracing::warn!("{message}");
-                let _ = commands
-                    .send(ServerCommand::FleetEvent {
-                        event: (code, message, params),
-                        noted: None,
-                    })
-                    .await;
+    let mut delay = RETRY_MIN;
+    // A ledger that takes no record of the run takes no order either.
+    let previous = loop {
+        let begun = ledger.begin_run(epoch, &host_name, env!("CARGO_PKG_VERSION"));
+        match stall.watch("record this run", begun).await {
+            Ok(previous) => break previous,
+            Err(_) if commands.is_closed() => return None,
+            Err(e) => {
+                tracing::warn!("order ledger: this run is not recorded yet; retrying: {e}");
+                stall.failed("record this run", &e).await;
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(RETRY_MAX);
             }
         }
-        Err(e) => tracing::warn!("order ledger: this run was not recorded: {e}"),
+    };
+    ledger.spawn_beat(epoch);
+    for (code, message, params) in
+        crate::ledger::boot_alarms(previous.as_ref(), &host_name, env!("CARGO_PKG_VERSION"))
+    {
+        tracing::warn!("{message}");
+        let _ = commands
+            .send(ServerCommand::FleetEvent {
+                event: (code, message, params),
+                noted: None,
+            })
+            .await;
     }
     let mut delay = RETRY_MIN;
     let mut handed = HashSet::new();

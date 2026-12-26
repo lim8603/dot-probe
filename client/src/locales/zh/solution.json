@@ -405,7 +405,7 @@
       "empty": "该类别没有历史记录",
       "loadFailed": "无法加载活动记录：{{detail}}",
       "more": "更多（{{shown}} / {{total}}）",
-      "targets": { "user": "用户", "solution": "解决方案", "map": "背景", "work_instruction": "作业指示书", "simulation_job": "仿真任务", "simulation_reservation": "仿真预约" },
+      "targets": { "user": "用户", "solution": "解决方案", "map": "背景", "work_instruction": "作业指示书", "simulation_job": "仿真任务", "simulation_reservation": "仿真预约", "sw_instance": "安装", "sw_package": "软件包", "sw_update_signal": "更新", "setting": "设置", "fleet_pair": "冗余对", "robot_model": "机器人型号", "robot_instance": "机器人" },
       "actions": {
         "auth_login": "登录",
         "auth_login_failed": "登录失败",
@@ -430,7 +430,22 @@
         "simulation_job_deactivate": "停用仿真任务",
         "simulation_reservation_create": "创建仿真预约",
         "simulation_reservation_update": "修改仿真预约",
-        "simulation_reservation_delete": "删除仿真预约"
+        "simulation_reservation_delete": "删除仿真预约",
+        "sw_instance_other_seen_stopped": "确认另一管控已停止",
+        "sw_instance_autostart_set": "修改安装的自动启动",
+        "sw_package_autostart_set": "修改软件包的自动启动",
+        "sw_update_signal_retry": "重新安装更新",
+        "sw_update_signal_cancel": "取消更新",
+        "setting_set": "修改设置",
+        "fleet_pair_settings": "保存冗余设置",
+        "robot_model_robot_settings": "修改机器人型号设置",
+        "robot_counters_replace_part": "记录机器人部件更换",
+        "robot_counters_set_baseline": "输入机器人累计值基准",
+        "robot_counters_restore": "恢复机器人累计值",
+        "solution_stop_fleet_unanswered": "停止解决方案 · 管控未应答",
+        "solution_stop_confirmed_without_fleet": "管控未应答时确认解决方案已停止",
+        "solution_override_set": "关闭/开启管控对象",
+        "solution_override_clear": "管控对象恢复为设计值"
       }
     },
     "rbac": {
@@ -1900,7 +1915,7 @@
       "remove": {
         "title": "从机器人分配中移除",
         "place": "被移除的机器人一旦失联，管控即视其位置为空，并派其他机器人前往。",
-        "orders": "其正在执行的订单需另行取消，占用的路径才会释放。",
+        "orders": "结束其正在执行的订单后，占用的路径才会释放。载有运载物的订单请在「异常等待」中处理，其他订单请取消。",
         "check": "上述机器人已移出现场",
         "checkFirst": "请先确认机器人已移出现场",
         "submit": "移除并保存"
@@ -2167,7 +2182,11 @@
         "solution.promote": "晋级（切换 Live）",
         "solution.retire": "解除 Live（被切换）",
         "solution.clone": "复制创建",
-        "solution.fleet_released": "释放管控（实机管控）"
+        "solution.fleet_released": "释放管控（实机管控）",
+        "solution.stop.fleet_unanswered": "停止 · 管控未应答",
+        "solution.stop.confirmed_without_fleet": "管控未应答时确认已停止",
+        "solution.override.set": "关闭/开启管控对象",
+        "solution.override.clear": "管控对象恢复为设计值"
       }
     },
     "repin": {
@@ -3375,10 +3394,12 @@
       "later": "保存不会改变正在运行的管控。在两台主机上安装管控时才会生效。",
       "neverLine": "从未保存过，两个管控按各自主机的配置文件运行。",
       "applied": "两个管控正按已保存的值运行。",
-      "appliedOff": "按已保存的值仅运行一个管控。请让另一个保持停止。",
+      "appliedOff": "按已保存的值仅运行一个管控。请让另一个保持停止，并保持自动启动关闭。",
       "untold": "有管控未应答，无法确认是否按已保存的值运行。",
-      "ignored": "安装已完成，但 {{hosts}} 上的管控以不同于已保存的值运行。该主机的代理若为旧版本则不会传递设置 — 请先更新代理，再重新安装管控。",
-      "bothActive": "两个管控均应答为活动状态，可能同时驱动机器人 — 请停止其中一个。"
+      "ignored": "安装已完成，但 {{hosts}} 上的管控以不同于已保存的值运行。请重新安装管控。若仍不同，请检查该主机的代理是否为旧版本，以及是否有未经代理启动的管控。",
+      "bothActive": "两个管控均应答为活动状态，可能同时驱动机器人 — 请停止其中一个。",
+      "restsOnAutostart": "{{host}} 已开启自动启动。该主机再次开机时，已停止的管控会自行运行，两个管控将同时驱动机器人 — 请关闭其自动启动。",
+      "autostartGo": "自动启动设置"
     },
     "rollout": {
       "title": "已保存的值尚未生效",
@@ -3392,11 +3413,13 @@
       "stopStandbyUntold": "停止待机管控",
       "install": "在 {{hosts}} 上安装管控",
       "installUntold": "在活动管控的主机上安装管控",
-      "leaveStopped": "让 {{hosts}} 上的管控保持停止",
-      "leaveStoppedUntold": "让已停止的待机管控保持停止",
+      "leaveStopped": "让 {{hosts}} 上的管控保持停止，并关闭自动启动",
+      "leaveStoppedUntold": "让已停止的待机管控保持停止，并关闭自动启动",
       "done": "已完成",
       "stopGo": "停止 {{host}}",
-      "installGo": "前往安装"
+      "installGo": "前往安装",
+      "unreached": "{{host}} 的代理没有应答。请先恢复与该主机的连接，再继续。",
+      "unresponsive": "{{host}} 上的管控在运行但无响应，无法在此停止。请在安装页面查看其状态。"
     },
     "stop": {
       "title": "停止 {{host}} 上的管控",
@@ -3407,7 +3430,13 @@
       "restarts": "安装会重新启动 {{host}} 上的管控，已停止的管控也会启动。",
       "carries": "已保存的冗余设置会一并生效。可以再次选择当前版本。",
       "stopOther": "停止 {{other}} 上的管控",
-      "stopped": "已停止 {{other}} 上的管控。现在请重试。"
+      "stopped": "已停止 {{other}} 上的管控。现在请重试。",
+      "former": "{{other}} 上的管控已不再与此管控成对，但曾成对的两个管控同时运行时可能驱动同一批机器人。若两者已无关联，请删除 {{host}} 上的管控安装并重新登记。",
+      "orSeen": "若无法恢复主机 {{other}}，请在现场亲自确认其管控已停止，然后继续。",
+      "seen": {
+        "start": "已确认停止，启动",
+        "install": "已确认停止，安装"
+      }
     },
     "add": {
       "title": "添加管控冗余对",
@@ -3425,7 +3454,18 @@
     "deleteRefused": "该对在此期间已被使用 — 已重新读取列表",
     "gone": "该对在此期间已被删除 — 已重新读取列表",
     "maskRefusedAway": "「{{name}}」对的数据库保存被拒绝 — 不能以隐藏的密码（***）保存。请重新编辑该对并输入密码",
-    "changedAway": "「{{name}}」对的数据库保存被拒绝 — 其设置在此期间已在别处更改。请重新编辑该对并确认"
+    "changedAway": "「{{name}}」对的数据库保存被拒绝 — 其设置在此期间已在别处更改。请重新编辑该对并确认",
+    "seen": {
+      "title": {
+        "start": "启动 {{host}} 上的管控",
+        "install": "在 {{host}} 上安装管控"
+      },
+      "risk": "若 {{other}} 上的管控仍在运行，两个管控会同时驱动机器人。请在该主机上亲自确认其管控已停止。",
+      "autostart": "若 {{other}} 上的管控开启了自动启动，该主机再次开机时管控会自行运行，两者将同时驱动机器人。请关闭其自动启动。该设置须等该主机的代理恢复应答后才会送达，因此主机再次开机时也请确认管控没有运行。",
+      "check": "我已在主机 {{other}} 上确认其管控已停止",
+      "checkFirst": "请先勾选已确认停止",
+      "onRecord": "确认人会记入历史"
+    }
   },
   "guide": {
     "title": "页面说明",
@@ -3746,7 +3786,7 @@
           },
           "settings": {
             "title": "冗余设置",
-            "body": "已保存的值会在下次安装管控时送到该主机。因此并列显示已保存的值与运行值，两者不同时显示与更改相符的步骤。运行值是直接向各管控询问的答复，未应答则为未知。开启或关闭自动切换、更改数据库布置时，须先停止管控，以免两个管控同时驱动机器人，否则安装会被拒绝。"
+            "body": "已保存的值会在下次安装管控时送到该主机。因此并列显示已保存的值与运行值，两者不同时显示与更改相符的步骤。运行值是直接向各管控询问的答复，未应答则为未知。开启或关闭自动切换、更改数据库布置时，须先停止管控，以免两个管控同时驱动机器人，否则安装会被拒绝。若无人能确认另一管控是否已停止，在其代理应答之前也会拒绝启动。对于已关闭自动切换的冗余对或已解除的冗余对，在该主机上亲自确认其已停止的人员可留下确认后继续。"
           },
           "s3": {
             "title": "删除",
@@ -3998,7 +4038,7 @@
       "settings_refused": "接管所需时间请设为 {{min}} 至 {{max}} 秒",
       "no_installs": "该冗余对没有管控安装实例，设置无处可发 — 请在解决方案中选择两个管控",
       "other_running": "{{other}} 上的管控正在运行。现在启动 {{host}} 上的管控会使两者同时驱动机器人 — 请先停止 {{other}} 上的管控",
-      "other_unknown": "无法确认 {{other}} 上的管控是否已停止。若仍在运行，将与 {{host}} 上的管控同时驱动机器人 — 请检查 {{other}} 的代理是否应答，并先停止其管控",
+      "other_unknown": "无法确认 {{other}} 上的管控是否已停止。若仍在运行，将与 {{host}} 上的管控同时驱动机器人 — 请先让 {{other}} 的代理恢复应答，再重试",
       "under_way": "正在安装或启动该冗余对的某个管控 — 请在结束后重试"
     },
     "simulation": {

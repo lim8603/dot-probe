@@ -7,9 +7,10 @@ use super::super::{
     REJOIN_AFTER_AUTO_MS, RobotInput, RobotRunState, RouteGraph, STRANDED_ON_LINK_CODE,
     TickDecision, Uuid,
 };
+use crate::node_pairs::Footprint;
 use crate::place_check::PlaceDoubt;
 use crate::task::RouteSent;
-use probe_fleet_interface::ReleaseHeld;
+use probe_fleet_interface::{Kinematics, ReleaseHeld};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -593,12 +594,9 @@ fn a_rejoin_waits_for_the_person_who_released_the_robot_to_step_away() {
         core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
         held(&mut core, &at);
 
-        let let_go = if what == "stray" {
-            core.let_stray_go(robot)
-        } else {
-            core.trust_place(robot)
-        };
-        assert!(let_go, "{what}");
+        assert!(core.is_stray(robot) || core.is_doubted(robot), "{what}");
+        core.released_by_person(robot);
+        assert!(!core.is_stray(robot) && !core.is_doubted(robot), "{what}");
         at.placing.doubt = None;
         at.localized = true;
         held(&mut core, &at);
@@ -665,4 +663,74 @@ fn two_robots_stranded_on_either_side_of_a_node_are_brought_back_in_turn() {
         });
         assert!(second, "the other follows");
     }
+}
+
+/// Whether a robot 0.8 m west of its node, whose heading is `off_axis` (rad) off the way
+/// there, is brought back onto it while `other`, 0.8 m east of the node, is changed by
+/// `other_is`.
+fn passes_by_one_beyond(
+    off_axis: f64,
+    kinematics: Kinematics,
+    other_is: impl Fn(&mut RobotInput),
+) -> bool {
+    let mut core = rejoin_core(Some((20.0, 0.0)));
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 10.0, 0.0),
+            node("C", 20.0, 0.0),
+        ],
+        &[link("AB", "A", "B"), link("CB", "C", "B")],
+    );
+    core = core.with_world(graph, Vec::new());
+    let mut comes = facing_back(Uuid::new_v4(), (9.2, 0.0), CONTRACT_VERSION);
+    comes.theta += off_axis;
+    let body = Footprint {
+        length_m: 0.32,
+        width_m: 0.24,
+        field_side_margin_m: 0.3,
+        field_front_margin_m: 0.3,
+    };
+    comes.footprint = Some(body);
+    let announce = comes.handover.announce.as_mut().expect("it announced");
+    announce.drive = Some(probe_fleet_interface::AnnouncedDrive {
+        kinematics,
+        transfer_sides_mrad: Vec::new(),
+        depart_mrad: 87,
+        follows_curves: true,
+        joins_links: false,
+        stops_on_links: false,
+        takes_speed_caps: true,
+    });
+    let mut other = facing_back(Uuid::new_v4(), (10.8, 0.0), CONTRACT_VERSION);
+    other.theta = 0.0;
+    other.footprint = Some(body);
+    // It is not brought back itself.
+    other.automatic = false;
+    other_is(&mut other);
+    let robots = [comes, other];
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    rejoins_to(&sent, robots[0].robot_id) == 1
+}
+
+/// A robot comes back onto its node only clear of another beyond it: of its body and of the
+/// wider of their fields, also where it swings out on a curve on the way. One whose size
+/// nobody entered may reach anywhere.
+#[test]
+fn a_robot_brought_back_keeps_clear_of_what_the_other_really_takes_up() {
+    let any = |_: &mut RobotInput| {};
+    let wide = |other: &mut RobotInput| {
+        let body = other.footprint.as_mut().expect("entered");
+        body.field_side_margin_m = 0.5;
+    };
+    let unknown = |other: &mut RobotInput| (other.footprint, other.longer_side_m) = (None, None);
+    let slant = 30.0_f64.to_radians() - 1e-6;
+    let turns = Kinematics::Differential;
+    assert!(passes_by_one_beyond(0.0, turns, any));
+    assert!(!passes_by_one_beyond(0.0, turns, wide));
+    assert!(!passes_by_one_beyond(0.0, turns, unknown));
+    assert!(!passes_by_one_beyond(slant, turns, any), "it swings out");
+    assert!(passes_by_one_beyond(slant, Kinematics::Mecanum, any));
 }

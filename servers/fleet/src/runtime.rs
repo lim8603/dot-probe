@@ -674,8 +674,9 @@ impl RobotActor {
                     }
                     Some(Command::WasOn(known, after)) => self.session.was_on(known, after),
                     Some(Command::ForgetTask(task)) => self.session.forget_task(task),
-                    Some(Command::Init(init)) => {
+                    Some(Command::Init(mut init)) => {
                         let robot = self.session.robot_id();
+                        self.name_stops_in(&mut init);
                         match self.guarded("init", |actor| off_worker(|| actor.session.init(&init))) {
                             Some(Ok(true)) | None => {}
                             Some(Ok(false)) => tracing::warn!(%robot, "the adapter refused the handover; sent again later"),
@@ -1450,6 +1451,11 @@ pub const LAYOUT_NOT_TAKEN_CODE: &str = "robot_layout_not_taken";
 /// table reads it by: a robot let stand next to it may be inside them. A
 /// `Caution`: the robot keeps its work. See ADR-105.
 pub const FIELD_REACH_BEYOND_MARGIN_CODE: &str = "robot_field_reach_beyond_margin";
+
+/// Alarm code of a robot that is heard and does not say that it stopped for the fleet's
+/// emergency stop: it may be driving. A `Danger`, and it stands until the robot says it
+/// stopped or the stop is released, also while the robot is not heard.
+pub const ESTOP_NOT_TAKEN_CODE: &str = "robot_estop_not_taken";
 
 /// A boot waiting for its solution's handover, timed on the monotonic clock.
 struct HandoverWait {
@@ -2766,19 +2772,9 @@ impl FleetRuntime {
                 continue;
             };
             let settings = self.settings_notice(handle);
-            let stage = self.estop_latch.stage_of(intent.robot_id);
-            let emergency_stop = matches!(stage, Stage::Stopped(_));
-            let mut intent = intent.clone();
-            // The robot takes its hold from the handover: one that stands until the resume
-            // stands on.
-            intent.paused |= matches!(stage, Stage::Released(_));
-            let init = intent.clone().into_init(
-                &self.fleet_epoch,
-                emergency_stop,
-                clock,
-                layout.clone(),
-                settings,
-            );
+            let init = intent
+                .clone()
+                .into_init(&self.fleet_epoch, clock, layout.clone(), settings);
             if let Err(e) = handle.command_tx.try_send(Command::Init(Box::new(init))) {
                 tracing::warn!(robot = %intent.robot_id, error = %e, "handover not handed to the robot's actor; sent again later");
             }
@@ -2904,7 +2900,8 @@ impl FleetRuntime {
     /// `wanted` is the hash of the fleet's settings by robot, for those heard and past
     /// their handover; the others are left as they stand. So is one whose report answers
     /// other settings than the fleet's: it has yet to say what it makes of these. What an
-    /// earlier boot said counts for nothing. A robot behind a channel that carries no
+    /// earlier boot said raises nothing, and what stands of it falls once this boot says
+    /// otherwise. A robot behind a channel that carries no
     /// settings, which reports no hash of any, takes none by its nature and stands
     /// nothing.
     fn judge_settings(&mut self, wanted: &HashMap<Uuid, String>) {
@@ -2938,6 +2935,14 @@ impl FleetRuntime {
                 .filter(|said| said.boot_id == announce.boot_id);
             if said.is_some_and(|said| said.hash != *want) {
                 continue;
+            }
+            if said.is_none() && crate::robot_settings::takes_model(Some(announce)) {
+                let source = robot.to_string();
+                let mut standing = self.core.active_alarms();
+                if standing.any(|a| a.code.as_str() == SETTINGS_REFUSED_CODE && a.source == source)
+                {
+                    continue;
+                }
             }
             // Of two rosters declaring the robot its settings are the later one's.
             let mut refused = self
@@ -3216,8 +3221,7 @@ impl FleetRuntime {
         if !took {
             return Err(ReleaseBreakerError::NotTaken);
         }
-        self.core.trust_place(robot);
-        self.core.let_stray_go(robot);
+        self.core.released_by_person(robot);
         Ok(Released { failures, held_for })
     }
 
@@ -8340,6 +8344,37 @@ mod tests {
         assert!(!doubted(&runtime));
     }
 
+    /// Whoever releases a robot may still stand by it, whatever they released it from, and
+    /// also where no tick has read yet that its place is doubted: it is not brought back onto
+    /// the network at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_released_robot_stays_a_while_whatever_it_was_released_from() {
+        for why in ["breaker", "place_doubted"] {
+            let robot = Uuid::new_v4();
+            let mut runtime = runtime();
+            let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 7));
+            let mut session = RobotSession::new(Box::new(adapter));
+            if why == "breaker" {
+                runtime.threshold = 0;
+            } else {
+                session.was_on(doubted_known(), Duration::from_mins(1));
+            }
+            runtime.register_robot(session);
+            for _ in 0..200 {
+                tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS)).await;
+                runtime.tick().await;
+            }
+            assert!(runtime.core.rejoin_settled(robot), "{why}: long automatic");
+            // The doubt as the last tick left it, before it was one for a person.
+            runtime.core.trust_place(robot);
+
+            let released = runtime.release_breaker(robot).await.expect("it is held");
+            assert_eq!(released.held_for, [why]);
+            assert!(!runtime.core.rejoin_settled(robot), "{why}");
+            runtime.shutdown().await;
+        }
+    }
+
     /// A robot whose session takes nothing is not released: whoever asked is told, and what
     /// holds it stands, for them to ask again.
     #[tokio::test(start_paused = true)]
@@ -9691,6 +9726,33 @@ mod tests {
 
         robot.holds("boot-1", Some(second.clone()));
         robot.refuses("boot-1", &second, &[]);
+        ticks(&mut robot.runtime).await;
+        assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
+
+        robot.runtime.shutdown().await;
+    }
+
+    /// A robot that booted again has taken its handover before it says what it makes of the
+    /// settings: what it refused stands until it says.
+    #[tokio::test]
+    async fn settings_a_robot_refused_stand_past_its_boot_until_it_says_anew() {
+        use probe_fleet_interface::handover::features::SETTINGS_MODEL;
+
+        let contactor = serde_json::json!({ "after_charge": { "contactor": true } });
+        let mut robot = SetRobot::declared(declared_settings(contactor), &[SETTINGS_MODEL]);
+        ticks(&mut robot.runtime).await;
+        let hash = robot.sent_hash();
+        let refused = [("after_charge.contactor", "not_fitted")];
+        robot.holds("boot-1", Some(hash.clone()));
+        robot.refuses("boot-1", &hash, &refused);
+        ticks(&mut robot.runtime).await;
+        assert!(robot.alarm(SETTINGS_REFUSED_CODE).is_some());
+
+        robot.announce("boot-2", &[SETTINGS_MODEL]);
+        robot.holds("boot-2", Some(hash.clone()));
+        ticks(&mut robot.runtime).await;
+        assert!(robot.alarm(SETTINGS_REFUSED_CODE).is_some(), "unsaid yet");
+        robot.refuses("boot-2", &hash, &[]);
         ticks(&mut robot.runtime).await;
         assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
 

@@ -156,6 +156,8 @@ async fn who_may_stop_release_and_resume() {
     latch.await_stored();
     let unread = refused(503, "fleet.estop_unread");
     assert_eq!(status("/estop/resume", "{}", Some(&admins)).await, unread);
+    let nothing_known = status("/estop/release", "{}", Some(&admins)).await;
+    assert_eq!(nothing_known, unread, "one may be stored");
     latch.mark_read();
     assert_eq!(status("/estop/resume", "{}", Some(&admins)).await, ok);
     assert_eq!((of(&latch, A), of(&latch, B)), ("resumed", "resumed"));
@@ -189,6 +191,15 @@ async fn run(ledger: &Ledger) -> Arc<EstopLatch> {
     let latch = Arc::new(EstopLatch::default());
     latch.add_robot(A);
     latch.add_robot(B);
+    read_stored(latch, ledger).await
+}
+
+/// [`run`] before the solution named the fleet its robots.
+async fn run_without_robots(ledger: &Ledger) -> Arc<EstopLatch> {
+    read_stored(Arc::new(EstopLatch::default()), ledger).await
+}
+
+async fn read_stored(latch: Arc<EstopLatch>, ledger: &Ledger) -> Arc<EstopLatch> {
     let intake = Intake::Ledger(ledger.clone());
     await_stored(&intake, &latch);
     assert!(latch.holds_robot(A), "unread");
@@ -285,6 +296,55 @@ async fn the_stops_outlive_a_restart_at_every_stage() {
     rows_of_an_earlier_build(&ledger).await;
     clear().await;
     a_database_that_comes_late(&ledger).await;
+    clear().await;
+    the_last_release_is_the_last_made(&ledger).await;
+    clear().await;
+    resumed_before_the_robots_came(&ledger).await;
+    clear().await;
+}
+
+/// Released and resumed by a run that knew no robot yet, a stop still lets go of those it
+/// stopped, in that run and in the next.
+async fn resumed_before_the_robots_came(ledger: &Ledger) {
+    let admin = person("admin-1", "Administrator");
+    let latch = run(ledger).await;
+    latch.stop(StopScope::Fleet, LatchCause::Unknown, StoppedBy::unknown());
+    assert!(eventually(async || latch.next_unkept().is_none()).await);
+    drop(latch);
+    let latch = run_without_robots(ledger).await;
+    latch.release(None, admin.clone()).unwrap();
+    latch.resume(admin).unwrap();
+    latch.add_robot(A);
+    assert_eq!(of(&latch, A), "resumed");
+    let latch = restart(latch, ledger).await;
+    assert_eq!((of(&latch, A), of(&latch, B)), ("resumed", "resumed"));
+}
+
+/// Who released and resumed last is read by the order it was done in, whatever the clock said.
+async fn the_last_release_is_the_last_made(ledger: &Ledger) {
+    let people = [("admin-1", "1 hour"), ("admin-2", "0")];
+    let mut latch = run(ledger).await;
+    for (sub, ahead) in people {
+        let by = person(sub, "Administrator");
+        latch.stop(StopScope::Fleet, LatchCause::Unknown, StoppedBy::unknown());
+        latch.release(None, by.clone()).unwrap();
+        latch.resume(by).unwrap();
+        assert!(eventually(async || latch.next_unkept().is_none()).await);
+        sqlx::query(
+            "UPDATE ledger.estop_latch SET released_at = released_at + $2::interval,
+                 resumed_at = resumed_at + $2::interval
+             WHERE released_sub = $1",
+        )
+        .bind(sub)
+        .bind(ahead)
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+        latch = restart(latch, ledger).await;
+    }
+    let state = latch.state();
+    assert_eq!(state.released.unwrap().by.sub, "admin-2");
+    assert_eq!(state.resumed.unwrap().by.sub, "admin-2");
 }
 
 /// A stop an earlier build kept is one of nobody known, in force or ended as that build left

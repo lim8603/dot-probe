@@ -289,6 +289,13 @@ export default function OperationsPanel({
     return (orderId: string) => byOrder.get(orderId) ?? null;
   }, [orders]);
 
+  // The same where the upstream changed it: an order that was stopped goes there once a person resumes it.
+  const changedDestinationOf = useMemo(() => {
+    const changed = orders.filter((o) => o.destination_changed_from);
+    const byOrder = new Map(changed.map((o) => [o.order_id, o.destination]));
+    return (orderId: string) => byOrder.get(orderId) ?? null;
+  }, [orders]);
+
   // Material for one-line timeline messages: "who" resolves through the roster's serial.
   const robotName = useMemo(() => {
     const names = new Map(allRobots.map((r) => [r.robotId, r.serialNumber]));
@@ -726,6 +733,7 @@ export default function OperationsPanel({
             onSettle={onSettleHeld ?? (() => Promise.resolve())}
             onRedirect={onRedirectHeld ?? (() => Promise.resolve())}
             destinationOf={destinationOf}
+            changedDestinationOf={changedDestinationOf}
             unreadable={unreadable ?? []}
             onSettleUnreadable={onSettleUnreadable ?? (() => Promise.resolve())}
             solutionId={solutionId}

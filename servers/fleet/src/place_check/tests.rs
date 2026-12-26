@@ -514,6 +514,41 @@ fn a_robot_that_says_it_stands_is_as_fast_as_its_places_show() {
     }
 }
 
+/// Reports held up on the way arrive in one moment, and one that sets off after it stood took
+/// that step since its last report, not since it came to stand: it goes no faster than it can,
+/// and no slower than it does.
+#[test]
+fn the_speed_of_a_step_is_read_over_the_time_it_took() {
+    let mut robot = Heard::standing_at(0.0);
+    let mut hears = |x: f64, after_s: f64| {
+        robot.at_s += after_s;
+        robot.said.at = Some((x, 0.0));
+        robot.hear().steps_mps
+    };
+    for step in 1..=3 {
+        hears(0.15 * f64::from(step), 1.0);
+    }
+    let in_a_bunch = hears(0.6, 0.001).expect("it says that it stands");
+    assert!(in_a_bunch <= 1.5, "{in_a_bunch}");
+    for _ in 0..60 {
+        hears(0.6, 1.0);
+    }
+    let sets_off = hears(1.4, 1.0).expect("its word is known for wrong");
+    assert!((sets_off - 0.8).abs() < 0.01, "{sets_off}");
+}
+
+/// The place of a robot that stands wanders by hours: that is no drive it keeps quiet about.
+#[test]
+fn a_standing_robot_whose_place_wanders_does_not_disagree_with_its_word() {
+    let mut robot = Heard::standing_at(0.0);
+    for wandered in 1..=6 {
+        for _ in 0..600 {
+            let placing = robot.says(0.11 * f64::from(wandered));
+            assert_eq!(placing.doubt, None, "{wandered}");
+        }
+    }
+}
+
 /// Its place not known, a robot is known to move by its own word: its speed where it says
 /// one, or else that it drives.
 #[test]

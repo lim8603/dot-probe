@@ -23,6 +23,8 @@ export interface SideFacts {
   fleet: FleetAnswer;
   /** The install's state as its host's agent last told it; `null` = not read. */
   install: SwInstance['state'] | null;
+  /** Whether its host starts the fleet on its own after a boot; `null` = not read. */
+  autostart: boolean | null;
 }
 
 export type PairFacts = Record<PairSide, SideFacts>;
@@ -49,6 +51,15 @@ const STANDBY: ReadonlySet<FleetRunStatus['phase']> = new Set(['standby', 'stand
 
 /** Install states in which no fleet runs; the server takes the same two for stopped. */
 const AT_REST: ReadonlySet<string> = new Set(['Stopped', 'CrashLoop']);
+
+/** Install states in which an ordinary stop does not reach the fleet: no agent answers, or the fleet does not. */
+const NOT_REACHED: ReadonlySet<string> = new Set(['Unreachable', 'Unresponsive']);
+
+/**
+ * Whether a step on this side's host cannot be carried out from here. Judged by the host's agent, which
+ * does the work, also where the fleet itself still answers at its own address.
+ */
+export const outOfReach = ({ install }: SideFacts): boolean => install !== null && NOT_REACHED.has(install);
 
 /** How a side's fleet stands, for its chip. A stopped install says so where the fleet cannot answer. */
 export type SideRole = 'active' | 'standby' | 'standbyManual' | 'stopped' | 'unknown';
@@ -131,7 +142,7 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
       steps: [
         { kind: 'stopStandby', sides: [rests], done: stopped(rests) },
         { kind: 'install', sides: [keeps], done: !awaits[keeps] },
-        { kind: 'leaveStopped', sides: [rests], done: false },
+        { kind: 'leaveStopped', sides: [rests], done: stopped(rests) && facts[rests].autostart === false },
       ],
     };
   }
@@ -160,7 +171,17 @@ export function rolloutOf(pair: FleetPair, facts: PairFacts): Rollout | null {
   };
 }
 
-/** Sides that were sent the saved settings and run on others: an agent too old does not pass them on. */
+/**
+ * With failover off, the stopped fleet that its host starts again after a boot: neither of the two
+ * would wait for the other, and both would drive the robots. `null` when there is none.
+ */
+export function restsOnAutostart(pair: FleetPair, facts: PairFacts): PairSide | null {
+  if (pair.settings?.ha !== 'off') return null;
+  const resting = SIDES.filter((side) => roleOf(facts[side]) === 'stopped');
+  return resting.length === 1 && facts[resting[0]].autostart === true ? resting[0] : null;
+}
+
+/** Sides that were sent the saved settings and run on others. */
 export function ignoredBy(pair: FleetPair, facts: PairFacts): PairSide[] {
   const saved = pair.settings;
   if (!saved) return [];
@@ -184,16 +205,38 @@ export function runsAsSaved(pair: FleetPair, facts: PairFacts): boolean {
   return on.length === 2;
 }
 
-/** The pair's other fleet that an install or a start was refused for, which has to stop first. */
+/** A fleet of a pair, by its host and its install. */
 export interface OtherFleet {
   host: string;
   installId: string;
 }
 
-/** Reads {@link OtherFleet} from a refusal; `null` for any other failure. */
-export function otherFleetOf(error: unknown): OtherFleet | null {
+/** The fleet that an install or a start was refused for, and what lets that go on. */
+export interface OtherFleetRefusal extends OtherFleet {
+  /** Host of the fleet that was to start. */
+  startHost: string;
+  /** The two are no pair any more. */
+  former: boolean;
+  /**
+   * - `stop`: it runs, and is stopped from here.
+   * - `confirm`: nobody can speak for it, and the server takes the word of a person who saw it stopped.
+   * - `answer`: nobody can speak for it, so a stop would not reach it either; its agent has to answer first.
+   */
+  remedy: 'stop' | 'confirm' | 'answer';
+}
+
+/** Reads {@link OtherFleetRefusal} from a refusal; `null` for any other failure. */
+export function otherFleetOf(error: unknown): OtherFleetRefusal | null {
   const problem = (error as Partial<ApiError> | null)?.problem;
   if (problem?.reason_code !== 'fleet_pair.other_running' && problem?.reason_code !== 'fleet_pair.other_unknown') return null;
-  const { other, other_install } = (problem.reason_params ?? {}) as Record<string, unknown>;
-  return typeof other === 'string' && typeof other_install === 'string' ? { host: other, installId: other_install } : null;
+  const { host, other, other_install, former, confirmable } = (problem.reason_params ?? {}) as Record<string, unknown>;
+  if (typeof host !== 'string' || typeof other !== 'string' || typeof other_install !== 'string') return null;
+  const running = problem.reason_code === 'fleet_pair.other_running';
+  return {
+    host: other,
+    installId: other_install,
+    startHost: host,
+    former: former === 'true',
+    remedy: running ? 'stop' : confirmable === 'true' ? 'confirm' : 'answer',
+  };
 }

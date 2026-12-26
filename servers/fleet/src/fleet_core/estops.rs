@@ -21,19 +21,28 @@ pub enum PauseEnds {
 pub(super) struct KeptStopped {
     /// The robots nothing may set going.
     robots: HashSet<Uuid>,
+    /// Those of them that a stop is known to be in force on, or released and not resumed.
+    stopped: HashSet<Uuid>,
     /// The stored stops are not read yet.
     pub(super) unread: bool,
 }
 
 impl FleetCore {
-    /// Lets nothing set the robots of `kept` going until this is called again; `unread` while
-    /// the fleet has not read its stored stops, and so does not know whom to name in a
-    /// handover.
-    pub fn keep_stopped(&mut self, kept: HashSet<Uuid>, unread: bool) {
+    /// Lets nothing set the robots of `kept` going until this is called again, nor any of
+    /// `stopped` drive past what it was let drive; `unread` while the fleet has not read its
+    /// stored stops, and so does not know whom to name in a handover. It keeps nobody from
+    /// driving on for that: every robot under way would stand each time a fleet starts.
+    pub fn keep_stopped(&mut self, kept: HashSet<Uuid>, stopped: HashSet<Uuid>, unread: bool) {
         self.kept_stopped = KeptStopped {
             robots: kept,
+            stopped,
             unread,
         };
+    }
+
+    /// Whether `robot` is let no further: the fleet stopped it, whatever it does about it.
+    pub(super) fn is_stopped(&self, robot: Uuid) -> bool {
+        self.kept_stopped.stopped.contains(&robot)
     }
 
     /// Whether nothing is to lift a pause `input`'s robot holds now: the fleet's emergency

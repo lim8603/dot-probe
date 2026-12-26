@@ -779,6 +779,106 @@ async fn a_run_that_ended_unclean_is_raised_on_the_next_boot() {
     assert!(probe_fleet_server::ledger::unclean_stop_alarm(previous.as_ref()).is_none());
 }
 
+/// Has the ledger refuse the record of run `epoch` once.
+async fn refuse_the_record_once(pool: &sqlx::PgPool, epoch: Uuid) {
+    let name = format!("refuses_{}", epoch.simple());
+    // A sequence goes on though the statement that drew from it fails.
+    for statement in [
+        format!("CREATE SEQUENCE ledger.{name}"),
+        format!(
+            "CREATE FUNCTION ledger.{name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+                 IF nextval('ledger.{name}') = 1 THEN RAISE EXCEPTION 'not now'; END IF;
+                 RETURN NEW; END $$"
+        ),
+        format!(
+            "CREATE TRIGGER {name} BEFORE INSERT ON ledger.fleet_runs FOR EACH ROW
+                 WHEN (NEW.epoch = '{epoch}') EXECUTE FUNCTION ledger.{name}()"
+        ),
+    ] {
+        sqlx::query(&statement).execute(pool).await.unwrap();
+    }
+}
+
+/// Whether run `epoch` is recorded and has noted that it is alive, within a few seconds;
+/// takes down what [`refuse_the_record_once`] put up.
+async fn is_recorded(pool: &sqlx::PgPool, epoch: Uuid) -> bool {
+    let mut alive = false;
+    for _ in 0..100 {
+        alive = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM ledger.fleet_runs
+                             WHERE epoch = $1 AND last_seen_at IS NOT NULL)",
+        )
+        .bind(epoch)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if alive {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let name = format!("refuses_{}", epoch.simple());
+    for statement in [
+        format!("DROP FUNCTION ledger.{name} CASCADE"),
+        format!("DROP SEQUENCE ledger.{name}"),
+    ] {
+        sqlx::query(&statement).execute(pool).await.unwrap();
+    }
+    alive
+}
+
+/// A run its ledger failed to record as it started is recorded all the same: without that no
+/// other fleet on the ledger would know that this one drives the robots.
+#[tokio::test]
+async fn a_run_the_ledger_refused_at_first_is_recorded_after_all() {
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+
+    // Started on a ledger it had reached.
+    let epoch = Uuid::new_v4();
+    refuse_the_record_once(&pool, epoch).await;
+    let previous = ledger_restore::record_run(&ledger, epoch).await;
+    assert!(is_recorded(&pool, epoch).await, "reached at boot");
+    let last = sqlx::query_scalar::<_, Uuid>(
+        "SELECT epoch FROM ledger.fleet_runs WHERE epoch <> $1 ORDER BY started_at DESC LIMIT 1",
+    );
+    let last = last.bind(epoch).fetch_optional(&pool).await.unwrap();
+    assert_eq!(previous.map(|run| run.epoch), last, "the run before it");
+
+    // Reached after it started.
+    let epoch = Uuid::new_v4();
+    refuse_the_record_once(&pool, epoch).await;
+    let (open, gate) = watch::channel(None);
+    let handle = spawn_fleet_loop(
+        runtime(8.0),
+        Duration::from_millis(50),
+        None,
+        None,
+        None,
+        None,
+    );
+    let restored = ledger_restore::restore_then_open(
+        watch::channel(Some(ledger.clone())).1,
+        open,
+        handle.commands.clone(),
+        QueuedHost::new("order-sim", HostSystem::Simulator),
+        epoch,
+    )
+    .await;
+    assert!(restored.is_some() && gate.borrow().is_some(), "it opens");
+    assert!(is_recorded(&pool, epoch).await, "reached late");
+    drop(handle);
+
+    // Its record failed for as long as the start waited for it.
+    let epoch = Uuid::new_v4();
+    refuse_the_record_once(&pool, epoch).await;
+    ledger.spawn_beat(epoch);
+    assert!(is_recorded(&pool, epoch).await, "by its beat");
+}
+
 /// A run notes the solution it serves, and the next boot reads it to ask for
 /// that solution's handover.
 #[tokio::test]

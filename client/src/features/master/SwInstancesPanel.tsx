@@ -63,7 +63,8 @@ import { formatDateTime } from '../../lib/dateFormat';
 import SwAutostartSection from './SwAutostartSection';
 import StopFleetDialog from './StopFleetDialog';
 import { pairedFleetOf, usePairedFleets } from './usePairedFleets';
-import { otherFleetOf, type OtherFleet } from '../settings/pairSettings';
+import { otherFleetOf, type OtherFleet, type OtherFleetRefusal } from '../settings/pairSettings';
+import OtherFleetSeenDialog from './OtherFleetSeenDialog';
 import {
   draftOf,
   draftOverride,
@@ -107,10 +108,33 @@ const DEFAULT_CONSOLE_PORT = 8081;
 
 /** Install form; "install package" and "update" open the same form differently. */
 interface InstallDraft {
+  /** The install it was opened on; hidden while another is picked, as it would go to that one's host. */
+  of: string;
   /** Whether the package is fixed. An update is a new version of this package, so it cannot switch packages. */
   lockedPackage: boolean;
   packageId: string;
   version: string;
+}
+
+/** One operation asked of an install. */
+interface Ask {
+  /** The install it was asked on. */
+  of: string;
+  path: string;
+  body?: object;
+  successText: string;
+  /** Whether it starts a fleet, and how. */
+  action?: 'start' | 'install';
+  onDone?: () => void;
+}
+
+/** What came of an operation, shown on the install it was asked on. */
+interface Notice {
+  of: string;
+  tone: 'success' | 'error';
+  text: string;
+  /** The other fleet of a pair it was refused for, with what to ask again and the words given so far. */
+  refused?: { other: OtherFleetRefusal; ask: Ask; confirmed: string[] };
 }
 
 /**
@@ -161,11 +185,16 @@ export default function SwInstancesPanel({
   const { organizations } = useOrganizations();
 
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string; other?: OtherFleet | null } | null>(null);
+  const [lastNotice, setNotice] = useState<Notice | null>(null);
+  const notice = lastNotice?.of === selectedId ? lastNotice : null;
+  const refused = notice?.refused;
   const [paired, readPairedAgain] = usePairedFleets();
   /** The fleet of a pair whose stop is being asked about. */
   const [stopping, setStopping] = useState<OtherFleet | null>(null);
-  const [install, setInstall] = useState<InstallDraft | null>(null);
+  /** Asking a person whether they saw the refusing fleet stopped. */
+  const [askingWord, setAskingWord] = useState(false);
+  const [installDraft, setInstall] = useState<InstallDraft | null>(null);
+  const install = installDraft?.of === selectedId ? installDraft : null;
   const [orgEdit, setOrgEdit] = useState<string | null>(null);
   const [restartEdit, setRestartEdit] = useState<SwRestartPolicy | null>(null);
   const [addrEdit, setAddrEdit] = useState<InstallAddresses | null>(null);
@@ -261,22 +290,27 @@ export default function SwInstancesPanel({
    * The success text arrives already translated: passing a key would bypass the typed i18n key
    * check and let a typo survive until runtime.
    *
-   * A refusal because the pair's other fleet has to stop first carries that fleet, so its stop is
-   * offered beside the words.
+   * A refusal for the pair's other fleet carries that fleet, so the way on is offered beside the
+   * words. `confirmed` names the fleets a person saw stopped: the server asks for one at a time, so
+   * each is added to those before it, and an operation pressed anew begins with none.
    */
   const run = useCallback(
-    (path: string, body: unknown, successText: string, onDone?: () => void) => {
+    (ask: Ask, confirmed: string[] = []) => {
+      const { of } = ask;
       setBusy(true);
       setNotice(null);
       void apiClient
-        .post<SwInstance>(path, body)
+        .post<SwInstance>(ask.path, confirmed.length > 0 ? { ...ask.body, confirmed_stopped: confirmed } : ask.body)
         .then(() => {
-          setNotice({ tone: 'success', text: successText });
-          onDone?.();
+          setNotice({ of, tone: 'success', text: ask.successText });
+          ask.onDone?.();
           refresh();
           readPairedAgain();
         })
-        .catch((e: Error) => setNotice({ tone: 'error', text: e.message, other: otherFleetOf(e) }))
+        .catch((e: Error) => {
+          const other = otherFleetOf(e);
+          setNotice({ of, tone: 'error', text: e.message, refused: other ? { other, ask, confirmed } : undefined });
+        })
         .finally(() => setBusy(false));
     },
     [refresh, readPairedAgain],
@@ -318,7 +352,7 @@ export default function SwInstancesPanel({
       const next = draftOverride(autostartEdit, autostartShown.detail.package);
       if (next && overrideChanged(autostartShown.detail.overrides, next)) {
         await apiClient.put<InstallAutostart>(`/sw-instances/${selected.id}/autostart`, next);
-        setNotice({ tone: 'success', text: t('software.autostart.saved', { host: selected.host_name }) });
+        setNotice({ of: selected.id, tone: 'success', text: t('software.autostart.saved', { host: selected.host_name }) });
       }
     }
   }
@@ -479,7 +513,13 @@ export default function SwInstancesPanel({
       Stop: t('software.ops.requested.Stop'),
       Restart: t('software.ops.requested.Restart'),
     }[verb];
-    run(`/sw-instances/${selected.id}/control`, { verb }, accepted);
+    run({
+      of: selected.id,
+      path: `/sw-instances/${selected.id}/control`,
+      body: { verb },
+      successText: accepted,
+      action: verb === 'Start' ? 'start' : undefined,
+    });
   }
 
   /**
@@ -589,7 +629,7 @@ export default function SwInstancesPanel({
                             refresh();
                             setAutostartTick((n) => n + 1);
                           })
-                          .catch((e: Error) => setNotice({ tone: 'error', text: e.message }))
+                          .catch((e: Error) => setNotice({ of: selected.id, tone: 'error', text: e.message }))
                           .finally(() => setBusy(false));
                       }}
                       saving={busy}
@@ -735,20 +775,51 @@ export default function SwInstancesPanel({
                     onClose={() => setNotice(null)}
                   >
                     {notice.text}
-                    {notice.other && canOperate && (
+                    {refused?.other.former && (
+                      <Box sx={{ mt: 1 }}>
+                        {t('fleetPairs.installing.former', { host: refused.other.startHost, other: refused.other.host })}
+                      </Box>
+                    )}
+                    {refused?.other.remedy === 'stop' && canOperate && (
                       <Box sx={{ mt: 1 }}>
                         <Button
                           size="small"
                           variant="outlined"
                           color="inherit"
                           data-stop-other-fleet
-                          onClick={() => setStopping(notice.other ?? null)}
+                          onClick={() => setStopping(refused.other)}
                         >
-                          {t('fleetPairs.installing.stopOther', { other: notice.other.host })}
+                          {t('fleetPairs.installing.stopOther', { other: refused.other.host })}
+                        </Button>
+                      </Box>
+                    )}
+                    {refused?.other.remedy === 'confirm' && refused.ask.action && canOperate && (
+                      <Box sx={{ mt: 1 }}>
+                        <Box sx={{ mb: 1 }}>{t('fleetPairs.installing.orSeen', { other: refused.other.host })}</Box>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="inherit"
+                          data-other-fleet-seen
+                          disabled={busy}
+                          onClick={() => setAskingWord(true)}
+                        >
+                          {t(`fleetPairs.installing.seen.${refused.ask.action}`)}
                         </Button>
                       </Box>
                     )}
                   </Alert>
+                )}
+                {askingWord && refused?.ask.action && (
+                  <OtherFleetSeenDialog
+                    other={refused.other}
+                    action={refused.ask.action}
+                    onConfirm={() => {
+                      setAskingWord(false);
+                      run(refused.ask, [...refused.confirmed, refused.other.installId]);
+                    }}
+                    onClose={() => setAskingWord(false)}
+                  />
                 )}
 
                 {autostartShown && (
@@ -785,17 +856,17 @@ export default function SwInstancesPanel({
                     t('software.ops.observe'),
                     gate.observe,
                     () =>
-                      run(
-                        `/sw-instances/${selected.id}/observe`,
-                        undefined,
-                        t('software.ops.observed'),
-                      ),
+                      run({
+                        of: selected.id,
+                        path: `/sw-instances/${selected.id}/observe`,
+                        successText: t('software.ops.observed'),
+                      }),
                     // On a row nobody has observed, observing is the first step.
                     state === 'Unknown' ? 'primary' : 'inherit',
                   )}
                   {isAgentRow &&
                     opButton('install', t('software.ops.install'), gate.install, () =>
-                      setInstall({ lockedPackage: false, packageId: '', version: '' }),
+                      setInstall({ of: selected.id, lockedPackage: false, packageId: '', version: '' }),
                     )}
                   {opButton(
                     'start',
@@ -814,6 +885,7 @@ export default function SwInstancesPanel({
                   })}
                   {opButton('update', t('software.ops.update'), gate.update, () =>
                     setInstall({
+                      of: selected.id,
                       lockedPackage: true,
                       packageId: selected.package_id,
                       version: '',
@@ -866,11 +938,12 @@ export default function SwInstancesPanel({
                       variant="contained"
                       onClick={() => {
                         setConfirmKill(false);
-                        run(
-                          `/sw-instances/${selected.id}/force-stop`,
-                          {},
-                          t('software.ops.killed'),
-                        );
+                        run({
+                          of: selected.id,
+                          path: `/sw-instances/${selected.id}/force-stop`,
+                          body: {},
+                          successText: t('software.ops.killed'),
+                        });
                       }}
                     >
                       {t('software.ops.killConfirmGo')}
@@ -884,6 +957,7 @@ export default function SwInstancesPanel({
                     installId={stopping.installId}
                     onStopped={() => {
                       setNotice({
+                        of: selected.id,
                         tone: 'success',
                         text:
                           stopping.installId === selected.id
@@ -937,13 +1011,15 @@ export default function SwInstancesPanel({
                         variant="contained"
                         disabled={!install.packageId || !install.version || busy}
                         onClick={() => {
-                          run(
-                            `/sw-instances/${selected.id}/install`,
-                            { package_id: install.packageId, version: install.version },
-                            t('software.ops.installed'),
+                          run({
+                            of: selected.id,
+                            path: `/sw-instances/${selected.id}/install`,
+                            body: { package_id: install.packageId, version: install.version },
+                            successText: t('software.ops.installed'),
+                            action: 'install',
                             // A refused one keeps its form: it is pressed again once the other fleet stops.
-                            () => setInstall(null),
-                          );
+                            onDone: () => setInstall((open) => (open?.of === selected.id ? null : open)),
+                          });
                         }}
                       >
                         {t('software.ops.installGo')}

@@ -227,8 +227,8 @@ pub async fn save_if_absent<T: Serialize + DeserializeOwned>(
 /// Once the fleet's database is reached, applies the saved settings over what
 /// this run started with. Retention never saved before is written from this
 /// host's value (its file or env seed), so the pair shares it from then on.
-/// Until retention is known nothing is pruned; a restore that could not read it,
-/// or the offline threshold, tries again.
+/// Until retention is known nothing is pruned; a restore that could not read all
+/// of them tries again.
 ///
 /// Must be called inside a Tokio runtime. Without a ledger nothing is saved and
 /// the run keeps its defaults.
@@ -263,11 +263,17 @@ pub fn spawn_restore(
                 Err(_) => return,
             },
         };
-        restore_sw_update(&ledger, &sw_update).await;
-        restore_drive_stall(&ledger, &drive_stall).await;
-        restore_layout_rollout(&ledger, &layout_rollout).await;
-        restore_clock_tolerance(&ledger, &clock_tolerance).await;
-        while !restore(&ledger, &comms, retention.as_deref()).await {
+        loop {
+            let read = [
+                restore_sw_update(&ledger, &sw_update).await,
+                restore_drive_stall(&ledger, &drive_stall).await,
+                restore_layout_rollout(&ledger, &layout_rollout).await,
+                restore_clock_tolerance(&ledger, &clock_tolerance).await,
+                restore(&ledger, &comms, retention.as_deref()).await,
+            ];
+            if read.iter().all(|read| *read) {
+                return;
+            }
             tokio::time::sleep(RESTORE_RETRY).await;
         }
     });
@@ -275,7 +281,8 @@ pub fn spawn_restore(
 
 /// Applies the saved software-update time limit. One that cannot be read leaves
 /// the run on the value it has: the limit only decides when an alarm stands.
-pub async fn restore_sw_update(ledger: &Ledger, sw_update: &SwUpdateConfig) {
+/// Returns whether it was read; `false` = to be asked for again.
+pub async fn restore_sw_update(ledger: &Ledger, sw_update: &SwUpdateConfig) -> bool {
     let _writes = write_lock().await;
     match load::<StoredSwUpdate>(ledger, SW_UPDATE).await {
         Ok(Some(saved)) => {
@@ -284,16 +291,21 @@ pub async fn restore_sw_update(ledger: &Ledger, sw_update: &SwUpdateConfig) {
             }
         }
         Ok(None) => {}
-        Err(e) => tracing::warn!(
-            "fleet settings: software-update time limit unread ({e}); judging by {} min",
-            sw_update.timeout_mins()
-        ),
+        Err(e) => {
+            tracing::warn!(
+                "fleet settings: software-update time limit unread ({e}); judging by {} min",
+                sw_update.timeout_mins()
+            );
+            return false;
+        }
     }
+    true
 }
 
 /// Applies the saved drive-stall limit. One that cannot be read leaves the run
-/// on the value it has: the limit only decides when an alarm stands.
-pub async fn restore_drive_stall(ledger: &Ledger, drive_stall: &DriveStallConfig) {
+/// on the value it has: the limit only decides when an alarm stands. Returns
+/// whether it was read; `false` = to be asked for again.
+pub async fn restore_drive_stall(ledger: &Ledger, drive_stall: &DriveStallConfig) -> bool {
     let _writes = write_lock().await;
     match load::<StoredDriveStall>(ledger, DRIVE_STALL).await {
         Ok(Some(saved)) => {
@@ -302,16 +314,21 @@ pub async fn restore_drive_stall(ledger: &Ledger, drive_stall: &DriveStallConfig
             }
         }
         Ok(None) => {}
-        Err(e) => tracing::warn!(
-            "fleet settings: drive-stall limit unread ({e}); judging by {} s",
-            drive_stall.timeout_s()
-        ),
+        Err(e) => {
+            tracing::warn!(
+                "fleet settings: drive-stall limit unread ({e}); judging by {} s",
+                drive_stall.timeout_s()
+            );
+            return false;
+        }
     }
+    true
 }
 
 /// Applies the saved layout rollout. One that cannot be read leaves the run on
 /// the values it has: they only pace the fetches and bound the swap's wait.
-pub async fn restore_layout_rollout(ledger: &Ledger, layout_rollout: &LayoutRolloutConfig) {
+/// Returns whether it was read; `false` = to be asked for again.
+pub async fn restore_layout_rollout(ledger: &Ledger, layout_rollout: &LayoutRolloutConfig) -> bool {
     let _writes = write_lock().await;
     match load::<StoredLayoutRollout>(ledger, LAYOUT_ROLLOUT).await {
         Ok(Some(saved)) => {
@@ -320,17 +337,25 @@ pub async fn restore_layout_rollout(ledger: &Ledger, layout_rollout: &LayoutRoll
             }
         }
         Ok(None) => {}
-        Err(e) => tracing::warn!(
-            "fleet settings: layout rollout unread ({e}); {} at once, waiting {} s",
-            layout_rollout.fetches_at_once(),
-            layout_rollout.take_limit_s()
-        ),
+        Err(e) => {
+            tracing::warn!(
+                "fleet settings: layout rollout unread ({e}); {} at once, waiting {} s",
+                layout_rollout.fetches_at_once(),
+                layout_rollout.take_limit_s()
+            );
+            return false;
+        }
     }
+    true
 }
 
 /// Applies the saved robot clock thresholds. Ones that cannot be read leave the
-/// run on the values it has.
-pub async fn restore_clock_tolerance(ledger: &Ledger, clock_tolerance: &ClockToleranceConfig) {
+/// run on the values it has. Returns whether they were read; `false` = to be
+/// asked for again.
+pub async fn restore_clock_tolerance(
+    ledger: &Ledger,
+    clock_tolerance: &ClockToleranceConfig,
+) -> bool {
     let _writes = write_lock().await;
     match load::<StoredClockTolerance>(ledger, CLOCK_TOLERANCE).await {
         Ok(Some(saved)) => {
@@ -346,8 +371,10 @@ pub async fn restore_clock_tolerance(ledger: &Ledger, clock_tolerance: &ClockTol
                 tolerance.warn_ms,
                 tolerance.error_ms
             );
+            return false;
         }
     }
+    true
 }
 
 /// Applies the saved settings, seeding retention when it was never saved.

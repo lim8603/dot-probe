@@ -2,6 +2,7 @@
 //! charger over to another robot.
 
 use crate::order::OrderPriority;
+use crate::place_check::off;
 use probe_fleet_interface::policy::UrgentRelease;
 
 use super::dispatch::Unsent;
@@ -525,24 +526,49 @@ impl FleetCore {
     /// was not heard to charge would stand there with no work, and nobody told why, until
     /// the charge is given up for not rising.
     fn left_its_charger(&mut self, input: &RobotInput) -> bool {
-        let Some(cycle) = self.charge_assignments.get_mut(&input.robot_id) else {
+        let Some(cycle) = self.charge_assignments.get(&input.robot_id) else {
             return false;
         };
         let there = matches!(cycle.stage, ChargeStage::Docking | ChargeStage::Charging);
         let Some(at) = input.place_now().filter(|_| there) else {
             return false;
         };
-        if input.reported_executing == Some(cycle.charge_task) {
-            // It may have driven in to the charger's contacts since it was asked.
-            cycle.docked_at = Some(at);
+        let charges = input.reported_executing == Some(cycle.charge_task);
+        let left = !charges
+            && match cycle.docked_at {
+                Some((x, y)) => (at.0 - x).hypot(at.1 - y) > LEFT_CHARGER_M,
+                // Not seen there by this fleet run: it may have been moved since it arrived.
+                None => !self.is_at_charger(cycle, at),
+            };
+        let Some(cycle) = self.charge_assignments.get_mut(&input.robot_id) else {
             return false;
+        };
+        // It may have driven in to the charger's contacts since it was asked.
+        if charges || cycle.docked_at.is_none() && !left {
+            cycle.docked_at = Some(at);
         }
-        let (x, y) = *cycle.docked_at.get_or_insert(at);
-        let left = (at.0 - x).hypot(at.1 - y) > LEFT_CHARGER_M;
         if left {
             tracing::info!(robot = %input.robot_id, charger = %cycle.charger, "the robot is no longer at the charger it was to charge at: the charger is let go, and the robot sent again");
         }
         left
+    }
+
+    /// Whether `at` is where a robot stands that is to charge by `cycle`: at the charger, or
+    /// in its dock from the entry node on, where one is asked that drives in to the contacts
+    /// itself.
+    fn is_at_charger(&self, cycle: &ChargeAssignment, at: (f64, f64)) -> bool {
+        let world = self.world.as_ref();
+        let dock = world.zip(cycle.dock_node.as_deref());
+        let place = |node: &str| {
+            let node = world?.drawn().get_node(node)?;
+            Some((node.position.x, node.position.y))
+        };
+        let stand = dock.and_then(|(_, node)| place(node));
+        let stand = stand.unwrap_or(cycle.dock_xy);
+        let entry = dock.and_then(|(world, node)| world.dock_entry(node));
+        let way_in = off(at, entry.and_then(place).unwrap_or(stand), stand);
+        way_in <= LEFT_CHARGER_M
+            || dock.is_some_and(|(world, node)| world.reached(node, at.0, at.1))
     }
 
     /// Opens a charge cycle for `input`'s robot at `charger`, reserved for it

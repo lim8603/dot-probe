@@ -1469,7 +1469,8 @@ pub struct ServiceNote {
 type PreviousRunRow = (Uuid, String, String, bool, Option<String>, String, i64);
 
 impl Ledger {
-    /// Record the start of run `epoch` on `host` and return the run before it.
+    /// Record the start of run `epoch` on `host` and return the run before it. Recorded
+    /// already, as after an answer that got lost, it stays as it is.
     ///
     /// # Errors
     ///
@@ -1486,16 +1487,20 @@ impl Ledger {
                     serving_solution, version, \
                     (extract(epoch FROM now() - coalesce(stopped_at, last_seen_at, started_at)) \
                         * 1000)::bigint \
-               FROM ledger.fleet_runs ORDER BY started_at DESC LIMIT 1",
+               FROM ledger.fleet_runs WHERE epoch <> $1 ORDER BY started_at DESC LIMIT 1",
         )
+        .bind(epoch)
         .fetch_optional(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO ledger.fleet_runs (epoch, host, version) VALUES ($1, $2, $3)")
-            .bind(epoch)
-            .bind(host)
-            .bind(version)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO ledger.fleet_runs (epoch, host, version) VALUES ($1, $2, $3) \
+             ON CONFLICT (epoch) DO NOTHING",
+        )
+        .bind(epoch)
+        .bind(host)
+        .bind(version)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(previous.map(
             |(epoch, host, started_at, clean, serving_solution, version, idle_ms)| PreviousRun {
@@ -1567,17 +1572,18 @@ impl Ledger {
         restart_quarantine(last.as_deref())
     }
 
-    /// Note on run `epoch`'s record that it is alive now.
+    /// Note on run `epoch`'s record that it is alive now. Returns whether there was a record.
     ///
     /// # Errors
     ///
     /// Any database error.
-    pub async fn beat(&self, epoch: Uuid) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE ledger.fleet_runs SET last_seen_at = now() WHERE epoch = $1")
-            .bind(epoch)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    pub async fn beat(&self, epoch: Uuid) -> Result<bool, sqlx::Error> {
+        let noted =
+            sqlx::query("UPDATE ledger.fleet_runs SET last_seen_at = now() WHERE epoch = $1")
+                .bind(epoch)
+                .execute(&self.pool)
+                .await?;
+        Ok(noted.rows_affected() > 0)
     }
 
     /// Of the runs beside `epoch` that did not end, the one that noted itself last.
@@ -1601,14 +1607,26 @@ impl Ledger {
         }))
     }
 
-    /// Note every [`RUN_BEAT`] that run `epoch` is alive, for as long as the process lives.
+    /// Note every [`RUN_BEAT`] that run `epoch` is alive, for as long as the process lives. A
+    /// run with no record gets one: another fleet on this ledger knows of this one by it alone.
     ///
     /// Must be called inside a Tokio runtime.
     pub fn spawn_beat(&self, epoch: Uuid) {
         let ledger = self.clone();
+        let host = host_name();
         tokio::spawn(async move {
             loop {
-                if let Err(e) = ledger.beat(epoch).await {
+                let noted = match ledger.beat(epoch).await {
+                    Ok(false) => {
+                        let begun = ledger.begin_run(epoch, &host, env!("CARGO_PKG_VERSION"));
+                        match begun.await {
+                            Ok(_) => ledger.beat(epoch).await.map(drop),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    noted => noted.map(drop),
+                };
+                if let Err(e) = noted {
                     tracing::debug!("order ledger: the run's beat was not noted: {e}");
                 }
                 tokio::time::sleep(RUN_BEAT).await;

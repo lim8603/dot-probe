@@ -363,6 +363,8 @@ pub async fn wait_for_lease(
         {
             on_event(StandbyEvent::Compat(compat));
             last_compat = Some(compat);
+            // What was said before it is taken back: a refused write is told anew.
+            told_read_only = false;
         }
         let readable = matches!(compat, Ok(Compat::Readable));
         match ledger.lease_holder().await {
@@ -428,6 +430,7 @@ pub async fn wait_for_lease(
                 if readable {
                     on_event(StandbyEvent::Compat(Compat::Readable));
                     last_compat = Some(Compat::Readable);
+                    told_read_only = false;
                 } else {
                     last_compat = None;
                 }

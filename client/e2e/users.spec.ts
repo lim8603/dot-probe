@@ -275,6 +275,31 @@ test('an activity history that cannot be read says why, and does not read as emp
   await expect(activity.getByText('해당 구분의 이력이 없습니다')).toHaveCount(0);
 });
 
+test('an activity history names what was done to fleets, software and settings, and to what', async ({ page }) => {
+  const row = (id: number, action: string, target_type: string, target_id: string, detail: object) => ({
+    id, kind: 'action', action, target_type, target_id, detail, created_at: '2026-12-26T10:00:00Z',
+  });
+  const items = [
+    row(2, 'sw_instance.other_seen_stopped', 'sw_instance', '1234abcd-0000-4000-8000-000000000001', {
+      action: 'start', host: 'fleet-1a', other: 'fleet-1b', other_install: 'b',
+    }),
+    row(1, 'setting.set', 'setting', '00000000-0000-0000-0000-000000000000', { key: 'e2e_key', before: 1, after: 2 }),
+  ];
+  await page.route('**/api/v1/users/*/activities?*', (route) =>
+    route.fulfill({ json: { items, page: 0, page_size: 20, total: items.length } }),
+  );
+  await page.goto('/master/users');
+  await searchUsername(page, ADMIN_USER);
+  await rowByName(page, ADMIN_USER).getByRole('gridcell', { name: ADMIN_USER, exact: true }).click();
+  const activity = page.getByTestId('user-activity');
+  const word = activity.getByRole('row').filter({ hasText: '상대 관제가 멈춘 것을 확인함' });
+  await expect(word).toContainText('설치본 · 1234abcd · host=fleet-1a · other=fleet-1b');
+  const setting = activity.getByRole('row').filter({ hasText: '설정 변경' });
+  await expect(setting).toContainText('key=e2e_key');
+  // A setting is known by its key: its id says nothing.
+  await expect(setting).not.toContainText('00000000');
+});
+
 test('you cannot lock your own account: the button is disabled', async ({ page }) => {
   await page.goto('/master/users');
   await searchUsername(page, ADMIN_USER);

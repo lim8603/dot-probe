@@ -405,7 +405,7 @@
       "empty": "해당 구분의 이력이 없습니다",
       "loadFailed": "활동 이력을 불러오지 못했습니다: {{detail}}",
       "more": "더 보기 ({{shown}} / {{total}})",
-      "targets": { "user": "사용자", "solution": "솔루션", "map": "배경", "work_instruction": "작업지시서", "simulation_job": "시뮬레이션 잡", "simulation_reservation": "시뮬레이션 예약" },
+      "targets": { "user": "사용자", "solution": "솔루션", "map": "배경", "work_instruction": "작업지시서", "simulation_job": "시뮬레이션 잡", "simulation_reservation": "시뮬레이션 예약", "sw_instance": "설치본", "sw_package": "패키지", "sw_update_signal": "업데이트", "setting": "설정", "fleet_pair": "관제 짝", "robot_model": "로봇 모델", "robot_instance": "로봇" },
       "actions": {
         "auth_login": "로그인",
         "auth_login_failed": "로그인 실패",
@@ -430,7 +430,22 @@
         "simulation_job_deactivate": "시뮬레이션 잡 비활성",
         "simulation_reservation_create": "시뮬레이션 예약 생성",
         "simulation_reservation_update": "시뮬레이션 예약 수정",
-        "simulation_reservation_delete": "시뮬레이션 예약 삭제"
+        "simulation_reservation_delete": "시뮬레이션 예약 삭제",
+        "sw_instance_other_seen_stopped": "상대 관제가 멈춘 것을 확인함",
+        "sw_instance_autostart_set": "설치본 자동 시작 변경",
+        "sw_package_autostart_set": "패키지 자동 시작 변경",
+        "sw_update_signal_retry": "업데이트 다시 설치",
+        "sw_update_signal_cancel": "업데이트 취소",
+        "setting_set": "설정 변경",
+        "fleet_pair_settings": "이중화 설정 저장",
+        "robot_model_robot_settings": "로봇 모델 설정 변경",
+        "robot_counters_replace_part": "로봇 부품 교체 기록",
+        "robot_counters_set_baseline": "로봇 누적값 기준 입력",
+        "robot_counters_restore": "로봇 누적값 복원",
+        "solution_stop_fleet_unanswered": "솔루션 정지 · 관제 응답 없음",
+        "solution_stop_confirmed_without_fleet": "관제 응답 없이 솔루션 정지 확정",
+        "solution_override_set": "관제 객체 끄기 · 켜기",
+        "solution_override_clear": "관제 객체 설계값으로 되돌림"
       }
     },
     "rbac": {
@@ -1900,7 +1915,7 @@
       "remove": {
         "title": "로봇 배정에서 빼기",
         "place": "빠진 로봇과 통신이 끊기면 관제는 그 자리가 비었다고 보고 다른 로봇을 보냅니다.",
-        "orders": "하던 주문은 따로 취소해야 그 로봇이 쓰던 길이 풀립니다.",
+        "orders": "하던 주문을 끝내야 그 로봇이 쓰던 길이 풀립니다. 운반물을 실은 주문은 「예외 대기」에서 정리하고, 나머지 주문은 취소하세요.",
         "check": "위 로봇을 현장에서 치웠습니다",
         "checkFirst": "로봇을 현장에서 치웠는지 먼저 확인하세요",
         "submit": "빼고 저장"
@@ -2167,7 +2182,11 @@
         "solution.promote": "승격 (라이브 전환)",
         "solution.retire": "라이브 해제 (전환됨)",
         "solution.clone": "복사 생성",
-        "solution.fleet_released": "관제 풀림 (라이브 관제)"
+        "solution.fleet_released": "관제 풀림 (라이브 관제)",
+        "solution.stop.fleet_unanswered": "정지 · 관제 응답 없음",
+        "solution.stop.confirmed_without_fleet": "관제 응답 없이 정지 확정",
+        "solution.override.set": "관제 객체 끄기 · 켜기",
+        "solution.override.clear": "관제 객체 설계값으로 되돌림"
       }
     },
     "repin": {
@@ -3375,10 +3394,12 @@
       "later": "저장해도 도는 관제는 바뀌지 않습니다. 두 호스트에 관제를 설치할 때 적용됩니다.",
       "neverLine": "저장한 적이 없어, 두 관제는 각 호스트의 설정 파일대로 돕니다.",
       "applied": "두 관제가 저장한 값으로 돌고 있습니다.",
-      "appliedOff": "저장한 값대로 관제 하나만 돌고 있습니다. 다른 쪽은 정지한 채로 두세요.",
+      "appliedOff": "저장한 값대로 관제 하나만 돌고 있습니다. 다른 쪽은 정지한 채로, 자동 시작도 끈 채로 두세요.",
       "untold": "답하지 않는 관제가 있어, 저장한 값으로 도는지 확인하지 못했습니다.",
-      "ignored": "설치는 끝났지만 {{hosts}}의 관제가 저장한 값과 다르게 돕니다. 그 호스트의 에이전트가 옛 버전이면 값을 넘기지 못합니다 — 에이전트를 새 버전으로 올린 뒤 관제를 다시 설치하세요.",
-      "bothActive": "두 관제가 모두 활성이라고 답합니다. 둘이 함께 로봇을 몰 수 있습니다 — 둘 중 하나를 정지하세요."
+      "ignored": "설치는 끝났지만 {{hosts}}의 관제가 저장한 값과 다르게 돕니다. 관제를 다시 설치하세요. 그래도 다르면 그 호스트의 에이전트가 옛 버전인지, 에이전트를 거치지 않고 띄운 관제가 있는지 확인하세요.",
+      "bothActive": "두 관제가 모두 활성이라고 답합니다. 둘이 함께 로봇을 몰 수 있습니다 — 둘 중 하나를 정지하세요.",
+      "restsOnAutostart": "{{host}}의 자동 시작이 켜져 있습니다. 그 호스트가 다시 켜지면 정지해 둔 관제도 저절로 돌아, 두 관제가 함께 로봇을 몹니다 — 자동 시작을 끄세요.",
+      "autostartGo": "자동 시작 설정"
     },
     "rollout": {
       "title": "저장한 값이 아직 적용되지 않았습니다",
@@ -3392,11 +3413,13 @@
       "stopStandbyUntold": "대기 관제 정지",
       "install": "{{hosts}}에 관제 설치",
       "installUntold": "활성 관제의 호스트에 관제 설치",
-      "leaveStopped": "{{hosts}}의 관제는 정지한 채로 두기",
-      "leaveStoppedUntold": "정지한 대기 관제는 그대로 두기",
+      "leaveStopped": "{{hosts}}의 관제는 정지한 채로 두고 자동 시작도 끄기",
+      "leaveStoppedUntold": "정지한 대기 관제는 그대로 두고 자동 시작도 끄기",
       "done": "끝남",
       "stopGo": "{{host}} 정지",
-      "installGo": "설치 화면"
+      "installGo": "설치 화면",
+      "unreached": "{{host}}의 에이전트가 답하지 않습니다. 그 호스트와 연결을 살린 뒤 이어서 하세요.",
+      "unresponsive": "{{host}}의 관제가 돌고 있지만 응답하지 않아 여기서는 정지할 수 없습니다. 설치 화면에서 상태를 확인하세요."
     },
     "stop": {
       "title": "{{host}}의 관제 정지",
@@ -3407,7 +3430,13 @@
       "restarts": "설치하면 {{host}}의 관제를 다시 켭니다. 정지해 둔 관제도 켜집니다.",
       "carries": "저장한 이중화 설정이 함께 적용됩니다. 지금 버전을 다시 골라도 됩니다.",
       "stopOther": "{{other}}의 관제 정지",
-      "stopped": "{{other}}의 관제를 정지했습니다. 이제 다시 시도하세요."
+      "stopped": "{{other}}의 관제를 정지했습니다. 이제 다시 시도하세요.",
+      "former": "{{other}}의 관제와는 짝이 풀렸지만, 같은 짝이던 둘이 함께 돌면 같은 로봇을 몰 수 있습니다. 이제 서로 상관없는 관제면 {{host}}의 관제 설치본을 지우고 다시 등록하세요.",
+      "orSeen": "{{other}}의 호스트를 살릴 수 없으면, 그곳에서 관제가 멈춘 것을 직접 확인한 뒤 이어 갈 수 있습니다.",
+      "seen": {
+        "start": "멈춘 것을 확인하고 기동",
+        "install": "멈춘 것을 확인하고 설치"
+      }
     },
     "add": {
       "title": "관제 짝 추가",
@@ -3425,7 +3454,18 @@
     "deleteRefused": "그사이 이 짝을 쓰기 시작했습니다 — 목록을 다시 읽었습니다",
     "gone": "그사이 이 짝이 지워졌습니다 — 목록을 다시 읽었습니다",
     "maskRefusedAway": "「{{name}}」 짝의 DB 저장이 거절되었습니다 — 가려진 비밀번호(***)로는 저장할 수 없습니다. 그 짝을 다시 편집해 비밀번호를 입력하세요",
-    "changedAway": "「{{name}}」 짝의 DB 저장이 거절되었습니다 — 그사이 다른 곳에서 설정이 바뀌었습니다. 그 짝을 다시 편집해 확인하세요"
+    "changedAway": "「{{name}}」 짝의 DB 저장이 거절되었습니다 — 그사이 다른 곳에서 설정이 바뀌었습니다. 그 짝을 다시 편집해 확인하세요",
+    "seen": {
+      "title": {
+        "start": "{{host}}의 관제 기동",
+        "install": "{{host}}에 관제 설치"
+      },
+      "risk": "{{other}}의 관제가 아직 돌고 있으면 두 관제가 함께 로봇을 몹니다. 그 호스트에서 관제가 멈춘 것을 직접 확인하세요.",
+      "autostart": "{{other}}의 관제에 자동 시작이 켜져 있으면, 그 호스트가 다시 켜질 때 관제도 저절로 돌아 둘이 함께 몹니다. 자동 시작을 끄세요. 끈 값은 그 호스트의 에이전트가 다시 답해야 전해지므로, 호스트를 다시 켤 때 관제가 돌지 않는지도 확인하세요.",
+      "check": "{{other}}의 관제가 멈춘 것을 그 호스트에서 확인했습니다",
+      "checkFirst": "멈춘 것을 확인했다고 표시해야 이어 갈 수 있습니다",
+      "onRecord": "확인한 사람이 이력에 남습니다"
+    }
   },
   "guide": {
     "title": "페이지 안내",
@@ -3746,7 +3786,7 @@
           },
           "settings": {
             "title": "이중화 설정",
-            "body": "저장한 값은 다음에 관제를 설치할 때 그 호스트에 실려 간다. 그래서 저장한 값과 도는 값을 나란히 보이고, 다르면 바꾸는 값에 맞는 순서를 보인다. 도는 값은 각 관제에 직접 물은 답이고, 답하지 않으면 모름이다. 자동 전환을 켜고 끄거나 DB 배치를 바꿀 때는 두 관제가 함께 로봇을 몰지 않도록 먼저 정지해야 하고, 그러지 않으면 설치가 거절된다."
+            "body": "저장한 값은 다음에 관제를 설치할 때 그 호스트에 실려 간다. 그래서 저장한 값과 도는 값을 나란히 보이고, 다르면 바꾸는 값에 맞는 순서를 보인다. 도는 값은 각 관제에 직접 물은 답이고, 답하지 않으면 모름이다. 자동 전환을 켜고 끄거나 DB 배치를 바꿀 때는 두 관제가 함께 로봇을 몰지 않도록 먼저 정지해야 하고, 그러지 않으면 설치가 거절된다. 상대 관제가 멈췄는지 아무도 답하지 못하면 그 에이전트가 답할 때까지 시작도 거절된다. 자동 전환을 끈 짝과 이미 푼 짝에서는, 그 호스트에서 멈춘 것을 직접 확인한 사람이 확인을 남기고 이어 갈 수 있다."
           },
           "s3": {
             "title": "지우기",
@@ -3998,7 +4038,7 @@
       "settings_refused": "넘겨받기까지의 시간은 {{min}}초에서 {{max}}초 사이로 정하세요",
       "no_installs": "이 짝에는 관제 설치본이 없어 설정을 보낼 곳이 없습니다 — 솔루션에서 관제 둘을 고르세요",
       "other_running": "{{other}}의 관제가 돌고 있습니다. 지금 {{host}}의 관제를 켜면 둘이 함께 로봇을 몹니다 — {{other}}의 관제를 먼저 정지하세요",
-      "other_unknown": "{{other}}의 관제가 멈췄는지 확인하지 못했습니다. 돌고 있으면 {{host}}의 관제와 둘이 함께 로봇을 몹니다 — {{other}}의 에이전트가 답하는지 확인하고, 그 관제를 먼저 정지하세요",
+      "other_unknown": "{{other}}의 관제가 멈췄는지 확인하지 못했습니다. 돌고 있으면 {{host}}의 관제와 둘이 함께 로봇을 몹니다 — {{other}}의 에이전트가 답하게 한 뒤 다시 하세요",
       "under_way": "이 짝의 관제를 설치하거나 켜는 중입니다 — 끝난 뒤 다시 하세요"
     },
     "simulation": {

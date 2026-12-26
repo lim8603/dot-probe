@@ -166,6 +166,8 @@ pub(super) struct Body {
     in_field: bool,
     /// Its software is from before a fleet could let it out of a stop.
     knows_no_release: bool,
+    /// It hears an emergency stop and drives on.
+    heeds_no_stop: bool,
     log: Arc<Log>,
 }
 
@@ -251,6 +253,7 @@ impl OurRobot {
             places_given: 0,
             in_field: false,
             knows_no_release: false,
+            heeds_no_stop: false,
             log: Arc::clone(log),
         };
         body.start(Duration::ZERO);
@@ -367,6 +370,11 @@ impl OurRobot {
     /// request.
     pub(super) fn knows_no_release(&self) {
         self.body().knows_no_release = true;
+    }
+
+    /// Drives on at an emergency stop from now on, or stops at one again.
+    pub(super) fn heeds_no_stop(&self, so: bool) {
+        self.body().heeds_no_stop = so;
     }
 
     /// `cause` stops it, beside any stop software asked for.
@@ -840,6 +848,10 @@ impl Body {
         self.places_given += usize::from(asked.kind() == pb::InterruptKind::SetPose);
         if self.knows_no_release && asked.kind() == pb::InterruptKind::ReleaseStop {
             let refused = "unknown interrupt kind".into();
+            return interrupt_ack(asked.request_id.clone(), Some(refused));
+        }
+        if self.heeds_no_stop && asked.kind() == pb::InterruptKind::EmergencyStop {
+            let refused = "its control does not answer".into();
             return interrupt_ack(asked.request_id.clone(), Some(refused));
         }
         let (pose, moving) = (self.pose, self.speed > 0.0);

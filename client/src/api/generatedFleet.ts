@@ -268,7 +268,8 @@ export interface paths {
         /**
          * `POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets
          *     off when it finds it safe; one a person has, paused or stopped at the robot goes on once
-         *     that is over, and `estop.standing` says so. Administrator. See ADR-088.
+         *     that is over, and `estop.standing` says so. One the fleet does not know yet, as just after
+         *     it started, goes on once it comes. Administrator. See ADR-088.
          */
         post: operations["estop_resume_doc"];
         delete?: never;
@@ -1649,8 +1650,9 @@ export interface components {
             resumed_ms?: number | null;
             /**
              * @description The robots of released stops that do not stand for the resume alone, or after it have
-             *     not gone on. Empty in the phase `none`, though a robot a person has to go to may
-             *     still stand: its own alarm says so.
+             *     not gone on, and those of stops in force not known to have stopped (`stop_not_taken`,
+             *     `stop_unconfirmed`). Empty in the phase `none`, though a robot a person has to go to
+             *     may still stand: its own alarm says so.
              */
             standing: components["schemas"]["EstopStanding"][];
             /**
@@ -1664,7 +1666,7 @@ export interface components {
          * @enum {string}
          */
         EstopPhase: "none" | "engaged" | "released" | "resuming";
-        /** @description A robot that still stands, and why. */
+        /** @description A robot that still stands, or may not have stopped, and why. */
         EstopStanding: {
             reason: components["schemas"]["StandReason"];
             /** Format: uuid */
@@ -3428,10 +3430,10 @@ export interface components {
          */
         SpeedCapMode: "off" | "on";
         /**
-         * @description Why a robot of a released stop still stands.
+         * @description Why a robot of a released stop still stands, or one of a stop in force may not.
          * @enum {string}
          */
-        StandReason: "not_automatic" | "paused_at_robot" | "estop_input" | "hw_protective" | "fault" | "release_refused" | "field_occupied" | "traffic" | "start_warning" | "offline";
+        StandReason: "not_automatic" | "paused_at_robot" | "estop_input" | "hw_protective" | "fault" | "release_refused" | "field_occupied" | "traffic" | "start_warning" | "offline" | "stop_not_taken" | "stop_unconfirmed";
         /** @description What a robot does as it starts up. */
         StartUpSettings: {
             /**
@@ -4443,7 +4445,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Recording (and thus retention config) not configured */
+            /** @description No retention is configured */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4512,7 +4514,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Recording (and thus retention config) not configured */
+            /** @description No retention is configured, or an order retention is given and the fleet database, which keeps it, is not reached; nothing applied */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4729,6 +4731,15 @@ export interface operations {
             };
             /** @description No emergency stop is in force, or not the one named */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description None is known to be, and the stored emergency stops are not read yet */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

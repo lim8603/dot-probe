@@ -13,10 +13,11 @@ export type EstopStop = Schemas['EstopStop'];
 export type StandReason = Schemas['StandReason'];
 
 /**
- * What becomes of a robot that still stands: a person has to go to it, it drives on by itself, or
- * nothing can be said until it is heard again.
+ * What a robot the fleet names asks of a person. `unanswered` is of a stop in force: the robot is not
+ * known to have stopped, so someone presses its button. The others still stand after a release: a
+ * person has to go to the robot, it drives on by itself, or nothing can be said until it is heard again.
  */
-export const STANDING_GROUPS = ['go', 'itself', 'offline'] as const;
+export const STANDING_GROUPS = ['unanswered', 'go', 'itself', 'offline'] as const;
 export type StandingGroup = (typeof STANDING_GROUPS)[number];
 
 export const GROUP_OF_REASON: Readonly<Record<StandReason, StandingGroup>> = {
@@ -30,6 +31,8 @@ export const GROUP_OF_REASON: Readonly<Record<StandReason, StandingGroup>> = {
   traffic: 'itself',
   start_warning: 'itself',
   offline: 'offline',
+  stop_not_taken: 'unanswered',
+  stop_unconfirmed: 'unanswered',
 };
 
 export interface StandingRobot {
@@ -43,7 +46,7 @@ export interface StandingRobot {
  * know goes with the robots to be visited: waiting for a robot that never moves is the worse mistake.
  */
 export function standingByGroup(standing: EstopLive['standing']): Record<StandingGroup, StandingRobot[]> {
-  const groups: Record<StandingGroup, StandingRobot[]> = { go: [], itself: [], offline: [] };
+  const groups: Record<StandingGroup, StandingRobot[]> = { unanswered: [], go: [], itself: [], offline: [] };
   for (const { robot_id, reason } of standing) {
     const group = (GROUP_OF_REASON as Partial<Record<string, StandingGroup>>)[reason];
     groups[group ?? 'go'].push({ robotId: robot_id, reason: group ? reason : null });
@@ -57,50 +60,27 @@ export function stopOf(estop: EstopLive | null | undefined, robotId: string): Es
   return stops.find((s) => s.scope === 'robot' && s.robot_id === robotId) ?? stops.find((s) => s.scope === 'fleet') ?? null;
 }
 
-/** The alarm of a VDA 5050 robot that stands for the fleet's stop: it is paused, as it takes no stop. */
-const STANDS_BY_PAUSE = 'VDA5050_STOPPED_BY_PAUSE';
-
-/** How long a robot in contact may take to say that it stands before it counts as not answering, ms. */
-export const STOP_ANSWER_MS = 3_000;
+/** The alarms of a VDA 5050 robot that stands in a pause, which is what a stop is to it. */
+const STANDS_BY_PAUSE: ReadonlySet<string> = new Set(['VDA5050_STOPPED_BY_PAUSE', 'VDA5050_PAUSED_AT_ROBOT']);
 
 /**
  * What a robot says to the stop that holds it. The fleet takes a stop at once and the robot stands
- * only when it says so: one out of contact stops once it is heard again, and drives on until then.
- * `none` = no stop holds it.
+ * only when it says so: one out of contact may drive on to the end of what it was let drive.
+ * `none` = no stop holds it. `unanswered` is the fleet's word, which gives a robot time to answer
+ * first; until then it is `asked`.
  */
 export type StopAnswer = 'none' | 'asked' | 'unanswered' | 'stands';
 
-/** @param nowMs - The fleet's wall clock, which the stop's time is of; without it no wait is granted. */
 export function stopAnswer(
   estop: EstopLive | null | undefined,
-  robot: Pick<Robot, 'robotId' | 'status' | 'fault'>,
+  robot: Pick<Robot, 'robotId' | 'fault'>,
   alarms: readonly Pick<AlarmLive, 'code' | 'source'>[],
-  nowMs: number | null,
 ): StopAnswer {
-  const stop = stopOf(estop, robot.robotId);
-  if (!stop) return 'none';
+  if (!stopOf(estop, robot.robotId)) return 'none';
+  const told = estop?.standing.find((s) => s.robot_id === robot.robotId);
+  if (told && GROUP_OF_REASON[told.reason] === 'unanswered') return 'unanswered';
   if (robot.fault === 'EmergencyStop') return 'stands';
-  if (alarms.some((a) => a.code === STANDS_BY_PAUSE && a.source === robot.robotId)) return 'stands';
-  const waits = robot.status !== 'Offline' && nowMs !== null && nowMs - stop.since_ms < STOP_ANSWER_MS;
-  return waits ? 'asked' : 'unanswered';
-}
-
-/** A robot a stop holds that has not said that it stands. */
-export interface UnansweredRobot {
-  robotId: string;
-  offline: boolean;
-}
-
-/** The robots a stop holds that have not said, in time, that they stand. */
-export function unansweredRobots(
-  estop: EstopLive | null | undefined,
-  robots: readonly Pick<Robot, 'robotId' | 'status' | 'fault'>[],
-  alarms: readonly Pick<AlarmLive, 'code' | 'source'>[],
-  nowMs: number | null,
-): UnansweredRobot[] {
-  return robots
-    .filter((robot) => stopAnswer(estop, robot, alarms, nowMs) === 'unanswered')
-    .map((robot) => ({ robotId: robot.robotId, offline: robot.status === 'Offline' }));
+  return alarms.some((a) => STANDS_BY_PAUSE.has(a.code) && a.source === robot.robotId) ? 'stands' : 'asked';
 }
 
 /**
