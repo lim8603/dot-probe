@@ -1371,7 +1371,7 @@ fn apply_priority_command(
 
 /// Change where an order takes its payload and hand the change to the ledger writer, to
 /// commit with the order's row.
-async fn apply_destination_command(
+fn apply_destination_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
     outbox: Option<&mut crate::ledger_outbox::OutboxHandle>,
@@ -1386,9 +1386,7 @@ async fn apply_destination_command(
     else {
         return;
     };
-    let done = runtime
-        .change_destination(&order, &to, request.as_deref())
-        .await;
+    let done = runtime.change_destination(&order, &to, request.as_deref());
     if let (Ok(change), Some(outbox), Some(ActRecord { done, .. })) = (&done, outbox, record) {
         // As for a priority already in effect: heard only once the ledger holds it.
         let did = change.changed || change.went_on.is_some();
@@ -1811,7 +1809,7 @@ async fn apply_command(
             apply_settle_command(runtime, command, outbox);
         }
         command @ ServerCommand::ChangeDestination { .. } => {
-            apply_destination_command(runtime, command, outbox).await;
+            apply_destination_command(runtime, command, outbox);
         }
         command @ (ServerCommand::ReleaseBreaker { .. } | ServerCommand::SendPose { .. }) => {
             apply_robot_act(runtime, command).await;

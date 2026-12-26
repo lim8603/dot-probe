@@ -1672,7 +1672,8 @@ pub struct HeldMission {
     /// The cause has cleared and a person may confirm the resume.
     pub resumable: bool,
     /// Whether it can be resumed at all: a mission of a withdrawn or overdue
-    /// order is settled, not resumed.
+    /// order is settled, not resumed, unless the upstream has said since where
+    /// its payload goes. Resumed, it goes there, and the order ends as `outcome`.
     pub can_resume: bool,
     /// Whether it can be sent on to another place: a single drive is left
     /// (not a pick or a drop).

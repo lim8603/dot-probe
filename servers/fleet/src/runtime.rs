@@ -2479,12 +2479,12 @@ impl FleetRuntime {
         self.core.change_priority(order, to, by, request)
     }
 
-    /// Change where an order takes its payload. One that was held goes on by it, and its
-    /// robot's circuit breaker is cleared. See [`FleetCore::change_destination`].
+    /// Change where an order takes its payload. A circuit breaker that tripped stands: the
+    /// upstream is not the person who has seen to the robot. See [`FleetCore::change_destination`].
     ///
     /// # Errors
     /// See [`crate::fleet_core::DestinationRefusal`].
-    pub async fn change_destination(
+    pub fn change_destination(
         &mut self,
         order: &crate::fleet_core::OrderKey,
         to: &str,
@@ -2492,11 +2492,7 @@ impl FleetRuntime {
     ) -> Result<crate::fleet_core::DestinationChange, crate::fleet_core::DestinationRefusal> {
         self.tell_awaited_answers();
         let inputs = self.robot_states();
-        let change = self.core.change_destination(order, to, request, &inputs)?;
-        if let Some(robot) = change.went_on {
-            self.reset_breaker(robot).await;
-        }
-        Ok(change)
+        self.core.change_destination(order, to, request, &inputs)
     }
 
     /// Tell the core which dispatches robots have yet to answer.
@@ -8250,6 +8246,32 @@ mod tests {
             .settle_held(mission, &crate::payload_hold::Settlement::Unknown)
             .expect("held");
         assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
+    }
+
+    /// A tripped breaker is a person's to clear: a new destination has it stand, whatever its
+    /// order was held for.
+    #[tokio::test]
+    async fn a_new_destination_leaves_the_robots_breaker() {
+        use crate::payload_hold::EndReason;
+
+        for held_for in [EndReason::CircuitBreaker, EndReason::DeadlineExceeded] {
+            let (mut core, _host, carrier, mission) = crate::fleet_core::tests::held_transport();
+            core.hold_for(mission, held_for);
+            let order = core.order_of_mission(mission).expect("its order");
+            let mut runtime = runtime();
+            *runtime.core = core;
+            runtime.register_robot(RobotSession::new(Box::new(StubAdapter::new(
+                StubAdapterConfig::new(carrier, nav_caps(), 7),
+            ))));
+            tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+            let (tx, mut rx) = mpsc::channel(4);
+            runtime.handles[0].command_tx = tx;
+
+            let key = crate::fleet_core::OrderKey::Id(order);
+            let change = runtime.change_destination(&key, "A", Some("r-1"));
+            assert!(change.expect("taken").changed);
+            assert!(rx.try_recv().is_err(), "{held_for:?}: nothing is sent");
+        }
     }
 
     /// A robot whose place is not believed until a person has seen to it.

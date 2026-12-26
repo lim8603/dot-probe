@@ -1271,6 +1271,7 @@ async fn hold_on_a_laden_robot(pool: &PgPool, order_id: Uuid) -> (Uuid, Uuid) {
         since_ms: 0,
         resumable: false,
         withdrawn: false,
+        place_given: false,
         word_to_come: false,
     };
     sqlx::query("UPDATE ledger.orders SET bindings = jsonb_set(bindings, '{holds}', $2) WHERE order_id = $1")
@@ -1925,6 +1926,24 @@ async fn a_restored_withdrawal_is_not_handed_in_again_by_its_resend() {
     rt.shutdown().await;
 }
 
+/// A person has the one order held go on. Returns the robot that does.
+async fn a_person_has_it_go_on(fleet: &probe_fleet_server::serve::FleetServerHandle) -> Uuid {
+    use probe_fleet_server::serve::ServerCommand;
+
+    let (reply, held) = tokio::sync::oneshot::channel();
+    let ask = ServerCommand::HeldMissions { reply };
+    fleet.commands.send(ask).await.unwrap();
+    let held = held.await.unwrap();
+    let (reply, resumed) = tokio::sync::oneshot::channel();
+    let ask = ServerCommand::ResumeHeld {
+        mission_id: held[0].mission_id.parse().unwrap(),
+        record: None,
+        reply,
+    };
+    fleet.commands.send(ask).await.unwrap();
+    resumed.await.unwrap().unwrap().result
+}
+
 /// Takes `order` under way with a slow robot and waits until its payload is aboard. Returns
 /// its ledger id.
 async fn load_a_robot(pool: &PgPool, host: &QueuedHost, grpc: &OrderGrpc, order: &str) -> Uuid {
@@ -2155,12 +2174,14 @@ async fn a_changed_destination_is_written_before_it_is_answered_and_outlives_the
         order_id,
     )
     .await;
+    // Held for its robot, it takes the change and stands until a person has it go on.
     let on = grpc_b.change_order_destination(request(&order, "B", "m-2"));
     assert!(on.await.unwrap().into_inner().accepted);
     let last = "SELECT body FROM ledger.order_events WHERE order_id = $1 \
                    AND kind = 'DestinationChanged' ORDER BY seq DESC LIMIT 1";
-    let changed = serde_json::json!({"from": "M", "to": "B", "resumed_robot_id": robot});
+    let changed = serde_json::json!({"from": "M", "to": "B", "resumed_robot_id": null});
     assert_eq!(written(last).await, changed);
+    assert_eq!(a_person_has_it_go_on(&handle_b).await, robot);
     wait_until("the order to end", || {
         let told = host_b.status_of(&order);
         told.is_some_and(|told| told.state == HostOrderState::Completed)

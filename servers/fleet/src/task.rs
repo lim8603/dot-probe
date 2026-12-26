@@ -176,6 +176,22 @@ impl Task {
         }
     }
 
+    /// A task that does what this one was to do under a name of its own, `Pending` and never
+    /// sent. It waits for nothing until it is put in a graph.
+    #[must_use]
+    pub(crate) fn anew(&self) -> Self {
+        Self {
+            id: TaskId::new(),
+            depends_on: Vec::new(),
+            state: TaskState::Pending,
+            route: Vec::new(),
+            route_sent: RouteSent::default(),
+            attempt: first_attempt(),
+            instead_of: Vec::new(),
+            ..self.clone()
+        }
+    }
+
     /// Override the generated id (e.g. when rehydrating from storage).
     #[must_use]
     pub fn with_id(mut self, id: TaskId) -> Self {
@@ -334,6 +350,13 @@ impl Task {
     #[must_use]
     pub fn attempt(&self) -> u32 {
         self.attempt
+    }
+
+    /// Whether the task went out before it was put back to go out again, under this name or
+    /// as one it stands [instead of](Self::instead_of).
+    #[must_use]
+    pub fn went_out_before(&self) -> bool {
+        self.attempt > 1 || !self.instead_of.is_empty()
     }
 
     /// Put the task back to `Pending` to go out again. A task that had gone out
@@ -549,9 +572,9 @@ impl TaskDag {
     /// Puts `new` in the place of `old`: it waits for what `old` waited for, and what waited
     /// for `old` waits for it. Returns whether `old` was there.
     ///
-    /// A task that went out is replaced, not pointed at another target: a robot's word that
-    /// it finished names the task and not the target, and one that comes late would be
-    /// taken for the new one's.
+    /// A drive that went out is replaced, not pointed at another target nor sent again as it
+    /// was: a robot's word that it finished names the task, and says neither where to nor
+    /// when. One that comes late would be taken for the new one's.
     pub(crate) fn replace(&mut self, old: TaskId, mut new: Task) -> bool {
         let Some(place) = self.tasks.iter().position(|t| t.id == old) else {
             return false;

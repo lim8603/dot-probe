@@ -139,6 +139,10 @@ pub enum HeldOutcome {
 
 /// A held mission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a fact of its own, kept by its name in the ledger"
+)]
 pub struct Hold {
     /// The robot that may carry the payload; it takes no other work.
     pub robot: Uuid,
@@ -163,6 +167,11 @@ pub struct Hold {
     /// settles it.
     #[serde(default)]
     pub withdrawn: bool,
+    /// The upstream has said where the payload of an order not wanted any more goes, and the
+    /// order stands for a person all the same: once one has it go on, it goes there and ends
+    /// by [`outcome`](Self::outcome).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place_given: bool,
     /// The robot was on the work, or not heard, as of the latest tick. How its step
     /// ended may come a tick behind the state that shows it off the work.
     #[serde(skip)]
@@ -189,6 +198,37 @@ impl Hold {
     #[must_use]
     pub fn waits_for_place(&self) -> bool {
         self.cause == EndReason::UpstreamCancel && self.outcome == HeldOutcome::MissionFailed
+    }
+
+    /// Whether it stands for the upstream alone: that withdrew the order, or the payload
+    /// outstayed the limit the upstream set. A word of where the payload is to go has the
+    /// robot go on. Held for anything else the work waits for a person, or for its cause to
+    /// clear, whatever the upstream says. See ADR-035.
+    #[must_use]
+    pub const fn waits_for_the_upstream(&self) -> bool {
+        matches!(
+            self.cause,
+            EndReason::UpstreamCancel | EndReason::DeadlineExceeded
+        )
+    }
+
+    /// Whether a person may have the work go on: it only stopped, or it is known where the
+    /// payload of an order not wanted any more goes.
+    #[must_use]
+    pub fn may_go_on(&self) -> bool {
+        self.outcome == HeldOutcome::MissionFailed || self.place_given
+    }
+
+    /// Why the order ended, once it does by what held it.
+    #[must_use]
+    pub const fn end_reason(&self) -> EndReason {
+        if self.withdrawn {
+            EndReason::UpstreamCancel
+        } else if matches!(self.outcome, HeldOutcome::DeadlineExceeded) {
+            EndReason::DeadlineExceeded
+        } else {
+            self.cause
+        }
     }
 }
 
@@ -218,8 +258,8 @@ pub enum HoldError {
     #[error("the order is not held")]
     NotHeld,
     /// The order was withdrawn or outstayed its deadline, or a world swap took
-    /// a place its work went to: the work is not wanted any more, so it is
-    /// settled, not resumed.
+    /// a place its work went to: the work is not wanted any more, and nobody has
+    /// said since where its payload goes, so it is settled, not resumed.
     #[error("the order is not wanted any more; settle it instead")]
     NotResumable,
     /// More than one drive is left (a pick or a drop), so there is no single

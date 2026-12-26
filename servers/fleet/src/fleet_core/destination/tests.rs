@@ -355,10 +355,10 @@ fn a_payload_put_down_where_it_is_taken_up_gets_a_drive_elsewhere() {
     completes_at(&mut run, "P-UP");
 }
 
-/// Held with its payload known to be aboard, the robot goes on by the change, its hold and
-/// the alarm of it gone. The caller hears whose circuit breaker to clear.
+/// Its drive failed with the payload aboard: the order takes the change and stands, its alarm
+/// with it, until a person has it go on. It goes to the new place then.
 #[test]
-fn a_held_order_goes_on_to_the_new_place() {
+fn an_order_held_for_a_failure_goes_to_the_new_place_by_a_person() {
     let mut run = run();
     run.until(NAVIGATE, 2);
     let (drive, _) = run.on.take().expect("the drive");
@@ -372,7 +372,10 @@ fn a_held_order_goes_on_to_the_new_place() {
     assert_eq!(run.core.held().len(), 1);
 
     let change = ask(&mut run, "P-ALT", "r-1").expect("taken");
-    assert_eq!(change.went_on, Some(run.robot));
+    assert_eq!((change.changed, change.went_on), (true, None));
+    assert!(run.tick().dispatches.is_empty(), "it stands");
+    assert!(order_alarm_on(&run.core, order_alarm::HELD_CODE, mission).is_some());
+    assert_eq!(run.core.resume_held(mission), Ok(run.robot));
     let sent = run.tick();
     assert!(order_alarm_on(&run.core, order_alarm::HELD_CODE, mission).is_none());
     assert_eq!(drives_to(&sent.dispatches), ["C"]);
@@ -380,7 +383,7 @@ fn a_held_order_goes_on_to_the_new_place() {
 }
 
 /// The drop failed with the payload still on the robot: held there, the robot takes it to the
-/// new place.
+/// new place once a person has it go on.
 #[test]
 fn a_payload_that_could_not_be_put_down_goes_elsewhere() {
     let mut run = run();
@@ -392,6 +395,8 @@ fn a_payload_that_could_not_be_put_down_goes_elsewhere() {
     let hold = run.core.held().values().next().expect("held");
     assert_eq!(hold.judgement, PayloadJudgement::Present);
     ask(&mut run, "P-ALT", "r-1").expect("taken");
+    let mission = run.mission();
+    run.core.resume_held(mission).expect("a person says so");
     completes_at(&mut run, "P-ALT");
 }
 
@@ -419,18 +424,23 @@ fn a_held_order_whose_payload_is_not_known_to_be_aboard_is_left() {
     }
 }
 
-/// An order set apart since the fleet kept dying with it is for a person, its payload aboard
-/// or not.
+/// An order set apart since the fleet kept dying with it is for a person to have go on, to the
+/// new place too. Where the payload is, is asked first, as of any other held order.
 #[test]
 fn a_quarantined_order_is_left_for_a_person() {
     let mut run = run();
     run.until(NAVIGATE, 2);
     let order = run.core.orders()[0].order().id().as_uuid();
     assert_eq!(run.core.quarantine_order(order).0, 1);
-    assert_eq!(
-        refused(&mut run, "P-ALT"),
-        DestinationRefusal::NotConfirmedAboard
-    );
+    let change = ask(&mut run, "P-ALT", "r-1").expect("taken");
+    assert_eq!((change.changed, change.went_on), (true, None));
+    run.on = None;
+    for _ in 0..5 {
+        assert!(run.tick().dispatches.is_empty(), "it stands");
+    }
+    let mission = run.mission();
+    run.core.resume_held(mission).expect("a person says so");
+    completes_at(&mut run, "P-ALT");
 }
 
 /// The robot of a refused withdrawal waits for a word of where the payload is to go: on its
@@ -515,8 +525,8 @@ fn a_withdrawn_order_ends_withdrawn_at_the_place_given_since() {
     }
 }
 
-/// Stopped again on that way, the order is held as withdrawn still, no resume brings it back,
-/// and it goes on by another word of the upstream's.
+/// Its drive there failed: the order is held as withdrawn still, and for the failure, which no
+/// word of the upstream's undoes. A person has it go on, and it ends withdrawn at that place.
 #[test]
 fn a_withdrawn_order_stopped_again_is_held_as_withdrawn() {
     let mut run = run_of(LadenCancel::AcceptHold, &PICK_AND_DROP);
@@ -532,10 +542,10 @@ fn a_withdrawn_order_stopped_again_is_held_as_withdrawn() {
     assert_eq!(hold.cause, EndReason::TaskFailed);
     assert!(matches!(hold.outcome, HeldOutcome::Cancelled { .. }));
     assert!(run.core.winding_up.is_empty());
-    let mission = run.mission();
-    assert_eq!(run.core.resume_held(mission), Err(HoldError::NotResumable));
     let again = ask(&mut run, "P-ALT", "r-2").expect("taken");
-    assert_eq!((again.changed, again.went_on), (false, Some(run.robot)));
+    assert_eq!((again.changed, again.went_on), (false, None));
+    let mission = run.mission();
+    assert_eq!(run.core.resume_held(mission), Ok(run.robot));
     let end = ends_at(&mut run, "P-ALT");
     assert_eq!(end.state, HostOrderState::Cancelled);
     assert_eq!(end.end_reason, Some(HostEndReason::UpstreamCancel));
@@ -713,6 +723,10 @@ fn a_place_a_new_order_could_not_go_to_is_refused() {
             assert_eq!(refused(&mut run, place), why, "{stage}: {place}");
         }
         ask(&mut run, "P-ALT", "refused").expect("a request refused is judged again");
+        if stage == "held" {
+            let mission = run.mission();
+            run.core.resume_held(mission).expect("a person says so");
+        }
         completes_at(&mut run, "P-ALT");
     }
     // With no robot on it, one that is there must be able to.
@@ -962,4 +976,341 @@ fn a_robot_that_waited_comes_back_though_it_lists_its_way_there_as_done() {
     said.reported_completed = vec![came];
     let sent = tick(&mut run.core, &[said]);
     assert_eq!(drives_to(&sent.dispatches), ["B"], "before it drops");
+}
+
+/// How a held order goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GoesOn {
+    ByAPerson,
+    ToTheSamePlace,
+    ToAnother,
+    SentOnByAPerson,
+    ToTheSamePlaceWithdrawn,
+}
+
+impl GoesOn {
+    /// Whether the site takes the withdrawal, and the robot stands where it stopped.
+    const fn is_withdrawn(self) -> bool {
+        matches!(self, Self::SentOnByAPerson | Self::ToTheSamePlaceWithdrawn)
+    }
+
+    /// Has the order go on. Returns the node its robot is to drive to.
+    fn goes_on(self, run: &mut Run) -> &'static str {
+        let mission = run.mission();
+        match self {
+            Self::ByAPerson => {
+                run.core.resume_held(mission).expect("resumes");
+                "B"
+            }
+            Self::SentOnByAPerson => {
+                run.core.redirect_held(mission, "A", None).expect("goes");
+                "A"
+            }
+            Self::ToAnother => {
+                ask(run, "P-ALT", "r-1").expect("taken");
+                "C"
+            }
+            Self::ToTheSamePlace | Self::ToTheSamePlaceWithdrawn => {
+                ask(run, "P-DST", "r-1").expect("taken");
+                "B"
+            }
+        }
+    }
+}
+
+/// The robot's word that it came to the end of its drive crosses the cancel of that, and it
+/// lists the drive as done from then on. However the order goes on, the robot drives there
+/// again: the end of the drive before says nothing of where it is by now.
+#[test]
+fn a_drive_that_ended_as_it_was_cancelled_is_driven_again() {
+    use GoesOn::{ByAPerson, SentOnByAPerson, ToAnother, ToTheSamePlace, ToTheSamePlaceWithdrawn};
+    let mut early = Vec::new();
+    for (steps, how) in [
+        (&[][..], ByAPerson),
+        (&[], ToTheSamePlace),
+        (&[], ToAnother),
+        (&[], SentOnByAPerson),
+        (&[], ToTheSamePlaceWithdrawn),
+        (&PICK_AND_DROP, ByAPerson),
+        (&PICK_AND_DROP, ToTheSamePlace),
+        (&PICK_AND_DROP, ToAnother),
+        (&PICK_AND_DROP, ToTheSamePlaceWithdrawn),
+    ] {
+        for restarts in [false, true] {
+            let what = format!("{how:?}, {} steps, restarts: {restarts}", steps.len());
+            let on_cancel = if how.is_withdrawn() {
+                LadenCancel::AcceptHold
+            } else {
+                LadenCancel::RefuseWait
+            };
+            let mut run = run_of(on_cancel, steps);
+            run.until(NAVIGATE, 2);
+            let (came, _) = run.on.clone().expect("the drive");
+            run.withdraw("m-1");
+            run.says.clear();
+            run.on = None;
+            run.at = (20.0, 0.0);
+            run.says.push(RobotTaskEvent::TaskCompleted {
+                robot_id: run.robot,
+                task_id: came,
+            });
+            if how.is_withdrawn() {
+                run.tick();
+                run.at = (10.0, 0.0);
+            } else {
+                run.stands_held_at_the_wait_node();
+            }
+            let to = how.goes_on(&mut run);
+            if restarts {
+                restart(&mut run, on_cancel);
+            }
+            let mut sent = Vec::new();
+            for _ in 0..4 {
+                let mut said = run.input();
+                said.reported_completed = vec![came];
+                for out in tick(&mut run.core, &[said]).dispatches {
+                    run.core.confirm_dispatch(out.task_uuid, run.robot);
+                    let target = out.spec.target.as_ref().expect("a place").place();
+                    sent.push(format!("{} {target}", out.spec.task_type));
+                    run.on = Some((out.task_uuid, out.spec.task_type));
+                }
+            }
+            let told = run.host.status_of(ORDER).expect("told");
+            if sent != [format!("{NAVIGATE} {to}")] || told.state.is_final() {
+                early.push(format!("{what}: sent {sent:?}, told {:?}", told.state));
+                continue;
+            }
+            if how == SentOnByAPerson {
+                let end = run.runs_to_its_end();
+                let place = "A".to_owned();
+                let named = HostPayloadLocation::Named { place };
+                assert_eq!(end.payload_location, Some(named), "{what}");
+                continue;
+            }
+            let place = match (how, steps.is_empty()) {
+                (ToAnother, true) => "C",
+                (ToAnother, false) => "P-ALT",
+                (_, true) => "B",
+                (_, false) => "P-DST",
+            };
+            ends_at(&mut run, place);
+        }
+    }
+    assert!(early.is_empty(), "{early:#?}");
+}
+
+/// What a person, a stop or a fault held an order for is not the upstream's to undo: the order
+/// takes the new place and stands with its alarm, and goes there once a person has it go on.
+/// Told of the place it has, it stands as well.
+#[test]
+fn an_order_held_for_anything_but_the_upstream_takes_the_new_place_and_stands() {
+    let mut went = Vec::new();
+    for held_for in [
+        EndReason::TaskFailed,
+        EndReason::EmergencyStop,
+        EndReason::CircuitBreaker,
+        EndReason::RestoredUnclaimed,
+        EndReason::SolutionStop,
+        EndReason::RestartSuspect,
+        EndReason::OperatorCancel,
+        EndReason::WorldSwap,
+    ] {
+        for restarts in [false, true] {
+            let mut run = run();
+            run.until(NAVIGATE, 2);
+            let mission = run.mission();
+            run.core.cancel_mission(mission).expect("it runs");
+            let taken_away = matches!(held_for, EndReason::OperatorCancel | EndReason::WorldSwap);
+            let hold = run.core.held.values_mut().next().expect("held");
+            hold.cause = held_for;
+            if !taken_away {
+                hold.outcome = HeldOutcome::MissionFailed;
+            }
+            run.on = None;
+            run.tick();
+            let same = ask(&mut run, "P-DST", "r-0").expect("taken");
+            assert_eq!((same.changed, same.went_on), (false, None), "{held_for:?}");
+            let change = ask(&mut run, "P-ALT", "r-1").map(|c| (c.changed, c.went_on));
+            if change != Ok((true, None)) {
+                went.push(format!("{held_for:?}: {change:?}"));
+                continue;
+            }
+            if restarts {
+                restart(&mut run, LadenCancel::RefuseContinue);
+            }
+            for _ in 0..5 {
+                assert!(run.tick().dispatches.is_empty(), "{held_for:?}");
+            }
+            let hold = run.core.held().values().next().expect("held still");
+            assert_eq!(hold.cause, held_for);
+            assert!(order_alarm_on(&run.core, order_alarm::HELD_CODE, mission).is_some());
+            assert!(run.core.held_missions()[0].can_resume, "{held_for:?}");
+            assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+            let end = ends_at(&mut run, "P-ALT");
+            let ends = if taken_away {
+                HostOrderState::Cancelled
+            } else {
+                HostOrderState::Completed
+            };
+            assert_eq!(end.state, ends, "{held_for:?}");
+        }
+    }
+    assert!(went.is_empty(), "{went:#?}");
+}
+
+/// The payload outstayed its limit as its robot waited for a word of where it is to go: it
+/// goes where the upstream says all the same, and the order ends overdue.
+#[test]
+fn an_order_that_became_overdue_as_it_waited_goes_where_the_upstream_says() {
+    for to in ["P-ALT", "P-DST"] {
+        let mut run = run_of(LadenCancel::RefuseWait, &PICK_AND_DROP);
+        declare_pallet(&mut run.core, Some(3_600));
+        run.until(NAVIGATE, 2);
+        run.withdraw("m-1");
+        run.stands_held_at_the_wait_node();
+        run.core.clock.advance(3_600_000).expect("the limit passes");
+        run.tick();
+        let change = ask(&mut run, to, "r-1").expect("taken");
+        assert_eq!(change.went_on, Some(run.robot));
+        for _ in 0..3 {
+            run.tick();
+            assert!(run.core.held().is_empty(), "{to}: it is held again");
+        }
+        let end = ends_at(&mut run, to);
+        assert_eq!(end.state, HostOrderState::DeadlineExceeded);
+        assert_eq!(end.end_reason, Some(HostEndReason::DeadlineExceeded));
+    }
+}
+
+/// With work after its drop, or another drop, no word tells where else the payload is to go.
+/// That it is to go where it was does, and has the robot that waits go on.
+#[test]
+fn an_order_of_several_steps_that_waits_goes_on_to_where_it_was_going() {
+    let shapes: [&[(HostStepKind, &str)]; 2] = [
+        &[(Pick, "P-SRC"), (Drop, "P-DST"), (Move, "A")],
+        &[
+            (Pick, "P-SRC"),
+            (Drop, "P-UP"),
+            (Pick, "P-SRC"),
+            (Drop, "P-DST"),
+        ],
+    ];
+    for steps in shapes {
+        for stands in [false, true] {
+            let mut run = run_of(LadenCancel::RefuseWait, steps);
+            if stands {
+                run.until(NAVIGATE, 2);
+            } else {
+                run.until("pick", 1);
+            }
+            run.withdraw("m-1");
+            if stands {
+                run.stands_held_at_the_wait_node();
+            }
+            assert_eq!(refused(&mut run, "P-ALT"), DestinationRefusal::NotOneDrop);
+            let change = ask(&mut run, "P-DST", "r-1").expect("taken");
+            assert!(!change.changed);
+            assert_eq!(change.went_on, stands.then_some(run.robot));
+            let end = run.runs_to_its_end();
+            assert_eq!(end.state, HostOrderState::Completed, "{steps:?} {stands}");
+        }
+    }
+}
+
+/// Whether the robot that has the payload can work at the new place, and get there, only what
+/// is known of the robot tells. With no word from it since a restart, the change is to be
+/// asked for again.
+#[test]
+fn a_change_waits_for_the_word_of_the_robot_that_has_the_payload() {
+    let mut run = run();
+    run.until(NAVIGATE, 2);
+    let mut unheard = as_said(&mut run);
+    unheard.heard = false;
+    for inputs in [&[][..], &[unheard]] {
+        for place in ["P-RF", "P-ALT"] {
+            let answer = run
+                .core
+                .change_destination(&key(), place, Some("r-1"), inputs);
+            assert_eq!(answer, Err(DestinationRefusal::NotTakenIn), "{place}");
+        }
+        // Nothing of this hangs on the robot.
+        let nowhere = run.core.change_destination(&key(), "nowhere", None, inputs);
+        assert_eq!(nowhere, Err(DestinationRefusal::Unavailable));
+        let same = run.core.change_destination(&key(), "P-DST", None, inputs);
+        assert!(!same.expect("no change").changed);
+    }
+    // Not heard for now, it is what it was.
+    let mut silent = as_said(&mut run);
+    silent.silent = true;
+    let silent = [silent];
+    let answer = run.core.change_destination(&key(), "P-RF", None, &silent);
+    assert_eq!(answer, Err(DestinationRefusal::Unavailable));
+    ask(&mut run, "P-ALT", "r-1").expect("heard, it is judged");
+    completes_at(&mut run, "P-ALT");
+}
+
+/// Withdrawn once more since the upstream said where its payload goes, the order waits for
+/// another word of that: a person does not have it go on to the place said before.
+#[test]
+fn an_order_withdrawn_again_waits_for_another_word() {
+    let mut run = run_of(LadenCancel::AcceptHold, &PICK_AND_DROP);
+    run.until(NAVIGATE, 2);
+    run.withdraw("m-1");
+    ask(&mut run, "P-ALT", "r-1").expect("taken");
+    run.tick();
+    run.tick();
+    let (drive, _) = run.on.take().expect("on its way");
+    run.fails(drive, "blocked", None);
+    run.tick();
+    let mission = run.mission();
+    assert!(run.core.held_missions()[0].can_resume);
+    run.withdraw("m-2");
+    assert!(!run.core.held_missions()[0].can_resume);
+    assert_eq!(run.core.resume_held(mission), Err(HoldError::NotResumable));
+    let same = ask(&mut run, "P-ALT", "r-2").expect("taken");
+    assert_eq!((same.changed, same.went_on), (false, None));
+    assert_eq!(run.core.resume_held(mission), Ok(run.robot));
+    let end = ends_at(&mut run, "P-ALT");
+    assert_eq!(end.state, HostOrderState::Cancelled);
+}
+
+/// A pick its robot was told to stop, and ends after a person has had the order go on, is done:
+/// unlike the end of a drive, it holds whenever the robot says it. The payload is not picked
+/// up twice.
+#[test]
+fn a_pick_ended_after_the_order_went_on_is_not_done_again() {
+    let mut run = run();
+    run.until("pick", 1);
+    let order = run.core.orders()[0].order().id().as_uuid();
+    assert_eq!(run.core.quarantine_order(order).0, 1);
+    let mission = run.mission();
+    run.core.resume_held(mission).expect("a person says so");
+    assert!(run.tick().dispatches.is_empty(), "it is on it still");
+    run.does_it();
+    assert_eq!(drives_to(&run.tick().dispatches), ["B"]);
+    completes_at(&mut run, "P-DST");
+}
+
+/// The solution stops at once, and its robots are to stand: an order held for the upstream takes
+/// the new place and stands as well. It goes on by the upstream's word once the fleet serves
+/// again.
+#[test]
+fn a_word_of_the_upstreams_moves_no_robot_of_a_stopped_solution() {
+    for on_cancel in [LadenCancel::RefuseWait, LadenCancel::AcceptHold] {
+        let mut run = run_of(on_cancel, &PICK_AND_DROP);
+        run.until(NAVIGATE, 2);
+        run.withdraw("m-1");
+        run.tick();
+        run.core.begin_stop(true);
+        let change = ask(&mut run, "P-ALT", "r-1").expect("taken");
+        assert_eq!((change.changed, change.went_on), (true, None));
+        for _ in 0..3 {
+            assert!(run.tick().dispatches.is_empty(), "{on_cancel:?}");
+        }
+        assert_eq!(run.core.held().len(), 1);
+        run.core.resume_service();
+        let again = ask(&mut run, "P-ALT", "r-2").expect("taken");
+        assert_eq!((again.changed, again.went_on), (false, Some(run.robot)));
+        ends_at(&mut run, "P-ALT");
+    }
 }
