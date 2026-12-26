@@ -352,8 +352,8 @@ struct Hands {
     /// The robot was found elsewhere than it was driven, and its path is not judged
     /// from there yet.
     carried: bool,
-    /// The pose is where a person says the robot is, not where it was found: no path
-    /// is judged by it.
+    /// The pose is where a person says the robot is, or where it is carried past, not
+    /// where it was found: no path is judged by it.
     unplaced: bool,
 }
 
@@ -776,8 +776,9 @@ impl RobotRuntime {
     /// Puts the robot at `pose`, where it did not drive by itself: carried there, or
     /// its pose lost and found again. The path it holds is judged from there as after
     /// a person moved it on manual, and it warns before it next sets off. Not `found`,
-    /// the pose is a person's word for where to look: the robot then stands, its path
-    /// unjudged, until it is put where it was found. See ADR-011 and ADR-018.
+    /// the pose is a person's word for where to look, or where it is as it is still
+    /// carried: the robot then stands, its path unjudged, until it is put where it was
+    /// found. See ADR-011 and ADR-018.
     pub fn relocate(&mut self, pose: Pose, found: bool) {
         self.odometry.reset_position(pose.x, pose.y, pose.theta);
         self.hands.carried = true;
@@ -1088,8 +1089,7 @@ impl RobotRuntime {
     }
 
     /// Whether the robot stands: nothing commanded and its wheels still.
-    #[must_use]
-    pub fn stands(&self) -> bool {
+    fn stands(&self) -> bool {
         self.current_velocity.is_stopped() && self.measured_velocity.speed() < 1e-6
     }
 
