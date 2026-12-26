@@ -225,9 +225,9 @@ pub struct DutySample {
     /// not lost it since. A runtime that does not wait for a first pose counts as
     /// localized from the start.
     pub localized: bool,
-    /// The battery's state of charge, in `[0.0, 1.0]`; `None` until it is known:
+    /// The battery's state of charge, in `[0.0, 1.0]`; `None` while it is not known:
     /// before the first tick, and on a robot whose battery is a device until the
-    /// device gives its first frame.
+    /// device gives its first frame and while it is silent.
     pub battery: Option<f32>,
     /// The task whose path the runtime holds and the index of the waypoint it
     /// drives to next, kept once the path is driven
@@ -1031,7 +1031,7 @@ fn control_loop(
             let battery = safety_inputs.known_battery();
             publish_state(
                 &mut ends,
-                &runtime,
+                &mut runtime,
                 &safety_inputs,
                 (pose.localized, battery),
             );
@@ -1352,18 +1352,19 @@ fn tally_tick(
     }
 }
 
-/// Publishes the robot's motion, raised alarms and duty after a tick.
-/// Publishes the runtime's latest motion, alarms and duty. The alarms also go to
+/// Publishes the runtime's latest motion, alarms and duty after a tick, and hands back
+/// the path it let go of. The alarms also go to
 /// `safety`'s raised-since set: the latest-value channel keeps only the last, and an
 /// alarm the control loop raised for one tick, such as a pose dropping in quality,
 /// is still reported to the fleet once. They stand there as the control loop's
 /// too, which the fleet link reads ahead of the bridge.
 fn publish_state(
     ends: &mut LoopEnds,
-    runtime: &RobotRuntime,
+    runtime: &mut RobotRuntime,
     safety: &crate::safety_thread::SafetyInputs,
     (localized, battery): (bool, Option<f32>),
 ) {
+    retire_path(&mut ends.retire, runtime.take_let_go());
     safety.note_raised(runtime.active_alarms());
     ends.motion.send_latest(MotionSample {
         pose: Pose::new(runtime.x(), runtime.y(), runtime.theta()),
@@ -1428,6 +1429,16 @@ fn publish(
     }
 }
 
+/// Hands `path` back to be freed off this thread; an empty buffer owns no memory.
+fn retire_path(retire: &mut rtrb::Producer<Vec<Waypoint>>, path: Vec<Waypoint>) {
+    if path.capacity() > 0
+        && let Err(rtrb::PushError::Full(path)) = retire.push(path)
+    {
+        // Permitted: the return ring is full, so this one is freed here.
+        permit_alloc(|| drop(path));
+    }
+}
+
 /// Applies one command. An E-Stop goes to the safety thread as well as the
 /// runtime, so the brake engages and the whole process sees the full stop; a
 /// clear releases both only when the runtime accepts it.
@@ -1454,13 +1465,7 @@ fn handle_command(
                 runtime.release_path(task_id, count);
             }
             let (result, unused) = runtime.start_path(task_id, waypoints);
-            // An empty buffer owns no memory; anything else is freed off this thread.
-            if unused.capacity() > 0
-                && let Err(rtrb::PushError::Full(unused)) = retire.push(unused)
-            {
-                // Permitted: the return ring is full, so this one is freed here.
-                permit_alloc(|| drop(unused));
-            }
+            retire_path(retire, unused);
             if let Err(e) = result {
                 permit_alloc(|| tracing::warn!("StartNavigation failed: {e}"));
             }
@@ -2395,7 +2400,7 @@ mod tests {
             let mut alarms = ActiveAlarms::NONE;
             alarms.set(LOCALIZATION_DEGRADED, up);
             rt.tick_into(20, MotionEnvelope::FULL_STOP, &alarms, |_| {});
-            publish_state(&mut ends, &rt, &safety, (true, Some(0.8)));
+            publish_state(&mut ends, &mut rt, &safety, (true, Some(0.8)));
         }
         assert!(safety.take_raised_since().contains(LOCALIZATION_DEGRADED));
         assert!(
@@ -2755,6 +2760,76 @@ mod tests {
         }
         assert_eq!(returned, 1);
 
+        shutdown.trigger();
+        handle.join().unwrap();
+    }
+
+    /// A path let go by a stop or a cancel is freed off the loop, its curves with it: the
+    /// loop aborts on a heap call of its own here, as nobody else holds them.
+    #[test]
+    fn a_path_let_go_leaves_the_loop_to_be_freed() {
+        use probe_robot::curve::LegCurve;
+
+        let mut config = test_config();
+        config.robot_config = config.robot_config.with_leg_tuning(probe_robot::LegTuning {
+            curve_lateral_accel: Some(0.5),
+            ..probe_robot::LegTuning::default()
+        });
+        let shutdown = ShutdownSignal::new();
+        let (safety_inputs, safety_feeds) = crate::safety_thread::SafetyInputs::new(1.0);
+        safety_inputs.record_boot(crate::safety_thread::BootVerdict::Passed, 0);
+        let mut handle = spawn(
+            config,
+            std::sync::Arc::new(safety_inputs),
+            safety_feeds,
+            crate::thread::health_channel().1,
+            shutdown.clone(),
+            Box::new(StubLocalization::new(Pose::ORIGIN)),
+            Box::new(StubNavigation::new()),
+            Box::new(StubPerception::new()),
+            crate::imu_feed::imu_channel().1,
+        );
+        send(&mut handle, ControlCommand::Initialize);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // Built anew for each path, so the loop holds the only one.
+        let curve = || -> LegCurve {
+            serde_json::from_value(serde_json::json!({
+                "degree": 1,
+                "knot_vector": [0.0, 0.0, 1.0, 1.0],
+                "control_points": [
+                    { "x": 0.0, "y": 0.0, "weight": 1.0 },
+                    { "x": 50.0, "y": 0.0, "weight": 1.0 },
+                ],
+            }))
+            .expect("a line is a curve")
+        };
+        for (n, ends) in [ControlCommand::CancelTask, ControlCommand::EmergencyStop]
+            .into_iter()
+            .enumerate()
+        {
+            let waypoints = vec![Waypoint::new(50.0, 0.0).with_curve(curve())];
+            send(
+                &mut handle,
+                ControlCommand::StartNavigation {
+                    task_id: uuid::Uuid::new_v4(),
+                    waypoints,
+                    released: None,
+                },
+            );
+            let drives = |handle: &mut ControlThreadHandle, on: bool| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while link(handle).duty.latest().map(|d| d.task.is_some()) != Some(on) {
+                    assert!(std::time::Instant::now() < deadline, "end {n}: task {on}");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            drives(&mut handle, true);
+            send(&mut handle, ends);
+            drives(&mut handle, false);
+            let retired = &mut link(&mut handle).retired;
+            let paths = std::iter::from_fn(|| retired.pop().ok());
+            assert_eq!(paths.filter(|path| !path.is_empty()).count(), 1, "end {n}");
+        }
         shutdown.trigger();
         handle.join().unwrap();
     }
