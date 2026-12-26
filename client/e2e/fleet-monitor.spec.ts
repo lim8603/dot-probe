@@ -5527,3 +5527,44 @@ test('monitor - a position placed on the map is looked over, sent to the robot, 
   await action.locator('..').hover();
   await expect(page.getByRole('tooltip')).toHaveText(ko.poseSend.blocked.pose_not_supported);
 });
+
+test('monitor - a position being placed ends with its floor, and tells of the robot placed, not of the one picked since', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const placed = { ...READY_ROBOT, ...INSIDE_SITE, velocity: 0.8 };
+  const other = { ...FAULT_ROBOT, x: 3, y: 2, velocity: 0 };
+  const fleet = await commandedFleet(page, { robots: [placed, other], events: [] }, 'robots/[^/]+/pose$');
+  await page.goto('/fleet');
+  const floor = page.getByRole('combobox');
+  await expect(floor).not.toHaveValue('');
+  const elsewhere = await floor.inputValue();
+  expect(elsewhere).not.toBe(live.name);
+  await pickLive(page, live.name);
+  await page.locator('[data-chip="robot"]').click();
+  await rosterRow(page, placed.serial_number).click();
+  await page.getByRole('button', { name: ko.poseSend.action }).click();
+
+  const banner = page.locator('[data-seed-banner]');
+  await expect(banner).toContainText(ko.poseSend.moving);
+  await rosterRow(page, other.serial_number).click();
+  await expect(banner).toContainText(placed.serial_number);
+  await expect(banner).toContainText(ko.poseSend.moving);
+
+  for (const [x, y] of [[6, 2.5], [6, 4]]) {
+    // Pressed too soon after the last press, the map takes the two for a double click.
+    await page.waitForTimeout(400);
+    const at = await pagePoint(page, x, y);
+    await page.mouse.click(at.x, at.y);
+  }
+  await expect(banner.getByRole('button', { name: ko.poseSend.send })).toBeVisible();
+  await pickLive(page, elsewhere);
+  await expect(banner).toHaveCount(0);
+  // It does not come back with the floor either.
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  expect(fleet.posts).toEqual([]);
+});
