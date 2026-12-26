@@ -215,7 +215,7 @@ impl FleetCore {
     /// what traffic grants on that route is still good, and a robot stopped
     /// partway through a turn ends the cancelled task only once it is let
     /// finish the turn, so kept paused it would never answer.
-    pub(super) fn pause_stands(&self, input: &RobotInput) -> bool {
+    pub(super) fn work_keeps_paused(&self, input: &RobotInput) -> bool {
         let called_off = !self.routes.contains_key(&input.robot_id)
             && [input.reported_executing, input.reported_task]
                 .into_iter()
@@ -2112,6 +2112,8 @@ impl FleetCore {
     /// goes on speaking for itself.
     pub fn robot_taken_off(&mut self, robot: Uuid, reports: u64) {
         self.taken_off.insert(robot, reports);
+        // One still heard says it anew.
+        self.places_said.remove(&robot);
     }
 
     /// Notes that a roster names `robot`, whatever one did before.

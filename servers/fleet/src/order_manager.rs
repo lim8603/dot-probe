@@ -102,13 +102,10 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
         // of one rack also produce a single drive.
         let node = ports.node_of(&step.target);
         if standing_at.as_deref() != Some(node) {
-            let mut nav = Task::new(NAVIGATE)
-                .with_target(node)
-                .with_capability(capability::NAVIGATION);
+            let mut nav = drive_to(node, extra);
             if let Some(dep) = previous {
                 nav = nav.with_dependency(dep);
             }
-            let nav = with_host_extra(nav, extra);
             previous = Some(nav.id());
             standing_at = Some(node.to_owned());
             tasks.push(nav);
@@ -129,6 +126,20 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
     }
 
     let dag = TaskDag::new(tasks)?;
+    Ok(vec![Mission::new(mission_spec(order), dag)])
+}
+
+/// The drive of an order's work to `node`, with the order's `extra`.
+pub(crate) fn drive_to(node: &str, extra: Option<&serde_json::Value>) -> Task {
+    let nav = Task::new(NAVIGATE)
+        .with_target(node)
+        .with_capability(capability::NAVIGATION);
+    with_host_extra(nav, extra)
+}
+
+/// What the mission that carries `order` out is named by, and the order it serves.
+pub(crate) fn mission_spec(order: &Order) -> MissionSpec {
+    let spec = order.spec();
     // The source order rides in the mission spec so anything reading a mission
     // in isolation can still name the order it serves.
     //
@@ -144,10 +155,7 @@ pub fn plan_missions(order: &Order, ports: &PortMap) -> Result<Vec<Mission>, Fle
         map.insert(HOST_EXTRA_KEY.to_string(), extra.clone());
     }
     // The name reads the **intent**, so every order kind gets a meaningful name.
-    Ok(vec![Mission::new(
-        mission_name(&spec.intent).with_source(source),
-        dag,
-    )])
+    mission_name(&spec.intent).with_source(source)
 }
 
 /// Mission name — the one line a person reads in a list.
@@ -249,18 +257,25 @@ pub struct OrderRecord {
     /// first anchor, or in a row written before it was kept.
     #[serde(default)]
     level_wait: Option<LevelWait>,
-    /// The upstream's requests to change the priority that were carried out,
-    /// oldest first, at most [`PRIORITY_REQUESTS_KEPT`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    priority_requests: Vec<String>,
+    /// The upstream's requests to change the order, its priority or its destination, that
+    /// were carried out, oldest first, at most [`REQUESTS_KEPT`].
+    #[serde(
+        default,
+        rename = "priority_requests",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    requests: Vec<String>,
     /// The last withdrawal by the upstream that was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cancel_refused: Option<CancelRefused>,
+    /// Where the order went before its destination was last changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination_changed_from: Option<String>,
 }
 
-/// How many carried out priority requests an order remembers: a request is sent
-/// again within a few of the newest, and the row stays small.
-const PRIORITY_REQUESTS_KEPT: usize = 16;
+/// How many carried out requests an order remembers: a request is sent again within a few
+/// of the newest, and the row stays small.
+const REQUESTS_KEPT: usize = 16;
 
 /// How long an order has stood at one level of urgency: what it had stood by
 /// the instant `since`, which is kept on both clocks for a restart, whose sim
@@ -373,14 +388,21 @@ impl OrderRecord {
         self.cancel_refused
     }
 
+    /// Where the order went before its destination was last changed; `None` where it never
+    /// was.
+    #[must_use]
+    pub fn destination_changed_from(&self) -> Option<&str> {
+        self.destination_changed_from.as_deref()
+    }
+
     /// How long (sim ms) the order has stood at the priority it has.
     pub(crate) fn stood_at_level_ms(&self, sim_ms: u64) -> u64 {
         self.level_wait.map_or(0, |wait| wait.at(sim_ms))
     }
 
-    /// Whether the priority request named `request` was carried out before.
+    /// Whether the request named `request` to change the order was carried out before.
     pub(crate) fn carried_out(&self, request: &str) -> bool {
-        self.priority_requests.iter().any(|r| r == request)
+        self.requests.iter().any(|r| r == request)
     }
 
     /// Record the wall instants that go with this record's sim instants at `now`.
@@ -490,8 +512,9 @@ impl OrderManager {
             deadline_wall_ms: None,
             priority_by: PrioritySetBy::Order,
             level_wait: None,
-            priority_requests: Vec::new(),
+            requests: Vec::new(),
             cancel_refused: None,
+            destination_changed_from: None,
         });
     }
 
@@ -552,11 +575,20 @@ impl OrderManager {
         record.level_wait = Some(LevelWait::from(now));
     }
 
-    /// Remember that the priority request named `request` was carried out.
-    pub(crate) fn note_priority_request(&mut self, order_id: OrderId, request: &str) {
+    /// Has `order_id` go to `destination` and remember where it went.
+    pub(crate) fn set_destination(&mut self, order_id: OrderId, destination: &str) {
         if let Ok(record) = self.record_mut(order_id) {
-            let requests = &mut record.priority_requests;
-            if requests.len() >= PRIORITY_REQUESTS_KEPT {
+            let was = record.order.spec().destination().map(str::to_owned);
+            record.order.set_destination(destination);
+            record.destination_changed_from = was;
+        }
+    }
+
+    /// Remember that the request named `request` to change the order was carried out.
+    pub(crate) fn note_request(&mut self, order_id: OrderId, request: &str) {
+        if let Ok(record) = self.record_mut(order_id) {
+            let requests = &mut record.requests;
+            if requests.len() >= REQUESTS_KEPT {
                 requests.remove(0);
             }
             requests.push(request.to_owned());

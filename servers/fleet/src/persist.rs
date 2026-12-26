@@ -77,6 +77,10 @@ pub struct FleetPersistSnapshot {
     /// Missions that were to stop and wait for where their payload is to go, the upstream's
     /// withdrawal of their order refused, and had yet to.
     pub to_wait: Vec<MissionId>,
+    /// Missions whose drive was out to where their payload is not to go any more.
+    pub to_turn: Vec<MissionId>,
+    /// Missions that went on from a hold, given here, with an order not wanted any more.
+    pub winding_up: BTreeMap<MissionId, crate::payload_hold::Hold>,
     /// By order: why it began to end and where its payload was, as the fleet
     /// core shaped it, for an order whose first mission ended with others
     /// still going.
@@ -155,8 +159,9 @@ pub struct StoredOrder {
     pub missions: serde_json::Value,
     /// `bindings`: `{"missions": {id: robot}, "tasks": {id: robot}, "named":
     /// {id: robot}}`, with holds and redirects, the missions taken away that wait for their
-    /// robots (`withdrawn`), those that are to wait for a new destination (`to_wait`) and
-    /// the order's `ending`.
+    /// robots (`withdrawn`), those that are to wait for a new destination (`to_wait`) or to
+    /// turn to one (`to_turn`), those that went on with an order not wanted any more
+    /// (`winding_up`) and the order's `ending`.
     pub bindings: serde_json::Value,
 }
 
@@ -232,19 +237,20 @@ impl FleetPersistSnapshot {
         for (mission, robot) in pairs("named") {
             self.named.insert(MissionId::from_uuid(mission), robot);
         }
-        let holds = bindings
-            .get("holds")
-            .and_then(serde_json::Value::as_object)
-            .into_iter()
-            .flatten();
-        for (mission, hold) in holds {
-            if let (Ok(mission), Ok(hold)) = (
-                Uuid::parse_str(mission),
-                serde_json::from_value::<crate::payload_hold::Hold>(hold.clone()),
-            ) {
-                self.holds.insert(MissionId::from_uuid(mission), hold);
-            } else {
-                tracing::warn!("order ledger: held mission {mission} unreadable");
+        for (kind, into) in [
+            ("holds", &mut self.holds),
+            ("winding_up", &mut self.winding_up),
+        ] {
+            let holds = bindings.get(kind).and_then(serde_json::Value::as_object);
+            for (mission, hold) in holds.into_iter().flatten() {
+                if let (Ok(mission), Ok(hold)) = (
+                    Uuid::parse_str(mission),
+                    serde_json::from_value::<crate::payload_hold::Hold>(hold.clone()),
+                ) {
+                    into.insert(MissionId::from_uuid(mission), hold);
+                } else {
+                    tracing::warn!("order ledger: held mission {mission} unreadable ({kind})");
+                }
             }
         }
         let withdrawn = bindings
@@ -258,12 +264,15 @@ impl FleetPersistSnapshot {
                     .push((MissionId::from_uuid(mission), row.clone()));
             }
         }
-        let to_wait = bindings
-            .get("to_wait")
-            .and_then(serde_json::Value::as_array);
-        let to_wait = to_wait.into_iter().flatten().filter_map(|id| id.as_str());
-        let to_wait = to_wait.filter_map(|id| Uuid::parse_str(id).ok());
-        self.to_wait.extend(to_wait.map(MissionId::from_uuid));
+        for (kind, into) in [
+            ("to_wait", &mut self.to_wait),
+            ("to_turn", &mut self.to_turn),
+        ] {
+            let missions = bindings.get(kind).and_then(serde_json::Value::as_array);
+            let missions = missions.into_iter().flatten().filter_map(|id| id.as_str());
+            let missions = missions.filter_map(|id| Uuid::parse_str(id).ok());
+            into.extend(missions.map(MissionId::from_uuid));
+        }
         let redirects = bindings
             .get("redirects")
             .and_then(serde_json::Value::as_object)

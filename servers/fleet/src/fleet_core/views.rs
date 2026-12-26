@@ -432,6 +432,7 @@ impl FleetCore {
             if mission.state() != MissionState::Running
                 || self.held.contains_key(&mission.id())
                 || self.withdrawn.contains_key(&mission.id())
+                || self.to_turn.contains(&mission.id())
             {
                 continue;
             }

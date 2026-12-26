@@ -61,10 +61,6 @@
     "unreadNoOrders": "无法确认正在运行的方案，因此不能下发订单",
     "unreadNoOrdersWhy": "无法确认正在运行的方案，因此不能下发订单：{{detail}}",
     "disconnectedNoOrders": "未连接管控服务器，无法发送订单",
-    "estopLatched": "管控正在保持急停，任务分配与恢复已停止。由管理员解除。",
-    "estopRelease": "解除急停",
-    "estopReleaseLine": "解除管控的急停保持。分配与恢复将重新开始。自身处于急停的机器人须在车辆上解除后才会移动。",
-    "estopReleaseFailed": "未能解除 — {{reason}}",
     "switching": "正在连接 {{name}} 管控…",
     "fleetSilent": "管控服务器无响应 · 已 {{s}} 秒",
     "consoleUnknown": "无法读取 {{name}} 管控地址",
@@ -179,7 +175,7 @@
       "VDA5050_MAP_NOT_ENABLED": "机器人未启用管控当前使用的地图（{{map}}），因此不分配任务 — 请在机器人上加载或启用该地图",
       "VDA5050_CANCEL_UNANSWERED": "已要求机器人取消订单，但机器人未答复已取消。管控会继续通知 — 请检查机器人",
       "VDA5050_EMERGENCY_STOPPED": "机器人处于急停状态 — 确认安全后请在机器人上解除",
-      "VDA5050_STOPPED_BY_PAUSE": "管控的急停已使该机器人暂停。无法从管控对该机器人施加急停 — 确认安全后请在机器人上解除暂停",
+      "VDA5050_STOPPED_BY_PAUSE": "管控的急停已使该机器人暂停（该机器人不接受急停命令）— 确认安全后，在管控解除急停并全部恢复，即可继续行驶",
       "VDA5050_STOP_NOT_TAKEN": "机器人未接受管控的急停，可能仍在行驶 — 请在机器人上直接停车。管控会继续请求",
       "VDA5050_PAUSE_NOT_ENDED": "交通管理已允许出发，但机器人未退出暂停 — 请在机器人上解除暂停，或确认机器人是否接受 stopPause",
       "VDA5050_PAUSED_AT_ROBOT": "机器人处于只能由人工解除的暂停状态。可能是有人在机器人上设置，也可能是在与管控失联期间设置 — 确认安全后请在机器人上解除暂停",
@@ -419,10 +415,10 @@
       "fleet_stop_waiting_held": "方案停止已等待 {{minutes}} 分钟：进行中的任务 {{missions}} 个、充电中的机器人 {{charging}} 台、移动中的机器人 {{moving}} 台、异常等待 {{held}} 个 — 全部结束后停止会自动继续。异常等待须由人处理才会结束：请在运营状况的订单 · 异常等待中恢复或处理。如需更快停止，请结束剩余任务或充电、移动",
       "fleet_world_swap_waiting": "预约的新世界已等待 {{minutes}} 分钟：进行中的任务 {{missions}} 个、充电中的机器人 {{charging}} 台、移动中的机器人 {{moving}} 台 — 全部结束后自动替换。如需更快替换，请结束剩余任务或充电、移动；如不替换，请撤回预约",
       "fleet_world_swap_waiting_moving": "预约的新世界已等待 {{minutes}} 分钟：进行中的任务 {{missions}} 个、充电中的机器人 {{charging}} 台、移动中或失去联系的机器人 {{moving}} 台 — 无需再等待时自动替换。如需更快替换，请结束剩余任务或充电、移动。失去联系的机器人可能仍在新世界中有变化的路段上行驶：请检查其电源和网络；若无法恢复，请确认安全后，在解决方案的机器人分配中移除该机器人。如不替换，请撤回预约",
-      "fleet_port_protocol_missing": "设备端口的任务正在等待 — 端口交给机器人执行的协议在当前世界中没有协议内容。请重新发布解决方案以携带协议内容；世界包含该内容后自动解除",
-      "fleet_robot_pio_missing": "取放任务正在等待 — 负责该任务的机器人缺少端口协议要求的 PIO 模块。请安装该模块或结束订单；货物可能在该机器人上，因此任务不会转交给其他机器人",
+      "fleet_port_protocol_missing": "设备端口的任务正在等待{{waiting_orders}} — 端口交给机器人执行的协议在当前世界中没有协议内容。请重新发布解决方案以携带协议内容；世界包含该内容后自动解除",
+      "fleet_robot_pio_missing": "取放任务正在等待{{waiting_orders}} — 负责该任务的机器人缺少端口协议要求的 PIO 模块。请安装该模块或结束订单；货物可能在该机器人上，因此任务不会转交给其他机器人",
       "fleet_dispatch_refused": "机器人持续拒绝发送给它的任务 — 任务在等待，订单保持未结。请检查机器人给出的拒绝原因（仍在启动、未处于自动模式、急停或阻止任务的报警、交接、布局或可执行的任务），或结束该订单",
-      "fleet_route_unavailable": "机器人的行驶路线无法到达目标，暂缓出发 — 请检查接单后被关闭的节点和连线；找到路线后自动解除",
+      "fleet_route_unavailable": "机器人的行驶路线无法到达目标，暂缓出发{{waiting_orders}} — 请检查接单后被关闭的节点和连线；找到路线后自动解除",
       "robot_passed_switched_off": "继续通过了已关闭的路径 {{from}} → {{to}} — 关闭时机器人已在该路径上，或距离太近来不及停下",
       "robot_passed_switched_off_zone": "继续驶入了已开启的区域 {{zone}}（{{from}} → {{to}}）— 开启时机器人已在驶入，或距离太近来不及停下",
       "robot_route_changed": "调度系统更改了机器人行驶中的路线",
@@ -432,7 +428,7 @@
       "robot_route_changed_zone": "区域 {{zone}} 已开启，前方路径 {{from}} → {{to}} 无法通行，已更改行驶中的路线",
       "robot_route_changed_door": "门 {{door}} 未能打开，已更改行驶中的路线",
       "robot_route_changed_gives_way": "与 {{holders}} 互相挡路，为让路已更改路线，前往节点 {{node}}",
-      "fleet_order_behind_idle": "一项行驶已暂缓出发超过 {{limit_s}} 秒 — 通往目标的所有路线都经过空闲停着的 {{holders}}，且其没有可让开的空闲等待节点。待其接到下一个订单或有等待节点空出时即出发。若长时间未解除，请移开该机器人，或腾出其可用的等待节点。出发后自动解除",
+      "fleet_order_behind_idle": "一项行驶已暂缓出发超过 {{limit_s}} 秒{{waiting_orders}} — 通往目标的所有路线都经过空闲停着的 {{holders}}，且其没有可让开的空闲等待节点。待其接到下一个订单或有等待节点空出时即出发。若长时间未解除，请移开该机器人，或腾出其可用的等待节点。出发后自动解除",
       "sw_update_failed": "机器人的软件更新失败，已停在原地 — 请在软件页面的更新记录中重新安装或取消本次更新",
       "sw_update_overdue": "机器人超过更新时限仍未收到 Solution 的结果，正在原地等待 — 请检查软件页面的更新记录和主机代理",
       "robot_drive_stalled": "机器人持有移动任务但已超过 {{limit_s}} 秒未移动 — 请在现场和机器人报警中确认停止原因。机器人重新移动或任务结束后自动解除",
@@ -467,6 +463,10 @@
       "unknown_alarm": "此机器人没有该报警",
       "unsupported": "机器人的软件尚不接收该数值",
       "several": "因数值而异，请见括号内"
+    },
+    "waitingOrders": {
+      "all": "（订单 {{orders}}）",
+      "more": "（订单 {{orders}} 及另外 {{more}} 个）"
     },
     "onChargers": "有机器人空闲停在充电桩上（{{holders}}）— 请将其移到别处。",
     "tripDrain": {
@@ -965,6 +965,64 @@
       "unsaid": "无原因"
     }
   },
+  "estopStatus": {
+    "stage": {
+      "engaged": "急停中",
+      "robots": "急停 {{count}} 台",
+      "released": "已解除 · 等待恢复",
+      "resuming": "恢复中 · 停止 {{count}} 台",
+      "unread": "急停状态未读取"
+    },
+    "unreadWhy": "管控尚未读取已保存的急停。读取之前不分配也不恢复任务",
+    "release": "解除急停",
+    "releaseOne": "解除",
+    "releasedAct": "解除",
+    "resumedAct": "恢复",
+    "releaseAll": "全部解除",
+    "resume": "全部恢复",
+    "nothingToRelease": "已解除",
+    "releaseFirst": "请先解除",
+    "releaseLine": "仅解除不会使机器人移动。请接着按“全部恢复”。",
+    "resumeLine": "各机器人在自身安全时出发。机器人旁边没有人吗？",
+    "resumeExcept": "{{count}} 台仍有自身急停的机器人保持停止。",
+    "byAdministrator": "仅限管理员",
+    "failed": "发送失败 · {{reason}}",
+    "wholeFleet": "全部机器人",
+    "stopRobot": "急停",
+    "stopFailed": "发送失败 · 请按机器人上的急停按钮（{{reason}}）",
+    "alreadyStopped": "已处于急停",
+    "rewindBlocked": "回放中无法发送",
+    "actor": {
+      "person": "人员",
+      "robot": "机器人",
+      "equipment": "设备",
+      "unknown": "未知"
+    },
+    "cause": {
+      "immediate_stop": "方案立即停止",
+      "robot_emergency_stop": "机器人急停",
+      "robot_stopped_by_person": "单台急停",
+      "unknown": "原因未知"
+    },
+    "group": {
+      "go": "现场确认 {{count}}",
+      "itself": "自动恢复 {{count}}",
+      "offline": "离线 {{count}}"
+    },
+    "reason": {
+      "not_automatic": "非自动模式",
+      "paused_at_robot": "机器人上暂停",
+      "estop_input": "急停按钮",
+      "hw_protective": "HW 保护",
+      "fault": "故障",
+      "release_refused": "拒绝解除",
+      "field_occupied": "保护区域",
+      "traffic": "等待交通",
+      "start_warning": "出发警告",
+      "offline": "已离线",
+      "unsaid": "原因未知"
+    }
+  },
   "estop": {
     "Manual": "需现场解除",
     "Remote": "远程解除"
@@ -1009,6 +1067,9 @@
     "AlarmRaised": "报警发生",
     "AlarmNoted": "事件记录",
     "AlarmCleared": "报警解除",
+    "EstopEngaged": "急停",
+    "EstopReleased": "急停解除",
+    "EstopResumed": "全部恢复",
     "ChargingStarted": "充电开始",
     "ChargingCompleted": "充电完成",
     "WorldStateChanged": "世界状态变更",
@@ -1547,7 +1608,10 @@
       "standby": "备用管控不接受订单 — 请发送到主用管控",
       "starting": "管控正在启动，等待解决方案移交 — 请稍后重新发送",
       "stopping": "管控正在停止 — 请在管控重新启动后发送",
-      "no_estop_latched": "当前没有锁定的急停，无需解除",
+      "no_estop_latched": "没有可解除的急停 — 请确认是否已解除",
+      "estop_not_released": "仍有急停未解除 — 请先解除",
+      "no_estop_released": "没有等待恢复的机器人 — 请确认是否已恢复",
+      "estop_unread": "管控尚未读取已保存的急停 — 请稍后再按",
       "mission_not_held": "该任务不在异常等待中 — 已经处理完毕。请重新查看列表",
       "mission_not_resumable": "该订单已不再需要，无法恢复 — 请指明搬运物位置进行处理",
       "mission_not_redirectable": "剩余工作不是单一行程，无法改送 — 请改为处理",

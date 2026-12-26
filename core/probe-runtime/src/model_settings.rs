@@ -15,7 +15,6 @@ use probe_fleet_interface::robot_settings::{
     PreciseDriveSettings, SettingLimit, SettingRefused, StartUpSettings, StartWarningSettings,
     limits, refusal,
 };
-use probe_fleet_interface::state::AlarmGrade as FleetGrade;
 use probe_robot::alarm::{CATALOG, DEFAULT_RESUME_HOLD_MS};
 use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, LegTuning, StopMode, fleet_alarms};
 
@@ -639,7 +638,7 @@ fn changed_alarm(
         grade: over
             .grade
             .filter(|grade| *grade != catalog.grade(code))
-            .map(fleet_grade),
+            .map(fleet_alarms::fleet_grade),
         debounce_ms: over
             .debounce_ms
             .filter(|ms| *ms != catalog.debounce_ms(code)),
@@ -665,18 +664,9 @@ fn changed_alarm(
     (changed != same).then_some(changed)
 }
 
-const fn fleet_grade(grade: AlarmGrade) -> FleetGrade {
-    match grade {
-        AlarmGrade::Caution => FleetGrade::Caution,
-        AlarmGrade::Warning => FleetGrade::Warning,
-        AlarmGrade::Danger => FleetGrade::Danger,
-        AlarmGrade::Emergency => FleetGrade::Emergency,
-        AlarmGrade::Critical => FleetGrade::Critical,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use probe_fleet_interface::state::AlarmGrade as FleetGrade;
     use probe_robot::alarm::codes;
 
     use super::*;

@@ -4,7 +4,7 @@
 use super::withdrawals::cancels_of;
 use super::{
     BundleRef, CancelKind, EndReason, Ending, FleetCore, FleetPersistSnapshot, HashMap, HashSet,
-    HeldOnStop, HeldOutcome, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
+    HeldOnStop, HeldOutcome, Hold, HostOrder, Interrupt, InterruptIntent, LayoutBundle, Mission,
     MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
     RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
     SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
@@ -42,6 +42,8 @@ impl FleetCore {
             redirects,
             withdrawn,
             to_wait,
+            to_turn,
+            winding_up,
             endings,
             received,
             withdrawals,
@@ -104,20 +106,11 @@ impl FleetCore {
             self.mission_robot.insert(mission, robot);
             self.named_missions.insert(mission);
         }
-        // A held mission stays held and its robot locked; it is not restored work
-        // for a robot to reclaim.
-        for (mission, hold) in holds {
-            // A quarantined mission may hold no robot.
-            if !hold.robot.is_nil() {
-                self.mission_robot.insert(mission, hold.robot);
-                if hold.withdrawn {
-                    self.await_word_of(hold.robot);
-                }
-            }
-            self.held.insert(mission, hold);
-        }
+        self.restore_holds(holds);
         self.redirects.extend(redirects);
         self.to_wait.extend(to_wait);
+        self.to_turn.extend(to_turn);
+        self.winding_up.extend(winding_up);
         self.restore_withdrawn(withdrawn);
         let restored: HashSet<MissionId> = restored
             .into_iter()
@@ -141,6 +134,21 @@ impl FleetCore {
         self.put_in_order_received();
     }
 
+    /// Takes back the held missions: each stays held and its robot locked; it is not restored
+    /// work for a robot to reclaim.
+    fn restore_holds(&mut self, holds: impl IntoIterator<Item = (MissionId, Hold)>) {
+        for (mission, hold) in holds {
+            // A quarantined mission may hold no robot.
+            if !hold.robot.is_nil() {
+                self.mission_robot.insert(mission, hold.robot);
+                if hold.withdrawn {
+                    self.await_word_of(hold.robot);
+                }
+            }
+            self.held.insert(mission, hold);
+        }
+    }
+
     /// Takes back which robots carry a payload and which are known to be empty. A ledger
     /// reached after boot holds older news than what was settled since.
     fn restore_payload_memory(
@@ -159,6 +167,9 @@ impl FleetCore {
     /// Holds `missions`, read back from the ledger, and notes which of their tasks were out.
     fn take_up_missions(&mut self, missions: impl Iterator<Item = Mission>) {
         let missions: Vec<Mission> = missions.collect();
+        let tasks = missions.iter().flat_map(|m| m.dag().tasks());
+        let replaced = tasks.flat_map(Task::instead_of);
+        self.note_ended_tasks(replaced.map(crate::ids::TaskId::as_uuid));
         let tasks = missions.iter().flat_map(|m| m.dag().tasks());
         let out = tasks.filter(|t| Self::is_out(t));
         self.read_back

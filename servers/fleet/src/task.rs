@@ -147,6 +147,10 @@ pub struct Task {
     /// restart numbers on. Older stored tasks read back as their first try.
     #[serde(default = "first_attempt")]
     attempt: u32,
+    /// The tasks that went out before this one in its place, to another target. See
+    /// [`TaskDag::replace`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    instead_of: Vec<TaskId>,
 }
 
 const fn first_attempt() -> u32 {
@@ -168,6 +172,7 @@ impl Task {
             route: Vec::new(),
             route_sent: RouteSent::default(),
             attempt: first_attempt(),
+            instead_of: Vec::new(),
         }
     }
 
@@ -185,8 +190,7 @@ impl Task {
         self
     }
 
-    /// Point the task at another target: a held mission a person sends on to
-    /// another place.
+    /// Point the task at another target.
     pub fn retarget(&mut self, target: impl Into<String>) {
         self.target = Some(target.into());
     }
@@ -315,6 +319,13 @@ impl Task {
             // The robot's load is the fleet's to know, not the task's.
             load: probe_fleet_interface::LoadAboard::Unknown,
         }
+    }
+
+    /// The tasks that went out before this one in its place. A robot may still be on one,
+    /// or say later how it ended.
+    #[must_use]
+    pub fn instead_of(&self) -> &[TaskId] {
+        &self.instead_of
     }
 
     /// Which try of this task the next dispatch is.
@@ -531,6 +542,46 @@ impl TaskDag {
     #[must_use]
     pub fn task_mut(&mut self, id: TaskId) -> Option<&mut Task> {
         self.tasks.iter_mut().find(|t| t.id() == id)
+    }
+
+    /// Puts `new` in the place of `old`: it waits for what `old` waited for, and what waited
+    /// for `old` waits for it. Returns whether `old` was there.
+    ///
+    /// A task that went out is replaced, not pointed at another target: a robot's word that
+    /// it finished names the task and not the target, and one that comes late would be
+    /// taken for the new one's.
+    pub(crate) fn replace(&mut self, old: TaskId, mut new: Task) -> bool {
+        let Some(place) = self.tasks.iter().position(|t| t.id == old) else {
+            return false;
+        };
+        let was = &self.tasks[place];
+        new.depends_on.clone_from(&was.depends_on);
+        new.instead_of.clone_from(&was.instead_of);
+        new.instead_of.push(old);
+        let new_id = new.id;
+        self.tasks[place] = new;
+        let waiting = self.tasks.iter_mut().flat_map(|t| &mut t.depends_on);
+        for waited_for in waiting.filter(|id| **id == old) {
+            *waited_for = new_id;
+        }
+        true
+    }
+
+    /// Puts `new` between `before` and what `before` waits for. Returns whether `before`
+    /// was there.
+    pub(crate) fn insert_before(&mut self, before: TaskId, mut new: Task) -> bool {
+        let Some(place) = self.tasks.iter().position(|t| t.id == before) else {
+            return false;
+        };
+        let waits = &mut self.tasks[place].depends_on;
+        new.depends_on = std::mem::replace(waits, vec![new.id]);
+        self.tasks.insert(place, new);
+        true
+    }
+
+    /// Adds `new`, to be done after `after`.
+    pub(crate) fn append_after(&mut self, after: TaskId, new: Task) {
+        self.tasks.push(new.with_dependency(after));
     }
 
     /// Tasks with no dependencies — the entry points of the graph.

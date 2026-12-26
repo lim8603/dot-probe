@@ -3,10 +3,13 @@
 
 use std::cmp::Reverse;
 
-use super::{FleetCore, HashMap, HashSet, Mission, MissionId, OrderId, TaskState, TaskView, Uuid};
+use super::{
+    FleetCore, HashMap, HashSet, Mission, MissionId, OrderId, OrderRecord, TaskState, TaskView,
+    Uuid,
+};
 use crate::order::{OrderPriority, OrderSource, PrioritySetBy};
 
-/// Which order a priority change names.
+/// Which order a change names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrderKey {
     /// The Probe order id.
@@ -19,6 +22,27 @@ pub enum OrderKey {
         /// The identifier it submitted the order under.
         external_id: String,
     },
+}
+
+/// Why no order under way answers to a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrderAbsent {
+    /// No such order.
+    Unknown,
+    /// Accepted, and still on its way in.
+    NotTakenIn,
+    /// It has ended.
+    Ended,
+}
+
+impl From<OrderAbsent> for PriorityRefusal {
+    fn from(absent: OrderAbsent) -> Self {
+        match absent {
+            OrderAbsent::Unknown => Self::Unknown,
+            OrderAbsent::NotTakenIn => Self::NotTakenIn,
+            OrderAbsent::Ended => Self::Ended,
+        }
+    }
 }
 
 /// A priority change carried out, or found to be in effect already.
@@ -110,6 +134,37 @@ impl FleetCore {
         self.awaited_answers = sent;
     }
 
+    /// The order under way that `key` names.
+    pub(super) fn live_order(&self, key: &OrderKey) -> Result<&OrderRecord, OrderAbsent> {
+        let named = |record: &&OrderRecord| match key {
+            OrderKey::Id(id) => record.order().id().as_uuid() == *id,
+            OrderKey::External {
+                source,
+                external_id,
+            } => record.order().source() == *source && record.external_id() == external_id,
+        };
+        let mut live = self.orders.records().iter().filter(named);
+        if let Some(record) = live.find(|r| !r.order().state().is_terminal()) {
+            return Ok(record);
+        }
+        let mut entering = self.restored_intake.iter();
+        let waits_to_enter = entering.any(|(source, order)| match key {
+            OrderKey::Id(id) => order.order_id == Some(*id),
+            OrderKey::External {
+                source: asked,
+                external_id,
+            } => source == asked && order.external_id == *external_id,
+        });
+        let mut held = self.recent.iter().chain(self.orders.records());
+        Err(if waits_to_enter {
+            OrderAbsent::NotTakenIn
+        } else if held.any(|r| named(&r)) {
+            OrderAbsent::Ended
+        } else {
+            OrderAbsent::Unknown
+        })
+    }
+
     /// Changes how urgent a waiting order is, for `by`. Asking for the priority
     /// it has is no change and never refused while the order lives, so a request
     /// sent again after its answer was lost is answered as the first was. Over a
@@ -127,43 +182,7 @@ impl FleetCore {
         by: PrioritySetBy,
         request: Option<&str>,
     ) -> Result<PriorityChange, PriorityRefusal> {
-        let named = |record: &&crate::order_manager::OrderRecord| match key {
-            OrderKey::Id(id) => record.order().id().as_uuid() == *id,
-            OrderKey::External {
-                source,
-                external_id,
-            } => record.order().source() == *source && record.external_id() == external_id,
-        };
-        let live = self
-            .orders
-            .records()
-            .iter()
-            .filter(named)
-            .find(|r| !r.order().state().is_terminal());
-        let Some(record) = live else {
-            let waits_to_enter = self
-                .restored_intake
-                .iter()
-                .any(|(source, order)| match key {
-                    OrderKey::Id(id) => order.order_id == Some(*id),
-                    OrderKey::External {
-                        source: asked,
-                        external_id,
-                    } => source == asked && order.external_id == *external_id,
-                });
-            return Err(if waits_to_enter {
-                PriorityRefusal::NotTakenIn
-            } else if self
-                .recent
-                .iter()
-                .chain(self.orders.records())
-                .any(|r| named(&r))
-            {
-                PriorityRefusal::Ended
-            } else {
-                PriorityRefusal::Unknown
-            });
-        };
+        let record = self.live_order(key)?;
         let id = record.order().id();
         let from = record.order().spec().priority;
         let raised = record.priority_by() == PrioritySetBy::Waiting;
@@ -186,7 +205,7 @@ impl FleetCore {
             change.changed = self.orders.set_priority(id, to, by, now).is_ok();
         }
         if let Some(request) = request {
-            self.orders.note_priority_request(id, request);
+            self.orders.note_request(id, request);
         }
         Ok(change)
     }

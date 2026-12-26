@@ -2062,6 +2062,116 @@ async fn a_refused_withdrawal_is_not_judged_again_after_a_restart() {
     drop(handle_b);
 }
 
+/// A changed destination is in the ledger by the time the upstream is told that it is, and the
+/// fleet started next goes by it. The request sent again there is answered as before and undoes
+/// nothing. Where the order was to go first stays
+/// in its history.
+#[tokio::test]
+async fn a_changed_destination_is_written_before_it_is_answered_and_outlives_the_fleet() {
+    use probe_proto::common::MessageEnvelope;
+    use probe_proto::order::{ChangeOrderDestinationRequest, DestinationRefusal};
+
+    let _serial = SERIAL.lock().await;
+    let Some((_, pool)) = clean_ledger().await else {
+        return;
+    };
+    let ledger = Ledger::from_pool(pool.clone());
+    let request = |order: &str, to: &str, message: &str| {
+        let envelope = MessageEnvelope {
+            message_id: message.to_owned(),
+            ..MessageEnvelope::default()
+        };
+        Request::new(ChangeOrderDestinationRequest {
+            envelope: Some(envelope),
+            external_id: order.to_owned(),
+            destination: to.to_owned(),
+        })
+    };
+    let every = Duration::from_millis(50);
+    let mut caps = Capabilities::new();
+    caps.add(capability::NAVIGATION);
+    let robot = Uuid::new_v4();
+    let host_a = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port_a, outbox_a) = ledger_outbox::spawn(&ledger, host_a.clone());
+    let mut rt_a = runtime_of(robot, 0.2, caps.clone(), 0.0);
+    rt_a.set_host(Box::new(port_a));
+    let handle_a = spawn_fleet_loop(rt_a, every, None, None, None, Some(outbox_a));
+    let grpc_a = OrderGrpc::new(host_a.clone(), Intake::Ledger(ledger.clone()))
+        .with_commands(handle_a.commands.clone());
+    let order = external_id(PREFIX);
+    let order_id = load_a_robot(&pool, &host_a, &grpc_a, &order).await;
+
+    for (of, to, why) in [
+        (&external_id(PREFIX), "M", DestinationRefusal::UnknownOrder),
+        (&order, "nowhere", DestinationRefusal::Unavailable),
+    ] {
+        let answer = grpc_a.change_order_destination(request(of, to, "m-0"));
+        let answer = answer.await.unwrap().into_inner();
+        assert!(!answer.accepted);
+        assert_eq!(answer.refusal(), why);
+    }
+    let answer = grpc_a.change_order_destination(request(&order, "M", "m-1"));
+    assert!(answer.await.unwrap().into_inner().accepted);
+    let written = |sql| {
+        let read = sqlx::query_scalar::<_, serde_json::Value>(sql).bind(order_id);
+        async { read.fetch_one(&pool).await.unwrap() }
+    };
+    let event = "SELECT body FROM ledger.order_events \
+                  WHERE order_id = $1 AND kind = 'DestinationChanged'";
+    let changed = serde_json::json!({"from": "B", "to": "M", "resumed_robot_id": null});
+    assert_eq!(written(event).await, changed);
+    let row = "SELECT jsonb_build_array(record->'destination_changed_from', \
+                                        record->'order'->'spec'->'destination') \
+                 FROM ledger.orders WHERE order_id = $1";
+    assert_eq!(written(row).await, serde_json::json!(["B", "M"]));
+    let received = "SELECT body FROM ledger.order_events \
+                     WHERE order_id = $1 AND kind = 'OrderReceived'";
+    assert!(written(received).await.to_string().contains("\"B\""));
+    drop(grpc_a);
+    drop(handle_a);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let mut host_b = QueuedHost::new("order-sim", HostSystem::Simulator);
+    let (port_b, outbox_b) = ledger_outbox::spawn(&ledger, host_b.clone());
+    let mut rt_b = runtime_of(robot, 8.0, caps.clone(), 5.0);
+    rt_b.set_host(Box::new(port_b));
+    // The robot of this fleet knows nothing of its work: it is held, the payload aboard.
+    rt_b.set_claim_window_ms(1_000);
+    ledger_restore::restore_at_boot(&ledger, &mut rt_b, &mut host_b)
+        .await
+        .unwrap();
+    let goes = rt_b.orders()[0].order().spec().destination();
+    assert_eq!(goes, Some("M"));
+    let handle_b = spawn_fleet_loop(rt_b, every, None, None, None, Some(outbox_b));
+    let grpc_b = OrderGrpc::new(host_b.clone(), Intake::Ledger(ledger.clone()))
+        .with_commands(handle_b.commands.clone());
+    let again = grpc_b.change_order_destination(request(&order, "B", "m-1"));
+    assert!(again.await.unwrap().into_inner().accepted);
+    assert_eq!(written(event).await, changed, "nothing more was changed");
+    wait_for_row(
+        &pool,
+        "the hold",
+        "SELECT bindings->'holds' <> '{}'::jsonb FROM ledger.orders WHERE order_id = $1",
+        order_id,
+    )
+    .await;
+    let on = grpc_b.change_order_destination(request(&order, "B", "m-2"));
+    assert!(on.await.unwrap().into_inner().accepted);
+    let last = "SELECT body FROM ledger.order_events WHERE order_id = $1 \
+                   AND kind = 'DestinationChanged' ORDER BY seq DESC LIMIT 1";
+    let changed = serde_json::json!({"from": "M", "to": "B", "resumed_robot_id": robot});
+    assert_eq!(written(last).await, changed);
+    wait_until("the order to end", || {
+        let told = host_b.status_of(&order);
+        told.is_some_and(|told| told.state == HostOrderState::Completed)
+    })
+    .await;
+    let after = grpc_b.change_order_destination(request(&order, "M", "m-3"));
+    let refusal = after.await.unwrap().into_inner().refusal();
+    assert_eq!(refusal, DestinationRefusal::Ended);
+    drop(handle_b);
+}
+
 /// An order whose robot was held to wait, its withdrawal refused, is held for the upstream's
 /// cancel, and that answers no request but the one refused: one made since, that no tick
 /// judged, stands after a restart.

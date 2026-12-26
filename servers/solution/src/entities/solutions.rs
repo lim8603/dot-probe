@@ -1794,7 +1794,11 @@ async fn settle_with_fleet(
     immediate: bool,
 ) -> ApiResult<()> {
     use crate::solution_stop::{StopAskError, StopAsked};
-    match crate::solution_stop::ask(&state.pool, id, simulation, immediate).await {
+    let by = probe_proto::fleet::Actor {
+        sub: user.user_id.to_string(),
+        role: user.role.clone(),
+    };
+    match crate::solution_stop::ask(&state.pool, id, simulation, immediate, Some(by)).await {
         Ok(asked) => {
             if let StopAsked::Answered(progress) = &asked
                 && !progress.released

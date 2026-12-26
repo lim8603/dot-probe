@@ -30,6 +30,7 @@ pub mod payloads;
 pub mod promotion_gates;
 pub mod protocols;
 pub mod reference_sheet;
+pub mod robot_alarm_catalog;
 pub mod robot_instances;
 pub mod robot_models;
 pub mod robot_settings;

@@ -771,20 +771,57 @@ fn order_endings_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn status_doc() {}
 
-/// `POST /estop/release` — ends the fleet's hold on its emergency stop.
-/// Administrator.
+/// `POST /estop/release` — releases one emergency stop, or every one where the body names
+/// none (an empty body too). Its robots let go of it and stand on: nobody moves, and nothing
+/// is dispatched to them, before `POST /estop/resume`. One that something else keeps stopped
+/// stays stopped, and the frame's `estop.standing` says why. Administrator. See ADR-088.
 #[utoipa::path(
     post,
     path = "/estop/release",
+    request_body = crate::estop_live::ReleaseEstop,
     responses(
-        (status = 200, description = "Released: dispatch resumes once each robot is released at the vehicle"),
+        (status = 200, description = "Released. The robots stand until the resume."),
+        (status = 400, description = "Malformed body", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "The role is below Administrator", body = ErrorBody),
-        (status = 409, description = "No emergency stop is latched", body = ErrorBody)
+        (status = 409, description = "No emergency stop is in force, or not the one named", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
 fn estop_release_doc() {}
+
+/// `POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets
+/// off when it finds it safe; one a person has, paused or stopped at the robot goes on once
+/// that is over, and `estop.standing` says so. Administrator. See ADR-088.
+#[utoipa::path(
+    post,
+    path = "/estop/resume",
+    responses(
+        (status = 200, description = "Resumed"),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "The role is below Administrator", body = ErrorBody),
+        (status = 409, description = "An emergency stop of the whole fleet is still in force, or none was released", body = ErrorBody),
+        (status = 503, description = "The stored emergency stops are not read yet", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn estop_resume_doc() {}
+
+/// `POST /robots/{id}/estop` — stops one robot at once, until it is released and resumed; the
+/// others go on. A robot not heard is stopped once it is. Asked again, it answers the stop
+/// already in force on it. Any access token. See ADR-088.
+#[utoipa::path(
+    post,
+    path = "/robots/{id}/estop",
+    params(("id" = Uuid, Path, description = "The robot's fleet id")),
+    responses(
+        (status = 200, description = "The stop in force on the robot.", body = crate::estop_live::RobotStopped),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "No such robot in this fleet", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn stop_robot_doc() {}
 
 /// `POST /orders` — an order the console operator submits: a transport, a move,
 /// a job template or a software update, one body shape for all four. A refusal
@@ -811,7 +848,7 @@ fn submit_order_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
         version = "0.1.0"
     ),
     paths(
@@ -856,6 +893,8 @@ fn submit_order_doc() {}
         change_order_priority_doc,
         status_doc,
         estop_release_doc,
+        estop_resume_doc,
+        stop_robot_doc,
         submit_order_doc
     ),
     components(schemas(
@@ -890,6 +929,15 @@ fn submit_order_doc() {}
         probe_fleet_interface::AlarmGrade,
         wire::RedirectLive,
         wire::PoseRequestLive,
+        crate::estop_live::EstopLive,
+        crate::estop_live::EstopPhase,
+        crate::estop_live::EstopStop,
+        crate::estop_live::EstopActor,
+        crate::estop_latch::StopActorKind,
+        crate::estop_live::EstopStanding,
+        crate::estop_live::StandReason,
+        crate::estop_live::ReleaseEstop,
+        crate::estop_live::RobotStopped,
         crate::fleet_core::PoseRequestState,
         crate::snapshot::PoseBlock,
         wire::SendRobotPose,
@@ -1010,6 +1058,15 @@ mod tests {
             "SettingRefusalReason",
             "RedirectLive",
             "PoseRequestLive",
+            "EstopLive",
+            "EstopPhase",
+            "EstopStop",
+            "EstopActor",
+            "StopActorKind",
+            "EstopStanding",
+            "StandReason",
+            "ReleaseEstop",
+            "RobotStopped",
             "PoseRequestState",
             "PoseBlock",
             "SendRobotPose",
@@ -1126,6 +1183,9 @@ mod tests {
             "/robots/{id}/drive-limits",
             "/robots/{id}/settings",
             "/robots/{id}/pose",
+            "/robots/{id}/estop",
+            "/estop/release",
+            "/estop/resume",
             "/missions/{id}/redirect",
             "/orders/endings",
             "/orders/unreadable",

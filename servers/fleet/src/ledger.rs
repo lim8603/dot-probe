@@ -774,9 +774,9 @@ pub const EVENT_ORDER_RECEIVED: &str = "OrderReceived";
 pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
 
 /// Matches an order's bindings when one of its missions is held because the
-/// upstream withdrew it, or was so held and a person has since sent it on to
-/// another place (the redirect keeps the hold it left): the withdrawal was
-/// carried out either way.
+/// upstream withdrew it, or was so held and has gone on since, sent to another
+/// place by a person (the redirect keeps the hold it left) or by the upstream
+/// (`winding_up` does): the withdrawal was carried out either way.
 ///
 /// A hold that ends the order as withdrawn counts too, whatever stopped the
 /// mission: a redirect stopped again on its way is held anew for the failed
@@ -788,7 +788,7 @@ pub const EVENT_CANCEL_REQUESTED: &str = "CancelRequested";
 /// withdrawal refused ([`crate::payload_hold::Hold::waits_for_place`]). It
 /// answers no request: the refusal's own status does, and one made since is
 /// still to be judged.
-const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" || @.outcome.kind == "cancelled")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" || @.outcome.kind == "cancelled")))"#;
+const HELD_FOR_WITHDRAWAL: &str = r#"$ ? (exists (@.holds.* ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" || @.outcome.kind == "cancelled")) || exists (@.redirects.*.hold ? (@.cause == "upstream_cancel" && @.outcome.kind != "mission_failed" || @.outcome.kind == "cancelled")) || exists (@.winding_up.* ? (@.cause == "upstream_cancel" || @.withdrawn == true || @.outcome.kind == "cancelled")))"#;
 
 /// SQL: whether a tick has judged the withdrawal request `c`, a
 /// [`EVENT_CANCEL_REQUESTED`] event of the order `o`. `$1` is
@@ -826,6 +826,11 @@ pub const EVENT_PAYLOAD_REDIRECTED: &str = "PayloadRedirected";
 /// A waiting order's priority changed: the event carries the levels from and to
 /// and who set it (`by`), beside the person when one did.
 pub const EVENT_PRIORITY_CHANGED: &str = "PriorityChanged";
+
+/// The upstream changed where an order takes its payload: the event carries where from and
+/// to, and the robot that was held with the payload and went on by it, if one was. What the
+/// order was submitted with stays in its [`EVENT_ORDER_RECEIVED`].
+pub const EVENT_DESTINATION_CHANGED: &str = "DestinationChanged";
 
 /// `PascalCase` enum names as the ledger's `snake_case` column values, so a state
 /// the fleet adds later is stored under its own name rather than a fallback.

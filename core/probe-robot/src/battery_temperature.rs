@@ -121,6 +121,40 @@ mod tests {
     use crate::{AlarmGrade, ContactorBankStatus, HealthDemand, PowerEnvelope, SafetyMonitor};
     use crate::{SocThresholds, ThermalDemand};
 
+    /// Whatever passes the check a server saves by is a set the robot takes.
+    #[test]
+    fn every_set_a_fleet_may_send_is_in_order() {
+        use probe_fleet_interface::robot_settings::{BatteryTemperature, ModelSettings};
+
+        let mut sent = 0;
+        for warning_c in 29..=66 {
+            for danger_c in 29..=66 {
+                for emergency_c in 29..=66 {
+                    for low_c in [-21, -20, 0, 1] {
+                        let mut settings = ModelSettings {
+                            battery_temperature: Some(BatteryTemperature {
+                                warning_c,
+                                danger_c,
+                                emergency_c,
+                                low_c,
+                            }),
+                            ..ModelSettings::default()
+                        };
+                        if !settings.take_refused(None).is_empty() {
+                            continue;
+                        }
+                        sent += 1;
+                        let [warning, danger, emergency, low] =
+                            [warning_c, danger_c, emergency_c, low_c].map(f64::from);
+                        let taken = BatteryTemperatureLimits::new(warning, danger, emergency, low);
+                        assert!(taken.is_ok(), "{settings:?}: {taken:?}");
+                    }
+                }
+            }
+        }
+        assert!(sent > 10_000, "{sent} sets");
+    }
+
     fn lifepo4() -> BatteryTemperatureLimits {
         BatteryTemperatureLimits::new(55.0, 60.0, 65.0, -20.0).expect("in order")
     }

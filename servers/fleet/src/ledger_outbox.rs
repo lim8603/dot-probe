@@ -35,7 +35,8 @@ use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
 use crate::fleet_core::{
-    LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange, SENT_RECORDS,
+    DestinationChange, LedgerOffer, LedgerStamp, OrderLedgerRow, PayloadMark, PriorityChange,
+    SENT_RECORDS,
 };
 use crate::host_queue::QueuedHost;
 use crate::ledger::{Actor, EVENT_ORDER_STATUS, Ledger, snake_name};
@@ -95,7 +96,7 @@ impl Refused {
 }
 
 /// An act on an order — a person resuming, sending on or settling a held one,
-/// or a change of its priority. Not a status for the upstream, so it is written
+/// or a change of its priority or destination. Not a status for the upstream, so it is written
 /// as delivered.
 pub struct Act {
     /// The order acted on.
@@ -128,6 +129,19 @@ impl ActEvent {
             kind: crate::ledger::EVENT_PRIORITY_CHANGED,
             body: serde_json::json!({ "from": change.from, "to": change.to, "by": by }),
             actor,
+        }
+    }
+}
+
+impl ActEvent {
+    /// The event of `change`, which the upstream asked for.
+    pub(crate) fn destination(change: &DestinationChange) -> Self {
+        Self {
+            kind: crate::ledger::EVENT_DESTINATION_CHANGED,
+            body: serde_json::json!({
+                "from": change.from, "to": change.to, "resumed_robot_id": change.went_on
+            }),
+            actor: None,
         }
     }
 }

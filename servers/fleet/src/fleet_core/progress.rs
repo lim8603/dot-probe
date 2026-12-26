@@ -684,6 +684,11 @@ impl FleetCore {
                     "the robot reports no layout: it is dispatched without the layout check and left out of the rollout",
                 );
             }
+            // Whether it stands for a stop still to be read only its own word tells, and
+            // a handover without that lets it go.
+            if self.kept_stopped.unread && !heard {
+                continue;
+            }
             if !self.handovers.due(input.robot_id, handover, heard, now) {
                 continue;
             }
@@ -857,6 +862,9 @@ impl FleetCore {
     /// A mission reached a terminal state: drop its robot binding and, if it
     /// belonged to an order, resolve that order when it was the last one.
     pub(super) fn release_mission(&mut self, mission_id: MissionId, ok: bool) {
+        if let Some(hold) = self.winding_up.remove(&mission_id) {
+            self.end_wound_up(mission_id, &hold, ok);
+        }
         let carrier = self.mission_robot.remove(&mission_id);
         self.kept_for_robot.remove(&mission_id);
         if let Some(robot) = carrier {

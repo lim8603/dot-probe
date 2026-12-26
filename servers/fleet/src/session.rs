@@ -655,6 +655,15 @@ impl RobotSession {
         self.port.send_pose(given)
     }
 
+    /// Ask the robot to let go of the fleet's emergency stop and stand on, without waiting for
+    /// its answer. See [`FleetInterfacePort::release_stop`].
+    ///
+    /// # Errors
+    /// Propagates [`AdapterError`] from the underlying interface.
+    pub fn release_stop(&mut self) -> Result<probe_fleet_interface::ReleaseReceipt, AdapterError> {
+        self.port.release_stop()
+    }
+
     /// Send an interrupt (e.g. cancel) to the robot. Returns whether the robot
     /// took it; `false` or an error means it was not carried out.
     ///

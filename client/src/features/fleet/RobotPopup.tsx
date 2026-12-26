@@ -9,6 +9,7 @@ import {
   Map as ZoneIcon,
   MyLocation as SeedIcon,
   Speed as SpeedCapIcon,
+  StopCircle as StopIcon,
   WarningAmber as WarningIcon,
 } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
@@ -96,6 +97,10 @@ export interface RobotPopupProps {
   sendPoseBlockedReason?: string;
   /** The fleet's wall clock, for how long ago a position was sent; `null` hides how it went (rewind). */
   wallNowMs?: number | null;
+  /** Stops this robot at once; without it the button is not shown. */
+  onEmergencyStop?: () => Promise<void>;
+  /** Why it cannot be stopped from here now (already stopped, rewind). */
+  emergencyStopBlockedReason?: string;
   /**
    * Starts placing the stored initial pose, which only this screen draws until the robot reports where
    * it is. It is a detail, apart from sending: the two were easily taken for one another.
@@ -184,6 +189,8 @@ export default function RobotPopup({
   onSendPose,
   sendPoseBlockedReason,
   wallNowMs = null,
+  onEmergencyStop,
+  emergencyStopBlockedReason,
   onStartSeeding,
   onClearSeed,
   hasSeed = false,
@@ -214,6 +221,8 @@ export default function RobotPopup({
   const senderName = useUserName(redirect?.by ?? null);
   const [settling, setSettling] = useState<boolean | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const foldRef = useRef<HTMLButtonElement | null>(null);
   // Opened in a popup already held to the map's height, the details would grow below the visible
@@ -567,7 +576,7 @@ export default function RobotPopup({
           </>
         )}
       </Box>
-      {(onFollow || onSendPose) && (
+      {(onFollow || onSendPose || onEmergencyStop) && (
         <>
           <Divider />
           <Stack spacing={0.75} sx={{ p: 1.5 }}>
@@ -587,23 +596,56 @@ export default function RobotPopup({
                 </span>
               </Tooltip>
             )}
-            {onSendPose && (
-              <Tooltip title={sendPoseBlockedReason ?? ''}>
-                <span>
-                  <Button
-                    variant="outlined"
-                    color="inherit"
-                    fullWidth
-                    disabled={sendPoseBlockedReason !== undefined}
-                    startIcon={<SeedIcon sx={{ fontSize: 16 }} />}
-                    onClick={onSendPose}
-                    data-popup-send-pose
-                    sx={{ minHeight: TOUCH, fontSize: fs.label }}
-                  >
-                    {t('poseSend.action')}
-                  </Button>
-                </span>
-              </Tooltip>
+            {/* Side by side: every row here is height taken from what waits on a person above. */}
+            <Stack direction="row" spacing={0.75}>
+              {onSendPose && (
+                <Tooltip title={sendPoseBlockedReason ?? ''}>
+                  <span style={{ flex: 1 }}>
+                    <Button
+                      variant="outlined"
+                      color="inherit"
+                      fullWidth
+                      disabled={sendPoseBlockedReason !== undefined}
+                      startIcon={<SeedIcon sx={{ fontSize: 16 }} />}
+                      onClick={onSendPose}
+                      data-popup-send-pose
+                      sx={{ minHeight: TOUCH, fontSize: fs.label }}
+                    >
+                      {t('poseSend.action')}
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+              {/* Not asked first: the robot stands, which is the safe side, and a question costs the seconds that matter. */}
+              {onEmergencyStop && (
+                <Tooltip title={emergencyStopBlockedReason ?? ''}>
+                  <span style={{ flex: 1 }}>
+                    <Button
+                      variant="outlined"
+                      color="error"
+                      fullWidth
+                      disabled={stopping || emergencyStopBlockedReason !== undefined}
+                      startIcon={<StopIcon sx={{ fontSize: 16 }} />}
+                      onClick={() => {
+                        setStopping(true);
+                        setStopError(null);
+                        onEmergencyStop()
+                          .catch((err: unknown) => setStopError(err instanceof Error ? err.message : String(err)))
+                          .finally(() => setStopping(false));
+                      }}
+                      data-popup-estop
+                      sx={{ minHeight: TOUCH, fontSize: fs.label }}
+                    >
+                      {t('estopStatus.stopRobot')}
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
+            </Stack>
+            {stopError && !emergencyStopBlockedReason && (
+              <Typography role="alert" sx={{ fontSize: fs.caption, fontWeight: 600, color: 'error.main' }}>
+                {t('estopStatus.stopFailed', { reason: stopError })}
+              </Typography>
             )}
           </Stack>
         </>

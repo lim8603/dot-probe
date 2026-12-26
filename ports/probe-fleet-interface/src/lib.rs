@@ -17,6 +17,7 @@ pub mod pose;
 pub mod robot_settings;
 pub mod self_check;
 pub mod state;
+pub mod stop;
 pub mod system_reset;
 pub mod types;
 
@@ -52,6 +53,7 @@ pub use state::{
     ReleaseHeld, ReportedAlarm, RobotFaultState, RobotModeState, RobotRunState, RobotStateUpdated,
     RobotTaskEvent, SlotLoad, SpeedCapHeld,
 };
+pub use stop::{ReleaseAnswer, ReleaseReceipt, StopKeeps};
 pub use system_reset::{SystemResetRefusal, SystemResetRefusalReason};
 pub use types::{
     AboardPayload, AdapterAck, Capabilities, CapabilityId, HOST_EXTRA_KEY, Interrupt, LoadAboard,

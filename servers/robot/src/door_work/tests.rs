@@ -461,6 +461,27 @@ fn a_path_an_emergency_stop_took_unseen_is_sent_again_after_the_reset() {
     assert_eq!(bench.sent, vec![through(); 2], "sent again whole");
 }
 
+/// The event of an emergency stop may be read a moment before the robot's fault shows
+/// it: a fault still reading clear is not the reset the path waits for. Sent then, the
+/// path would be refused and the pass fail for good.
+#[test]
+fn a_stop_told_of_before_the_fault_shows_it_is_waited_out() {
+    let mut work = start();
+    let mut bench = let_go_unseen(&mut work, RobotFaultState::EmergencyStop);
+    bench.duty.fault = RobotFaultState::None;
+    bench.cycle(&mut work);
+    assert_eq!(bench.sent.len(), 1, "the stop is yet to show");
+    bench.duty.fault = RobotFaultState::EmergencyStop;
+    for _ in 0..50 {
+        assert!(bench.cycle(&mut work).finished.is_none());
+    }
+    assert_eq!(bench.sent.len(), 1);
+    bench.duty.fault = RobotFaultState::None;
+    let end = bench.run_until(&mut work, |_| false);
+    assert_eq!(end.finished, Some(Ok(())));
+    assert_eq!(bench.sent, vec![through(); 2]);
+}
+
 /// A path a fault took between two cycles halts the robot in the door at once, as
 /// one seen in the runtime does, not once its stage times out.
 #[test]

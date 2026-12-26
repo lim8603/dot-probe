@@ -22,6 +22,12 @@ pub const STARTING: &str = "fleet.starting";
 pub const STOPPING: &str = "fleet.stopping";
 /// No emergency stop is latched, so there is none to release.
 pub const NO_ESTOP_LATCHED: &str = "fleet.no_estop_latched";
+/// An emergency stop of the whole fleet is in force, or a robot's own with no other released.
+pub const ESTOP_NOT_RELEASED: &str = "fleet.estop_not_released";
+/// No released emergency stop waits, so there is nothing to resume from.
+pub const NO_ESTOP_RELEASED: &str = "fleet.no_estop_released";
+/// The stored emergency stops are not read yet, so whether one is in force is not known.
+pub const ESTOP_UNREAD: &str = "fleet.estop_unread";
 /// The mission is not held, or not any more.
 pub const MISSION_NOT_HELD: &str = "fleet.mission_not_held";
 /// The held order is not wanted any more: it is settled, not resumed.
@@ -78,6 +84,9 @@ pub const ALL: &[&str] = &[
     STARTING,
     STOPPING,
     NO_ESTOP_LATCHED,
+    ESTOP_NOT_RELEASED,
+    NO_ESTOP_RELEASED,
+    ESTOP_UNREAD,
     MISSION_NOT_HELD,
     MISSION_NOT_RESUMABLE,
     MISSION_NOT_REDIRECTABLE,

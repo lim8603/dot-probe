@@ -1019,6 +1019,53 @@ impl FleetEvent {
                 frame.detail = Some(alarm_code.clone());
             }
 
+            ProbeEvent::EstopEngaged {
+                stop_id,
+                scope,
+                robot_id,
+                cause,
+                actor,
+                by,
+                role,
+                ..
+            } => {
+                frame.category = EventCategory::Alarm;
+                frame.severity = Some("Emergency".to_owned());
+                frame.robot_id.clone_from(robot_id);
+                frame.params = Some(params_of([
+                    ("stop_id", Some(stop_id.clone())),
+                    ("scope", Some(scope.clone())),
+                    ("cause", Some(cause.clone())),
+                    ("actor", Some(actor.clone())),
+                    ("by", by.clone()),
+                    ("role", role.clone()),
+                ]));
+            }
+            ProbeEvent::EstopReleased {
+                stop_id,
+                scope,
+                robot_id,
+                by,
+                role,
+                ..
+            } => {
+                frame.category = EventCategory::Alarm;
+                frame.robot_id.clone_from(robot_id);
+                frame.params = Some(params_of([
+                    ("stop_id", Some(stop_id.clone())),
+                    ("scope", Some(scope.clone())),
+                    ("by", Some(by.clone())),
+                    ("role", Some(role.clone())),
+                ]));
+            }
+            ProbeEvent::EstopResumed { by, role, .. } => {
+                frame.category = EventCategory::Alarm;
+                frame.params = Some(params_of([
+                    ("by", Some(by.clone())),
+                    ("role", Some(role.clone())),
+                ]));
+            }
+
             ProbeEvent::ChargingStarted {
                 robot_id,
                 charger_id,
@@ -1126,8 +1173,12 @@ pub struct OrderLive {
     pub state: String,
     /// Pickup location id.
     pub origin: String,
-    /// Drop-off location id.
+    /// Drop-off location id: where the order takes its payload now.
     pub destination: String,
+    /// Where it went before the upstream last changed the destination. Absent where that
+    /// never was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_changed_from: Option<String>,
     /// Payload type identifier.
     pub payload_type: String,
     /// How urgent it is: `0` low, `1` normal, `2` high, `3` urgent.
@@ -1279,6 +1330,10 @@ pub struct FleetUpdate {
     /// Standing active alarms across the fleet (`fleet.alarms`, ADR-054) —
     /// what the always-on alarm panel shows. Empty when nothing is active.
     pub alarms: Vec<AlarmLive>,
+    /// The fleet's emergency stops, and who still stands of them (ADR-088). `None` while the
+    /// stored ones are not read (`fleet_estop_latch_unread`), and on rewind frames recorded
+    /// before this field existed.
+    pub estop: Option<crate::estop_live::EstopLive>,
 }
 
 /// Stream discriminant of a full-frame rewind entry: the payload is one
@@ -2307,10 +2362,11 @@ pub struct FleetRunStatus {
     /// The order ledger is not taking writes, or robot commands wait on it:
     /// new orders are refused `FleetNotReady` until it clears.
     pub ledger_stalled: bool,
-    /// The fleet holds its emergency stop: nothing is dispatched or resumed and
-    /// a robot reporting no emergency stop is sent one again, until an
-    /// administrator releases it (`POST /estop/release`). Each robot is still
-    /// released at the vehicle.
+    /// An emergency stop of the whole fleet is in force: nothing is dispatched or
+    /// resumed and a robot reporting no emergency stop is sent one again, until an
+    /// administrator releases it (`POST /estop/release`). Nobody moves before the
+    /// resume that follows (`POST /estop/resume`): the frame's `estop` says how far
+    /// that is.
     pub estop_latched: bool,
     /// The emergency stop latch stored in the fleet database is not read yet:
     /// until it is, nothing is dispatched or resumed, as if a stop stood, but
@@ -2789,6 +2845,75 @@ mod tests {
         assert_eq!(
             serde_json::to_value(in_words.params).unwrap(),
             serde_json::json!({"request_id": "q", "state": "refused"})
+        );
+    }
+
+    /// The history tells each act on an emergency stop by the names the contract gives its
+    /// values: the stop itself as an emergency, the release and the resume with no grade.
+    #[test]
+    fn what_was_done_to_an_emergency_stop_is_told_by_its_values() {
+        let envelope = || {
+            let at = probe_event::SimTime::from_ms(1);
+            probe_event::EventEnvelope::new(at, "fleet")
+        };
+        let engaged = FleetEvent::from_event(&ProbeEvent::EstopEngaged {
+            envelope: envelope(),
+            stop_id: "s".into(),
+            scope: "robot".into(),
+            robot_id: Some("R1".into()),
+            cause: "robot_stopped_by_person".into(),
+            actor: "person".into(),
+            by: Some("u".into()),
+            role: Some("Operator".into()),
+        });
+        let released = FleetEvent::from_event(&ProbeEvent::EstopReleased {
+            envelope: envelope(),
+            stop_id: "s".into(),
+            scope: "fleet".into(),
+            robot_id: None,
+            by: "u".into(),
+            role: "Administrator".into(),
+        });
+        let resumed = FleetEvent::from_event(&ProbeEvent::EstopResumed {
+            envelope: envelope(),
+            by: "u".into(),
+            role: "Administrator".into(),
+        });
+        let told = |event: &FleetEvent| {
+            assert_eq!(event.category, EventCategory::Alarm);
+            let params = serde_json::to_value(&event.params).unwrap();
+            (event.kind.clone(), event.severity.clone(), params)
+        };
+        assert_eq!(engaged.robot_id.as_deref(), Some("R1"));
+        assert_eq!(released.robot_id, None);
+        assert_eq!(
+            told(&engaged),
+            (
+                "EstopEngaged".to_owned(),
+                Some("Emergency".to_owned()),
+                serde_json::json!({
+                    "stop_id": "s", "scope": "robot", "cause": "robot_stopped_by_person",
+                    "actor": "person", "by": "u", "role": "Operator",
+                })
+            )
+        );
+        assert_eq!(
+            told(&released),
+            (
+                "EstopReleased".to_owned(),
+                None,
+                serde_json::json!({
+                    "stop_id": "s", "scope": "fleet", "by": "u", "role": "Administrator",
+                })
+            )
+        );
+        assert_eq!(
+            told(&resumed),
+            (
+                "EstopResumed".to_owned(),
+                None,
+                serde_json::json!({"by": "u", "role": "Administrator"})
+            )
         );
     }
 

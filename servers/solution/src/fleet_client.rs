@@ -20,7 +20,7 @@
 use futures_util::StreamExt as _;
 use probe_proto::fleet::fleet_service_client::FleetServiceClient;
 use probe_proto::fleet::{
-    ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride,
+    Actor, ApplyMode, InitFleetRequest, JobTemplateConfig, JobTemplateSet, ObjectOverride,
     OpenSessionRequest, OverrideSet, RobotConfig, RobotRoster, ShutdownFleetRequest,
     SoftwareUpdateInstalledRequest, SoftwareUpdateOutcome, SoftwareUpdateSettledRequest, StopMode,
     SyncFleetRequest, sync_fleet_request::Snapshot,
@@ -453,6 +453,9 @@ pub struct StopProgress {
 /// the solution started, or with `immediate` stop at once in the fastest safe
 /// state. Asking again is safe and reports where the stop stands.
 ///
+/// `by` is the person who asked, whom the fleet records an immediate stop with; `None` where
+/// the Solution asks again of itself.
+///
 /// `Ok(None)` when there is nothing to stop: the solution has no fleet to
 /// reach, or it is no longer stopping.
 ///
@@ -463,6 +466,7 @@ pub async fn shutdown_fleet(
     pool: &PgPool,
     solution_id: Uuid,
     immediate: bool,
+    by: Option<Actor>,
 ) -> Result<Option<StopProgress>, String> {
     let Some(endpoint) = fleet_addresses(pool, solution_id).await? else {
         return Ok(None);
@@ -489,6 +493,7 @@ pub async fn shutdown_fleet(
                     envelope: Some(session_envelope(session)),
                     fleet_id: solution_id.to_string(),
                     mode: mode as i32,
+                    requested_by: by,
                 })
                 .await,
         )

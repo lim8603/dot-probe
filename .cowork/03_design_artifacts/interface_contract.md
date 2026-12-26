@@ -92,7 +92,7 @@ message MessageEnvelope {
 |---|---|---|
 | `session_id` | 지금 누구와 어느 회차로 일하는가 | 제공자가 `OpenSession` 으로 발행 · 그 뒤 모든 요청이 싣는다 · 제공자는 지금 세션과 **같은** 번호만 받고 나머지는 `FAILED_PRECONDITION`(`stale_session`) |
 | `correlation_id` | 같은 요청이 다시 왔는가(티켓) | 실행 · 결과를 기다리며 재전송되는 요청은 기다림을 가진 쪽이 발행 때 티켓을 만들어 저장 · 재전송은 같은 티켓 · 결과도 같은 티켓을 가리킨다 · 받는 쪽은 처리한 티켓이면 새로 만들지 않고 결과를 다시 준다 |
-| `message_id` | 이 전송 한 번 | 전송마다 새 UUID(로그 · 추적) · **예외 = `OrderService` 의 `CancelOrder` · `ChangeOrderPriority`**: 답을 잃고 다시 보내는 요청은 같은 `message_id` 를 쓴다(여기서 `correlation_id` 는 주문을 가리키는 데 쓰여, 한 주문의 여러 요청을 가르지 못한다) |
+| `message_id` | 이 전송 한 번 | 전송마다 새 UUID(로그 · 추적) · **예외 = `OrderService` 의 `CancelOrder` · `ChangeOrderPriority` · `ChangeOrderDestination`**: 답을 잃고 다시 보내는 요청은 같은 `message_id` 를 쓴다(여기서 `correlation_id` 는 주문을 가리키는 데 쓰여, 한 주문의 여러 요청을 가르지 못한다) |
 
 상태를 통째로 미는 메시지의 순서(어느 쪽이 최신인가)는 봉투가 아니라 메시지의 `generation` 이 같은 세션 안에서 가린다. 빈 `session_id` · 빈 티켓은 한 판 동안 이전 거동으로 받는다.
 
@@ -407,6 +407,15 @@ service OrderService {
 
   // Order 상태 스트림 (서버 → 클라이언트)
   rpc StreamOrderStatus(StreamOrderStatusRequest) returns (stream OrderStatus);
+
+  // Order 취소(아래 「상위의 취소」)
+  rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+
+  // 로봇을 기다리는 Order 의 우선순위 변경 (ADR-114)
+  rpc ChangeOrderPriority(ChangeOrderPriorityRequest) returns (ChangeOrderPriorityResponse);
+
+  // Order 의 목적지 변경(아래 「목적지 변경」)
+  rpc ChangeOrderDestination(ChangeOrderDestinationRequest) returns (ChangeOrderDestinationResponse);
 }
 ```
 
@@ -507,6 +516,38 @@ enum OrderState {
 - 거절하는 설정에서는 보류 중인 주문의 취소도 거절로 답하고 보류를 끝내지 않는다. `accept_hold` 에서만 두 번째 취소가 보류를 끝낸다(짐이 로봇에 없다고 확인된 때).
 - 솔루션이 인계하기 앞에는 짐을 든 주문의 취소를 판정하지 않는다(현장의 설정을 아직 모름). 인계 뒤 첫 틱이 판정한다.
 - 이 설정은 상위의 취소에만 듣는다. 사람이 콘솔에서 하는 취소, 솔루션의 정지, 도면 교체, 노출 기한은 상관없다.
+
+**목적지 변경 `ChangeOrderDestination` (ADR-035 Amendment 5 · TASK-270 S2).** 상위가 주문의 짐을 다른 곳에 내리게 한다. 취소를 거절당한 적이 없어도 되고, 짐을 싣기 앞 · 나르는 중 · 보류 중 언제든 받는다. 답이 곧 판정이다: `accepted` 면 변경이 원장에 적혔고 이미 듣는다. 거절하면 주문의 어느 것도 바뀌지 않는다.
+
+```protobuf
+message ChangeOrderDestinationRequest {
+  probe.common.MessageEnvelope envelope = 1;  // 다시 보내면 같은 message_id
+  string external_id = 2;
+  string destination = 3;        // 제출 때와 같은 이름(`order_targets` 옵션을 거쳐 읽음)
+}
+
+message ChangeOrderDestinationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool accepted = 2;
+  DestinationRefusal refusal = 3; // accepted 가 거짓일 때만
+}
+```
+
+| `DestinationRefusal` | 뜻 · 상위가 할 일 |
+|---|---|
+| `UNKNOWN_ORDER` · `ENDED` | 그 이름의 주문이 없음 · 끝났거나 끝나는 중 |
+| `NOT_TAKEN_IN` | 아직 틱이 들이지 않았거나, 관제가 다시 켜진 뒤 현장을 아직 받지 못함 → 다시 보냄 |
+| `UNAVAILABLE` | 그런 자리가 없음 · 꺼짐 · 내주기만 하는 포트 · 그 로봇이 일할 수 없는 포트(무선 모듈 · 도크). 새 주문의 목적지와 같은 판정 |
+| `NO_ROUTE` | 로봇이 선 자리(달리는 중이면 길을 바꿀 수 있는 자리)에서 갈 길이 없음 |
+| `HANDOVER_STARTED` | 원래 목적지에서 놓기를 보냈거나 시작함(로봇이 아직 답하지 않았어도) |
+| `NOT_CONFIRMED_ABOARD` | 보류 중이고 짐이 로봇에 있는지 모르거나, 관제가 거듭 죽어 따로 둔 주문 → 사람이 확인한 뒤 다시 보냄 |
+| `NOT_ONE_DROP` | 남은 일이 「한 곳에 내리기」 하나가 아님: 작업양식 · 놓기 여럿 · 놓기 뒤의 단계 · 짐 없는 이동 · 사람이 「다시 운반」으로 이미 보낸 짐 |
+
+- **싣기 앞**이면 내릴 곳만 바뀌고 로봇은 하던 일을 그대로 한다(받기도 끊지 않는다). **나르는 중**이면 로봇은 경로를 바꿔도 되는 자리(ADR-106)에서 새 길을 받는다. 이미 길 끝까지 내준 로봇은 원래 자리까지 간 뒤 거기서 떠난다. 그동안 원래 자리에 내리라는 지시는 나가지 않는다. **보류 중**이면 다시 움직이고 로봇의 회로 차단이 풀린다.
+- 새 자리에서는 그 자리의 설비 규약으로 내린다. 끝은 `ORDER_COMPLETED`(까닭 없음 · 짐의 자리 = 새 목적지). `accept_hold` 로 이미 취소를 받은 주문은 `ORDER_CANCELLED` · 까닭 `UPSTREAM_CANCEL` · 짐의 자리 = 새 목적지로 끝난다. 기한 초과로 보류된 주문도 새 자리에 내린 뒤 `ORDER_DEADLINE_EXCEEDED` 로 끝난다.
+- 지금의 목적지를 다시 말하면 받음이고 아무것도 바뀌지 않는다. 상위의 취소 때문에 둘 곳을 기다리며 선 주문(`refuse_wait` · `accept_hold`)에는 「그리로 가라」가 된다. 고장 등 다른 까닭의 보류는 그대로다.
+- 같은 `message_id` 는 두 번 실행하지 않는다. 앞의 요청 뒤에 목적지가 또 바뀌었어도 되돌리지 않는다. 기억하는 요청은 주문마다 16 개이고 우선순위 변경과 함께 센다. 거절된 요청은 기억하지 않아 다시 판정한다.
+- 주문이 처음 적은 목적지는 원장의 `OrderReceived` 에, 변경은 `DestinationChanged`(`from` · `to` · 보류에서 다시 움직인 로봇 `resumed_robot_id`)에 남는다.
 
 **이동은 도크 안으로 가지 않는다 (ADR-094 D12-a · #311).** 단계 없는 이동 주문의 목적지나 이동 단계가 도크의 포트 또는 접점 노드를 가리키면 `REJECTION_MOVE_INTO_DOCK`(15)으로 거절한다 — 로봇은 그 포트의 받기 · 놓기(핸드셰이크)로만 도크에 들어간다. 도크 옆에 세우려면 진입 노드로 이동한다. 받기 · 놓기 없이 작업지시만 도크의 포트를 가리키는 자리는 진입 노드에서 한다(거절하지 않는다).
 
@@ -642,7 +683,8 @@ enum OrderState {
 | 배차(`TaskSpec`)와 허가 연장 | `order` 와 그 갱신 | §4.4.1 |
 | `Interrupt::CancelTask` | `cancelOrder` · 충전이면 `stopCharging` | 10 초 안에 끝나지 않으면 알람 |
 | `Interrupt::Pause` · `Resume` | `startPause` · `stopPause` | 사람이 건 정지는 풀지 않는다 |
-| `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 화면과 알람은 「일시 정지로 세움」이라고 말하고, 해제는 로봇에서 사람이 한다 |
+| `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 알람(`VDA5050_STOPPED_BY_PAUSE`)은 「일시 정지로 세움」이라고 말한다 |
+| `FleetInterfacePort::release_stop` | 없음 | 선 채로 두고, 전체 재개 때 `stopPause` 를 보낸다(§4.11) |
 | `FleetInterfacePort::send_pose` | `initializePosition` | §4.10 |
 | `Interrupt::SpeedCap` | 없음 | 받지 않는 로봇이라고 알린다. 링크의 속도 제한은 엣지의 `maximumSpeed` 로 나간다 |
 | 로봇의 인계(`RobotAnnounce`) | `connection` + `factsheet` | 관제의 인계는 어댑터가 대신 받는다 |
@@ -803,7 +845,8 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | 본문 | `{ "settings": { … } }`. **통째로 바꾼다**: 없는 값은 「정하지 않음」이다. `settings` 를 빠뜨린 본문은 422 |
 | 응답 | `settings` · `limits[]`(`path` · `min` · `max`) · `defaults`(파일에도 없을 때 로봇이 쓰는 값 · 설정과 같은 모양) · `updated_at`. 단위는 칸 이름의 끝(ms · µm · µrad …). `defaults` 에 없는 값 = 파일이 반드시 가진 값(포크의 대기와 여유) 또는 없으면 판정하지 않는 값(도킹) |
 | 동시 편집 | `If-Match` 가 다르면 412. **버전은 로봇 모델의 것과 하나다**: 모델을 저장하면 설정의 ETag 도 바뀌고, 그 반대도 같다(출발 각도와 이탈 한도가 서로 묶여 있음) |
-| 틀린 값 | 422 `robot_model.settings_refused` + `refused[]`(아래의 이름표) — 모르는 키 · 다른 타입 · 범위 · 차례 · 한 쌍을 **한 번에 모두** 말하고 아무것도 저장하지 않는다 |
+| 틀린 값 | 422 `robot_model.settings_refused` + `refused[]`(아래의 이름표) — 모르는 키 · 다른 타입 · 범위 · 차례 · 한 쌍 · 로봇이 받지 않을 알람 설정을 **한 번에 모두** 말하고 아무것도 저장하지 않는다 |
+| 알람 | 로봇과 같은 규칙(`fleet_alarms::refused`)으로 판정한다. 고를 수 있는 것은 `GET /robot-alarm-catalog` 가 말한다: 알람마다 `held`(묶인 까닭 `safety_bound` · `stop` · `pause` · `ends_charge` · `link_lost` · 없음 = 자유)와 `choices[]`(고를 수 있는 등급마다 함께 정할 수 있는 값). 은퇴한 코드는 싣지 않는다. 기준은 서버가 빌드될 때의 카탈로그이고, 최종 판정은 로봇이다 |
 | 로봇 모델의 저장(`PUT /robot-models/{id}`) | 설정을 건드리지 않는다. 방향 이탈 한도를 저장된 출발 각도 이하로 좁히면 422 `robot_model.heading_deviation_within_departure`(값 `depart` · `least`, 도) |
 
 **로봇이 어떻게 받았나** — 관제 `GET /robots/{id}/settings`(로그인한 누구나)
@@ -837,6 +880,24 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 - 로봇마다 진행 중인 요청은 하나다. 새로 보내면 앞의 것은 다시 보내지 않고 그 답도 버린다.
 - `localized = false` 인 동안의 자리로는 노드를 잡거나 놓지 않는다(ADR-103 D11). 우리 로봇은 받은 자리를 곧바로 상태에 싣는다.
 - 관제를 다시 켜면 진행 중이던 요청은 잊고 다시 보내지 않는다.
+
+### 4.11 관제가 건 비상정지를 풀기 (ADR-088 D6)
+
+정지 → **해제**(로봇이 비상정지를 내려놓고 선 채로 있음) → **전체 재개**(로봇이 저마다 안전할 때 움직임)의 차례다. 콘솔 쪽 = §5.3.7 · 정한 까닭 = [S0 계약](design_notes/TASK-268_271_S0_contract.md) §2.
+
+| | conduit | VDA5050 |
+|---|---|---|
+| 정지 | `EMERGENCY_STOP`. 서지 않았다고 말하는 동안 1 초마다 다시 보낸다 | `startPause` |
+| 해제 | `RELEASE_STOP = 9`. 답이 없으면 2 초마다, 거절하면 10 초마다 다시 묻는다. 관제는 답을 기다리느라 서 있지 않으므로 그사이의 새 정지가 바로 나간다 | 보낼 것이 없다. 서지 않은 로봇에만 `startPause` |
+| 해제의 거절 | `reason` = `estop_input` · `hw_protective` · `fault`. 다른 글이면 이 명령을 모르는 옛 로봇이다(`release_refused`) | — |
+| 해제와 재개 사이 | `paused = true`. 로봇에서 풀려 `paused = false` 가 되면 `PAUSE` 를 보낸다(자동 모드일 때만). 그사이의 `InitRobot` 은 `paused = true` 를 싣는다 | 같음(`startPause`) |
+| 재개 | `RESUME`. 보호 필드와 출발 경고는 로봇이 판정한다 | `stopPause`. 고장 · 비상정지 · `fieldViolation` 이 없고 자동 모드일 때 보내고, 아니면 그것이 풀릴 때 보낸다 |
+| 재개하지 않음 | 자동이 아님 · 다른 까닭으로 선 로봇 | 같음 + 누가 건 정지인지 모르는 로봇: 관제가 다시 켜졌거나 10 초 넘게 듣지 못한 사이에 서 있던 로봇(`VDA5050_PAUSED_AT_ROBOT`) |
+
+- **재개는 교통의 판단을 거친다.** 교통이 세워 둔 로봇은 교통이 풀 때 간다.
+- **나중의 정지가 이긴다.** 로봇에 보낼 것은 보내는 순간의 정지 기록에서 정하고 줄에 세워 두지 않는다. 해제나 재개가 가는 중이면 로봇이 이미 섰다고 말해도 새 정지를 보낸다.
+- 해제를 받은 로봇이 3 초 뒤에도 비상정지라고 말하면 그것은 관제가 건 정지가 아니다. 다시 풀지 않는다.
+- 저장된 정지를 읽기 전의 관제는 서 있는 로봇에 `paused = true` 로 인계하고, 상태를 아직 듣지 못한 로봇에는 인계를 미룬다.
 
 ---
 
@@ -920,6 +981,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/robot-models/{id}` | 모델 상세 (Capability 포함) |
 | PUT | `/api/v1/robot-models/{id}` | 모델 수정 |
 | GET · PUT | `/api/v1/robot-models/{id}/robot-settings` | 모델이 로봇에 정하는 설정(§4.9) |
+| GET | `/api/v1/robot-alarm-catalog` | 로봇 알람마다 기본값 · 고를 수 있는 등급과 값 · 묶인 까닭(§4.9) |
 | DELETE | `/api/v1/robot-models/{id}` | 모델 삭제 |
 | POST | `/api/v1/robot-models/{id}/instances` | 로봇 인스턴스 생성 |
 | GET | `/api/v1/robot-models/{id}/instances` | 인스턴스 목록 |
@@ -1024,7 +1086,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/fleet/orders` | Order 목록 |
 | GET | `/api/v1/fleet/orders/{id}` | Order 상세 |
 
-주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1).
+주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1). `destination` 은 지금 가는 곳이고, 상위가 바꾼 적이 있으면 `destination_changed_from` 에 바로 앞의 곳이 온다(TASK-270 S2).
 
 #### 5.3.3 이벤트 / 분석
 
@@ -1082,6 +1144,35 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `RobotPoseAnswered` | `request_id` · `state`(`taken` · `refused` · `no_answer`) · `refusal` · `off_mm` · `off_mrad`. 로봇이 적은 글은 `detail` |
 
 새 요청이 대신한 요청과 관제를 다시 켜 잊은 요청에는 `RobotPoseAnswered` 가 없다.
+
+#### 5.3.7 비상정지 · 해제 · 전체 재개
+
+| 요청 | 역할 | 하는 일 |
+|---|---|---|
+| `POST /robots/{id}/estop` | 로그인한 누구나(회로 차단 해제와 같음) | 그 로봇만 세운다. `200 { stop_id }`. 이미 걸린 정지가 있으면 그 `stop_id`. 연결이 끊긴 로봇은 돌아오는 대로 선다 |
+| `POST /estop/release` · 본문 `{ stop_id }` | 관리자 | 그 정지를, `stop_id` 가 없거나 본문이 비면 걸린 정지를 모두 푼다. `200`. 아무도 움직이지 않는다 |
+| `POST /estop/resume` | 관리자 | 푼 정지의 로봇을 모두 재개한다. `200`. 자기 정지가 아직 걸린 로봇만 빼고, 그 로봇이 다른 로봇의 재개를 막지 않는다 |
+
+| 답 | 언제 |
+|---|---|
+| `400` | `stop_id` 를 읽을 수 없음 |
+| `404` `fleet.unknown_robot` | 없는 로봇 |
+| `409` `fleet.no_estop_latched` | 풀 정지가 없거나, 그 `stop_id` 는 걸려 있지 않음 |
+| `409` `fleet.estop_not_released` | 재개: 전체의 정지가 걸려 있음 · 한 대의 정지뿐이고 푼 것이 없음 |
+| `409` `fleet.no_estop_released` | 재개: 푼 정지가 없음 |
+| `503` `fleet.estop_unread` | 재개: 저장된 정지를 아직 읽지 못함 |
+
+솔루션의 즉시 정지는 `ShutdownFleetRequest.requested_by`(`sub` · `role`)로 누른 사람을 싣는다. 비어 있으면 주체는 `unknown` 이다.
+
+운영 이력(`category` = `Alarm`):
+
+| `kind` | `params` |
+|---|---|
+| `EstopEngaged`(등급 `Emergency`) | `stop_id` · `scope` · `cause` · `actor` · `by` · `role` |
+| `EstopReleased`(정지 한 건마다) | `stop_id` · `scope` · `by` · `role` |
+| `EstopResumed` | `by` · `role` |
+
+기록 = `ledger.estop_latch` 의 정지 한 건마다 한 줄(누가 걸고 · 풀고 · 재개했는가 · 재개한 뒤 아직 움직일 수 있게 되지 않은 로봇). 관제를 다시 켜거나 대기 서버가 넘겨받으면 여기서 같은 단계로 잇는다. 한 판 앞의 관제는 마지막 줄의 `engaged` 만 읽으므로 이 칸은 재개할 때까지 true 다.
 
 ---
 
@@ -1205,6 +1296,24 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 까닭이다. 관제를 다시 켜면 없어진다. `pose_blocked` = 지금 보낼 수 없는 까닭 하나
 > (`pose_not_supported` · `offline`) · `null` = 보낼 수 있음. 달리는 중인지는 로봇이
 > 판정하므로 여기 없다.
+>
+> **`estop`(ADR-088 · 로봇이 아니라 프레임의 칸)** — 관제가 건 비상정지. `phase` =
+> `none` · `engaged`(전체의 정지가 걸림 · 또는 한 대의 정지만 있음) · `released`(푼 정지가
+> 재개를 기다림 · 전체 재개는 이 단계에서만 받는다) · `resuming`(저절로 갈 로봇이 아직 서
+> 있음) · `stops` = 단계와 상관없이 걸린 정지(푼 것은 뺌) · `released_by` · `released_ms` ·
+> `resumed_by` · `resumed_ms` = 마지막 해제와 재개 · `standing` = 푼 정지의 로봇 가운데
+> 재개만으로는 가지 못하는 로봇과 까닭. 저장된 정지를 읽기 전에는 `estop` 이 `null` 이다.
+>
+> | `reason` | 뜻 |
+> |---|---|
+> | `not_automatic` · `paused_at_robot` · `estop_input` · `hw_protective` · `fault` | 로봇으로 가야 함 |
+> | `release_refused` | 로봇으로 가야 함. 해제를 모르는 로봇 · 해제나 재개를 10 초 안에 따르지 않은 로봇 |
+> | `field_occupied` · `traffic` | 저절로 감. `traffic` 에는 업데이트로 붙잡힌 로봇과 관제의 말이 가는 중인 로봇도 든다 |
+> | `start_warning` | 저절로 감. 로봇이 출발 경고 중임을 상태로 말하지 않아 **지금은 나오지 않는다** |
+> | `offline` | 다시 들리면 판정한다. 해제와 재개도 그때 마저 한다 |
+>
+> `resuming` 은 저절로 갈 로봇이 없으면 `none` 이 되고 `standing` 도 빈다. 다시 켜진
+> 관제는 한 번도 듣지 못한 로봇을 30 초까지 기다린 뒤에 끝낸다.
 
 #### 6.3.2 솔루션 관리 서버 WebSocket 채널
 

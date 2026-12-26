@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex};
 use probe_fleet_interface::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, DispatchReceipt, FleetInterfacePort, Interrupt,
-    PoseGiven, PoseReceipt, RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
+    PoseGiven, PoseReceipt, ReleaseReceipt, RobotStateUpdated, RobotTaskEvent, TaskSpec,
+    capability,
 };
 use probe_fleet_interface_conduit::{
-    DISPATCH_ACK_TIMEOUT, DispatchAcks, PoseReplies, ReportStreams, awaits_ack, init_to_pb,
-    sync_to_pb, to_pb_dispatch, to_pb_interrupt,
+    DISPATCH_ACK_TIMEOUT, DispatchAcks, PoseReplies, ReleaseReplies, ReportStreams, awaits_ack,
+    init_to_pb, sync_to_pb, to_pb_dispatch, to_pb_interrupt,
 };
 use uuid::Uuid;
 
@@ -33,6 +34,7 @@ pub(super) struct ConduitPort {
     capabilities: Capabilities,
     acks: DispatchAcks,
     pose_replies: PoseReplies,
+    release_replies: ReleaseReplies,
     state_rx: Mutex<Option<Receiver<RobotStateUpdated>>>,
     event_rx: Mutex<Option<Receiver<RobotTaskEvent>>>,
     announce_rx: Mutex<Option<Receiver<RobotAnnounce>>>,
@@ -56,6 +58,7 @@ impl ConduitPort {
             capabilities,
             acks: streams.acks,
             pose_replies: streams.pose_replies,
+            release_replies: streams.release_replies,
             state_rx: Mutex::new(Some(streams.state)),
             event_rx: Mutex::new(Some(streams.event)),
             announce_rx: Mutex::new(Some(streams.announce)),
@@ -147,6 +150,11 @@ impl FleetInterfacePort for ConduitPort {
                 "interrupt: no reply from the robot".to_owned(),
             )),
         }
+    }
+
+    fn release_stop(&mut self) -> Result<ReleaseReceipt, AdapterError> {
+        self.release_replies
+            .send(|request| self.send("interrupt", request))
     }
 
     fn takes_pose(&self) -> Option<bool> {

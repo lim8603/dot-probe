@@ -104,6 +104,19 @@ function chargerHolders(t: FleetT, params: Params): Params {
 }
 
 /**
+ * The orders whose work an alarm says is held back, in words (`waiting_orders`): the few the fleet
+ * names of `order_count`, and how many more. None when it names no `orders`, as for work no order
+ * asked for, so the sentence reads without them.
+ */
+function waitingOrders(t: FleetT, params: Params): Params {
+  const orders = params?.orders;
+  if (!orders) return { ...params, waiting_orders: '' };
+  const more = Number(params.order_count) - orders.split(', ').length;
+  const words = more > 0 ? t('alarm.waitingOrders.more', { orders, more }) : t('alarm.waitingOrders.all', { orders });
+  return { ...params, waiting_orders: words };
+}
+
+/**
  * The settings an alarm lists (`path`) by their names on the robot model's card. The fleet writes them
  * as the contract does, each with its reason beside it where they differ, and counts the rest:
  * `fork (not_fitted), alarms.MOTOR_STALL.grade (stop_lowered), +3`.
@@ -125,6 +138,10 @@ function settingNames(t: FleetT, params: Params): Params {
 
 /** Codes with values the console puts into words before the sentence takes them. */
 const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Params>> = {
+  fleet_order_behind_idle: waitingOrders,
+  fleet_port_protocol_missing: waitingOrders,
+  fleet_robot_pio_missing: waitingOrders,
+  fleet_route_unavailable: waitingOrders,
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
@@ -345,6 +362,16 @@ function poseAnswer(t: FleetT, params: Params, text: string | null | undefined):
   }
 }
 
+/** Why an emergency stop was set; one this console does not know reads as written. */
+export function stopCause(t: FleetT, cause: string): string {
+  return t(`estopStatus.cause.${cause}`, { defaultValue: cause });
+}
+
+/** What kind of actor set a stop, for one whose name is not known. */
+export function stopActor(t: FleetT, kind: string | undefined): string {
+  return t(`estopStatus.actor.${kind}`, { defaultValue: t('estopStatus.actor.unknown') });
+}
+
 /**
  * An event's detail line: a refused order's reason, a robot's answer to a position sent to it, a
  * mission event's name or an alarm's sentence in the viewer's language, else the event's own detail.
@@ -356,6 +383,8 @@ export function eventDetail(
 ): string | null {
   if (event.kind === 'OrderRejected' && event.detail) return rejectionSentence(t, event.detail);
   if (event.kind === 'RobotPoseAnswered') return poseAnswer(t, event.params, event.detail) ?? event.detail ?? null;
+  if (event.kind === 'EstopEngaged' && event.params?.cause) return stopCause(t, event.params.cause);
+  if (event.kind === 'EstopReleased' && event.params?.scope === 'fleet') return t('estopStatus.wholeFleet');
   if (!event.code) return event.detail ?? null;
   return event.kind?.startsWith('Mission')
     ? missionName(t, event.code, event.params, event.detail)

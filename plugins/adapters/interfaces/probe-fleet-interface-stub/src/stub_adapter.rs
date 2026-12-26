@@ -1,11 +1,11 @@
 use std::sync::{Mutex, mpsc};
 
-use probe_fleet_interface::FleetInterfacePort;
 use probe_fleet_interface::error::AdapterError;
 use probe_fleet_interface::state::{
     RobotFaultState, RobotRunState, RobotStateUpdated, RobotTaskEvent,
 };
 use probe_fleet_interface::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
+use probe_fleet_interface::{FleetInterfacePort, ReleaseAnswer, ReleaseReceipt};
 use uuid::Uuid;
 
 use crate::stub_robot::{SimEvent, StubRobot, StubRobotConfig};
@@ -302,6 +302,12 @@ impl FleetInterfacePort for StubAdapter {
         self.robot.handle_interrupt(interrupt);
         self.flush_events();
         Ok(AdapterAck::Accepted)
+    }
+
+    fn release_stop(&mut self) -> Result<ReleaseReceipt, AdapterError> {
+        self.robot.release_stop();
+        self.flush_events();
+        Ok(ReleaseReceipt::answered(ReleaseAnswer::Taken))
     }
 
     fn subscribe_state(&self) -> mpsc::Receiver<RobotStateUpdated> {

@@ -12,8 +12,8 @@ use prost::Message as _;
 use uuid::Uuid;
 
 use crate::{
-    CountersReplies, DispatchAcks, FailureGate, PoseReplies, announce_from_pb, counters_from_pb,
-    from_pb_state, pb, settings_report_from_pb,
+    CountersReplies, DispatchAcks, FailureGate, PoseReplies, ReleaseReplies, announce_from_pb,
+    counters_from_pb, from_pb_state, pb, settings_report_from_pb,
 };
 
 /// Decodes one robot's reports and passes them to its [`ReportStreams`].
@@ -32,6 +32,7 @@ pub struct RobotReports {
     counters: mpsc::Sender<RobotCounters>,
     counters_replies: CountersReplies,
     pose_replies: PoseReplies,
+    release_replies: ReleaseReplies,
     settings: mpsc::Sender<RobotSettingsReport>,
 }
 
@@ -50,6 +51,8 @@ pub struct ReportStreams {
     pub(crate) counters_replies: CountersReplies,
     /// Sends the robot where it stands, and hands its answer to the place given last.
     pub pose_replies: PoseReplies,
+    /// Asks the robot to let go of the fleet's emergency stop, and hands its answer on.
+    pub release_replies: ReleaseReplies,
     /// What the robot makes of the settings it was handed.
     pub settings: mpsc::Receiver<RobotSettingsReport>,
 }
@@ -82,6 +85,7 @@ impl RobotReports {
         let acks = DispatchAcks::default();
         let counters_replies = CountersReplies::default();
         let pose_replies = PoseReplies::default();
+        let release_replies = ReleaseReplies::default();
         let reports = Self {
             robot_id,
             state,
@@ -93,6 +97,7 @@ impl RobotReports {
             counters,
             counters_replies: counters_replies.clone(),
             pose_replies: pose_replies.clone(),
+            release_replies: release_replies.clone(),
             settings,
         };
         let streams = ReportStreams {
@@ -104,6 +109,7 @@ impl RobotReports {
             counters: counter_rows,
             counters_replies,
             pose_replies,
+            release_replies,
             settings: settings_reports,
         };
         (reports, streams)
@@ -138,6 +144,7 @@ impl RobotReports {
             "interrupt_ack" => {
                 if let Ok(ack) = pb::InterruptAck::decode(payload)
                     && !self.pose_replies.deliver(&ack)
+                    && !self.release_replies.deliver(&ack)
                 {
                     let _ = self.interrupt_ack.send(ack);
                 }

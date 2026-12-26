@@ -1227,7 +1227,7 @@ enum InterruptKind {
   // ESTOP_REQUESTED) and stand on under a PAUSE: RobotState.paused is true from then
   // on, and the robot moves only after a RESUME, when it finds it safe. A robot with
   // no such stop accepts and stands as well. One that another cause keeps stopped
-  // refuses, says which, and changes nothing. The hold does not outlive a RejoinAck:
+  // refuses, says which, and changes nothing. The hold does not outlive an InitRobot:
   // a fleet that has not resumed yet says `paused` in it. See ADR-088.
   RELEASE_STOP = 9;
 }

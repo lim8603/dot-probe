@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use probe_fleet_interface::{
     AdapterAck, AdapterError, Capabilities, DispatchReceipt, FleetInterfacePort, Interrupt,
-    PoseGiven, PoseReceipt, RobotStateUpdated, RobotTaskEvent, TaskSpec, capability,
+    PoseGiven, PoseReceipt, ReleaseAnswer, ReleaseReceipt, RobotStateUpdated, RobotTaskEvent,
+    TaskSpec, capability,
 };
 use probe_fleet_interface_vda5050::link::{Now, Out, RobotLink};
 use probe_vda_robot::catalogue::factsheet;
@@ -102,6 +103,8 @@ struct Body {
     position_lost: bool,
     /// Where it says it is, being elsewhere (m).
     misplaced: Option<(f64, f64)>,
+    /// Someone stands in its protective field.
+    in_field: bool,
     /// It goes off on its own, saying nothing of it but its place.
     strays: Option<Strays>,
     /// How far off that it is (m).
@@ -160,6 +163,7 @@ impl VdaRobot {
                 out_of_reach: None,
                 position_lost: false,
                 misplaced: None,
+                in_field: false,
                 strays: None,
                 strayed: (0.0, 0.0),
                 order_lies: (0.0, 0.0),
@@ -207,6 +211,13 @@ impl VdaRobot {
         let mut body = self.body();
         body.note(&format!("goes off on its own: {strays:?}"));
         body.strays = strays;
+    }
+
+    /// Someone steps into its protective field, or out of it.
+    pub(super) fn has_someone_in_its_field(&self, there: bool) {
+        let mut body = self.body();
+        body.note(&format!("has someone in its field: {there}"));
+        body.in_field = there;
     }
 
     pub(super) fn leaves_out_its_speed(&self) {
@@ -514,6 +525,9 @@ impl Body {
             state["mobileRobotPosition"]["x"] = json!(x);
             state["mobileRobotPosition"]["y"] = json!(y);
         }
+        if self.in_field {
+            state["safetyState"]["fieldViolation"] = json!(true);
+        }
         if self.moved_at > 0.0 {
             state["driving"] = json!(true);
             state["velocity"]["vx"] = json!(self.moved_at);
@@ -714,6 +728,11 @@ impl FleetInterfacePort for VdaPort {
 
     fn interrupt(&mut self, interrupt: &Interrupt) -> Result<AdapterAck, AdapterError> {
         self.at_link(|link, now| link.interrupt(interrupt, now))
+    }
+
+    fn release_stop(&mut self) -> Result<ReleaseReceipt, AdapterError> {
+        let taken = ReleaseReceipt::answered(ReleaseAnswer::Taken);
+        self.at_link(|link, now| (taken, link.release_stop(now)))
     }
 
     fn takes_pose(&self) -> Option<bool> {

@@ -85,11 +85,11 @@ import { fetchWorldStatus, withdrawWorld, type WorldSwapStatus } from './worldAp
 import {
   fetchAnyFleetRunStatus,
   fetchFleetRunStatus,
-  releaseFleetEstop,
   type FleetRunStatus,
 } from './fleetRunApi';
 import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
-import EstopLatchBand from './EstopLatchBand';
+import EstopStatus from './EstopStatus';
+import { estopStage, releaseStop, resumeAll, stopOf, stopRobot } from './estop';
 import { sendRobotPose } from './poseRequest';
 import { fetchRobotSettings } from './robotSettingsLive';
 import { servedElsewhere } from './servingGate';
@@ -173,11 +173,6 @@ interface LiveOps {
   runPhase?: FleetRunStatus['phase'] | null;
   /** The fleet's order ledger is not taking writes; orders are refused until it clears. */
   ledgerStalled?: boolean | null;
-  /**
-   * The fleet holds its emergency stop until an administrator releases it. A failed read keeps the
-   * last value: not knowing is not a release.
-   */
-  estopLatched?: boolean | null;
   /**
    * The solution id the fleet reports serving; null when it serves none. A failed read keeps the last
    * value, so a mismatch once seen is not lifted by a lost response.
@@ -268,6 +263,7 @@ export default function FleetView() {
   const liveZones = useAppSelector((s) => s.fleet.zones);
   const liveChargers = useAppSelector((s) => s.fleet.chargers);
   const liveAlarms = useAppSelector((s) => s.fleet.alarms);
+  const estop = useAppSelector((s) => s.fleet.estop);
   const opsMore = useAppSelector((s) => s.fleet.opsMore);
   const rewind = useAppSelector((s) => s.fleet.rewind);
   const shownLiveId = useAppSelector((s) => s.fleet.shownLiveId);
@@ -561,7 +557,6 @@ export default function FleetView() {
   const world = ops?.world ?? null;
   const runPhase = ops?.runPhase ?? null;
   const ledgerStalled = ops?.ledgerStalled === true;
-  const estopLatched = ops?.estopLatched === true;
   const streamBehind = ops?.streamBehind ?? null;
   // One round is open at a time: a new alarm or an act on the panel asks the poll for its next round
   // early (`refreshOpsSoon`) rather than reading beside it, so a slow server never gets the six reads
@@ -605,7 +600,6 @@ export default function FleetView() {
           put({
             runPhase: next.phase,
             ledgerStalled: next.ledger_stalled,
-            estopLatched: next.estop_latched,
             serving: next.serving_solution ?? null,
             streamBehind: streamBehindOf(next),
           }),
@@ -1173,6 +1167,14 @@ export default function FleetView() {
     },
     [inRewind, displayRobots, t],
   );
+  const stopOneRobot = useCallback(async (robotId: string) => stopRobot(robotId, commandToken()), [commandToken]);
+  const stopBlocked = useCallback(
+    (robotId: string) =>
+      inRewind ? t('estopStatus.rewindBlocked') : stopOf(estop, robotId) ? t('estopStatus.alreadyStopped') : undefined,
+    [inRewind, estop, t],
+  );
+  const releaseEstop = useCallback(async (stopId?: string) => releaseStop(commandToken(), stopId), [commandToken]);
+  const resumeEveryRobot = useCallback(async () => resumeAll(commandToken()), [commandToken]);
 
   const handleClearSeed = useCallback(() => {
     if (!selectedRobot || inRewind) return;
@@ -1314,10 +1316,6 @@ export default function FleetView() {
     await withdrawWorld(commandToken());
     refreshOpsSoon();
   }, [commandToken, refreshOpsSoon]);
-  const releaseEstop = useCallback(async () => {
-    await releaseFleetEstop(commandToken());
-    refreshOpsSoon();
-  }, [commandToken, refreshOpsSoon]);
   // The KPI cell opens the held list: the order lane, its held filter, the panel expanded.
   const openHeld = useCallback(() => {
     dispatch(feedFilterChanged('order'));
@@ -1353,8 +1351,6 @@ export default function FleetView() {
     Boolean(live) && connectionStatus === 'connected' && !fleetLedgerStalled ? streamBehind : null;
   // No live stream: nothing on screen is current, so an order would be sent blind.
   const fleetDisconnected = Boolean(live) && connectionStatus !== 'connected';
-  // The fleet holds its emergency stop: nothing is assigned or resumed until an administrator releases it.
-  const fleetEstopLatched = Boolean(live) && connectionStatus === 'connected' && estopLatched;
   // The fleet reports serving another solution: whatever it sends is not this floor's, so map, panel
   // and counts are covered instead of shown mixed. Rewind is covered too; its recording is that fleet's.
   const servingId = ops?.serving;
@@ -1492,6 +1488,17 @@ export default function FleetView() {
                 </Typography>
               </Stack>
             )}
+            {/* Gone with the last stop, so that the next one does not find its panel open. */}
+            {!elsewhere && !inRewind && estopStage(estop) !== null && (
+              <EstopStatus
+                estop={estop}
+                nowMs={wallTimeMs ?? 0}
+                robotName={(robotId) => robotName(robotId) ?? robotId.slice(0, 8)}
+                onSelectRobot={(robotId) => pickRobotOnMap([robotId])}
+                onRelease={releaseEstop}
+                onResume={resumeEveryRobot}
+              />
+            )}
             {!elsewhere && kpi && (
               <KpiStrip
                 kpi={kpi}
@@ -1516,7 +1523,6 @@ export default function FleetView() {
        * Standing fleet-wide holds sit above the map, where the operator is looking; a band under the
        * map is missed. Feedback for an act just taken (seed error, order notice) stays below.
        */}
-      {!inRewind && fleetEstopLatched && <EstopLatchBand onRelease={releaseEstop} />}
       {!inRewind && fleetLedgerStalled && (
         <Alert
           data-ledger-stalled
@@ -1602,6 +1608,8 @@ export default function FleetView() {
             onSendPose={live ? startSendingPose : undefined}
             sendPoseBlocked={sendPoseBlocked}
             wallNowMs={inRewind ? null : wallTimeMs}
+            onEmergencyStop={live ? stopOneRobot : undefined}
+            emergencyStopBlocked={stopBlocked}
             onStartSeeding={startSeeding}
             onClearSeed={handleClearSeed}
             seedBusy={seedStore.saving !== null}

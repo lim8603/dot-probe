@@ -165,7 +165,7 @@ pub async fn hand_over(pool: &PgPool, handover: Handover) -> Result<(), String> 
         return Err("no fleet is configured to hand over to".to_owned());
     }
     if handover == Handover::ServeAndStop(id) {
-        crate::fleet_client::shutdown_fleet(pool, id, false).await?;
+        crate::fleet_client::shutdown_fleet(pool, id, false, None).await?;
     }
     tracing::info!(solution = %id, stop = handover == Handover::ServeAndStop(id), "handed the solution over to a booted fleet");
     Ok(())

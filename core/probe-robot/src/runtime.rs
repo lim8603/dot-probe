@@ -413,6 +413,8 @@ pub struct RobotRuntime {
     /// what the wheel drives' feedback read, zero on a tick that moved no wheel.
     measured_velocity: RobotVelocity,
     pub(crate) current_task_id: Option<Uuid>,
+    /// The buffer of a path let go, until [`take_let_go`](Self::take_let_go).
+    let_go: Vec<Waypoint>,
     /// The task a cancel came for while the robot turned on the spot: it finishes
     /// the turn, then drops the task. See [`Self::cancel_task`].
     cancel_after_turn: Option<Uuid>,
@@ -607,6 +609,7 @@ impl RobotRuntime {
             current_velocity: VelocityCommand::ZERO,
             measured_velocity: RobotVelocity::ZERO,
             current_task_id: None,
+            let_go: Vec::new(),
             cancel_after_turn: None,
             cancel_when_still: None,
             last_sent: None,
@@ -1374,7 +1377,10 @@ impl RobotRuntime {
             ..Hands::default()
         };
         self.path_from = (self.odometry.x(), self.odometry.y());
-        let previous = self.path_follower.replace_waypoints(waypoints);
+        let mut previous = self.path_follower.replace_waypoints(waypoints);
+        if previous.capacity() == 0 {
+            previous = self.take_let_go();
+        }
         self.path_follower.set_released(released);
         self.current_task_id = Some(task_id);
         self.path_task_id = Some(task_id);
@@ -1514,7 +1520,7 @@ impl RobotRuntime {
     /// finishing a turn or slowing down for ends with the stop, else dropped.
     fn let_go(&mut self, stop: RobotFaultState) {
         self.halt();
-        self.path_follower.clear();
+        self.let_path_go();
         self.work_stage = None;
         self.holds.work = false;
         let cancelled = self.take_waiting_cancel();
@@ -1636,6 +1642,23 @@ impl RobotRuntime {
         self.drop_task();
     }
 
+    /// Clears the path, its buffer kept for [`take_let_go`](Self::take_let_go): the
+    /// curves of its legs may be nobody else's, and a real-time loop frees nothing.
+    /// There is never a second one to keep: only [`start_path`](Self::start_path) brings
+    /// another path, and it hands this one back.
+    fn let_path_go(&mut self) {
+        let path = self.path_follower.replace_waypoints(Vec::new());
+        if path.capacity() > 0 {
+            self.let_go = path;
+        }
+    }
+
+    /// The buffer of the path let go since the last call, for the caller to free where it
+    /// may; empty, owning no memory, when none was.
+    pub fn take_let_go(&mut self) -> Vec<Waypoint> {
+        std::mem::take(&mut self.let_go)
+    }
+
     /// The task a cancel waits on a turn or on the robot slowing for, taken.
     fn take_waiting_cancel(&mut self) -> Option<Uuid> {
         let turn = self.cancel_after_turn.take();
@@ -1655,7 +1678,7 @@ impl RobotRuntime {
     fn drop_task(&mut self) {
         self.cancel_after_turn = None;
         self.cancel_when_still = None;
-        self.path_follower.clear();
+        self.let_path_go();
         self.path_command = None;
         self.work_stage = None;
         self.holds.work = false;
@@ -2409,7 +2432,7 @@ impl RobotRuntime {
                     .current_waypoint()
                     .is_some_and(|w| w.retry_miss);
             self.halt();
-            self.path_follower.clear();
+            self.let_path_go();
             self.current_task_id
                 .take()
                 .map(|task_id| RuntimeEvent::NavigationFailed {

@@ -29,6 +29,8 @@
 //!   its places do not add up or that it moves on its own.
 //! - An order whose withdrawal the upstream was told is refused does not end withdrawn,
 //!   and is held only where the site has its robot wait.
+//! - Once the upstream has given a payload another destination, no robot is sent to put it
+//!   down at the one before.
 //!
 //! And no two robots drive into each other: no robot of the bench has a scanner, which
 //! would stop it.
@@ -49,11 +51,13 @@ use probe_world::{RouteGraph, RouteLink, RouteNode};
 use uuid::Uuid;
 
 use crate::clock;
+use crate::estop_latch::{EstopLatch, Stored, StoredStop};
 use crate::fleet_core::{
-    CHARGE_SOC_JUMP_CODE, DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, POSITION_IMPLAUSIBLE_CODE,
-    WorldParts,
+    CHARGE_SOC_JUMP_CODE, DEFAULT_CLAIM_WINDOW_MS, DEFAULT_TICK_DT_MS, DestinationRefusal,
+    OrderKey, POSITION_IMPLAUSIBLE_CODE, WorldParts,
 };
 use crate::host_queue::QueuedHost;
+use crate::order::OrderSource;
 use crate::payload_hold::Settlement;
 use crate::runtime::{FleetRuntime, WorldInstall};
 use crate::session::RobotSession;
@@ -72,6 +76,8 @@ mod random;
 mod robot;
 mod scenes;
 mod scenes_by_hand;
+mod scenes_elsewhere;
+mod scenes_estop;
 mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;
@@ -100,6 +106,9 @@ const PAST_THE_WINDOW: Duration = CLAIM_WINDOW.saturating_add(Duration::from_sec
 /// How long an order may stand still with no alarm about it. Longer than the window
 /// restored work waits for its robot in, which is a wait of its own.
 const STANDS_STILL: Duration = CLAIM_WINDOW.saturating_add(Duration::from_secs(30));
+
+/// How long a started fleet serves before it has read its stored emergency stops.
+const STOPS_READ_AFTER: Duration = Duration::from_secs(3);
 
 /// How long into a tick a run is cut off that is to go while it waits for an answer. All
 /// before that wait takes no time on a paused clock, and the wait is a little longer than
@@ -140,6 +149,25 @@ impl Log {
     }
 }
 
+/// What the fleet database would hold of the stops of `latch`.
+fn stored_stops(latch: &EstopLatch) -> Stored {
+    let state = latch.state();
+    let stops = state.stops.iter().map(|stop| StoredStop {
+        id: stop.id,
+        scope: stop.scope,
+        by: stop.by.clone(),
+        cause: stop.cause.clone(),
+        since_ms: stop.since_ms,
+        released: stop.released.clone(),
+    });
+    Stored {
+        stops: stops.collect(),
+        owed: state.owed().collect(),
+        released: state.released.clone(),
+        resumed: state.resumed.clone(),
+    }
+}
+
 /// The policy of a site that takes the withdrawal of an order whose payload is aboard, and
 /// holds the order.
 const HOLDS_WHEN_WITHDRAWN: &str = r#"{"payload_hold": {"on_cancel": "accept_hold"}}"#;
@@ -153,6 +181,14 @@ struct Site {
 }
 
 impl Site {
+    /// Where the node `id` is.
+    fn place(&self, id: &str) -> (f64, f64) {
+        let mut nodes = self.nodes.iter();
+        let node = nodes.find(|node| node.id == id);
+        let node = node.expect("a node of the site");
+        (node.position.x, node.position.y)
+    }
+
     fn world(&self) -> WorldInstall {
         let graph = RouteGraph::from_nodes_and_links(self.nodes.clone(), &self.links);
         WorldInstall {
@@ -169,6 +205,14 @@ impl Site {
             },
         }
     }
+}
+
+/// A request of the upstream's to have a payload go elsewhere that it has no answer to.
+struct Elsewhere {
+    request: String,
+    to: String,
+    /// The fleet run took it, and answers once the ledger holds it.
+    taken: bool,
 }
 
 /// One run of the fleet, from its start until it is cut off.
@@ -198,8 +242,14 @@ struct Bench {
     /// asked for any.
     asked: BTreeMap<String, HostWithdrawal>,
     requests: usize,
+    /// By order: where it was asked to take its payload last, with no answer yet.
+    elsewhere: BTreeMap<String, Elsewhere>,
+    /// How many of those requests were taken, and how many were refused, by why.
+    changes: BTreeMap<String, usize>,
     /// The held orders a person settled.
     settled: BTreeSet<String>,
+    /// The emergency stops as the fleet database holds them, while no fleet runs.
+    stops: Stored,
     /// By unfinished order: all that shows it move, and since when it is the same with no
     /// alarm about it.
     unmoved: HashMap<String, (String, Instant)>,
@@ -249,7 +299,10 @@ impl Bench {
             withdrawn: BTreeSet::new(),
             asked: BTreeMap::new(),
             requests: 0,
+            elsewhere: BTreeMap::new(),
+            changes: BTreeMap::new(),
             settled: BTreeSet::new(),
+            stops: Stored::default(),
             unmoved: HashMap::new(),
             may_give_up: false,
             may_accuse: false,
@@ -274,6 +327,10 @@ impl Bench {
             Box::new(AstarRouter::new(RouteGraph::default())),
             Box::new(BasicTrafficManager::new()),
         );
+        let stops_to_read = self.stops != Stored::default();
+        if stops_to_read {
+            fleet.estop_latch().await_stored();
+        }
         fleet.await_handover(Duration::from_secs(30), None);
         let host = QueuedHost::new("mes", HostSystem::Mes);
         self.ledger.connect(&host);
@@ -314,17 +371,35 @@ impl Bench {
         self.fleet().apply_policy(policy);
         self.tick().await;
         self.fleet().begin_service(SOLUTION).expect("serves");
+        if stops_to_read {
+            Box::pin(self.pass(STOPS_READ_AFTER)).await;
+            let stops = std::mem::take(&mut self.stops);
+            let latch = self.fleet().estop_latch();
+            latch.restore(stops);
+            latch.mark_read();
+        }
     }
 
     /// Cuts the fleet run off as a power cut would: nobody is told, and what was on its
     /// way is lost. Between two ticks the ledger holds all the last one decided.
     fn cut_fleet(&mut self) {
         self.log.note("--- the fleet is cut off");
+        let latch = self.fleet().estop_latch();
+        self.stops = stored_stops(&latch);
         self.run = None;
         for held in self.ledger.holds() {
             self.log.note(&format!("the ledger holds {held}"));
         }
         self.ledger.disconnect();
+        // What was taken and not written is gone, and is asked for again.
+        for (order, asked) in &mut self.elsewhere {
+            if std::mem::take(&mut asked.taken)
+                && let Some(goes) = self.ledger.destination_of(order)
+            {
+                let at = self.site.place(&goes);
+                self.witness.goes_to(order, &goes, at);
+            }
+        }
         self.witness.forget_words();
         for robot in &self.robots {
             robot.close();
@@ -373,12 +448,7 @@ impl Bench {
         self.orders.insert(order.external_id.clone(), None);
         let id = order.order_id.unwrap_or_else(Uuid::new_v4);
         let order = order.with_order_id(id);
-        self.witness.follow(&order, |place| {
-            let mut nodes = self.site.nodes.iter();
-            let node = nodes.find(|node| node.id == place);
-            let node = node.expect("an order names nodes of the site");
-            (node.position.x, node.position.y)
-        });
+        self.witness.follow(&order, |place| self.site.place(place));
         let handles = !order.steps.is_empty();
         let could_do = self.robots.iter().filter(|robot| {
             let robot = robot.declaration();
@@ -406,6 +476,78 @@ impl Bench {
         let run = self.run.as_ref().expect("a fleet runs");
         run.host.cancel_request(order, message);
         self.asked.insert(order.to_owned(), request);
+    }
+
+    /// The upstream asks for the payload of `order` to go to `to`, as a request of its own
+    /// each time, and asks again until it has an answer. Says why the fleet refuses, if it
+    /// does at once.
+    async fn send_elsewhere(&mut self, order: &str, to: &str) -> Result<(), DestinationRefusal> {
+        self.requests += 1;
+        let request = format!("m-{}", self.requests);
+        self.log
+            .note(&format!("the upstream sends {order} to {to}: {request}"));
+        let asked = Elsewhere {
+            request,
+            to: to.to_owned(),
+            taken: false,
+        };
+        self.elsewhere.insert(order.to_owned(), asked);
+        self.ask_elsewhere(order).await
+    }
+
+    async fn ask_elsewhere(&mut self, order: &str) -> Result<(), DestinationRefusal> {
+        let asked = &self.elsewhere[order];
+        let (to, request) = (asked.to.clone(), asked.request.clone());
+        let key = OrderKey::External {
+            source: OrderSource::Mes,
+            external_id: order.to_owned(),
+        };
+        let fleet = self.fleet();
+        let answer = fleet.change_destination(&key, &to, Some(&request)).await;
+        // As the server does: the ledger knows of orders that no tick has taken in yet.
+        let answer = answer.map_err(|why| match why {
+            DestinationRefusal::Unknown if self.ledger.is_open(order) => {
+                DestinationRefusal::NotTakenIn
+            }
+            why => why,
+        });
+        if answer != Err(DestinationRefusal::NotTakenIn) {
+            self.log.note(&format!("the fleet answers {answer:?}"));
+        }
+        match answer {
+            Ok(_) => {
+                self.witness.goes_to(order, &to, self.site.place(&to));
+                let asked = self.elsewhere.get_mut(order).expect("asked");
+                asked.taken = true;
+                Ok(())
+            }
+            Err(DestinationRefusal::NotTakenIn) => Err(DestinationRefusal::NotTakenIn),
+            Err(why) => {
+                self.elsewhere.remove(order);
+                *self.changes.entry(format!("{why:?}")).or_default() += 1;
+                Err(why)
+            }
+        }
+    }
+
+    /// Hears the answer to each request to send a payload elsewhere that the ledger holds by
+    /// now, and asks again by those no fleet run has taken.
+    async fn hear_of_elsewhere(&mut self) {
+        let mut again = Vec::new();
+        for (order, asked) in std::mem::take(&mut self.elsewhere) {
+            let goes = self.ledger.destination_of(&order);
+            if asked.taken && goes.as_ref().is_none_or(|goes| *goes == asked.to) {
+                *self.changes.entry("taken".to_owned()).or_default() += 1;
+                continue;
+            }
+            if !asked.taken {
+                again.push(order.clone());
+            }
+            self.elsewhere.insert(order, asked);
+        }
+        for order in again {
+            let _ = self.ask_elsewhere(&order).await;
+        }
     }
 
     /// Whether the upstream was told that its last request to withdraw `order` is refused.
@@ -485,6 +627,7 @@ impl Bench {
                 ended.extend(last.filter(|(_, now)| now.state.is_final()).cloned());
             }
         }
+        self.hear_of_elsewhere().await;
         let refused = self.withdrawn.iter().filter(|order| self.is_refused(order));
         for order in refused.cloned().collect::<Vec<_>>() {
             self.withdrawn.remove(&order);

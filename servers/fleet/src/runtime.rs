@@ -50,7 +50,7 @@ use probe_orchestration::{PlannerPort, SchedulerPort, TrafficPort};
 use crate::bundle_shelf::BundleShelf;
 use crate::clock;
 use crate::comms_config::CommsConfig;
-use crate::estop_latch::{EstopLatch, LatchCause};
+use crate::estop_latch::{EstopLatch, LatchCause, Person, Stage, StopScope, StoppedBy};
 use crate::fleet_core::pose_requests::POSE_ANSWER_WITHIN;
 use crate::fleet_core::{FleetCore, ProcessOutcome, RobotInput, TickReport, UpdateReadySignal};
 use crate::intake_config::IntakeConfig;
@@ -59,11 +59,13 @@ use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
 use crate::network_config::NetworkConfig;
 use crate::order_retention_config::OrderRetentionConfig;
-use crate::place_check::{Known, Stretch};
+use crate::place_check::{Known, Placing, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
 use crate::tick_times::{Lap, Phase, TickTimes};
+
+mod estop;
 
 /// Default number of consecutive task failures at which a robot trips the circuit breaker.
 pub const DEFAULT_CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
@@ -218,6 +220,8 @@ pub struct RobotReport {
     pub link: crate::session::LinkMarks,
     /// What the robot last said it makes of the settings it was handed.
     pub settings: Option<Arc<probe_fleet_interface::RobotSettingsReport>>,
+    /// How far the robot is with letting go of the fleet's last stop of it.
+    pub(crate) release: estop::Released,
 }
 
 /// A command the tick sends to a Robot Session Actor.
@@ -587,9 +591,14 @@ struct RobotActor {
     latch: Arc<EstopLatch>,
     /// When the latch last sent this robot a stop.
     latch_sent: Option<Instant>,
+    /// The stop it was sent then, by its number.
+    latch_stop: u64,
     /// The latch has just sent this robot a stop, so its coming into emergency
     /// stop is the fleet's own stop and not a new one to broadcast.
     latch_stopping: bool,
+    /// Ticks once per change of the latch, so a stop does not wait for the poll.
+    latch_changed: watch::Receiver<u64>,
+    release: estop::Release,
 }
 
 impl RobotActor {
@@ -645,8 +654,8 @@ impl RobotActor {
                         // The latch may have come after the resume was queued, while
                         // this Actor waited on an answer: it is handed back like one
                         // the tick held under the latch.
-                        if matches!(interrupt, Interrupt::Resume) && self.latch.holds() {
-                            let robot_id = self.session.robot_id();
+                        let robot_id = self.session.robot_id();
+                        if matches!(interrupt, Interrupt::Resume) && self.latch.holds_robot(robot_id) {
                             let _ = self.undelivered_tx.send((robot_id, interrupt));
                         } else {
                             self.send_interrupt(interrupt);
@@ -680,23 +689,17 @@ impl RobotActor {
                 // Fast Path: a fleet-wide safety interrupt is applied immediately,
                 // not waiting for this Actor's poll or the 5 Hz tick.
                 estop = self.estop_rx.recv() => match estop {
-                    Ok(interrupt) => {
-                        self.guarded("emergency stop", |actor| off_worker(|| actor.interrupt(&interrupt)));
-                        // The robot is now estopped *because of* this broadcast;
-                        // latch last_fault so poll_once doesn't re-report it as a
-                        // fresh safety event (which would re-broadcast in a loop).
-                        self.last_fault = RobotFaultState::EmergencyStop;
-                    }
+                    Ok(interrupt) => self.take_broadcast(&interrupt),
                     // Fail-safe: if we lagged past the safety bus, assume the worst and hand
                     // this robot's adapter an emergency stop rather than fail open.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        self.guarded("emergency stop", |actor| {
-                            off_worker(|| actor.interrupt(&Interrupt::EmergencyStop))
-                        });
-                        self.last_fault = RobotFaultState::EmergencyStop;
+                        self.take_broadcast(&Interrupt::EmergencyStop);
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
+                Ok(()) = self.latch_changed.changed() => {
+                    self.guarded("emergency stop", Self::tend_stop);
+                }
             }
             if self.panics >= ACTOR_PANIC_LIMIT {
                 tracing::error!(
@@ -823,12 +826,8 @@ impl RobotActor {
 
         // Fast Path: emit on the rising edge into emergency stop so we don't
         // re-fire every poll while latched.
-        let (fault, listening) = {
-            let snapshot = self.session.snapshot();
-            (snapshot.fault, snapshot.reported && !snapshot.silent)
-        };
-        let latched = self.latch.is_engaged();
-        if !latched {
+        let fault = self.session.snapshot().fault;
+        if !matches!(self.latch.stage_of(robot_id), Stage::Stopped(_)) {
             self.latch_stopping = false;
         }
         let stopped = matches!(fault, RobotFaultState::EmergencyStop);
@@ -844,24 +843,7 @@ impl RobotActor {
         }
         self.last_fault = fault;
 
-        // The latch: a robot that missed the broadcast, joined after it or was
-        // reset at the vehicle is stopped again. A silent robot is left to the
-        // offline path; sending to it would only wait on a robot that cannot hear.
-        if latched
-            && listening
-            && !stopped
-            && self
-                .latch_sent
-                .is_none_or(|at| clock::since(at) >= LATCH_RESEND_EVERY)
-        {
-            self.latch_sent = Some(clock::now());
-            self.latch_stopping = true;
-            tracing::warn!(
-                robot = %robot_id,
-                "emergency stop latched: stopping a robot that reports none",
-            );
-            off_worker(|| self.interrupt(&Interrupt::EmergencyStop));
-        }
+        self.tend_stop();
 
         for drop in self.session.take_link_drops() {
             // A drop lost here is a gap missing from the dead-spot map, a
@@ -909,6 +891,7 @@ impl RobotActor {
             heard_at: self.session.last_heard(),
             link: self.session.link_marks(),
             settings: self.session.settings_report(),
+            release: self.release.so_far(),
         };
         let _ = self.report_tx.send(report);
     }
@@ -1023,6 +1006,8 @@ pub struct FleetRuntime {
     estop_tx: broadcast::Sender<Interrupt>,
     /// Holds the fleet's emergency stop until a person releases it.
     estop_latch: Arc<EstopLatch>,
+    /// Who still stands of the stops.
+    standing: Box<estop::Standing>,
     /// This fleet run: new on every start, so a robot handed over again after a
     /// restart or a takeover knows it. See ADR-088.
     fleet_epoch: String,
@@ -1292,7 +1277,7 @@ pub struct RunState {
     pub active_alarms_by_grade: std::collections::BTreeMap<String, usize>,
     /// The order ledger is not taking writes, or robot commands wait on it.
     pub ledger_stalled: bool,
-    /// The fleet holds its emergency stop until a person releases it.
+    /// A stop of the whole fleet is in force until a person releases it.
     pub estop_latched: bool,
     /// The stored latch is not read yet, so dispatch and resume wait as if a
     /// stop stood.
@@ -1623,6 +1608,7 @@ impl FleetRuntime {
             link_drops_rx: Some(link_drops_rx),
             estop_tx,
             estop_latch,
+            standing: Box::default(),
             fleet_epoch: Uuid::new_v4().to_string(),
             latch_held: false,
             latch_unread_grace: LATCH_UNREAD_GRACE,
@@ -2399,6 +2385,26 @@ impl FleetRuntime {
         self.core.change_priority(order, to, by, request)
     }
 
+    /// Change where an order takes its payload. One that was held goes on by it, and its
+    /// robot's circuit breaker is cleared. See [`FleetCore::change_destination`].
+    ///
+    /// # Errors
+    /// See [`crate::fleet_core::DestinationRefusal`].
+    pub async fn change_destination(
+        &mut self,
+        order: &crate::fleet_core::OrderKey,
+        to: &str,
+        request: Option<&str>,
+    ) -> Result<crate::fleet_core::DestinationChange, crate::fleet_core::DestinationRefusal> {
+        self.tell_awaited_answers();
+        let inputs = self.robot_states();
+        let change = self.core.change_destination(order, to, request, &inputs)?;
+        if let Some(robot) = change.went_on {
+            self.reset_breaker(robot).await;
+        }
+        Ok(change)
+    }
+
     /// Tell the core which dispatches robots have yet to answer.
     fn tell_awaited_answers(&mut self) {
         let sent = self.awaited.iter().map(|(task, w)| (*task, w.robot_id));
@@ -2661,7 +2667,6 @@ impl FleetRuntime {
         if inits.is_empty() {
             return;
         }
-        let emergency_stop = self.estop_latch.is_engaged();
         let clock = i64::try_from(self.core.wall_ms()).unwrap_or(i64::MAX);
         let layout = self.bundles.notices();
         for intent in inits {
@@ -2669,6 +2674,12 @@ impl FleetRuntime {
                 continue;
             };
             let settings = self.settings_notice(handle);
+            let stage = self.estop_latch.stage_of(intent.robot_id);
+            let emergency_stop = matches!(stage, Stage::Stopped(_));
+            let mut intent = intent.clone();
+            // The robot takes its hold from the handover: one that stands until the resume
+            // stands on.
+            intent.paused |= matches!(stage, Stage::Released(_));
             let init = intent.clone().into_init(
                 &self.fleet_epoch,
                 emergency_stop,
@@ -3158,7 +3169,14 @@ impl FleetRuntime {
     /// Only the solution the fleet serves stops the fleet. Any other — one a
     /// later start superseded, or a stale ask for one already let go — has
     /// its roster withdrawn and is let go at once.
-    pub async fn stop_for_solution(&mut self, owner: &str, immediate: bool) -> StopOutcome {
+    ///
+    /// `by` is the person who asked, where the solution says who.
+    pub async fn stop_for_solution(
+        &mut self,
+        owner: &str,
+        immediate: bool,
+        by: Option<Person>,
+    ) -> StopOutcome {
         self.sessions.stop(owner);
         if !self.serves(owner) {
             return self.let_go(owner);
@@ -3170,9 +3188,11 @@ impl FleetRuntime {
             if immediate {
                 // The fastest safe state: the same broadcast as a fleet E-stop,
                 // and held the same way.
-                self.estop_latch.engage(LatchCause::ImmediateStop {
+                let cause = LatchCause::ImmediateStop {
                     solution: owner.to_owned(),
-                });
+                };
+                let by = by.map_or_else(StoppedBy::unknown, Into::into);
+                self.estop_latch.stop(StopScope::Fleet, cause, by);
                 let _ = self.estop_tx.send(Interrupt::EmergencyStop);
             }
         }
@@ -3415,7 +3435,7 @@ impl FleetRuntime {
             active_alarms: self.active_alarms().count(),
             active_alarms_by_grade: crate::wire::alarms_by_grade(self.active_alarms()),
             ledger_stalled: self.ledger_stalled,
-            estop_latched: self.estop_latch.is_engaged(),
+            estop_latched: self.estop_latch.state().fleet_stopped(),
             estop_latch_unread: self.estop_latch.is_unread(),
             applied_policy: self
                 .applied_policy
@@ -3635,7 +3655,9 @@ impl FleetRuntime {
             heard_at: session.last_heard(),
             link: session.link_marks(),
             settings: session.settings_report(),
+            release: estop::Released::default(),
         };
+        self.estop_latch.add_robot(robot_id);
         let (report_tx, report_rx) = watch::channel(initial);
         let (command_tx, command_rx) = mpsc::channel(COMMAND_BUFFER);
         let (way_tx, way_rx) = watch::channel(Vec::new());
@@ -3665,7 +3687,10 @@ impl FleetRuntime {
             last_fault: RobotFaultState::None,
             latch: Arc::clone(&self.estop_latch),
             latch_sent: None,
+            latch_stop: 0,
             latch_stopping: false,
+            latch_changed: self.estop_latch.subscribe(),
+            release: estop::Release::default(),
         };
         let join = tokio::spawn(actor.run());
 
@@ -4219,10 +4244,26 @@ impl FleetRuntime {
     /// names any more is not kept its place of before the restart: people took it off.
     pub(crate) fn place_of(&self, snapshot: &RobotSnapshot) -> Option<(f64, f64)> {
         let robot = snapshot.robot_id;
-        let named = !self.roster_heard || self.declared_capabilities.contains_key(&robot);
         snapshot
             .last_place
-            .or_else(|| self.core.place_kept(robot).filter(|_| named))
+            .or_else(|| self.core.place_kept(robot).filter(|_| self.is_named(robot)))
+    }
+
+    /// What the fleet makes of where the robot of `snapshot` says it is. One that has given
+    /// no place since a restart may still be where it said it was before that, whether that
+    /// was believed or not.
+    fn placing_of(&self, snapshot: &RobotSnapshot) -> Placing {
+        let robot = snapshot.robot_id;
+        let mut placing = snapshot.placing.clone();
+        if placing.unsure.is_none() && snapshot.last_place.is_none() {
+            placing.unsure = self.core.place_said(robot).filter(|_| self.is_named(robot));
+        }
+        placing
+    }
+
+    /// Whether a roster names `robot`, or none was heard yet.
+    fn is_named(&self, robot: Uuid) -> bool {
+        !self.roster_heard || self.declared_capabilities.contains_key(&robot)
     }
 
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
@@ -4239,7 +4280,8 @@ impl FleetRuntime {
                     robot_id: handle.robot_id,
                     serial_number: handle.serial_number().map(str::to_string),
                     capabilities: handle.capabilities.clone(),
-                    available: report.snapshot.is_available(),
+                    available: report.snapshot.is_available()
+                        && self.stops_let_work(&report.snapshot),
                     silent: report.snapshot.silent,
                     settling: report.snapshot.settling,
                     heard: report.snapshot.reported,
@@ -4251,7 +4293,7 @@ impl FleetRuntime {
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     last_place: self.place_of(&report.snapshot),
-                    placing: report.snapshot.placing.clone(),
+                    placing: self.placing_of(&report.snapshot),
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
@@ -4423,6 +4465,7 @@ impl FleetRuntime {
         self.apply_live_limits();
         let lap = Lap::start(self.tick_times.as_ref());
         self.tell_awaited_answers();
+        self.judge_stops(&inputs);
         let decision = self.core.begin_tick(&inputs);
         lap.end(Phase::Core);
         self.settle_world_swap();
@@ -4534,7 +4577,8 @@ impl FleetRuntime {
             }
             // Clone the sender out so we don't hold a borrow of `self.handles`
             // across the `self.core` mutation below.
-            let command_tx = (!latched && !wedged.contains(&robot))
+            let held = latched || self.estop_latch.holds_robot(robot);
+            let command_tx = (!held && !wedged.contains(&robot))
                 .then(|| {
                     self.handles
                         .iter()
@@ -4721,12 +4765,13 @@ impl FleetRuntime {
         interrupts: &[crate::fleet_core::InterruptIntent],
     ) -> Vec<Uuid> {
         let mut wedged: Vec<Uuid> = Vec::new();
-        let latched = self.estop_latch.holds();
         for intent in interrupts {
             // A resume under the latch would set a robot reset at the vehicle
             // moving. Handed back like an undelivered one, the robot stays paused
             // and the core decides it again on a later tick.
-            if latched && matches!(intent.interrupt, Interrupt::Resume) {
+            if matches!(intent.interrupt, Interrupt::Resume)
+                && self.estop_latch.holds_robot(intent.robot_id)
+            {
                 let _ = self
                     .undelivered_tx
                     .send((intent.robot_id, intent.interrupt.clone()));
@@ -4792,7 +4837,7 @@ impl FleetRuntime {
             }
             self.latch_held = true;
         } else if !latched && self.latch_held {
-            tracing::info!("emergency stop latch released: dispatch resumes");
+            tracing::info!("the fleet's emergency stop is over: dispatch resumes");
             self.latch_held = false;
         }
         latched
@@ -5543,7 +5588,7 @@ mod tests {
             None,
         );
 
-        let outcome = rt.stop_for_solution("sol-1", false).await;
+        let outcome = rt.stop_for_solution("sol-1", false, None).await;
         assert!(outcome.released);
         assert_eq!(
             rx.try_recv().ok(),
@@ -5621,7 +5666,7 @@ mod tests {
         rt.core.confirm_dispatch(task, robot);
         on_node.available = false;
 
-        let outcome = rt.stop_for_solution("sol-1", false).await;
+        let outcome = rt.stop_for_solution("sol-1", false, None).await;
         assert!(!outcome.released);
         assert_eq!(outcome.blocking_missions.len(), 1);
         assert!(
@@ -5636,13 +5681,13 @@ mod tests {
     async fn a_late_stop_from_the_previous_solution_leaves_the_next_serving() {
         let mut rt = runtime();
         rt.install_world(demo_world("h1"));
-        assert!(rt.stop_for_solution("sol-1", false).await.released);
+        assert!(rt.stop_for_solution("sol-1", false, None).await.released);
         rt.begin_service("sol-2").expect("sol-2 starts");
         let mission = nav_mission();
         let pending = mission.id();
         rt.core.submit_mission(mission).expect("submit");
 
-        let outcome = rt.stop_for_solution("sol-1", false).await;
+        let outcome = rt.stop_for_solution("sol-1", false, None).await;
         assert!(outcome.released, "sol-1 was let go already");
         assert!(!rt.core.is_stopping(), "sol-2 still takes orders");
         assert!(
@@ -5687,7 +5732,7 @@ mod tests {
         let pending = mission.id();
         rt.core.submit_mission(mission).expect("submit");
 
-        let outcome = rt.stop_for_solution("sol-a", true).await;
+        let outcome = rt.stop_for_solution("sol-a", true, None).await;
         assert!(outcome.released);
         assert!(!rt.core.is_stopping(), "sol-b still takes orders");
         assert!(
@@ -5707,7 +5752,7 @@ mod tests {
             "sol-b's declarations stay"
         );
 
-        let outcome = rt.stop_for_solution("sol-b", false).await;
+        let outcome = rt.stop_for_solution("sol-b", false, None).await;
         assert!(rt.core.is_stopping(), "the served solution stops the fleet");
         assert!(outcome.released, "nothing had started");
     }
@@ -5735,14 +5780,14 @@ mod tests {
         assert_eq!(rt.core.payload_facts().max_exposure_secs("wafer"), Some(60));
 
         // A stop of a solution the fleet no longer serves lets it go.
-        assert!(rt.stop_for_solution("sol-a", false).await.released);
+        assert!(rt.stop_for_solution("sol-a", false, None).await.released);
         let facts = rt.core.payload_facts();
         assert!(facts.unknown("wafer"), "sol-a's declaration is gone");
         assert_eq!(facts.max_exposure_secs("tray"), Some(30));
 
         // The served solution's stop settles, and its declaration goes too: no
         // solution declares, so no payload type is judged.
-        assert!(rt.stop_for_solution("sol-b", false).await.released);
+        assert!(rt.stop_for_solution("sol-b", false, None).await.released);
         assert!(rt.core.payload_facts().declared.is_none());
 
         // A later solution declaring the same name gets its own limit.
@@ -6116,6 +6161,48 @@ mod tests {
         assert_eq!(placed(Vec::new()), None);
     }
 
+    /// So is where it said it was, not believed by the run before. What it says itself
+    /// stands over that.
+    #[tokio::test]
+    async fn where_a_robot_said_it_was_before_a_restart_is_kept_from_others_until_it_is_heard() {
+        let mut runtime = runtime();
+        let id = Uuid::new_v4();
+        let place = serde_json::json!({"x": 4.0, "y": 2.0, "said": [9.0, 2.0]});
+        runtime.restore(crate::persist::FleetPersistSnapshot {
+            fleet_state: vec![crate::persist::FleetStateRow {
+                robot_id: id,
+                kind: "last_place".to_owned(),
+                body: place,
+            }],
+            ..crate::persist::FleetPersistSnapshot::default()
+        });
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-1"));
+        for (roster, kept) in [
+            (declare("R-1", id, &[capability::NAVIGATION]), true),
+            (Vec::new(), false),
+            (declare("R-1", id, &[capability::NAVIGATION]), true),
+        ] {
+            runtime.apply_robot_roster("sol-1", roster, None);
+            let inputs = runtime.robot_states();
+            assert!(!inputs[0].heard);
+            assert_eq!(inputs[0].placing.unsure, kept.then_some((9.0, 2.0)));
+            assert_eq!(inputs[0].place(), kept.then_some((4.0, 2.0)));
+            runtime.core.begin_tick(&inputs);
+        }
+
+        let mut heard = runtime.handles[0].latest_report().snapshot.clone();
+        let idle = probe_fleet_interface::RobotRunState::Idle;
+        let mut state = probe_fleet_interface::RobotStateUpdated::new(id, 0.0, 0.0, 0.0, idle);
+        state.localized = false;
+        heard.apply_checked(&state, Placing::default());
+        let unsure = |snapshot: &RobotSnapshot| runtime.placing_of(snapshot).unsure;
+        assert_eq!(unsure(&heard), Some((9.0, 2.0)), "it does not say where");
+        (state.localized, state.x, state.y) = (true, 4.0, 2.0);
+        heard.apply_checked(&state, Placing::default());
+        assert_eq!(unsure(&heard), None, "it is where it was");
+    }
+
     /// The way a restart read back of a robot not heard since is kept for it until people
     /// take it off the roster of the solution in service, before or after that starts. A
     /// solution that stops takes its roster along, and that says nothing of the robot.
@@ -6154,7 +6241,7 @@ mod tests {
         rt.apply_robot_roster("sol-1", named(), None);
         rt.begin_service("sol-1").expect("sol-1 starts");
         assert!(kept(&mut rt), "the roster names it");
-        rt.stop_for_solution("sol-1", false).await;
+        rt.stop_for_solution("sol-1", false, None).await;
         assert!(kept(&mut rt));
         assert!(rt.declared_capabilities.is_empty(), "the roster is gone");
         assert!(kept(&mut rt), "with its solution");
@@ -7821,6 +7908,7 @@ mod tests {
                 heard_at: Some(heard_at),
                 link: crate::session::LinkMarks::default(),
                 settings: None,
+                release: estop::Released::default(),
             })
             .1,
             command_tx: mpsc::channel(1).0,
@@ -8211,7 +8299,7 @@ mod tests {
             robot_id,
             Arc::clone(&sent),
         ))));
-        runtime.estop_latch().engage(LatchCause::Unknown);
+        stop_all(&runtime);
         runtime.handles[0]
             .command_tx
             .send(Command::Traffic(1, Interrupt::Resume))
@@ -8457,6 +8545,31 @@ mod tests {
         runtime.shutdown().await;
     }
 
+    fn an_admin() -> Person {
+        Person {
+            sub: "u1".into(),
+            role: "administrator".into(),
+        }
+    }
+
+    /// Sets a stop of the whole fleet, as read back or engaged on the latch alone: nobody
+    /// broadcasts it.
+    pub(super) fn stop_all(runtime: &FleetRuntime) {
+        let by = StoppedBy::unknown();
+        let latch = runtime.estop_latch();
+        latch.stop(StopScope::Fleet, LatchCause::Unknown, by);
+    }
+
+    pub(super) fn release(runtime: &FleetRuntime) {
+        let released = runtime.estop_latch().release(None, an_admin());
+        released.expect("a stop in force");
+    }
+
+    pub(super) fn resume(runtime: &FleetRuntime) {
+        let resumed = runtime.estop_latch().resume(an_admin());
+        resumed.expect("every stop released");
+    }
+
     /// One robot's emergency stop stops that robot only: the others keep
     /// running and the fleet is not latched.
     #[tokio::test]
@@ -8491,7 +8604,7 @@ mod tests {
             Some(RobotFaultState::EmergencyStop),
             "one robot's stop must not stop another"
         );
-        assert!(!runtime.estop_latch().state().engaged);
+        assert!(!runtime.estop_latch().is_engaged());
         assert!(!runtime.run_state().estop_latched);
 
         runtime.shutdown().await;
@@ -8514,13 +8627,13 @@ mod tests {
         let mut runtime = runtime();
         runtime.register_robot(RobotSession::new(Box::new(a)));
         runtime.begin_service("sol-1").expect("sol-1 starts");
-        runtime.stop_for_solution("sol-1", true).await;
+        runtime.stop_for_solution("sol-1", true, None).await;
         let poll = Duration::from_millis(DEFAULT_POLL_DT_MS + 10);
         for _ in 0..5 {
             tokio::time::sleep(poll).await;
             runtime.tick().await;
         }
-        assert!(runtime.estop_latch().state().engaged);
+        assert!(runtime.estop_latch().is_engaged());
         assert!(runtime.run_state().estop_latched);
 
         let late = Uuid::new_v4();
@@ -8548,12 +8661,12 @@ mod tests {
     async fn an_immediate_stop_latches_the_fleet() {
         let mut rt = runtime();
         rt.begin_service("sol-1").expect("sol-1 starts");
-        rt.stop_for_solution("sol-1", true).await;
+        rt.stop_for_solution("sol-1", true, None).await;
         assert_eq!(
-            rt.estop_latch().state().cause,
-            Some(LatchCause::ImmediateStop {
+            rt.estop_latch().state().stops[0].cause,
+            LatchCause::ImmediateStop {
                 solution: "sol-1".to_owned()
-            })
+            }
         );
     }
 
@@ -8628,16 +8741,101 @@ mod tests {
             self.sent.lock().unwrap().push(format!("{interrupt:?}"));
             Ok(probe_fleet_interface::AdapterAck::Accepted)
         }
+        fn release_stop(
+            &mut self,
+        ) -> Result<probe_fleet_interface::ReleaseReceipt, probe_fleet_interface::AdapterError>
+        {
+            self.sent.lock().unwrap().push("ReleaseStop".to_owned());
+            Ok(probe_fleet_interface::ReleaseReceipt::answered(
+                probe_fleet_interface::ReleaseAnswer::Taken,
+            ))
+        }
+    }
+
+    /// The fleet stops a robot again right after it let it out of a stop. The robot's last
+    /// report is from before the release and says that it is stopped: the stop goes out all
+    /// the same, after the release.
+    #[tokio::test]
+    async fn a_stop_goes_out_after_a_release_the_robot_has_not_reported_yet() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let robot_id = Uuid::new_v4();
+        let port = DeafPort::unheard(robot_id, Arc::clone(&sent));
+        let mut stopped = probe_fleet_interface::RobotStateUpdated::new(
+            robot_id,
+            0.0,
+            0.0,
+            0.0,
+            probe_fleet_interface::RobotRunState::Idle,
+        );
+        stopped.fault = RobotFaultState::EmergencyStop;
+        port.state_tx.send(stopped).unwrap();
+        let mut runtime = runtime();
+        runtime.register_robot(RobotSession::new(Box::new(port)));
+        let a_while = Duration::from_millis(DEFAULT_POLL_DT_MS * 3);
+        tokio::time::sleep(a_while).await;
+        let stop = || {
+            let by = StoppedBy::unknown();
+            let cause = LatchCause::RobotStoppedByPerson;
+            let latch = runtime.estop_latch();
+            latch.stop(StopScope::Robot(robot_id), cause, by);
+        };
+        stop();
+        tokio::time::sleep(a_while).await;
+        assert_eq!(*sent.lock().unwrap(), [""; 0], "it says it is stopped");
+        release(&runtime);
+        tokio::time::sleep(a_while).await;
+        stop();
+        tokio::time::sleep(a_while).await;
+        assert_eq!(*sent.lock().unwrap(), ["ReleaseStop", "EmergencyStop"]);
+
+        runtime.shutdown().await;
+    }
+
+    /// A robot that connects is handed how the fleet's stops stand with it: stopped, then
+    /// standing until the resume though it says it holds no pause, then neither. A stop of
+    /// another robot is not named to it.
+    #[tokio::test]
+    async fn a_handover_names_the_stage_of_the_fleets_stop() {
+        let handed = async |runtime: &mut FleetRuntime| {
+            let inits = Arc::new(Mutex::new(Vec::new()));
+            let robot = Uuid::new_v4();
+            let port = AnnouncingPort::new(robot, Arc::clone(&inits));
+            runtime.register_robot(RobotSession::new(Box::new(port)));
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 10)).await;
+                runtime.tick().await;
+            }
+            let inits = inits.lock().unwrap();
+            let init = inits.last().expect("handed over");
+            (init.emergency_stop, init.paused)
+        };
+        let mut runtime = runtime();
+        assert_eq!(handed(&mut runtime).await, (false, false));
+        let another = runtime.handles[0].robot_id;
+        runtime.estop_latch().stop(
+            StopScope::Robot(another),
+            LatchCause::RobotStoppedByPerson,
+            StoppedBy::unknown(),
+        );
+        assert_eq!(handed(&mut runtime).await, (false, false));
+        stop_all(&runtime);
+        assert!(handed(&mut runtime).await.0);
+        release(&runtime);
+        assert_eq!(handed(&mut runtime).await, (false, true));
+        resume(&runtime);
+        assert_eq!(handed(&mut runtime).await, (false, false));
+
+        runtime.shutdown().await;
     }
 
     /// Under the latch nothing is dispatched, and a robot that keeps reporting no
-    /// stop is sent one again about once a second, not every poll. Once released,
-    /// the work goes out.
+    /// stop is sent one again about once a second, not every poll. The work goes out once
+    /// the fleet is resumed, and not for the release alone.
     #[tokio::test]
     async fn nothing_is_dispatched_under_the_latch_and_a_robot_not_stopped_is_stopped_again() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let mut runtime = runtime();
-        runtime.estop_latch().engage(LatchCause::Unknown);
+        stop_all(&runtime);
         runtime.register_robot(RobotSession::new(Box::new(DeafPort::new(
             Uuid::new_v4(),
             Arc::clone(&sent),
@@ -8655,13 +8853,14 @@ mod tests {
         let stops = under.iter().filter(|c| *c == "EmergencyStop").count();
         assert!((2..=4).contains(&stops), "about one a second: {under:?}");
 
-        runtime
-            .estop_latch()
-            .release(crate::estop_latch::Releaser {
-                sub: "u1".into(),
-                role: "administrator".into(),
-            })
-            .expect("engaged");
+        release(&runtime);
+        for _ in 0..5 {
+            tokio::time::sleep(poll).await;
+            runtime.tick().await;
+        }
+        let released = sent.lock().unwrap().clone();
+        assert!(!released.iter().any(|c| c == "dispatch"), "{released:?}");
+        resume(&runtime);
         for _ in 0..5 {
             tokio::time::sleep(poll).await;
             runtime.tick().await;
@@ -8710,7 +8909,7 @@ mod tests {
     async fn the_latch_sends_nothing_to_a_robot_that_has_not_reported() {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let mut runtime = runtime();
-        runtime.estop_latch().engage(LatchCause::Unknown);
+        stop_all(&runtime);
         runtime.register_robot(RobotSession::new(Box::new(DeafPort::unheard(
             Uuid::new_v4(),
             Arc::clone(&sent),
@@ -8741,7 +8940,7 @@ mod tests {
                 interrupt,
             }]
         };
-        runtime.estop_latch().engage(LatchCause::Unknown);
+        stop_all(&runtime);
         runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
         runtime.deliver_traffic(&intents(Interrupt::Pause)).await;
         assert!(matches!(
@@ -8753,13 +8952,11 @@ mod tests {
         assert!(under.iter().any(|c| c == "Pause"), "{under:?}");
         assert!(!under.iter().any(|c| c == "Resume"), "{under:?}");
 
-        runtime
-            .estop_latch()
-            .release(crate::estop_latch::Releaser {
-                sub: "u1".into(),
-                role: "administrator".into(),
-            })
-            .expect("engaged");
+        release(&runtime);
+        runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
+        assert!(!sent.lock().unwrap().iter().any(|c| c == "Resume"));
+        resume(&runtime);
         runtime.deliver_traffic(&intents(Interrupt::Resume)).await;
         tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS * 3)).await;
         assert!(sent.lock().unwrap().iter().any(|c| c == "Resume"));
@@ -10815,7 +11012,7 @@ mod tests {
         rt.tick().await;
         let hold = rt.core.update_hold_of(robot).expect("the robot is held");
 
-        assert!(!rt.stop_for_solution("sol-1", true).await.released);
+        assert!(!rt.stop_for_solution("sol-1", true, None).await.released);
         rt.tick().await;
         assert!(rt.ready_for_service().is_err());
 

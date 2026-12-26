@@ -293,6 +293,9 @@ pub struct SafetyInputs {
     /// level before it is a placeholder. Written by the process and the device's
     /// thread, read by the control loop.
     battery_awaited: std::sync::atomic::AtomicBool,
+    /// The battery's device answered once and is silent now: its last level grows old.
+    /// Written by the safety loop, read by the control loop.
+    battery_silent: std::sync::atomic::AtomicBool,
     /// The system panel's reset button as its last read saw it, in the low two bits: 0
     /// before a read or since the panel was lost, 1 released, 2 held. The bits above
     /// count the panel's losses, wrapping, so a reader that missed a short loss still
@@ -836,6 +839,7 @@ impl SafetyInputs {
                 rt_late: std::sync::atomic::AtomicBool::new(false),
                 fleet_link_lost: std::sync::atomic::AtomicBool::new(false),
                 battery_awaited: std::sync::atomic::AtomicBool::new(false),
+                battery_silent: std::sync::atomic::AtomicBool::new(false),
                 reset_button: std::sync::atomic::AtomicU8::new(0),
                 panel_fitted: std::sync::atomic::AtomicBool::new(false),
                 charge_request: std::sync::atomic::AtomicU64::new(0),
@@ -1886,14 +1890,25 @@ impl SafetyInputs {
             .store(false, std::sync::atomic::Ordering::Release);
     }
 
+    /// Records whether the device whose silence raises `code` is silent, for the values
+    /// that are not known without it: the operating switch's mode and the battery's level.
+    fn note_silence(&self, code: AlarmCode, silent: bool) {
+        let flag = match code {
+            codes::OPERATING_SWITCH_COMM_LOSS => &self.switch_silent,
+            codes::BMS_COMMUNICATION_LOST => &self.battery_silent,
+            _ => return,
+        };
+        flag.store(silent, std::sync::atomic::Ordering::Release);
+    }
+
     /// The battery's state of charge, `None` while a battery device has yet to give
-    /// its first frame. Wait-free.
+    /// its first frame or is silent. Wait-free.
     #[must_use]
     pub fn known_battery(&self) -> Option<f32> {
-        (!self
-            .battery_awaited
-            .load(std::sync::atomic::Ordering::Acquire))
-        .then(|| self.battery_status().preferred_soc)
+        let unknown = [&self.battery_awaited, &self.battery_silent]
+            .into_iter()
+            .any(|flag| flag.load(std::sync::atomic::Ordering::Acquire));
+        (!unknown).then(|| self.battery_status().preferred_soc)
     }
 
     /// Scalar reader — returns the `preferred_soc` field of the
@@ -2594,7 +2609,8 @@ impl DeviceWatch {
     /// Raises the code of every watched device whose heartbeat has not moved for its
     /// stale time since it first answered, its [`WatchedDevice::no_answer_code`] for
     /// one that never answered in its first-answer time; an operating switch silent so
-    /// leaves the mode unknown ([`SafetyInputs::operating_mode`]); returns the start-up verdict
+    /// leaves the mode unknown ([`SafetyInputs::operating_mode`]), and a battery its
+    /// level ([`SafetyInputs::known_battery`]); returns the start-up verdict
     /// on them, on the protective-stop device's self test ([`SelfTestCheck`]), on the
     /// main contactor ([`MainOpenCheck`]), on the brake's hold ([`BrakeHoldCheck`]) and on the brake
     /// release test ([`ReleaseTest`]), with how many devices it looked at. `main` is
@@ -2638,11 +2654,7 @@ impl DeviceWatch {
                 if silent {
                     raw.raise(device.code);
                 }
-                if device.code == codes::OPERATING_SWITCH_COMM_LOSS {
-                    inputs
-                        .switch_silent
-                        .store(silent, std::sync::atomic::Ordering::Release);
-                }
+                inputs.note_silence(device.code, silent);
             } else {
                 let powered = match device.rail {
                     PowerRail::Control => true,

@@ -36,7 +36,7 @@ const HOST: &str = "mes";
 /// that only the ledger keeps: work done and under way, a payload left aboard, an order
 /// and a withdrawal no tick took up, a dispatch awaiting its answer, a payload held, a
 /// withdrawal refused whose robot has yet to stop for it, work taken away from a robot not
-/// heard.
+/// heard, a withdrawn payload on its way to a new destination and yet to turn to another.
 /// Returns that, and the robots of it.
 async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     let id = |name: &str| format!("{PREFIX}{}-{name}", Uuid::new_v4().simple());
@@ -122,6 +122,19 @@ async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     other.lose_reach();
     bench.start_fleet().await;
     bench.pass(Duration::from_secs(2)).await;
+    bench.cut_fleet();
+
+    bench.start_fleet().await;
+    let sent = bench.send_elsewhere(&drop, "M").await;
+    sent.expect("its payload is known to be aboard");
+    bench
+        .until(PATIENCE, "the payload is on its way back", |_| {
+            carrier.standing().0 > -3.0
+        })
+        .await;
+    let sent = bench.send_elsewhere(&drop, "D").await;
+    sent.expect("it is on its way");
+    bench.tick().await;
     bench.cut_fleet();
     let robots = vec![carrier.id(), other.id()];
     (bench.ledger.tape.take().expect("the tape"), robots)
@@ -210,7 +223,18 @@ fn shown(
                     .collect::<Vec<_>>()
             ),
         ),
+        (
+            "to_turn",
+            json!(
+                holds
+                    .to_turn
+                    .iter()
+                    .map(MissionId::as_uuid)
+                    .collect::<Vec<_>>()
+            ),
+        ),
         ("holds", json!(format!("{:?}", holds.holds))),
+        ("winding_up", json!(format!("{:?}", holds.winding_up))),
         ("redirects", json!(format!("{:?}", holds.redirects))),
         (
             "withdrawn",
@@ -348,6 +372,9 @@ impl FleetPersistSnapshot {
             .retain(|m, _| missions.contains(&m.as_uuid()));
         self.named.retain(|m, _| missions.contains(&m.as_uuid()));
         self.to_wait.retain(|m| missions.contains(&m.as_uuid()));
+        self.to_turn.retain(|m| missions.contains(&m.as_uuid()));
+        self.winding_up
+            .retain(|m, _| missions.contains(&m.as_uuid()));
         self.holds.retain(|m, _| missions.contains(&m.as_uuid()));
         self.redirects
             .retain(|m, _| missions.contains(&m.as_uuid()));
