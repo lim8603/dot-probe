@@ -132,6 +132,47 @@ async fn the_place_a_robot_jumps_to_is_kept_as_well() {
     kept_off_the_crossing(&mut bench, &other, Duration::from_secs(20)).await;
 }
 
+/// The fleet is started anew while the robot is out of reach, before its place was believed.
+/// The runs after it keep both places too, and have no person see to it for that. Heard
+/// where it was known to be, it is there, and the other is let on.
+#[tokio::test(start_paused = true)]
+async fn the_place_a_robot_jumped_to_is_kept_past_a_restart() {
+    for which in [0, 1] {
+        let log = Log::new();
+        let first = if which == 0 {
+            Standing::Ours(ours_at(ELSEWHERE, &log))
+        } else {
+            Standing::Vda(VdaRobot::new(&VdaSpec::new("VDA-01", ELSEWHERE), &log))
+        };
+        let robot = first.robot();
+        let (mut bench, other) = both_known(Arc::clone(&robot), log).await;
+        first.says_it_is_at(Some(FAR));
+        first.is_heard_at(&mut bench, FAR).await;
+        bench.tick().await;
+        robot.lose_reach();
+        for _ in 0..2 {
+            bench.cut_fleet();
+            bench.pass(Duration::from_secs(1)).await;
+            bench.start_fleet().await;
+            bench.pass(Duration::from_secs(5)).await;
+        }
+        sent(&mut bench, "O-2", &other, "C");
+        kept_off_the_crossing(&mut bench, &other, Duration::from_mins(2)).await;
+        assert_eq!(accused(&bench, robot.id()), None);
+        let kept = bench.ledger.fleet_state(robot.id(), "last_place");
+        let kept = kept.expect("both places are kept");
+        assert!(kept.contains("460") && kept.contains("said"), "{kept}");
+
+        first.says_it_is_at(None);
+        robot.regain_reach();
+        bench
+            .until(PATIENCE, "the other gets across", |b| b.is_completed("O-2"))
+            .await;
+        let kept = bench.ledger.fleet_state(robot.id(), "last_place");
+        assert!(kept.is_some_and(|kept| !kept.contains("said")));
+    }
+}
+
 /// Another is on its way past already when a robot says that it is on that way, at a node of
 /// it or between two. The one on its way stops short of there, also where it says nothing of
 /// its speed, and goes on by itself once the robot is known to be elsewhere.

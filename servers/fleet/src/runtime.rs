@@ -59,7 +59,7 @@ use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::mission::Mission;
 use crate::network_config::NetworkConfig;
 use crate::order_retention_config::OrderRetentionConfig;
-use crate::place_check::{Known, Stretch};
+use crate::place_check::{Known, Placing, Stretch};
 use crate::robot_handover::{InitIntent, SettingsNotice, SettingsTracker};
 use crate::session::RobotSession;
 use crate::snapshot::RobotSnapshot;
@@ -4219,10 +4219,26 @@ impl FleetRuntime {
     /// names any more is not kept its place of before the restart: people took it off.
     pub(crate) fn place_of(&self, snapshot: &RobotSnapshot) -> Option<(f64, f64)> {
         let robot = snapshot.robot_id;
-        let named = !self.roster_heard || self.declared_capabilities.contains_key(&robot);
         snapshot
             .last_place
-            .or_else(|| self.core.place_kept(robot).filter(|_| named))
+            .or_else(|| self.core.place_kept(robot).filter(|_| self.is_named(robot)))
+    }
+
+    /// What the fleet makes of where the robot of `snapshot` says it is. One that has given
+    /// no place since a restart may still be where it said it was before that, whether that
+    /// was believed or not.
+    fn placing_of(&self, snapshot: &RobotSnapshot) -> Placing {
+        let robot = snapshot.robot_id;
+        let mut placing = snapshot.placing.clone();
+        if placing.unsure.is_none() && snapshot.last_place.is_none() {
+            placing.unsure = self.core.place_said(robot).filter(|_| self.is_named(robot));
+        }
+        placing
+    }
+
+    /// Whether a roster names `robot`, or none was heard yet.
+    fn is_named(&self, robot: Uuid) -> bool {
+        !self.roster_heard || self.declared_capabilities.contains_key(&robot)
     }
 
     /// Snapshot each robot Actor's latest report as a [`RobotInput`] with **no**
@@ -4251,7 +4267,7 @@ impl FleetRuntime {
                     position: (report.snapshot.x, report.snapshot.y),
                     localized: report.snapshot.localized,
                     last_place: self.place_of(&report.snapshot),
-                    placing: report.snapshot.placing.clone(),
+                    placing: self.placing_of(&report.snapshot),
                     paused: report.snapshot.paused,
                     task_events: Vec::new(),
                     reported_task: report.snapshot.current_task,
@@ -6114,6 +6130,48 @@ mod tests {
         let declared = declare("R-1", id, &[capability::NAVIGATION]);
         assert_eq!(placed(declared), Some((4.0, 2.0)));
         assert_eq!(placed(Vec::new()), None);
+    }
+
+    /// So is where it said it was, not believed by the run before. What it says itself
+    /// stands over that.
+    #[tokio::test]
+    async fn where_a_robot_said_it_was_before_a_restart_is_kept_from_others_until_it_is_heard() {
+        let mut runtime = runtime();
+        let id = Uuid::new_v4();
+        let place = serde_json::json!({"x": 4.0, "y": 2.0, "said": [9.0, 2.0]});
+        runtime.restore(crate::persist::FleetPersistSnapshot {
+            fleet_state: vec![crate::persist::FleetStateRow {
+                robot_id: id,
+                kind: "last_place".to_owned(),
+                body: place,
+            }],
+            ..crate::persist::FleetPersistSnapshot::default()
+        });
+        let adapter = StubAdapter::new(StubAdapterConfig::new(id, nav_caps(), 1));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)).with_serial_number("R-1"));
+        for (roster, kept) in [
+            (declare("R-1", id, &[capability::NAVIGATION]), true),
+            (Vec::new(), false),
+            (declare("R-1", id, &[capability::NAVIGATION]), true),
+        ] {
+            runtime.apply_robot_roster("sol-1", roster, None);
+            let inputs = runtime.robot_states();
+            assert!(!inputs[0].heard);
+            assert_eq!(inputs[0].placing.unsure, kept.then_some((9.0, 2.0)));
+            assert_eq!(inputs[0].place(), kept.then_some((4.0, 2.0)));
+            runtime.core.begin_tick(&inputs);
+        }
+
+        let mut heard = runtime.handles[0].latest_report().snapshot.clone();
+        let idle = probe_fleet_interface::RobotRunState::Idle;
+        let mut state = probe_fleet_interface::RobotStateUpdated::new(id, 0.0, 0.0, 0.0, idle);
+        state.localized = false;
+        heard.apply_checked(&state, Placing::default());
+        let unsure = |snapshot: &RobotSnapshot| runtime.placing_of(snapshot).unsure;
+        assert_eq!(unsure(&heard), Some((9.0, 2.0)), "it does not say where");
+        (state.localized, state.x, state.y) = (true, 4.0, 2.0);
+        heard.apply_checked(&state, Placing::default());
+        assert_eq!(unsure(&heard), None, "it is where it was");
     }
 
     /// The way a restart read back of a robot not heard since is kept for it until people

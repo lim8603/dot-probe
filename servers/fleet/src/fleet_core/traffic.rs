@@ -2112,6 +2112,8 @@ impl FleetCore {
     /// goes on speaking for itself.
     pub fn robot_taken_off(&mut self, robot: Uuid, reports: u64) {
         self.taken_off.insert(robot, reports);
+        // One still heard says it anew.
+        self.places_said.remove(&robot);
     }
 
     /// Notes that a roster names `robot`, whatever one did before.
