@@ -3778,7 +3778,9 @@
       "backup_password_masked": "The backup host's database URL shows a masked password that is not the stored one: enter the password",
       "database_changed": "The host's database setting changed since it was read: load it again",
       "lease_held": "A fleet of this pair holds the lease — stop the pair first",
-      "used_by_solution": "Solution {{solution}} runs on this pair — turn its redundancy off first"
+      "used_by_solution": "Solution {{solution}} runs on this pair — turn its redundancy off first",
+      "settings_refused": "Set the time to take over between {{min}} and {{max}} seconds",
+      "no_installs": "This pair has no fleet installs, so its settings would reach no fleet — choose the two fleets in a solution"
     },
     "simulation": {
       "job_already_active": "This solution already has an active simulation — reload and choose again"

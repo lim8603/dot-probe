@@ -165,6 +165,8 @@ pub const FLEET_PAIR_BACKUP_PASSWORD_MASKED: &str = "fleet_pair.backup_password_
 pub const FLEET_PAIR_DATABASE_CHANGED: &str = "fleet_pair.database_changed";
 pub const FLEET_PAIR_LEASE_HELD: &str = "fleet_pair.lease_held";
 pub const FLEET_PAIR_USED_BY_SOLUTION: &str = "fleet_pair.used_by_solution";
+pub const FLEET_PAIR_SETTINGS_REFUSED: &str = "fleet_pair.settings_refused";
+pub const FLEET_PAIR_NO_INSTALLS: &str = "fleet_pair.no_installs";
 
 // Master data in use.
 pub const EQUIPMENT_TYPE_SYSTEM_KEEPS_KIND: &str = "equipment_type.system_keeps_kind";
@@ -443,6 +445,8 @@ pub const ERRORS: &[&str] = &[
     FLEET_PAIR_DATABASE_CHANGED,
     FLEET_PAIR_LEASE_HELD,
     FLEET_PAIR_USED_BY_SOLUTION,
+    FLEET_PAIR_SETTINGS_REFUSED,
+    FLEET_PAIR_NO_INSTALLS,
     EQUIPMENT_TYPE_SYSTEM_KEEPS_KIND,
     EQUIPMENT_TYPE_SYSTEM_UNDELETABLE,
     EQUIPMENT_TYPE_IN_USE,

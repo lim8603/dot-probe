@@ -115,6 +115,8 @@ const EXPECTED: &[(&str, &str, Tier)] = &[
     ("DELETE", "/fleet-pairs/{id}", Tier::Administrator),
     // Tells the pair's host agents to rewind their databases: the same rung as the pair.
     ("PUT", "/fleet-pairs/{id}/databases", Tier::Administrator),
+    // Travels to the pair's hosts with their installs: the same rung as the install.
+    ("PUT", "/fleet-pairs/{id}/settings", Tier::Administrator),
     ("PUT", "/equipments/{id}", Tier::Administrator),
     ("DELETE", "/equipments/{id}", Tier::Administrator),
     ("POST", "/equipment-types", Tier::Administrator),
@@ -539,6 +541,9 @@ fn probe_body(method: &str, path: &str) -> Option<Value> {
         // The same host twice: 422 after the gate, no pair made.
         ("POST", "/fleet-pairs") => {
             Some(json!({ "name": "authz-sweep", "main_host": "authz", "backup_host": "authz" }))
+        }
+        ("PUT", "/fleet-pairs/{id}/settings") => {
+            Some(json!({ "ha": "off", "ha_db": "shared", "lease_ttl_secs": 10 }))
         }
         ("PUT", "/users/{id}/password") => Some(json!({ "password": "authz-sweep-pw-long" })),
         ("POST", "/robot-instances/batch") => Some(json!({
