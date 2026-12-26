@@ -3,9 +3,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use probe_fleet_interface::robot_settings::{
-    AfterChargeSettings, AlarmSettings, BatteryTemperature, BrakingSettings, Faces, ForkLeave,
-    ForkSettings, ModelSettings, PanelSettings, PreciseDriveSettings, StartUpSettings,
-    StartWarningSettings, defaults,
+    AfterChargeSettings, AlarmSettings, BrakingSettings, Faces, ForkLeave, ForkSettings,
+    ModelSettings, PanelSettings, PreciseDriveSettings, StartUpSettings, StartWarningSettings,
+    defaults,
 };
 use probe_runtime::config::{BehaviorCheckSection, ModelConfig};
 
@@ -13,12 +13,6 @@ use probe_runtime::config::{BehaviorCheckSection, ModelConfig};
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn whole(value: f64, per: f64) -> u32 {
     (value * per).round() as u32
-}
-
-/// `degrees` as the settings write them.
-#[allow(clippy::cast_possible_truncation)]
-fn celsius(degrees: f64) -> i32 {
-    degrees.round() as i32
 }
 
 #[test]
@@ -32,8 +26,14 @@ fn the_defaults_shown_are_what_a_model_file_that_says_nothing_gives() {
     .expect("a model");
     let warning = model.start_warning().unwrap();
     let tuning = model.leg_tuning().unwrap();
-    let (warning_c, danger_c, emergency_c, low_c) =
-        probe_robot::safety::SafetyMonitor::new().thermal_thresholds();
+    let battery = defaults().battery_temperature.expect("all four are shown");
+    let limits = probe_robot::BatteryTemperatureLimits::new(
+        f64::from(battery.warning_c),
+        f64::from(battery.danger_c),
+        f64::from(battery.emergency_c),
+        f64::from(battery.low_c),
+    );
+    assert_eq!(limits, Ok(model.battery_temperature().unwrap()));
     assert_eq!(
         model.behavior_check, None,
         "it checks nothing after a charge"
@@ -72,12 +72,8 @@ fn the_defaults_shown_are_what_a_model_file_that_says_nothing_gives() {
         panel: Some(PanelSettings {
             long_press_ms: u32::try_from(model.long_press_ms().unwrap()).ok(),
         }),
-        battery_temperature: Some(BatteryTemperature {
-            warning_c: celsius(warning_c),
-            danger_c: celsius(danger_c),
-            emergency_c: celsius(emergency_c),
-            low_c: celsius(low_c),
-        }),
+        // Held against the model's above.
+        battery_temperature: Some(battery),
         alarms: Some(AlarmSettings {
             codes: Vec::new(),
             resume_hold_ms: Some(probe_robot::alarm::DEFAULT_RESUME_HOLD_MS),
