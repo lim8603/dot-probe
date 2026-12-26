@@ -3,15 +3,19 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import type { components } from '../../api/generated';
+import type { EveryField } from '../../api/everyField';
+import type { JobSettings } from './jobSettings';
 
 export type SimulationJob = components['schemas']['SimulationJob'];
 export type SimulationReservation = components['schemas']['SimulationReservation'];
-export type UpsertReservation = components['schemas']['UpsertSimulationReservation'];
+/** Every field named: a reservation is replaced whole. */
+export type UpsertReservation = EveryField<components['schemas']['UpsertSimulationReservation']>;
+type UpdateJob = EveryField<components['schemas']['UpdateSimulationJob']>;
 
 /**
  * A stored row as its own save body. PUT replaces the whole row, so a change to one field sends
- * every other field back as it was, the ones no screen edits (`steps`, `extra_json`, `limit`)
- * included; leaving them out would delete them. `position: null` keeps the row where it is.
+ * every other field back as it was, `extra_json` included, which no screen edits; leaving one out
+ * would delete it. `position: null` keeps the row where it is.
  */
 export function bodyOf(row: SimulationReservation): UpsertReservation {
   return {
@@ -41,6 +45,8 @@ export interface ScenarioState {
   addRow: (body: UpsertReservation) => Promise<boolean>;
   updateRow: (row: SimulationReservation, body: UpsertReservation) => Promise<boolean>;
   removeRow: (row: SimulationReservation) => Promise<boolean>;
+  /** Changes the scenario's own settings; its name and speed go back as they were. */
+  updateJob: (settings: JobSettings) => Promise<boolean>;
 }
 
 /**
@@ -153,5 +159,20 @@ export function useScenario(solutionId: string | undefined): ScenarioState {
     [mutate],
   );
 
-  return { job, rows, loading, error, addRow, updateRow, removeRow };
+  const updateJob = useCallback(
+    (settings: JobSettings) =>
+      mutate(async () => {
+        if (!job) throw new Error('no scenario');
+        const body: UpdateJob = {
+          name: job.name,
+          rate: job.rate,
+          seed: settings.seed,
+          cancel_rate: settings.cancel_rate,
+        };
+        await apiClient.put(`/simulation-jobs/${job.id}`, body, { ifMatch: `"${job.version}"` });
+      }),
+    [mutate, job],
+  );
+
+  return { job, rows, loading, error, addRow, updateRow, removeRow, updateJob };
 }

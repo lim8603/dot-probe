@@ -26,6 +26,7 @@ import PayloadInstancePanel from './PayloadInstancePanel';
 import SuggestField from '../../components/master/SuggestField';
 import { HANDLING_KINDS, LABEL_RULE_KINDS, asHandling, asLabelRule, handlingLabel, labelRuleLabel } from './payloadMeta';
 import { SPEC_NUMBER_RE } from '../../components/CrudForm/schemaSpec';
+import HintLabel from '../../components/master/HintLabel';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -35,6 +36,7 @@ import { usePermission } from '../auth/usePermission';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { SearchField } from '../../components/master/FilterField';
 import { unitAdornment, withUnit } from '../../components/master/withUnit';
 import { formatDate } from '../../lib/dateFormat';
@@ -64,6 +66,7 @@ interface PayloadFormValues {
   height_mm: string;
   weight_kg: string;
   volume_m3: string;
+  max_exposure_secs: string;
   material: string;
   handling: string;
   label_rule: string;
@@ -78,6 +81,7 @@ const EMPTY_FORM: PayloadFormValues = {
   height_mm: '',
   weight_kg: '',
   volume_m3: '',
+  max_exposure_secs: '',
   material: '',
   handling: '',
   label_rule: '',
@@ -93,6 +97,8 @@ function optionalNumber(raw: string): number | null {
 
 /** Positive integers (mm) only, the same rule as the server's CHECK constraint. */
 const DIM_RE = /^[1-9]\d*$/;
+/** The longest exposure limit the server's int32 column holds, s. */
+const MAX_EXPOSURE_SECS = 2_147_483_647;
 // Dimensions read and write in W, D, H order; D (depth) is the server's `length_mm`.
 const DIM_KEYS = ['width_mm', 'length_mm', 'height_mm'] as const;
 
@@ -149,6 +155,7 @@ export default function PayloadsView() {
           height_mm: z.string(),
           weight_kg: z.string(),
           volume_m3: z.string(),
+          max_exposure_secs: z.string(),
           material: z.string(),
           handling: z.string(),
           label_rule: z.string(),
@@ -161,6 +168,10 @@ export default function PayloadsView() {
             if (s && !SPEC_NUMBER_RE.test(s)) {
               ctx.addIssue({ code: 'custom', path: [key], message: t('payloads.validation.number') });
             }
+          }
+          const exposure = values.max_exposure_secs.trim();
+          if (exposure && !(DIM_RE.test(exposure) && Number(exposure) <= MAX_EXPOSURE_SECS)) {
+            ctx.addIssue({ code: 'custom', path: ['max_exposure_secs'], message: t('payloads.validation.exposure') });
           }
           for (const key of DIM_KEYS) {
             const s = values[key].trim();
@@ -191,6 +202,7 @@ export default function PayloadsView() {
         height_mm: data?.height_mm != null ? String(data.height_mm) : '',
         weight_kg: data?.weight_kg != null ? String(data.weight_kg) : '',
         volume_m3: data?.volume_m3 != null ? String(data.volume_m3) : '',
+        max_exposure_secs: data?.max_exposure_secs != null ? String(data.max_exposure_secs) : '',
         material: data?.material ?? '',
         handling: data?.handling ?? '',
         label_rule: data?.label_rule ?? '',
@@ -273,13 +285,15 @@ export default function PayloadsView() {
     return computeDriveLimits(robotInputOf(previewModel), loadInputOf(shown, tags, pair));
   }, [selectedPayload, previewModel, editing, driveDraft, watched, pairs, tags]);
 
-  const bodyOf = (values: PayloadFormValues): UpsertPayload => ({
+  // The drive tab brings the three left out here.
+  const bodyOf = (values: PayloadFormValues): EveryField<UpsertPayload, 'cog_height_mm' | 'drive_limits' | 'tag_ids'> => ({
     name: values.name,
     length_mm: optionalNumber(values.length_mm),
     width_mm: optionalNumber(values.width_mm),
     height_mm: optionalNumber(values.height_mm),
     weight_kg: optionalNumber(values.weight_kg),
     volume_m3: optionalNumber(values.volume_m3),
+    max_exposure_secs: optionalNumber(values.max_exposure_secs),
     material: values.material.trim() || null,
     // Combo values are codes and empty means none; stored values were normalized to codes, so no free text reaches the form.
     handling: asHandling(values.handling),
@@ -394,6 +408,27 @@ export default function PayloadsView() {
           error={!!fieldState.error}
           helperText={fieldState.error?.message}
           slotProps={{ htmlInput: { inputMode: 'decimal' }, input: { endAdornment: unitAdornment(unit) } }}
+        />
+      )}
+    />
+  );
+  const exposureEditor = () => (
+    <Controller
+      name="max_exposure_secs"
+      control={form.control}
+      render={({ field, fieldState }) => (
+        <TextField
+          {...field}
+          fullWidth
+          label={<HintLabel label={t('payloads.form.maxExposure')} hint={t('payloads.form.maxExposureHint')} />}
+          placeholder={t('payloads.detail.noExposureLimit')}
+          error={!!fieldState.error}
+          helperText={fieldState.error?.message}
+          slotProps={{
+            inputLabel: { shrink: true },
+            htmlInput: { inputMode: 'numeric' },
+            input: { endAdornment: unitAdornment(t('payloads.form.seconds')) },
+          }}
         />
       )}
     />
@@ -678,6 +713,14 @@ export default function PayloadsView() {
               editor: editing ? numberEditor('volume_m3', t('payloads.form.volume'), 'm³') : undefined,
             },
             {
+              label: t('payloads.form.maxExposure'),
+              value:
+                selectedPayload.max_exposure_secs != null
+                  ? `${selectedPayload.max_exposure_secs} ${t('payloads.form.seconds')}`
+                  : t('payloads.detail.noExposureLimit'),
+              editor: editing ? exposureEditor() : undefined,
+            },
+            {
               label: t('payloads.columns.createdAt'),
               value: formatDate(selectedPayload.created_at),
             },
@@ -791,6 +834,7 @@ export default function PayloadsView() {
         />
         {handlingEditor()}
         {labelRuleEditor()}
+        {exposureEditor()}
         <Controller
           name="handling_notes"
           control={form.control}

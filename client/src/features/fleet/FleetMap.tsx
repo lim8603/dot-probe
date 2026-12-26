@@ -41,6 +41,7 @@ import LayoutCanvas, {
 } from '../layout/LayoutCanvas';
 import { useMapBackground } from '../layout/useMapBackground';
 import { MAP_INSET, mapNotice, mapSurface } from '../layout/mapChrome';
+import { statusLegendSrc } from '../layout/statusMark';
 import {
   effectiveEnabled,
   isOverridePending,
@@ -207,6 +208,9 @@ const SEARCH_WIDTH = 238;
 
 /** No override: every object as designed. */
 const NO_OVERRIDES: OverrideMap = new Map();
+
+/** Robot statuses in the legend's order, read across. */
+const STATUS_LEGEND = ['Ready', 'Working', 'Charging', 'Fault', 'Offline', 'Starting'] as const;
 
 /** One empty list for an absent prop, so the popup's props keep their identity between renders. */
 const NO_ALARMS: readonly AlarmLive[] = [];
@@ -872,22 +876,6 @@ export default function FleetMap({
     );
     return [
       {
-        key: 'robot' as const,
-        // Must be **the same shape** as the canvas marker for the legend to work: a disc plus the
-        // navigation arrowhead.
-        glyph: svg(
-          <>
-            <circle cx={12} cy={6} r={5.4} fill={primary} stroke={theme.palette.common.white} strokeWidth={1.2} />
-            <g transform="rotate(45 12 6) translate(12 6) scale(0.27) translate(-12 -12)">
-              <path
-                d="M12 3.4 19.6 20.6a.6.6 0 0 1-.83.75L12 17.9l-6.77 3.45a.6.6 0 0 1-.83-.75z"
-                fill={theme.palette.common.white}
-              />
-            </g>
-          </>,
-        ),
-      },
-      {
         key: 'graph' as const,
         glyph: svg(
           <>
@@ -1388,6 +1376,16 @@ export default function FleetMap({
         <Typography variant="caption" color="text.secondary" sx={{ px: 2, fontWeight: 700 }}>
           {t('map.legendTitle')}
         </Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'auto auto', columnGap: 1.5, px: 2, py: 0.4 }}>
+          {STATUS_LEGEND.map((status) => (
+            <Stack key={status} direction="row" spacing={1} alignItems="center" data-status-legend={status} sx={{ py: 0.2 }}>
+              <Box component="img" alt="" src={statusLegendSrc(theme, status)} sx={{ width: 24, height: 24 }} />
+              <Typography variant="caption" color="text.secondary">
+                {t(`status.${status}`)}
+              </Typography>
+            </Stack>
+          ))}
+        </Box>
         {MAP_LEGEND.map((item) => (
           <Stack
             key={item.key}

@@ -44,9 +44,12 @@ import { localClock } from '../fleet/fleetRewind';
 import { fs } from '../../theme/tokens';
 import { FOCUS_RING, activateOnKey } from '../../components/keyboard';
 import { useOrderSim, useRunControl, useWithdraw, type OrderSimState, type WithdrawFailure } from './useOrderSim';
+import JobSettingsDialog from './JobSettingsDialog';
 import ReservationDialog from './ReservationDialog';
+import { cancelPercent, type JobSettings } from './jobSettings';
+import { stepsOf } from './reservationSteps';
 import { useSimTarget } from './useSimTarget';
-import { bodyOf, useScenario, type SimulationReservation, type UpsertReservation } from './useScenario';
+import { bodyOf, useScenario, type SimulationJob, type SimulationReservation, type UpsertReservation } from './useScenario';
 import {
   RESULT_GROUPS,
   countdown,
@@ -551,6 +554,7 @@ function Board({
   const [query, setQuery] = useState('');
   const [state, setState] = useState<StateFilter>('all');
   const [dialog, setDialog] = useState<{ open: boolean; row: SimulationReservation | null }>({ open: false, row: null });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [doomed, setDoomed] = useState<SimulationReservation | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -566,6 +570,12 @@ function Board({
     const ok = dialog.row ? await scenario.updateRow(dialog.row, body) : await scenario.addRow(body);
     setSaving(false);
     if (ok) setDialog({ open: false, row: null });
+  };
+  const saveSettings = async (settings: JobSettings) => {
+    setSaving(true);
+    const ok = await scenario.updateJob(settings);
+    setSaving(false);
+    if (ok) setSettingsOpen(false);
   };
   const remove = async () => {
     if (!doomed) return;
@@ -600,11 +610,21 @@ function Board({
             state={state}
             onState={setState}
             onAdd={() => setDialog({ open: true, row: null })}
-            error={scenario.error && !dialog.open ? scenario.error : null}
+            error={scenario.error && !dialog.open && !settingsOpen ? scenario.error : null}
             {...actions}
           />
         }
-        detail={<ReservationDetail item={selected} items={items} run={run} log={log} {...actions} />}
+        detail={
+          <ReservationDetail
+            item={selected}
+            items={items}
+            run={run}
+            log={log}
+            job={scenario.job}
+            onSettings={() => setSettingsOpen(true)}
+            {...actions}
+          />
+        }
         placeholder={{ title: '' }}
       />
       <ReservationDialog
@@ -616,6 +636,14 @@ function Board({
         error={dialog.open ? scenario.error : null}
         onSave={(body) => void save(body)}
         onClose={() => setDialog({ open: false, row: null })}
+      />
+      <JobSettingsDialog
+        open={settingsOpen}
+        job={scenario.job}
+        saving={saving}
+        error={settingsOpen ? scenario.error : null}
+        onSave={(settings) => void saveSettings(settings)}
+        onClose={() => setSettingsOpen(false)}
       />
       <ConfirmDeleteDialog
         open={doomed !== null}
@@ -913,6 +941,8 @@ function ReservationDetail({
   items,
   run,
   log,
+  job,
+  onSettings,
   canEdit,
   onEdit,
   onTogglePaused,
@@ -921,8 +951,12 @@ function ReservationDetail({
   items: ReservationItem<SimulationReservation>[];
   run: Run | null;
   log: LogState;
+  /** The scenario all the reservations belong to; none before its first reservation. */
+  job: SimulationJob | null;
+  onSettings: () => void;
 }) {
   const { t } = useTranslation('simulation');
+  const steps = stepsOf(item?.row?.steps);
   const row = canEdit ? (item?.row ?? null) : null;
   const perHour = Math.round(ordersPerHour(items));
   const nextMs = run ? nextDueWallMs(run.snapshot.schedules, run.snapshot.rate) : null;
@@ -949,6 +983,15 @@ function ReservationDetail({
         label={t('detail.priority')}
         value={t(`dialog.priorityLevel.${Math.min(3, Math.max(0, item.priority))}` as `dialog.priorityLevel.${0 | 1 | 2 | 3}`)}
       />
+      {item.row && (
+        <Property
+          label={t('steps.title')}
+          value={
+            steps.length === 0 ? t('steps.planned') : steps.map((s) => `${t(`steps.kind.${s.kind}`)} ${s.target}`).join(' → ')
+          }
+          wide
+        />
+      )}
     </>
   ) : (
     <>
@@ -957,6 +1000,8 @@ function ReservationDetail({
       <Property label={t('detail.perHour')} value={count(perHour)} />
       {run && <Property label={t('detail.next')} value={nextMs === null ? null : countdown(nextMs)} />}
       <Property label={t('detail.inflow')} value={inflow || null} wide />
+      {canEdit && <Property label={t('settings.cancelRate')} value={job && `${cancelPercent(job.cancel_rate)}%`} />}
+      {canEdit && <Property label={t('settings.seed')} value={job && String(job.seed)} />}
     </>
   );
 
@@ -973,6 +1018,15 @@ function ReservationDetail({
             color={item.active ? 'success' : 'default'}
             label={t(item.active ? 'detail.stateActive' : item.paused ? 'schedules.paused' : 'detail.stateDone')}
           />
+        )}
+        {!item && canEdit && (
+          <Tooltip title={job ? '' : t('settings.noJob')}>
+            <Box component="span" sx={{ ml: 'auto', flex: 'none' }}>
+              <Button variant="outlined" color="inherit" disabled={!job} onClick={onSettings}>
+                {t('detail.edit')}
+              </Button>
+            </Box>
+          </Tooltip>
         )}
         {row && (
           <Stack direction="row" sx={{ gap: 1, ml: 'auto', flex: 'none' }}>

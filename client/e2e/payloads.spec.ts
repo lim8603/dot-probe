@@ -178,3 +178,71 @@ test('payload type to instance master-detail, tracking gate and type swap', asyn
   await page.getByRole('dialog').getByRole('button', { name: '삭제' }).click();
   await expect(rowByName(page, untracked)).toHaveCount(0);
 });
+
+test('payload type - a save keeps what the screen did not change, and the exposure limit is set and cleared', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const name = 'e2e-exposed';
+  const renamed = 'e2e-exposed-2';
+  cleanup.track('payloads', name);
+  cleanup.track('payloads', renamed);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const created = await request.post('/api/v1/payloads', {
+    ...auth,
+    data: {
+      name,
+      length_mm: 300,
+      width_mm: 400,
+      height_mm: 150,
+      cog_height_mm: 60,
+      weight_kg: 12.5,
+      volume_m3: 0.02,
+      material: 'e2e-foil',
+      handling: 'standard_single',
+      label_rule: 'qr',
+      handling_notes: 'keep dry',
+      max_exposure_secs: 1800,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  const stored = async (): Promise<Record<string, unknown>> => {
+    const row = (await (await request.get(`/api/v1/payloads/${id}`, auth)).json()) as Record<string, unknown>;
+    // The two that a rename is to change.
+    return { ...row, name: undefined, updated_at: undefined };
+  };
+  const before = await stored();
+  expect(before.max_exposure_secs).toBe(1800);
+
+  await page.goto('/master/payloads');
+  await page.getByPlaceholder('이름으로 검색…').fill(name);
+  await page.getByRole('gridcell', { name, exact: true }).click();
+  await page.getByTestId('detail-edit').click();
+  await page.getByRole('textbox', { name: '이름', exact: true }).fill(renamed);
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  expect(await stored()).toEqual(before);
+  await expect(page.getByText('1800 초', { exact: true })).toBeVisible();
+
+  // Zero is no limit to the reader and a refusal to the server, so the field asks for an empty one.
+  const limit = page.getByLabel('노출 한도');
+  await page.getByTestId('detail-edit').click();
+  await expect(limit).toHaveValue('1800');
+  await limit.fill('0');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByText('1 이상의 정수(초)만 입력할 수 있습니다. 한도가 없으면 비웁니다')).toBeVisible();
+  await limit.fill('900');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  expect(await stored()).toEqual({ ...before, max_exposure_secs: 900 });
+
+  await page.getByTestId('detail-edit').click();
+  await limit.fill('');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(page.getByTestId('detail-editing')).toBeHidden();
+  await expect(page.getByText('한도 없음', { exact: true })).toBeVisible();
+  expect(await stored()).toEqual({ ...before, max_exposure_secs: null });
+});

@@ -446,3 +446,70 @@ test('cell grid: level and column heads, shift range, ctrl multi, drag area, bat
   await page.getByTestId('edit-toggle-bar').getByRole('button', { name: '취소' }).click();
   await expect(page.getByTestId('detail-editing')).toBeHidden();
 });
+
+test('port protocol - stages past the fork take one timeout for every branch, and a save keeps the rest of the unit', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const typeName = 'e2e-forked-stocker';
+  const unitName = 'e2e-forked-stocker-1';
+  cleanup.track('equipments', unitName);
+  cleanup.track('equipment-types', typeName);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const items = async <T,>(path: string) => ((await (await request.get(`/api/v1/${path}`, auth)).json()) as { items: T[] }).items;
+  const protocol = (
+    await items<{ id: string; name: string; body: { stages: unknown[] } }>('protocols?page_size=100')
+  ).find((p) => p.name === 'Probe standard bidirectional RF')!;
+  // Two shared stages; the fork goes on from number 2.
+  expect(protocol.body.stages).toHaveLength(2);
+  const ports = { rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0, enabled: true }] };
+  const type = await request.post('/api/v1/equipment-types', { ...auth, data: { name: typeName, kind: 'Workstation', spec: {}, ports } });
+  expect(type.status(), await type.text()).toBe(201);
+  const direct_comm = { protocol_id: protocol.id, retries: 2, pause_limit_s: 90, timeout_overrides: { '0': 15, '4': 77 } };
+  const unit = await request.post('/api/v1/equipments', {
+    ...auth,
+    data: {
+      name: unitName,
+      type_id: ((await type.json()) as { id: string }).id,
+      ports: [{ id: 'A1', label: 'inlet', comm_id: 'STK-9', direction: 'In', contact_offset: { x: 10, y: 0, z: 900 }, direct_comm }],
+    },
+  });
+  expect(unit.status(), await unit.text()).toBe(201);
+  const { id } = (await unit.json()) as { id: string };
+  const port = async () =>
+    ((await (await request.get(`/api/v1/equipments/${id}`, auth)).json()) as { ports: Record<string, unknown>[] }).ports[0];
+  const before = await port();
+  expect(before.direct_comm).toMatchObject(direct_comm);
+
+  await page.goto('/master/equipments');
+  await page.getByPlaceholder('타입 이름으로 검색…').fill(typeName);
+  await rowByName(page, typeName).click();
+  await rowByName(page, unitName).click();
+  const card = page.getByTestId('equipment-unit-card');
+  await card.getByTestId('equipment-port-row').first().click();
+  // Read, the port says what it sets apart from its protocol.
+  const read = card.getByTestId('equipment-port-selected');
+  await expect(read).toContainText('프로브 표준 양방향 RF');
+  await expect(read).toContainText('77 s');
+  await expect(read).toContainText('90 s');
+  // A workstation has no spec fields of its own, and its units are edited all the same.
+  await card.getByTestId('unit-card-edit').click();
+  const timeouts = card.getByTestId('port-protocol-timeouts');
+  const lines = timeouts.getByTestId('port-protocol-timeout-row');
+  await expect(lines).toHaveCount(11);
+  await expect(timeouts.getByText('갈래 뒤 단계')).toBeVisible();
+  // Where the branches differ, each says its own stage beside the one field.
+  await expect(lines.nth(4)).toContainText('적재 · ');
+  await expect(lines.nth(4)).toContainText('이재 · ');
+  await expect(lines.nth(4).getByRole('spinbutton')).toHaveValue('77');
+  await lines.nth(2).getByRole('spinbutton').fill('240');
+  await lines.nth(4).getByRole('spinbutton').fill('');
+  await card.getByTestId('edit-toggle-save').click();
+  await expect(card.getByTestId('edit-toggle-save')).toBeHidden();
+  expect(await port()).toEqual({
+    ...before,
+    direct_comm: { ...(before.direct_comm as object), timeout_overrides: { '0': 15, '2': 240 } },
+  });
+});

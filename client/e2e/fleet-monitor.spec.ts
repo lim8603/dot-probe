@@ -1901,6 +1901,7 @@ test('monitor view - the selected robot planned route and zone occupancy reach t
   await expect(pathToggle).toBeVisible();
   await expect(page.getByText('범례')).toBeVisible();
   await expect(page.getByText(ko.map.legend.zoneOccupied)).toBeVisible();
+  await expect(page.locator('[data-status-legend]')).toHaveCount(6);
 
   // Turning the toggle off removes the route.
   await pathToggle.click();
@@ -2124,6 +2125,47 @@ test('monitor map - the rings alone tell the five alarm grades apart, colour lef
     shapes.add(last.replace(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi, 'ink'));
   }
   expect(shapes.size).toBe(5);
+});
+
+test('monitor map - a robot marker tells every status apart, colour left out, until it is out of service', async ({
+  page,
+  request,
+  cleanup,
+}) => {
+  const live = await seedLiveSolution(request, cleanup);
+  const seen = (status: string, enabled = true) =>
+    frame({ robots: [{ ...READY_ROBOT, x: 5, y: 3, status, enabled }], events: [], alarms: [] });
+  let socket: { send(message: string): void } | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    socket = ws;
+    ws.send(seen('Ready'));
+  });
+  await page.goto('/fleet');
+  await pickLive(page, live.name);
+  await expect(page.locator('.ol-viewport').first()).toBeVisible();
+
+  // Every picture of the marker in one ink. The arrow is on all of them alike.
+  const shape = async () =>
+    ((await drawnOnMap(page, 'robots', READY_ROBOT.robot_id, 0.5)) ?? [])
+      .map((style) => decodeURIComponent(style.icon ?? '').replace(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi, 'ink'))
+      .join('|');
+  await expect.poll(shape).toContain('<svg');
+  const shapes = new Set([await shape()]);
+  for (const status of ['Working', 'Charging', 'Fault', 'Offline', 'Starting']) {
+    socket!.send(seen(status));
+    await expect.poll(async () => shapes.has(await shape()), status).toBe(false);
+    shapes.add(await shape());
+  }
+  expect(shapes.size).toBe(6);
+
+  // Out of service has one look, whatever the status under it.
+  socket!.send(seen('Offline', false));
+  await expect.poll(async () => shapes.has(await shape())).toBe(false);
+  const offDuty = await shape();
+  socket!.send(seen('Charging'));
+  await expect.poll(shape).not.toBe(offDuty);
+  socket!.send(seen('Charging', false));
+  await expect.poll(shape).toBe(offDuty);
 });
 
 test('monitor map - a press on a robot standing where a higher alarm would put its name picks that robot', async ({

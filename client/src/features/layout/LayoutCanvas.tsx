@@ -73,16 +73,32 @@ import {
 } from './alarmMark';
 import { rasterOf } from './iconRaster';
 import RobotLayer from './robotLayer';
-import { EQUIPMENT_MARKS, PAYLOAD_GLYPHS, payloadBadgeOf, type EquipmentLiveState } from './stateMarks';
 import {
-  ROBOT_ARROW_BAR_SRC,
-  ROBOT_ARROW_SRC,
+  CORNER_BADGE_GRID,
+  EQUIPMENT_MARKS,
+  PAYLOAD_GLYPHS,
+  cornerBadgeSvg,
+  payloadBadgeOf,
+  type EquipmentLiveState,
+} from './stateMarks';
+import {
   ROBOT_ICON_INTRINSIC,
+  robotArrowSrc,
   robotGlyphSrc,
   robotMarkOf,
   robotMarkParts,
   robotNotchSrc,
 } from './robotMark';
+import {
+  BOLT_PATHS,
+  discBodySvg,
+  isEmptyBody,
+  statusColor,
+  statusLineGrey,
+  statusMarkOf,
+  statusSlashSrc,
+  type DiscBody,
+} from './statusMark';
 import type { OverlayLayerKey } from './editorTools';
 import { readMinimapCollapsed, writeMinimapCollapsed } from './minimapPreference';
 import type {
@@ -593,23 +609,6 @@ const SMALL_LABEL_FONT = '600 11px Pretendard, Roboto, sans-serif';
 const ZONE_RESERVED_COLOR = color['fill-warning'].light;
 
 /**
- * Roster status → colour. Marker, route and trail share the mapping so they read as one.
- *
- * Operating mode is not on this axis: map markers do not show the mode; the list and popup do.
- */
-function statusColor(theme: Theme, status: RobotMarkerStatus | null): string {
-  const map: Record<RobotMarkerStatus, string> = {
-    Ready: theme.palette.success.main,
-    Working: theme.palette.primary.main,
-    Charging: theme.palette.warning.main,
-    Fault: theme.palette.error.main,
-    Offline: theme.palette.text.disabled,
-    Starting: theme.palette.text.disabled,
-  };
-  return status ? map[status] : theme.palette.text.disabled;
-}
-
-/**
  * 45° hatch fill pattern, a non-colour cue for occupancy; `barred` = thin lines leaning the other way,
  * for a zone nobody may enter, so the two never read as one another. One `CanvasPattern` per
  * colour string is cached, because style functions run every frame.
@@ -741,7 +740,8 @@ function alarmTag(theme: Theme, mark: AlarmMark, name: string, clear: number, zI
 }
 
 /**
- * Disc icon: status-colour fill, white edge and shadow, plus an outer halo ring when selected.
+ * Disc icon: the status's body in its colour (`statusMark`), white edge and shadow, plus an outer halo
+ * ring when selected.
  * Shadow and ring cannot be drawn with `CircleStyle`, so this is SVG. The grid is fixed at 44 and
  * only the radius changes: one scale keeps the anchor aligned. An alarm's rings are part of the icon,
  * on a grid that holds them, so a ring is no image of its own when every robot has an alarm.
@@ -750,7 +750,10 @@ const ROBOT_DISC_GRID = 44;
 const ALARMED_DISC_GRID = 52;
 const discSrcCache = new Map<string, string>();
 function robotDiscSrc(
+  body: DiscBody,
   fill: string,
+  /** What shows in the middle of an empty body. */
+  paper: string,
   edge: string,
   ring: string | null,
   radius: number,
@@ -758,7 +761,7 @@ function robotDiscSrc(
   dashed = false,
   alarm: AlarmRings | null = null,
 ): string {
-  const key = `${fill}|${edge}|${ring ?? ''}|${radius}|${dashed ? 'd' : ''}|${alarm ? Object.values(alarm).join() : ''}`;
+  const key = `${body}|${fill}|${paper}|${edge}|${ring ?? ''}|${radius}|${dashed ? 'd' : ''}|${alarm ? Object.values(alarm).join() : ''}`;
   const cached = discSrcCache.get(key);
   if (cached) return cached;
   const grid = alarm ? ALARMED_DISC_GRID : ROBOT_DISC_GRID;
@@ -773,8 +776,7 @@ function robotDiscSrc(
     `<defs><filter id="d" x="-50%" y="-50%" width="200%" height="200%">` +
     `<feDropShadow dx="0" dy="1" stdDeviation="2" flood-color="${common.black}" flood-opacity="0.28"/>` +
     `</filter></defs>${rings}${halo}` +
-    `<circle cx="${c}" cy="${c}" r="${radius}" fill="${fill}" stroke="${edge}" stroke-width="2"` +
-    `${dashed ? ' stroke-dasharray="3 2.5"' : ''} filter="url(#d)"/>` +
+    discBodySvg({ body, fill, paper, edge, radius }, c, `${dashed ? 'stroke-dasharray="3 2.5" ' : ''}filter="url(#d)"`) +
     `</svg>`;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   discSrcCache.set(key, src);
@@ -786,13 +788,13 @@ const SPEED_PATHS = [
   'm20.38 8.57-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1 10 10 0 0 0-.27-10.44z',
   'M10.59 15.41a2 2 0 0 0 2.83 0l5.66-8.49-8.49 5.66a2 2 0 0 0 0 2.83',
 ];
-const CORNER_BADGE_GRID = 30;
 const cornerBadgeCache = new Map<string, string>();
 
 /**
  * A robot's corner badge: a glyph on a rounded square. A payload hold is `lock` on warning, a
  * remembered payload `package` on blue-grey, a payload mismatch `alert-triangle` outlined in warning.
  * The flow cap is `speed` outlined in info while it slows the robot and filled while it stands it.
+ * Charging is `bolt` on warning.
  */
 function cornerBadgeSrc(
   fill: string,
@@ -806,9 +808,7 @@ function cornerBadgeSrc(
   const g = CORNER_BADGE_GRID;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${g}" height="${g}" viewBox="0 0 ${g} ${g}">` +
-    `<rect x="1.5" y="1.5" width="${g - 3}" height="${g - 3}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="3"/>` +
-    `<g transform="translate(6 6) scale(0.75)">${glyph.map((d) => `<path d="${d}" fill="${ink}"/>`).join('')}</g>` +
-    `</svg>`;
+    `${cornerBadgeSvg(fill, edge, glyph, ink)}</svg>`;
   const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   cornerBadgeCache.set(key, src);
   return src;
@@ -1679,8 +1679,8 @@ export default function LayoutCanvas({
   // frame (robots with only a seed pose).
   }, [robots, extent, subdued]);
 
-  // Robot marker style: the disc's colour says the status, the shape on it the kind (`robotMark`), and
-  // the arrow or a notch the heading; selection shows as a ring.
+  // Robot marker style: the disc's colour and body say the status (`statusMark`), the shape on it the kind
+  // (`robotMark`), and the arrow or a notch the heading; selection shows as a ring.
   //
   // `extent` is a dependency because a new extent rebuilds the map and its layers are new objects.
   // The style was set on the old layer; without setting it again the new layer has no style and
@@ -1711,6 +1711,8 @@ export default function LayoutCanvas({
       // Working); only the map puts "takes no new work now" first, because that is a judgement made on
       // the map.
       const offDuty = marker.inService === false;
+      const status = statusMarkOf(offDuty ? null : marker.status);
+      const empty = isEmptyBody(status.body);
       const base = offDuty ? theme.palette.text.disabled : statusColor(theme, marker.status);
       // A seed pose means "not measured yet", so it is drawn translucent.
       const color = marker.source === 'seed' ? alpha(base, 0.45) : base;
@@ -1726,8 +1728,11 @@ export default function LayoutCanvas({
       const edge = alpha(theme.palette.common.white, dark ? 0.92 : 1);
       // Outside the selection's own ring, so a picked robot shows both.
       const ringRadius = fullDisc / 2 + ALARM_RING_GAP * (selected ? 2 : 1);
+      const paper = theme.palette.background.paper;
       const discSrc = robotDiscSrc(
+        status.body,
         color,
+        paper,
         edge,
         selected ? alpha(theme.palette.primary.main, dark ? 0.35 : 0.22) : null,
         fullDisc / 2,
@@ -1740,6 +1745,7 @@ export default function LayoutCanvas({
           doubled: alarm.doubled,
         },
       );
+      const ink = empty ? color : theme.palette.common.white;
       const mark = robotMarkOf(marker.kind);
       const parts = robotMarkParts(mark, discSize);
       // `theta` is math CCW; Icon rotation is clockwise with the shape pointing north.
@@ -1781,7 +1787,7 @@ export default function LayoutCanvas({
           new Style({
             zIndex: markZ,
             image: new Icon({
-              src: parts.arrow === 'bar' ? ROBOT_ARROW_BAR_SRC : ROBOT_ARROW_SRC,
+              src: robotArrowSrc(parts.arrow, ink),
               scale: arrowSize / ROBOT_ICON_INTRINSIC,
               rotation: heading,
               rotateWithView: true,
@@ -1805,7 +1811,7 @@ export default function LayoutCanvas({
           }),
         );
       }
-      const glyphSrc = parts.glyph ? robotGlyphSrc(mark) : null;
+      const glyphSrc = parts.glyph ? robotGlyphSrc(mark, ink) : null;
       if (glyphSrc) {
         styles.push(
           new Style({
@@ -1813,14 +1819,40 @@ export default function LayoutCanvas({
             // Upright whatever the heading or the map's turn: a turned glyph reads on its side.
             image: new Icon({
               src: glyphSrc,
-              scale: ((selected ? 16 : 13) * k) / ROBOT_ICON_INTRINSIC,
+              // Smaller in an empty body, clear of its ring.
+              scale: ((selected ? 16 : 13) * (empty ? 0.85 : 1) * k) / ROBOT_ICON_INTRINSIC,
+              declutterMode: 'none',
+            }),
+          }),
+        );
+      }
+      if (status.mark === 'slash') {
+        styles.push(
+          new Style({
+            zIndex: markZ,
+            image: new Icon({
+              src: statusSlashSrc(statusLineGrey(theme), edge, fullDisc / 2, ROBOT_DISC_GRID),
+              scale: 0.5 * k,
+              declutterMode: 'none',
+            }),
+          }),
+        );
+      }
+      if (status.mark === 'bolt') {
+        styles.push(
+          new Style({
+            zIndex: markZ,
+            image: new Icon({
+              src: cornerBadgeSrc(theme.palette.warning.main, paper, BOLT_PATHS, theme.palette.warning.contrastText),
+              scale: 0.5 * k,
+              // The disc's lower-right edge, clear of the payload badge above and the name below.
+              displacement: [discSize * 0.45, -discSize * 0.24],
               declutterMode: 'none',
             }),
           }),
         );
       }
       const badge = payloadBadgeOf(marker);
-      const paper = theme.palette.background.paper;
       const badgeSrc =
         badge === null
           ? null

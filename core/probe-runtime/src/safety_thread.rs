@@ -602,7 +602,7 @@ impl WorkFault {
             | probe_robot::LegFault::NoTurn
             | probe_robot::LegFault::Curve => Self::LegUndrivable,
             probe_robot::LegFault::Missed => Self::LegMissed,
-            probe_robot::LegFault::Deviated => Self::LegDeviated,
+            probe_robot::LegFault::Deviated | probe_robot::LegFault::Aside => Self::LegDeviated,
         }
     }
 
@@ -4455,10 +4455,12 @@ mod tests {
             WorkFault::of_leg(probe_robot::LegFault::Missed),
             WorkFault::LegMissed
         );
-        assert_eq!(
-            WorkFault::of_leg(probe_robot::LegFault::Deviated),
-            WorkFault::LegDeviated
-        );
+        for strayed in [
+            probe_robot::LegFault::Deviated,
+            probe_robot::LegFault::Aside,
+        ] {
+            assert_eq!(WorkFault::of_leg(strayed), WorkFault::LegDeviated);
+        }
         assert_eq!(
             WorkFault::ALL.map(WorkFault::code),
             [

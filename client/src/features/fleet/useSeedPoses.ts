@@ -3,6 +3,7 @@ import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { ApiError } from '../../api/types';
 import type { components } from '../../api/generated';
+import type { EveryField } from '../../api/everyField';
 import type { Pose } from './fleetTypes';
 
 type RobotInstance = components['schemas']['RobotInstance'];
@@ -96,7 +97,7 @@ export function useSeedPoses(enabled: boolean): SeedPoseStore {
       const current = await apiClient.getWithMeta<RobotInstance>(
         `/robot-instances/${robotId}`,
       );
-      const body: UpsertRobotInstance = {
+      const body: EveryField<UpsertRobotInstance> = {
         model_id: current.data.model_id,
         serial_number: current.data.serial_number,
         capabilities_override: current.data.capabilities_override,

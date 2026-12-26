@@ -1,7 +1,12 @@
+import type { EveryField } from '../../api/everyField';
 import { type components } from '../../api/types';
 
 type SwInstance = components['schemas']['SwInstance'];
 type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
+
+/** The fields the server keeps as they are when a `PUT /sw-instances/{id}` leaves them out. */
+export type KeptInstallFields = 'service_url' | 'console_url';
+export type InstallBody = EveryField<UpsertSwInstance, KeptInstallFields>;
 
 /**
  * The `PUT /sw-instances/{id}` body that changes only the organization of `row`.
@@ -14,7 +19,7 @@ type UpsertSwInstance = components['schemas']['UpsertSwInstance'];
  * `row.organization_id` is the view's effective value, which on an inheriting row comes
  * from the agent row; only non-inherited rows take this edit, so it is the row's own.
  */
-export function orgChangeBody(row: SwInstance, organizationId: string | null): UpsertSwInstance {
+export function orgChangeBody(row: SwInstance, organizationId: string | null): InstallBody {
   return {
     artifact_id: row.artifact_id,
     host_name: row.host_name,
@@ -47,7 +52,7 @@ export function installChangeBody(
   row: SwInstance,
   organizationId: string | null,
   addresses: InstallAddresses | null,
-): UpsertSwInstance {
+): InstallBody {
   const body = orgChangeBody(row, row.organization_inherited ? null : organizationId);
   if (!addresses) return body;
   return {

@@ -5,6 +5,7 @@ import { notificationEnqueued } from '../features/ui/uiSlice';
 import { apiClient, buildPageQuery } from '../api/client';
 import type { CrudResource } from '../api/resources';
 import { ApiError, type Paged } from '../api/types';
+import type { EveryField } from '../api/everyField';
 
 export interface CrudQuery {
   page: number;
@@ -14,7 +15,7 @@ export interface CrudQuery {
   filters: Record<string, string>;
 }
 
-export interface UseCrudResourceResult<T, TUpsert> {
+export interface UseCrudResourceResult<T, TUpsert, Kept extends keyof TUpsert = never> {
   /** The page, led by rows just written in this view that the page does not hold. */
   items: T[];
   total: number;
@@ -46,8 +47,11 @@ export interface UseCrudResourceResult<T, TUpsert> {
   /** Single fetch for opening an edit; returns the ETag too, for optimistic locking. */
   getForEdit: (id: string) => Promise<{ data: T; etag: string | null }>;
   create: (body: TUpsert) => Promise<T>;
-  /** Conditional update with If-Match when `etag` is given; the caller handles 412. */
-  update: (id: string, body: TUpsert, etag?: string | null) => Promise<T>;
+  /**
+   * Conditional update with If-Match when `etag` is given; the caller handles 412. The body names every
+   * field of the contract but `Kept`, as the server clears a field left out.
+   */
+  update: (id: string, body: EveryField<TUpsert, Kept>, etag?: string | null) => Promise<T>;
   /** Conditional delete with If-Match when `etag` is given; the caller handles 412. */
   remove: (id: string, etag?: string | null) => Promise<void>;
   /**
@@ -170,7 +174,11 @@ function patchedFilters(
  *   even when it sorts onto another page, so the detail a view opens on it does not close by
  *   itself. `refresh` lets them go and reads the list again.
  */
-export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
+export function useCrudResource<
+  T extends { id: string },
+  TUpsert = Partial<T>,
+  Kept extends keyof TUpsert = never,
+>(
   /**
    * Resource path segment (`equipments` becomes `/api/v1/equipments`); the union catches typos at
    * compile time.
@@ -178,7 +186,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
   resource: CrudResource,
   /** Initial list state (see {@link InitialListQuery}); read once at mount. */
   initialQuery?: InitialListQuery,
-): UseCrudResourceResult<T, TUpsert> {
+): UseCrudResourceResult<T, TUpsert, Kept> {
   const { t } = useTranslation('common');
   const dispatch = useAppDispatch();
   const [pageItems, setItems] = useState<T[]>([]);
@@ -334,7 +342,7 @@ export function useCrudResource<T extends { id: string }, TUpsert = Partial<T>>(
       [base, keep, t, write],
     ),
     update: useCallback(
-      async (id: string, body: TUpsert, etag?: string | null) => {
+      async (id: string, body: EveryField<TUpsert, Kept>, etag?: string | null) => {
         const row = await write(
           () => apiClient.put<T>(`${base}/${id}`, body, etag ? { ifMatch: etag } : undefined),
           t('crud.updated'),

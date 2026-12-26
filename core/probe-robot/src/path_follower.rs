@@ -323,6 +323,11 @@ pub enum LegFault {
     /// off than the model allows.
     #[error("the robot strayed from the leg")]
     Deviated,
+    /// The robot came to the end of a leg it stands at, the path's or one it turns
+    /// after, farther from the node than the node's arrival distance: beside it, or
+    /// past it.
+    #[error("the leg ended away from its node")]
+    Aside,
     /// A leg along a curve the robot cannot drive: a precise one, since no robot
     /// stops to the millimetre on a bend, or any for a model that sets no lateral
     /// limit to slow for its bends.
@@ -1598,6 +1603,20 @@ impl PathFollower {
                     });
                     return false;
                 }
+                // How far along the leg is no word on how near the node: the robot
+                // may be beside it, as far as its limits allow or, without any, at
+                // any distance.
+                if reached
+                    && !wp.leg.precise
+                    && wp.distance_to(robot_x, robot_y) > self.arrival(wp)
+                    && self.stands_at(self.current_index, origin)
+                {
+                    self.fault = Some(PathFault {
+                        leg: self.current_index,
+                        fault: LegFault::Aside,
+                    });
+                    return false;
+                }
                 reached
             }
         };
@@ -1631,6 +1650,156 @@ impl PathFollower {
         // join the robot drives through.
         self.advance_if_arrived(robot_x, robot_y, robot_theta);
         true
+    }
+
+    /// Takes the path up again at `(x, y, theta)` once a person has had the robot,
+    /// which took the path at `start`: finds the leg it stands on and goes on from
+    /// there. `moved`: it does not stand where it came to a stand itself.
+    ///
+    /// Looked for from the leg it was on to the end of what is released, the nearest
+    /// one, the earlier where two are as near. Not behind: the fleet gives the nodes
+    /// a robot has passed to others, so one put back there drives them only on a new
+    /// route. A robot at the end of what is released has only that place to stand at.
+    ///
+    /// A robot that was moved turns to its leg's heading before it drives. It is no
+    /// longer on its path, and `false` comes back with the path left as it was, where
+    /// it stands farther from it than [`LegDeviation::line_m`], or faces off a leg it
+    /// may not turn on: one that allows no turn at its start, or a precise one past
+    /// its start, inside equipment, where it must also stand within
+    /// [`NODE_PRECISE_M`] of the line. See ADR-018.
+    pub fn take_up_again(
+        &mut self,
+        (x, y, theta): (f64, f64, f64),
+        start: (f64, f64),
+        moved: bool,
+    ) -> bool {
+        let len = self.waypoints.len();
+        let count = self.released.map_or(len, |count| count.min(len));
+        if self.avoiding || self.current_index >= len {
+            return true;
+        }
+        let from = |index: usize| match index.checked_sub(1) {
+            _ if index == self.current_index && self.origin.is_some() => {
+                self.origin.unwrap_or(start)
+            }
+            Some(before) => (self.waypoints[before].x, self.waypoints[before].y),
+            None => self.waypoints[0].from.unwrap_or(start),
+        };
+        if self.waits() {
+            let end = match self.current_index.checked_sub(1) {
+                Some(before) => self.waypoints[before].distance_to(x, y),
+                None => {
+                    segment_distance(from(0), (self.waypoints[0].x, self.waypoints[0].y), (x, y))
+                }
+            };
+            return !moved || end <= self.stands_within(&self.waypoints[self.current_index]);
+        }
+        let mut found = (f64::INFINITY, self.current_index);
+        for index in self.current_index..count {
+            let away = self.distance_from_leg(index, from(index), (x, y));
+            if away
+                < found.0
+                    - if found.0.is_finite() {
+                        NODE_PRECISE_M
+                    } else {
+                        0.0
+                    }
+            {
+                found = (away, index);
+            }
+        }
+        let (away, mut index) = found;
+        if moved && away > self.stands_within(&self.waypoints[index]) {
+            return false;
+        }
+        // At a leg's end already, the robot goes on with the next: turned to this
+        // one's heading first, it would turn twice.
+        while moved
+            && index + 1 < len
+            && !self.waypoints[index].leg.precise
+            && self.waypoints[index].distance_to(x, y) < self.arrival(&self.waypoints[index])
+        {
+            index += 1;
+        }
+        let origin = from(index);
+        let along = self
+            .track(origin, &self.waypoints[index])
+            .ok()
+            .flatten()
+            .map(|track| track.frame(x, y, 0.0));
+        if moved && index < count {
+            // Past the end already, it would only turn there to find it is not there.
+            let past = along.is_some_and(|frame| frame.remaining <= 0.0)
+                && self.stands_at(index, origin)
+                && self.waypoints[index].distance_to(x, y) > self.arrival(&self.waypoints[index]);
+            if past || !self.may_align(index, origin, along.as_ref(), (x, y, theta)) {
+                return false;
+            }
+        }
+        self.aligned = self.aligned && !moved;
+        self.origin = Some(origin);
+        self.progress_s = along.map_or(0.0, |frame| frame.s);
+        self.current_index = index;
+        true
+    }
+
+    /// Lets the robot off [`LegFault::Aside`], its path left as it was. Returns whether
+    /// that was the fault.
+    pub fn forgive_aside(&mut self) -> bool {
+        let aside = self.fault.is_some_and(|f| f.fault == LegFault::Aside);
+        if aside {
+            self.fault = None;
+        }
+        aside
+    }
+
+    /// How far from the leg to `wp` a robot a person moved still stands on it, m: the
+    /// limit its model sets. A model that sets none is not watched for straying as it
+    /// drives, but is still judged once moved: it has only left the path's nodes'
+    /// arrival distance, within which the layout counts a robot as at its place.
+    fn stands_within(&self, wp: &Waypoint) -> f64 {
+        let line = self
+            .tuning
+            .deviation
+            .map_or_else(|| self.arrival(wp), |limit| limit.line_m);
+        if wp.leg.precise {
+            line.min(NODE_PRECISE_M)
+        } else {
+            line
+        }
+    }
+
+    /// How far `(x, y)` lies from the leg `index`, which starts at `from`, as it is
+    /// drawn, m.
+    fn distance_from_leg(&self, index: usize, from: (f64, f64), (x, y): (f64, f64)) -> f64 {
+        let wp = &self.waypoints[index];
+        let Some(curve) = &wp.curve else {
+            return segment_distance(from, (wp.x, wp.y), (x, y));
+        };
+        let on = curve.locate(x, y, 0.0);
+        let beyond = (-on.s).max(on.s - curve.length()).max(0.0);
+        on.offset.hypot(beyond)
+    }
+
+    /// Whether a robot a person left at `(x, y, theta)` on the leg `index`, which
+    /// starts at `from` and whose track is seen as `frame`, may come to the heading
+    /// the leg is driven at: it has it already, or may turn to it where it stands.
+    fn may_align(
+        &self,
+        index: usize,
+        from: (f64, f64),
+        frame: Option<&Frame>,
+        (x, y, theta): (f64, f64, f64),
+    ) -> bool {
+        let wp = &self.waypoints[index];
+        let Some(frame) = frame else {
+            return self.pivots || self.heads_for(wp, x, y, theta);
+        };
+        let error = kinematics::delta_theta(theta, self.aligned_heading(frame, from)).abs();
+        if wp.leg.precise && frame.s > NODE_PRECISE_M {
+            return error <= self.tuning.align_rad;
+        }
+        (wp.leg.turn_at_start && self.pivots) || error <= self.tuning.depart_rad
     }
 
     /// Where the current leg to `wp` starts before a cycle has set it: the start

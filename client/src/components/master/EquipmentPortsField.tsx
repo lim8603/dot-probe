@@ -5,10 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { type components } from '../../api/types';
 import { type CellArray, listGeometryOf } from './cellArray';
 import { CardRow, CardValue } from './CardRow';
-import { type EquipmentPort, directionOf, summarizePorts } from './equipmentPortList';
+import { type EquipmentPort, directionOf, stageTimeoutText, stageTimeouts, summarizePorts } from './equipmentPortList';
 import { PortDirectionField, PortOffsetField } from './portFields';
 import PortLayout from './PortLayout';
 import PortProtocolField from './PortProtocolField';
+import { systemName, systemStageName } from '../../lib/systemNames';
 
 type Protocol = components['schemas']['Protocol'];
 
@@ -60,8 +61,11 @@ export default function EquipmentPortsField({
   const protocolOf = (port: EquipmentPort) =>
     port.direct_comm ? protocols.find((p) => p.id === port.direct_comm?.protocol_id) : undefined;
   /** Names an attached protocol even when the catalog failed to load (short id instead of name). */
-  const protocolName = (port: EquipmentPort) =>
-    protocolOf(port)?.name ?? (port.direct_comm ? port.direct_comm.protocol_id.slice(0, 8) : null);
+  const protocolName = (port: EquipmentPort) => {
+    const protocol = protocolOf(port);
+    if (protocol) return systemName(t, protocol.name, protocol.is_system);
+    return port.direct_comm ? port.direct_comm.protocol_id.slice(0, 8) : null;
+  };
   const usesCommId = (port: EquipmentPort) => protocolOf(port)?.medium === 'RF';
 
   return (
@@ -151,6 +155,27 @@ export default function EquipmentPortsField({
           <CardRow label={t('port.protocol')}>
             <CardValue>{protocolName(selected) ?? t('port.protocolNone')}</CardValue>
           </CardRow>
+          {/* What this port sets apart from its protocol; left out while nothing is set. */}
+          {selected.direct_comm?.retries ? (
+            <CardRow label={t('port.retries')}>
+              <CardValue dim={false}>{t('port.retriesCount', { count: selected.direct_comm.retries })}</CardValue>
+            </CardRow>
+          ) : null}
+          {selected.direct_comm?.pause_limit_s ? (
+            <CardRow label={t('port.pauseLimit')}>
+              <CardValue dim={false}>{`${selected.direct_comm.pause_limit_s} s`}</CardValue>
+            </CardRow>
+          ) : null}
+          {stageTimeouts(protocolOf(selected)?.body, selected.direct_comm?.timeout_overrides)
+            .filter((row) => row.current !== undefined)
+            .map((row) => (
+              <CardRow
+                key={row.index}
+                label={`${t('port.timeout')} · ${stageTimeoutText(row, (name) => systemStageName(t, name, protocolOf(selected)?.is_system)).names.join(' / ')}`}
+              >
+                <CardValue dim={false}>{`${row.current} s`}</CardValue>
+              </CardRow>
+            ))}
           {usesCommId(selected) && (
             <CardRow label={t('equipments.instances.ports.commId')}>
               <CardValue>{selected.comm_id || '—'}</CardValue>

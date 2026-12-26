@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Autocomplete, Box, Button, Chip, Divider, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { useAppDispatch } from '../../app/hooks';
 import { normalizeChips } from '../../components/chips';
 import SchemaFields from '../../components/CrudForm/SchemaFields';
@@ -50,6 +51,9 @@ function propertiesOf(unit: Equipment): Record<string, unknown> {
   return props && typeof props === 'object' && !Array.isArray(props) ? (props as Record<string, unknown>) : {};
 }
 
+/** One empty list for a kind without spec fields: a new one each render would undo the edit it renders. */
+const NO_FIELDS: SpecFieldDef[] = [];
+
 /** Instance properties override the type's spec: schema fields go to the form, only the other keys stay in the JSON field. */
 function valuesOf(unit: Equipment, fields: SpecFieldDef[], typeSpec: Record<string, unknown>): CardValues {
   const props = propertiesOf(unit);
@@ -93,7 +97,7 @@ function placementNames(unit: Equipment): string[] {
 export default function EquipmentUnitCard({
   unit,
   type,
-  fields = [],
+  fields = NO_FIELDS,
   canWrite,
   onClose,
   onSaved,
@@ -126,10 +130,15 @@ export default function EquipmentUnitCard({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const form = useForm<CardValues>({ defaultValues: initial() });
+  // Another row, or the same one saved, closes the edit. The kind's fields arriving after the card opened
+  // only fill the form in, around what has been typed.
+  const shown = useRef({ unit, typeSpec });
   useEffect(() => {
-    form.reset(initial());
-    setEditing(false);
-  }, [initial, form]);
+    const same = shown.current.unit === unit && shown.current.typeSpec === typeSpec;
+    shown.current = { unit, typeSpec };
+    form.reset(initial(), { keepDirtyValues: same });
+    if (!same) setEditing(false);
+  }, [initial, form, unit, typeSpec]);
   // Protocol choices for ports: standard templates plus protocols of the organization chosen in the form (the server rejects another organization's protocol with 422).
   const formOrganizationId = useWatch({ control: form.control, name: 'organization_id' });
   const protocolCatalog = useProtocolCatalog(formOrganizationId || null);
@@ -180,7 +189,7 @@ export default function EquipmentUnitCard({
         onSaved(data);
         return;
       }
-      const body: UpsertEquipment = {
+      const body: EveryField<UpsertEquipment> = {
         name: values.name.trim(),
         type_id: unit.type_id,
         properties,
@@ -228,7 +237,7 @@ export default function EquipmentUnitCard({
     try {
       const { data, etag } = await apiClient.getWithMeta<Equipment>(`/equipments/${unit.id}`);
       // Ports follow the new type's cells; the server carries over values with the same key (ADR-066).
-      const body: UpsertEquipment = {
+      const body: EveryField<UpsertEquipment, 'ports'> = {
         name: data.name,
         type_id: typeId,
         properties: propertiesOf(data),

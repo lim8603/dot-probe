@@ -363,6 +363,207 @@ fn drive(p: &mut PathFollower, pose: RobotPose, seconds: f64) -> Vec<(RobotPose,
         .collect()
 }
 
+// ── Moved by a person ──────────────────────────────────────────────
+
+/// `p` under way on the leg `leg` of `path`, which it reached by its nodes.
+fn on_leg(mut p: PathFollower, path: Vec<Waypoint>, leg: usize) -> PathFollower {
+    p.set_waypoints(path);
+    p.aligned = true;
+    p.origin = Some(leg.checked_sub(1).map_or((0.0, 0.0), |before| {
+        let wp = &p.waypoints[before];
+        (wp.x, wp.y)
+    }));
+    p.current_index = leg;
+    p
+}
+
+/// The leg `p` goes on along once a person left the robot at `pose`; `None` off
+/// its path.
+fn left_at(p: &mut PathFollower, pose: RobotPose) -> Option<usize> {
+    p.take_up_again(pose, (0.0, 0.0), true)
+        .then(|| p.leg_index())
+}
+
+/// `(4, 0)`, a corner there, `(4, 4)`, another, and `(8, 4)`.
+fn cornered() -> Vec<Waypoint> {
+    [(4.0, 0.0), (4.0, 4.0), (8.0, 4.0)]
+        .map(|(x, y)| Waypoint::new(x, y).with_leg(tangent(true)))
+        .to_vec()
+}
+
+/// A robot moved round the corners of its path goes on along the leg it stands on,
+/// from where it stands to the end; across them it is off its path.
+#[test]
+fn a_robot_moved_round_a_corner_goes_on_along_the_leg_it_stands_on() {
+    for (pose, leg) in [
+        ((3.0, 0.2, 0.0), Some(0)),
+        ((4.1, 1.5, FRAC_PI_2), Some(1)),
+        ((4.1, 1.5, 0.0), Some(1)),
+        ((6.0, 4.15, 0.0), Some(2)),
+        // At the corner already, on the leg after it.
+        ((4.0, 0.15, FRAC_PI_2), Some(1)),
+        ((3.0, 1.5, FRAC_PI_2), None),
+        ((6.0, 2.0, 0.0), None),
+        // Past the end.
+        ((8.4, 4.0, 0.0), None),
+    ] {
+        let mut p = on_leg(watching(), cornered(), 0);
+        assert_eq!(left_at(&mut p, pose), leg, "at {pose:?}");
+        if leg.is_some() {
+            drive(&mut p, pose, 90.0);
+            assert!(p.is_complete(), "at {pose:?}: {:?}", p.fault());
+        } else {
+            assert_eq!(p.leg_index(), 0, "at {pose:?}: left as it was");
+        }
+    }
+}
+
+/// Only what is released of the path is the robot's to stand on, and nothing of it
+/// behind the leg it was on.
+#[test]
+fn a_robot_moved_onto_a_leg_that_is_not_its_own_is_off_its_path() {
+    let mut p = on_leg(watching(), cornered(), 0);
+    p.set_released(Some(1));
+    assert_eq!(left_at(&mut p, (4.0, 1.5, 0.0)), None, "not released yet");
+    p.release_to(2);
+    assert_eq!(left_at(&mut p, (4.0, 1.5, 0.0)), Some(1));
+
+    let mut p = on_leg(watching(), cornered(), 1);
+    assert_eq!(left_at(&mut p, (2.0, 0.0, 0.0)), None, "driven already");
+
+    // Standing at the end of what is released.
+    let waiting = || {
+        let mut p = on_leg(watching(), cornered(), 1);
+        p.set_released(Some(1));
+        p
+    };
+    assert_eq!(left_at(&mut waiting(), (3.8, 0.1, 2.0)), Some(1));
+    assert_eq!(left_at(&mut waiting(), (3.0, 0.0, 0.0)), None);
+}
+
+/// A path that comes back over itself: the robot goes on along the leg it was on,
+/// not the later one along the same line.
+#[test]
+fn a_robot_moved_on_a_path_that_comes_back_skips_none_of_it() {
+    let there_and_back = [(4.0, 0.0), (0.0, 0.0), (0.0, 4.0)]
+        .map(|(x, y)| Waypoint::new(x, y).with_leg(tangent(true)))
+        .to_vec();
+    let mut p = on_leg(watching(), there_and_back, 0);
+    assert_eq!(left_at(&mut p, (2.0, 0.1, 0.0)), Some(0));
+}
+
+/// Along a bend a robot goes on from where it stands on the curve, and off it by
+/// the distance to the curve, not to its chord.
+#[test]
+fn a_robot_moved_along_a_bend_goes_on_from_there() {
+    let path = || {
+        vec![
+            Waypoint::new(2.0, 0.0).with_leg(tangent(true)),
+            bend(2.0, 0.0, 0.0, tangent(true)),
+            Waypoint::new(4.0, 4.0).with_leg(tangent(true)),
+        ]
+    };
+    // On the arc of radius 2 about (2, 2), `out` m outside it, facing along it.
+    let on_arc = |degrees: f64, out: f64| {
+        let (s, c) = degrees.to_radians().sin_cos();
+        (
+            (2.0 + out).mul_add(s, 2.0),
+            (2.0 + out).mul_add(-c, 2.0),
+            degrees.to_radians(),
+        )
+    };
+    for (pose, leg) in [
+        (on_arc(30.0, 0.0), Some(1)),
+        (on_arc(60.0, 0.3), Some(1)),
+        (on_arc(45.0, 0.7), None),
+        (on_arc(45.0, -0.55), None),
+    ] {
+        let mut p = curving(KinematicsModel::Differential);
+        p.set_turn_rate(0.6);
+        p.set_turn_speed(0.8);
+        p.set_leg_deviation(Some(WATCH));
+        let mut p = on_leg(p, path(), 0);
+        assert_eq!(left_at(&mut p, pose), leg, "at {pose:?}");
+        if leg.is_some() {
+            drive(&mut p, pose, 60.0);
+            assert!(p.is_complete(), "at {pose:?}: {:?}", p.fault());
+        }
+    }
+}
+
+/// A robot that cannot turn on the spot goes on only where it faces along its leg.
+#[test]
+fn a_steering_robot_left_facing_off_its_path_waits_for_another() {
+    let steering = || {
+        let mut p = planner(KinematicsModel::SingleSteer);
+        p.set_leg_deviation(Some(WATCH));
+        p.set_pivots(false);
+        on_leg(p, vec![Waypoint::new(20.0, 0.0).with_leg(tangent(true))], 0)
+    };
+    for degrees in [0.0_f64, 3.0] {
+        let mut p = steering();
+        let pose = (5.0, 0.3, degrees.to_radians());
+        assert_eq!(left_at(&mut p, pose), Some(0), "{degrees} degrees");
+        drive(&mut p, pose, 60.0);
+        assert!(p.is_complete(), "{:?}", p.fault());
+    }
+    for degrees in [10.0_f64, 90.0, 180.0] {
+        let pose = (5.0, 0.3, degrees.to_radians());
+        assert_eq!(left_at(&mut steering(), pose), None, "{degrees} degrees");
+    }
+}
+
+/// Into a dock the robot goes on only from its line: it corrects nothing there, and
+/// turns only at the way in's start.
+#[test]
+fn a_robot_moved_in_a_dock_goes_on_only_from_its_line() {
+    let precise = Leg {
+        precise: true,
+        ..tangent(true)
+    };
+    let left = |pose| {
+        let mut p = on_leg(
+            watching(),
+            vec![Waypoint::new(2.0, 0.0).with_leg(precise)],
+            0,
+        );
+        left_at(&mut p, pose)
+    };
+    let off = |degrees: f64| degrees.to_radians();
+    assert_eq!(left((1.0, 0.0, 0.0)), Some(0));
+    assert_eq!(left((1.0, 0.04, off(0.3))), Some(0));
+    assert_eq!(left((1.0, 0.1, 0.0)), None, "beside its line");
+    assert_eq!(left((1.0, 0.0, off(2.0))), None, "turned in the dock");
+    assert_eq!(left((0.0, 0.0, off(90.0))), Some(0), "at the entry node");
+}
+
+/// A model without limits is not watched for straying as it drives, but once moved
+/// it is still judged, by its nodes' arrival distance.
+#[test]
+fn a_moved_robot_without_limits_is_judged_by_its_nodes_arrival_distance() {
+    let left = |y| {
+        let path = vec![
+            Waypoint::new(20.0, 0.0)
+                .with_leg(tangent(true))
+                .with_arrival(0.2),
+        ];
+        let mut p = on_leg(planner(KinematicsModel::Differential), path, 0);
+        left_at(&mut p, (5.0, y, 0.0))
+    };
+    assert_eq!(left(0.15), Some(0));
+    assert_eq!(left(0.25), None);
+    assert_eq!(left(-30.0), None);
+}
+
+/// A robot no one moved goes on as it was, faced as it stands on its leg.
+#[test]
+fn a_robot_not_moved_goes_on_as_it_was() {
+    let mut p = on_leg(watching(), cornered(), 0);
+    // Slowed past a node and a little aside, as it came to a stand by itself.
+    assert!(p.take_up_again((3.0, 0.02, 0.05), (0.0, 0.0), false));
+    assert_eq!((p.leg_index(), p.aligned), (0, true));
+}
+
 /// How a drive in these tests turns its wheels for the body velocity it is
 /// commanded, and how far over the ground that moves the robot. Each command
 /// reaches the wheels `late_ticks` commands after it was given; `lag_s` is a
@@ -1150,6 +1351,47 @@ fn a_robot_steering_round_an_obstacle_has_not_strayed() {
     assert_eq!(p.fault(), None, "back on the leg");
     p.advance_if_arrived(3.0, aside, 0.0);
     assert_eq!(p.fault().map(|f| f.fault), Some(LegFault::Deviated));
+}
+
+/// A robot beside its path's end, or past it, has not reached it, however far along
+/// the last leg it is: with or without limits, a path ends at its node.
+#[test]
+fn a_robot_away_from_its_paths_end_has_not_reached_it() {
+    let at = |limits, place: (f64, f64)| {
+        let mut p = planner(KinematicsModel::Differential);
+        p.set_leg_deviation(limits);
+        p.set_waypoints(vec![Waypoint::new(40.0, 0.0).with_leg(tangent(true))]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        p.advance_if_arrived(place.0, place.1, 0.0);
+        (p.is_complete(), p.fault().is_some())
+    };
+    for place in [(45.0, -30.0), (40.0, -29.6), (40.0, 0.4), (40.4, 0.0)] {
+        assert_eq!(at(None, place), (false, true), "at {place:?}, no limits");
+    }
+    for place in [(40.0, 0.4), (40.4, 0.0)] {
+        assert_eq!(at(Some(WATCH), place), (false, true), "at {place:?}");
+    }
+    for limits in [None, Some(WATCH)] {
+        assert_eq!(at(limits, (40.0, 0.15)), (true, false), "at the node");
+    }
+}
+
+/// Nor has it reached a node it is to turn at: the turn is clear of the neighbours
+/// only there. One it drives through it passes at any distance its limits allow.
+#[test]
+fn a_robot_beside_a_node_it_turns_at_has_not_reached_it() {
+    let passed = |next: (f64, f64)| {
+        let mut p = watching();
+        p.set_waypoints(vec![
+            Waypoint::new(4.0, 0.0).with_leg(tangent(true)),
+            Waypoint::new(next.0, next.1).with_leg(tangent(true)),
+        ]);
+        p.advance_if_arrived(0.0, 0.0, 0.0);
+        p.advance_if_arrived(4.0, 0.4, 0.0);
+        (p.leg_index(), p.fault().is_some())
+    };
+    assert_eq!(passed((4.0, 4.0)), (0, true), "a corner");
+    assert_eq!(passed((8.0, 0.0)), (1, false), "a node on the way");
 }
 
 // ── Curves ─────────────────────────────────────────────────────────

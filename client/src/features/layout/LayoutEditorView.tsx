@@ -42,6 +42,7 @@ import { useAppDispatch } from '../../app/hooks';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { notificationEnqueued } from '../ui/uiSlice';
 import LayoutCanvas, {
   type CanvasTool,
@@ -374,7 +375,7 @@ export default function LayoutEditorView() {
     const dc = port.direct_comm;
     if (!dc) return [];
     const protocol = protocolCatalog.protocols.find((p) => p.id === dc.protocol_id);
-    return stageTimeouts(protocol?.body.stages ?? [], dc.timeout_overrides);
+    return stageTimeouts(protocol?.body, dc.timeout_overrides);
   };
   const selectedEquipment = selection?.kind === 'equipment' ? ((selected as OverlayEquipment | null) ?? null) : null;
   /**
@@ -645,16 +646,17 @@ export default function LayoutEditorView() {
           const { data, etag } = await apiClient.getWithMeta<EquipmentUnit>(`/equipments/${unitId}`);
           const ports = applyUnitPortChanges(portsOf(data.ports), list);
           if (!ports) continue;
+          const body: EveryField<components['schemas']['UpsertEquipment']> = {
+            name: data.name,
+            type_id: data.type_id,
+            properties: data.properties,
+            capabilities: data.capabilities,
+            organization_id: data.organization_id ?? null,
+            ports,
+          };
           await apiClient.put<EquipmentUnit>(
             `/equipments/${unitId}`,
-            {
-              name: data.name,
-              type_id: data.type_id,
-              properties: data.properties,
-              capabilities: data.capabilities,
-              organization_id: data.organization_id ?? null,
-              ports,
-            },
+            body,
             etag ? { ifMatch: etag } : undefined,
           );
         }

@@ -63,12 +63,25 @@ import { fs } from '../../theme/tokens';
 import { systemName, withNameSearch } from '../../lib/systemNames';
 import { formatDate } from '../../lib/dateFormat';
 import { apiClient } from '../../api/client';
+import type { EveryField } from '../../api/everyField';
 import RobotDrivePanel from './RobotDrivePanel';
 import { type RobotDriveDraft, type RobotDriveErrors, pairChanges, robotDriveBody, robotDriveDraftOf } from './driveLimits';
 import { NO_ROWS, type PayloadLimits, usePairLimits, usePayloadTags, usePayloads } from './useDriveRows';
 
 type RobotModel = components['schemas']['RobotModel'];
-type UpsertRobotModel = components['schemas']['UpsertRobotModel'];
+/** The three left out are stored and read by nothing, so no screen shows or sends them. */
+type UpsertRobotModel = Omit<
+  components['schemas']['UpsertRobotModel'],
+  'kinematics_model' | 'localization_strategy' | 'robot_type'
+>;
+/** What the drive tab edits; `bodyOf` leaves it out and the save fills it in. */
+type DriveFields =
+  | 'drive_profile'
+  | 'body_mass_kg'
+  | 'support_width_mm'
+  | 'deck_height_mm'
+  | 'body_cog_height_mm'
+  | 'stability_margin';
 
 interface ModelFormValues {
   name: string;
@@ -398,7 +411,7 @@ export default function RobotsView() {
     [t],
   );
 
-  const bodyOf = (values: ModelFormValues): UpsertRobotModel => {
+  const bodyOf = (values: ModelFormValues): EveryField<UpsertRobotModel, DriveFields> => {
     // Validation has refused an empty kind before a body is built.
     const kind = robotKindOf(values.robot_kind);
     const fixed = isFixedKind(kind);

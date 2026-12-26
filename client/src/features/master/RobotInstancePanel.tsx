@@ -24,6 +24,7 @@ import { normalizeChips } from '../../components/chips';
 import { apiClient } from '../../api/client';
 import { fetchAllPages } from '../../api/pages';
 import { type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { OrganizationSelect } from './OrganizationField';
@@ -503,7 +504,7 @@ export default function RobotInstancePanel({
     // An empty override is stored as "inherit from model" (null).
     const merged = normalizeChips(values.capabilities_override);
     const seedFilled = values.seed_x.trim() !== '';
-    const body: UpsertRobotInstance = {
+    const body: EveryField<UpsertRobotInstance> = {
       model_id: model.id,
       serial_number: values.serial_number,
       capabilities_override: merged.length > 0 ? merged : null,

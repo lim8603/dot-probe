@@ -582,6 +582,7 @@
       "required": "This field is required",
       "positive": "Enter an integer above 0",
       "nonNegative": "Enter a number of 0 or more",
+      "share": "Enter a number above 0, up to 1",
       "headingRange": "Enter a whole number from 1 to 180",
       "sideMarginRange": "Enter a whole number from 0 to 1000",
       "frontMarginRange": "Enter a whole number from 0 to 5000",
@@ -938,6 +939,8 @@
     "timeoutDefault": "Default",
     "timeoutSet": "Set",
     "timeoutSetCount": "{{count}} set",
+    "timeoutBranches": "Stages past the fork",
+    "timeoutBranchesHelp": "One value sets the stage at the same place in every branch",
     "executor": "Runs the handshake",
     "executorRobot": "Robot",
     "executorFleet": "Fleet",
@@ -1230,6 +1233,9 @@
       "supportWidth": "Support width (mm)",
       "deckHeight": "Deck height (mm)",
       "bodyCog": "Body centre of gravity height (mm)",
+      "stabilityMargin": "Share of stability limit used",
+      "stabilityMarginHint": "How much of the tipping and sliding limits to drive by, above 0 up to 1. Smaller accelerates and turns more gently. Empty = {{value}}",
+      "byDefault": "Default {{value}}",
       "overrides": "Drive limits by payload",
       "overridePayload": "Payload",
       "overrideAxes": "Axes set",
@@ -1282,6 +1288,7 @@
       "off": "Type only"
     },
     "detail": {
+      "noExposureLimit": "No limit",
       "dimensions": "Dimensions (mm)",
       "handling": "Loading method",
       "labelRule": "Identification method",
@@ -1296,6 +1303,9 @@
       "name": "Name",
       "weight": "Weight (kg)",
       "volume": "Volume (m³)",
+      "maxExposure": "Exposure limit",
+      "maxExposureHint": "The fleet ends an order as overdue when it is not done within this time from when it was received. Empty = no limit",
+      "seconds": "s",
       "material": "Material",
       "length_mm": "Depth D (mm)",
       "width_mm": "Width W (mm)",
@@ -1310,6 +1320,7 @@
     },
     "validation": {
       "required": "This field is required",
+      "exposure": "Whole seconds of 1 or more; leave it empty for no limit",
       "number": "Must be a number",
       "dimension": "Whole millimetres of 1 or more"
     },
@@ -2872,6 +2883,20 @@
       "searchPlaceholder": "Find by host name or address",
       "rescan": "Scan again",
       "scanning": "Scanning…",
+      "scanTargets": "Addresses for this scan",
+      "scanTargetsEmpty": "Empty: as the server is set",
+      "scanTargetsHelp": "Broadcast does not reach hosts past a router, so list their IP addresses, parted by commas or spaces. Only the listed addresses are asked. They are not saved: the field is empty when this screen opens again.",
+      "scanTargetInvalid": "\"{{target}}\" is not an IPv4 address — host names and subnets (10.0.0.0/24) cannot be used",
+      "scanTuning": "Advanced",
+      "scanTunedCount": "Advanced · {{count}} set",
+      "scanServerSetting": "Server setting",
+      "scanPort": "Agent port",
+      "scanPortInvalid": "A whole number, 1 – 65535",
+      "scanWindow": "Wait for answers (s)",
+      "scanWindowInvalid": "{{min}} – {{max}} s",
+      "scanMdns": "mDNS search",
+      "scanMdnsOn": "Also use",
+      "scanMdnsOff": "Do not use",
       "empty": "No host answered",
       "listFailed": "Could not read the candidates: {{detail}}",
       "scanFailed": "Could not scan: {{detail}}",
@@ -3286,7 +3311,7 @@
           },
           "s4": {
             "title": "Discovery",
-            "body": "Discovery asks by broadcast and mDNS, and each host's agent answers. Broadcast does not cross subnets, so on a routed site with no answer use 「Register by address」."
+            "body": "Discovery asks by broadcast and mDNS, and each host's agent answers. Broadcast does not cross subnets, so list the IP addresses of hosts past a router under 「Addresses for this scan」. If they still do not answer, use 「Register by address」."
           },
           "s5": {
             "title": "Permissions",
@@ -3619,8 +3644,8 @@
       "counters_restore": "Restoring a robot's counters requires the Manager role or above"
     },
     "agent": {
-      "no_scan_target": "There is no discovery target — check the server's {{env}} setting",
-      "scan_target_invalid": "Discovery target \"{{target}}\" is not an IP address — check the server's discovery setting",
+      "no_scan_target": "There is no discovery target — list an address, or check the server's {{env}} setting",
+      "scan_target_invalid": "Discovery target \"{{target}}\" is not an IP address — correct the address you listed, or, if you listed none, check the server's discovery setting",
       "cloned": "Agent id {{agent}} answered from {{count}} addresses ({{addresses}}) — these hosts were cloned from one disk image and share an identity. Delete <root>/agent-id on all but one and restart the agent there",
       "no_build_for_os": "This release has no build for the host's OS ({{os}}) — upload one or choose another release",
       "enrolled_here_before": "This host is enrolled with this server by an earlier approval whose ledger row is gone — it cannot be approved without a take-over",

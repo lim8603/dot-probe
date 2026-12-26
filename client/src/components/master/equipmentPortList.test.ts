@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { pickProtocol, withExecutor, withPauseLimit, withRetries, withStageTimeouts } from './equipmentPortList';
+import { pickProtocol, stageTimeoutText, stageTimeouts, withExecutor, withPauseLimit, withRetries, withStageTimeouts } from './equipmentPortList';
 
 describe('port protocol edits keep the executor and the retries', () => {
   const fleet = { protocol_id: 'p-1', executor: 'fleet' as const, timeout_overrides: { '2': 240 } };
@@ -43,6 +43,33 @@ describe('port executor and retries', () => {
     expect(withRetries(base, '999')).toEqual({ ...base, retries: 255 });
     expect(withRetries({ ...base, retries: 3 }, '-1')).toEqual(base);
     expect(withRetries({ ...base, retries: 3 }, 'x')).toEqual(base);
+  });
+});
+
+describe('stage timeouts', () => {
+  const stage = (name: string, timeout_s: number) => ({ name, timeout_s });
+  const forked = {
+    stages: [stage('Init', 10), stage('Robot ready', 60)],
+    branches: [
+      { name: 'Load', stages: [stage('Dock', 300), stage('Drop', 60), stage('End', 10)] },
+      { name: 'Transfer', stages: [stage('Dock', 300), stage('Send', 90)] },
+    ],
+  };
+
+  it('numbers the stages past the fork on from the shared ones, one line for every branch', () => {
+    const rows = stageTimeouts(forked, { '1': 45, '3': 120 });
+    expect(rows.map((row) => [row.index, row.current])).toEqual([[0, undefined], [1, 45], [2, undefined], [3, 120], [4, undefined]]);
+    const text = (index: number) => stageTimeoutText(rows[index], (name) => name);
+    expect(text(1)).toEqual({ names: ['Robot ready'], base: '60' });
+    // The branches agree at the first place, part at the second, and only one goes on to the third.
+    expect(text(2)).toEqual({ names: ['Dock'], base: '300' });
+    expect(text(3)).toEqual({ names: ['Load · Drop', 'Transfer · Send'], base: '60 / 90' });
+    expect(text(4)).toEqual({ names: ['End'], base: '10' });
+  });
+
+  it('has a line per stage of a one-way protocol and none without one', () => {
+    expect(stageTimeouts({ stages: forked.stages }, null).map((row) => row.name)).toEqual(['Init', 'Robot ready']);
+    expect(stageTimeouts(undefined, { '1': 45 })).toEqual([]);
   });
 });
 

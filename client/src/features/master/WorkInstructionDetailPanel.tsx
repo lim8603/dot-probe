@@ -5,6 +5,7 @@ import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { apiClient } from '../../api/client';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import MasterDetailShell from '../../components/CrudTable/MasterDetailShell';
 import VersionTab from '../../components/master/VersionTab';
 import EditToggleBar from '../../components/master/EditToggleBar';
@@ -178,7 +179,8 @@ export default function WorkInstructionDetailPanel({ pack, canWrite, onChanged }
     if (!canWrite || !name.trim()) return;
     setBusy(true);
     try {
-      const body: UpsertPack = {
+      // The server takes `zone_binding` only as a pack is created.
+      const body: EveryField<UpsertPack, 'zone_binding'> = {
         name: name.trim(),
         steps: toStepInputs(steps),
         organization_id: orgId || null,

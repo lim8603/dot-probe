@@ -33,6 +33,7 @@ import { fs } from '../../theme/tokens';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
 import { apiClient } from '../../api/client';
 import { ApiError, type Paged } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { notificationEnqueued } from '../ui/uiSlice';
 import CrudConfirmDeleteDialog from '../../components/CrudForm/CrudConfirmDeleteDialog';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -613,7 +614,8 @@ export default function UsersView() {
   const selfRoleLabel = t(
     `users.roles.${ROLES.find((role) => normalizeRole(role) === selfRole) ?? 'Operator'}`,
   );
-  const crud = useCrudResource<User, CreateUser | UpdateUser>('users', {
+  // An account's password stays as it is when an update leaves it out.
+  const crud = useCrudResource<User, CreateUser | UpdateUser, 'password'>('users', {
     filters: { state: 'Active' },
   });
   const { selected, selectedId, toggle } = useMasterDetailSelection(crud.items);
@@ -757,7 +759,7 @@ export default function UsersView() {
         crud.refresh();
         return;
       }
-      const body: UpdateUser = {
+      const body: EveryField<UpdateUser, 'password'> = {
         username: selected.username,
         contact: values.contact.trim() || null,
         note: values.note.trim() || null,

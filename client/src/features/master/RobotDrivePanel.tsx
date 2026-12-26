@@ -3,6 +3,7 @@ import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, 
 import { useTranslation } from 'react-i18next';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
 import { DeleteOutline, Edit as EditIcon } from '../../components/icons';
+import HintLabel from '../../components/master/HintLabel';
 import { withUnit } from '../../components/master/withUnit';
 import PickField from '../../components/master/PickField';
 import type { components } from '../../api/types';
@@ -10,6 +11,8 @@ import { fs } from '../../theme/tokens';
 import { AddBandButton, AxisValuesField, BandsField, DriveCell, DriveLimitsTable, DriveSection } from './DriveLimitsParts';
 import {
   BODY_FIELDS,
+  type BodyKey,
+  DEFAULT_STABILITY_MARGIN,
   DRIVE_AXES,
   type Declared,
   type DeclaredDraft,
@@ -39,6 +42,15 @@ function axesSummary(t: ReturnType<typeof useTranslation<'solution'>>['t'], decl
   const said = DRIVE_AXES.filter(({ key }) => declared.limits[key] != null).map(({ key }) => t(`driveLimits.axis.${key}`));
   return said.length > 0 ? said.join(' · ') : t('driveLimits.none');
 }
+
+/** What a refused body field is told, by its rule. */
+const BODY_RULE: Record<BodyKey, 'nonNegative' | 'positive' | 'share'> = {
+  body_mass_kg: 'nonNegative',
+  support_width_mm: 'positive',
+  deck_height_mm: 'positive',
+  body_cog_height_mm: 'positive',
+  stability_margin: 'share',
+};
 
 /**
  * A driving robot model's drive tab: the site's tuning of its empty profile, the body facts tipping
@@ -121,15 +133,27 @@ export default function RobotDrivePanel({
             draft ? (
               <TextField
                 key={key}
-                {...withUnit(t(`driveLimits.robot.${label}`), { htmlInput: { inputMode: 'decimal' } })}
+                {...(key === 'stability_margin'
+                  ? {
+                      label: <HintLabel label={t(`driveLimits.robot.${label}`)} hint={t('driveLimits.robot.stabilityMarginHint', { value: DEFAULT_STABILITY_MARGIN })} />,
+                      placeholder: t('driveLimits.robot.byDefault', { value: DEFAULT_STABILITY_MARGIN }),
+                      slotProps: { htmlInput: { inputMode: 'decimal' as const }, inputLabel: { shrink: true } },
+                    }
+                  : withUnit(t(`driveLimits.robot.${label}`), { htmlInput: { inputMode: 'decimal' } }))}
                 value={draft.body[key]}
                 error={!!errors?.body[key]}
-                helperText={errors?.body[key] ? t(key === 'body_mass_kg' ? 'robots.validation.nonNegative' : 'robots.validation.positive') : undefined}
+                helperText={errors?.body[key] ? t(`robots.validation.${BODY_RULE[key]}`) : undefined}
                 onChange={(e) => onDraftChange?.({ ...draft, body: { ...draft.body, [key]: e.target.value } })}
               />
             ) : (
               <DriveCell key={key} label={t(`driveLimits.robot.${label}`).replace(/\s*\([^()]+\)$/, '')}>
-                <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>{model[key] != null ? `${model[key]} ${unit}` : '—'}</Typography>
+                <Typography sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
+                  {model[key] != null
+                    ? `${model[key]} ${unit}`
+                    : key === 'stability_margin'
+                      ? t('driveLimits.robot.byDefault', { value: DEFAULT_STABILITY_MARGIN })
+                      : '—'}
+                </Typography>
               </DriveCell>
             ),
           )}

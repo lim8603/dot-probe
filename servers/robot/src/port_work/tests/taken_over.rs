@@ -376,3 +376,60 @@ fn a_fault_at_the_goal_ends_a_docking_and_not_a_drive_out() {
     assert!(robot.loaded);
     assert!(!work.on_dock(), "it is out");
 }
+
+/// A person who moved the robot off its way in the dock and turned it back to
+/// automatic: it drives neither on nor out by itself, stopped for a person where it
+/// is, and the handshake fails as one the robot could not carry out.
+#[test]
+fn a_robot_moved_off_its_way_in_the_dock_is_stopped_for_a_person() {
+    for spec in [transfer_port(), rack(true)] {
+        let step = step(&spec, TransferDirection::Receive, 0);
+        let mut robot = SimRobot::new(&spec, false);
+        let run = run_with(&mut robot, &step, |r, work, _| {
+            if work.on_dock() && r.path.is_some() {
+                r.duty.awaits_route = true;
+            }
+        });
+
+        let failure = run.result.unwrap_err();
+        assert_eq!(failure.cause, Some(HandshakeCause::RobotAction));
+        assert!(robot.moved_off_way, "PATH_DEVIATION is raised");
+        assert_eq!(robot.legs.len(), 1, "in, and not out");
+        assert_eq!(robot.conveyor, None, "nothing is transferred");
+    }
+}
+
+/// Moved by a person from the entry node while it waited there for the equipment, the
+/// robot is not sent into the dock from where it stands: the work ends with nothing
+/// done, to be begun anew. Moved a little, it drives in.
+#[test]
+fn a_robot_moved_from_in_front_of_the_dock_is_not_sent_in() {
+    for spec in [transfer_port(), rack(true)] {
+        let step = step(&spec, TransferDirection::Receive, 0);
+        for (moved, sent_in) in [(0.1, true), (1.0, false)] {
+            let mut robot = SimRobot::new(&spec, false);
+            let began = robot.pose;
+            let mut work = robot.begin(&step, 0);
+            robot.duty.mode = RobotModeState::Manual;
+            robot.pose.y += moved;
+            let mut faulted = false;
+            let mut now = 0;
+            let result = loop {
+                if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                    break result;
+                }
+                if now == 30_000 {
+                    assert!(robot.legs.is_empty(), "waits off automatic");
+                    robot.duty.mode = RobotModeState::Automatic;
+                }
+                now += CYCLE_MS;
+                assert!(now < 3 * GIVE_UP_MS, "the handshake did not end");
+            };
+            assert_eq!(work.turned_back(), !sent_in, "{moved} m from {began:?}");
+            assert_eq!(result.is_ok(), sent_in, "{moved} m: {result:?}");
+            assert_eq!(robot.legs.is_empty(), !sent_in, "{moved} m");
+            assert!(!robot.moved_off_way && !robot.halted_in_dock);
+            assert_eq!(robot.pio_out.lines, 0, "{moved} m: its lines are down");
+        }
+    }
+}

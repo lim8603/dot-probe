@@ -563,6 +563,45 @@ test('software discovery: no host is approved while a scan is about to replace t
   }
 });
 
+test('software discovery: a scan asks the addresses and by the settings given, and the server\'s own when none are', async ({
+  page,
+}) => {
+  const asked: unknown[] = [];
+  await page.route('**/api/v1/agent-discovery/**', (route: Route) => {
+    if (new URL(route.request().url()).pathname.endsWith('/scan')) asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: [] });
+  });
+  await page.goto('/master/sw-packages');
+  await page.getByRole('tab', { name: '발견', exact: true }).click();
+  const targets = page.getByRole('textbox', { name: '이번 검색에서 찾을 주소' });
+  const rescan = page.getByRole('button', { name: '다시 검색' });
+
+  await rescan.click();
+  await expect.poll(() => asked).toEqual([{}]);
+
+  // What the server would refuse is named before it is sent, by the button and by Enter alike.
+  await targets.fill('10.20.4.12, robot-01');
+  await expect(page.getByText('「robot-01」은(는) IPv4 주소가 아닙니다')).toBeVisible();
+  await expect(rescan).toBeDisabled();
+  await targets.press('Enter');
+
+  await targets.fill('10.20.4.12, 10.20.5.255');
+  await page.getByRole('button', { name: '고급', exact: true }).click();
+  await page.getByRole('textbox', { name: '에이전트 포트' }).fill('27500');
+  await page.getByRole('textbox', { name: '답을 기다리는 시간(초)' }).fill('2.5');
+  await page.getByRole('combobox', { name: 'mDNS 검색' }).click();
+  await page.getByRole('option', { name: '사용 안 함' }).click();
+  await targets.press('Enter');
+  await expect
+    .poll(() => asked.slice(1))
+    .toEqual([{ targets: ['10.20.4.12', '10.20.5.255'], port: 27500, window_ms: 2500, mdns: false }]);
+
+  // Folded again, the row still says how many settings are in force.
+  await page.getByRole('button', { name: '고급 · 3개 지정' }).click();
+  await expect(page.getByRole('textbox', { name: '에이전트 포트' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '고급 · 3개 지정' })).toBeVisible();
+});
+
 test('software discovery: a candidate list that cannot be read is not an empty one', async ({ page }) => {
   await page.route('**/api/v1/agent-discovery/candidates', (route: Route) =>
     route.fulfill({ status: 500, json: { error: 'the ledger is locked' } }),
