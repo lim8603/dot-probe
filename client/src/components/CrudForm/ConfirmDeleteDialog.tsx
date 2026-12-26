@@ -1,5 +1,4 @@
 import {
-  Alert,
   Button,
   CircularProgress,
   Dialog,
@@ -23,8 +22,6 @@ export interface ConfirmDeleteDialogProps {
   message?: string;
   caption?: string;
   confirmLabel?: string;
-  /** What deleting this row brings about beyond the row itself; shown in the caption's place. */
-  warning?: string;
 }
 
 /**
@@ -41,19 +38,14 @@ export default function ConfirmDeleteDialog({
   message,
   caption,
   confirmLabel,
-  warning,
 }: ConfirmDeleteDialogProps) {
   const { t } = useTranslation('common');
 
   // Callers clear the target row the moment they close, while the Dialog is still fading out.
-  // Keeping the last name and warning stops the text changing during the close animation.
+  // Keeping the last name stops the text changing during the close animation.
   const [shownName, setShownName] = useState(targetName);
   if (targetName && targetName !== shownName) {
     setShownName(targetName);
-  }
-  const [shownWarning, setShownWarning] = useState(warning);
-  if (open && warning !== shownWarning) {
-    setShownWarning(warning);
   }
 
   return (
@@ -61,15 +53,9 @@ export default function ConfirmDeleteDialog({
       <DialogTitle>{title ?? t('crud.deleteTitle')}</DialogTitle>
       <DialogContent>
         <Typography variant="body2">{message ?? t('crud.deleteMessage', { name: shownName })}</Typography>
-        {shownWarning ? (
-          <Alert severity="warning" sx={{ mt: 1.5 }}>
-            {shownWarning}
-          </Alert>
-        ) : (
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-            {caption ?? t('crud.deleteCaption')}
-          </Typography>
-        )}
+        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
+          {caption ?? t('crud.deleteCaption')}
+        </Typography>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button onClick={onClose} disabled={deleting} color="inherit" variant="outlined">

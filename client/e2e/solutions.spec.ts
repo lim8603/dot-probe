@@ -303,14 +303,35 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await expect(detail.getByTestId('edit-toggle-bar')).toHaveCount(0);
   await expect(removal).toHaveCount(0);
 
-  // Deleting the robot itself takes it out of the live solution as well, so its dialog says the same.
+  // The robot itself is not deleted while the live solution names it: the way out opens from there.
   await page.goto('/master/robots');
   await page.getByPlaceholder('모델명으로 검색…').fill(SEED.robotModel);
   await rowByName(page, SEED.robotModel).click();
   await rowByName(page, SEED.robotSerial).getByRole('button', { name: '삭제' }).click();
-  await expect(removal.getByRole('alert')).toContainText('현장에서 치운 로봇만 지우세요');
-  await removal.getByRole('button', { name: '취소', exact: true }).click();
-  await page.goBack();
+  await expect(removal).toContainText('라이브 솔루션의 로봇 배정에서 먼저 빼십시오');
+  await expect(removal.getByRole('button', { name: '삭제' })).toHaveCount(0);
+  await removal.getByRole('button', { name: '닫기' }).click();
+  await expect(removal).toBeHidden();
+  // A running simulation is not told by the row: the refused delete names it, and the dialog that
+  // asked gives way to the one that says what to do.
+  const robotRow = /\/api\/v1\/robot-instances\/[0-9a-f-]{36}$/;
+  await page.route(robotRow, async (route) => {
+    if (route.request().method() === 'DELETE') {
+      const refusal = { error: 'refused', reason_code: 'robot_instance.assigned', reason_params: { count: '1', names: cloneName } };
+      return route.fulfill({ status: 409, json: refusal });
+    }
+    const answer = await route.fetch();
+    const row = (await answer.json()) as { placements: Array<{ lifecycle: string }> };
+    for (const placement of row.placements) if (placement.lifecycle === 'live') placement.lifecycle = 'draft';
+    return route.fulfill({ response: answer, json: row });
+  });
+  await rowByName(page, SEED.robotSerial).getByRole('button', { name: '삭제' }).click();
+  await removal.getByRole('button', { name: '삭제' }).click();
+  await expect(removal).toContainText('솔루션을 정지하거나, 로봇 배정에서 먼저 빼십시오');
+  await expect(removal.getByRole('button', { name: '삭제' })).toHaveCount(0);
+  await page.unroute(robotRow);
+  await removal.getByRole('link', { name: cloneName }).click();
+  await expect(detail.getByRole('heading', { name: cloneName })).toBeVisible();
 
   // History tab: the promotion record (audit timeline).
   await page.getByRole('tab', { name: '실행 이력' }).click();

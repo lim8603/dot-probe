@@ -37,7 +37,8 @@ export interface UseCrudEditDialogResult<T, TUpsert> {
    * failed save (already toasted), for a form that also marks the field it concerns.
    */
   submit: (body: TUpsert) => Promise<unknown>;
-  confirmDelete: () => Promise<void>;
+  /** Deletes the row waiting for it. Resolves with the error of a failed delete, already toasted. */
+  confirmDelete: () => Promise<unknown>;
   closeDialog: () => void;
   closeDelete: () => void;
 }
@@ -155,11 +156,12 @@ export function useCrudEditDialog<T extends { id: string; updated_at: string }, 
   );
 
   const confirmDelete = useCallback(async () => {
-    if (!deleting) return;
+    if (!deleting) return undefined;
     setRemoving(true);
     try {
       await remove(deleting.row.id, deleting.etag);
       setDeleting(null);
+      return undefined;
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
         // The row changed in the meantime: close and reload to show the latest state.
@@ -168,6 +170,7 @@ export function useCrudEditDialog<T extends { id: string; updated_at: string }, 
         refresh();
       }
       // Other failures are toasted by useCrudResource; the dialog stays open.
+      return error;
     } finally {
       setRemoving(false);
     }
