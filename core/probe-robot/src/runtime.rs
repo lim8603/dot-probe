@@ -1099,6 +1099,12 @@ impl RobotRuntime {
         self.path_follower.set_leg_deviation(deviation);
     }
 
+    /// Warns of the starts from now on by `config`; a warning under way ends as it
+    /// began.
+    pub fn set_start_warning(&mut self, config: StartWarningConfig) {
+        self.start_warning.set_config(config);
+    }
+
     /// How far the robot may stray from its legs; `None` until the fleet sets it.
     #[must_use]
     pub fn leg_deviation(&self) -> Option<LegDeviation> {

@@ -12,25 +12,19 @@
 //!
 //! The record is the state frame's own message with only those fields set, so it
 //! reads back as the wire carries them. One writer writes it, the newest record
-//! each time, to a file beside it first and then over the old one: a power cut
-//! midway leaves the old record or the new one, never part of one.
+//! each time.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use probe_fleet_interface_conduit::pb;
-use prost::Message as _;
 use tokio::sync::watch;
 
-use crate::dock_marker::{blocking, sync_dir};
 use crate::fleet_link::Link;
+use crate::kept_file::KeptFile;
 
 const FILE: &str = "frontier.pb";
-const NEXT: &str = "frontier.pb.next";
-
-/// How long a write that failed waits before it is tried again.
-const RETRY: Duration = Duration::from_secs(1);
 
 /// Takes back into `link` what an earlier run kept in `file`, before the link
 /// starts, and keeps it there from now on; `failed` hears whether each write
@@ -58,14 +52,14 @@ pub fn take_back(
 /// The record in one data directory.
 #[derive(Debug, Clone)]
 pub struct FrontierFile {
-    dir: PathBuf,
+    file: KeptFile<pb::RobotState>,
 }
 
 impl FrontierFile {
     #[must_use]
     pub fn in_dir(dir: &Path) -> Self {
         Self {
-            dir: dir.to_owned(),
+            file: KeptFile::in_dir(dir, FILE, "kept work"),
         }
     }
 
@@ -73,20 +67,7 @@ impl FrontierFile {
     /// be read, which is logged: the robot then starts as one that kept nothing.
     #[must_use]
     pub fn load(&self) -> Option<pb::RobotState> {
-        let path = self.dir.join(FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                tracing::warn!("kept work {}: {e}; starting without it", path.display());
-                return None;
-            }
-        };
-        pb::RobotState::decode(bytes.as_slice())
-            .inspect_err(|e| {
-                tracing::warn!("kept work {}: {e}; starting without it", path.display());
-            })
-            .ok()
+        self.file.load()
     }
 
     /// Removes the record an earlier run kept, as a start that begins a new world
@@ -96,13 +77,7 @@ impl FrontierFile {
     /// # Errors
     /// The file could not be removed, or its directory synced.
     pub async fn forget(&self) -> std::io::Result<()> {
-        let path = self.dir.join(FILE);
-        blocking(move || match std::fs::remove_file(&path) {
-            Ok(()) => sync_dir(&path),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e),
-        })
-        .await
+        self.file.forget().await
     }
 
     /// Writes `record` in place of the one kept, synced to disk before returning.
@@ -110,16 +85,7 @@ impl FrontierFile {
     /// # Errors
     /// The file could not be written, synced or put in place.
     pub async fn save(&self, record: &pb::RobotState) -> std::io::Result<()> {
-        let (next, path) = (self.dir.join(NEXT), self.dir.join(FILE));
-        let bytes = record.encode_to_vec();
-        blocking(move || {
-            let mut file = std::fs::File::create(&next)?;
-            std::io::Write::write_all(&mut file, &bytes)?;
-            file.sync_all()?;
-            std::fs::rename(&next, &path)?;
-            sync_dir(&path)
-        })
-        .await
+        self.file.save(record).await
     }
 }
 
@@ -129,7 +95,7 @@ impl FrontierFile {
 /// [`flush`](Self::flush) first.
 #[derive(Debug)]
 pub struct FrontierKeeper {
-    kept: watch::Sender<pb::RobotState>,
+    kept: watch::Sender<Option<pb::RobotState>>,
     /// The record last on disk; `None` until a write succeeds.
     written: watch::Receiver<Option<pb::RobotState>>,
     /// How many [`Unsettled`] are held.
@@ -160,30 +126,9 @@ impl FrontierKeeper {
         record: pb::RobotState,
         failed: impl Fn(bool) + Send + 'static,
     ) -> Self {
-        let (kept, mut seen) = watch::channel(record);
+        let kept = watch::Sender::new(Some(record));
         let (wrote, written) = watch::channel(None);
-        tokio::spawn(async move {
-            loop {
-                let record = seen.borrow_and_update().clone();
-                match file.save(&record).await {
-                    Ok(()) => {
-                        failed(false);
-                        wrote.send_replace(Some(record));
-                        if seen.changed().await.is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        failed(true);
-                        tracing::warn!("kept work: {e}; trying again");
-                        tokio::time::sleep(RETRY).await;
-                        if seen.has_changed().is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-        });
+        tokio::spawn(file.file.write_newest(kept.subscribe(), failed, wrote));
         Self {
             kept,
             written,
@@ -209,7 +154,7 @@ impl FrontierKeeper {
             }
             loop {
                 let wanted = self.kept.borrow().clone();
-                if written.borrow_and_update().as_ref() == Some(&wanted) {
+                if *written.borrow_and_update() == wanted {
                     return true;
                 }
                 if written.changed().await.is_err() {
@@ -224,9 +169,9 @@ impl FrontierKeeper {
     /// Hands the writer `record`, when it differs from the last one handed.
     pub fn keep(&self, record: pb::RobotState) {
         self.kept.send_if_modified(|held| {
-            let changed = *held != record;
+            let changed = held.as_ref() != Some(&record);
             if changed {
-                *held = record;
+                *held = Some(record);
             }
             changed
         });
@@ -235,6 +180,7 @@ impl FrontierKeeper {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 

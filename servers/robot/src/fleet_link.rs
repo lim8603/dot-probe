@@ -58,6 +58,7 @@ pub mod mqtt;
 mod rejoin;
 mod self_check;
 mod settings;
+pub use settings::{FirstPose, ModelInForce};
 
 use probe_device::PioMedium;
 use probe_fleet_interface::equipment::{
@@ -90,8 +91,9 @@ use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
 use uuid::Uuid;
 
 use crate::boot::Boot;
+use crate::kept_settings::KeptSettings;
 use crate::layout_store::{Dock, LayoutStore, PathRefusal};
-use crate::port_work::{DockingModel, NOT_A_DOCK};
+use crate::port_work::{DockingModel, Fork, NOT_A_DOCK};
 
 /// Why the robot refuses to cancel a task in a handshake with equipment.
 pub const IN_HANDSHAKE: &str = "in a handshake with equipment, which ends on its own";
@@ -170,7 +172,11 @@ pub enum RobotOrder {
     /// Hold still on the fleet's pause, or go on.
     Hold(bool),
     /// Watch its legs with these limits, as the fleet set them from its model.
-    SetDeviation(DeviationLimits),
+    SetDeviation(Option<DeviationLimits>),
+    /// Warn before a start as the model says now.
+    SetStartWarning(probe_robot::StartWarningConfig),
+    /// Take a press of the reset button this long, ms, for a system reset.
+    SetLongPress(u64),
     /// Drive the first `count` waypoints of the piece the runtime knows by `path`.
     /// See ADR-103.
     Release { path: Uuid, count: usize },
@@ -730,8 +736,89 @@ impl Link {
         self.settings.settings()
     }
 
-    /// What the robot makes of the settings the fleet handed it, those it refused
-    /// among them.
+    /// Runs by `model`, laying what the fleet sets from now on over it: how it docks
+    /// follows it, and what it checks after a charge.
+    #[must_use]
+    pub fn with_model(mut self, model: ModelInForce) -> Self {
+        self.settings.run_by(model);
+        self
+    }
+
+    /// What of the fleet's settings must outlive the program; `None` before any were
+    /// set. See [`kept_settings`](crate::kept_settings).
+    #[must_use]
+    pub fn kept_settings(&self) -> Option<KeptSettings> {
+        self.settings.kept()
+    }
+
+    /// Takes back the settings an earlier run kept, before the link starts. What the
+    /// runtime is to run by of them is the caller's to hand it.
+    pub fn restore_settings(&mut self, kept: &KeptSettings) {
+        self.settings.take_back(kept);
+        self.dock_by_model();
+    }
+
+    /// How the robot docks, as its model says now.
+    pub(crate) const fn docking(&self) -> &DockingModel {
+        &self.identity.docking
+    }
+
+    /// What the robot checks of itself after a charge, as its model says now; `None`
+    /// for nothing.
+    pub(crate) fn behavior_check(&self) -> Option<&probe_runtime::BehaviorCheckSection> {
+        self.settings.model()?.model().behavior_check.as_ref()
+    }
+
+    /// Whether the robot runs by a model file the fleet's settings can be laid over.
+    pub(crate) const fn takes_model_settings(&self) -> bool {
+        self.settings.model().is_some()
+    }
+
+    /// Docks by the tolerance and the fork's wait the model says now. The rest of how
+    /// it docks is as the robot started with.
+    fn dock_by_model(&mut self) {
+        let Some(model) = self.settings.model() else {
+            return;
+        };
+        let model = model.model();
+        self.identity.docking.tolerance = model.dock_tolerance().ok().flatten();
+        self.identity.docking.fork = model.fork().ok().flatten().as_ref().map(Fork::from);
+    }
+
+    /// Takes the settings `sent` under `hash` and adds to `orders` what the robot is to
+    /// run by now, where that changed. What the fleet leaves open or takes back is the
+    /// model file's again; the file has no deviation limits, so without the fleet's the
+    /// robot watches none.
+    fn take_settings(&mut self, sent: &pb::RobotSettings, hash: &str, orders: &mut Orders) {
+        let before = self.settings.settings().cloned().unwrap_or_default();
+        let Some(settings) = self.settings.take(sent, hash) else {
+            return;
+        };
+        if settings.deviation != before.deviation {
+            orders
+                .robot
+                .push(RobotOrder::SetDeviation(settings.deviation));
+        }
+        if settings.model != before.model
+            && let Some(model) = self.settings.model()
+        {
+            let model = model.model();
+            // Both were checked as the file was read, and a setting is in their range.
+            orders.robot.extend(
+                [
+                    model.start_warning().ok().map(RobotOrder::SetStartWarning),
+                    model.long_press_ms().ok().map(RobotOrder::SetLongPress),
+                ]
+                .into_iter()
+                .flatten(),
+            );
+            self.dock_by_model();
+        }
+        orders.settings = Some(Box::new(settings));
+    }
+
+    /// What the robot makes of the settings the fleet handed it: the values it runs by,
+    /// those it refused and those that wait.
     #[must_use]
     pub fn settings_report(&self) -> pb::RobotSettingsReport {
         settings_report_to_pb(
@@ -977,9 +1064,8 @@ impl Link {
         // A handover that leaves the settings open sets nothing.
         if current.robot_settings
             && let Some(sent) = &msg.robot_settings
-            && let Some(settings) = self.settings.take(sent, &msg.robot_settings_hash)
         {
-            orders.set(settings);
+            self.take_settings(sent, &msg.robot_settings_hash, &mut orders);
         }
         Handover::Taken(orders)
     }
@@ -1001,10 +1087,8 @@ impl Link {
                 }
             }
             SyncScope::RobotSettings { .. } => {
-                if let Some(pb::sync_robot::Scope::RobotSettings(sent)) = &msg.scope
-                    && let Some(settings) = self.settings.take(sent, &msg.hash)
-                {
-                    orders.set(settings);
+                if let Some(pb::sync_robot::Scope::RobotSettings(sent)) = &msg.scope {
+                    self.take_settings(sent, &msg.hash, &mut orders);
                 }
             }
         }
@@ -2335,18 +2419,6 @@ fn slot(layout: Option<&BundleRef>) -> pb::LayoutSlot {
             map: l.map.clone(),
             hash: l.hash.clone(),
         }),
-    }
-}
-
-impl Orders {
-    /// Takes the robot settings the fleet set, and orders the robot to hold what
-    /// they set. A field a model leaves unset orders nothing: the robot keeps its
-    /// own.
-    fn set(&mut self, settings: RobotSettings) {
-        if let Some(limits) = settings.deviation {
-            self.robot.push(RobotOrder::SetDeviation(limits));
-        }
-        self.settings = Some(Box::new(settings));
     }
 }
 
