@@ -1163,6 +1163,12 @@ export interface components {
          */
         LabelRuleKind: "qr" | "barcode" | "rfid" | "nfc" | "none";
         /**
+         * @description What the fleet does when the upstream withdraws an order whose robot carries, or may
+         *     carry, the payload. An order with nothing aboard is cancelled whatever this says.
+         * @enum {string}
+         */
+        LadenCancel: "refuse_continue" | "refuse_wait" | "accept_hold";
+        /**
          * @description Whether a robot carrying a payload gives way to another it faces when
          *     neither can go round. See ADR-103.
          * @enum {string}
@@ -1576,6 +1582,8 @@ export interface components {
             exception_report: components["schemas"]["ExceptionReport"];
             /** @default L2 */
             min_grade: components["schemas"]["EvidenceGrade"];
+            /** @default refuse_continue */
+            on_cancel: components["schemas"]["LadenCancel"];
             /** @default inherit */
             on_stop: components["schemas"]["HeldOnStop"];
         };
@@ -1678,6 +1686,7 @@ export interface components {
              * @default {
              *       "exception_report": "silent",
              *       "min_grade": "L2",
+             *       "on_cancel": "refuse_continue",
              *       "on_stop": "inherit"
              *     }
              */

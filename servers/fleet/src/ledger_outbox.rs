@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use probe_host_interface::{
     HostInterfaceError, HostInterfacePort, HostOrder, HostPayloadLocation, HostSystem,
-    OrderStatusReport,
+    HostWithdrawal, OrderStatusReport,
 };
 use sqlx::PgPool;
 use tokio::sync::{mpsc, watch};
@@ -190,7 +190,7 @@ impl HostInterfacePort for LedgerHost {
         self.inner.poll_orders()
     }
 
-    fn poll_cancellations(&mut self) -> Result<Vec<String>, HostInterfaceError> {
+    fn poll_cancellations(&mut self) -> Result<Vec<HostWithdrawal>, HostInterfaceError> {
         self.inner.poll_cancellations()
     }
 

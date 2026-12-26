@@ -23,10 +23,11 @@ use uuid::Uuid;
 use super::robot::{Dials, OurRobot, OurSpec};
 use super::vda::{TakenOver, VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Log, Site};
+use super::{Bench, HOLDS_WHEN_WITHDRAWN, Log, Site};
 use crate::clock;
 use crate::fleet_core::tests::{node, two_way};
 use crate::overrides::Overrides;
+use crate::site_policy::AppliedPolicy;
 
 /// How long a scene's work may take; far past what any of them needs.
 const PATIENCE: Duration = Duration::from_mins(6);
@@ -550,6 +551,8 @@ async fn its_order_is_withdrawn_while_a_person_has_it() {
     for (kind, laden) in cases() {
         let mut scene = Scene::taken_over(kind, laden).await;
         scene.is_driven_to(OTHER_AISLE).await;
+        let policy = AppliedPolicy::read(HOLDS_WHEN_WITHDRAWN).expect("a policy");
+        scene.bench.fleet().apply_policy(policy);
         scene.bench.withdraw("T-1");
         scene.bench.pass(Duration::from_secs(5)).await;
         let is_held = |b: &Bench| b.held().iter().any(|held| held.external_id == "T-1");
@@ -570,6 +573,23 @@ async fn its_order_is_withdrawn_while_a_person_has_it() {
             .bench
             .until(PATIENCE, "it does other work", |b| b.is_completed("O-2"))
             .await;
+    }
+}
+
+/// The upstream asks to withdraw an order while a person has the robot that carries its
+/// payload, and is refused. Given back, the robot takes the payload where it goes.
+#[tokio::test(start_paused = true)]
+async fn its_order_is_not_withdrawn_while_a_person_has_it_loaded() {
+    for (kind, laden) in cases() {
+        if !laden {
+            continue;
+        }
+        let mut scene = Scene::taken_over(kind, laden).await;
+        scene.is_driven_to(OTHER_AISLE).await;
+        scene.bench.withdraw("T-1");
+        scene.bench.pass(Duration::from_secs(5)).await;
+        assert!(scene.bench.is_refused("T-1"), "{kind:?}");
+        scene.goes_on(Some(from_the_aisle(laden))).await;
     }
 }
 

@@ -51,40 +51,17 @@ impl FleetCore {
         {
             task.retarget(original);
         }
-        let outcome = match redirect {
-            Some(redirect) if outcome == HeldOutcome::MissionFailed => redirect.hold.outcome,
-            _ => outcome,
+        let (cause, outcome) = match redirect {
+            Some(Redirect { hold, .. }) if outcome == HeldOutcome::MissionFailed => {
+                // One that waited for where its payload is to go waits for that again.
+                let waits = hold.waits_for_place();
+                (if waits { hold.cause } else { cause }, hold.outcome)
+            }
+            _ => (cause, outcome),
         };
-        let robot = *self.mission_robot.get(&mission_id)?;
+        let (robot, judgement, place) = self.may_carry(mission_id)?;
         let record = self.orders.record_of_mission(mission_id)?;
-        // A software update carries no payload, nor does a move without a pick
-        // or drop: nothing to hold. A move pinned to a robot can carry steps
-        // that take a payload off it.
-        let handles_payload = record
-            .order()
-            .spec()
-            .steps
-            .iter()
-            .any(|step| matches!(step.kind, StepKind::Pick | StepKind::Drop));
-        match record.order().spec().intent {
-            OrderIntent::SoftwareUpdate { .. } => return None,
-            OrderIntent::Move { .. } if !handles_payload => return None,
-            _ => {}
-        }
         let order = (record.order().id(), record.external_id().to_owned());
-        let idx = self.missions.iter().position(|m| m.id() == mission_id)?;
-        if self.missions[idx].state().is_terminal() || self.drop_not_aboard(&self.missions[idx]) {
-            return None;
-        }
-        let (judgement, place) = crate::payload_hold::judge_reported(
-            &self.missions[idx],
-            robot,
-            &self.failed_unstarted,
-            &self.handshake_failures,
-        );
-        if judgement == PayloadJudgement::Absent {
-            return None;
-        }
 
         let interrupts: Vec<(Uuid, Uuid)> = self
             .stop_tasks_out(mission_id)
@@ -111,6 +88,40 @@ impl FleetCore {
         self.report_held(&external_id, order_id, cause, place);
         tracing::warn!(%mission_id, %robot, ?cause, ?judgement, "mission held: its robot may carry the payload");
         Some(interrupts)
+    }
+
+    /// The robot that carries, or may carry, the payload of `mission`, with whether it is
+    /// aboard and where it is. `None` for a mission of no order, bound to no robot, ended,
+    /// or with nothing aboard.
+    pub(super) fn may_carry(
+        &self,
+        mission: MissionId,
+    ) -> Option<(Uuid, PayloadJudgement, PayloadPlace)> {
+        let robot = *self.mission_robot.get(&mission)?;
+        let spec = self.orders.record_of_mission(mission)?.order().spec();
+        // A software update carries no payload, nor does a move without a pick
+        // or drop: nothing to hold. A move pinned to a robot can carry steps
+        // that take a payload off it.
+        let handles_payload = spec
+            .steps
+            .iter()
+            .any(|step| matches!(step.kind, StepKind::Pick | StepKind::Drop));
+        match spec.intent {
+            OrderIntent::SoftwareUpdate { .. } => return None,
+            OrderIntent::Move { .. } if !handles_payload => return None,
+            _ => {}
+        }
+        let mission = self.missions.of_id(mission)?;
+        if mission.state().is_terminal() || self.drop_not_aboard(mission) {
+            return None;
+        }
+        let (judgement, place) = crate::payload_hold::judge_reported(
+            mission,
+            robot,
+            &self.failed_unstarted,
+            &self.handshake_failures,
+        );
+        (judgement != PayloadJudgement::Absent).then_some((robot, judgement, place))
     }
 
     /// Moves on the tasks of `mission` whose answers are still to come as if their robot had
@@ -312,13 +323,20 @@ impl FleetCore {
         }
     }
 
-    /// Resume a held mission: the same robot carries on from the leg that
+    /// A person has a held mission go on: the same robot carries on from the leg that
     /// stopped. Returns the robot, whose circuit breaker the caller clears.
     ///
     /// # Errors
     /// [`HoldError::NotHeld`] for a mission not held;
     /// [`HoldError::NotResumable`] for one whose order was withdrawn or is overdue.
     pub fn resume_held(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
+        let robot = self.go_on(mission)?;
+        // To its own destination, whatever was to stop it before.
+        self.to_wait.remove(&MissionId::from_uuid(mission));
+        Ok(robot)
+    }
+
+    fn go_on(&mut self, mission: Uuid) -> Result<Uuid, HoldError> {
         let missions = self.hold_scope(MissionId::from_uuid(mission));
         let Some(first) = missions.first() else {
             return Err(HoldError::NotHeld);
@@ -955,7 +973,7 @@ impl FleetCore {
             }
             if back
                 && self.site.min_grade >= EvidenceGrade::L3
-                && let Ok(robot) = self.resume_held(mission.as_uuid())
+                && let Ok(robot) = self.go_on(mission.as_uuid())
             {
                 ready.push(robot);
             }

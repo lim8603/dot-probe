@@ -2,11 +2,12 @@
 //! rejecting or expiring them.
 
 use super::{
-    EndReason, Ending, FleetAlarmText, FleetCore, HashSet, HeldOutcome, HostOrder, HostOrderState,
-    Interrupt, InterruptIntent, Mission, MissionId, Order, OrderId, OrderIntent, OrderRecord,
-    OrderSource, OrderSpec, OrderStatusReport, OrderStep, PayloadPlace, PortMap, ProbeEvent,
-    ProcessOutcome, RejectionReason, RobotInput, StepKind, TemplateError, UNREADABLE_ORDERS_CODE,
-    Uuid, WorldContext, alarm_params, capability, order_alarm, plan_missions,
+    BTreeMap, EndReason, Ending, FleetAlarmText, FleetCore, HeldOutcome, HostOrder, HostOrderState,
+    HostWithdrawal, Interrupt, InterruptIntent, LadenCancel, Mission, MissionId, Order, OrderId,
+    OrderIntent, OrderRecord, OrderSource, OrderSpec, OrderStatusReport, OrderStep, PayloadPlace,
+    PortMap, ProbeEvent, ProcessOutcome, RejectionReason, RobotInput, StepKind, TemplateError,
+    UNREADABLE_ORDERS_CODE, Uuid, WorldContext, alarm_params, capability, order_alarm,
+    plan_missions,
 };
 use std::cmp::Reverse;
 
@@ -632,6 +633,9 @@ impl FleetCore {
 
     /// Drain the upstream's cancellations and act on them (ADR-034).
     ///
+    /// One of an order whose payload is, or may be, aboard a robot is refused unless the
+    /// site has it taken ([`Self::refuse_withdrawal`]); any other withdraws the order.
+    ///
     /// Returns the `CancelTask` interrupts the I/O layer must deliver — a
     /// withdrawn order whose robots keep driving is not withdrawn.
     pub(super) fn intake_cancellations(&mut self) -> Vec<InterruptIntent> {
@@ -642,13 +646,20 @@ impl FleetCore {
                 Err(e) => tracing::warn!("cancellation poll failed: {e}"),
             }
         }
-        // A second withdrawal of a held order may end its hold without a person, so the
-        // same one arriving twice in a tick (restored and sent again) must count once.
-        let mut once = HashSet::new();
-        asked.retain(|external_id| once.insert(external_id.clone()));
+        // A second withdrawal of a held order may end its hold without a person, so those of
+        // one order arriving in a tick (one restored and sent again) count once. Refused,
+        // each request is answered.
+        let mut of_order: BTreeMap<String, Vec<HostWithdrawal>> = BTreeMap::new();
+        for request in asked {
+            let requests = of_order.entry(request.external_id.clone()).or_default();
+            if !requests.contains(&request) {
+                requests.push(request);
+            }
+        }
+        let mut asked: Vec<(String, Vec<HostWithdrawal>)> = of_order.into_iter().collect();
         // The last received first: what a drop puts down is told by what came before
         // it, which must not be gone yet.
-        asked.sort_by_cached_key(|external_id| {
+        asked.sort_by_cached_key(|(external_id, _)| {
             let mut records = self.orders.records().iter();
             Reverse(
                 records.position(|r| {
@@ -657,7 +668,7 @@ impl FleetCore {
             )
         });
         let mut interrupts = Vec::new();
-        for external_id in asked {
+        for (external_id, requests) in asked {
             let Some((order_id, missions)) = self
                 .orders
                 .records()
@@ -668,13 +679,23 @@ impl FleetCore {
                 // A cancellation for an order that is unknown or already
                 // finished is not an error: the upstream's view lags ours by
                 // design. One whose order has yet to be taken in waits for it.
-                if self.awaits_intake(&external_id)
-                    && !self.waiting_withdrawals.contains(&external_id)
-                {
-                    self.waiting_withdrawals.push(external_id);
+                if self.awaits_intake(&external_id) {
+                    self.waiting_withdrawals.extend(requests);
                 }
                 continue;
             };
+            let payload = self.payload_kept_by(&missions);
+            if let Some((judgement, place)) = payload {
+                if self.awaiting_handover {
+                    // Whether it is refused is the site's to say, which the handover brings.
+                    self.waiting_withdrawals.extend(requests);
+                    continue;
+                }
+                if self.site.on_cancel != LadenCancel::AcceptHold {
+                    self.refuse_withdrawal(order_id, &missions, &requests, judgement, &place);
+                    continue;
+                }
+            }
             interrupts.extend(self.withdraw_order(
                 order_id,
                 &external_id,

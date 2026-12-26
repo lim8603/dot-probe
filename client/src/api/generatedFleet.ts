@@ -902,6 +902,21 @@ export interface components {
             zone_turn_ms: number;
         };
         /**
+         * @description Why the fleet refused the upstream's withdrawal of an order.
+         * @enum {string}
+         */
+        CancelRefusalReason: "payload_aboard" | "payload_may_be_aboard";
+        /** @description The last withdrawal of an order by the upstream that the fleet refused. */
+        CancelRefused: {
+            /**
+             * Format: int64
+             * @description When (wall clock, Unix ms).
+             */
+            at_ms: number;
+            /** @description Why. */
+            reason: components["schemas"]["CancelRefusalReason"];
+        };
+        /**
          * @description Whether a robot carries a payload now, as the fleet judges it.
          * @enum {string}
          */
@@ -1620,6 +1635,12 @@ export interface components {
             max_live_orders: number | null;
         };
         /**
+         * @description What the fleet does when the upstream withdraws an order whose robot carries, or may
+         *     carry, the payload. An order with nothing aboard is cancelled whatever this says.
+         * @enum {string}
+         */
+        LadenCancel: "refuse_continue" | "refuse_wait" | "accept_hold";
+        /**
          * @description Whether a robot carrying a payload gives way to another it faces when
          *     neither can go round. See ADR-103.
          * @enum {string}
@@ -1935,6 +1956,7 @@ export interface components {
              *     should go and check.
              */
             cancel_kind?: string | null;
+            cancel_refusal?: null | components["schemas"]["CancelRefused"];
             /** @description Drop-off location id. */
             destination: string;
             /** @description The upstream system's own identifier. */
@@ -2018,6 +2040,8 @@ export interface components {
             exception_report: components["schemas"]["ExceptionReport"];
             /** @default L2 */
             min_grade: components["schemas"]["EvidenceGrade"];
+            /** @default refuse_continue */
+            on_cancel: components["schemas"]["LadenCancel"];
             /** @default inherit */
             on_stop: components["schemas"]["HeldOnStop"];
         };
@@ -2058,6 +2082,7 @@ export interface components {
              * @default {
              *       "exception_report": "silent",
              *       "min_grade": "L2",
+             *       "on_cancel": "refuse_continue",
              *       "on_stop": "inherit"
              *     }
              */

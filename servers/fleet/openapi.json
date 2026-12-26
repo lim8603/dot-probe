@@ -2778,6 +2778,34 @@
           }
         }
       },
+      "CancelRefusalReason": {
+        "type": "string",
+        "description": "Why the fleet refused the upstream's withdrawal of an order.",
+        "enum": [
+          "payload_aboard",
+          "payload_may_be_aboard"
+        ]
+      },
+      "CancelRefused": {
+        "type": "object",
+        "description": "The last withdrawal of an order by the upstream that the fleet refused.",
+        "required": [
+          "reason",
+          "at_ms"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When (wall clock, Unix ms).",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/CancelRefusalReason",
+            "description": "Why."
+          }
+        }
+      },
       "CarryingLive": {
         "type": "string",
         "description": "Whether a robot carries a payload now, as the fleet judges it.",
@@ -3884,6 +3912,15 @@
           }
         }
       },
+      "LadenCancel": {
+        "type": "string",
+        "description": "What the fleet does when the upstream withdraws an order whose robot carries, or may\ncarry, the payload. An order with nothing aboard is cancelled whatever this says.",
+        "enum": [
+          "refuse_continue",
+          "refuse_wait",
+          "accept_hold"
+        ]
+      },
       "LadenYield": {
         "type": "string",
         "description": "Whether a robot carrying a payload gives way to another it faces when\nneither can go round. See ADR-103.",
@@ -4363,6 +4400,17 @@
             ],
             "description": "`CancelKind` discriminant name — present exactly when `state` is\n`Cancelled`. Whether missions were already out changes what the operator\nshould go and check."
           },
+          "cancel_refusal": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CancelRefused",
+                "description": "The last withdrawal by the upstream that the fleet refused, the payload being, or\nmaybe being, aboard a robot. Absent when none was. It stays once the order has ended."
+              }
+            ]
+          },
           "destination": {
             "type": "string",
             "description": "Drop-off location id."
@@ -4493,6 +4541,15 @@
             ],
             "default": "L2"
           },
+          "on_cancel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LadenCancel",
+                "description": "See [`LadenCancel`]."
+              }
+            ],
+            "default": "refuse_continue"
+          },
           "on_stop": {
             "oneOf": [
               {
@@ -4590,6 +4647,7 @@
             "default": {
               "exception_report": "silent",
               "min_grade": "L2",
+              "on_cancel": "refuse_continue",
               "on_stop": "inherit"
             }
           },

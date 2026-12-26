@@ -2168,6 +2168,15 @@
           "none"
         ]
       },
+      "LadenCancel": {
+        "type": "string",
+        "description": "What the fleet does when the upstream withdraws an order whose robot carries, or may\ncarry, the payload. An order with nothing aboard is cancelled whatever this says.",
+        "enum": [
+          "refuse_continue",
+          "refuse_wait",
+          "accept_hold"
+        ]
+      },
       "LadenYield": {
         "type": "string",
         "description": "Whether a robot carrying a payload gives way to another it faces when\nneither can go round. See ADR-103.",
@@ -3304,6 +3313,15 @@
             ],
             "default": "L2"
           },
+          "on_cancel": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LadenCancel",
+                "description": "See [`LadenCancel`]."
+              }
+            ],
+            "default": "refuse_continue"
+          },
           "on_stop": {
             "oneOf": [
               {
@@ -3527,6 +3545,7 @@
             "default": {
               "exception_report": "silent",
               "min_grade": "L2",
+              "on_cancel": "refuse_continue",
               "on_stop": "inherit"
             }
           },

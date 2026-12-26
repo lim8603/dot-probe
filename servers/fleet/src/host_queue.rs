@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use probe_host_interface::{
-    HostInterfaceError, HostInterfacePort, HostOrder, HostSystem, OrderStatusReport,
+    HostInterfaceError, HostInterfacePort, HostOrder, HostSystem, HostWithdrawal, OrderStatusReport,
 };
 use tokio::sync::broadcast;
 
@@ -63,14 +63,14 @@ pub struct QueuedHost {
 struct State {
     pending: Vec<HostOrder>,
     /// Withdrawals handed in, waiting for the tick to act on them (ADR-034).
-    cancelling: Vec<String>,
+    cancelling: Vec<HostWithdrawal>,
     /// Ledger ids handed in and not reported on yet: with `status`, every
     /// order this run has, so one handed in again is not taken twice.
     handed: HashSet<uuid::Uuid>,
-    /// Withdrawal requests handed in, as `(external id, message id)`, until
-    /// their order ends: a second withdrawal ends a hold the first put on, so
-    /// one request sent twice is handed in once.
-    withdrawn: HashSet<(String, String)>,
+    /// Withdrawal requests handed in that carry a message id, until their order
+    /// ends: a second withdrawal ends a hold the first put on, and one refused
+    /// is over, so one request sent twice is handed in once.
+    withdrawn: HashSet<HostWithdrawal>,
     /// Latest reported status per upstream identifier.
     status: HashMap<String, Published>,
     /// Finished orders in `status`, oldest first, as `(external id, order id)`.
@@ -82,21 +82,26 @@ struct State {
 
 impl State {
     /// Keep `report` as its order's latest, and let the oldest finished order
-    /// go past [`FINISHED_KEPT`].
+    /// go past [`FINISHED_KEPT`]. A withdrawal refused earlier stays on it: the
+    /// latest status is all an upstream that was cut off reads.
     fn hold(&mut self, published: &Published) {
         let report = &published.report;
         let finished = report.state.is_final();
-        let repeated = self.status.get(&report.external_id).is_some_and(|held| {
-            held.report.order_id == report.order_id && held.report.state.is_final()
-        });
+        let before = self.status.get(&report.external_id);
+        let before = before.filter(|held| held.report.order_id == report.order_id);
+        let repeated = before.is_some_and(|held| held.report.state.is_final());
+        let mut latest = published.clone();
+        if latest.report.cancel_refusal.is_none() {
+            latest.report.cancel_refusal =
+                before.and_then(|held| held.report.cancel_refusal.clone());
+        }
         self.handed.remove(&report.order_id);
-        self.status
-            .insert(report.external_id.clone(), published.clone());
+        self.status.insert(report.external_id.clone(), latest);
         if !finished || repeated {
             return;
         }
         self.withdrawn
-            .retain(|(external_id, _)| *external_id != report.external_id);
+            .retain(|request| request.external_id != report.external_id);
         self.finished
             .push_back((report.external_id.clone(), report.order_id));
         while self.finished.len() > FINISHED_KEPT {
@@ -170,30 +175,30 @@ impl QueuedHost {
     /// Not counted: a cancellation is not a publication, and folding it into
     /// `submitted` would make the reconciliation view's two sides disagree by design.
     pub fn cancel(&self, external_id: impl Into<String>) {
-        self.lock().cancelling.push(external_id.into());
+        let request = HostWithdrawal::new(external_id, "");
+        self.lock().cancelling.push(request);
     }
 
     /// Hands in the withdrawal request `message_id` of `external_id`, once:
     /// the same request again is left out until the order ends. An empty id
     /// cannot be told from a new request and is always handed in.
     pub fn cancel_request(&self, external_id: &str, message_id: &str) {
+        let request = HostWithdrawal::new(external_id, message_id);
         let mut state = self.lock();
-        if !message_id.is_empty()
-            && !state
-                .withdrawn
-                .insert((external_id.to_owned(), message_id.to_owned()))
-        {
+        if request.message_id.is_some() && !state.withdrawn.insert(request.clone()) {
             return;
         }
-        state.cancelling.push(external_id.to_owned());
+        state.cancelling.push(request);
     }
 
-    /// Notes withdrawal requests, as `(external_id, message_id)`, that a
-    /// restore handed to the tick outside this queue: the same request sent
-    /// again in this run is left out as one [`Self::cancel_request`] took.
-    /// Without, a resend that comes before the tick's hold reaches the ledger
-    /// would be handed in again and end that hold.
-    pub fn withdrawn_before(&self, requests: impl IntoIterator<Item = (String, String)>) {
+    /// Notes withdrawal requests that a restore handed to the tick outside this
+    /// queue: the same request sent again in this run is left out as one
+    /// [`Self::cancel_request`] took. Without, a resend that comes before the
+    /// tick's answer reaches the ledger would be handed in again, and end the
+    /// hold the first one put on. Those with no message id are not noted: one
+    /// sent again cannot be told from a new one.
+    pub fn withdrawn_before(&self, requests: impl IntoIterator<Item = HostWithdrawal>) {
+        let requests = requests.into_iter().filter(|r| r.message_id.is_some());
         self.lock().withdrawn.extend(requests);
     }
 
@@ -314,7 +319,7 @@ impl HostInterfacePort for QueuedHost {
         Ok(std::mem::take(&mut self.lock().pending))
     }
 
-    fn poll_cancellations(&mut self) -> Result<Vec<String>, HostInterfaceError> {
+    fn poll_cancellations(&mut self) -> Result<Vec<HostWithdrawal>, HostInterfaceError> {
         Ok(std::mem::take(&mut self.lock().cancelling))
     }
 
@@ -442,7 +447,10 @@ mod tests {
         let host = QueuedHost::new("order-sim", HostSystem::Simulator);
         host.cancel("O-1");
         let mut port = host.clone();
-        assert_eq!(port.poll_cancellations().expect("poll"), vec!["O-1"]);
+        assert_eq!(
+            port.poll_cancellations().expect("poll"),
+            [HostWithdrawal::new("O-1", "")]
+        );
         assert!(port.poll_cancellations().expect("poll").is_empty());
     }
 
@@ -472,6 +480,41 @@ mod tests {
         host.clone()
             .report_status(&OrderStatusReport::new(external_id, order_id, state, 0))
             .expect("report");
+    }
+
+    /// The last refusal of a withdrawal stays on the latest status of its order, for whoever
+    /// reads where the order stands, until the next one; a stream hears it once.
+    #[test]
+    fn the_latest_status_keeps_the_last_refusal() {
+        use probe_host_interface::{HostCancelRefusal, HostCancelRefusalReason};
+        let host = QueuedHost::new("order-sim", HostSystem::Simulator);
+        let mut stream = host.subscribe_status();
+        let id = Uuid::new_v4();
+        let refuses = |request: &str| {
+            let reason = HostCancelRefusalReason::PayloadAboard;
+            let refusal = HostCancelRefusal::new(Some(request.to_owned()), reason);
+            let report = OrderStatusReport::new("O-1", id, HostOrderState::Processing, 0);
+            let mut port = host.clone();
+            let told = port.report_status(&report.with_cancel_refusal(refusal));
+            told.expect("report");
+        };
+        let last = || {
+            let refusal = host.status_of("O-1").expect("a status").cancel_refusal;
+            refusal.and_then(|refusal| refusal.message_id)
+        };
+        refuses("m-1");
+        report(&host, "O-1", id, HostOrderState::Processing);
+        assert_eq!(last().as_deref(), Some("m-1"));
+        refuses("m-2");
+        report(&host, "O-1", id, HostOrderState::Completed);
+        assert_eq!(last().as_deref(), Some("m-2"));
+        let heard: Vec<bool> = std::iter::from_fn(|| stream.try_recv().ok())
+            .map(|told| told.report.cancel_refusal.is_some())
+            .collect();
+        assert_eq!(heard, [true, false, true, false]);
+        // Another order under the same id is not the one that was refused.
+        report(&host, "O-1", Uuid::new_v4(), HostOrderState::Processing);
+        assert_eq!(last(), None);
     }
 
     /// Memory stays bounded however many orders finish: the oldest finished

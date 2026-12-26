@@ -1,6 +1,6 @@
 use super::super::tests::{
-    back_without, driving, event_names, held_for_want_of_a_route, link, node, released_over,
-    routes_judged, square_zone, with_upstream, x_of,
+    back_without, driving, event_names, held_for_want_of_a_route, holds_when_withdrawn, link, node,
+    released_over, routes_judged, square_zone, with_upstream, x_of,
 };
 use super::super::tests::{
     cleared, clocked, comms_lost_alarm, core_at_port, core_with_service_points, core_with_world,
@@ -216,6 +216,7 @@ fn a_robots_word_that_an_emergency_stop_ended_its_task_is_the_cause() {
 #[test]
 fn an_upstream_withdrawal_while_carrying_holds_the_order_open() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     report(
         &mut core,
         carrier,
@@ -276,6 +277,7 @@ fn a_resumed_order_carries_on_with_the_same_robot() {
 #[test]
 fn a_withdrawn_held_order_cannot_be_resumed() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     report(
         &mut core,
         carrier,
@@ -521,6 +523,7 @@ fn a_held_mission_sent_to_its_own_destination_completes_the_order() {
 #[test]
 fn a_withdrawn_held_order_can_be_sent_back() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     report(
         &mut core,
         carrier,
@@ -1072,6 +1075,7 @@ fn a_drop_withdrawn_on_its_way_learns_the_payload_is_aboard() {
 #[test]
 fn a_cancel_answered_after_its_drive_was_held_does_not_outlive_the_hold() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     report(
         &mut core,
         carrier,
@@ -1558,6 +1562,7 @@ fn an_overdue_held_order_settled_elsewhere_ends_on_the_timeline() {
 #[test]
 fn a_withdrawn_held_order_settled_ends_on_the_timeline() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     report(
         &mut core,
         carrier,

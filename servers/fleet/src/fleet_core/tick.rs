@@ -138,6 +138,7 @@ impl FleetCore {
         let mut interrupts = self.settle_withdrawals(inputs);
         self.learn_load_of_holds(inputs);
         interrupts.extend(self.end_withdrawn_holds(inputs));
+        interrupts.extend(self.hold_those_to_wait(inputs));
         interrupts
     }
 

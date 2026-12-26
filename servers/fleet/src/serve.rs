@@ -1228,6 +1228,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
         cancel_kind: order
             .cancellation()
             .map(|k| crate::order::CancelKind::name(k).to_string()),
+        cancel_refusal: record.cancel_refused(),
     }
 }
 
@@ -2138,6 +2139,7 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
             .equipment_failure
             .as_ref()
             .map(proto_equipment_failure),
+        cancel_refusal: report.cancel_refusal.as_ref().map(proto_cancel_refusal),
     }
 }
 
@@ -2773,6 +2775,23 @@ fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 
         _ => ProtoCancelKind::Unspecified,
     };
     k as i32
+}
+
+/// Map the refusal of a withdrawal onto the proto message.
+fn proto_cancel_refusal(
+    refusal: &probe_host_interface::HostCancelRefusal,
+) -> probe_proto::order::CancelRefusal {
+    use probe_host_interface::HostCancelRefusalReason as R;
+    use probe_proto::order::CancelRefusalReason as P;
+    let reason = match refusal.reason {
+        R::PayloadAboard => P::CancelRefusalPayloadAboard,
+        R::PayloadMayBeAboard => P::CancelRefusalPayloadMayBeAboard,
+        _ => P::CancelRefusalUnspecified,
+    };
+    probe_proto::order::CancelRefusal {
+        message_id: refusal.message_id.clone().unwrap_or_default(),
+        reason: reason as i32,
+    }
 }
 
 /// Map why an order ended onto the proto enum.
@@ -7837,6 +7856,68 @@ mod order_stream_tests {
             seq: None,
         });
         assert!(plain.equipment_failure.is_none());
+    }
+
+    /// The refusal of a withdrawal reaches the upstream with the request it answers and the
+    /// place of the payload, and the console with when it was. Neither shows one where none
+    /// was refused.
+    #[test]
+    fn a_refused_withdrawal_reaches_the_upstream_and_the_console() {
+        use crate::order::{Order, OrderSource, OrderSpec};
+        use crate::order_manager::OrderManager;
+        use probe_host_interface::{
+            HostCancelRefusal, HostCancelRefusalReason as Reason, HostPayloadLocation,
+        };
+        use probe_proto::order::{CancelRefusalReason as Wire, PayloadPlace};
+
+        let plain = report("MES-1", HostOrderState::Processing);
+        let wire = |report: OrderStatusReport| {
+            proto_status(&crate::host_queue::Published { report, seq: None })
+        };
+        assert!(wire(plain.clone()).cancel_refusal.is_none());
+        for (reason, request, says, name) in [
+            (
+                Reason::PayloadAboard,
+                Some("m-1"),
+                Wire::CancelRefusalPayloadAboard,
+                "payload_aboard",
+            ),
+            (
+                Reason::PayloadMayBeAboard,
+                None,
+                Wire::CancelRefusalPayloadMayBeAboard,
+                "payload_may_be_aboard",
+            ),
+        ] {
+            let refusal = HostCancelRefusal::new(request.map(str::to_owned), reason);
+            let refused = plain
+                .clone()
+                .with_ending(None, Some(HostPayloadLocation::Unknown))
+                .with_cancel_refusal(refusal);
+            let told = wire(refused);
+            let refusal = told.cancel_refusal.as_ref().expect("set");
+            assert_eq!(refusal.message_id, request.unwrap_or_default());
+            assert_eq!(refusal.reason(), says);
+            assert_eq!(told.state(), ProtoOrderState::OrderProcessing);
+            assert_eq!(told.end_reason(), ProtoEndReason::Unspecified);
+            let place = told.payload_location.expect("where it is");
+            assert_eq!(place.kind(), PayloadPlace::Unknown);
+
+            let order = Order::new(OrderSource::Mes, OrderSpec::new("A", "B", "pallet"));
+            let id = order.id();
+            let mut orders = OrderManager::new();
+            orders.accept(order, "MES-1", None);
+            let live = |orders: &OrderManager| {
+                let record = orders.records().first().expect("the order");
+                serde_json::to_value(order_live(record)).expect("JSON")
+            };
+            assert!(live(&orders).get("cancel_refusal").is_none());
+            orders.note_cancel_refused(id, reason, 1_700_000_000_000);
+            assert_eq!(
+                live(&orders)["cancel_refusal"],
+                serde_json::json!({ "reason": name, "at_ms": 1_700_000_000_000_u64 })
+            );
+        }
     }
 
     async fn open(

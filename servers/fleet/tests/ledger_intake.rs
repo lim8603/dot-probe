@@ -29,7 +29,9 @@ use probe_fleet_server::serve::{
 };
 use probe_fleet_server::ws_auth::WsAuth;
 use probe_fleet_server::{FleetRuntime, RobotSession};
-use probe_host_interface::{HostInterfacePort, HostOrderState, HostSystem, OrderStatusReport};
+use probe_host_interface::{
+    HostInterfacePort, HostOrderState, HostSystem, HostWithdrawal, OrderStatusReport,
+};
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_server::OrderService;
 use probe_proto::order::{
@@ -374,7 +376,10 @@ async fn a_withdrawal_of_no_order_is_answered_and_not_queued() {
     let receipt = submit(&grpc, transport(&ext, "B")).await;
     assert!(receipt.success, "{}", receipt.error_message);
     cancel(ext.clone()).await.unwrap();
-    assert_eq!(queue.poll_cancellations().unwrap(), vec![ext]);
+    assert_eq!(
+        queue.poll_cancellations().unwrap(),
+        [HostWithdrawal::new(ext, "")]
+    );
 }
 
 #[tokio::test]

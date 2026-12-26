@@ -1,9 +1,10 @@
 use super::super::tests::{
     back_without, cancellation_of, cancelled_by_robot, charge_core, charge_input, core_with_world,
     door_core_sent_to_b, door_graph, event_names, finished, full_fidelity, handed_over,
-    handshake_report, held_for_update, input, loader, moves_sent, nav_mission_to, node, on_its_way,
-    order_state, push_core, released_over, sent_across, sent_to, steps_order, stop_sent,
-    task_mismatch, through_the_ledger, tick, transport_past_the_pickup, two_way, with_upstream,
+    handshake_report, held_for_update, holds_when_withdrawn, input, loader, moves_sent,
+    nav_mission_to, node, on_its_way, order_state, push_core, released_over, sent_across, sent_to,
+    steps_order, stop_sent, task_mismatch, through_the_ledger, tick, transport_past_the_pickup,
+    two_way, with_upstream,
 };
 use super::super::{
     BTreeSet, CancelKind, ChargeStage, DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, FleetCore, HashMap,
@@ -518,6 +519,7 @@ fn an_answer_after_the_order_was_withdrawn_takes_up_no_work() {
 fn an_answer_after_a_carried_order_was_withdrawn_leaves_it_held() {
     for answered in ["taken", "never"] {
         let mut core = core_with_world();
+        holds_when_withdrawn(&mut core);
         let host = with_upstream(&mut core, "MES-W");
         let robot = Uuid::new_v4();
         let pickup = tick(&mut core, &[input(robot, 0.0, 0.0, true)]).dispatches[0].task_uuid;
