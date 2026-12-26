@@ -341,13 +341,12 @@ async fn release_with_live_instance_cannot_be_deleted() {
 
 /// Seeds one robot model and one robot instance, the other side of the binding tests.
 async fn seed_robot(fx: &Fixture) -> (uuid::Uuid, String) {
-    let model_id: uuid::Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("model"))
-    .fetch_one(&fx.pool)
-    .await
-    .expect("seed model");
+    let model_id: uuid::Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name("model"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("seed model");
 
     let serial = name("sn");
     let robot_id: uuid::Uuid = sqlx::query_scalar(

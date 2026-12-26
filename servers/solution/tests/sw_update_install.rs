@@ -46,13 +46,12 @@ use common::{Opts, fixture, name, request, role_token};
 /// Seeds one robot and returns `(instance_id, serial)`. The fleet names it by
 /// the id; a signal row also keeps the serial.
 async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
-    let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("model"))
-    .fetch_one(pool)
-    .await
-    .expect("seed robot model");
+    let model_id: Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name("model"))
+            .fetch_one(pool)
+            .await
+            .expect("seed robot model");
     let serial = name("amr");
     let instance_id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",

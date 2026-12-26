@@ -542,8 +542,6 @@
       "createTitle": "Add robot model",
       "editTitle": "Edit robot model",
       "name": "Model name",
-      "manufacturer": "Manufacturer",
-      "type": "Type",
       "capabilities": "Capabilities",
       "capabilityParams": "Capability details",
       "kind": "Robot kind",

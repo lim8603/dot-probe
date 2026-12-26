@@ -5379,18 +5379,6 @@
             "type": "boolean",
             "description": "A seeded generic model (\"vendor not decided yet\"), one per kind: undeletable,\nand never the target of a swap from a real model. See ADR-069."
           },
-          "kinematics_model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "localization_strategy": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "manufacturer_id": {
             "type": [
               "string",
@@ -5437,13 +5425,6 @@
           "robot_kind": {
             "type": "string",
             "description": "One of [`ROBOT_KINDS`]."
-          },
-          "robot_type": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Optional vendor label; `robot_kind` is the classification."
           },
           "runtime_min": {
             "type": [
@@ -8555,18 +8536,6 @@
             ],
             "format": "int32"
           },
-          "kinematics_model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "localization_strategy": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "manufacturer_id": {
             "type": [
               "string",
@@ -8610,12 +8579,6 @@
           "robot_kind": {
             "type": "string",
             "description": "Defaults to `amr`, the most common kind."
-          },
-          "robot_type": {
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "runtime_min": {
             "type": [

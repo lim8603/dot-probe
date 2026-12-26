@@ -190,11 +190,11 @@ const SWEEP: &[SweepRow] = &[
     ),
     (
         "/api/v1/robot-models",
-        &["name", "robot_type", "created_at", "updated_at"],
+        &["name", "created_at", "updated_at"],
         // The manufacturer is an organization reference, so it is an exact uuid
         // filter (ADR-030), not a text search.
         &[
-            ("robot_type", "AMR"),
+            ("robot_kind", "amr"),
             ("name", "x"),
             ("manufacturer_id", UUID),
         ],
@@ -389,10 +389,7 @@ async fn uuid_filter_matches_case_insensitively() {
         &app,
         "POST",
         "/api/v1/robot-models",
-        Some(
-            json!({ "name": format!("lc-uuid-{}", &Uuid::new_v4().to_string()[..8]),
-                     "robot_type": "AMR" }),
-        ),
+        Some(json!({ "name": format!("lc-uuid-{}", &Uuid::new_v4().to_string()[..8]) })),
         None,
     )
     .await;
