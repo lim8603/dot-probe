@@ -938,6 +938,7 @@ impl FleetCore {
         if self.waits_out_refusal(spec.task_id, robot_id) {
             return Routed::Refused(spec);
         }
+        self.ask_for_its_shadow(robot_id, inputs);
         let req = {
             let Some(world) = self.world.as_ref() else {
                 return Routed::Planned(spec);
@@ -951,6 +952,12 @@ impl FleetCore {
             let Some(from) = input.place_now().filter(|_| may_be_sent(input)) else {
                 return Routed::NotYet(spec);
             };
+            // Off every node, or driving by no release, it would drive all of its way to a
+            // node with nothing to hold it.
+            let held_at_node = drives_by_release(input) && world.node_at(from.0, from.1).is_some();
+            if !held_at_node && !self.shadow_judges(input) {
+                return Routed::NotYet(spec);
+            }
             let Some((origin, link_from)) = world.start_toward(input, &target) else {
                 // Standing where it can set off for no node without turning: the
                 // stranded alarm names it; no route is better than one that turns.
@@ -967,12 +974,16 @@ impl FleetCore {
             let to = world.ports.node_of(&target).to_owned();
             let mut req = world.plan_request(spec.task_id, robot_id, origin, to, &Reach::of(input));
             req.arriving_from.clone_from(&link_from);
-            let joined = link_from.filter(|_| joins_links(input));
+            let (joined, behind) = if joins_links(input) {
+                (link_from, None)
+            } else {
+                (None, link_from)
+            };
             self.keep_round_doors(world, spec.task_id, &mut req);
             let toward = world.lane_links_toward(&self.standing_nodes(robot_id, inputs));
-            Some((req, toward, from, joined))
+            Some((req, toward, from, joined, behind))
         };
-        let Some((req, toward, from, joined)) = req else {
+        let Some((req, toward, from, joined, behind)) = req else {
             return Routed::Planned(spec);
         };
 
@@ -1026,7 +1037,11 @@ impl FleetCore {
             return Routed::NotYet(spec);
         }
         self.first_legs.remove(&robot_id);
-        Routed::Planned(self.attach_route(robot_id, spec, &plan.waypoints, from, inputs))
+        let spec = self.attach_route(robot_id, spec, &plan.waypoints, from, inputs);
+        if let Some(head) = self.route_heads.get_mut(&robot_id) {
+            head.behind = behind;
+        }
+        Routed::Planned(spec)
     }
 
     /// Stores `waypoints` as the route `robot_id` drives for `spec`, given to it

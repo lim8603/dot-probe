@@ -400,7 +400,7 @@ impl FleetCore {
     /// while it stands clear of `nodes`, also where it says it is and is not believed; the
     /// one sent first keeps the other from them. Nor is a robot that stands paused for this
     /// one (see [`Shadows::stands_for`]). Where either stands is judged apart, by its body.
-    fn no_bar_to(
+    pub(super) fn no_bar_to(
         &self,
         input: &RobotInput,
         nodes: &[String],
@@ -529,7 +529,7 @@ impl FleetCore {
                 .world
                 .as_ref()
                 .zip(input.place())
-                .is_some_and(|(world, (x, y))| world.node_at(x, y).is_none())
+                .is_some_and(|(world, (x, y))| world.stood_at(x, y).is_none())
     }
 
     /// How far along its route each robot in `inputs` is, and what each holds
@@ -592,6 +592,17 @@ impl FleetCore {
             // as those a known release reaches into are.
             let reach = self.may_reach(input, world);
             let mut may_enter = world.zones_along(&reach, &current);
+            // With no place it may be at any node of its way: a zone around the first of
+            // them is entered by no link of that way.
+            for node in self.way_left(input).iter().filter(|_| place.is_none()) {
+                let node = world.drawn().get_node(node);
+                let around = node.map(|n| world.zones_of(n.position.x, n.position.y));
+                for zone in around.into_iter().flatten() {
+                    if !may_enter.iter().any(|known| known == zone) {
+                        may_enter.push(zone.to_owned());
+                    }
+                }
+            }
             if let Some(at) = place
                 && let Some(entry) = self
                     .unheld_entry(input, world)
@@ -622,7 +633,7 @@ impl FleetCore {
                     .get(&input.robot_id)
                     .copied()
                     .unwrap_or_else(|| world.knows(route));
-                let step = world.release_step(
+                let mut step = world.release_step(
                     input,
                     (x, y),
                     route,
@@ -633,6 +644,9 @@ impl FleetCore {
                     holds,
                     self.site.release_nodes,
                 );
+                step.stays |= !self.shadow_judges(input)
+                    || self.calling_back.contains_key(&input.robot_id)
+                    || self.cancel_out(release.task);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -879,8 +893,8 @@ impl FleetCore {
                     let way_out = self
                         .way_out(step, &holds, progress)
                         .or_else(|| self.shadowed_out(step));
-                    // Called back or in doubt, it is let no further (see `grow_release`).
-                    let asks = if step.unsure || self.calling_back.contains_key(&step.robot) {
+                    // Let no further, it asks for nothing (see `grow_release`).
+                    let asks = if step.stays {
                         Vec::new()
                     } else {
                         step.asks(way_out.as_ref())
@@ -1135,6 +1149,9 @@ impl FleetCore {
                     holds.take_standing(node, robot, world);
                 }
             }
+            if let Some((from, to)) = self.link_set_off_on(input) {
+                holds.take_link_onto(from, to, robot, &world.lanes);
+            }
             // With no route to read, a robot at no node is on a link: one stopped
             // there, or one whose task was taken back mid-link and still drives
             // on to stop. Holding nothing, it would be driven through.
@@ -1240,6 +1257,48 @@ impl FleetCore {
         way.route.first().filter(|_| !past_first).cloned()
     }
 
+    /// The link `input`'s robot set off on to the first node of its way, where it may still be
+    /// on it and no place tells (see [`RouteHead::behind`]). `None` once it says that it
+    /// drives to a later node, and for one with a place, which shows the link it is on.
+    pub(super) fn link_set_off_on(&self, input: &RobotInput) -> Option<(&str, &str)> {
+        if input.place().is_some() {
+            return None;
+        }
+        let robot = input.robot_id;
+        let (behind, route, next) = if let Some(route) = self.routes.get(&robot) {
+            let head = self.route_heads.get(&robot)?;
+            (&head.behind, route, self.said_next(input))
+        } else {
+            let way = self.unheard_ways.get(&robot)?;
+            (&way.behind, &way.route, said_next_for(input, way.task))
+        };
+        let past_first = next.is_some_and(|next| next > 0);
+        let behind = behind.as_deref().filter(|_| !past_first)?;
+        Some((behind, route.first()?))
+    }
+
+    /// The nodes of its way `input`'s robot may still be at or drive to: of the route held
+    /// for it, or of the way kept for it (see [`UnheardWay`]), from the one before the node
+    /// it says it drives to next, and from the first where it does not say.
+    fn way_left(&self, input: &RobotInput) -> &[String] {
+        let robot = input.robot_id;
+        let (route, until, next) = if let Some(route) = self.routes.get(&robot) {
+            let last = route.len().saturating_sub(1);
+            let release = self
+                .releases
+                .get(&robot)
+                .filter(|_| drives_by_release(input));
+            let until = release.map_or(last, |release| release.until.min(last));
+            (route, until, self.said_next(input))
+        } else if let Some(way) = self.unheard_ways.get(&robot) {
+            (&way.route, way.until, said_next_for(input, way.task))
+        } else {
+            return &[];
+        };
+        let from = next.map_or(0, |next| next.saturating_sub(1)).min(until);
+        route.get(from..=until).unwrap_or_default()
+    }
+
     /// The zones among `zones` that `input`'s robot may not be sent into now, each
     /// with the other robots standing in it or let into it as traffic, work and
     /// moves of this tick left them; empty where traffic lets it into all of them.
@@ -1312,57 +1371,46 @@ impl FleetCore {
 
     /// The links `input`'s robot may yet drive that the fleet reads from no
     /// route it holds for it; none for a robot on a route whose place on it is
-    /// known. Zones and the drive shadow read them as the robot's, as node holds
+    /// known and believed. Zones and the drive shadow read them as the robot's, as node holds
     /// and lanes are taken for each case, so that no judgement gives another robot what
     /// this one may still drive:
     ///
     /// - on a release of a route the fleet does not hold, all it could reach
     ///   (see [`Self::unheld_reach`]);
     /// - not heard from when its task ended, the rest of the way it was let
-    ///   drive (see [`UnheardWay`]);
+    ///   drive (see [`UnheardWay`]), and the link it set off on to come onto that way
+    ///   (see [`Self::link_set_off_on`]);
     /// - still moving on a link, as one whose task was taken back mid-link
     ///   and that drives on to stop, that link. Once it stands it holds only
     ///   where it is: a robot left standing on a link for long would
     ///   otherwise close every zone the link enters;
+    /// - moving where it says it is and is not believed, on a route or not, the link it
+    ///   says it is on;
     /// - on a route and never yet heard to say where it stands, all it was let
-    ///   drive of that route.
+    ///   drive of that route, and the link it set off on.
     pub(super) fn may_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
-        let robot = input.robot_id;
-        if let Some(route) = self.routes.get(&robot) {
-            if input.place().is_some() {
-                return Vec::new();
+        let moves = self.moves(input);
+        let mut links = Vec::new();
+        let mut drives_on_from = |spot: &Spot| {
+            if spot.node.is_none() {
+                links.extend(world.links_under(spot));
             }
-            let last = route.len().saturating_sub(1);
-            let until = self
-                .releases
-                .get(&robot)
-                .filter(|_| drives_by_release(input))
-                .map_or(last, |release| release.until.min(last));
-            let from = self
-                .said_next(input)
-                .map_or(0, |next| next.saturating_sub(1))
-                .min(until);
-            return links_along(route.get(from..=until).unwrap_or_default());
+        };
+        if let Some((x, y)) = input.placing.unsure.filter(|_| moves) {
+            drives_on_from(&world.spot(x, y, true));
         }
-        let mut links = self.unheld_reach(input, world);
-        if let Some(way) = self.unheard_ways.get(&robot) {
-            let from = said_next_for(input, way.task)
-                .map_or(0, |next| next.saturating_sub(1))
-                .min(way.until);
-            links.extend(links_along(
-                way.route.get(from..=way.until).unwrap_or_default(),
-            ));
+        if self.routes.contains_key(&input.robot_id) && input.place().is_some() {
+            return links;
         }
-        if self.moves(input)
-            && let Some(spot) = self.spot_of(input, world)
-            && spot.node.is_none()
-        {
-            for link in world.links_under(&spot) {
-                if !links.contains(&link) {
-                    links.push(link);
-                }
-            }
+        if let Some(spot) = self.spot_of(input, world).filter(|_| moves) {
+            drives_on_from(&spot);
         }
+        links.extend(self.unheld_reach(input, world));
+        let set_off_on = self.link_set_off_on(input);
+        links.extend(set_off_on.map(|(from, to)| (from.to_owned(), to.to_owned())));
+        links.extend(links_along(self.way_left(input)));
+        let mut seen = HashSet::new();
+        links.retain(|link| seen.insert(link.clone()));
         links
     }
 
@@ -1430,7 +1478,8 @@ impl FleetCore {
     /// The nodes robots other than `robot` stand at and are not let past: the
     /// node each is at where it holds no route, or where its route or its
     /// release ends, with the nodes that interfere with it, which it holds as
-    /// well. A robot driving through a node is not counted.
+    /// well. A robot driving through a node is not counted, but one is that says it is at
+    /// a node and is not believed: it is let no further before it is.
     pub(super) fn standing_nodes(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<String> {
         let Some(world) = self.world.as_ref() else {
             return HashSet::new();
@@ -1439,19 +1488,22 @@ impl FleetCore {
         inputs
             .iter()
             .filter(|input| input.robot_id != robot)
-            .filter_map(|input| {
-                let (x, y) = input.place()?;
-                let at = world.node_at(x, y)?;
-                let stays = self.routes.get(&input.robot_id).is_none_or(|route| {
-                    route.last().is_some_and(|last| last == at)
-                        || self
-                            .releases
-                            .get(&input.robot_id)
-                            .filter(|_| drives_by_release(input))
-                            .and_then(|release| route.get(release.until))
-                            .is_some_and(|until| until == at)
-                });
-                stays.then_some(at)
+            .flat_map(|input| {
+                let at = input.place().and_then(|(x, y)| world.stood_at(x, y));
+                let unsure = input.placing.unsure;
+                let unsure = unsure.and_then(|(x, y)| world.stood_at(x, y));
+                let stays = |at: &&str| {
+                    self.routes.get(&input.robot_id).is_none_or(|route| {
+                        route.last().is_some_and(|last| last == at)
+                            || self
+                                .releases
+                                .get(&input.robot_id)
+                                .filter(|_| drives_by_release(input))
+                                .and_then(|release| route.get(release.until))
+                                .is_some_and(|until| until == at)
+                    })
+                };
+                at.filter(stays).into_iter().chain(unsure)
             })
             .flat_map(|at| {
                 std::iter::once(at.to_owned())
@@ -1517,7 +1569,9 @@ impl FleetCore {
     /// held short of another's node is kept with that node for the stall alarm
     /// and for moving an idle holder aside. One being called back for work is
     /// let no further: it is to stop at the end of what it holds (ADR-106 D3). Nor
-    /// is one that is not believed where it says it is, until it is again.
+    /// is one whose drive is called off, one that is not believed where it says it is, until
+    /// it is again, nor one that nothing tells yet what it would meet (see
+    /// [`ReleaseStep::stays`]).
     /// See ADR-103.
     fn grow_release(
         &mut self,
@@ -1526,7 +1580,7 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
-        if step.unsure || self.calling_back.contains_key(&step.robot) {
+        if step.stays {
             return None;
         }
         let world = self.world.as_ref()?;
@@ -1986,7 +2040,10 @@ impl FleetCore {
         sent: RouteSent,
     ) {
         let hash = sent.hash(&route);
-        self.unheard_ways.remove(&robot_id);
+        let kept = self.unheard_ways.remove(&robot_id);
+        let same =
+            |way: &UnheardWay| way.task == task && way.attempt == attempt && way.route == route;
+        let behind = kept.filter(same).and_then(|way| way.behind);
         match self.world.as_ref() {
             Some(world) => self.route_known.insert(robot_id, world.knows(&route)),
             None => self.route_known.remove(&robot_id),
@@ -1999,6 +2056,7 @@ impl FleetCore {
                 from: from.into().map(|(x, y)| [x, y]),
                 past_first: false,
                 heard: true,
+                behind,
                 attempt,
                 sent,
                 hash,
@@ -2162,6 +2220,7 @@ impl FleetCore {
             let release = self.releases.get(&robot_id);
             let way = UnheardWay {
                 task: head.task,
+                behind: head.behind.clone(),
                 route: route.clone(),
                 until: release.map_or(last, |release| release.until.min(last)),
                 attempt: head.attempt,
@@ -2251,4 +2310,4 @@ impl WaitKind {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

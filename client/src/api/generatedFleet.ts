@@ -1105,6 +1105,19 @@ export interface components {
             /** @description Why. */
             reason: components["schemas"]["CancelRefusalReason"];
         };
+        /** @description What a cancelled order that has not ended yet waits for. */
+        CancelWaitsFor: {
+            /**
+             * @description What it was cancelled for: `upstream_cancel` · `operator_cancel` ·
+             *     `deadline_exceeded` · `solution_stop` · `world_swap`.
+             */
+            cause: string;
+            /**
+             * @description The robots whose word it waits for. Empty for the moment after a restart in which
+             *     none is known.
+             */
+            robot_ids: string[];
+        };
         /**
          * @description Whether a robot carries a payload now, as the fleet judges it.
          * @enum {string}
@@ -2093,7 +2106,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -2325,6 +2338,7 @@ export interface components {
              */
             cancel_kind?: string | null;
             cancel_refusal?: null | components["schemas"]["CancelRefused"];
+            cancel_waits_for?: null | components["schemas"]["CancelWaitsFor"];
             /** @description Drop-off location id: where the order takes its payload now. */
             destination: string;
             /**
@@ -5481,7 +5495,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The fleet loop is not running */
+            /** @description The fleet loop is not running, or the robot's session did not take the release: nothing changed */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -45,6 +45,8 @@ pub const UNDER_WAY: &str = "under_way";
 /// Nothing holds the robot that a person releases: no tripped circuit breaker, no
 /// place in doubt until a person has seen to it, no stop for moving with no order.
 pub const BREAKER_NOT_TRIPPED: &str = "fleet.breaker_not_tripped";
+/// The robot's session did not take a person's release, and nothing changed.
+pub const RELEASE_NOT_TAKEN: &str = "fleet.release_not_taken";
 /// No left-open alarm stands against the door.
 pub const DOOR_NOT_LEFT_OPEN: &str = "fleet.door_not_left_open";
 /// No world swap is reserved, so there is none to withdraw.
@@ -95,6 +97,7 @@ pub const ALL: &[&str] = &[
     HELD,
     UNDER_WAY,
     BREAKER_NOT_TRIPPED,
+    RELEASE_NOT_TAKEN,
     DOOR_NOT_LEFT_OPEN,
     NO_WORLD_SWAP_RESERVED,
     ORDER_NOT_UNREADABLE,

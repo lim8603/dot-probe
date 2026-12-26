@@ -6,17 +6,20 @@
 //! the payload put on it, and an order ended before that would say the payload is where it
 //! no longer is. See ADR-034 and ADR-035.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet, HeldOutcome, Hold,
-    Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement, PayloadPlace,
-    RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, stands_still,
+    AlarmCode, CancelKind, EndReason, Ending, FleetCore, HOLD_RESEND_EVERY_MS, HashSet,
+    HeldOutcome, Hold, Interrupt, InterruptIntent, Mission, MissionId, OrderId, PayloadJudgement,
+    PayloadPlace, RobotInput, RobotTaskEvent, Task, TaskId, TaskState, capability, order_alarm,
+    stands_still,
 };
+use crate::order_manager::OrderRecord;
 use crate::place_check::PlaceMotion;
+use crate::wire::CancelWaitsFor;
 
 /// A mission the fleet took away while a robot may have had some of it. Its order stays
 /// open and nothing more of it goes out.
@@ -341,6 +344,24 @@ impl FleetCore {
         !live.is_empty() && live.iter().all(|m| self.withdrawn.contains_key(m))
     }
 
+    /// What `record`'s order waits for where it was cancelled and has not ended: the robots
+    /// that may still have some of it. `None` for any other.
+    #[must_use]
+    pub fn cancel_waits_for(&self, record: &OrderRecord) -> Option<CancelWaitsFor> {
+        if record.order().state().is_terminal() || !self.all_withdrawn(record.missions()) {
+            return None;
+        }
+        let missions = record.missions().iter();
+        let withdrawn: Vec<&Withdrawn> = missions.filter_map(|m| self.withdrawn.get(m)).collect();
+        let cause = serde_json::to_value(withdrawn.first()?.cause).unwrap_or_default();
+        let robots = withdrawn.iter().flat_map(|w| w.out.values());
+        let robots: BTreeSet<Uuid> = robots.map(|out| out.robot).collect();
+        Some(CancelWaitsFor {
+            cause: cause.as_str().unwrap_or_default().to_owned(),
+            robot_ids: robots.into_iter().collect(),
+        })
+    }
+
     /// Whether every task of `mission` is done, none of them cancelled.
     pub(super) fn is_done(mission: &Mission) -> bool {
         let mut tasks = mission.dag().tasks().iter();
@@ -504,7 +525,7 @@ impl FleetCore {
         let now = self.clock.sim_time_ms();
         let for_ms = |since: u64| now.saturating_sub(since);
         let input = inputs.iter().find(|i| i.robot_id == out.robot);
-        if self.never_says(out.robot, input) {
+        if self.is_gone(out.robot, input) {
             return Heard::NeverMore;
         }
         let Some(input) = input.filter(|i| i.heard && !i.silent) else {
@@ -530,16 +551,6 @@ impl FleetCore {
         } else {
             Heard::Nothing
         }
-    }
-
-    /// Whether nothing more will be heard of `robot`, as `input` has it: people took it off
-    /// the roster, or it was not heard since a restart and no roster names it.
-    fn never_says(&self, robot: Uuid, input: Option<&RobotInput>) -> bool {
-        let now = self.clock.sim_time_ms();
-        let awaited_since = self.unheard_since_restart.get(&robot).copied();
-        let past_the_wait = |since: u64| now.saturating_sub(since) >= self.claim_window_ms;
-        let unlisted = input.is_none() && awaited_since.flatten().is_some_and(past_the_wait);
-        self.is_gone(robot, input) || unlisted
     }
 
     /// The upstream withdraws, for `cause`, an order of which some of `missions` are held
@@ -634,7 +645,7 @@ impl FleetCore {
         // have, its answer lost.
         if robot.is_nil() {
             let has_it = |i: &RobotInput| {
-                i.said_on().is_some_and(of_it) && !self.never_says(i.robot_id, Some(i))
+                i.said_on().is_some_and(of_it) && !self.is_gone(i.robot_id, Some(i))
             };
             return if inputs.iter().any(has_it) {
                 Heard::OnIt
@@ -643,7 +654,7 @@ impl FleetCore {
             };
         }
         let input = inputs.iter().find(|i| i.robot_id == robot);
-        if self.never_says(robot, input) {
+        if self.is_gone(robot, input) {
             return Heard::NeverMore;
         }
         let Some(input) = input.filter(|i| i.heard && !i.silent && !i.settling) else {
@@ -696,6 +707,11 @@ impl FleetCore {
         if let Some(held) = self.hold_order(&missions, cause, outcome) {
             held
         } else if overdue {
+            // One that ends in the very tick it is taken away in had no alarm stand for it.
+            let standing = AlarmCode::new(order_alarm::DEADLINE_CODE);
+            if self.alarms.get(&standing, &order.to_string()).is_none() {
+                self.note_overdue(order, &external_id);
+            }
             self.end_overdue(order, &external_id, missions, place)
         } else {
             self.end_cancelled(order, &external_id, missions, cause, place)

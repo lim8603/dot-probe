@@ -693,7 +693,14 @@ export default function RobotInstancePanel({
         </Box>
       </CrudEditFormDialog>
 
-      <CrudConfirmDeleteDialog edit={edit} targetName={(row) => row.serial_number} />
+      <CrudConfirmDeleteDialog
+        edit={edit}
+        targetName={(row) => row.serial_number}
+        // Deleting takes the robot out of the running fleet too, as taking it off the solution does.
+        warning={(row) =>
+          placementsOf(row).some((p) => p.lifecycle === 'live') ? t('robots.instances.deleteAssigned') : undefined
+        }
+      />
 
       {countersOf && (
         <RobotCountersDialog key={countersOf.id} robot={countersOf} onClose={() => setCountersOf(null)} />

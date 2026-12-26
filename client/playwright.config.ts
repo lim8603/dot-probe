@@ -77,7 +77,9 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: {
     baseURL: E2E_BASE_URL,
-    trace: 'on-first-retry',
+    // Kept of a failure only. A spec that fails once in many runs leaves nothing else to tell a
+    // request that was not answered from a press that did not land.
+    trace: { mode: 'retain-on-failure', screenshots: false },
   },
   // Login happens once in the setup project; specs start from the stored session. Then seed
   // guarantees fixed demo data, so read-only specs and visual checks do not rely on dev data that

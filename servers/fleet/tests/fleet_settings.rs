@@ -733,6 +733,8 @@ async fn a_saved_change_is_applied_by_the_next_run() {
 
     the_restore_waits_for_a_change_and_settles(&ledger, &dir).await;
     a_restart_goes_by_the_saved_limits(&ledger, &dir).await;
+    a_change_in_part_keeps_what_another_run_saved(&ledger, &dir).await;
+    an_unread_offline_threshold_is_read_again(&url).await;
 
     let _ = std::fs::remove_dir_all(&dir);
     // The other suites' fleets would read them back.
@@ -1019,6 +1021,87 @@ async fn a_restart_goes_by_the_saved_limits(ledger: &Ledger, dir: &Path) {
         (None, 200),
         "to follow the robots is a choice kept over the host's number"
     );
+}
+
+/// A fleet that has not read what another run saved, as before its restore or where that could
+/// not read it, takes a change of some of the values: the saved ones it leaves out stay
+/// saved, and the fleet goes by them from then on.
+async fn a_change_in_part_keeps_what_another_run_saved(ledger: &Ledger, dir: &Path) {
+    use probe_fleet_server::network_config::StoredNetwork;
+    let comms = StoredComms {
+        offline_after_secs: 25,
+        danger_after_mins: 15,
+        restart_claim_secs: Some(600),
+        new_place_wait_secs: Some(90),
+    };
+    let network = StoredNetwork {
+        off_graph_size_factor: Some(2.0),
+        off_graph_tolerance_m: Some(2.5),
+        world_swap_park_limit_m: None,
+    };
+    let windows = StoredRetention {
+        ops_history_retention_days: 9,
+        rewind_retention_hours: 9,
+        order_retention_days: Some(400),
+    };
+    fleet_settings::save(ledger, fleet_settings::COMMS, &comms)
+        .await
+        .unwrap();
+    fleet_settings::save(ledger, fleet_settings::NETWORK, &network)
+        .await
+        .unwrap();
+    fleet_settings::save(ledger, fleet_settings::RETENTION, &windows)
+        .await
+        .unwrap();
+
+    let run = RunInfo::default();
+    let replay = ReplaySources {
+        retention: Some(RetentionConfig::load_or_init(&dir.join("part"), 30, 24)),
+        ..ReplaySources::default()
+    };
+    let port = serve_with(Intake::Ledger(ledger.clone()), run.clone(), replay).await;
+    for (path, json) in [
+        ("/config/comms", r#"{"offline_after_secs":20}"#),
+        ("/config/network", r#"{"world_swap_park_limit_m":40}"#),
+        (
+            "/config/retention",
+            r#"{"ops_history_retention_days":7,"rewind_retention_hours":6}"#,
+        ),
+    ] {
+        let admin = token_as("Administrator");
+        let (status, body) = request_at(port, path, "PUT", json, Some(&admin)).await;
+        assert_eq!(status, 200, "{path}: {body}");
+    }
+    let saved = fleet_settings::load(ledger, fleet_settings::COMMS).await;
+    let expected = StoredComms {
+        offline_after_secs: 20,
+        ..comms
+    };
+    assert_eq!(saved.unwrap(), Some(expected));
+    assert_eq!(run.comms.danger_after_mins(), 15, "it goes by them too");
+    assert_eq!(run.comms.new_place_wait_secs(), 90);
+    assert_eq!(run.comms.saved_restart_claim_secs(), Some(600));
+
+    let saved = fleet_settings::load(ledger, fleet_settings::NETWORK).await;
+    let expected = StoredNetwork {
+        world_swap_park_limit_m: Some(40.0),
+        ..network
+    };
+    assert_eq!(saved.unwrap(), Some(expected));
+    assert!((run.network_config.limits().off_graph_tolerance_m - 2.5).abs() < 1e-9);
+
+    let saved = fleet_settings::load::<StoredRetention>(ledger, fleet_settings::RETENTION).await;
+    assert_eq!(saved.unwrap().unwrap().order_retention_days, Some(400));
+    assert_eq!(run.order_retention.saved_days(), Some(400));
+}
+
+/// The comms thresholds that could not be read are asked for again: the run would judge by its
+/// own for as long as it lasts.
+async fn an_unread_offline_threshold_is_read_again(url: &str) {
+    let closed = Ledger::connect(url).await.unwrap();
+    closed.pool().close().await;
+    let comms = CommsConfig::default();
+    assert!(!fleet_settings::restore(&closed, &comms, None).await);
 }
 
 /// A restore runs after a change in flight, never between its save and its

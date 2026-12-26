@@ -274,6 +274,44 @@ test('solution create -> promote -> clone -> live switch + history', async ({ pa
   await clonePanel.getByRole('button', { name: '승격 실행', exact: true }).click();
   await expect(page.getByTestId('solution-lifecycle-chip')).toHaveText('라이브');
 
+  // ── A robot leaves a live solution only once a person says it is off the floor ──
+  await page.getByRole('tab', { name: '로봇 배정' }).click();
+  await detail.getByTestId('detail-edit').click();
+  const chip = detail.locator('.MuiChip-deletable', { hasText: SEED.robotSerial });
+  await chip.press('Delete');
+  await expect(chip).toHaveCount(0);
+  await detail.getByTestId('edit-toggle-save').click();
+  const removal = page.getByRole('dialog');
+  await expect(removal.getByTestId('remove-robots-names')).toHaveText(SEED.robotSerial);
+  await expect(removal.getByRole('button', { name: '빼고 저장' })).toBeDisabled();
+  // Closed without an answer, nothing is saved and the edit goes on.
+  await removal.getByRole('button', { name: '취소', exact: true }).click();
+  await expect(removal).toBeHidden();
+  await expect(detail.getByTestId('detail-editing')).toBeVisible();
+  await detail.getByTestId('edit-toggle-save').click();
+  await removal.getByRole('checkbox', { name: '위 로봇을 현장에서 치웠습니다' }).check();
+  await removal.getByRole('button', { name: '빼고 저장' }).click();
+  await expect(removal).toBeHidden();
+  await expect(detail.getByText('배정된 로봇이 없습니다')).toBeVisible();
+  // Adding one asks nothing.
+  await detail.getByTestId('detail-edit').click();
+  await detail.getByTestId('robot-assign-picker').getByRole('combobox').click();
+  await page.getByRole('option', { name: SEED.robotSerial, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await detail.getByRole('button', { name: '추가', exact: true }).click();
+  await detail.getByTestId('edit-toggle-save').click();
+  await expect(detail.getByTestId('edit-toggle-bar')).toHaveCount(0);
+  await expect(removal).toHaveCount(0);
+
+  // Deleting the robot itself takes it out of the live solution as well, so its dialog says the same.
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(SEED.robotModel);
+  await rowByName(page, SEED.robotModel).click();
+  await rowByName(page, SEED.robotSerial).getByRole('button', { name: '삭제' }).click();
+  await expect(removal.getByRole('alert')).toContainText('현장에서 치운 로봇만 지우세요');
+  await removal.getByRole('button', { name: '취소', exact: true }).click();
+  await page.goBack();
+
   // History tab: the promotion record (audit timeline).
   await page.getByRole('tab', { name: '실행 이력' }).click();
   await expect(page.getByText('승격 (라이브 전환)')).toBeVisible();

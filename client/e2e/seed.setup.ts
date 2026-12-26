@@ -105,11 +105,11 @@ type InstallRow = Record<string, unknown> & { id: string; host_name: string; con
  * runs at the old address, with a token it refuses, and that refusal starts a token refresh in the
  * middle of a spec. This runs on every seed, ahead of everything else.
  *
- * Only the console address moves; the row goes back as it was otherwise, and a missing
- * `service_url` would clear it. Registering the host name again through the stand-in producer
- * would also move its service address to this server's stand-in fleet, and the server counts
- * installs at one service address as one fleet: a running demo there refuses every other live
- * solution a spec starts on the stand-in.
+ * A stand-in install is registered again under its host name, which moves its service address too, to
+ * the port this server's stand-in for that host listens on. A running solution left at the port of an
+ * earlier server would have every master-data save try it, and wait on whatever program holds that port
+ * now. Of any other install only the console address moves; the row goes back as it was otherwise, and a
+ * missing `service_url` would clear it.
  */
 async function repointFleets(api: Awaited<ReturnType<typeof playwrightRequest.newContext>>, token: string) {
   const auth = { headers: { Authorization: `Bearer ${token}` } };
@@ -125,7 +125,7 @@ async function repointFleets(api: Awaited<ReturnType<typeof playwrightRequest.ne
     expect(res.ok(), `list stand-in fleet installs (${res.status()}): ${await res.text()}`).toBeTruthy();
     const items = ((await res.json()) as { items?: InstallRow[] }).items ?? [];
     for (const item of items) {
-      if (item.host_name.startsWith(STAND_IN_PREFIX) && item.console_url !== FLEET_WS_URL) stale.set(item.id, item);
+      if (item.host_name.startsWith(STAND_IN_PREFIX)) stale.set(item.id, item);
     }
     if (items.length < pageSize) break;
   }
@@ -151,6 +151,10 @@ async function repointFleets(api: Awaited<ReturnType<typeof playwrightRequest.ne
     if (row.console_url !== FLEET_WS_URL) stale.set(id, row);
   }
   for (const row of stale.values()) {
+    if (row.host_name.startsWith(STAND_IN_PREFIX)) {
+      await standInFleetInstall(api, auth, row.host_name);
+      continue;
+    }
     const put = await api.put(`/api/v1/sw-instances/${row.id}`, { ...auth, data: { ...row, console_url: FLEET_WS_URL } });
     expect(put.ok(), `repoint ${String(row.host_name)} (${put.status()}): ${await put.text()}`).toBeTruthy();
   }

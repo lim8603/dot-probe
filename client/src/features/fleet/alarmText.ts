@@ -113,7 +113,23 @@ function stuckRobots(t: FleetT, params: Params): Params {
         });
     return `${robot} — ${why}`;
   });
-  return { ...params, stuck: words.join(', ') };
+  // The reasons hold commas of their own.
+  return { ...params, stuck: words.join(' · ') };
+}
+
+/**
+ * A stall behind robots that cannot be told to move, in words: where the robot stands (`at`, none
+ * when the fleet names no node or zone) and who is in its way (`in_way`). The others in the way are
+ * named only where there are some, so a single robot is not named twice.
+ */
+function stuckStall(t: FleetT, params: Params): Params {
+  if (!params?.stuck) return params;
+  const { nodes, zones, holders = '' } = params;
+  const stuck = stuckRobots(t, params)?.stuck ?? params.stuck;
+  const at = nodes ? t('alarm.stuckAt.nodes', { nodes }) : zones ? t('alarm.stuckAt.zones', { zones }) : '';
+  const others = holders.split(', ').length > params.stuck.split(', ').length;
+  const in_way = others ? t('alarm.inWay.some', { holders, stuck }) : t('alarm.inWay.all', { stuck });
+  return { ...params, at, in_way };
 }
 
 /**
@@ -170,13 +186,13 @@ const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Para
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
-  robot_drive_stalled: stuckRobots,
+  robot_drive_stalled: stuckStall,
   robot_settings_refused: settingNames,
   robot_settings_unsupported: settingNames,
 };
 
-/** A robot's id as the fleet writes it into a sentence value. */
-const ROBOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A robot's id as the fleet writes it into a sentence value, alone or with a reason: `<id> (silent)`. */
+const ROBOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=$| \()/i;
 
 /**
  * Robot ids among the values, as the robots' names: an id is not something a person reads. A key
@@ -193,7 +209,7 @@ function robotNames(params: Params, robotName: ((robotId: string) => string | nu
     if (!parts.some((part) => ROBOT_ID.test(part))) continue;
     out ??= { ...params };
     out[key] = parts
-      .map((part) => (ROBOT_ID.test(part) ? (robotName?.(part) ?? part.slice(0, 8)) : part))
+      .map((part) => part.replace(ROBOT_ID, (id) => robotName?.(id) ?? id.slice(0, 8)))
       .join(', ');
   }
   return out ?? params;

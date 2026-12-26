@@ -462,6 +462,9 @@ impl RouteRelease {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct UnheardWay {
     task: Uuid,
+    /// See [`RouteHead::behind`]. A row written without it says nothing of that link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    behind: Option<String>,
     route: Vec<String>,
     until: usize,
     #[serde(default)]
@@ -494,9 +497,11 @@ struct HeldForLedger {
 #[derive(Debug)]
 struct ReleaseStep {
     robot: Uuid,
-    /// The robot is not believed where it says it is: it is let no further than it was,
-    /// and asks for nothing.
-    unsure: bool,
+    /// The robot is let no further than it was, and asks for nothing: it is called back or
+    /// its drive is called off ([`FleetCore::cancel_out`]), it is not believed where it says
+    /// it is, or nothing tells yet what it would meet on its way (see
+    /// [`FleetCore::shadow_judges`]).
+    stays: bool,
     held: Vec<String>,
     window: usize,
     /// Whether the window reaches past a row of nodes the robot may not stand
@@ -652,6 +657,11 @@ struct RouteHead {
     /// that says what route it holds is read by that instead (see
     /// [`Self::is_the_robots`]).
     heard: bool,
+    /// The start node of the link the robot stood on as it was sent, where it drives that
+    /// link to the route's first node and the route does not hold it: what the robot is
+    /// sent names no link it did not come along whole. Its place shows that link as long
+    /// as the fleet knows it, and this does once the fleet does not.
+    behind: Option<String>,
     /// The try of the task the route was sent on.
     attempt: u32,
     /// What the route was sent with beside its nodes.
@@ -2280,6 +2290,9 @@ pub struct FleetCore {
     /// Since when (sim ms) each robot's key has been on automatic, as the fleet
     /// has seen it.
     automatic_since: HashMap<Uuid, u64>,
+    /// When (sim ms) a person last let go of each robot at the console, while that is short
+    /// of [`REJOIN_AFTER_AUTO_MS`] ago.
+    released_at: HashMap<Uuid, u64>,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).
     off_graph_default_m: f64,
     /// See [`set_off_graph_tolerance`](Self::set_off_graph_tolerance).

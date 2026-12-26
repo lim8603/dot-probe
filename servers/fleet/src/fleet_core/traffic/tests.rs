@@ -161,6 +161,37 @@ fn unheard_way_scene() -> (FleetCore, Uuid, RobotInput) {
     (core, robot, at)
 }
 
+/// A robot whose drive is called off, to send it round, to give way, to take the work back or
+/// for a link switched off, is let no further meanwhile: it would hold nodes others wait for,
+/// and drive farther than it is to. A pause traffic held it under ends all the same, for it
+/// answers the cancel only once a turn it was stopped in is done.
+#[test]
+fn a_robot_whose_drive_is_called_off_is_let_no_further() {
+    for by in 0..5 {
+        let (mut core, robot, at) = unheard_way_scene();
+        let task = core.route_heads[&robot].task;
+        core.releases.get_mut(&robot).expect("a release").until = 1;
+        match by {
+            0 => {}
+            1 => drop(core.reroute_cancels.insert(task, BTreeSet::new())),
+            2 => {
+                let to = super::super::GiveWay {
+                    node: "N0".to_owned(),
+                    off: BTreeSet::new(),
+                };
+                core.yield_cancels.insert(task, to);
+            }
+            3 => drop(core.take_backs.insert(task, robot)),
+            _ => drop(core.switched_off_cancels.insert(task)),
+        }
+        core.paused.insert(robot);
+        let verdicts = core.gate_traffic(&[at]);
+        assert_eq!(released(&verdicts, robot).is_empty(), by > 0, "{by}");
+        let resumed = |i: &InterruptIntent| i.robot_id == robot && i.interrupt == Interrupt::Resume;
+        assert!(verdicts.iter().any(resumed), "{by}: {verdicts:?}");
+    }
+}
+
 /// Whether the robot of `at` holds `N4`.
 fn holds_n4(core: &mut FleetCore, at: &RobotInput) -> bool {
     let inputs = std::slice::from_ref(at);
@@ -979,6 +1010,62 @@ fn a_zone_on_the_way_kept_for_a_robot_not_heard_from_is_not_given_to_another() {
         released(&verdicts, other).is_empty(),
         "not let into the zone on the way kept: {verdicts:?}"
     );
+}
+
+/// A robot that never said where it is may stand at any node of the way it was let drive, or
+/// at the one node of a way that has no link to read: the zone that node lies in is not given
+/// to another robot, with its work out or ended.
+#[test]
+fn a_zone_around_the_one_node_of_a_way_is_not_given_to_another() {
+    for ended in [false, true] {
+        let (mut core, other, crossing) = line_crossed_in_a_zone();
+        let (gone, task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, gone, task, vec!["N7".to_owned()], 0);
+        let mut at = releasing(gone, 5.5, 0, task);
+        at.localized = false;
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        if ended {
+            core.clear_route(gone);
+            assert!(core.unheard_ways.contains_key(&gone));
+        }
+
+        let verdicts = core.gate_traffic(&[at, crossing]);
+        assert!(
+            released(&verdicts, other).is_empty(),
+            "ended: {ended}, let into the zone: {verdicts:?}"
+        );
+    }
+}
+
+/// A robot that is not believed where it says it is, and moves there, may yet drive the rest
+/// of the link it says it is on, with a route elsewhere or none: a zone that link enters is
+/// not given to another robot. Once it stands there, short of the zone, the zone is free.
+#[test]
+fn a_zone_ahead_of_where_an_unbelieved_robot_says_it_moves_is_not_given_to_another() {
+    for routed in [false, true] {
+        let (mut core, other, crossing) = line_crossed_in_a_zone();
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut moving = releasing(robot, 0.0, 1, task);
+        if routed {
+            hold_release(&mut core, robot, task, line_route(3), 2);
+        } else {
+            moving.reported_executing = None;
+            moving.release = None;
+        }
+        moving.localized = false;
+        moving.last_place = Some((0.0, 0.0));
+        moving.placing.unsure = Some((6.4, 0.0));
+        moving.drive.speed = 1.0;
+
+        let verdicts = core.gate_traffic(&[moving.clone(), crossing.clone()]);
+        assert!(
+            released(&verdicts, other).is_empty(),
+            "routed: {routed}, let into the zone: {verdicts:?}"
+        );
+        moving.drive.speed = 0.0;
+        let verdicts = core.gate_traffic(&[moving, crossing]);
+        assert_eq!(released(&verdicts, other), [(1, 1)], "routed: {routed}");
+    }
 }
 
 /// A robot with no route still moving on a link, as one whose task was
@@ -2394,7 +2481,7 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
     let turn = |robot: Uuid, zones: &[&str]| {
         TrafficTurn::Release(ReleaseStep {
             robot,
-            unsure: false,
+            stays: false,
             held: Vec::new(),
             window: 3,
             row: false,
@@ -2441,7 +2528,11 @@ fn a_turn_at_a_zone_outlives_the_zones_behind_it() {
 /// A robot standing on the link `A` → `B`, off every node and facing `B`, that
 /// joins links or not, and another standing at `other_at`, out of service:
 /// `A` → `B` → `C`, and `D` → `B`, with `zones`.
-fn mid_link(joins: bool, other_at: (f64, f64), zones: Vec<Zone>) -> (FleetCore, [RobotInput; 2]) {
+pub(in super::super) fn mid_link(
+    joins: bool,
+    other_at: (f64, f64),
+    zones: Vec<Zone>,
+) -> (FleetCore, [RobotInput; 2]) {
     let graph = RouteGraph::from_nodes_and_links(
         vec![
             node("A", 0.0, 0.0),
@@ -2471,6 +2562,34 @@ fn mid_link(joins: bool, other_at: (f64, f64), zones: Vec<Zone>) -> (FleetCore, 
         &[],
     );
     (core, [on_link, other])
+}
+
+/// A robot is at a node that was switched off under it all the same: it stands there and not
+/// on a link, and turning there it faces along none of the links drawn. So is one not
+/// believed at the node it says it is at.
+#[test]
+fn a_robot_at_a_switched_off_node_stands_at_it() {
+    for off in [false, true] {
+        let mut core = core_with_world();
+        if off {
+            core.set_overrides(Overrides::from_wire([("node", "M", false)]));
+        }
+        let robot = Uuid::new_v4();
+        let mut at = input(robot, 10.0, 0.0, true);
+        assert!(!core.only_stands_on_a_link(&at), "switched off: {off}");
+        let stood_on = core.nodes_stood_on(std::slice::from_ref(&at));
+        assert!(stood_on.contains("M"), "switched off: {off}");
+        let world = core.world.as_ref().expect("a world");
+        assert!(!world.turning_on_a_node(&at), "switched off: {off}");
+        at.theta = 2.0;
+        assert!(world.turning_on_a_node(&at), "switched off: {off}");
+
+        at.localized = false;
+        at.last_place = Some((0.0, 0.0));
+        at.placing.unsure = Some((10.0, 0.0));
+        let stood_on = core.nodes_stood_on(&[at]);
+        assert!(stood_on.contains("A") && stood_on.contains("M"), "{off}");
+    }
 }
 
 /// Work for a robot standing on a link goes out only once the zones on the way

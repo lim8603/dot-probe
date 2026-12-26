@@ -277,3 +277,23 @@ async fn a_withdrawal_carried_out_with_an_overdue_order_does_not_end_its_hold_af
     assert_eq!(bench.held().len(), 1);
     assert_eq!(bench.state_of("T-1"), Some(HostOrderState::Processing));
 }
+
+/// People took a robot off the floor and the roster while the fleet was down, with work on it
+/// that the upstream withdraws only once the next fleet serves. Nothing will be heard of that
+/// robot, and the order ends all the same.
+#[tokio::test(start_paused = true)]
+async fn an_order_withdrawn_late_ends_whose_robot_left_while_the_fleet_was_down() {
+    let log = Log::new();
+    let robot: Arc<dyn BenchRobot> = Arc::new(of_a_maker(&log));
+    let mut bench = on_the_way(&robot, log).await;
+    bench.cut_fleet();
+    // Its work alone says that the fleet has to do with it.
+    bench.ledger.forget(robot.id(), "unheard_way");
+    bench.robots.clear();
+    bench.may_give_up = true;
+    bench.start_fleet().await;
+    bench.pass(Duration::from_secs(2)).await;
+    bench.withdraw("T-1");
+    let ended = |b: &Bench| b.state_of("T-1") == Some(HostOrderState::Cancelled);
+    bench.until(Duration::from_secs(10), "it ends", ended).await;
+}

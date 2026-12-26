@@ -743,6 +743,7 @@
         "seedAllOrNone": "x、y、朝向须全部填写或全部留空"
       },
       "unplaced": "未分配",
+      "deleteAssigned": "该机器人已分配给在线解决方案 — 仅在其移出现场后才可删除。被删除的机器人一旦失联，管控即视其位置为空，并派其他机器人前往。其正在执行的订单需另行取消，占用的路径才会释放。",
       "morePlacements": "另 {{count}} 处",
       "noSoftware": "未安装软件",
       "softwareLink": "在软件页面管理",
@@ -1890,7 +1891,15 @@
       "addTitle": "添加分配",
       "listTitle": "分配记录",
       "pickPlaceholder": "选择机器人",
-      "empty": "尚未分配机器人"
+      "empty": "尚未分配机器人",
+      "remove": {
+        "title": "从机器人分配中移除",
+        "place": "被移除的机器人一旦失联，管控即视其位置为空，并派其他机器人前往。",
+        "orders": "其正在执行的订单需另行取消，占用的路径才会释放。",
+        "check": "上述机器人已移出现场",
+        "checkFirst": "请先确认机器人已移出现场",
+        "submit": "移除并保存"
+      }
     },
     "policies": {
       "groups": {

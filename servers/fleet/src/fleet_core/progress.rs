@@ -338,12 +338,7 @@ impl FleetCore {
                 // A leg it finished earlier, or the mission id alone, says
                 // nothing of the task now out.
                 let of_mission = |task: &Uuid| self.mission_of_task(*task) == Some(*mission_id);
-                let ended = |event: &RobotTaskEvent| {
-                    matches!(
-                        event,
-                        RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
-                    ) && out.contains(&event.task_id())
-                };
+                let ended = |event: &RobotTaskEvent| ends_one_of(event, &out);
                 let knows = input.reported_executing.iter().any(of_mission)
                     || input.reported_completed.iter().any(|t| out.contains(t))
                     || input.task_events.iter().any(ended);
@@ -442,8 +437,10 @@ impl FleetCore {
                 }
                 continue;
             }
+            // As with an order's work, a word of how it ended is no silence about it.
             if input.reported_executing == Some(task)
                 || input.reported_completed.contains(&task)
+                || input.task_events.iter().any(|e| ends_one_of(e, &[task]))
                 || self.may_work_unsaid(input)
             {
                 continue;
@@ -495,7 +492,8 @@ impl FleetCore {
     /// the other half of taking a robot's report back (ADR-051). The same live
     /// task, or none: nothing to do. Work that ended: the robot is told to stop,
     /// once, and one heard keeping it past [`ENDED_TASK_GRACE_MS`] is for a
-    /// person. A task the fleet does not hold, or one pinned to another robot:
+    /// person, unless it drives out the link it was on
+    /// ([`Self::names_as_it_drives_out`]). A task the fleet does not hold, or one pinned to another robot:
     /// a person's (`robot_task_mismatch`); the robot stays out of assignment
     /// while it reports a task.
     ///
@@ -547,7 +545,10 @@ impl FleetCore {
                     let since = told.since;
                     let grace = self.stop_grace_ms(robot_id, task);
                     match since {
-                        Some(since) if now_ms.saturating_sub(since) > grace => {
+                        Some(since)
+                            if now_ms.saturating_sub(since) > grace
+                                && !self.names_as_it_drives_out(robot_id, task) =>
+                        {
                             (Some("ended_kept"), None)
                         }
                         _ => (None, None),
@@ -1118,6 +1119,14 @@ pub(super) fn sends_routeless_move_again(input: &RobotInput, task: Uuid) -> bool
         && input.reported_executing == Some(task)
         && input.release.is_some()
         && drives_by_release(input)
+}
+
+/// Whether `event` says how one of `tasks` ended.
+fn ends_one_of(event: &RobotTaskEvent, tasks: &[Uuid]) -> bool {
+    matches!(
+        event,
+        RobotTaskEvent::TaskCompleted { .. } | RobotTaskEvent::TaskFailed { .. }
+    ) && tasks.contains(&event.task_id())
 }
 
 #[cfg(test)]

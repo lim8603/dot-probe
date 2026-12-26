@@ -968,16 +968,22 @@ impl FleetCore {
                 interrupts.extend(waits);
                 continue;
             }
-            self.note_order_event(
-                order_id,
-                order_alarm::DEADLINE_CODE,
-                order_alarm::DEADLINE_GRADE,
-                format!("Order {external_id} passed its payload exposure deadline"),
-                alarm_params([("order", external_id.clone())]),
-            );
+            self.note_overdue(order_id, &external_id);
             interrupts.extend(self.end_overdue(order_id, &external_id, missions, None));
         }
         interrupts
+    }
+
+    /// Notes on the timeline that an order passed its deadline: for one that ends at once,
+    /// with no alarm that stands.
+    pub(super) fn note_overdue(&mut self, order_id: OrderId, external_id: &str) {
+        self.note_order_event(
+            order_id,
+            order_alarm::DEADLINE_CODE,
+            order_alarm::DEADLINE_GRADE,
+            format!("Order {external_id} passed its payload exposure deadline"),
+            alarm_params([("order", external_id.to_owned())]),
+        );
     }
 
     /// End an order as overdue, its missions with it, and tell the upstream, with its

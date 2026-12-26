@@ -21,6 +21,8 @@ import reducer, {
   rewindExited,
   isRewinding,
   mergedFeed,
+  notHeld,
+  OLDER_LIMIT,
   rewindFrame,
   rewindLoadStarted,
   rewindModeSet,
@@ -286,6 +288,57 @@ describe('fleet slice — unified timeline', () => {
     expect(state.timeline).toHaveLength(TIMELINE_LIMIT);
     // The newest events remain.
     expect(state.timeline[0].kind).toBe('E39-9');
+  });
+
+  /** `count` events, one per frame, `E<from>` first. */
+  function fed(state: FleetState, from: number, count: number): FleetState {
+    let next = state;
+    for (let n = from; n < from + count; n += 1) next = reducer(next, fleetUpdateReceived(frameWith([event(`E${n}`, 'Robot', n)], n)));
+    return next;
+  }
+  const feed = (state: FleetState) => mergedFeed(state.timeline, state.opsMore.older, null).map((e) => e.kind);
+
+  it('events past the cap stay on the list, so none is missing between it and the pages before', () => {
+    const page = { rows: [event('Before', 'Alarm', 1)], nextCursor: 42, first: true };
+    const state = fed(reducer(initialState(), opsMorePageLoaded(page)), 100, TIMELINE_LIMIT + 50);
+    const kinds = Array.from({ length: TIMELINE_LIMIT + 50 }, (_, i) => `E${100 + i}`).reverse();
+    expect(feed(state)).toEqual([...kinds, 'Before']);
+    expect(state.opsMore).toMatchObject({ nextCursor: 42, exhausted: false });
+  });
+
+  it('an event a page brought before its frame came is still listed once past the cap', () => {
+    const page = { rows: [event('E100', 'Robot', 100)], nextCursor: null, first: true };
+    const state = fed(reducer(initialState(), opsMorePageLoaded(page)), 100, TIMELINE_LIMIT + 10);
+    expect(feed(state).filter((kind) => kind === 'E100')).toHaveLength(1);
+  });
+
+  it('the list of a long connection is bounded, and what it lets go of is there to pull again', () => {
+    const page = { rows: [event('Before', 'Alarm', 1)], nextCursor: null, first: true };
+    const count = TIMELINE_LIMIT + OLDER_LIMIT * 3;
+    const state = fed(reducer(initialState(), opsMorePageLoaded(page)), 100, count);
+    const kinds = feed(state);
+    expect(kinds.length).toBeLessThan(TIMELINE_LIMIT + OLDER_LIMIT * 1.5);
+    expect(kinds).toEqual(Array.from({ length: kinds.length }, (_, i) => `E${100 + count - 1 - i}`));
+    // No cursor points at where the list now ends, so paging starts over from the newest page.
+    expect(state.opsMore).toMatchObject({ nextCursor: null, exhausted: false });
+  });
+
+  it('keeps as many as a person pulled, and lets none go while a page is on its way', () => {
+    const pulled = Array.from({ length: OLDER_LIMIT * 2 }, (_, i) => event(`P${i}`, 'Alarm', OLDER_LIMIT * 2 - i));
+    let state = reducer(initialState(), opsMorePageLoaded({ rows: pulled, nextCursor: 42 }));
+    state = fed(state, 10_000, TIMELINE_LIMIT + 10);
+    expect(state.opsMore.older).toHaveLength(OLDER_LIMIT * 2 + 10);
+    expect(state.opsMore.nextCursor).toBe(42);
+    // A page read from the cursor of before would otherwise leave out the rows let go of meanwhile.
+    state = fed(reducer(state, opsMoreLoading()), 20_000, OLDER_LIMIT * 2);
+    expect(state.opsMore.older).toHaveLength(OLDER_LIMIT * 4 + 10);
+    expect(state.opsMore.nextCursor).toBe(42);
+  });
+
+  it('tells the rows of a page the feed does not hold yet', () => {
+    const [a, b, c] = ['A', 'B', 'C'].map((kind, i) => event(kind, 'Alarm', i));
+    expect(notHeld([a, b, c], [a], [b])).toEqual([c]);
+    expect(notHeld([a, b], [a], [b])).toEqual([]);
   });
 
   it('the alarm badge counts only the alarm lane and clears when the alarm chip opens', () => {

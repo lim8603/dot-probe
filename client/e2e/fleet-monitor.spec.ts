@@ -344,6 +344,73 @@ test('monitor view - "load more" pulls earlier records from the server', async (
   await expect(more).toHaveCount(0);
 });
 
+test('monitor view - a connection with more events than the list holds leaves none out of reach', async ({ page }) => {
+  const start = Date.now();
+  const COUNT = 1000;
+  const at = (n: number) => ({ sim_ms: 10_000 + n, wall_ms: start + n });
+  // The fleet's own list, by row id: one record of before, then every event of the connection.
+  let ids = 1;
+  const row = (id: number) => ({
+    id,
+    ...at(id),
+    kind: 'AlarmRaised',
+    category: 'Alarm',
+    grade: 'Warning',
+    robot_id: null,
+    detail: `EVENT ${id}.`,
+  });
+  const asked: string[] = [];
+  await page.route('**/timeline/list**', (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const query = new URL(route.request().url()).searchParams;
+    asked.push(query.get('cursor') ?? 'newest');
+    const limit = Number(query.get('limit'));
+    const top = query.has('cursor') ? Number(query.get('cursor')) - 1 : ids;
+    const rows = Array.from({ length: Math.min(limit, top) }, (_, i) => row(top - i));
+    const body = { window_from_ms: 0, window_to_ms: 1, rows, next_cursor: rows.length === limit ? rows[limit - 1].id : null };
+    return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  let say: ((text: string) => void) | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    say = (text) => ws.send(text);
+    ws.send(frame({ wall_time_ms: start, events: [] }));
+  });
+  await page.goto('/fleet');
+  const opsPanel = page.getByRole('region', { name: ko.ops.title });
+  await expect(opsPanel.getByText('EVENT 1.')).toBeVisible();
+  const more = opsPanel.locator('[data-ops-load-more]');
+  await expect(more).toHaveCount(0);
+
+  ids = COUNT;
+  for (let from = 2; from <= COUNT; from += 100) {
+    const events = Array.from({ length: Math.min(100, COUNT - from + 1) }, (_, i) => {
+      const e = row(from + i);
+      return { ...e, sim_time_ms: e.sim_ms, severity: e.grade, mission_id: null, order_id: null };
+    });
+    say!(frame({ wall_time_ms: start + from, events }));
+  }
+  await expect(opsPanel.getByText(`EVENT ${COUNT}.`)).toBeVisible();
+  // The oldest were let go of, and the list says there is more.
+  await expect(more).toBeVisible();
+  await expect(opsPanel.getByText('EVENT 1.')).toHaveCount(0);
+  asked.length = 0;
+
+  // One press reads past what is held; pressed on to the end, every event is there once.
+  await more.click();
+  await expect(more).toHaveText(ko.control.loadMore);
+  expect(asked[0]).toBe('newest');
+  expect(asked.length).toBeGreaterThan(1);
+  while ((await more.count()) > 0) {
+    const reads = asked.length;
+    await more.click();
+    await expect.poll(() => asked.length).toBeGreaterThan(reads);
+    await expect(opsPanel.getByText(ko.control.loadingMore)).toHaveCount(0);
+  }
+  const shown = await opsPanel.getByText(/EVENT \d+\./).allTextContents();
+  const listed = shown.map((text) => Number(/EVENT (\d+)\./.exec(text)![1]));
+  expect(listed).toEqual(Array.from({ length: COUNT }, (_, i) => COUNT - i));
+});
+
 test("monitor view - today's records from an earlier fleet run stay below this run's events", async ({ page }) => {
   // This run started at 20:22 and is 4.2 s in; an earlier run went on for five hours and ended at
   // 17:42, so its row's sim time is far larger than anything this run has.
@@ -3399,11 +3466,59 @@ test('monitor order tab - an order says its withdrawal was refused, why and when
   }
 });
 
+test('monitor order tab - a cancelled order that is still listed says what for and which robot it waits for', async ({ page }) => {
+  const { orders, missions } = ordersByPriority();
+  const waits = (cause: string, ...robots: Array<{ robot_id: string }>) => ({
+    cancel_waits_for: { cause, robot_ids: robots.map((r) => r.robot_id) },
+  });
+  const sent = (over: object) =>
+    frame({
+      missions,
+      orders: [
+        ...orders,
+        { ...order('105', 'Processing'), ...over },
+        { ...order('106', 'Processing'), ...waits('world_swap') },
+      ],
+    });
+  let say: ((text: string) => void) | null = null;
+  await page.routeWebSocket(WS_URL, (ws) => {
+    say = (text) => ws.send(text);
+    ws.send(sent({}));
+  });
+  await page.goto('/fleet');
+  const ops = page.getByRole('region', { name: ko.ops.title });
+  await ops.locator('[data-chip="order"]').click();
+  await ops.locator('[data-stat="assigned"]').click();
+  const line = (id: string) => ops.locator(`[data-order="${id}"] [data-cancel-waits]`);
+  const said = ko.orderList;
+  const cause = ko.held.causes;
+  await expect(line('106')).toHaveText(`${said.cancelling} · ${cause.world_swap} · ${said.cancelWaitsUnnamed}`);
+  await expect(line('105')).toHaveCount(0);
+  await expect(line('104')).toHaveCount(0);
+
+  // A row on screen follows the frames: cancelled, one robot's answer in, and the other's left.
+  const both = `${READY_ROBOT.serial_number}, ${FAULT_ROBOT.serial_number}`;
+  say!(sent(waits('operator_cancel', READY_ROBOT, FAULT_ROBOT)));
+  await expect(line('105')).toHaveText(
+    `${said.cancelling} · ${cause.operator_cancel} · ${said.cancelWaits.replace('{{robots}}', both)}`,
+  );
+  say!(sent(waits('operator_cancel', FAULT_ROBOT)));
+  await expect(line('105')).toHaveText(
+    `${said.cancelling} · ${cause.operator_cancel} · ${said.cancelWaits.replace('{{robots}}', FAULT_ROBOT.serial_number)}`,
+  );
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/cancel-waits.png` });
+});
+
 test('monitor order tab - the listed orders are exported in their order, with who set each priority', async ({ page }) => {
   const at = Date.UTC(2026, 11, 26, 5, 3);
   const { orders, missions } = ordersByPriority();
   const [first, ...rest] = orders;
-  const changed = { ...first, destination_changed_from: 'N-WH-S', cancel_refusal: { at_ms: at, reason: 'payload_aboard' } };
+  const changed = {
+    ...first,
+    destination_changed_from: 'N-WH-S',
+    cancel_refusal: { at_ms: at, reason: 'payload_aboard' },
+    cancel_waits_for: { cause: 'operator_cancel', robot_ids: [READY_ROBOT.robot_id] },
+  };
   await mockFleetSocket(page, frame({ missions, orders: [changed, ...rest] }));
   await page.goto('/fleet');
   const ops = page.getByRole('region', { name: ko.ops.title });
@@ -3434,10 +3549,14 @@ test('monitor order tab - the listed orders are exported in their order, with wh
     [
       ...[e.order, e.origin, e.destination, e.payload, ko.orderList.priority, e.prioritySetBy],
       ...[e.destinationBefore, ko.orderList.cancelRefused, e.cancelRefusedAt],
+      ...[ko.orderList.cancelling, e.cancelWaitsRobots],
     ].join(','),
-    line('103', '3', 'person', '', '', ''),
-    line('102', '2', 'waiting', '', '', ''),
-    line('101', '1', 'order', 'N-WH-S', ko.orderList.cancelRefusedWhy.payload_aboard, told),
+    line('103', '3', 'person', '', '', '', '', ''),
+    line('102', '2', 'waiting', '', '', '', '', ''),
+    line(
+      ...(['101', '1', 'order', 'N-WH-S', ko.orderList.cancelRefusedWhy.payload_aboard, told] as const),
+      ...[ko.held.causes.operator_cancel, READY_ROBOT.serial_number],
+    ),
   ]);
 });
 
@@ -4403,10 +4522,14 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
     parking_robots: [],
   };
   const withdrawn: string[] = [];
+  let refuses = true;
   // Fleet's surface only: a glob like `**/world**` would also catch the app's own `worldApi.ts` module.
   await page.route(fleetRoute('world(/withdraw)?$'), (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    if (request.method() === 'POST' && refuses) {
+      return route.fulfill({ status: 503, headers: CORS, contentType: 'application/json', body: '{"error":"not now"}' });
+    }
     if (request.method() === 'POST') {
       withdrawn.push(new URL(request.url()).pathname);
       world.reserved = false;
@@ -4430,8 +4553,18 @@ test('world swap - the band shows what it waits on, and withdrawing drops it', a
 
   // Its popup lies over the band until it is closed.
   await page.locator('[data-popup-head]').getByRole('button', { name: ko.popup.close }).click();
+  const question = page.getByRole('dialog');
   await band.locator('[data-world-withdraw]').click();
-  await page.getByRole('dialog').getByRole('button', { name: ko.world.withdraw }).click();
+  await question.getByRole('button', { name: ko.world.withdraw }).click();
+  await expect(question.getByRole('alert')).toBeVisible();
+  // Asked again, the question does not open with the refusal of the time before.
+  await question.getByRole('button', { name: ko.popup.close }).click();
+  await expect(question).toHaveCount(0);
+  await band.locator('[data-world-withdraw]').click();
+  await expect(question).toBeVisible();
+  await expect(question.getByRole('alert')).toHaveCount(0);
+  refuses = false;
+  await question.getByRole('button', { name: ko.world.withdraw }).click();
   await expect(band).toHaveCount(0);
   expect(withdrawn).toEqual(['/world/withdraw']);
 });

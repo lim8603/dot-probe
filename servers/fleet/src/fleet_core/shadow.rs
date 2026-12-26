@@ -43,7 +43,8 @@ impl<'a> Shadows<'a> {
     ///
     /// One that stands for `robot` counts by its body alone (see [`Self::stands_for`]).
     ///
-    /// None before the world's link stretch table is in.
+    /// None before the world's link stretch table is in, which says nothing: until then no
+    /// robot is let on (see [`FleetCore::shadow_judges`]).
     pub(super) fn near(&self, world: &WorldContext, robot: Uuid, way: &[Place]) -> Vec<Uuid> {
         let Some(mine) = self.places.get(&robot).filter(|_| world.shadow.ready()) else {
             return Vec::new();
@@ -182,6 +183,25 @@ impl FleetCore {
         }
     }
 
+    /// Whether it can be told what `input`'s robot would meet on its way: the world's link
+    /// stretch table for its outline is in (see [`ShadowTable::judges`]). Until then it is
+    /// let on nowhere, or it would be let across another as if that one were not there.
+    ///
+    /// [`ShadowTable::judges`]: crate::drive_shadow::ShadowTable::judges
+    pub(super) fn shadow_judges(&self, input: &RobotInput) -> bool {
+        let world = self.world.as_ref();
+        world.is_none_or(|world| world.shadow.judges(robot_outline(input).as_ref()))
+    }
+
+    /// Has what `robot` would meet worked out where it cannot be told: the first robot of a run
+    /// may be sent before traffic has asked for it.
+    pub(super) fn ask_for_its_shadow(&mut self, robot: Uuid, inputs: &[RobotInput]) {
+        let input = inputs.iter().find(|i| i.robot_id == robot);
+        if input.is_some_and(|input| !self.shadow_judges(input)) {
+            self.refresh_node_pairs(inputs);
+        }
+    }
+
     pub(super) fn shadows(&self) -> Shadows<'_> {
         Shadows::of(&self.robot_places, &self.shadow_held, &self.shadow_paused)
     }
@@ -219,11 +239,12 @@ impl FleetCore {
                 // driving that link as its route's first.
                 let from_the_link: Option<Vec<String>> = onto_first
                     .as_ref()
+                    .map(|on| on.link.0.as_str())
+                    .or_else(|| self.link_set_off_on(input).map(|(from, _)| from))
                     .zip(ahead.filter(|ahead| ahead.next == 0))
-                    .map(|(on, ahead)| {
-                        std::iter::once(&on.link.0)
-                            .chain(ahead.route)
-                            .cloned()
+                    .map(|(from, ahead)| {
+                        std::iter::once(from.to_owned())
+                            .chain(ahead.route.iter().cloned())
                             .collect()
                     });
                 let past = usize::from(from_the_link.is_some());

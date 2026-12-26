@@ -467,8 +467,12 @@ impl FleetCore {
     /// The first and the last node of the way a restart keeps for `input`'s robot, not heard
     /// since.
     fn ends_of_way_kept(&self, input: &RobotInput) -> Option<(String, String)> {
-        let way = self.way_let(input.robot_id).filter(|_| !input.heard)?;
-        Some((way.first()?.clone(), way.last()?.clone()))
+        if input.heard {
+            return None;
+        }
+        let mut way = self.way_let(input.robot_id);
+        let first = way.next()?;
+        Some((first.to_owned(), way.last().unwrap_or(first).to_owned()))
     }
 
     /// Whether the fleet holds nothing for `robot`: no work it has or may have, no move and

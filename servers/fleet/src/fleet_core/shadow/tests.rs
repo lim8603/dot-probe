@@ -1,8 +1,9 @@
 use super::super::Overrides;
 use super::super::tests::{
-    core_with_world, crossing, crossing_with, input, link, node, release_grew, sent_to,
-    standing_across, tick,
+    core_with_world, crossing, crossing_with, input, link, nav_mission_to, node, parts_of,
+    release_grew, sent_to, standing_across, tick,
 };
+use super::super::traffic::tests::mid_link;
 use super::*;
 use probe_fleet_interface::ReleaseHeld;
 
@@ -63,6 +64,98 @@ fn a_robot_stays_paused_while_no_link_stretch_table_is_in() {
     assert!(!core.world.as_ref().expect("a world").shadow.ready());
     assert!(!sent_to(&d, b, &Interrupt::Resume), "{d:?}");
     assert_eq!(core.node_waits[&b].holders, [a]);
+}
+
+/// A robot that stands at a node beside a straight link is in nobody's way who has passed it:
+/// one sent off from there goes, and one short of it waits for it.
+#[test]
+fn a_robot_past_one_that_stands_beside_its_link_goes_on() {
+    let beside = vec![node("C", 3.0, 0.9), node("C+", 3.0, 9.0)];
+    for (x, goes) in [(1.0, false), (6.0, true)] {
+        let (mut core, [a, _], mut inputs) =
+            crossing_with(-6.0, true, beside.clone(), vec![link("CC", "C", "C+")]);
+        core.clear_route(a);
+        core.wait_moves.remove(&a);
+        inputs[0].position = (x, 0.0);
+        inputs[0].available = true;
+        inputs[0].reported_executing = None;
+        inputs[0].release = None;
+        inputs[1].position = (3.0, 0.9);
+        inputs[1].available = false;
+        core.submit_mission(nav_mission_to("A1").0).unwrap();
+        let sent = tick(&mut core, &inputs).dispatches;
+        assert_eq!(sent.len(), usize::from(goes), "from {x} m: {sent:?}");
+    }
+}
+
+/// As the fleet starts, a robot is let no further before the link stretch table is in, as
+/// nothing tells what it would meet; with the table in, one with a free way goes on and one
+/// whose way another drives waits for that one.
+#[test]
+fn no_robot_is_let_on_before_the_link_stretch_table_is_in() {
+    for free in [false, true] {
+        let (mut core, [a, b], mut inputs) = crossing(-6.0, false);
+        if free {
+            core.clear_route(b);
+            core.wait_moves.remove(&b);
+            inputs.truncate(1);
+        }
+        let (table, worked_out) = crate::drive_shadow::ShadowTable::in_the_works();
+        core.world.as_mut().expect("a world").shadow = table;
+        for _ in 0..3 {
+            assert!(!release_grew(&tick(&mut core, &inputs), a), "free: {free}");
+        }
+        drop(worked_out);
+        assert_eq!(release_grew(&tick(&mut core, &inputs), a), free);
+    }
+}
+
+/// Nor is it sent off then along the rest of a link, which it would drive whole. From a
+/// node it is sent, and stands there with a move the stall alarm watches.
+#[test]
+fn a_robot_is_sent_no_further_than_it_stands_before_the_link_stretch_table_is_in() {
+    for joins in [None, Some(false), Some(true)] {
+        let (mut core, mut robots) = mid_link(joins == Some(true), (30.0, 4.0), Vec::new());
+        if joins.is_none() {
+            robots[0].position = (0.0, 0.0);
+        }
+        let (table, worked_out) = crate::drive_shadow::ShadowTable::in_the_works();
+        core.world.as_mut().expect("a world").shadow = table;
+        core.submit_mission(nav_mission_to("C").0).unwrap();
+        for _ in 0..3 {
+            for sent in tick(&mut core, &robots).dispatches {
+                assert_eq!((joins, sent.spec.released_until), (None, Some(0)));
+            }
+        }
+        assert_eq!(core.routes.len(), usize::from(joins.is_none()));
+        drop(worked_out);
+        let d = tick(&mut core, &robots);
+        let goes = release_grew(&d, robots[0].robot_id) || !d.dispatches.is_empty();
+        assert!(goes, "joins {joins:?}: {d:?}");
+    }
+}
+
+/// A world that nothing runs in the way of goes in only once its own link stretch table is
+/// in: robots would be let across each other on it before.
+#[test]
+fn a_reserved_world_goes_in_with_its_link_stretch_table() {
+    let (mut core, [a, _], inputs) = crossing(-6.0, true);
+    core.clear_route(a);
+    core.wait_moves.remove(&a);
+    let idle = [input(a, 0.0, 0.0, true), inputs[1].clone()];
+    let graph = core.world.as_ref().expect("a world").graph.clone();
+    core.reserve_world(parts_of(graph, Vec::new()));
+    let (table, worked_out) = crate::drive_shadow::ShadowTable::in_the_works();
+    core.reserved_world.as_mut().expect("reserved").world.shadow = table;
+    for _ in 0..3 {
+        tick(&mut core, &idle);
+        assert!(core.world_reserved());
+    }
+    drop(worked_out);
+    tick(&mut core, &idle);
+    assert!(!core.world_reserved());
+    let world = core.world.as_ref().expect("a world");
+    assert!(!world.shadow.spans().is_empty());
 }
 
 /// A robot keeps its body and its way from the others on a link switched off under it, on

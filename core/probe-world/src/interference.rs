@@ -151,7 +151,8 @@ pub struct LinkNodePair {
     pub models: Vec<(usize, usize)>,
     /// For each of `models`, the stretch of the link, m from its `from` end,
     /// that the driving robot's centre is within when the two interfere,
-    /// widened to the readings either side so a robot between two is not
+    /// to the end of the piece of the link it is read in, or on a curve to the
+    /// readings either side, so a robot between two is not
     /// missed. A robot past it no longer reaches the node.
     pub along_m: Vec<(f64, f64)>,
 }
@@ -206,11 +207,10 @@ pub fn interfering_link_nodes(
         // Every cell the link's fields come within a node's reach of is looked
         // in once, along its whole length: a long straight cover spans many
         // cells, not only those round its middle.
-        let Some((x0, y0, x1, y1)) = covers
-            .iter()
-            .flat_map(|(_, list)| list)
-            .map(|(cover, _)| cover.fields.bounds())
-            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        let fields = covers.iter().flat_map(|(_, list)| list);
+        let bounds = fields.map(|(cover, _)| cover.fields.bounds());
+        let Some((x0, y0, x1, y1)) =
+            bounds.reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
         else {
             continue;
         };
@@ -252,12 +252,17 @@ pub fn interfering_link_nodes(
                         {
                             continue;
                         }
-                        match known {
-                            Some(i) => {
-                                let along = &mut pairs[i].1;
-                                *along = (along.0.min(*lo), along.1.max(*hi));
-                            }
-                            None => pairs.push(((*m, on.model), (*lo, *hi))),
+                        // One cover alone holds the whole of a straight link.
+                        let (lo, hi) = if list.len() == 1 {
+                            met_along(cover, on, *hi)
+                        } else {
+                            (*lo, *hi)
+                        };
+                        if let Some(i) = known {
+                            let along = &mut pairs[i].1;
+                            *along = (along.0.min(lo), along.1.max(hi));
+                        } else {
+                            pairs.push(((*m, on.model), (lo, hi)));
                         }
                     }
                 }
@@ -742,6 +747,28 @@ fn link_covers(
         .collect()
 }
 
+/// The stretch of a straight link of length `run`, m from its `from` end, that a robot
+/// driving it has its centre within when it meets one `on` a node: of the pieces the link is
+/// read in, no longer than [`SPAN_STEP_M`], the first to the last that meets it. `cover` is
+/// what the robot covers over the whole link, and meets `on`; that is judged there, so that
+/// how the link is cut says nothing of whether the two interfere.
+fn met_along(cover: &Cover, on: &Cover, run: f64) -> (f64, f64) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pieces = (run / SPAN_STEP_M).ceil().max(1.0) as usize;
+    #[allow(clippy::cast_precision_loss)]
+    let end = |k: usize| run * (k as f64 / pieces as f64);
+    let meets = |k: usize| {
+        let (short, past) = (end(k), run - end(k + 1));
+        cover.fields.cut(short, past).overlaps(&on.body)
+            || on.fields.overlaps(&cover.body.cut(short, past))
+    };
+    let first = (0..pieces).find(|k| meets(*k));
+    let last = (0..pieces).rev().find(|k| meets(*k));
+    first
+        .zip(last)
+        .map_or((0.0, run), |(first, last)| (end(first), end(last + 1)))
+}
+
 /// The ways `models` are on each of `nodes`, by the `links` each drives (see
 /// [`interfering_pairs`]); a node no model stands or turns on is left out.
 fn node_outlines<'a>(
@@ -834,6 +861,22 @@ impl Shape {
                 },
             ) => float::hypot(x2 - x, y2 - y) <= r + r2,
         }
+    }
+
+    /// The rectangle without the first `short` (m) of it along its heading and the last
+    /// `past`; a circle, which no way is covered by, as it is.
+    fn cut(&self, short: f64, past: f64) -> Self {
+        let Self::Rect(rect) = *self else {
+            return *self;
+        };
+        let (sin, cos) = float::sin_cos(rect.heading);
+        let on = 0.5 * (short - past);
+        Self::Rect(OrientedRect {
+            cx: rect.cx + on * cos,
+            cy: rect.cy + on * sin,
+            half_length: rect.half_length - 0.5 * (short + past),
+            ..rect
+        })
     }
 
     /// The circle it lies in, `(x, y, r)`.
@@ -1423,18 +1466,61 @@ mod tests {
         let links = [link("a", "b"), link("c", "d")];
         let near = nodes(1.5);
         let pairs = interfering_link_nodes(&near, &links, &[carrier()], every);
-        // Read as one rectangle from end to end, it meets the node along its
-        // whole length.
-        assert_eq!(
-            link_node(&pairs, "a", "b", "c").map(|p| p.along_m.clone()),
-            Some(vec![(0.0, 10.0)]),
-            "{pairs:?}"
-        );
+        assert!(link_node(&pairs, "a", "b", "c").is_some(), "{pairs:?}");
         assert!(link_node(&pairs, "c", "d", "a").is_none(), "{pairs:?}");
 
         let clear = nodes(3.0);
         let pairs = interfering_link_nodes(&clear, &links, &[carrier()], every);
         assert!(link_node(&pairs, "a", "b", "c").is_none(), "{pairs:?}");
+    }
+
+    /// Only round a node beside a straight link does a robot driving it meet one there: past
+    /// it, or well short of it, neither reaches the other. Wherever along the link the two do,
+    /// read in small steps, the stretch has it, facing along the way or a little off it.
+    #[test]
+    fn a_straight_link_meets_a_node_beside_its_way_only_round_it() {
+        let reaching = ModelOutline {
+            front_margin_m: 0.9,
+            ..carrier()
+        };
+        for (x, degrees) in [(3.0, 0.0), (3.0, 4.0), (0.4, 0.0), (28.7, -4.0)] {
+            let nodes = [
+                node("a", 0.0, 0.0),
+                node("b", 30.0, 0.0),
+                node("c", x, 1.45),
+                node("d", x, 21.45),
+            ];
+            let facing = LinkDrive {
+                orientation_type: OrientationType::Global,
+                orientation: f64::to_radians(degrees),
+                ..LinkDrive::default()
+            };
+            let driven = SiteLink {
+                drive: facing,
+                ..link("a", "b")
+            };
+            let links = [driven, link("c", "d")];
+            let models = [reaching.clone()];
+            let pairs = interfering_link_nodes(&nodes, &links, &models, every);
+            let along = link_node(&pairs, "a", "b", "c").expect("it meets the node");
+            let (lo, hi) = along.along_m[0];
+            assert!(hi - lo < 6.0, "{x} m along: {lo} – {hi}");
+            assert!(lo <= x && x <= hi, "{x} m along: {lo} – {hi}");
+
+            let at_node = node_outlines(&nodes, &links, &models, &every);
+            let at_node = at_node.iter().find(|o| o.id == "c").expect("its outline");
+            for step in 0..=3_000_u32 {
+                let s = f64::from(step) * 0.01;
+                let here = link_covers(&[(s, 0.0, 0.0), (s + 1e-6, 0.0, 0.0)], &driven, &models[0]);
+                let meets = |on: &Cover| {
+                    let robot = &here[0].0;
+                    robot.fields.overlaps(&on.body) || on.fields.overlaps(&robot.body)
+                };
+                if at_node.covers.iter().any(meets) {
+                    assert!(lo <= s && s <= hi, "met at {s}, not in {lo} – {hi}");
+                }
+            }
+        }
     }
 
     /// A robot driving a straight link a few degrees off its way reaches farther

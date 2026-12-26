@@ -461,13 +461,23 @@ impl FleetCore {
         }
     }
 
+    /// Whether a person is to see to where `robot` says it is before that is believed.
+    #[must_use]
+    pub fn is_doubted(&self, robot: Uuid) -> bool {
+        self.place_doubts.contains_key(&robot)
+    }
+
     /// A person has seen to where `robot` says it is. Returns whether it waited for that.
     ///
     /// The others are kept from where it said it was until it is heard, as in a run that
     /// did not end: what the person saw to is whether its word counts, not where it stands.
     pub fn trust_place(&mut self, robot: Uuid) -> bool {
         self.place_doubts_untold.remove(&robot);
-        self.place_doubts.remove(&robot).is_some()
+        let doubted = self.place_doubts.remove(&robot).is_some();
+        if doubted {
+            self.note_released(robot);
+        }
+        doubted
     }
 
     /// Where `robot` was known to stand as the latest tick began, or before a restart
@@ -492,9 +502,9 @@ impl FleetCore {
     pub fn known_of(&self, robot: Uuid) -> Known {
         let place = self.place_kept(robot);
         let place = place.filter(|_| !self.places_unsure.contains(&robot));
-        let let_drive = self.way_let(robot).unwrap_or_default();
-        let way = self.stretches_of(let_drive);
-        let way_untold = !self.draws(let_drive);
+        let let_drive: Vec<String> = self.way_let(robot).map(str::to_owned).collect();
+        let way = self.stretches_of(&let_drive);
+        let way_untold = !self.draws(&let_drive);
         let untold = self.place_doubts_untold.contains(&robot);
         let doubt = self.place_doubts.get(&robot).filter(|_| untold).cloned();
         Known {
@@ -505,15 +515,25 @@ impl FleetCore {
         }
     }
 
-    /// The nodes of the way `robot` may be driving: the whole route held for it, or the way
-    /// kept for one that may not have heard its task end.
-    #[must_use]
-    pub fn way_let(&self, robot: Uuid) -> Option<&[String]> {
-        let kept = || self.unheard_ways.get(&robot).map(|way| &way.route);
-        self.routes
-            .get(&robot)
-            .or_else(kept)
-            .map(std::vec::Vec::as_slice)
+    /// The nodes of the way `robot` may be driving, none where it has none: the whole route
+    /// held for it, or the way kept for one that may not have heard its task end, from the
+    /// start of the link it set off on where it stood on one.
+    pub fn way_let(&self, robot: Uuid) -> impl Iterator<Item = &str> + Clone {
+        let (behind, route) = if let Some(route) = self.routes.get(&robot) {
+            let head = self.route_heads.get(&robot);
+            (
+                head.and_then(|head| head.behind.as_ref()),
+                Some(route.as_slice()),
+            )
+        } else {
+            let way = self.unheard_ways.get(&robot);
+            (
+                way.and_then(|way| way.behind.as_ref()),
+                way.map(|way| way.route.as_slice()),
+            )
+        };
+        let route = route.unwrap_or_default();
+        behind.into_iter().chain(route).map(String::as_str)
     }
 
     /// Whether the world in force holds all of `way`, switched on or not: every node, and a
@@ -577,6 +597,7 @@ impl FleetCore {
         let head = self.route_heads.get(&robot)?;
         Some(UnheardWay {
             task: head.task,
+            behind: head.behind.clone(),
             route: route.clone(),
             until: route.len().checked_sub(1)?,
             attempt: head.attempt,

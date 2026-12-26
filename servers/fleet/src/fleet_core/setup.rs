@@ -46,6 +46,7 @@ impl FleetCore {
             rejoin_moves: HashMap::new(),
             rejoin_refused: HashSet::new(),
             automatic_since: HashMap::new(),
+            released_at: HashMap::new(),
             wait_moves: HashMap::new(),
             wait_retry: HashMap::new(),
             may_step_aside: HashSet::new(),

@@ -8,7 +8,7 @@ use super::{
     MissionId, OrderId, OrderSource, Port, ProbeEvent, ProcessOutcome, ReclaimOutcome,
     RecoveryPolicy, ReservedWorld, RobotInput, RobotTaskEvent, RouteGraph, SOFTWARE_UPDATE,
     SwapBlockers, Task, TaskState, TaskView, UnclaimedWork, UnstartedOnStop, Uuid, WorldContext,
-    WorldParts, Zone, recovery_policy_for,
+    WorldParts, Zone, recovery_policy_for, robot_outline,
 };
 use std::cmp::Reverse;
 
@@ -822,15 +822,20 @@ impl FleetCore {
         let unheard = self
             .unheard_ways
             .iter()
-            .map(|(robot, way)| (robot, way.driven()));
-        let unanswered = self.routes.iter().filter(|(robot, _)| {
-            let head = self.route_heads.get(robot);
-            head.is_some_and(|head| self.sent_unanswered(head.task) == Some(**robot))
+            .map(|(robot, way)| (robot, &way.behind, way.driven()));
+        let unanswered = self.routes.iter().filter_map(|(robot, route)| {
+            let head = self.route_heads.get(robot)?;
+            let out = self.sent_unanswered(head.task) == Some(*robot);
+            out.then_some((robot, &head.behind, &route[..]))
         });
+        let drawn_else = |behind: &Option<String>, way: &[String]| {
+            let way: Vec<String> = behind.iter().chain(way).cloned().collect();
+            !reserved.world.draws_the_same(&way, current)
+        };
         unheard
-            .chain(unanswered.map(|(robot, route)| (robot, &route[..])))
-            .filter(|(_, way)| !reserved.world.draws_the_same(way, current))
-            .map(|(robot, _)| *robot)
+            .chain(unanswered)
+            .filter(|(_, behind, way)| drawn_else(behind, way))
+            .map(|(robot, ..)| *robot)
             .collect()
     }
 
@@ -867,17 +872,24 @@ impl FleetCore {
     }
 
     /// Put the reserved world in place if nothing runs on the current one, no
-    /// idle robot must first be moved onto the new network, and the robots hold
-    /// its layout or the wait for them is over ([`Self::set_layouts_ready`]).
+    /// idle robot must first be moved onto the new network, the robots hold
+    /// its layout or the wait for them is over ([`Self::set_layouts_ready`]), and
+    /// what the robots would meet on its links is worked out (see
+    /// [`Self::shadow_judges`]), which is begun as soon as it is reserved.
     /// Returns whether it did. With no current world nothing runs on one, so it
     /// goes in at once: work brought back by a restart waits on the world, not
     /// the other way round, and no robot drives a layout yet.
     pub fn try_swap_world(&mut self, inputs: &[RobotInput]) -> bool {
-        let Some(layouts_ready) = self.reserved_world.as_ref().map(|r| r.layouts_ready) else {
+        let Some(reserved) = &mut self.reserved_world else {
             return false;
         };
+        let world = &mut reserved.world;
+        let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
+        world.shadow.refresh(&world.design.graph, outlines.clone());
+        let judged = outlines.iter().all(|o| world.shadow.judges(Some(o)));
+        let ready = reserved.layouts_ready && judged && world.shadow.ready();
         if self.world.is_some()
-            && (!layouts_ready || !self.swap_blockers().is_empty() || self.needs_parking(inputs))
+            && (!ready || !self.swap_blockers().is_empty() || self.needs_parking(inputs))
         {
             return false;
         }

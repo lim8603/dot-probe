@@ -547,7 +547,7 @@ impl WorldContext {
         }
         ReleaseStep {
             robot: input.robot_id,
-            unsure: input.placing.unsure.is_some(),
+            stays: input.placing.unsure.is_some(),
             held,
             window,
             row,
@@ -561,7 +561,8 @@ impl WorldContext {
     /// as far as no zone stops it, traffic not having judged the zones ahead yet, short
     /// of the nodes other robots hold and of the links it would pass too close to
     /// them on (see [`Shadows::first_held`]), and only where it may stand (see
-    /// [`Self::release_end`]). See ADR-103.
+    /// [`Self::release_end`]). No further than the route's first node while nothing tells
+    /// what it would meet (see [`FleetCore::shadow_judges`]). See ADR-103.
     #[expect(
         clippy::too_many_arguments,
         reason = "one robot's first release reads them all"
@@ -587,7 +588,8 @@ impl WorldContext {
             .map_or(window, |(stop, _)| (*stop).min(window));
         // Pulled back off a node robots only pass, the end may fall on one kept
         // clear, and the other way round.
-        let mut end = end;
+        let judged = self.shadow.judges(robot_outline(input).as_ref());
+        let mut end = if judged { end } else { floor };
         loop {
             let mut short = holds.short_of_others(route, floor, end, input.robot_id, self);
             if let Some(held) = shadows.first_held(self, input.robot_id, route, (floor, short)) {
@@ -975,6 +977,15 @@ impl NodeHolds {
             if let Some((lane, _)) = world.lanes.link(from, to) {
                 self.take_lane(lane, robot, None);
             }
+        }
+    }
+
+    /// Takes for `robot` the link it may be on from `from` to `to`, and its lane the way it
+    /// drives there. Not `from`: the robot set off past it.
+    pub(super) fn take_link_onto(&mut self, from: &str, to: &str, robot: Uuid, lanes: &Lanes) {
+        self.take_link(from, to, robot);
+        if let Some((lane, way)) = lanes.link(from, to) {
+            self.take_lane(lane, robot, Some(way));
         }
     }
 
