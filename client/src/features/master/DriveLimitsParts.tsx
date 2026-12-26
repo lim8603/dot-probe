@@ -36,7 +36,7 @@ export function DriveSection({ title, action, children }: { title: string; actio
 }
 
 /** A label above a value, as the property grid shows one, for the cells a drive tab adds. */
-export function DriveCell({ label, children }: { label: string; children: ReactNode }) {
+export function DriveCell({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <Box sx={{ minWidth: 0 }}>
       <Typography sx={KEY_SX}>{label}</Typography>

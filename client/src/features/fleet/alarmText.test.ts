@@ -275,7 +275,7 @@ describe('alarmSentence', () => {
     for (const lng of ['ko', 'en', 'zh']) {
       const said = reasons.map((reason) => {
         const text = alarmSentence(tOf(lng), 'robot_settings_refused', { path: 'fork.wait_ms', reason }, 'x')!;
-        expect(text, `${lng} ${reason}`).toContain('fork.wait_ms');
+        expect(text, `${lng} ${reason}`).toContain({ ko: '리프트 대기 한도', en: 'Lift wait limit', zh: '升降等待时限' }[lng]);
         expect(text, `${lng} ${reason}`).not.toContain('settingReason');
         return text;
       });
@@ -654,6 +654,17 @@ describe('a robot\'s answer to a position sent to it', () => {
     expect(answered({ state: 'refused', refusal: 'pose_new' })).toBe('거절 · pose_new');
     expect(answered({ state: 'refused' })).toBe('거절 · 까닭 없음');
     expect(answered({ state: 'queued' }, 'later')).toBe('later');
+  });
+});
+
+describe('the settings an alarm lists', () => {
+  it('reads them by the names on the robot model card, each with its reason where they differ', () => {
+    const said = (path: string, reason: string) =>
+      alarmSentence(tOf('ko'), 'robot_settings_refused', { path, reason }, 'server text') ?? '';
+    expect(said('fork, start_warning.warning_ms', 'out_of_range')).toContain('리프트, 경고 시간');
+    const several = said('after_charge.contactor (not_fitted), alarms.MOTOR_STALL.grade (stop_lowered), lights.colour (newer), +3', 'several');
+    expect(several).toContain('컨택터 점검 (장치 없음), 알람 등급 MOTOR_STALL (정지 등급 못 낮춤), lights.colour (까닭 모름), +3');
+    expect(alarmSentence(tOf('en'), 'robot_settings_unsupported', { path: 'panel' }, 'server text')).toContain('Reset button');
   });
 });
 
