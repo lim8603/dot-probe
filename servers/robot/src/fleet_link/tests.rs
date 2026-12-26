@@ -2834,7 +2834,7 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
             path_mm,
             heading_mrad,
         }),
-        drive: None,
+        ..RobotSettings::default()
     };
     let settings_sync = |settings: &RobotSettings, generation| pb::SyncRobot {
         hash: settings.hash(),
@@ -2858,7 +2858,7 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
         ..this_boot()
     };
     let orders = taken(link.take_init(&handover));
-    assert_eq!(orders.settings, Some(limits(500, 785)));
+    assert_eq!(orders.settings, Some(Box::new(limits(500, 785))));
     assert!(
         orders
             .robot
@@ -2888,7 +2888,7 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     let orders = link
         .take_sync(&settings_sync(&limits(300, 349), 3))
         .expect("applied");
-    assert_eq!(orders.settings, Some(limits(300, 349)));
+    assert_eq!(orders.settings, Some(Box::new(limits(300, 349))));
     assert_eq!(
         orders.robot,
         [RobotOrder::SetDeviation(DeviationLimits {
@@ -2909,7 +2909,7 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
 
     let unset = RobotSettings::default();
     let orders = link.take_sync(&settings_sync(&unset, 4)).expect("applied");
-    assert_eq!(orders.settings, Some(unset));
+    assert_eq!(orders.settings, Some(Box::new(unset)));
     assert!(
         orders.robot.is_empty(),
         "a model that sets none leaves the robot's own"
@@ -2918,6 +2918,125 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
         state(&link).robot_settings_hash,
         Some(String::new()),
         "reported as one handed none"
+    );
+}
+
+/// A setting the robot cannot take does not keep it from its handover, nor from work:
+/// it takes the others and reports the one refused, under the fleet's own hash, so the
+/// fleet does not send them again. A group its software does not take yet is refused
+/// as such and orders nothing.
+#[test]
+fn a_robot_that_refuses_a_setting_takes_its_handover_and_works() {
+    use probe_fleet_interface::RobotSettings;
+
+    let sent = RobotSettings {
+        deviation: Some(probe_fleet_interface::DeviationLimits {
+            path_mm: 500,
+            heading_mrad: 785,
+        }),
+        drive: Some(Box::new(probe_fleet_interface::DriveSettings {
+            body_mass_kg: Some(-1.0),
+            ..Default::default()
+        })),
+        model: serde_json::from_value(serde_json::json!({
+            "start_warning": { "warning_ms": 1 },
+            "panel": { "long_press_ms": 10_000 },
+            "alarms": { "resume_hold_ms": 3_000 },
+        }))
+        .unwrap(),
+    };
+    let mut link = link();
+    let (notice, bytes) = layout("F1", 2.0);
+    let orders = taken(link.take_init(&pb::InitRobot {
+        robot_settings: Some(probe_fleet_interface_conduit::settings_to_pb(&sent)),
+        robot_settings_generation: 1,
+        robot_settings_hash: sent.hash(),
+        layout_current: Some(notice_pb(&notice)),
+        ..this_boot()
+    }));
+    let held = RobotSettings {
+        deviation: sent.deviation,
+        ..RobotSettings::default()
+    };
+    assert_eq!(orders.settings.as_deref(), Some(&held));
+    assert_eq!(link.settings(), Some(&held));
+    let frame = state(&link);
+    assert_eq!(frame.handover_boot_id, boot().id.to_string());
+    assert_eq!(frame.robot_settings_hash, Some(sent.hash()));
+
+    let report = link.settings_report();
+    assert_eq!(
+        (&report.boot_id, &report.hash),
+        (&boot().id.to_string(), &sent.hash())
+    );
+    assert_eq!(report.in_force, None);
+    let refused: Vec<(&str, &str)> = report
+        .refused
+        .iter()
+        .map(|refused| (refused.path.as_str(), refused.reason.as_str()))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            ("start_warning.warning_ms", "out_of_range"),
+            ("drive", "out_of_range"),
+            ("panel", "unsupported"),
+            ("alarms", "unsupported"),
+        ]
+    );
+    link.receive_layout(&notice, &bytes).expect("kept");
+    take(
+        &mut link,
+        &navigate(&task(1), MISSION, &["A", "B"], &notice),
+    );
+
+    // The model's groups withdrawn change nothing the robot runs by.
+    let orders = link
+        .take_sync(&pb::SyncRobot {
+            hash: held.hash(),
+            scope: Some(pb::sync_robot::Scope::RobotSettings(
+                probe_fleet_interface_conduit::settings_to_pb(&held),
+            )),
+            ..sync("e1", 2)
+        })
+        .expect("applied");
+    assert_eq!(orders, Orders::default());
+    assert_eq!(state(&link).robot_settings_hash, Some(held.hash()));
+    assert_eq!(link.settings_report().refused, []);
+}
+
+/// The robot reports back the hash the fleet hands over, whatever it would work out
+/// itself: a robot of another language need not write the settings as this build does.
+#[test]
+fn the_settings_hash_goes_back_as_the_fleet_named_it() {
+    let mut link = link();
+    let settings = |path_mm| pb::RobotSettings {
+        deviation: Some(pb::DeviationLimits {
+            path_mm,
+            heading_mrad: 785,
+        }),
+        ..Default::default()
+    };
+    taken(link.take_init(&pb::InitRobot {
+        robot_settings: Some(settings(500)),
+        robot_settings_generation: 1,
+        robot_settings_hash: "as-the-fleet-names-it".to_owned(),
+        ..this_boot()
+    }));
+    assert_eq!(
+        state(&link).robot_settings_hash.as_deref(),
+        Some("as-the-fleet-names-it")
+    );
+    link.take_sync(&pb::SyncRobot {
+        hash: "another-name".to_owned(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(settings(500))),
+        ..sync("e1", 2)
+    })
+    .expect("applied");
+    assert_eq!(
+        state(&link).robot_settings_hash.as_deref(),
+        Some("another-name"),
+        "also of the same settings"
     );
 }
 
@@ -2933,7 +3052,7 @@ fn a_handover_that_leaves_the_settings_open_keeps_the_ones_held() {
             path_mm: 500,
             heading_mrad: 785,
         }),
-        drive: None,
+        ..RobotSettings::default()
     };
     let mut link = link();
     let _ = taken(link.take_init(&pb::InitRobot {
@@ -2963,7 +3082,7 @@ fn a_handover_that_leaves_the_settings_open_keeps_the_ones_held() {
     }));
     assert_eq!(
         orders.settings,
-        Some(RobotSettings::default()),
+        Some(Box::default()),
         "set to nothing by a fleet that says so"
     );
 }

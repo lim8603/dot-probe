@@ -423,6 +423,7 @@ impl Linked {
             not_ready: Vec::new(),
             layout_generation: 0,
             robot_settings_generation: u64::from(settings.is_some()),
+            robot_settings_hash: String::new(),
             robot_settings: settings,
         });
         let mut linked = Self {
@@ -695,8 +696,8 @@ fn a_drop_hands_the_load_back_to_the_robots_own_sensor() {
     }))
     .unwrap();
     let settings = probe_fleet_interface::RobotSettings {
-        deviation: None,
         drive: Some(Box::new(drive)),
+        ..Default::default()
     };
     let mut linked = Linked::start_full(
         "aboard",
@@ -751,8 +752,8 @@ fn a_drop_naming_the_payload_picked_drives_by_its_limits() {
     }))
     .unwrap();
     let settings = probe_fleet_interface::RobotSettings {
-        deviation: None,
         drive: Some(Box::new(drive)),
+        ..Default::default()
     };
     let mut linked = Linked::start_full(
         "named-drop",
@@ -809,8 +810,8 @@ fn named_pick_failing(
     }))
     .unwrap();
     let settings = probe_fleet_interface::RobotSettings {
-        deviation: None,
         drive: Some(Box::new(drive)),
+        ..Default::default()
     };
     // Named apart by scenario: a model file each, the tests running side by side.
     let mut linked = Linked::start_full(
