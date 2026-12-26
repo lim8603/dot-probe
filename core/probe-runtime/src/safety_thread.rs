@@ -52,6 +52,7 @@ use probe_robot::{
 };
 
 use crate::brake_binding::{self, BrakeFault};
+use crate::judged_by::{Judge, Judged, JudgedBy};
 use crate::thread::{
     HealthPublisher, Heartbeat, RuntimeHealthSnapshot, SharedHealth, ShutdownSignal, TickTimer,
 };
@@ -200,6 +201,7 @@ pub struct SafetyInputs {
     /// published by the safety loop every cycle, read by the control loop, which adds
     /// its own and says when the check is over.
     boot_check: crate::exchange::BroadcastHandle<SelfCheck>,
+    judged: crate::exchange::BroadcastHandle<JudgedBy>,
     /// The start-up check's verdict as the safety loop last made it, with how many
     /// watched devices that check looked at, encoded by [`encode_boot`]. A device
     /// registered after the check makes it stale, so a verdict on fewer devices never
@@ -708,6 +710,7 @@ pub struct SafetyFeeds {
     fields: Option<crate::exchange::BroadcastWriter<ProtectiveFieldStatus>>,
     /// The safety loop's, taken as it is spawned.
     boot_check: Option<crate::exchange::BroadcastWriter<SelfCheck>>,
+    judge: Option<Judge>,
 }
 
 /// The battery end of [`SafetyFeeds`], held by a BMS device thread.
@@ -747,6 +750,7 @@ pub(crate) struct SafetyReaders {
     contactor: crate::exchange::Subscriber<ContactorBankStatus>,
     fields: crate::exchange::Subscriber<ProtectiveFieldStatus>,
     boot_check: crate::exchange::BroadcastWriter<SelfCheck>,
+    judged: crate::exchange::Subscriber<JudgedBy>,
 }
 
 /// Reader slots each input keeps beside its peek slot: the safety loop's.
@@ -766,6 +770,8 @@ impl SafetyInputs {
         let fields = crate::exchange::broadcast(ProtectiveFieldStatus::UNKNOWN, INPUT_READERS);
         // One reader: the control loop.
         let boot_check = crate::exchange::broadcast(SelfCheck::new(CheckOccasion::Boot), 1);
+        // Two readers: the safety loop and the control loop.
+        let judge = Judge::new(JudgedBy::default(), 2);
         (
             Self {
                 battery: battery.handle(),
@@ -800,6 +806,7 @@ impl SafetyInputs {
                 assembled: std::sync::atomic::AtomicBool::new(false),
                 self_test: std::sync::OnceLock::new(),
                 boot_check: boot_check.handle(),
+                judged: judge.handle(),
                 boot: std::sync::atomic::AtomicU16::new(encode_boot(BootVerdict::Pending, 0)),
                 brake_release: std::sync::atomic::AtomicBool::new(false),
                 brakes_released: std::sync::atomic::AtomicBool::new(false),
@@ -840,6 +847,7 @@ impl SafetyInputs {
                 contactor: Some(contactor),
                 fields: Some(fields),
                 boot_check: Some(boot_check),
+                judge: Some(judge),
             },
         )
     }
@@ -872,7 +880,20 @@ impl SafetyInputs {
             contactor: self.contactor.subscribe()?,
             fields: self.fields.subscribe()?,
             boot_check,
+            judged: self.judged.subscribe()?,
         })
+    }
+
+    /// Reads what the loops judge by.
+    #[must_use]
+    pub fn judged(&self) -> Judged {
+        Judged::new(self.judged.clone())
+    }
+
+    /// The control loop's read slot for what it judges by, or `None` if it is already
+    /// taken.
+    pub(crate) fn judged_reader(&self) -> Option<crate::exchange::Subscriber<JudgedBy>> {
+        self.judged.subscribe()
     }
 
     /// The control loop's read slot for the start-up check's steps, or `None` if it is
@@ -2743,6 +2764,11 @@ impl SafetyFeeds {
         self.battery.take().map(BatteryFeed)
     }
 
+    /// Takes out the writer of what the loops judge the robot by; `None` once taken.
+    pub fn take_judge(&mut self) -> Option<Judge> {
+        self.judge.take()
+    }
+
     /// Takes the contactor end out for a contactor device; `None` if already taken.
     pub fn take_contactor(&mut self) -> Option<ContactorFeed> {
         self.contactor.take().map(ContactorFeed)
@@ -2950,6 +2976,13 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
     let (publisher, health) = crate::thread::health_channel();
     let (inputs, mut feeds) = SafetyInputs::new(1.0);
     let inputs = std::sync::Arc::new(inputs);
+    if let Some(judge) = &mut feeds.judge {
+        judge.judge_by(JudgedBy {
+            alarm_table: config.alarm_table,
+            battery_temperature: config.battery_temperature,
+            brakes_without_regen: config.power_envelope.brakes_without_regen,
+        });
+    }
     let boot_check = feeds
         .boot_check
         .take()
@@ -2999,6 +3032,32 @@ pub fn spawn(config: SafetyThreadConfig, shutdown: ShutdownSignal) -> SafetyThre
     }
 }
 
+/// The monitor of `config`, judging the battery's temperature as `judged` has it.
+fn monitor_of(config: &SafetyThreadConfig, judged: &JudgedBy) -> SafetyMonitor {
+    let mut monitor = SafetyMonitor::new();
+    if let Err(e) = monitor.set_battery_thresholds(
+        config.battery_caution,
+        config.battery_warning,
+        config.battery_danger,
+        config.battery_emergency,
+    ) {
+        tracing::error!(
+            "SafetyThread: invalid battery thresholds — {e}. Using defaults as fail-safe."
+        );
+    }
+    monitor.set_battery_temperature(judged.battery_temperature);
+    monitor
+}
+
+/// The envelope of `config` with what may change while the loop runs as `judged` has it.
+const fn power_envelope(config: &SafetyThreadConfig, judged: &JudgedBy) -> PowerEnvelope {
+    PowerEnvelope::new(PowerEnvelopeConfig {
+        brakes_without_regen: judged.brakes_without_regen,
+        ..config.power_envelope
+    })
+    .with_battery_temperature(judged.battery_temperature)
+}
+
 // RATIONALE: thread body — every argument is owned for the worker thread's
 // lifetime (config, shutdown handle, heartbeat publisher, shared state,
 // input Arc). Borrowing is not an option across `thread::spawn`.
@@ -3012,21 +3071,9 @@ fn safety_loop(
     mut readers: SafetyReaders,
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
-    let mut monitor = SafetyMonitor::new();
-    if let Err(e) = monitor.set_battery_thresholds(
-        config.battery_caution,
-        config.battery_warning,
-        config.battery_danger,
-        config.battery_emergency,
-    ) {
-        tracing::error!(
-            "SafetyThread: invalid battery thresholds — {e}. Using defaults as fail-safe."
-        );
-    }
-    let temperature = config.battery_temperature;
-    monitor.set_battery_temperature(temperature);
-    let power_envelope =
-        PowerEnvelope::new(config.power_envelope).with_battery_temperature(temperature);
+    let mut judged = readers.judged.read();
+    let mut monitor = monitor_of(&config, &judged);
+    let mut power_envelope = power_envelope(&config, &judged);
     let mut charge_progress = ChargeProgressMonitor::new(config.charge_progress);
     let soc_thresholds = config.soc_thresholds;
     let mut filter = AlarmFilter::new();
@@ -3049,6 +3096,13 @@ fn safety_loop(
             // `clear_estop()`), so mirroring the flag would only create a
             // second source of truth that can drift. The parameter path
             // produces the same worst-wins Emergency without any sync.
+            if let Some(by) = readers.judged.read_fresh() {
+                if by.battery_temperature != judged.battery_temperature {
+                    monitor.set_battery_temperature(by.battery_temperature);
+                }
+                power_envelope = self::power_envelope(&config, &by);
+                judged = by;
+            }
             let battery = readers.battery_status();
             let contactor = readers.contactor_status();
             let fields = readers.field_status();
@@ -3083,8 +3137,12 @@ fn safety_loop(
             if let Some(fault) = progress_fault {
                 raw.raise(fault.code());
             }
-            let demand =
-                HealthDemand::from_signals(&battery, progress_fault, soc_thresholds, temperature);
+            let demand = HealthDemand::from_signals(
+                &battery,
+                progress_fault,
+                soc_thresholds,
+                judged.battery_temperature,
+            );
             // The brake's own fault joins before grading, so a brake that cannot
             // hold keeps the engage demand asserted on the next cycle.
             if let Some(code) = inputs.brake_fault().code() {
@@ -3101,9 +3159,9 @@ fn safety_loop(
             inputs.raise_host_health(&mut raw);
             inputs.raise_data_store(&mut raw);
             inputs.raise_fleet_link(&mut raw);
-            let alarms = filter.apply(&raw, &config.alarm_table, now_ms);
+            let alarms = filter.apply(&raw, &judged.alarm_table, now_ms);
             inputs.note_safety_alarms(&alarms);
-            let final_alarm = config.alarm_table.worst(&alarms);
+            let final_alarm = judged.alarm_table.worst(&alarms);
             inputs.decide_full_stop(
                 brake_binding::engage_demanded(final_alarm, estop),
                 estop_clears,
@@ -3122,7 +3180,7 @@ fn safety_loop(
                 demand,
                 estop_clears,
                 alarms,
-                representative: config.alarm_table.representative(&alarms),
+                representative: judged.alarm_table.representative(&alarms),
                 field_set: fields.active_set,
                 field_warnings: fields.warnings,
             });
@@ -3252,6 +3310,63 @@ mod tests {
         ] {
             assert!(!stands_across(was, now), "{was:?} to {now:?}");
         }
+    }
+
+    /// The running loop takes new battery temperatures and a new alarm table whole: the
+    /// alarm, the envelope and the demand on the fleet change together, so −15 °C stops
+    /// the robot with an alarm or does neither.
+    #[test]
+    fn the_running_loop_judges_by_what_it_is_told_anew() {
+        let shutdown = ShutdownSignal::new();
+        let mut handle = spawn(
+            SafetyThreadConfig {
+                interval_ms: 1,
+                ..SafetyThreadConfig::default()
+            },
+            shutdown.clone(),
+        );
+        let mut feeds = handle.take_feeds().expect("fresh");
+        let mut judge = feeds.take_judge().expect("fresh");
+        let reads = handle.inputs.judged();
+        feeds.set_battery_status(BatteryStatus {
+            preferred_soc: 0.8,
+            max_cell_temp_c: -15.0,
+            ..BatteryStatus::UNKNOWN
+        });
+        wait_for_ticks(&handle, 3);
+        let mut health = handle.health.subscribe().expect("a reader slot");
+        let cold = health.snapshot();
+        assert_eq!(cold.grade, Some(AlarmGrade::Emergency));
+        assert!(cold.envelope.is_full_stop());
+
+        let by = JudgedBy {
+            battery_temperature: BatteryTemperatureLimits::new(55.0, 60.0, 65.0, -20.0).unwrap(),
+            ..reads.now()
+        };
+        judge.judge_by(by);
+        assert_eq!(reads.now(), by);
+        wait_for_ticks(&handle, 3);
+        let borne = health.snapshot();
+        assert_eq!(borne.grade, None);
+        assert!(!borne.envelope.is_full_stop());
+        assert_eq!(borne.demand.thermal, ThermalDemand::None);
+
+        feeds.set_battery_status(BatteryStatus {
+            preferred_soc: 0.18,
+            ..BatteryStatus::UNKNOWN
+        });
+        wait_for_ticks(&handle, 3);
+        let low = codes::BATTERY_SOC_CAUTION;
+        assert!(health.snapshot().alarms.contains(low));
+        assert_eq!(health.snapshot().grade, Some(AlarmGrade::Caution));
+        judge.judge_by(JudgedBy {
+            alarm_table: by.alarm_table.with_grade(low, AlarmGrade::Danger),
+            ..by
+        });
+        wait_for_ticks(&handle, 3);
+        assert_eq!(health.snapshot().grade, Some(AlarmGrade::Danger));
+        shutdown.trigger();
+        handle.join().expect("no panic");
     }
 
     #[test]

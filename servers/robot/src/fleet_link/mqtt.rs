@@ -173,6 +173,9 @@ pub struct RobotFeed {
     /// robot refuses.
     pub events: broadcast::Receiver<RuntimeEvent>,
     pub control: ControlSender,
+    /// Changes what the robot's loops judge it by, as the model's settings have it;
+    /// `None` leaves that to the start's.
+    pub judge: Option<Mutex<probe_runtime::Judge>>,
     /// The transfer device; `None` on a robot without one.
     pub transfer: Option<AttachmentEnds>,
     /// The transfer device has a load sensor, which the frame reports; without
@@ -309,8 +312,6 @@ pub struct PortTools {
     pub set_up_door: Option<DoorSetUp>,
     /// The charge contactor, on a robot that charges over its own PIO module.
     pub charge: Option<ChargeContactor>,
-    /// How this model grades its alarms, for the ones that end a charge.
-    pub alarm_table: probe_robot::AlarmTable,
     /// Its payload sensors, for a transfer without signals.
     pub sensing: port_work::TransferSensing,
     /// The check after the latest charge; `None` before the first.
@@ -532,11 +533,30 @@ impl Seat {
     async fn look(self: &Arc<Self>) {
         self.drive_by().await;
         let load = self.feed.load().reported();
-        self.link().sense_load(load);
+        let raised = self.answered_alarms();
+        {
+            let mut link = self.link();
+            link.sense_load(load);
+            link.sense_alarms(&raised);
+        }
+        self.judge_by_model();
         self.announce_if_drive_changed();
         self.publish_settings(false);
         self.publish_counters(false);
         self.report_change();
+    }
+
+    /// Has the robot's loops judge it as its model does now, where that changed.
+    fn judge_by_model(&self) {
+        let Some(judge) = &self.feed.judge else {
+            return;
+        };
+        // Held across the reading: another task's older one must not come after it.
+        let mut judge = lock(judge);
+        let by = self.link().judged_by();
+        if let Some(by) = by {
+            judge.judge_by(by);
+        }
     }
 
     /// The state frame for what holds now, keeping the alarms it carries for the
@@ -1183,6 +1203,8 @@ impl Seat {
             let events = self.feed.events.resubscribe();
             // Started here, in the order of what the fleet sends, so an interrupt
             // that follows reaches the runtime after the path it acts on.
+            // On what the task was judged by: the loops' share first.
+            self.judge_by_model();
             let tuning = ControlCommand::SetLegTuning(job.tuning);
             let mut started = self.feed.control.send(tuning).await.is_ok();
             for command in path_commands(&job).into_iter().flatten() {
@@ -1807,6 +1829,8 @@ impl Seat {
         }
         let checks = self.after_charge_checks(step);
         let docking = self.link().docking().clone();
+        // One table for the whole handshake: it changes only while the robot has no work.
+        let table = self.feed.control.judged().now().alarm_table;
         let robot = Robot {
             control: self.feed.control.clone(),
             motion: &self.feed.motion,
@@ -1819,7 +1843,7 @@ impl Seat {
             charge: port.charge.clone(),
             stop: charge_stop,
             dock_marker: self.feed.dock_marker.clone(),
-            alarms: Some((&self.feed.alarms, &port.alarm_table)),
+            alarms: Some((&self.feed.alarms, &table)),
             stays,
             checks_contactor: checks
                 .as_ref()

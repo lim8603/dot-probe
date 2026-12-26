@@ -9,7 +9,7 @@ use probe_fleet_interface::{
     DRIVE_SETTINGS_REFUSED, DeviationLimits, DriveSettings, RobotSettings, RobotSettingsReport,
 };
 use probe_fleet_interface_conduit::{settings_report_from_pb, settings_to_pb};
-use probe_robot::StartWarningConfig;
+use probe_robot::{AlarmGrade, StartWarningConfig};
 use probe_runtime::config::ModelConfig;
 use probe_runtime::model_settings::Fitted;
 
@@ -313,6 +313,57 @@ fn the_fleets_word_on_the_load_keeps_a_robot_without_a_sensor_waiting() {
     assert_eq!(runs(&link), 20);
     drives(&mut link, 4, Some(pb::LoadState::Empty));
     assert_eq!(runs(&link), 10);
+}
+
+/// The robot grades its alarms anew while it stands with no work, and none worse while it
+/// is raised: an alarm it stood by must not turn into a stop as the settings arrive. One
+/// graded as before holds nothing up, and a grade is taken back under its own alarm.
+#[test]
+fn an_alarm_is_graded_worse_only_once_it_is_down() {
+    use probe_robot::alarm::codes::{BATTERY_SOC_CAUTION, IMU_COMM_LOSS};
+    let mut link = on_a_model();
+    link.sense_alarms(&ActiveAlarms::of(&[IMU_COMM_LOSS, BATTERY_SOC_CAUTION]));
+    let sent = model_set(serde_json::json!({
+        "alarms": { "codes": [{ "code": "IMU_COMM_LOSS", "grade": "Danger" }] },
+        "battery_temperature": {
+            "warning_c": 55, "danger_c": 60, "emergency_c": 65, "low_c": -20
+        },
+    }));
+    update(&mut link, &sent, 1);
+    let graded = |link: &Link| {
+        let by = link.judged_by().expect("by its model");
+        assert!(
+            (by.battery_temperature.low_c() + 20.0).abs() < 1e-9,
+            "at once"
+        );
+        by.alarm_table.grade(IMU_COMM_LOSS)
+    };
+    assert_eq!(graded(&link), AlarmGrade::Warning);
+    assert_eq!(
+        report(&link).waiting,
+        [SettingWaiting {
+            path: "alarms.IMU_COMM_LOSS.grade".into(),
+            until: SettingWait::Standing,
+        }]
+    );
+    link.sense_alarms(&ActiveAlarms::of(&[BATTERY_SOC_CAUTION]));
+    assert_eq!(graded(&link), AlarmGrade::Danger);
+    let answered = report(&link);
+    assert_eq!((answered.waiting, answered.refused), (vec![], vec![]));
+    let alarms = answered.in_force.unwrap().alarms.unwrap();
+    assert_eq!(alarms.codes, sent.model.alarms.unwrap().codes);
+
+    // A payload aboard holds back how the robot docks, not how it is judged.
+    link.sense_load(Some(true));
+    link.sense_alarms(&ActiveAlarms::of(&[IMU_COMM_LOSS]));
+    let docks = model_set(serde_json::json!({ "fork": { "under_mm": 10 } }));
+    update(&mut link, &docks, 2);
+    let own = ModelConfig::from_toml_str(FILE)
+        .unwrap()
+        .judged_by()
+        .unwrap();
+    assert_eq!(link.judged_by(), Some(own));
+    assert_eq!(link.docking().fork.unwrap().under_mm, 20);
 }
 
 /// How long to look for the first pose is asked once a start: a new value waits for the

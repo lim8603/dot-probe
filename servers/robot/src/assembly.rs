@@ -64,8 +64,6 @@ pub struct RobotSpec {
 /// A robot assembled and running its threads, not yet initialized.
 pub struct AssembledRobot {
     pub process: RobotProcess,
-    /// The table it grades its alarms by.
-    pub alarm_table: probe_robot::AlarmTable,
     /// The lifetime counters' writer, when it keeps them; joined once the process
     /// has shut down and nothing counts any more.
     pub counter_writer: Option<CounterWriterHandle>,
@@ -159,6 +157,7 @@ impl AssembledRobot {
         let Some(fleet) = self.fleet.take() else {
             return Ok(());
         };
+        let judge = self.process.take_judge().map(std::sync::Mutex::new);
         let process = &self.process;
         let mut link = fleet.link;
         // What an earlier run was set holds until the fleet hands its settings over.
@@ -197,6 +196,7 @@ impl AssembledRobot {
             self_check: process.async_handle.self_check_rx.clone(),
             events: process.async_handle.subscribe_events(),
             control: process.async_handle.sender(),
+            judge,
             transfer: process
                 .attachment_handles()
                 .first()
@@ -316,7 +316,7 @@ pub async fn assemble(
             config,
             (spec.robot_id, brokers),
             spec.boot,
-            alarm_table.clone(),
+            &alarm_table,
             (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
             (docking, hardware, model, kept_settings.as_ref()),
             (
@@ -329,7 +329,6 @@ pub async fn assemble(
     });
     Ok(AssembledRobot {
         process,
-        alarm_table,
         counter_writer,
         docked_at_start: kept.docked_at_start,
         causes,
@@ -397,7 +396,7 @@ pub fn spawn_robot(
     config: &ModelConfig,
     robot_id: uuid::Uuid,
     restarted_on_reset: bool,
-) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
+) -> Result<(RobotProcess, Box<probe_robot::AlarmTable>), Box<dyn std::error::Error>> {
     let localization =
         factory::localization_for(&config.algorithms.localization, config.simulation)?;
     spawn_on(config, localization, robot_id, restarted_on_reset)
@@ -409,7 +408,7 @@ fn spawn_on(
     localization: Box<dyn probe_localization::LocalizationPort>,
     robot_id: uuid::Uuid,
     restarted_on_reset: bool,
-) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
+) -> Result<(RobotProcess, Box<probe_robot::AlarmTable>), Box<dyn std::error::Error>> {
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;
     let perception = factory::build_perception(&config.algorithms.perception)?;
     tracing::info!(
@@ -445,7 +444,7 @@ fn spawn_on(
     let mut process_config = RobotProcessConfig::new(robot_config)
         .with_leg_tuning(leg_tuning)
         .with_control_interval(config.robot.control_interval_ms)
-        .with_alarm_table(alarm_table.clone())
+        .with_alarm_table(alarm_table)
         .with_battery_temperature(battery_temperature)
         .with_brakes_without_regen(config.brakes_without_regen())
         .with_initial_pose(InitialPose::Wait {
@@ -466,7 +465,7 @@ fn spawn_on(
             agent: restarted_on_reset,
         });
     let process = RobotProcess::spawn(process_config, localization, navigation, perception);
-    Ok((process, alarm_table))
+    Ok((process, Box::new(alarm_table)))
 }
 
 /// Assembles every device of the model, safety devices onto the safety thread, and
@@ -689,7 +688,7 @@ impl FleetStart {
         config: &ModelConfig,
         (robot_id, brokers): (uuid::Uuid, Brokers),
         boot: Boot,
-        alarm_table: probe_robot::AlarmTable,
+        alarm_table: &probe_robot::AlarmTable,
         (pio, (set_up, set_up_door), charge, sensing): (
             Option<FittedPio>,
             SetUps,
@@ -709,7 +708,6 @@ impl FleetStart {
             Option<SettingsFile>,
         ),
     ) -> Self {
-        let table = alarm_table.clone();
         let senses_load = config.attachment.as_ref().is_some_and(factory::senses_load);
         // The drive's values parsed already when the robot was spawned on them.
         let corner_radius = config
@@ -736,7 +734,7 @@ impl FleetStart {
                 hardware,
             },
             boot,
-            alarm_table,
+            *alarm_table,
         )
         .with_model(model);
         if let Some(kept) = kept_settings {
@@ -751,7 +749,6 @@ impl FleetStart {
                 set_up,
                 set_up_door,
                 charge,
-                alarm_table: table,
                 sensing,
                 after_charge: tokio::sync::watch::Sender::new(None),
             }),

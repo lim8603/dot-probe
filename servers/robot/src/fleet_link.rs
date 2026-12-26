@@ -87,6 +87,7 @@ use probe_robot::types::{Attitude, Leg, Pose, RobotVelocity, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState, StopCause,
 };
+use probe_runtime::JudgedBy;
 use probe_runtime::control_thread::DutySample;
 use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
 use uuid::Uuid;
@@ -617,7 +618,7 @@ fn hash_of(msg: &pb::DispatchRequest) -> String {
 pub struct Link {
     identity: Identity,
     boot: Boot,
-    table: AlarmTable,
+    table: Box<AlarmTable>,
     /// The boot of the last handover taken.
     handover_boot: Option<String>,
     /// The fleet run of the last handover taken.
@@ -660,6 +661,12 @@ pub struct Link {
     /// the robot's own last transfer and what the fleet has said with a task since. A
     /// start knows of none.
     laden: bool,
+    /// The alarms raised as the robot looked last. See
+    /// [`sense_alarms`](Self::sense_alarms).
+    raised: ActiveAlarms,
+    /// What the robot's loops are to judge it by, as its model says now; `None` for a
+    /// robot without a model file, and until the settings say anything.
+    judged: Option<Box<JudgedBy>>,
     /// Where the robot stood when work was last offered. See
     /// [`sense_pose`](Self::sense_pose).
     pose: Option<Pose>,
@@ -706,7 +713,7 @@ impl Link {
         Self {
             identity,
             boot,
-            table,
+            table: Box::new(table),
             handover_boot: None,
             handover_epoch: None,
             rejoined: false,
@@ -725,6 +732,8 @@ impl Link {
             charge_stop: None,
             load: None,
             laden: false,
+            raised: ActiveAlarms::NONE,
+            judged: None,
             pose: None,
             progress: None,
             route: None,
@@ -791,16 +800,20 @@ impl Link {
         self.settings.model().is_some()
     }
 
-    /// Docks as the model says now, by the values that wait for the robot to stand empty
-    /// with no work too once it does.
+    /// Docks and is judged as the model says now, by the values that wait for the robot
+    /// to stand with no work too once it does.
     fn dock_by_model(&mut self) {
-        if !self.bound() {
-            self.settings.stand();
+        if !self.works() {
+            self.settings.stand(self.carries(), &self.raised);
         }
         let Some(model) = self.settings.model() else {
             return;
         };
         let model = model.model();
+        if let Ok(by) = model.judged_by() {
+            *self.table = by.alarm_table;
+            self.judged = Some(Box::new(by));
+        }
         let docking = &mut self.identity.docking;
         docking.tolerance = model.dock_tolerance().ok().flatten();
         docking.fork = model.fork().ok().flatten().as_ref().map(Fork::from);
@@ -1206,11 +1219,9 @@ impl Link {
         !self.frontier.task.is_empty() || self.handshake.is_some() || self.door.is_some()
     }
 
-    /// Whether the robot still needs the values it took its work by: it is at the work,
-    /// or carries a payload, or may, which it might not set down again through other
-    /// faces or with another room for the fork.
-    fn bound(&self) -> bool {
-        self.works() || self.load.unwrap_or(self.laden)
+    /// Whether the robot carries a payload, or may.
+    fn carries(&self) -> bool {
+        self.load.unwrap_or(self.laden)
     }
 
     /// The work the robot is at, for the host's last check before it takes the
@@ -2168,14 +2179,32 @@ impl Link {
     /// before the robot moves. A robot without a load sensor cannot tell, and its
     /// work is not judged on it.
     ///
-    /// Once it reads empty on a robot with no work, the robot runs by the model's values
+    /// Once it reads empty on a robot with no work, the robot docks by the model's values
     /// that waited for that.
     pub fn sense_load(&mut self, load: Option<bool>) {
-        let bound = self.bound();
+        let carried = self.carries();
         self.load = load;
-        if bound && !self.bound() {
+        if carried && !self.carries() && !self.works() {
             self.dock_by_model();
         }
+    }
+
+    /// The alarms raised now. A robot with no work takes a new way of grading them once
+    /// none it would grade worse is raised.
+    pub fn sense_alarms(&mut self, raised: &ActiveAlarms) {
+        if self.raised == *raised {
+            return;
+        }
+        self.raised = *raised;
+        if !self.works() {
+            self.dock_by_model();
+        }
+    }
+
+    /// What the robot's loops are to judge it by; `None` leaves them to what they
+    /// started with.
+    pub(crate) fn judged_by(&self) -> Option<JudgedBy> {
+        self.judged.as_deref().copied()
     }
 
     /// The transfer of a handshake begins: whichever way it goes and however it ends, a

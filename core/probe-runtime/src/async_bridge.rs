@@ -132,6 +132,12 @@ impl ControlSender {
         self.safety.watched_name(place)
     }
 
+    /// Reads what the loops judge the robot by.
+    #[must_use]
+    pub fn judged(&self) -> crate::judged_by::Judged {
+        self.safety.judged()
+    }
+
     /// Says how short of memory the host runs: the grade of its `HOST_MEMORY_*` alarm,
     /// or `None`. The safety loop raises it on its next cycle.
     pub fn set_host_memory(&self, grade: Option<probe_robot::AlarmGrade>) {

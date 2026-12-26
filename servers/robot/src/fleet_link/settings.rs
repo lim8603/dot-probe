@@ -8,6 +8,7 @@ use probe_fleet_interface::robot_settings::{
     ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting, refusal,
 };
 use probe_fleet_interface_conduit::{pb, settings_from_pb};
+use probe_robot::ActiveAlarms;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::model_settings::Fitted;
 
@@ -34,7 +35,7 @@ pub struct ModelInForce {
     first_pose: FirstPose,
     /// The file with the settings held laid over it.
     laid: ModelConfig,
-    /// The same but for the values that wait for the robot to stand empty with no work.
+    /// The same but for the values that wait for the robot to stand with no work.
     runs: ModelConfig,
 }
 
@@ -74,20 +75,35 @@ impl ModelInForce {
         refused
     }
 
-    /// Runs by what waited for the robot to stand empty with no work, which it does.
-    fn stand(&mut self) {
-        self.runs.clone_from(&self.laid);
+    /// Runs by what waited for the robot to stand with no work, which it does with the
+    /// alarms of `raised`, but for what waits on: how it docks while it `carries` a
+    /// payload, which it took in as it docks now, and how it grades its alarms while that
+    /// would grade one of `raised` worse, which must not stop it for an alarm it stood by.
+    /// One graded milder is taken at once, so a grade set by mistake can be taken back
+    /// under the very alarm that holds the robot.
+    fn stand(&mut self, carries: bool, raised: &ActiveAlarms) {
+        // Both were checked as the file was read or the setting taken.
+        let table = |model: &ModelConfig| model.alarm_table().unwrap_or_default();
+        let worse = table(&self.laid).grades_worse(&table(&self.runs), raised);
+        let mut next = self.laid.clone();
+        if carries {
+            next.hold_docking_back_from(&self.runs);
+        }
+        if worse {
+            next.hold_alarms_back_from(&self.runs);
+        }
+        self.runs = next;
     }
 
-    /// What the robot holds and does not run by yet: until it stands empty with no
-    /// work, or its next start.
+    /// What the robot holds and does not run by yet: until it stands with no work
+    /// ([`stand`](Self::stand)), or its next start.
     fn waiting(&self) -> Vec<SettingWaiting> {
         let mut waiting: Vec<_> = self
             .laid
             .held_back(&self.runs)
             .into_iter()
             .map(|path| SettingWaiting {
-                path: path.to_owned(),
+                path,
                 until: SettingWait::Standing,
             })
             .collect();
@@ -132,10 +148,11 @@ impl HeldSettings {
         self.model.as_ref()
     }
 
-    /// The robot stands empty with no work: it runs by what waited for that.
-    pub(super) fn stand(&mut self) {
+    /// The robot stands with no work: it runs by what waited for that. See
+    /// [`ModelInForce::stand`].
+    pub(super) fn stand(&mut self, carries: bool, raised: &ActiveAlarms) {
         if let Some(model) = &mut self.model {
-            model.stand();
+            model.stand(carries, raised);
         }
     }
 

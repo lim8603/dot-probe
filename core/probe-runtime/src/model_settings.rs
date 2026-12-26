@@ -5,6 +5,7 @@
 //! started anew runs by what it ran by before. The parser's own accessors read the
 //! result as they read a file.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use probe_fleet_interface::DeviationLimits;
@@ -16,11 +17,12 @@ use probe_fleet_interface::robot_settings::{
 };
 use probe_fleet_interface::state::AlarmGrade as FleetGrade;
 use probe_robot::alarm::DEFAULT_RESUME_HOLD_MS;
-use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, LegTuning, StopMode};
+use probe_robot::{AlarmCode, AlarmGrade, AlarmTable, LegTuning, StopMode, fleet_alarms};
 
 use crate::config::{
-    AfterChargeCheck, AlarmOverride, BehaviorCheckSection, DockingSection, ModelConfig,
-    StartWarningSection, SystemPanelSection, TransferSideSection,
+    AfterChargeCheck, AlarmOverride, BatteryTemperatureSection, BehaviorCheckSection,
+    DockingSection, DriveSection, ModelConfig, StartWarningSection, SystemPanelSection,
+    TransferSideSection, resume_hold,
 };
 
 /// What is fitted on the robot that a setting may need.
@@ -40,15 +42,6 @@ fn lay<T>(
     if let Some(Err(why)) = group.as_ref().map(on) {
         refused.push(why);
         *group = None;
-    }
-}
-
-/// Refuses the value at `path` when it is `set`: this build does not take it yet.
-fn not_taken(path: &str, set: bool) -> Result<(), SettingRefused> {
-    if set {
-        Err(SettingRefused::new(path, refusal::UNSUPPORTED))
-    } else {
-        Ok(())
     }
 }
 
@@ -83,8 +76,9 @@ impl ModelConfig {
     /// waits: for the robot to stand with no work, or for its next start.
     ///
     /// `set` has passed the limits every reader shares
-    /// ([`ModelSettings::take_refused`]); what is refused here does not fit the file or
-    /// the devices fitted, or is a value this build does not take.
+    /// ([`ModelSettings::take_refused`]); what is refused here does not fit the file, the
+    /// devices fitted or what a fleet may set of the robot's alarms
+    /// ([`fleet_alarms::refused`]), each alarm code on its own.
     ///
     /// `deviation` is the limits the robot watches beside them, which its departure
     /// angle must stay under. An angle of the file's own that does not is refused as one
@@ -124,10 +118,29 @@ impl ModelConfig {
             }
             Ok(())
         });
-        lay(&mut set.battery_temperature, r, |_| {
-            not_taken("battery_temperature", true)
+        lay(&mut set.battery_temperature, r, |s| {
+            model.battery_temperature = Some(BatteryTemperatureSection {
+                warning_c: Some(s.warning_c.into()),
+                danger_c: Some(s.danger_c.into()),
+                emergency_c: Some(s.emergency_c.into()),
+                low_c: Some(s.low_c.into()),
+            });
+            model
+                .battery_temperature()
+                .map(|_| ())
+                .map_err(|_| SettingRefused::new("battery_temperature", refusal::CONFLICTS))
         });
-        lay(&mut set.alarms, r, |_| not_taken("alarms", true));
+        if set.battery_temperature.is_none() {
+            model
+                .battery_temperature
+                .clone_from(&self.battery_temperature);
+        }
+        if let Some(alarms) = &mut set.alarms {
+            model.lay_alarms(alarms, r);
+            if *alarms == AlarmSettings::default() {
+                set.alarms = None;
+            }
+        }
         lay(&mut set.faces, r, |s| {
             for (sides, angles) in [
                 (&mut model.transfer_sides, &s.transfer_mrad),
@@ -144,7 +157,19 @@ impl ModelConfig {
             }
             Ok(())
         });
-        lay(&mut set.braking, r, |_| not_taken("braking", true));
+        lay(&mut set.braking, r, |s| {
+            if let Some(without) = s.without_regen {
+                // A file that names no drive runs the one these stand for.
+                let drive = model.drive.get_or_insert(DriveSection {
+                    kinematics: probe_robot::KinematicsModel::Differential,
+                    wheelbase_m: None,
+                    max_steer_deg: None,
+                    brakes_without_regen: false,
+                });
+                drive.brakes_without_regen = without;
+            }
+            Ok(())
+        });
         lay(&mut set.precise_drive, r, |s| model.lay_precise_drive(s));
         let departs = model.leg_tuning().ok().map(|t| whole(t.depart_rad * 1e6));
         if departs
@@ -175,10 +200,15 @@ impl ModelConfig {
     }
 
     fn lay_start_up(&mut self, set: &StartUpSettings) -> Result<(), SettingRefused> {
-        not_taken(
-            "start_up.block_work_until_tested",
-            set.block_work_until_tested.is_some(),
-        )?;
+        if let Some(block) = set.block_work_until_tested {
+            if block && !self.self_test.brake_release_test {
+                return Err(SettingRefused::new(
+                    "start_up.block_work_until_tested",
+                    refusal::NOT_FITTED,
+                ));
+            }
+            self.self_test.block_work_until_tested = block;
+        }
         if let Some(ms) = set.first_pose_timeout_ms {
             self.algorithms.localization.initial_pose_timeout_s = Some(seconds(ms));
         }
@@ -285,10 +315,66 @@ impl ModelConfig {
         Err(SettingRefused::new(path, refusal::CONFLICTS))
     }
 
+    /// Lays the alarms' settings over the file's, each code on its own, and takes out of
+    /// `set` the codes it refuses. A hold set for every pausing code stands in for the
+    /// holds the file gives single ones too, except where that would shorten a safety
+    /// sensor's or the brake's.
+    fn lay_alarms(&mut self, set: &mut AlarmSettings, refused: &mut Vec<SettingRefused>) {
+        // The file's own, which parsed as the robot started.
+        let own = self.alarm_table().unwrap_or_default();
+        set.codes.retain(|code| {
+            let why = fleet_alarms::refused(&own, code);
+            let taken = why.is_empty();
+            refused.extend(why);
+            taken
+        });
+        if let Some(common) = set.resume_hold_ms {
+            self.alarm_resume_hold_ms = Some(common);
+            for (name, over) in &mut self.alarms {
+                let own = over.resume_hold_ms.take();
+                over.resume_hold_ms = AlarmCode::from_name(name)
+                    .filter(|code| own.is_some() && fleet_alarms::is_safety_bound(*code))
+                    .map(|code| resume_hold(code, own, common));
+            }
+        }
+        for code in &set.codes {
+            let over = self.alarms.entry(code.code.clone()).or_default();
+            over.grade = code.grade.map(fleet_alarms::robot_grade).or(over.grade);
+            over.debounce_ms = code.debounce_ms.or(over.debounce_ms);
+            over.stop = match code.stop {
+                Some(AlarmStop::Decelerate) => Some(StopMode::Decelerate),
+                Some(AlarmStop::Immediate) => Some(StopMode::Immediate),
+                None => over.stop,
+            };
+            over.resume_hold_ms = code.resume_hold_ms.or(over.resume_hold_ms);
+            let slow = code.slow_permille.map(|share| f64::from(share) / 1e3);
+            over.slow_factor = slow.or(over.slow_factor);
+            over.blocks_work = code.blocks_work.or(over.blocks_work);
+            // A stop takes none of a pause's values, those of the file included.
+            if over.grade.is_some_and(AlarmGrade::is_full_stop) {
+                *over = AlarmOverride {
+                    grade: over.grade,
+                    ..AlarmOverride::default()
+                };
+            }
+        }
+    }
+
     /// Takes over from `runs` the values a robot changes only while it stands with no
-    /// work: the faces it works through, the fork's room at the load and how it drives
-    /// its precise legs. The task under way was judged by them.
+    /// work: how it works at a dock and what its loops judge it by. The task under way
+    /// was judged by them.
     pub fn hold_back_from(&mut self, runs: &Self) {
+        self.hold_docking_back_from(runs);
+        self.hold_alarms_back_from(runs);
+        self.battery_temperature
+            .clone_from(&runs.battery_temperature);
+        self.drive.clone_from(&runs.drive);
+    }
+
+    /// Takes over from `runs` how it works at a dock: the faces it works through, the
+    /// fork's room at the load and how it drives its precise legs. A payload aboard was
+    /// taken in by them, and may not be set down by others.
+    pub fn hold_docking_back_from(&mut self, runs: &Self) {
         self.transfer_sides.clone_from(&runs.transfer_sides);
         self.charge_sides.clone_from(&runs.charge_sides);
         self.precise_drive.clone_from(&runs.precise_drive);
@@ -298,14 +384,25 @@ impl ModelConfig {
         }
     }
 
+    /// Takes over from `runs` how it grades its alarms.
+    pub fn hold_alarms_back_from(&mut self, runs: &Self) {
+        self.alarms.clone_from(&runs.alarms);
+        self.alarm_resume_hold_ms = runs.alarm_resume_hold_ms;
+        self.self_test.block_work_until_tested = runs.self_test.block_work_until_tested;
+    }
+
     /// The paths of the settings [`hold_back_from`](Self::hold_back_from) holds back
     /// while the robot, running by `runs`, is to run by this model.
     #[must_use]
-    pub fn held_back(&self, runs: &Self) -> Vec<&'static str> {
+    pub fn held_back(&self, runs: &Self) -> Vec<String> {
         /// The path of `limit` where the two differ.
         fn differs<T: PartialEq>(limit: SettingLimit, a: &T, b: &T) -> Option<&'static str> {
             (a != b).then_some(limit.path)
         }
+        let blocks = |model: &Self| model.self_test.block_work_until_tested;
+        // Both parsed already.
+        let temperature = |model: &Self| model.battery_temperature().unwrap_or_default();
+        let (hot, was_hot) = (temperature(self), temperature(runs));
         let fork = |model: &Self| model.fork.as_ref().map(|f| (f.under_mm, f.over_mm));
         let (a, b) = (fork(self).unzip(), fork(runs).unzip());
         // As driven, the defaults of what neither names among them. Both parsed already.
@@ -313,6 +410,25 @@ impl ModelConfig {
         let (p, q) = (drive(self), drive(runs));
         let faces = |sides: &[TransferSideSection]| angles(sides);
         [
+            (blocks(self) != blocks(runs)).then_some("start_up.block_work_until_tested"),
+            differs(
+                limits::BATTERY_WARNING_C,
+                &hot.warning_c(),
+                &was_hot.warning_c(),
+            ),
+            differs(
+                limits::BATTERY_DANGER_C,
+                &hot.danger_c(),
+                &was_hot.danger_c(),
+            ),
+            differs(
+                limits::BATTERY_EMERGENCY_C,
+                &hot.emergency_c(),
+                &was_hot.emergency_c(),
+            ),
+            differs(limits::BATTERY_LOW_C, &hot.low_c(), &was_hot.low_c()),
+            (self.brakes_without_regen() != runs.brakes_without_regen())
+                .then_some("braking.without_regen"),
             differs(limits::FORK_UNDER_MM, &a.0, &b.0),
             differs(limits::FORK_OVER_MM, &a.1, &b.1),
             differs(
@@ -344,7 +460,27 @@ impl ModelConfig {
         ]
         .into_iter()
         .flatten()
+        .map(str::to_owned)
+        .chain(differing_alarms(
+            &self.alarms_in_force(),
+            &runs.alarms_in_force(),
+        ))
         .collect()
+    }
+
+    /// How this model grades its alarms, where that differs from the catalog: by the file
+    /// and by what the fleet set.
+    fn alarms_in_force(&self) -> AlarmSettings {
+        let catalog = AlarmTable::catalog();
+        let common = self.alarm_resume_hold_ms.unwrap_or(DEFAULT_RESUME_HOLD_MS);
+        AlarmSettings {
+            codes: self
+                .alarms
+                .iter()
+                .filter_map(|alarm| changed_alarm(&catalog, common, alarm))
+                .collect(),
+            resume_hold_ms: Some(common),
+        }
     }
 
     /// The values this model runs by, as a robot reports them to its fleet: every one
@@ -394,16 +530,7 @@ impl ModelConfig {
                 emergency_c: signed(t.emergency_c()),
                 low_c: signed(t.low_c()),
             }),
-            alarms: Some(AlarmSettings {
-                codes: {
-                    let catalog = AlarmTable::catalog();
-                    self.alarms
-                        .iter()
-                        .filter_map(|alarm| changed_alarm(&catalog, alarm))
-                        .collect()
-                },
-                resume_hold_ms: Some(DEFAULT_RESUME_HOLD_MS),
-            }),
+            alarms: Some(self.alarms_in_force()),
             faces: Some(Faces {
                 transfer_mrad: Some(angles(&self.transfer_sides)),
                 charge_mrad: Some(angles(&self.charge_sides)),
@@ -433,9 +560,47 @@ fn angles(sides: &[TransferSideSection]) -> Vec<i32> {
     sides.iter().map(|s| signed(s.angle_rad * 1e3)).collect()
 }
 
-/// What the file sets of one alarm apart from the catalog; `None` when nothing.
+/// The paths of the alarm values that differ between `a` and `b`, codes sorted.
+fn differing_alarms(a: &AlarmSettings, b: &AlarmSettings) -> Vec<String> {
+    let mut paths = Vec::new();
+    if a.resume_hold_ms != b.resume_hold_ms {
+        paths.push(limits::ALARM_RESUME_HOLD_MS.path.to_owned());
+    }
+    let codes: BTreeSet<&str> = [a, b]
+        .into_iter()
+        .flat_map(|set| set.codes.iter().map(|c| c.code.as_str()))
+        .collect();
+    let of = |set: &AlarmSettings, code: &str| {
+        set.codes
+            .iter()
+            .find(|c| c.code == code)
+            .cloned()
+            .unwrap_or_default()
+    };
+    for code in codes {
+        let (p, q) = (of(a, code), of(b, code));
+        paths.extend(
+            [
+                ("grade", p.grade != q.grade),
+                ("debounce_ms", p.debounce_ms != q.debounce_ms),
+                ("stop", p.stop != q.stop),
+                ("resume_hold_ms", p.resume_hold_ms != q.resume_hold_ms),
+                ("slow_permille", p.slow_permille != q.slow_permille),
+                ("blocks_work", p.blocks_work != q.blocks_work),
+            ]
+            .into_iter()
+            .filter(|(_, differs)| *differs)
+            .map(|(value, _)| format!("alarms.{code}.{value}")),
+        );
+    }
+    paths
+}
+
+/// What is set of one alarm apart from the catalog and the hold `common` to every pausing
+/// code; `None` when nothing.
 fn changed_alarm(
     catalog: &AlarmTable,
+    common: u32,
     (name, over): (&String, &AlarmOverride),
 ) -> Option<AlarmSetting> {
     let code = AlarmCode::from_name(name)?;
@@ -452,13 +617,16 @@ fn changed_alarm(
             StopMode::Decelerate => AlarmStop::Decelerate,
             StopMode::Immediate => AlarmStop::Immediate,
         }),
-        resume_hold_ms: over
-            .resume_hold_ms
-            .filter(|ms| *ms != DEFAULT_RESUME_HOLD_MS),
+        resume_hold_ms: over.resume_hold_ms.filter(|ms| *ms != common),
         slow_permille: over.slow_factor.map(|factor| whole(factor * 1e3)),
-        blocks_work: over
-            .blocks_work
-            .filter(|blocks| *blocks != catalog.blocks_work(code)),
+        // Left out where it is what the catalog's grade says, and the one set too.
+        blocks_work: over.blocks_work.filter(|blocks| {
+            let graded = over.grade.map_or_else(
+                || catalog.blocks_work(code),
+                |grade| grade >= AlarmGrade::Danger,
+            );
+            *blocks != catalog.blocks_work(code) || *blocks != graded
+        }),
     };
     let same = AlarmSetting {
         code: name.clone(),
@@ -479,6 +647,8 @@ const fn fleet_grade(grade: AlarmGrade) -> FleetGrade {
 
 #[cfg(test)]
 mod tests {
+    use probe_robot::alarm::codes;
+
     use super::*;
 
     const FITTED: Fitted = Fitted { charge_aux: true };
@@ -744,30 +914,163 @@ mod tests {
         );
     }
 
+    /// What both loops judge the robot by goes from the fleet's settings to the value the
+    /// loops read, waits with the rest of what a task was judged by, and is the file's
+    /// again once taken back.
     #[test]
-    fn values_this_build_does_not_take_are_refused_by_name() {
-        let file = model(FORK);
+    fn what_the_loops_judge_by_is_set_and_taken_back() {
+        let file = model("[alarms.IMU_COMM_LOSS]\ndebounce_ms = 40\n");
+        let own = file.judged_by().unwrap();
         let mut sent = set(serde_json::json!({
-            "start_up": { "block_work_until_tested": true },
             "battery_temperature": {
                 "warning_c": 55, "danger_c": 60, "emergency_c": 65, "low_c": -20
             },
-            "alarms": { "resume_hold_ms": 5_000 },
+            "alarms": {
+                "codes": [
+                    { "code": "BATTERY_SOC_WARNING", "grade": "Danger", "blocks_work": false },
+                    { "code": "LOCALIZATION_LOST", "resume_hold_ms": 9_000 },
+                    { "code": "NO_SUCH_ALARM", "grade": "Danger" },
+                ],
+                "resume_hold_ms": 5_000,
+            },
             "braking": { "without_regen": true },
         }));
         let (now, refused) = file.overlaid(&mut sent, None, FITTED);
-        assert!(refused.iter().all(|r| r.reason == refusal::UNSUPPORTED));
         assert_eq!(
-            paths(&refused).iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            paths(&refused),
+            [("alarms.NO_SUCH_ALARM", "unknown_alarm")],
+            "each code on its own"
+        );
+        let by = now.judged_by().unwrap();
+        assert!((by.battery_temperature.low_c() + 20.0).abs() < 1e-9);
+        assert!(by.brakes_without_regen && !own.brakes_without_regen);
+        let warned = codes::BATTERY_SOC_WARNING;
+        assert_eq!(by.alarm_table.grade(warned), AlarmGrade::Danger);
+        assert!(!by.alarm_table.blocks_work(warned));
+        let hold = |code| {
+            let raised = probe_robot::ActiveAlarms::of(&[code]);
+            by.alarm_table.pause(&raised).unwrap().resume_hold_ms
+        };
+        assert_eq!(hold(warned), 5_000, "the common hold");
+        assert_eq!(hold(codes::LOCALIZATION_LOST), 9_000);
+
+        let mut runs = now.clone();
+        runs.hold_back_from(&file);
+        assert_eq!(runs.judged_by().unwrap(), own);
+        assert_eq!(
+            now.held_back(&runs),
             [
-                "start_up.block_work_until_tested",
-                "battery_temperature",
-                "alarms",
-                "braking",
+                "battery_temperature.warning_c",
+                "battery_temperature.danger_c",
+                "battery_temperature.emergency_c",
+                "battery_temperature.low_c",
+                "braking.without_regen",
+                "alarms.resume_hold_ms",
+                "alarms.BATTERY_SOC_WARNING.grade",
+                "alarms.BATTERY_SOC_WARNING.blocks_work",
+                "alarms.LOCALIZATION_LOST.resume_hold_ms",
             ]
         );
-        assert!(sent.is_empty());
-        assert_eq!(now.in_force(LOOKED), file.in_force(LOOKED));
+        let (back, _) = file.overlaid(&mut ModelSettings::default(), None, FITTED);
+        assert_eq!(back.judged_by().unwrap(), own);
+    }
+
+    /// The common hold takes the place of what the file gives single codes, but shortens
+    /// neither the safety sensors' nor the brake's.
+    #[test]
+    fn a_common_hold_never_shortens_a_safety_sensors() {
+        let file = model(
+            "[alarms.LOCALIZATION_LOST]\nresume_hold_ms = 8000\n\
+             [alarms.BRAKE_FAULT]\nresume_hold_ms = 8000\n",
+        );
+        let holds = |common: u32| {
+            let mut sent = set(serde_json::json!({ "alarms": { "resume_hold_ms": common } }));
+            let (now, refused) = file.overlaid(&mut sent, None, FITTED);
+            assert_eq!(refused, []);
+            let table = now.judged_by().unwrap().alarm_table;
+            [
+                codes::LOCALIZATION_LOST,
+                codes::BRAKE_FAULT,
+                codes::SAFETY_FIELD_SW_PROTECTIVE,
+            ]
+            .map(|code| {
+                let raised = probe_robot::ActiveAlarms::of(&[code]);
+                table.pause(&raised).unwrap().resume_hold_ms
+            })
+        };
+        assert_eq!(holds(1_000), [1_000, 8_000, 3_000]);
+        assert_eq!(holds(10_000), [10_000; 3]);
+    }
+
+    /// Whatever a fleet may set of any code leaves a table the robot can build: a code
+    /// raised to a stop drops what the file gave it as a warning.
+    #[test]
+    fn every_setting_a_code_takes_leaves_a_table_that_parses() {
+        use probe_fleet_interface::state::AlarmGrade::{Critical, Danger, Emergency, Warning};
+        let mut file = model("");
+        for spec in probe_robot::alarm::CATALOG {
+            if !spec.grade.is_full_stop() {
+                let over = AlarmOverride {
+                    debounce_ms: Some(50),
+                    resume_hold_ms: Some(4_000),
+                    slow_factor: Some(0.5),
+                    blocks_work: Some(false),
+                    ..AlarmOverride::default()
+                };
+                file.alarms.insert(spec.name.to_owned(), over);
+            }
+        }
+        for grade in [
+            None,
+            Some(Warning),
+            Some(Danger),
+            Some(Emergency),
+            Some(Critical),
+        ] {
+            let codes = probe_robot::alarm::CATALOG.iter().map(|spec| AlarmSetting {
+                code: spec.name.to_owned(),
+                grade,
+                ..AlarmSetting::default()
+            });
+            let mut sent = ModelSettings {
+                alarms: Some(AlarmSettings {
+                    codes: codes.collect(),
+                    resume_hold_ms: Some(2_000),
+                }),
+                ..ModelSettings::default()
+            };
+            let (now, _) = file.overlaid(&mut sent, None, FITTED);
+            let table = now.alarm_table().expect("it parses");
+            for code in sent.alarms.unwrap().codes {
+                let known = AlarmCode::from_name(&code.code).unwrap();
+                if let Some(grade) = grade {
+                    assert_eq!(
+                        table.grade(known),
+                        fleet_alarms::robot_grade(grade),
+                        "{known:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Holding work back until the brake's release is tested needs a model that tests it.
+    #[test]
+    fn work_waits_for_the_brake_test_only_where_there_is_one() {
+        let file = model("");
+        let block = serde_json::json!({ "start_up": { "block_work_until_tested": true } });
+        let (_, refused) = file.overlaid(&mut set(block.clone()), None, FITTED);
+        assert_eq!(
+            paths(&refused),
+            [("start_up.block_work_until_tested", "not_fitted")]
+        );
+        let mut tested = file;
+        tested.self_test.brake_release_test = true;
+        let (now, refused) = tested.overlaid(&mut set(block), None, FITTED);
+        assert_eq!(refused, []);
+        let unconfirmed = codes::BRAKE_REENGAGE_UNCONFIRMED;
+        assert!(now.alarm_table().unwrap().blocks_work(unconfirmed));
+        assert_eq!(now.held_back(&tested), ["start_up.block_work_until_tested"]);
     }
 
     /// What a robot reports covers every group it has, so the fleet can show the
