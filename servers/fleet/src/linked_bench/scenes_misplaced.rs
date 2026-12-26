@@ -173,6 +173,34 @@ async fn the_place_a_robot_jumped_to_is_kept_past_a_restart() {
     }
 }
 
+/// The robot is switched off and on again before its place was believed, the fleet running on,
+/// and does not find itself: it may stand where it said. Once it says that it is where it was
+/// known to be, the other is let on.
+#[tokio::test(start_paused = true)]
+async fn the_place_a_robot_jumped_to_is_kept_past_its_boot() {
+    let log = Log::new();
+    let first = ours_at(ELSEWHERE, &log);
+    let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
+    let standing = Standing::Ours(first.clone());
+    first.says_it_is_at(Some(FAR));
+    standing.is_heard_at(&mut bench, FAR).await;
+    first.power_cut();
+    bench.pass(Duration::from_secs(1)).await;
+    first.power_on_off_the_map();
+    let back = |_: &Bench| first.heard().is_some_and(|h| h.localized == Some(false));
+    bench.until(PATIENCE, "it is back, lost", back).await;
+    sent(&mut bench, "O-2", &other, "C");
+    kept_off_the_crossing(&mut bench, &other, Duration::from_mins(2)).await;
+
+    first.says_it_is_at(None);
+    first.power_cut();
+    bench.pass(Duration::from_secs(1)).await;
+    first.power_on();
+    bench
+        .until(PATIENCE, "the other gets across", |b| b.is_completed("O-2"))
+        .await;
+}
+
 /// Another is on its way past already when a robot says that it is on that way, at a node of
 /// it or between two. The one on its way stops short of there, also where it says nothing of
 /// its speed, and goes on by itself once the robot is known to be elsewhere.
