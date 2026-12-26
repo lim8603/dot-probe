@@ -828,8 +828,10 @@ impl Body {
                 }
                 RobotOrder::Hold(held) => on.duty.held = held,
                 RobotOrder::SetPose(place) => given = Some(place),
+                // This robot runs by no model file, so its link asks neither.
+                RobotOrder::SetStartWarning(_) | RobotOrder::SetLongPress(_) => {}
                 RobotOrder::SetDeviation(limits) => {
-                    on.may_stray = Some(f64::from(limits.path_mm) / 1000.0);
+                    on.may_stray = limits.map(|limits| f64::from(limits.path_mm) / 1000.0);
                 }
                 RobotOrder::Release { path, count } => {
                     if let Some(drive) = on.drive.as_mut().filter(|d| d.id == path) {

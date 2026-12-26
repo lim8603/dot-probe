@@ -84,8 +84,8 @@ pub fn refusal(
 #[derive(Debug, Clone)]
 pub struct ResetButton {
     long_press_ms: u64,
-    /// When the button went down, while it is held.
-    held_since: Option<u64>,
+    /// From when on letting the button go asks for a system reset, while it is held.
+    held: Option<u64>,
     /// Until when the indicators show a refusal.
     refused_until: Option<u64>,
 }
@@ -96,30 +96,36 @@ impl ResetButton {
     pub fn new(long_press_ms: u64) -> Self {
         Self {
             long_press_ms,
-            held_since: None,
+            held: None,
             refused_until: None,
         }
+    }
+
+    /// Goes by `long_press_ms` from the next press on; one under way ends by the time
+    /// it began with.
+    pub fn set_long_press(&mut self, long_press_ms: u64) {
+        self.long_press_ms = long_press_ms;
     }
 
     /// Takes the button as read at `now_ms` and returns what its release asks for. A
     /// button that cannot be read forgets the press: nothing is asked for without
     /// seeing it let go.
     pub fn update(&mut self, pressed: Option<bool>, now_ms: u64) -> Option<ResetPress> {
-        match (pressed, self.held_since) {
+        match (pressed, self.held) {
             (Some(true), None) => {
-                self.held_since = Some(now_ms);
+                self.held = Some(now_ms.saturating_add(self.long_press_ms));
                 None
             }
-            (Some(false), Some(since)) => {
-                self.held_since = None;
-                Some(if now_ms.saturating_sub(since) >= self.long_press_ms {
+            (Some(false), Some(long_from)) => {
+                self.held = None;
+                Some(if now_ms >= long_from {
                     ResetPress::SystemReset
                 } else {
                     ResetPress::AlarmReset
                 })
             }
             (None, _) => {
-                self.held_since = None;
+                self.held = None;
                 None
             }
             (Some(_), _) => None,
@@ -136,10 +142,7 @@ impl ResetButton {
     /// a system reset just refused.
     #[must_use]
     pub fn indicator(&self, now_ms: u64) -> Option<IndicatorMode> {
-        if self
-            .held_since
-            .is_some_and(|since| now_ms.saturating_sub(since) >= self.long_press_ms)
-        {
+        if self.held.is_some_and(|long_from| now_ms >= long_from) {
             Some(IndicatorMode::ResetArmed)
         } else if self.refused_until.is_some_and(|until| now_ms < until) {
             Some(IndicatorMode::ResetRefused)
@@ -173,6 +176,24 @@ mod tests {
             Some(ResetPress::SystemReset)
         );
         assert_eq!(button.indicator(15_001), None);
+    }
+
+    #[test]
+    fn a_long_press_set_anew_counts_from_the_next_press() {
+        let mut button = ResetButton::new(10_000);
+        button.update(Some(true), 0);
+        button.set_long_press(5_000);
+        assert_eq!(button.indicator(6_000), None);
+        assert_eq!(
+            button.update(Some(false), 6_000),
+            Some(ResetPress::AlarmReset),
+            "the press under way ends by the time it began with"
+        );
+        button.update(Some(true), 7_000);
+        assert_eq!(
+            button.update(Some(false), 12_000),
+            Some(ResetPress::SystemReset)
+        );
     }
 
     #[test]

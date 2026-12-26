@@ -69,6 +69,9 @@ pub enum ConfigError {
     /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
     #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
     StartWarning(&'static str),
+    /// The first-pose timeout is not a number of seconds from 0 up.
+    #[error("[algorithms.localization] initial_pose_timeout_s must be a number of seconds from 0")]
+    FirstPoseTimeout,
     /// A `[docking]` tolerance is not a positive, finite number.
     #[error("[docking] {0} must be a positive number")]
     Docking(&'static str),
@@ -202,6 +205,15 @@ pub enum AfterChargeCheck {
 impl BehaviorCheckSection {
     const fn every_charge() -> u32 {
         1
+    }
+
+    /// A model that checks nothing.
+    pub(crate) const fn nothing() -> Self {
+        Self {
+            after_charge: Vec::new(),
+            every_charges: Self::every_charge(),
+            steer: None,
+        }
     }
 
     fn check(&self) -> Result<(), ConfigError> {
@@ -976,6 +988,7 @@ impl ModelConfig {
         config.alarm_table()?;
         config.field_sets()?;
         config.battery_temperature()?;
+        config.first_pose_timeout()?;
         Ok(config)
     }
 
@@ -1038,6 +1051,23 @@ impl ModelConfig {
             Some(s) if (1.0..=60.0).contains(&s) => Ok((s * 1000.0).round() as u64),
             Some(_) => Err(ConfigError::LongPress),
         }
+    }
+
+    /// How long start-up looks for the first pose before it raises an alarm; `None`
+    /// takes the localization algorithm's own time.
+    ///
+    /// # Errors
+    /// [`ConfigError::FirstPoseTimeout`] for a time below 0, or none a [`Duration`] holds.
+    ///
+    /// [`Duration`]: std::time::Duration
+    pub fn first_pose_timeout(&self) -> Result<Option<std::time::Duration>, ConfigError> {
+        self.algorithms
+            .localization
+            .initial_pose_timeout_s
+            .map(|s| {
+                std::time::Duration::try_from_secs_f64(s).map_err(|_| ConfigError::FirstPoseTimeout)
+            })
+            .transpose()
     }
 
     /// The cell temperatures the battery is judged by, the defaults standing in for any
@@ -1421,7 +1451,7 @@ pub struct AlgoChoice {
     /// Localization only: overrides the algorithm's own timeout for finding the first
     /// pose, in seconds (ADR-011).
     #[serde(default)]
-    pub initial_pose_timeout_s: Option<u64>,
+    pub initial_pose_timeout_s: Option<f64>,
 }
 
 impl Default for AlgoChoice {
@@ -2423,6 +2453,35 @@ name = \"r\"
             model("[battery_temperature]\nwarn_c = 50\n").is_err(),
             "a misspelt key is refused"
         );
+    }
+
+    #[test]
+    fn the_first_pose_timeout_is_the_models_or_the_algorithms_own() {
+        let model = |line: &str| {
+            parse(&format!(
+                "[robot]\nname = \"r\"\n[algorithms.localization]\ntype = \"stub\"\n{line}\n"
+            ))
+        };
+        let timeout = |line: &str| model(line).unwrap().first_pose_timeout().unwrap();
+        assert_eq!(timeout(""), None);
+        assert_eq!(
+            timeout("initial_pose_timeout_s = 90"),
+            Some(std::time::Duration::from_secs(90))
+        );
+        assert_eq!(
+            timeout("initial_pose_timeout_s = 1000000"),
+            Some(std::time::Duration::from_secs(1_000_000)),
+            "a file is not held to the limits of a fleet"
+        );
+        for bad in ["-1", "nan", "1e30"] {
+            assert!(
+                matches!(
+                    model(&format!("initial_pose_timeout_s = {bad}")),
+                    Err(ConfigError::FirstPoseTimeout)
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

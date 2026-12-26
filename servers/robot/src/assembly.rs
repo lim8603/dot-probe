@@ -9,16 +9,17 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use probe_device::{PioCapability, PioMedium};
 use probe_fleet_interface::AnnouncedLimits;
 use probe_fleet_interface::types::{Capabilities, capability};
+use probe_fleet_interface_conduit::settings_from_pb;
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::control_thread::InitialPose;
 use probe_runtime::maintenance::MaintenanceConfig;
+use probe_runtime::model_settings::Fitted;
 use probe_runtime::{
     ChargeContactor, ControlCommand, DataStore, PermissiveInterlock, RobotProcess,
     RobotProcessConfig,
@@ -32,8 +33,9 @@ use crate::data_dir::{self, DataDir};
 use crate::dock_marker::DockMarker;
 use crate::factory::{self, DeviceRole, DoorSetUp, FittedPio, PortSetUp, TransferPeer};
 use crate::fleet_link::mqtt::{Brokers, PortTools, RobotFeed};
-use crate::fleet_link::{Identity, Link};
+use crate::fleet_link::{FirstPose, Identity, Link, ModelInForce};
 use crate::kept_frontier::{FrontierFile, FrontierKeeper, take_back};
+use crate::kept_settings::{KeptSettings, SettingsFile, SettingsKeeper};
 use crate::lifetime;
 use crate::port_work::TransferSensing;
 use crate::port_work::{DockingModel, Fork};
@@ -49,8 +51,8 @@ pub struct RobotSpec {
     /// Its fleet's brokers, with its own mutual TLS: the broker reads the robot's
     /// tenant from its client certificate. `None` runs it with no fleet link.
     pub brokers: Option<Brokers>,
-    /// Its data directory, for the lifetime counters and the dock marker; `None`
-    /// keeps neither.
+    /// Its data directory, for what must outlive the run, such as the lifetime counters
+    /// and the dock marker; `None` keeps nothing.
     pub data_dir: Option<PathBuf>,
     /// This run of the robot.
     pub boot: Boot,
@@ -87,6 +89,8 @@ pub struct AssembledRobot {
     /// Keeps the work the fleet link reported on disk, once the link has started
     /// and when the robot has a data directory.
     kept: Option<Arc<FrontierKeeper>>,
+    /// Keeps the settings its fleet set on disk, as `kept` does the work.
+    kept_settings: Option<Arc<SettingsKeeper>>,
     /// Set once the robot takes a system reset and its process ends for it, which
     /// its fleet link reports on every state frame from then on.
     pub system_reset: Arc<std::sync::atomic::AtomicBool>,
@@ -109,6 +113,13 @@ impl AssembledRobot {
     #[must_use]
     pub fn kept_work(&self) -> Option<Arc<FrontierKeeper>> {
         self.kept.clone()
+    }
+
+    /// What keeps the settings its fleet set on disk, for a stop asked for to wait on;
+    /// `None` as [`kept_work`](Self::kept_work) is.
+    #[must_use]
+    pub fn kept_settings(&self) -> Option<Arc<SettingsKeeper>> {
+        self.kept_settings.clone()
     }
 
     /// What the program asks of the fleet link as it ends, set once
@@ -150,6 +161,28 @@ impl AssembledRobot {
         };
         let process = &self.process;
         let mut link = fleet.link;
+        // What an earlier run was set holds until the fleet hands its settings over.
+        let mut drive = process.drive.clone();
+        if let Some(held) = link.settings() {
+            drive.set_settings(held.drive.as_deref());
+            if let Some(limits) = held.deviation {
+                let limits = crate::fleet_link::leg_deviation(limits);
+                process
+                    .send_command(ControlCommand::SetLegDeviation(Some(limits)))
+                    .await?;
+            }
+        }
+        let kept_settings = fleet.settings_file.map(|file| {
+            let sender = process.async_handle.sender();
+            Arc::new(SettingsKeeper::start(
+                file,
+                link.kept_settings(),
+                move |failed| {
+                    sender.set_data_store_failed(DataStore::Settings, failed);
+                },
+            ))
+        });
+        let settings_keeper = kept_settings.clone();
         let kept = fleet.kept_frontier.map(|file| {
             let sender = process.async_handle.sender();
             Arc::new(take_back(file, &mut link, move |failed| {
@@ -172,8 +205,9 @@ impl AssembledRobot {
             port: fleet.port,
             dock_marker: fleet.dock_marker,
             kept,
+            kept_settings,
             counters: fleet.counters,
-            drive: std::sync::Mutex::new(process.drive.clone()),
+            drive: std::sync::Mutex::new(drive),
             drive_report: process.async_handle.drive_report_rx.clone(),
             field_sets: fleet.field_sets.map(|sets| *sets),
             alarm_params: self.alarm_params.clone(),
@@ -194,6 +228,7 @@ impl AssembledRobot {
         let ending = crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
         let _ = self.link_ending.set(ending);
         self.kept = kept_work;
+        self.kept_settings = settings_keeper;
         Ok(())
     }
 }
@@ -209,7 +244,24 @@ pub async fn assemble(
     spec: RobotSpec,
 ) -> Result<AssembledRobot, Box<dyn std::error::Error>> {
     let docking = docking_model(config)?;
-    let (mut process, alarm_table) = spawn_robot(config, spec.robot_id, spec.restarted_on_reset)?;
+    let kept_settings = spec
+        .data_dir
+        .as_deref()
+        .and_then(|dir| SettingsFile::in_dir(dir).load(&config.robot.name));
+    let localization =
+        factory::localization_for(&config.algorithms.localization, config.simulation)?;
+    let started_by = started_by(config, kept_settings.as_ref());
+    let algorithm = localization.initial_pose_timeout();
+    let first_pose = FirstPose {
+        now: started_by.first_pose_timeout()?.unwrap_or(algorithm),
+        algorithm,
+    };
+    let (mut process, alarm_table) = spawn_on(
+        &started_by,
+        localization,
+        spec.robot_id,
+        spec.restarted_on_reset,
+    )?;
     let mut fitted = attach_devices(&mut process, config)?;
     let causes = std::mem::take(&mut fitted.causes);
     if config.self_test.brake == probe_runtime::config::BrakeTest::Feedback {
@@ -252,6 +304,13 @@ pub async fn assemble(
         process.check_charge_contactor_after_charges()?;
     }
     let hardware = AnnouncedLimits::from_axes(process.drive.hardware());
+    let model = ModelInForce::new(
+        config.clone(),
+        Fitted {
+            charge_aux: process.check_charge_contactor_after_charges().is_ok(),
+        },
+        first_pose,
+    );
     let fleet = spec.brokers.map(|brokers| {
         FleetStart::new(
             config,
@@ -259,8 +318,13 @@ pub async fn assemble(
             spec.boot,
             alarm_table.clone(),
             (fitted.pio, (set_up, set_up_door), charge, fitted.sensing),
-            (docking, hardware),
-            (kept.dock_marker, counters, kept.frontier),
+            (docking, hardware, model, kept_settings.as_ref()),
+            (
+                kept.dock_marker,
+                counters,
+                kept.frontier,
+                kept.settings_file,
+            ),
         )
     });
     Ok(AssembledRobot {
@@ -274,9 +338,25 @@ pub async fn assemble(
         link: None,
         work: tokio::sync::watch::Sender::new(None),
         kept: None,
+        kept_settings: None,
         system_reset: Arc::default(),
         link_ending: Arc::default(),
     })
+}
+
+/// The model as this start runs its threads by it: `config` with the settings an
+/// earlier run `kept` laid over it.
+///
+/// Whether the devices a setting needs are fitted is not known before they are
+/// attached, and nothing read here turns on it: the link judges the settings again
+/// with what is fitted.
+fn started_by(config: &ModelConfig, kept: Option<&KeptSettings>) -> ModelConfig {
+    let Some(sent) = kept.and_then(|kept| kept.settings.as_ref()) else {
+        return config.clone();
+    };
+    let (mut settings, _) = settings_from_pb(sent);
+    let fitted = Fitted { charge_aux: true };
+    config.overlaid(&mut settings.model, fitted).0
 }
 
 /// How the model docks.
@@ -318,6 +398,16 @@ pub fn spawn_robot(
 ) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
     let localization =
         factory::localization_for(&config.algorithms.localization, config.simulation)?;
+    spawn_on(config, localization, robot_id, restarted_on_reset)
+}
+
+/// [`spawn_robot`] on the `localization` built already.
+fn spawn_on(
+    config: &ModelConfig,
+    localization: Box<dyn probe_localization::LocalizationPort>,
+    robot_id: uuid::Uuid,
+    restarted_on_reset: bool,
+) -> Result<(RobotProcess, probe_robot::AlarmTable), Box<dyn std::error::Error>> {
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;
     let perception = factory::build_perception(&config.algorithms.perception)?;
     tracing::info!(
@@ -360,11 +450,7 @@ pub fn spawn_robot(
         .with_battery_temperature(battery_temperature)
         .with_brakes_without_regen(config.brakes_without_regen())
         .with_initial_pose(InitialPose::Wait {
-            timeout: config
-                .algorithms
-                .localization
-                .initial_pose_timeout_s
-                .map(Duration::from_secs),
+            timeout: config.first_pose_timeout()?,
         });
     if let Some(field_sets) = field_sets {
         process_config = process_config.with_field_sets(field_sets);
@@ -441,6 +527,8 @@ pub struct Kept {
     /// What the robot reports of its work that must outlive the program; `None`
     /// when there is no directory to keep it in.
     pub frontier: Option<FrontierFile>,
+    /// Where the settings the fleet sets are kept; `None` without the directory.
+    pub settings_file: Option<SettingsFile>,
 }
 
 /// Opens the data directory at `path`, reads the dock marker, counts this start in
@@ -460,6 +548,7 @@ pub async fn keep_lifetime(
             docked_at_start: false,
             counter_writer: None,
             frontier: None,
+            settings_file: None,
         };
     };
     let sender = process.async_handle.sender();
@@ -469,9 +558,10 @@ pub async fn keep_lifetime(
             sender.set_data_store_failed(DataStore::Counters, true);
             sender.set_data_store_failed(DataStore::DockMarker, true);
             sender.set_data_store_failed(DataStore::Frontier, true);
+            sender.set_data_store_failed(DataStore::Settings, true);
             tracing::warn!(
-                "{e}: running without lifetime counters, a dock marker or the work it \
-                 reported, taken to stand docked ({})",
+                "{e}: running without lifetime counters, a dock marker, the work it \
+                 reported or the settings its fleet set, taken to stand docked ({})",
                 data_dir::ENV
             );
             return Kept {
@@ -479,6 +569,7 @@ pub async fn keep_lifetime(
                 docked_at_start: true,
                 counter_writer: None,
                 frontier: None,
+                settings_file: None,
             };
         }
     };
@@ -545,6 +636,7 @@ pub async fn keep_lifetime(
         docked_at_start,
         counter_writer: writer,
         frontier: Some(FrontierFile::in_dir(dir.path())),
+        settings_file: Some(SettingsFile::in_dir(dir.path())),
     }
 }
 
@@ -577,6 +669,8 @@ struct FleetStart {
     /// What the robot reports of its work that must outlive the program, when it
     /// has a data directory.
     kept_frontier: Option<FrontierFile>,
+    /// Where the settings the fleet sets are kept, when it has a data directory.
+    settings_file: Option<SettingsFile>,
     /// The scanner's field sets, whose reach the state frame reports; `None` for
     /// a robot without them. Boxed: the robot is held across the server's
     /// awaits, and the sets by value would swell its future.
@@ -587,9 +681,11 @@ impl FleetStart {
     /// The link of the robot `config` builds, `fleet` naming its id and brokers,
     /// for this `boot`; `pio` is its PIO module, if it has one, and `set_up` puts a
     /// task's port, and `set_up_door` a door on its route, in front of it when it is
-    /// simulated; `hardware` is what its hardware can do at all; `dock_marker` keeps
-    /// its docking across a stop, `counters` count its tasks and transfers and
-    /// `kept_frontier` keeps the work it reported, when it has a data directory.
+    /// simulated; `hardware` is what its hardware can do at all; the fleet's settings
+    /// go over `model`, those an earlier run kept first; `dock_marker` keeps its docking
+    /// across a stop, `counters` count its tasks and transfers, `kept_frontier` keeps
+    /// the work it reported and `settings_file` the settings, when it has a data
+    /// directory.
     fn new(
         config: &ModelConfig,
         (robot_id, brokers): (uuid::Uuid, Brokers),
@@ -601,11 +697,17 @@ impl FleetStart {
             Option<ChargeContactor>,
             TransferSensing,
         ),
-        (docking, hardware): (DockingModel, AnnouncedLimits),
-        (dock_marker, counters, kept_frontier): (
+        (docking, hardware, model, kept_settings): (
+            DockingModel,
+            AnnouncedLimits,
+            ModelInForce,
+            Option<&KeptSettings>,
+        ),
+        (dock_marker, counters, kept_frontier, settings_file): (
             Option<DockMarker>,
             Option<Arc<CounterBook>>,
             Option<FrontierFile>,
+            Option<SettingsFile>,
         ),
     ) -> Self {
         let table = alarm_table.clone();
@@ -618,42 +720,46 @@ impl FleetStart {
             .and_then(|((model, wheelbase), steer)| {
                 probe_robot::kinematics::corner_radius(model, wheelbase, steer)
             });
+        let mut link = Link::new(
+            Identity {
+                robot_id,
+                model: config.robot.name.clone(),
+                capabilities: fitted_capabilities(
+                    config,
+                    pio.as_ref().map(|p| p.media),
+                    charge.is_some(),
+                    sensing.before_entry.is_some() || sensing.before_lift.is_some(),
+                ),
+                charges: charge.is_some(),
+                senses_load,
+                docking,
+                corner_radius,
+                hardware,
+            },
+            boot,
+            alarm_table,
+        )
+        .with_model(model);
+        if let Some(kept) = kept_settings {
+            link.restore_settings(kept);
+        }
         Self {
-            link: Link::new(
-                Identity {
-                    robot_id,
-                    model: config.robot.name.clone(),
-                    capabilities: fitted_capabilities(
-                        config,
-                        pio.as_ref().map(|p| p.media),
-                        charge.is_some(),
-                        sensing.before_entry.is_some() || sensing.before_lift.is_some(),
-                    ),
-                    charges: charge.is_some(),
-                    senses_load,
-                    docking: docking.clone(),
-                    corner_radius,
-                    hardware,
-                },
-                boot,
-                alarm_table,
-            ),
+            link,
             brokers,
             senses_load,
             port: (pio.is_some() || config.attachment.is_some()).then(|| PortTools {
                 pio: tokio::sync::Mutex::new(pio.map(|p| p.handle)),
-                docking,
                 set_up,
                 set_up_door,
                 charge,
                 alarm_table: table,
                 sensing,
-                behavior_check: config.behavior_check.clone(),
                 after_charge: tokio::sync::watch::Sender::new(None),
             }),
             dock_marker,
             counters,
             kept_frontier,
+            settings_file,
             // Parsed already when the robot was spawned on them.
             field_sets: config.field_sets().ok().flatten().map(Box::new),
         }
@@ -698,6 +804,8 @@ fn fitted_capabilities(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     /// The default virtual model checking its brake by the release switches, with a

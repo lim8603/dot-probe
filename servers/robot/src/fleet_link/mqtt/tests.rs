@@ -374,6 +374,7 @@ fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
         port: None,
         dock_marker: keeps.dock_marker,
         kept: None,
+        kept_settings: None,
         counters: keeps.counters,
         drive: Mutex::new(process.drive.clone()),
         drive_report: handle.drive_report_rx.clone(),
@@ -961,7 +962,7 @@ fn the_robot_reports_what_it_refuses_of_the_fleets_settings() {
         .expect("the robot's announcement");
     assert!(
         !announced.carries(probe_fleet_interface::handover::features::SETTINGS_MODEL),
-        "it takes none of the model's groups yet"
+        "it runs by no model file to lay the model's groups over"
     );
     let reports = fleet.subscribe_settings().unwrap();
     let next = || {
@@ -1162,6 +1163,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         port: None,
         dock_marker: None,
         kept: None,
+        kept_settings: None,
         counters: None,
         drive: Mutex::new(process.drive.clone()),
         drive_report: handle.drive_report_rx.clone(),

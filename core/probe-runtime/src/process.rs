@@ -2450,6 +2450,21 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_long_press_set_anew_reaches_the_reset_button() {
+        // Far longer than the press below, however late a slow host lets it go.
+        let (process, button, mut events) = with_panel(true, 600_000).await;
+        process
+            .send_command(ControlCommand::SetLongPress(100))
+            .await
+            .unwrap();
+        let (from, _) = control_ticks(&process);
+        assert!(robot_until(&process, || control_ticks(&process).0 >= from + 2).await);
+        press(&button, 400).await;
+        assert!(system_reset_event(&mut events).await.is_some());
+        process.shutdown().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_short_press_of_the_reset_button_resets_the_alarms() {
         // The long press is far off: how long the tap is held depends on the host.
         let (process, button, _events) = with_panel(true, 10_000).await;

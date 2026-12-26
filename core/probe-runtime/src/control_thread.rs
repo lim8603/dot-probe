@@ -137,8 +137,13 @@ pub enum ControlCommand {
     /// Cancel navigation goal.
     CancelGoal,
     /// How far the robot may stray from its legs, as the fleet set it from the
-    /// robot's model. See ADR-088.
-    SetLegDeviation(probe_robot::LegDeviation),
+    /// robot's model; `None` watches nothing. See ADR-088.
+    SetLegDeviation(Option<probe_robot::LegDeviation>),
+    /// When and how long the robot warns before a start, from the next one on.
+    SetStartWarning(probe_robot::StartWarningConfig),
+    /// How long a press of the reset button asks for a system reset, ms, from the
+    /// next press on.
+    SetLongPress(u64),
     /// The limits the robot drives by for what it carries, with their ceiling.
     /// Boxed: they are far larger than any other command. See ADR-099.
     SetDriveLimits(Box<probe_robot::payload_limits::CarriedLimits>),
@@ -942,18 +947,18 @@ fn control_loop(
                     awaiting_start.get_or_insert(0);
                     continue;
                 }
-                if let ControlCommand::SetPose(at) = cmd {
-                    pose.look_around(&mut runtime, at);
-                    continue;
+                match cmd {
+                    ControlCommand::SetPose(at) => pose.look_around(&mut runtime, at),
+                    ControlCommand::SetLongPress(ms) => reset_button.set_long_press(ms),
+                    cmd => handle_command(
+                        &mut runtime,
+                        cmd,
+                        &mut nav_requests,
+                        &mut ends.retire,
+                        &safety_inputs,
+                        &mut clears_seen,
+                    ),
                 }
-                handle_command(
-                    &mut runtime,
-                    cmd,
-                    &mut nav_requests,
-                    &mut ends.retire,
-                    &safety_inputs,
-                    &mut clears_seen,
-                );
                 runtime.drain_events_into(|event| {
                     publish(&safety_inputs, &mut ends.events, &mut dropped_events, event);
                 });
@@ -1482,13 +1487,14 @@ fn handle_command(
             runtime.set_work_stage(stage);
         }
         ControlCommand::WarnNextStart => runtime.warn_next_start(),
-        // The loop takes it, with what it knows of the localization.
-        ControlCommand::SetPose(_) => {}
+        // The loop takes them: the localization and the reset button are its own.
+        ControlCommand::SetPose(_) | ControlCommand::SetLongPress(_) => {}
         ControlCommand::SetGoal { goal } => nav_requests.ask(Some(goal)),
         ControlCommand::CancelGoal => nav_requests.ask(None),
         ControlCommand::SetLegDeviation(deviation) => {
-            runtime.set_leg_deviation(Some(deviation));
+            runtime.set_leg_deviation(deviation);
         }
+        ControlCommand::SetStartWarning(config) => runtime.set_start_warning(config),
         ControlCommand::SetDriveLimits(limits) => {
             // Permitted: limits come only when the robot's settings or what it
             // carries change, seconds apart. Taken while the robot moves they are
@@ -2013,6 +2019,32 @@ mod tests {
         (rt, send)
     }
 
+    #[test]
+    fn a_start_warning_set_anew_is_given_at_the_next_start() {
+        let (mut rt, mut send) = standing(test_config().robot_config.start_warning);
+        send(
+            &mut rt,
+            ControlCommand::SetStartWarning(probe_robot::StartWarningConfig {
+                standstill_ms: 1_000,
+                warning_ms: 4_000,
+            }),
+        );
+        send(
+            &mut rt,
+            ControlCommand::StartNavigation {
+                task_id: uuid::Uuid::new_v4(),
+                waypoints: vec![probe_robot::types::Waypoint::new(5.0, 0.0)],
+                released: None,
+            },
+        );
+        let mut stood_ms = 0;
+        while rt.current_velocity().is_stopped() && stood_ms < 10_000 {
+            let _ = rt.tick(100);
+            stood_ms += 100;
+        }
+        assert!((4_000..=4_300).contains(&stood_ms), "{stood_ms}");
+    }
+
     /// A robot a cap of 0 stood on a straight path asks for its brake held, as
     /// standing anywhere else: the cap is a stand. See ADR-079 D22.
     #[test]
@@ -2382,7 +2414,7 @@ mod tests {
         };
         handle_command(
             &mut rt,
-            ControlCommand::SetLegDeviation(limits),
+            ControlCommand::SetLegDeviation(Some(limits)),
             &mut goals,
             &mut retire,
             &inputs,
@@ -3801,10 +3833,10 @@ mod tests {
             let (mut robot, shutdown) = start_driving(&quality);
             send(
                 &mut robot,
-                ControlCommand::SetLegDeviation(probe_robot::LegDeviation {
+                ControlCommand::SetLegDeviation(Some(probe_robot::LegDeviation {
                     line_m: 0.5,
                     heading_rad: 0.785,
-                }),
+                })),
             );
             assert!(peak_speed(&mut robot, 5_000, |peak| peak > 0.3) > 0.3);
             send(&mut robot, ControlCommand::Hold(true));
