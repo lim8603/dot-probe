@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::counters::{CountersAnswer, CountersCommand, RobotCounters};
 use crate::error::AdapterError;
 use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
+use crate::pose::{PoseAnswer, PoseGiven, PoseReceipt, PoseRefusal, PoseRefused};
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
 use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 
@@ -314,6 +315,24 @@ pub trait FleetInterfacePort: Send + Sync {
         CountersReceipt::answered(Ok(CountersAnswer::Unsupported(
             "this robot carries no counters commands".to_owned(),
         )))
+    }
+
+    /// Whether the robot can be told where it stands ([`send_pose`](Self::send_pose));
+    /// `None` where only asking it would show.
+    fn takes_pose(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    /// Tell the robot where a person says it stands, without waiting for its answer, which
+    /// comes on the receipt. A place given takes the place of the one before: the robot is
+    /// not told that one again, and its answer is dropped. See ADR-011.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError`] if the adapter is disconnected or the send fails.
+    fn send_pose(&mut self, _given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
+        let refused = PoseRefused::because(PoseRefusal::NotSupported);
+        Ok(PoseReceipt::answered(PoseAnswer::Refused(refused)))
     }
 }
 

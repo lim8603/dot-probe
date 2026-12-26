@@ -72,6 +72,17 @@ impl Layout {
         node.is_some_and(|((nx, ny), radius)| (nx - x).hypot(ny - y) <= radius + STANDS_SLACK_M)
     }
 
+    /// The node whose arrival radius `(x, y)` lies in, the nearest where there are more.
+    #[must_use]
+    pub fn node_at(&self, (x, y): (f64, f64)) -> Option<&str> {
+        let off = |(nx, ny): &(f64, f64)| (nx - x).hypot(ny - y);
+        let near = self.nodes.iter().filter_map(|(id, at)| {
+            let radius = self.radii.get(id)?;
+            Some((id.as_str(), off(at))).filter(|(_, off)| off <= radius)
+        });
+        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
+
     #[must_use]
     pub const fn reference(&self) -> &LayoutRef {
         &self.reference

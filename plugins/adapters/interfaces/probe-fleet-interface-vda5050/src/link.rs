@@ -23,8 +23,9 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::state::{AlarmGrade, AlarmRecovery, HeldRoute, HeldRouteReport};
 use probe_fleet_interface::{
     AdapterAck, AdapterError, BUSY, BundleNotice, DispatchReceipt, EMERGENCY_STOP, InitRobot,
-    Interrupt, LayoutRef, LayoutSlot, ReportedAlarm, RobotAnnounce, RobotStateUpdated,
-    RobotTaskEvent, SyncRobot, SyncScope, TaskSpec, route_hash,
+    Interrupt, LayoutRef, LayoutSlot, PoseAnswer, PoseGiven, PoseReceipt, PoseRefusal, PoseRefused,
+    ReportedAlarm, RobotAnnounce, RobotStateUpdated, RobotTaskEvent, SyncRobot, SyncScope,
+    TaskSpec, route_hash,
 };
 use uuid::Uuid;
 
@@ -38,13 +39,14 @@ use crate::order::{
     LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in, charges_for_order,
     cut_short_in, finished_in,
 };
+use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
 use crate::work::{CHARGE, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 /// How long a message waits to be confirmed before it goes out again.
-const AGAIN_AFTER: Duration = Duration::from_secs(2);
+pub(crate) const AGAIN_AFTER: Duration = Duration::from_secs(2);
 /// How old the last state may get before the robot is asked for one. The standard
 /// lets a robot stay quiet for 30 s; the fleet takes one quiet for a few seconds for
 /// lost.
@@ -337,6 +339,8 @@ pub struct RobotLink {
     go_since: Option<Instant>,
     /// The order that ended last other than well.
     given_up: Option<String>,
+    /// Where a person last said the robot stands, until it answers.
+    given: Option<Given>,
 
     orders_sent: u32,
     instants_sent: u32,
@@ -404,6 +408,7 @@ impl RobotLink {
             stands_for_traffic: false,
             go_since: None,
             given_up: None,
+            given: None,
             orders_sent: 0,
             instants_sent: 0,
             actions_made: 0,
@@ -492,6 +497,7 @@ impl RobotLink {
         if settled {
             self.taken_back = None;
         }
+        self.given.take_if(|given| given.read(&state));
         self.note_refusal(&state);
         self.note_over(&state);
         self.note_stop(&state, now);
@@ -1231,6 +1237,48 @@ impl RobotLink {
         (ack, out)
     }
 
+    /// Whether the robot can be told where it stands: its factsheet says that it does the
+    /// standard's action for it.
+    #[must_use]
+    pub fn takes_pose(&self) -> bool {
+        let facts = self.facts.as_ref();
+        facts.is_some_and(|facts| facts.does_at_once(INITIALIZE_POSITION))
+    }
+
+    /// Tells the robot where a person says it stands, in place of what it was told before.
+    /// Told again until the robot lists it.
+    ///
+    /// # Errors
+    ///
+    /// [`AdapterError::NotConnected`] with the robot off the broker.
+    pub fn send_pose(
+        &mut self,
+        given: &PoseGiven,
+        now: Now,
+    ) -> (Result<PoseReceipt, AdapterError>, Vec<Out>) {
+        let mut out = Vec::new();
+        self.given = None;
+        if !self.takes_pose() {
+            let refused = PoseRefused::because(PoseRefusal::NotSupported);
+            return (Ok(PoseReceipt::answered(PoseAnswer::Refused(refused))), out);
+        }
+        if self.online_since.is_none() || self.named.is_none() {
+            let gone = AdapterError::NotConnected("the robot is not connected".to_owned());
+            return (Err(gone), out);
+        }
+        let layout = self.active.as_ref();
+        let node = layout
+            .filter(|layout| layout.reference().map == given.map)
+            .and_then(|layout| layout.node_at((given.x, given.y)))
+            .unwrap_or_default()
+            .to_owned();
+        let action = initialize_position(given, &node, self.action_id(ASK));
+        let (given, receipt) = Given::sent(action.clone(), now.at);
+        self.given = Some(given);
+        self.send_instant(action, now, &mut out);
+        (Ok(receipt), out)
+    }
+
     /// The nearest the standard has to an emergency stop: the robot stops driving and
     /// gives its order up. Its own safety functions stay what they are.
     fn stop(&mut self, now: Now, out: &mut Vec<Out>) {
@@ -1412,6 +1460,11 @@ impl RobotLink {
         {
             self.send_order(now, &mut out);
         }
+        self.given.take_if(|given| given.is_lost(now.at));
+        let again = self.given.as_mut();
+        if let Some(action) = again.and_then(|given| given.once_more(now.at)) {
+            self.send_instant(action, now, &mut out);
+        }
         self.clear_instants(now, &mut out);
         out
     }
@@ -1435,6 +1488,7 @@ impl RobotLink {
     /// before the robot connected: a pause may have got to it since.
     fn clear_instants(&mut self, now: Now, out: &mut Vec<Out>) {
         let unread = matches!(self.stop, Stop::Asked | Stop::Refused)
+            || self.given.is_some()
             || self.job.as_ref().is_some_and(|j| j.ending.is_some());
         let waits = !self.said
             || self.pause.is_some()

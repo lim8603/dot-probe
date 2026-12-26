@@ -4,6 +4,7 @@
 //! - [`messages`] - the messages as JSON types.
 //! - [`order`] - one task as an order: its updates, its progress and its end.
 //! - [`work`] - what the fleet asks for as actions.
+//! - [`pose`] - where a person says the robot stands, as an instant action.
 //! - [`report`] - a robot's state as the fleet reads one.
 //! - [`facts`] - what a robot can do, from its factsheet.
 //! - [`layout`] - the fleet's layout as the way an order drives.
@@ -20,6 +21,7 @@ pub mod layout;
 pub mod link;
 pub mod messages;
 pub mod order;
+pub mod pose;
 pub mod report;
 pub mod work;
 

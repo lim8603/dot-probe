@@ -13,6 +13,7 @@ pub mod error;
 pub mod handover;
 pub mod link_report;
 pub mod policy;
+pub mod pose;
 pub mod self_check;
 pub mod state;
 pub mod system_reset;
@@ -39,6 +40,7 @@ pub use handover::{
     SyncOrder, SyncRobot, SyncScope, TAKEN_OVER, alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
+pub use pose::{PoseAnswer, PoseGiven, PoseOff, PoseReceipt, PoseRefusal, PoseRefused};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,
