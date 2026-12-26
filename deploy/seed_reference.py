@@ -160,11 +160,14 @@ def units(api: Api, seed: dict) -> dict:
         if not found:
             ports = []
             for port in unit["ports"]:
+                made_port = {"id": port["id"], "contact_offset": port["contact_offset"]}
+                if port["protocol"] is None:
+                    ports.append(made_port)
+                    continue
                 key = (port["protocol"]["template"], port["protocol"]["medium"])
                 if key not in standard:
                     sys.exit(f"no standard protocol {key} — the seed migrations did not run")
-                ports.append({"id": port["id"], "direct_comm": {"protocol_id": standard[key]},
-                              "contact_offset": port["contact_offset"]})
+                ports.append(made_port | {"direct_comm": {"protocol_id": standard[key]}})
             found = api.call("POST", "/equipments",
                              {"name": unit["name"], "type_id": type_row["id"], "ports": ports})
         made[unit["placement"]] = found
