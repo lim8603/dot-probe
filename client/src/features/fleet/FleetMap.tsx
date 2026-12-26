@@ -209,9 +209,10 @@ const SEARCH_WIDTH = 238;
 /** No override: every object as designed. */
 const NO_OVERRIDES: OverrideMap = new Map();
 
-/** One empty list for an absent prop, so the popup's props keep their identity between renders. */
 /** Robot statuses in the legend's order, read across. */
 const STATUS_LEGEND = ['Ready', 'Working', 'Charging', 'Fault', 'Offline', 'Starting'] as const;
+
+/** One empty list for an absent prop, so the popup's props keep their identity between renders. */
 const NO_ALARMS: readonly AlarmLive[] = [];
 const NO_ZONES: readonly ZoneLive[] = [];
 

@@ -375,7 +375,7 @@ export default function LayoutEditorView() {
     const dc = port.direct_comm;
     if (!dc) return [];
     const protocol = protocolCatalog.protocols.find((p) => p.id === dc.protocol_id);
-    return stageTimeouts(protocol?.body.stages ?? [], dc.timeout_overrides);
+    return stageTimeouts(protocol?.body, dc.timeout_overrides);
   };
   const selectedEquipment = selection?.kind === 'equipment' ? ((selected as OverlayEquipment | null) ?? null) : null;
   /**
