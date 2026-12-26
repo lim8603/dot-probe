@@ -421,6 +421,14 @@ message RobotState {
   // reported. `load` still says whether anything is aboard at all: PRESENT when any
   // slot reads PRESENT, ABSENT only when every slot reads ABSENT (ADR-114).
   repeated SlotLoad slot_loads = 40;
+  // The robot holds its executing task but does not stand on that task's route: a
+  // person moved it. It stands and waits for a route from where it is, and the
+  // fleet gives it one. Only the robot judges whether it is on its route, so the
+  // fleet does not work it out from the pose. False again once the robot takes a
+  // new route, is put back on the one it holds, or ends the task. Not an alarm:
+  // nothing is wrong with the robot. Absent on a robot that does not say. See
+  // ADR-018.
+  optional bool awaits_route = 41;
 }
 
 // One slot's own load sensor.
