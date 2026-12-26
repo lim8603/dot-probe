@@ -15,6 +15,27 @@ export function heldOutcome(t: FleetT, code: string): string {
 }
 
 /**
+ * Whether the robot waits, its order still under way, to be told where its payload is to go: the
+ * upstream withdrew the order and the fleet refused.
+ */
+export function waitsForPlace(row: HeldMission): boolean {
+  return row.cause === 'upstream_cancel' && row.outcome === 'mission_failed';
+}
+
+/** Why a row is held, a withdrawal the fleet refused told apart from one it took. */
+export function heldBecause(t: FleetT, row: HeldMission): string {
+  return waitsForPlace(row) ? t('held.waitsForPlace') : heldCause(t, row.cause);
+}
+
+/**
+ * What the order is reported as once it ends anywhere but at its own destination. One whose
+ * withdrawal was refused ends as the upstream asked, though the row says it would fail.
+ */
+export function heldEndsAs(t: FleetT, row: HeldMission): string {
+  return heldOutcome(t, waitsForPlace(row) ? 'cancelled' : row.outcome);
+}
+
+/**
  * The payload column: where it is, plus "unconfirmed" when the judgement is unknown but a place is
  * still named (an unknown place already says so).
  */
