@@ -44,6 +44,12 @@
 //!   lines it holds, for the equipment to stop by, and the run ends as a failure
 //!   during the transfer, whatever the load sensors read. So does one that waits to
 //!   tell whether a transfer that failed moved the payload.
+//! - **Where the protocol lets them finish it** ([`Plan::waits_for_people`]) the robot
+//!   stops its device and holds its lines with no error signal while they move the
+//!   payload. Back on automatic within the step's time, which runs on, with its load
+//!   sensor and its device where the transfer was to leave them, the run goes on
+//!   without its device. Back with anything less, or not back in time, it is the
+//!   operating error above.
 //! - **A switch that cannot be read** ([`Mode::Unknown`]) is nobody's hand on the
 //!   robot: the transfer goes on to its end.
 //!
@@ -304,6 +310,10 @@ pub struct Inputs {
     pub drive: Option<Report>,
     /// The latest report about a transfer order.
     pub transfer: Option<Report>,
+    /// The transfer device stands where a transfer of this run leaves it, as its own
+    /// height sensor tells; `true` for a device with nothing to read. Asked where a
+    /// person moved the payload, the device having reported nothing.
+    pub device_at_goal: bool,
     /// The robot is stopped until a person clears it: in an emergency stop, or for a
     /// critical fault.
     pub full_stop: bool,
@@ -580,6 +590,7 @@ pub struct Executor {
     /// People took the robot over with the payload changing hands: its error signal
     /// stays up.
     taken_over: bool,
+    by_hand: ByHand,
     /// What the caller asked for and the next cycle takes up.
     asked: Option<Ask>,
     /// What the run has seen of a door it passes.
@@ -592,6 +603,17 @@ pub struct Executor {
     read_at_round_trip: Option<u64>,
     /// See [`ANSWER_ROUND_TRIP_MS`].
     round_trip_ms: u64,
+}
+
+/// Whether people move the payload in the robot's place. See
+/// [`Plan::waits_for_people`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByHand {
+    No,
+    /// They have the robot, and the run waits for them.
+    Moving,
+    /// They moved it all the way: the robot's device has nothing left to do.
+    Moved,
 }
 
 /// What one cycle saw of the equipment.
@@ -633,6 +655,7 @@ impl Executor {
             held: HeldStep::default(),
             departing: false,
             taken_over: false,
+            by_hand: ByHand::No,
             asked: None,
             door: DoorSeen::default(),
             returned: (None, 0),
@@ -1016,6 +1039,9 @@ impl Executor {
     /// A robot without one, at equipment that trades no signals, has nothing to read
     /// and trusts the upstream; with signals it is no robot to hand a payload to.
     fn landed(&self, inputs: &Inputs) -> bool {
+        if self.by_hand == ByHand::Moved {
+            return true;
+        }
         self.transfer_progress(inputs) == Some(Progress::Done)
             && self.plan.direction.is_some_and(|d| {
                 inputs
@@ -1036,6 +1062,37 @@ impl Executor {
             && !self.landed(inputs)
     }
 
+    /// Leaves the payload to the people who took the robot over: its device is told to
+    /// stop, and from here on the payload counts as between the two.
+    fn leave_to_people(&mut self) {
+        if self.by_hand == ByHand::Moving {
+            return;
+        }
+        self.stop_transfer();
+        self.carry = Carry::Moving;
+        self.by_hand = ByHand::Moving;
+    }
+
+    /// Whether the payload and the robot's device are where the transfer was to leave
+    /// them, by the robot's own sensors. One it cannot read tells nothing.
+    fn moved_all_the_way(&self, inputs: &Inputs) -> bool {
+        inputs.device_at_goal
+            && self
+                .plan
+                .direction
+                .is_some_and(|d| inputs.own_load == Some(!d.loaded_before()))
+    }
+
+    /// Tells a transfer device that was told to run to stop.
+    fn stop_transfer(&mut self) {
+        if self
+            .transfer
+            .is_some_and(|order| order.kind == TransferCommand::Run)
+        {
+            self.order_transfer(TransferCommand::Stop);
+        }
+    }
+
     /// Ends the run for people who took the robot over in step `index` with the payload
     /// changing hands: the device is told to stop, the error signal goes up over the
     /// lines as they are, and the failure is one during the transfer whatever the load
@@ -1047,12 +1104,7 @@ impl Executor {
         index: usize,
         events: &mut Vec<Event>,
     ) {
-        if self
-            .transfer
-            .is_some_and(|order| order.kind == TransferCommand::Run)
-        {
-            self.order_transfer(TransferCommand::Stop);
-        }
+        self.stop_transfer();
         self.taken_over = true;
         self.carry = Carry::Moving;
         let failure = self.failure(inputs, seen, index, Cause::RobotAction);
@@ -1151,7 +1203,16 @@ impl Executor {
             .expect("the step in progress exists");
 
         if inputs.mode == Mode::People && self.hands_over(inputs, index) {
-            return self.stop_for_people(inputs, seen, index, events);
+            if !self.plan.waits_for_people {
+                return self.stop_for_people(inputs, seen, index, events);
+            }
+            self.leave_to_people();
+        }
+        if self.by_hand == ByHand::Moving && inputs.mode == Mode::Automatic {
+            if !self.moved_all_the_way(inputs) {
+                return self.stop_for_people(inputs, seen, index, events);
+            }
+            self.by_hand = ByHand::Moved;
         }
         if seen.link_up && seen.bits & self.plan.roles.error != 0 {
             return self.fail(inputs, seen, index, Cause::Interlock, events);
@@ -1211,7 +1272,20 @@ impl Executor {
                 Cause::NoSignal
             };
             events.push(Event::TimedOut(number(index)));
+            if self.by_hand == ByHand::Moving {
+                return self.stop_for_people(inputs, seen, index, events);
+            }
             return self.fail(inputs, seen, index, cause, events);
+        }
+        if self.by_hand == ByHand::Moving {
+            self.state = State::Run {
+                index,
+                entered,
+                paused_ms,
+                pause_from,
+                acted,
+            };
+            return;
         }
 
         // The equipment may answer a step's outputs before the robot looks again: its
@@ -1307,8 +1381,10 @@ impl Executor {
             }
             Some(StepAction::Transfer) => {
                 if ready && !acted {
-                    self.order_transfer(TransferCommand::Run);
-                    self.carry = Carry::Started;
+                    if self.by_hand != ByHand::Moved {
+                        self.order_transfer(TransferCommand::Run);
+                        self.carry = Carry::Started;
+                    }
                     acted = true;
                 }
             }

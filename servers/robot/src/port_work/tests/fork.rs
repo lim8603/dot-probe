@@ -10,7 +10,7 @@ use probe_fleet_interface::equipment::{
     ContactOffset, EquipmentStep, HandshakeCause, TransferDirection, TransferPhase,
 };
 use probe_robot::RobotModeState;
-use probe_world::protocol::PinnedProtocol;
+use probe_world::protocol::{PinnedProtocol, TakenOver};
 
 use super::super::{DockingModel, Fork, NO_OFFSET, OUT_OF_REACH, PortWork, SENSE_WAIT_MS};
 use super::{
@@ -82,6 +82,49 @@ fn a_pick_comes_in_under_the_load_surface_and_lifts_the_payload_over_it() {
         "a lift that keeps up holds nothing"
     );
     assert!(!robot.lift_short);
+}
+
+/// A payload a person took aboard by hand counts only with the lift where a pick leaves
+/// it: a fork left lower would drive out with the payload against the load surface.
+#[test]
+fn a_payload_picked_by_hand_needs_the_lift_at_its_height() {
+    let [mut transfer, _, _] = seeded_bodies();
+    transfer.taken_over = TakenOver::Wait;
+    let spec = port(transfer, true);
+    for (left_at, goes_on) in [(OVER, true), (OVER - 20, false)] {
+        let mut robot = forked(&spec, false, FORK, 10);
+        let mut work = robot.begin(&fork_step(&spec, TransferDirection::Receive), 0);
+        let (mut faulted, mut turned, mut now) = (false, None, 0);
+        let result = loop {
+            if let Some(result) = robot.cycle(&mut work, now, &mut faulted) {
+                break result;
+            }
+            let lift = robot.lift.as_mut().unwrap();
+            match turned {
+                None if lift.transfer && lift.mm > UNDER => {
+                    turned = Some(now);
+                    robot.duty.mode = RobotModeState::Manual;
+                }
+                Some(at) if now == at + 30_000 => {
+                    (lift.mm, lift.target) = (left_at, left_at);
+                    robot.loaded = true;
+                    robot.material.store(false, Ordering::Release);
+                    robot.duty.mode = RobotModeState::Automatic;
+                }
+                _ => {}
+            }
+            now += CYCLE_MS;
+            assert!(now < 3 * GIVE_UP_MS, "the handshake did not end");
+        };
+        assert!(turned.is_some());
+        if goes_on {
+            assert_eq!(result, Ok(()));
+            assert_eq!(robot.pose, CONTACT, "out with it");
+        } else {
+            assert_eq!(result.unwrap_err().phase, TransferPhase::During);
+            assert_eq!(robot.pose.x, DOCK.0, "it stays docked");
+        }
+    }
 }
 
 #[test]

@@ -95,6 +95,7 @@ fn run(direction: TransferDirection, retries: u8, script: Script) -> Run {
             own_load: script.sensor.then_some(loaded),
             drive,
             transfer: transfer.map(|(r, _)| r),
+            device_at_goal: true,
             full_stop: false,
             mode: Mode::Automatic,
             charge_contactor: None,

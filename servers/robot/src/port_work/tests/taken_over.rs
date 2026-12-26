@@ -9,6 +9,7 @@ use probe_fleet_interface::equipment::{
 };
 use probe_handshake::{Scenario, dispatch};
 use probe_robot::{RobotFaultState, RobotModeState, WorkStage};
+use probe_world::protocol::TakenOver;
 
 use super::fork::rack;
 use super::{
@@ -108,6 +109,79 @@ fn a_person_turning_the_switch_during_a_transfer_stops_the_conveyor_under_the_er
         assert!(shows_error(&robot, &step), "{mode:?}");
         assert_eq!(robot.legs.len(), 1, "{mode:?}: in, and not out");
     }
+}
+
+/// [`transfer_port`] whose protocol lets a person finish the transfer by hand.
+fn waiting_port() -> PortSpec {
+    let [mut transfer, _, _] = seeded_bodies();
+    transfer.taken_over = TakenOver::Wait;
+    port(transfer, true)
+}
+
+/// Where the protocol lets a person finish the transfer, the conveyor stops with no error
+/// signal. With the payload aboard and the switch back on automatic the robot drives out
+/// with it, its conveyor not run again; with the payload where it was, it is the same
+/// error as elsewhere.
+#[test]
+fn a_person_finishes_a_transfer_by_hand_where_the_protocol_lets_them() {
+    let spec = waiting_port();
+    let step = step(&spec, TransferDirection::Receive, 0);
+    for finishes in [true, false] {
+        let mut robot = SimRobot::new(&spec, false);
+        let (mut turned, mut runs) = (None, 0);
+        let run = run_with(&mut robot, &step, |r, _, now| match turned {
+            None if r.conveyor.is_some() => {
+                turned = Some(now);
+                r.duty.mode = RobotModeState::Manual;
+            }
+            Some(at) if now > at + CYCLE_MS && now < at + 30_000 => {
+                assert_eq!(r.conveyor, None, "stopped");
+                assert!(!shows_error(r, &step));
+                assert_eq!(r.pose.x, DOCK.0, "it stays docked");
+            }
+            Some(at) if now == at + 30_000 => {
+                r.loaded = finishes;
+                r.material.store(!finishes, Ordering::Release);
+                r.duty.mode = RobotModeState::Automatic;
+            }
+            Some(at) if now > at + 30_000 => runs += u32::from(r.conveyor.is_some()),
+            Some(_) => {}
+            None => {}
+        });
+
+        assert!(turned.is_some());
+        assert_eq!(runs, 0, "not run again");
+        if finishes {
+            assert_eq!(run.result, Ok(()));
+            assert!(robot.loaded && !run.faulted);
+            assert_eq!(robot.pose, CONTACT, "back out");
+        } else {
+            let failure = run.result.unwrap_err();
+            assert_eq!(failure.phase, TransferPhase::During);
+            assert_eq!(failure.cause, Some(HandshakeCause::RobotAction));
+            assert!(run.faulted && shows_error(&robot, &step));
+        }
+        assert!(robot.stage_timeouts.is_empty());
+    }
+}
+
+/// At a rack that trades no signals nothing tells how long to wait, whatever a protocol
+/// saved elsewhere asks: a person's hand ends the transfer there.
+#[test]
+fn a_rack_never_waits_for_a_person() {
+    let mut spec = rack(true);
+    spec.protocol.body.taken_over = TakenOver::Wait;
+    let mut robot = SimRobot::new(&spec, false);
+    let run = run_with(
+        &mut robot,
+        &step(&spec, TransferDirection::Receive, 0),
+        |r, _, _| {
+            if r.conveyor.is_some() {
+                r.duty.mode = RobotModeState::Manual;
+            }
+        },
+    );
+    assert_eq!(run.result.unwrap_err().phase, TransferPhase::During);
 }
 
 /// The same at a rack that trades no signals: there is no error signal to raise, and

@@ -38,7 +38,7 @@ use crate::page::{
 };
 
 pub use probe_world::protocol::{
-    BEHAVIORS, Branch, ProtocolBody, Signal, SignalMap, SignalRole, Stage, StageAction,
+    BEHAVIORS, Branch, ProtocolBody, Signal, SignalMap, SignalRole, Stage, StageAction, TakenOver,
 };
 
 /// Reads go through the view so the master list can show how many solutions
@@ -268,7 +268,8 @@ fn validate_medium(medium: &str) -> ApiResult<()> {
 }
 
 /// A protocol over no medium maps no signals: nothing carries them, and a stage
-/// that waited on one would wait until it timed out.
+/// that waited on one would wait until it timed out. Nor does the robot wait there for a
+/// person who took it over during the transfer: nothing tells the equipment to wait too.
 fn validate_medium_fits(medium: &str, body: &ProtocolBody) -> ApiResult<()> {
     let signals = &body.signals;
     if medium == "NONE"
@@ -278,6 +279,12 @@ fn validate_medium_fits(medium: &str, body: &ProtocolBody) -> ApiResult<()> {
             codes::PROTOCOL_MEDIUM_NONE_WITH_SIGNALS,
             [],
             "signals: a protocol over medium `NONE` trades no signals with the equipment",
+        ));
+    }
+    if medium == "NONE" && !body.taken_over.is_error() {
+        return Err(validation(
+            "taken_over: only a protocol that trades signals can wait for a person to finish \
+             the transfer",
         ));
     }
     Ok(())
@@ -305,7 +312,16 @@ pub(crate) fn validate_body(body: &ProtocolBody) -> ApiResult<()> {
     validate_stages(&body.stages, &robot_names, &equipment_names, "stages", None)?;
     validate_branches(body, &robot_names, &equipment_names)?;
     validate_run_length(body)?;
-    validate_actions(body)
+    validate_actions(body)?;
+    let mut stages = body.stages.iter();
+    let mut branched = body.branches.iter().flat_map(|b| &b.stages);
+    let transfers = |stage: &Stage| stage.action == Some(StageAction::Transfer);
+    if !body.taken_over.is_error() && !stages.any(transfers) && !branched.any(transfers) {
+        return Err(validation(
+            "taken_over: a protocol that moves no payload has no transfer to wait in",
+        ));
+    }
+    Ok(())
 }
 
 /// Every run, the shared stages and then one branch, stays within
@@ -1253,6 +1269,7 @@ mod tests {
             stages,
             branches: Vec::new(),
             pause_limit_s: None,
+            taken_over: TakenOver::Error,
         }
     }
 
@@ -1794,6 +1811,41 @@ mod tests {
         assert!(validate(&none(signalled.clone())).is_err());
         assert!(validate_medium_fits("RF", &signalled).is_ok());
         assert!(validate_medium_fits("RF", &seeded).is_ok());
+    }
+
+    /// Waiting for a person to finish the transfer is a signalled transfer's to choose. A
+    /// body saved before there was the choice reads as the error, and is written back as
+    /// it was.
+    #[test]
+    fn only_a_signalled_transfer_waits_for_a_person_to_finish_it() {
+        let waits = |name| ProtocolBody {
+            taken_over: TakenOver::Wait,
+            ..seeded(name)
+        };
+        let transfer = waits("Probe standard transfer IR");
+        validate(&upsert(None, transfer.clone())).unwrap();
+        assert!(validate_medium_fits("RF", &transfer).is_ok());
+
+        let signal_less = waits("Probe standard signal-less transfer");
+        let refused = validate_medium_fits("NONE", &signal_less).unwrap_err();
+        assert!(refused.to_string().contains("taken_over"), "{refused}");
+        let door = ProtocolBody {
+            taken_over: TakenOver::Wait,
+            ..probe_world::seeded::standard_body("Probe standard door RF")
+        };
+        let refused = validate_body(&door).unwrap_err();
+        assert!(refused.to_string().contains("taken_over"), "{refused}");
+
+        let written = serde_json::to_value(&transfer).unwrap();
+        assert_eq!(written["taken_over"], "wait");
+        let old = seeded("Probe standard transfer IR");
+        assert_eq!(old.taken_over, TakenOver::Error);
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("taken_over")
+                .is_none()
+        );
     }
 
     /// The standard door as the migration after the baseline writes it passes
