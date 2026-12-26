@@ -12,6 +12,8 @@
 
 use std::collections::BTreeMap;
 
+use probe_robot::alarm::{CATALOG, DEFAULT_RESUME_HOLD_MS};
+use probe_robot::fleet_alarms::is_safety_bound;
 use probe_robot::{
     AlarmCode, AlarmGrade, AlarmTable, BatteryTemperatureLimits, FieldSet, FieldSetConfig,
     FieldSetSpec, FieldSizing, KinematicsModel, LegTuning, Situation, SpeedGuard,
@@ -19,6 +21,7 @@ use probe_robot::{
 };
 use serde::Deserialize;
 
+use crate::judged_by::JudgedBy;
 use crate::realtime::RealtimeConfig;
 use crate::teleop::TeleopBinding;
 
@@ -318,6 +321,10 @@ pub struct ModelConfig {
     /// (ADR-079 D2), e.g. `[alarms.BATTERY_SOC_WARNING]` with `grade = "Danger"`.
     #[serde(default)]
     pub alarms: BTreeMap<String, AlarmOverride>,
+    /// How long every pausing code that names no hold of its own must stay clear before
+    /// the robot moves on, ms. No key of the file: a fleet's settings lay it over.
+    #[serde(skip)]
+    pub alarm_resume_hold_ms: Option<u32>,
     /// Present for a simulated robot: how much of it is simulated (ADR-011).
     #[serde(default)]
     pub simulation: Option<SimulationSection>,
@@ -939,7 +946,7 @@ pub enum SimulationLevel {
 }
 
 /// One code's override. Absent fields keep the catalog value.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AlarmOverride {
     pub grade: Option<AlarmGrade>,
@@ -1105,6 +1112,19 @@ impl ModelConfig {
             section.low_c.unwrap_or(defaults.low_c()),
         )
         .map_err(ConfigError::BatteryTemperature)
+    }
+
+    /// What the real-time loops judge this model's robot by.
+    ///
+    /// # Errors
+    /// Those of [`alarm_table`](Self::alarm_table) and
+    /// [`battery_temperature`](Self::battery_temperature).
+    pub fn judged_by(&self) -> Result<JudgedBy, ConfigError> {
+        Ok(JudgedBy {
+            alarm_table: self.alarm_table()?,
+            battery_temperature: self.battery_temperature()?,
+            brakes_without_regen: self.brakes_without_regen(),
+        })
     }
 
     /// The start warning's times, the defaults standing in for any left out.
@@ -1379,6 +1399,12 @@ impl ModelConfig {
         } else {
             catalog
         };
+        let base = match self.alarm_resume_hold_ms {
+            None => base,
+            Some(ms) => CATALOG.iter().fold(base, |table, spec| {
+                table.with_resume_hold(spec.code, resume_hold(spec.code, None, ms))
+            }),
+        };
         self.alarms.iter().try_fold(base, |table, (name, over)| {
             let code = AlarmCode::from_name(name)
                 .ok_or_else(|| ConfigError::UnknownAlarm(name.clone()))?;
@@ -1422,6 +1448,17 @@ impl ModelConfig {
             }
             Ok(table)
         })
+    }
+}
+
+/// How long `code` must stay clear before the robot moves on where every pausing code is
+/// to hold `common`, ms, and the model's file says `own` of this one. The safety sensors'
+/// and the brake's codes hold no shorter than their own.
+pub(crate) fn resume_hold(code: AlarmCode, own: Option<u32>, common: u32) -> u32 {
+    if is_safety_bound(code) {
+        common.max(own.unwrap_or(DEFAULT_RESUME_HOLD_MS))
+    } else {
+        common
     }
 }
 

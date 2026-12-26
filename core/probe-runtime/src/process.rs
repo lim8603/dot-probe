@@ -100,7 +100,7 @@ impl RobotProcessConfig {
     /// two grade the same alarm alike (ADR-079 D2).
     #[must_use]
     pub fn with_alarm_table(mut self, table: probe_robot::AlarmTable) -> Self {
-        self.robot.alarm_table = table.clone();
+        self.robot.alarm_table = table;
         self.safety.alarm_table = table;
         self
     }
@@ -210,6 +210,7 @@ pub struct RobotProcess {
     /// Optional predictive-maintenance task, attached post-spawn
     /// via [`RobotProcess::attach_maintenance`].
     maintenance_handle: Option<MaintenanceHandle>,
+    judge: Option<crate::judged_by::Judge>,
     /// The battery end of the safety feeds, waiting for a BMS device; present only
     /// when the process was configured to take the battery from one.
     battery_feed: Option<BatteryFeed>,
@@ -281,6 +282,7 @@ impl RobotProcess {
         // Nothing simulates the contactor bank, so its end always waits for a device.
         let contactor_feed = safety_feeds.take_contactor();
         let field_feed = safety_feeds.take_fields();
+        let judge = safety_feeds.take_judge();
         let field_speed_guard = config
             .robot
             .field_sets
@@ -360,9 +362,16 @@ impl RobotProcess {
             imu_feed: Some(imu_feed),
             field_speed_guard,
             field_confirm,
+            judge,
             async_handle,
             drive,
         }
+    }
+
+    /// Takes out what changes the values the safety and control loops judge the robot by
+    /// while they run; `None` once taken. See [`crate::judged_by`].
+    pub fn take_judge(&mut self) -> Option<crate::judged_by::Judge> {
+        self.judge.take()
     }
 
     /// Runs a BMS device on its own thread, publishing each frame to the safety thread,
@@ -2461,6 +2470,37 @@ mod tests {
         assert!(robot_until(&process, || control_ticks(&process).0 >= from + 2).await);
         press(&button, 400).await;
         assert!(system_reset_event(&mut events).await.is_some());
+        process.shutdown().await.unwrap();
+    }
+
+    /// An alarm graded a pause while the robot runs pauses it: the control loop goes by
+    /// the table it is handed as the safety loop does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_alarm_table_set_anew_reaches_the_control_loop() {
+        let (mut process, _button, _events) = with_panel(false, 10_000).await;
+        let mut judge = process.take_judge().expect("not taken yet");
+        assert!(process.take_judge().is_none(), "one writer");
+        let sender = process.async_handle.sender();
+        let paused = || process.async_handle.duty_rx.borrow().paused;
+        sender.set_fleet_link_lost(true);
+        let lost = codes::FLEET_LINK_LOST;
+        assert!(
+            robot_until(&process, || process
+                .async_handle
+                .alarms_rx
+                .borrow()
+                .contains(lost))
+            .await
+        );
+        assert!(!paused(), "a caution by the catalog");
+        let by = sender.judged().now();
+        judge.judge_by(crate::JudgedBy {
+            alarm_table: by
+                .alarm_table
+                .with_grade(lost, probe_robot::AlarmGrade::Danger),
+            ..by
+        });
+        assert!(robot_until(&process, paused).await);
         process.shutdown().await.unwrap();
     }
 

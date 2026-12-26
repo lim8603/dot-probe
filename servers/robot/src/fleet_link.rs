@@ -71,13 +71,14 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, DRIVE_SETTINGS_REFUSED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH,
-    NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason,
-    alarm_refusal, route_hash,
+    LoadAboard, NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal,
+    SystemResetRefusalReason, alarm_refusal, route_hash,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
-    equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_to_pb, pb,
-    self_check_to_pb, settings_report_to_pb, sync_from_pb, system_reset_refusals_to_pb,
+    equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_aboard_from_pb,
+    load_to_pb, pb, self_check_to_pb, settings_report_to_pb, sync_from_pb,
+    system_reset_refusals_to_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -86,6 +87,7 @@ use probe_robot::types::{Attitude, Leg, Pose, RobotVelocity, Waypoint};
 use probe_robot::{
     ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState, StopCause,
 };
+use probe_runtime::JudgedBy;
 use probe_runtime::control_thread::DutySample;
 use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
 use uuid::Uuid;
@@ -309,6 +311,8 @@ pub struct Job {
     /// How the robot drives its legs, as the job was judged by: every path of it is
     /// driven by the same.
     pub tuning: probe_robot::LegTuning,
+    /// How far it may stray from them, which goes with how it drives them.
+    pub deviation: Option<DeviationLimits>,
     /// The dock the handshake works the port through, as the layout draws it;
     /// `None` without a handshake.
     pub dock: Option<Dock>,
@@ -616,7 +620,7 @@ fn hash_of(msg: &pb::DispatchRequest) -> String {
 pub struct Link {
     identity: Identity,
     boot: Boot,
-    table: AlarmTable,
+    table: Box<AlarmTable>,
     /// The boot of the last handover taken.
     handover_boot: Option<String>,
     /// The fleet run of the last handover taken.
@@ -651,9 +655,23 @@ pub struct Link {
     /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
     /// winds it down instead of being refused.
     charge_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// What the robot's load sensor read when work was last offered; `None` on a
-    /// robot without one. See [`sense_load`](Self::sense_load).
+    /// What the robot's load sensor read last; `None` on a robot without one, while it
+    /// cannot tell, and from when a transfer begins until it is read again. See
+    /// [`sense_load`](Self::sense_load).
     load: Option<bool>,
+    /// Whether a payload is aboard or may be, for as long as `load` does not say: by
+    /// whichever came last of the sensor's reading, the robot's own transfer and the
+    /// fleet's word with a task. A start knows of none.
+    laden: bool,
+    /// How far the robot may stray from its legs: as the fleet set it, or as before for
+    /// as long as the departure angle set beside it waits and the one in force is wider.
+    deviation: Option<DeviationLimits>,
+    /// The alarms raised as the robot looked last. See
+    /// [`sense_alarms`](Self::sense_alarms).
+    raised: ActiveAlarms,
+    /// What the robot's loops are to judge it by, as its model says now; `None` for a
+    /// robot without a model file, and until the settings say anything.
+    judged: Option<Box<JudgedBy>>,
     /// Where the robot stood when work was last offered. See
     /// [`sense_pose`](Self::sense_pose).
     pose: Option<Pose>,
@@ -700,7 +718,7 @@ impl Link {
         Self {
             identity,
             boot,
-            table,
+            table: Box::new(table),
             handover_boot: None,
             handover_epoch: None,
             rejoined: false,
@@ -718,6 +736,10 @@ impl Link {
             handshake: None,
             charge_stop: None,
             load: None,
+            laden: false,
+            deviation: None,
+            raised: ActiveAlarms::NONE,
+            judged: None,
             pose: None,
             progress: None,
             route: None,
@@ -766,6 +788,7 @@ impl Link {
     pub fn restore_settings(&mut self, kept: &KeptSettings) {
         self.settings.take_back(kept);
         self.dock_by_model();
+        self.watch_deviation();
     }
 
     /// How the robot docks, as its model says now.
@@ -784,16 +807,20 @@ impl Link {
         self.settings.model().is_some()
     }
 
-    /// Docks as the model says now, by the values that wait for the robot to stand with
-    /// no work too once it does.
+    /// Docks and is judged as the model says now, by the values that wait for the robot
+    /// to stand with no work too once it does.
     fn dock_by_model(&mut self) {
         if !self.works() {
-            self.settings.stand();
+            self.settings.stand(self.carries(), &self.raised);
         }
         let Some(model) = self.settings.model() else {
             return;
         };
         let model = model.model();
+        if let Ok(by) = model.judged_by() {
+            *self.table = by.alarm_table;
+            self.judged = Some(Box::new(by));
+        }
         let docking = &mut self.identity.docking;
         docking.tolerance = model.dock_tolerance().ok().flatten();
         docking.fork = model.fork().ok().flatten().as_ref().map(Fork::from);
@@ -806,6 +833,17 @@ impl Link {
         }
         if let Ok(tuning) = model.leg_tuning() {
             docking.tuning = tuning;
+        }
+        self.watch_deviation();
+    }
+
+    /// Goes by the deviation limits set, unless the robot still departs by a wider angle
+    /// than they allow and is to depart by one they do: it would stop for turning as it
+    /// was told to.
+    fn watch_deviation(&mut self) {
+        let set = self.settings.settings().and_then(|held| held.deviation);
+        if !self.settings.departure_waits(set) {
+            self.deviation = set;
         }
     }
 
@@ -821,14 +859,10 @@ impl Link {
     /// robot watches none.
     fn take_settings(&mut self, sent: &pb::RobotSettings, hash: &str, orders: &mut Orders) {
         let before = self.settings.settings().cloned().unwrap_or_default();
+        let watched = self.deviation;
         let Some(settings) = self.settings.take(sent, hash) else {
             return;
         };
-        if settings.deviation != before.deviation {
-            orders
-                .robot
-                .push(RobotOrder::SetDeviation(settings.deviation));
-        }
         if settings.model != before.model
             && let Some(model) = self.settings.model()
         {
@@ -843,6 +877,10 @@ impl Link {
                 .flatten(),
             );
             self.dock_by_model();
+        }
+        self.watch_deviation();
+        if self.deviation != watched {
+            orders.robot.push(RobotOrder::SetDeviation(self.deviation));
         }
         orders.settings = Some(Box::new(settings));
     }
@@ -1199,6 +1237,11 @@ impl Link {
         !self.frontier.task.is_empty() || self.handshake.is_some() || self.door.is_some()
     }
 
+    /// Whether the robot carries a payload, or may.
+    fn carries(&self) -> bool {
+        self.load.unwrap_or(self.laden)
+    }
+
     /// The work the robot is at, for the host's last check before it takes the
     /// robot down: the task's id, empty for a handshake or a door pass still winding
     /// down after its task ended, `None` for none. See [`Self::works`].
@@ -1246,6 +1289,10 @@ impl Link {
             Ok(mut job) => {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
+                // A fleet that says nothing of the load leaves what the robot knows.
+                if msg.load.is_some() {
+                    self.laden = load_aboard_from_pb(msg.load.as_ref()) != LoadAboard::Empty;
+                }
                 self.attempt = msg.attempt;
                 self.route = Some(TakenRoute::of(msg));
                 // The fleet gives work only to a robot it read as off its last
@@ -1374,6 +1421,7 @@ impl Link {
             path,
             equipment,
             tuning: self.identity.docking.tuning,
+            deviation: self.deviation,
             dock,
             leaves: route.first().filter(|_| route.len() > 1).cloned(),
             stays: msg.stay_docked && msg.task_type == "charge",
@@ -1429,6 +1477,7 @@ impl Link {
             path,
             equipment: None,
             tuning: self.identity.docking.tuning,
+            deviation: self.deviation,
             dock: None,
             leaves: None,
             stays: false,
@@ -2145,12 +2194,53 @@ impl Link {
         on_it
     }
 
-    /// What the robot's load sensor reads, for the work offered next: a pick while
+    /// What the robot's load sensor reads now, for the work offered next: a pick while
     /// the robot carries a payload, or a drop while it carries none, is refused
     /// before the robot moves. A robot without a load sensor cannot tell, and its
     /// work is not judged on it.
+    ///
+    /// Once it reads empty on a robot with no work, the robot docks by the model's values
+    /// that waited for that.
     pub fn sense_load(&mut self, load: Option<bool>) {
+        let carried = self.carries();
         self.load = load;
+        // What it read last holds while it cannot tell.
+        self.laden = load.unwrap_or(self.laden);
+        if carried && !self.carries() && !self.works() {
+            self.dock_by_model();
+        }
+    }
+
+    /// The alarms raised now. A robot with no work takes a new way of grading them once
+    /// none it would grade worse is raised.
+    pub fn sense_alarms(&mut self, raised: &ActiveAlarms) {
+        if self.raised == *raised {
+            return;
+        }
+        self.raised = *raised;
+        if !self.works() {
+            self.dock_by_model();
+        }
+    }
+
+    /// What the robot's loops are to judge it by; `None` leaves them to what they
+    /// started with.
+    pub(crate) fn judged_by(&self) -> Option<JudgedBy> {
+        self.judged.as_deref().copied()
+    }
+
+    /// The transfer of a handshake begins: whichever way it goes and however it ends, a
+    /// payload may be aboard until the robot knows better, and what its sensor read
+    /// before no longer tells.
+    pub fn transfer_begins(&mut self) {
+        self.load = None;
+        self.laden = true;
+    }
+
+    /// A transfer in `direction` ended well.
+    pub fn transferred(&mut self, direction: TransferDirection) {
+        self.load = None;
+        self.laden = direction == TransferDirection::Receive;
     }
 
     /// Where the robot stands, for the work offered next: a rejoin is judged again

@@ -23,6 +23,7 @@ pub mod error;
 pub mod field_outline;
 pub mod field_set;
 pub mod field_sizing;
+pub mod fleet_alarms;
 pub mod health;
 pub mod kinematics;
 pub mod mapping;

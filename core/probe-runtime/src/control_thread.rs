@@ -903,8 +903,7 @@ fn control_loop(
 ) {
     let mut timer = TickTimer::from_ms(config.interval_ms).recording(heartbeat.ticks());
     let mut reset_button = ResetButton::new(config.system_reset.long_press_ms);
-    let mut panel_losses = 0;
-    let agent = config.system_reset.agent;
+    let (mut panel_losses, agent) = (0, config.system_reset.agent);
     let mut runtime = RobotRuntime::new(config.robot_config);
 
     tracing::info!("ControlThread started (interval={}ms)", config.interval_ms);
@@ -921,6 +920,7 @@ fn control_loop(
     // Once `Initialize` asked: the time start-up has waited for the first pose.
     let mut awaiting_start: Option<u64> = None;
     let mut check = StartUpCheck::new(&safety_inputs);
+    let mut grading = Grading::new(&safety_inputs);
     while !shutdown.is_triggered() {
         let started = timer.begin();
         // Use actual elapsed time for physics accuracy.
@@ -938,7 +938,9 @@ fn control_loop(
             //
             //    The mode is the top axis of every decision, so this tick's commands
             //    must not be handled without it.
-            runtime.set_mode(safety_inputs.operating_mode());
+            //    So is the alarm table. One written just before a path was sent may
+            //    still come a tick after the path: they are two ways in.
+            grading.follow(&mut runtime, &safety_inputs);
 
             // 1. Process pending commands, handing each one's events over before the
             //    next, so the pending buffer holds one command's events at most.
@@ -1166,6 +1168,35 @@ struct StartUpCheck {
     /// loop's own then.
     steps: Option<crate::exchange::Subscriber<SelfCheck>>,
     over: bool,
+}
+
+/// Keeps the runtime judging the robot as the safety loop does.
+struct Grading(Option<crate::exchange::Subscriber<crate::judged_by::JudgedBy>>);
+
+impl Grading {
+    fn new(safety_inputs: &crate::safety_thread::SafetyInputs) -> Self {
+        let judged = safety_inputs.judged_reader();
+        if judged.is_none() {
+            tracing::warn!("ControlThread: what it judges by is read elsewhere and never changes");
+        }
+        Self(judged)
+    }
+
+    /// Has `runtime` go by the operating switch and the alarm table as they are now.
+    fn follow(
+        &mut self,
+        runtime: &mut RobotRuntime,
+        safety_inputs: &crate::safety_thread::SafetyInputs,
+    ) {
+        let fresh = self
+            .0
+            .as_mut()
+            .and_then(crate::exchange::Subscriber::read_fresh);
+        if let Some(by) = fresh {
+            runtime.set_alarm_table(by.alarm_table);
+        }
+        runtime.set_mode(safety_inputs.operating_mode());
+    }
 }
 
 impl StartUpCheck {
