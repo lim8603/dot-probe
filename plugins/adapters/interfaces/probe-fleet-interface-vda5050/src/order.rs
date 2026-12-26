@@ -257,8 +257,11 @@ pub fn finished_in(state: &State) -> Option<Uuid> {
     let ours = format!("{}.", state.order_id);
     // Until the robot traverses a node of the order, its last node is still one of the
     // order before, which may have the same number.
-    let arrived = mark(&state.last_node_id) == named.end
-        && (named.last == 0 || named.last.checked_mul(2) == Some(state.last_node_sequence_id));
+    let mut actions = state.action_states.iter();
+    let did_any = actions.any(|a| a.action_id.starts_with(&ours));
+    let arrived = moved_from_its_work(state, did_any)
+        || mark(&state.last_node_id) == named.end
+            && (named.last == 0 || named.last.checked_mul(2) == Some(state.last_node_sequence_id));
     // A charge begun is not done: the fleet ends it, unless the battery is full.
     let done = match charge_of(state) {
         Some(charge) => {
@@ -275,6 +278,13 @@ pub fn finished_in(state: &State) -> Option<Uuid> {
     };
     let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
     (arrived && done && !left).then_some(named.task)
+}
+
+/// Whether `state`'s robot, which `did_any` actions of the order, is one a person drove away
+/// from where it did them: it names no last node any more. What it says of the actions still
+/// tells how they went. With none of them nothing tells that it was there.
+const fn moved_from_its_work(state: &State, did_any: bool) -> bool {
+    did_any && state.last_node_id.is_empty()
 }
 
 /// What the ids of the instant actions that end an order and a charge have after its id.
@@ -366,7 +376,10 @@ pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
             .any(|a| a.action_id.starts_with(&ours));
     let cancelled = asks(state, &state.order_id, CANCEL).any(|s| s == ActionStatus::Finished);
     let told = through(CANCEL).filter(|_| cancelled || !failed);
-    let at_end = mark(&state.last_node_id) == named.end;
+    // Moved by hand it may name no last node, and the number of that stays.
+    let unnamed = state.last_node_id.is_empty() && (begun || failed);
+    let at_end = mark(&state.last_node_id) == named.end
+        || unnamed && state.last_node_sequence_id == 2 * named.last;
     (!begun && !at_end && told != Some(false)).then_some((
         named.task,
         named.attempt,
@@ -1005,7 +1018,21 @@ impl OrderBook {
         } else {
             state.last_node_id == *end
         };
+        let does_any = !self.actions.is_empty();
         there && (self.last == 0 || state.last_node_sequence_id == 2 * self.last)
+            || moved_from_its_work(state, does_any)
+                && self.all_actions(state, ActionStatus::Finished)
+    }
+
+    /// Whether the robot of `state`, which has nothing left of the order, let it go before
+    /// it came to the order's last node: the actions are done there, so none of them was
+    /// begun, whatever the robot says became of them. Always so with no action to do.
+    #[must_use]
+    pub fn let_go_short(&self, state: &State) -> bool {
+        let came = self.reached == Some(self.last)
+            || state.order_id == self.id && state.last_node_sequence_id == 2 * self.last;
+        let left = !state.node_states.is_empty() || !state.edge_states.is_empty();
+        !left && (self.actions.is_empty() || !came)
     }
 
     fn all_actions(&self, state: &State, status: ActionStatus) -> bool {

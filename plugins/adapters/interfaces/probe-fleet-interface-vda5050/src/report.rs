@@ -78,6 +78,7 @@ pub fn robot_state(state: &State, robot_id: Uuid, progress: Progress) -> RobotSt
         map_id: map(state),
         z: None,
         speed_cap: None,
+        awaits_route: false,
         alarms: alarms(state),
         doors_left_open: Vec::new(),
         system_reset_refusals: Vec::new(),

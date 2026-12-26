@@ -93,6 +93,11 @@ pub const PATH_DROPPED: &str = "path_dropped";
 /// neither the robot nor the route is at fault.
 pub const ROUTE_UNKNOWN: &str = "route_unknown";
 
+/// A task's ending: a person took the robot over, and the robot let its route go for that
+/// before it began any work at the end of it. The work stays the robot's: it goes out again
+/// from where the robot stands once it is back on automatic. See ADR-018.
+pub const TAKEN_OVER: &str = "taken_over";
+
 /// A task's ending: the robot stopped it on the fleet's cancel.
 pub const CANCELLED: &str = "cancelled";
 

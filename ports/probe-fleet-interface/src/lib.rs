@@ -36,7 +36,7 @@ pub use handover::{
     LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED,
     PATH_REFUSED, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M,
     ROUTE_DIFFERS, ROUTE_UNKNOWN, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings,
-    SyncOrder, SyncRobot, SyncScope, alarm_refusal, route_hash,
+    SyncOrder, SyncRobot, SyncScope, TAKEN_OVER, alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};

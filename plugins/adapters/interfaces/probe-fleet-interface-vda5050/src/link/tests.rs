@@ -2257,9 +2257,11 @@ fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
     });
     assert_eq!(told(&mut bench), None);
     assert!(bench.report().completed_tasks.is_empty(), "it never went");
-    // Nobody told it to: a person took it over.
-    let mut bench = hear(&|_| {});
-    assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
+    // Nobody told it to: a person took it over, and may have given it back since.
+    for mode in ["MANUAL", "AUTOMATIC"] {
+        let mut bench = hear(&|bench| bench.state["operatingMode"] = json!(mode));
+        assert_eq!(told(&mut bench).as_deref(), Some(TAKEN_OVER), "{mode}");
+    }
     // Still on its way to a stop, it has not given anything up yet.
     let mut bench = hear(&|bench| bench.state["driving"] = json!(true));
     assert_eq!(told(&mut bench), None);
@@ -2278,6 +2280,113 @@ fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
     });
     assert_eq!(told(&mut bench), None);
     assert!(bench.report().completed_tasks.is_empty());
+    // So it is for one a person drove away from there since, which names no last node.
+    let mut bench = hear(&|bench| {
+        end(bench);
+        bench.state["lastNodeId"] = json!("");
+        let id = format!("{}.0", order.order_id);
+        bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+    });
+    assert_eq!(told(&mut bench), None);
+}
+
+/// A robot that a person takes over clears its order. Short of the node its work is at, it
+/// has begun none of it, though it says that what it had yet to do failed: nothing is wrong
+/// with the robot or the work. At that node nobody can tell. On automatic all along, as in a
+/// start, no person is the reason.
+#[test]
+fn an_order_cleared_for_a_person_has_not_failed() {
+    type Change = fn(&mut Bench);
+    let mode = |bench: &mut Bench, mode: &str| bench.state["operatingMode"] = json!(mode);
+    let cases: [(&str, Change, bool); 8] = [
+        ("MANUAL", |_| {}, true),
+        ("SERVICE", |_| {}, true),
+        ("TEACH_IN", |_| {}, true),
+        // It says MANUAL in between, and is on automatic by the time it is seen to have
+        // cleared the order.
+        (
+            "AUTOMATIC",
+            |bench| {
+                bench.state["operatingMode"] = json!("MANUAL");
+                bench.say();
+            },
+            true,
+        ),
+        // It was driven off its last node.
+        (
+            "AUTOMATIC",
+            |bench| bench.state["lastNodeId"] = json!(""),
+            true,
+        ),
+        // It was not heard for longer than turning a key takes.
+        (
+            "AUTOMATIC",
+            |bench| bench.pass(Duration::from_secs(20)),
+            true,
+        ),
+        ("AUTOMATIC", |_| {}, false),
+        ("STARTUP", |_| {}, false),
+    ];
+    for kind in ["navigate", "pick"] {
+        for (by_then, change, taken_over) in cases {
+            for at in [2, 4] {
+                let mut bench = Bench::ready();
+                let mut work = task(&["A", "B", "C"], 2);
+                work.task_type = kind.into();
+                let _ = bench.dispatch(&work);
+                let order = bench.orders().remove(0);
+                bench.hold(&order, at);
+                if kind == "navigate" && at == 4 {
+                    // It is at the end, and has done all of it.
+                    continue;
+                }
+                bench.say();
+                bench.events();
+                change(&mut bench);
+                mode(&mut bench, by_then);
+                bench.state["nodeStates"] = json!([]);
+                bench.state["edgeStates"] = json!([]);
+                for action in bench.state["actionStates"].as_array_mut().unwrap() {
+                    action["actionStatus"] = json!("FAILED");
+                }
+                bench.say();
+                let told = bench.failure();
+                let case = format!("{kind} at {at}, {by_then}");
+                assert_eq!(told == TAKEN_OVER, taken_over && at == 2, "{case}: {told}");
+            }
+        }
+    }
+}
+
+/// A robot finishes its work at a port, and a person drives it away before the fleet hears:
+/// it names no last node any more. Its work is done all the same, whether the same fleet
+/// hears it or the next.
+#[test]
+fn work_done_before_a_person_drove_the_robot_away_is_done() {
+    for heard_by_the_next in [false, true] {
+        let mut bench = Bench::ready();
+        let mut work = task(&["A", "B", "C"], 2);
+        work.task_type = "drop".into();
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 2);
+        bench.state["nodeStates"] = json!([]);
+        bench.state["edgeStates"] = json!([]);
+        bench.state["actionStates"][0]["actionStatus"] = json!("FINISHED");
+        bench.state["lastNodeId"] = json!("");
+        bench.state["lastNodeSequenceId"] = json!(4);
+        bench.state["operatingMode"] = json!("MANUAL");
+        if heard_by_the_next {
+            let state = bench.state.clone();
+            bench = Bench::new();
+            bench.connect();
+            bench.factsheet(&[]);
+            bench.state = state;
+        }
+        bench.say();
+        assert_eq!(bench.report().completed_tasks, [work.task_id]);
+        assert!(bench.events().is_empty());
+    }
 }
 
 /// Work goes out with no way once the robot has driven there. People may have

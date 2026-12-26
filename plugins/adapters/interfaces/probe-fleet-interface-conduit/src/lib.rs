@@ -267,6 +267,7 @@ pub fn from_pb_state(msg: &pb::RobotState) -> RobotStateUpdated {
     state.route_next = msg.route_next;
     state.release = msg.release.as_ref().map(release_from_pb);
     state.route_offset_mm = msg.route_offset_mm;
+    state.awaits_route = msg.awaits_route.unwrap_or(false);
     state.held_route = msg.held_route.as_ref().map(held_route_report_from_pb);
     // An empty name is a robot that names no map.
     state.map_id = msg.map_id.clone().filter(|map| !map.is_empty());
@@ -2819,6 +2820,18 @@ mod tracer {
             ..Default::default()
         });
         assert_eq!(empty_map.map_id, None);
+    }
+
+    /// Only a robot that says it awaits a route reads as one that does.
+    #[test]
+    fn that_a_robot_awaits_a_route_reaches_the_fleet() {
+        for (said, reads) in [(None, false), (Some(false), false), (Some(true), true)] {
+            let state = from_pb_state(&pb::RobotState {
+                awaits_route: said,
+                ..Default::default()
+            });
+            assert_eq!(state.awaits_route, reads, "{said:?}");
+        }
     }
 
     /// The cap a robot echoes reaches the fleet as it said it: a lifted cap stays

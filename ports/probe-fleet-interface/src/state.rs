@@ -387,6 +387,11 @@ pub struct RobotStateUpdated {
     /// ADR-113.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_route: Option<HeldRouteReport>,
+    /// The robot holds [`executing_task`](Self::executing_task) and does not stand on the
+    /// route it holds for it: a person moved it. It stands and waits for a route from where
+    /// it is. Only the robot judges that; `false` on one that does not say. See ADR-018.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaits_route: bool,
     /// The map `x` / `y` / `theta` are in, by the name a layout carries
     /// ([`LayoutRef::map`](crate::LayoutRef::map)). `None` on a robot that does
     /// not say. See ADR-113.
@@ -522,6 +527,7 @@ impl RobotStateUpdated {
             map_id: None,
             z: None,
             speed_cap: None,
+            awaits_route: false,
             alarms: Vec::new(),
             doors_left_open: Vec::new(),
             system_reset_refusals: Vec::new(),

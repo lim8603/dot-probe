@@ -18,7 +18,7 @@ use chrono::{DateTime, SecondsFormat};
 use probe_fleet_interface::handover::{
     CANCELLED, INITIALIZING, LAYOUT_MISMATCH, NO_HANDOVER, PATH_DROPPED, PATH_REFUSED,
     REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN, ROUTE_DIFFERS, ROUTE_UNKNOWN, ReclaimAction,
-    SyncOrder,
+    SyncOrder, TAKEN_OVER,
 };
 use probe_fleet_interface::state::{AlarmGrade, AlarmRecovery, HeldRoute, HeldRouteReport};
 use probe_fleet_interface::{
@@ -465,6 +465,7 @@ impl RobotLink {
 
     fn hear_state(&mut self, state: State, now: Now, out: &mut Vec<Out>) {
         self.name(&state.header);
+        let taken_over = self.may_be_taken_over(&state, now);
         self.note_boot(&state, now);
         self.online_since.get_or_insert(now.at);
         self.heard = Some(now.at);
@@ -535,18 +536,28 @@ impl RobotLink {
                 ending_since: None,
             });
         }
-        self.read_order(&state, now, out);
+        self.read_order(&state, taken_over, now, out);
         // Heard of only after the stop, which ends every order.
         if self.stopped()
             && let Some(job) = &mut self.job
         {
             job.give_up(EMERGENCY_STOP, now);
         }
-        // Ended while no fleet ran, so no order here told of it.
+        self.read_end_unheard(&state, taken_over, out);
+        self.state = Some(state);
+        self.switch_layout();
+        self.learn_way();
+        self.go_on(now, out);
+        self.report(now, out);
+    }
+
+    /// Reads how the order the robot still names ended while no fleet ran, so that no order
+    /// here told of it.
+    fn read_end_unheard(&mut self, state: &State, taken_over: bool, out: &mut Vec<Out>) {
         if self.job.is_none() && self.given_up.as_ref() != Some(&state.order_id) {
-            if let Some(task) = finished_in(&state) {
+            if let Some(task) = finished_in(state) {
                 self.note_finished(task);
-            } else if let Some((task_id, attempt, told)) = cut_short_in(&state)
+            } else if let Some((task_id, attempt, told)) = cut_short_in(state)
                 && !self.finished.contains(&task_id)
             {
                 self.given_up = Some(state.order_id.clone());
@@ -554,6 +565,10 @@ impl RobotLink {
                     EMERGENCY_STOP
                 } else if told {
                     CANCELLED
+                } else if taken_over || !called_off_in(state) {
+                    // Nobody heard it let the order go. The standard has a robot do that of
+                    // itself for a person alone.
+                    TAKEN_OVER
                 } else {
                     PATH_DROPPED
                 };
@@ -568,11 +583,29 @@ impl RobotLink {
                 }));
             }
         }
-        self.state = Some(state);
-        self.switch_layout();
-        self.learn_way();
-        self.go_on(now, out);
-        self.report(now, out);
+    }
+
+    /// Whether a person may have taken the robot over by the time of `state`, so that an
+    /// order it let go of itself is one it cleared for that. It says so now or did in the
+    /// state before; it names no last node, as one moved by hand; or it was unheard so long
+    /// that the switch may have been turned and turned back.
+    fn may_be_taken_over(&self, state: &State, now: Now) -> bool {
+        let by_hand = |state: &State| {
+            matches!(
+                state.operating_mode,
+                OperatingMode::Manual
+                    | OperatingMode::Intervened
+                    | OperatingMode::Service
+                    | OperatingMode::TeachIn
+            )
+        };
+        let last = self.state.as_ref();
+        by_hand(state)
+            || last.is_some_and(by_hand)
+            || last.is_some_and(|last| {
+                last.order_id == state.order_id
+                    && (state.last_node_id.is_empty() || self.unheard(now))
+            })
     }
 
     /// Counts that the robot may have restarted between its last state and `state`, which
@@ -919,8 +952,10 @@ impl RobotLink {
         }
     }
 
-    /// Reads what became of the order, and lets it go once it is over.
-    fn read_order(&mut self, state: &State, now: Now, out: &mut Vec<Out>) {
+    /// Reads what became of the order, and lets it go once it is over. One the robot
+    /// cleared for a person ([`Self::may_be_taken_over`]) short of its work is let go and
+    /// has not failed; with work begun nobody can tell from here how far that got.
+    fn read_order(&mut self, state: &State, taken_over: bool, now: Now, out: &mut Vec<Out>) {
         let Some(job) = self.job.as_mut() else {
             return;
         };
@@ -933,6 +968,11 @@ impl RobotLink {
         let ended = match outcome {
             Outcome::Unheard | Outcome::UnderWay => return,
             Outcome::Done => None,
+            Outcome::Dropped | Outcome::Failed(_)
+                if taken_over && !under_way(state) && job.order.let_go_short(state) =>
+            {
+                Some(TAKEN_OVER.to_owned())
+            }
             Outcome::Refused(why) if !job.order.taken() => {
                 if let Some(answer) = job.answer.take() {
                     let _ = answer.send(Ok(AdapterAck::Rejected { reason: why }));
