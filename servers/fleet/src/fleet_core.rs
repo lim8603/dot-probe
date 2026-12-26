@@ -1980,7 +1980,7 @@ struct ChargeAssignment {
     step: Option<EquipmentStep>,
     /// Sim time the fleet told the robot to stop, once in `Releasing`.
     releasing_since_ms: Option<u64>,
-    /// Where the robot stood as the fleet first asked it to charge.
+    /// Where the robot stood as the fleet first asked it to charge, or last said it did.
     docked_at: Option<(f64, f64)>,
     /// Sim time (ms) and `SoC` when the fleet first saw it charging, the rate
     /// it charges at is read from.

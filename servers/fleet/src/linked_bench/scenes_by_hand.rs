@@ -588,6 +588,45 @@ async fn a_robot_taken_off_its_charger_unheard_works_on() {
     }
 }
 
+/// So it is for one that goes out of reach as it is told to charge and is taken off the
+/// charger before it is heard to charge: the fleet, there all along, hears only that it
+/// began.
+#[tokio::test(start_paused = true)]
+async fn a_robot_taken_off_its_charger_before_it_is_heard_to_charge_works_on() {
+    let log = Log::new();
+    let spec = VdaSpec {
+        charge: 25.0,
+        ..VdaSpec::new("R-01", (20.0, 0.0))
+    };
+    let robot = VdaRobot::new(&spec, &log);
+    let mut bench = Bench::new(two_aisles(), vec![Arc::new(robot.clone())], log);
+    bench.chargers = vec![("dock".to_owned(), (20.0, 0.0))];
+    bench.knows(&robot);
+    bench.may_accuse = true;
+    bench.start_fleet().await;
+    bench
+        .until(PATIENCE, "it is told to charge", |_| {
+            !robot.events().order_id.is_empty()
+        })
+        .await;
+    robot.lose_reach();
+    robot.is_driven_by_hand(true);
+    robot.is_driven_to((10.0, 0.0));
+    bench
+        .until(PATIENCE, "it is where the person wants it", |_| {
+            apart(robot.standing(), (10.0, 0.0)) < 0.01
+        })
+        .await;
+    robot.is_driven_by_hand(false);
+    robot.regain_reach();
+    bench.submit(HostOrder::moving("O-1", "N8"));
+    bench
+        .until(PATIENCE, "it does the next order", |b| {
+            b.is_completed("O-1")
+        })
+        .await;
+}
+
 /// The person has the robot for longer than anything the fleet waits for. Nothing ends its
 /// work, and somebody is told that it waits.
 #[tokio::test(start_paused = true)]
