@@ -78,6 +78,9 @@ const CLEAR_AFTER: usize = 10;
 const CLEAR_ANYWAY: usize = 100;
 /// Finished tasks the robot's reports go on naming.
 const FINISHED_KEPT: usize = 8;
+/// The longest time between two orders that a robot is granted, whatever its factsheet
+/// says: with a longer one every robot behind it would stand that long at each release.
+const ORDERS_APART_AT_MOST: Duration = Duration::from_mins(1);
 
 /// The robot takes no work: its factsheet, which says what it can do, has not come.
 pub const NO_FACTSHEET: &str = "VDA5050_NO_FACTSHEET";
@@ -363,6 +366,9 @@ pub struct RobotLink {
     called_off: Option<String>,
 
     orders_sent: u32,
+    /// When the last order or update went to the robot, or the first report of one of a run
+    /// before came in: when that one went is not told.
+    ordered_at: Option<Instant>,
     instants_sent: u32,
     actions_made: u64,
 }
@@ -434,6 +440,7 @@ impl RobotLink {
             given: None,
             called_off: None,
             orders_sent: 0,
+            ordered_at: None,
             instants_sent: 0,
             actions_made: 0,
         }
@@ -562,6 +569,7 @@ impl RobotLink {
             && let Some((task, attempt)) = crate::order::task_of(order.id())
         {
             tracing::info!(robot = %self.serial, %task, "an order taken up from the robot's report");
+            self.ordered_at.get_or_insert(now.at);
             self.job = Some(Job {
                 task,
                 attempt,
@@ -1164,14 +1172,18 @@ impl RobotLink {
 
     // --- what the fleet asks -----------------------------------------------------
 
-    /// Sends `task` as an order. The answer comes once the robot says it holds the
-    /// order or refuses it.
+    /// Sends `task` as an order, once the robot takes another ([`Self::order_wait`]). The
+    /// answer comes once the robot says it holds the order or refuses it.
     pub fn dispatch(&mut self, task: &TaskSpec, now: Now) -> (DispatchReceipt, Vec<Out>) {
         let mut out = Vec::new();
-        let receipt = match self.take_task(task, now) {
+        let wait = self.order_wait(now);
+        let answer_by = now.at + wait + ANSWER_WITHIN;
+        let receipt = match self.take_task(task, answer_by) {
             Ok(Some(answer)) => {
-                self.send_order(now, &mut out);
-                DispatchReceipt::due(answer, now.at + ANSWER_WITHIN)
+                if wait.is_zero() {
+                    self.send_order(now, &mut out);
+                }
+                DispatchReceipt::due(answer, answer_by)
             }
             Ok(None) => DispatchReceipt::answered(Ok(AdapterAck::Accepted)),
             Err(answer) => DispatchReceipt::answered(answer),
@@ -1201,12 +1213,13 @@ impl RobotLink {
         Ok((state, facts))
     }
 
-    /// Takes `task` up as the order to send, and says where its answer will come;
-    /// `None` when the robot has it already. `Err` holds the answer to give instead.
+    /// Takes `task` up as the order to send, which the robot is to answer by `answer_by`, and
+    /// says where its answer will come; `None` when the robot has it already. `Err` holds the
+    /// answer to give instead.
     fn take_task(
         &mut self,
         task: &TaskSpec,
-        now: Now,
+        answer_by: Instant,
     ) -> Result<Option<mpsc::Receiver<Answer>>, Answer> {
         let (state, facts) = self.ready_for_work()?;
         let hash = route_hash(
@@ -1285,7 +1298,7 @@ impl RobotLink {
             releases: Vec::new(),
             sent_at: None,
             answer: Some(answer),
-            answer_by: now.at + ANSWER_WITHIN,
+            answer_by,
             ending: None,
             ending_since: None,
             leaving_since: None,
@@ -1479,13 +1492,14 @@ impl RobotLink {
         }
     }
 
-    /// Whether the robot is to be told again to give its order up.
+    /// Whether the robot is to be told again to give its order up. That is an instant action,
+    /// which the interval the robot asks for between orders does not hold back.
     fn cancel_due(&self, now: Now) -> bool {
         self.job.as_ref().is_some_and(|job| {
             let after = if job.order.cancel_refused() {
                 CANCEL_WITHIN
             } else {
-                self.order_pace()
+                AGAIN_AFTER
             };
             job.ending.is_some()
                 && job
@@ -1629,11 +1643,15 @@ impl RobotLink {
             self.send_cancel(now, &mut out);
         } else if let Some(job) = &self.job
             && job.ending.is_none()
-            && due(job.sent_at, self.order_pace())
-            && job.order.awaits_word()
-            && (job.order.taken() || now.at < job.answer_by)
+            && self.order_wait(now).is_zero()
         {
-            self.send_order(now, &mut out);
+            if !job.order.awaits_word() {
+                // What was released while the robot took no other order.
+                self.go_on(now, &mut out);
+            } else if due(job.sent_at, AGAIN_AFTER) && (job.order.taken() || now.at < job.answer_by)
+            {
+                self.send_order(now, &mut out);
+            }
         }
         self.given.take_if(|given| given.is_lost(now.at));
         let again = self.given.as_mut();
@@ -1644,11 +1662,16 @@ impl RobotLink {
         out
     }
 
-    /// How long between two sends of an order: no less than the robot asks for.
-    fn order_pace(&self) -> Duration {
-        self.facts.as_ref().map_or(AGAIN_AFTER, |facts| {
-            Duration::from_secs_f64(facts.min_order_interval.min(60.0)).max(AGAIN_AFTER)
-        })
+    /// How long yet until the robot takes another order message, by the interval it asks for
+    /// between two: a new order, an update and one told again are each one. Instant actions,
+    /// by which it is stopped, paused and told to give an order up, are none.
+    fn order_wait(&self, now: Now) -> Duration {
+        let (Some(facts), Some(last)) = (&self.facts, self.ordered_at) else {
+            return Duration::ZERO;
+        };
+        let most = ORDERS_APART_AT_MOST.as_secs_f64();
+        let apart = Duration::from_secs_f64(facts.min_order_interval.min(most));
+        apart.saturating_sub(now.at.saturating_duration_since(last))
     }
 
     /// How long between two requests for the robot's state: no less than it asks for.
@@ -1755,9 +1778,10 @@ impl RobotLink {
         }
     }
 
-    /// Sends the next update if the fleet released more, or gives the order up where
-    /// it cannot be told more.
+    /// Sends the next update if the fleet released more and the robot takes another order by
+    /// now ([`Self::order_wait`]), or gives the order up where it cannot be told more.
     fn go_on(&mut self, now: Now, out: &mut Vec<Out>) {
+        let takes_order = self.order_wait(now).is_zero();
         let Some(job) = self.job.as_mut() else {
             return;
         };
@@ -1765,7 +1789,7 @@ impl RobotLink {
             if job.sent_at.is_none() {
                 self.send_cancel(now, out);
             }
-        } else if job.order.advance() {
+        } else if takes_order && job.order.advance() {
             self.send_order(now, out);
         } else if job.order.cannot_grow() && self.active.is_some() && self.facts.is_some() {
             tracing::warn!(robot = %self.serial, task = %job.task, "the way of an order taken up from the robot is not known: it is called off");
@@ -1805,6 +1829,7 @@ impl RobotLink {
         };
         let order = job.order.message(header);
         job.sent_at = Some(now.at);
+        self.ordered_at = Some(now.at);
         if let Ok(payload) = serde_json::to_vec(&order) {
             self.orders_sent = self.orders_sent.wrapping_add(1);
             out.push(Out::Order(payload));

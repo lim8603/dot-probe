@@ -108,6 +108,10 @@ pub struct RobotConfig {
     /// `state_interval_s`, the robot speaks at that interval and at no event.
     #[serde(default = "default_minimum_state_interval")]
     pub minimum_state_interval_s: f64,
+    /// Shortest time it asks for between two orders or updates sent to it, s, as its
+    /// factsheet says. It takes one that comes sooner all the same.
+    #[serde(default)]
+    pub minimum_order_interval_s: f64,
     /// Whether it follows an edge's `trajectory`. It refuses one otherwise.
     #[serde(default = "yes")]
     pub trajectories: bool,
@@ -394,6 +398,7 @@ impl RobotConfig {
             ("drain_per_metre", self.drain_per_metre),
             ("charge_per_second", self.charge_per_second),
             ("minimum_state_interval_s", self.minimum_state_interval_s),
+            ("minimum_order_interval_s", self.minimum_order_interval_s),
             ("waiting_s", self.instant_action_phases.waiting_s),
             ("initializing_s", self.instant_action_phases.initializing_s),
             ("running_s", self.instant_action_phases.running_s),

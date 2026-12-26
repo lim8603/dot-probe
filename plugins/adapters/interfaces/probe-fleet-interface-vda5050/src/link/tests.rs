@@ -3911,3 +3911,112 @@ fn a_robot_that_drives_on_to_its_next_node_with_a_cancel_is_not_named() {
         );
     }
 }
+
+/// A robot whose factsheet asks for `seconds` between two order messages.
+fn paced(seconds: f64) -> Bench {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet_with(&["order.edges.trajectory"], |sheet| {
+        sheet["protocolLimits"] = json!({
+            "timing": {"minimumOrderInterval": seconds, "minimumStateInterval": 0.0},
+        });
+    });
+    bench.say();
+    bench.init(|_| {});
+    bench.out.clear();
+    bench
+}
+
+/// The robot says how far apart the orders sent to it must be, and updates are among them.
+/// One released sooner waits, and what is released meanwhile goes out with it.
+#[test]
+fn an_update_waits_out_the_robots_least_interval_and_takes_all_released_by_then() {
+    let mut bench = paced(3.0);
+    let work = task(&["A", "B", "C", "D"], 1);
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.pass(Duration::from_secs(1));
+    bench.hold(&order, 0);
+    assert!(bench.interrupt(&release(&work, 2, 2)));
+    bench.say();
+    assert!(bench.orders().is_empty(), "a second after the order");
+    bench.pass(Duration::from_secs(1));
+    assert!(bench.interrupt(&release(&work, 3, 3)));
+    bench.pass(Duration::from_millis(900));
+    assert!(bench.orders().is_empty(), "still too soon");
+    bench.pass(Duration::from_millis(100));
+    let updates = bench.orders();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].order_update_id, 1);
+    let released = updates[0].nodes.iter().filter(|n| n.released).count();
+    assert_eq!(released, 3, "to the end of the second release");
+
+    // Lost, it goes out again no sooner than that either.
+    bench.pass(AGAIN_AFTER);
+    assert!(bench.orders().is_empty());
+    bench.pass(Duration::from_secs(1));
+    assert_eq!(bench.orders().len(), 1);
+}
+
+/// The next order keeps the interval from the last message of the one before, and the
+/// robot has its time to answer from when it goes out.
+#[test]
+fn the_next_order_waits_out_the_interval_and_is_waited_for_from_then() {
+    let mut bench = paced(8.0);
+    let _ = bench.dispatch(&task(&["A", "B"], 1));
+    let order = bench.orders().remove(0);
+    bench.pass(Duration::from_secs(1));
+    bench.hold(&order, 2);
+    assert_eq!(bench.report().completed_tasks, [Uuid::from_u128(7)]);
+
+    let mut next = task(&["B", "C"], 1);
+    next.task_id = Uuid::from_u128(8);
+    let mut receipt = bench.dispatch(&next);
+    assert!(bench.orders().is_empty(), "a second after the order before");
+    bench.pass(Duration::from_secs(7));
+    let order = bench.orders().remove(0);
+    bench.pass(Duration::from_secs(9));
+    let answer = receipt.try_take_at(bench.now.at);
+    assert!(answer.is_none(), "it has had nine seconds, not sixteen");
+    bench.hold(&order, 0);
+    let answer = receipt.try_take_at(bench.now.at).expect("an answer");
+    assert!(answer.unwrap().is_accepted());
+}
+
+/// The interval is of orders. What stops a robot is asked for as an instant action, at once
+/// and as often as of any robot, however long the interval and however fresh the last order.
+#[test]
+fn a_stop_a_pause_and_a_cancel_do_not_wait_for_the_order_interval() {
+    let asked = |interrupt: &Interrupt| {
+        let mut bench = paced(30.0);
+        let work = task(&["A", "B", "C"], 1);
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 0);
+        // An update waits, which must keep nothing back either.
+        assert!(bench.interrupt(&release(&work, 2, 2)));
+        assert!(bench.interrupt(interrupt));
+        let at_once: BTreeSet<String> = bench.instants().into_iter().map(|(a, _)| a).collect();
+        bench.pass(AGAIN_AFTER);
+        let again: BTreeSet<String> = bench.instants().into_iter().map(|(a, _)| a).collect();
+        for action in &at_once {
+            assert!(
+                again.contains(action),
+                "{interrupt:?}: {action} not told again: {again:?}"
+            );
+        }
+        assert!(
+            bench.orders().is_empty(),
+            "the update is not what it waited for"
+        );
+        at_once
+    };
+    let task_id = Uuid::from_u128(7);
+    let names = |actions: &[&str]| actions.iter().map(|a| (*a).to_owned()).collect();
+    let stop: BTreeSet<String> = names(&["cancelOrder", "startPause"]);
+    assert_eq!(asked(&Interrupt::EmergencyStop), stop);
+    let pause: BTreeSet<String> = names(&["startPause"]);
+    assert_eq!(asked(&Interrupt::Pause), pause);
+    let cancel: BTreeSet<String> = names(&["cancelOrder"]);
+    assert_eq!(asked(&Interrupt::CancelTask { task_id }), cancel);
+}
