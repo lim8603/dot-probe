@@ -589,6 +589,12 @@ impl Causes {
         }
     }
 
+    /// Whether the robot has come out of `cause` by itself, with nobody fixing it: a lost
+    /// place, once a person says one near where the robot stands.
+    fn is_over(&self, cause: &Cause) -> bool {
+        matches!(cause, Cause::PlaceLost) && self.place_lost.as_ref().is_some_and(|p| !p.get())
+    }
+
     /// Sets every link from the causes `standing`: a lost link over a silent one,
     /// and up where none names it.
     fn relink(&self, standing: &[Standing]) {
@@ -640,7 +646,8 @@ pub struct Standing {
 }
 
 /// The causes standing on one robot, each until it is fixed, over the robot's
-/// [`Causes`]. A cause stays until it is fixed: nothing takes it off with time.
+/// [`Causes`]. A cause stays until it is fixed or the robot comes out of it as a real one
+/// would: nothing takes it off with time.
 #[derive(Debug, Default)]
 pub struct CauseBoard {
     causes: Causes,
@@ -743,8 +750,11 @@ impl CauseBoard {
         Ok(())
     }
 
+    /// The causes standing, without those the robot came out of by itself.
     fn lock(&self) -> MutexGuard<'_, Vec<Standing>> {
-        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut standing = self.standing.lock().unwrap_or_else(PoisonError::into_inner);
+        standing.retain(|s| !self.causes.is_over(&s.cause));
+        standing
     }
 }
 
