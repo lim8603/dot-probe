@@ -7,8 +7,8 @@ use super::super::tests::{
 };
 use super::super::{
     DispatchIntent, EndReason, FleetCore, HeldOutcome, HoldError, HostOrderState, Interrupt,
-    LadenCancel, NAVIGATE, OrderKey, OrderSource, PayloadJudgement, RobotInput, TargetNaming,
-    TaskState, TickDecision, Uuid, order_alarm,
+    LadenCancel, NAVIGATE, OrderKey, OrderSource, PayloadJudgement, PayloadPlace, RobotInput,
+    Settlement, TargetNaming, TaskState, TickDecision, Uuid, order_alarm,
 };
 use super::{DestinationChange, DestinationRefusal};
 use probe_fleet_interface::RobotTaskEvent;
@@ -539,21 +539,38 @@ fn a_withdrawn_order_stopped_again_is_held_as_withdrawn() {
     assert_eq!(end.end_reason, Some(HostEndReason::UpstreamCancel));
 }
 
-/// A person cancels the work under way to where the upstream sent it: it is held again, not
-/// dropped with its payload aboard.
+/// A person cancels the work under way to where the upstream sent it: it is held again as it
+/// was, not dropped with its payload aboard.
 #[test]
-fn a_persons_cancel_of_a_withdrawn_order_on_its_way_holds_it() {
-    let mut run = run_of(LadenCancel::AcceptHold, &PICK_AND_DROP);
+fn a_persons_cancel_of_an_overdue_order_on_its_way_holds_it_as_overdue() {
+    let mut run = run();
+    declare_pallet(&mut run.core, Some(3_600));
     run.until(NAVIGATE, 2);
-    run.withdraw("m-1");
+    run.core.clock.advance(3_600_000).expect("the limit passes");
+    run.tick();
     ask(&mut run, "P-ALT", "r-1").expect("taken");
     run.tick();
     let mission = run.mission();
     run.core.cancel_mission(mission).expect("it runs");
-    assert_eq!(run.core.held().len(), 1);
+    let hold = run.core.held().values().next().expect("held");
+    assert_eq!(hold.outcome, HeldOutcome::DeadlineExceeded);
     run.tick();
-    let end = run.host.status_of(ORDER).expect("told");
-    assert!(!end.state.is_final());
+    let told = run.host.status_of(ORDER).expect("told");
+    assert!(!told.state.is_final());
+}
+
+/// Held before its robot turned, the order a person then says is delivered is delivered where
+/// it was to go by then.
+#[test]
+fn an_order_held_before_its_robot_turned_goes_to_the_new_place() {
+    let mut run = run();
+    run.until(NAVIGATE, 2);
+    ask(&mut run, "P-ALT", "r-1").expect("taken");
+    let mission = run.mission();
+    run.core.cancel_mission(mission).expect("it runs");
+    let settled = run.core.settle_held(mission, &Settlement::Delivered);
+    let target = Some("P-ALT".to_owned());
+    assert_eq!(settled, Ok(PayloadPlace::Destination { target }));
 }
 
 /// The drop of a withdrawn order fails with the payload taken by the equipment: the order ends

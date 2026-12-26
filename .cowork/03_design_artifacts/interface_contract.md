@@ -92,7 +92,7 @@ message MessageEnvelope {
 |---|---|---|
 | `session_id` | 지금 누구와 어느 회차로 일하는가 | 제공자가 `OpenSession` 으로 발행 · 그 뒤 모든 요청이 싣는다 · 제공자는 지금 세션과 **같은** 번호만 받고 나머지는 `FAILED_PRECONDITION`(`stale_session`) |
 | `correlation_id` | 같은 요청이 다시 왔는가(티켓) | 실행 · 결과를 기다리며 재전송되는 요청은 기다림을 가진 쪽이 발행 때 티켓을 만들어 저장 · 재전송은 같은 티켓 · 결과도 같은 티켓을 가리킨다 · 받는 쪽은 처리한 티켓이면 새로 만들지 않고 결과를 다시 준다 |
-| `message_id` | 이 전송 한 번 | 전송마다 새 UUID(로그 · 추적) · **예외 = `OrderService` 의 `CancelOrder` · `ChangeOrderPriority`**: 답을 잃고 다시 보내는 요청은 같은 `message_id` 를 쓴다(여기서 `correlation_id` 는 주문을 가리키는 데 쓰여, 한 주문의 여러 요청을 가르지 못한다) |
+| `message_id` | 이 전송 한 번 | 전송마다 새 UUID(로그 · 추적) · **예외 = `OrderService` 의 `CancelOrder` · `ChangeOrderPriority` · `ChangeOrderDestination`**: 답을 잃고 다시 보내는 요청은 같은 `message_id` 를 쓴다(여기서 `correlation_id` 는 주문을 가리키는 데 쓰여, 한 주문의 여러 요청을 가르지 못한다) |
 
 상태를 통째로 미는 메시지의 순서(어느 쪽이 최신인가)는 봉투가 아니라 메시지의 `generation` 이 같은 세션 안에서 가린다. 빈 `session_id` · 빈 티켓은 한 판 동안 이전 거동으로 받는다.
 
@@ -407,6 +407,15 @@ service OrderService {
 
   // Order 상태 스트림 (서버 → 클라이언트)
   rpc StreamOrderStatus(StreamOrderStatusRequest) returns (stream OrderStatus);
+
+  // Order 취소(아래 「상위의 취소」)
+  rpc CancelOrder(CancelOrderRequest) returns (CancelOrderResponse);
+
+  // 로봇을 기다리는 Order 의 우선순위 변경 (ADR-114)
+  rpc ChangeOrderPriority(ChangeOrderPriorityRequest) returns (ChangeOrderPriorityResponse);
+
+  // Order 의 목적지 변경(아래 「목적지 변경」)
+  rpc ChangeOrderDestination(ChangeOrderDestinationRequest) returns (ChangeOrderDestinationResponse);
 }
 ```
 
@@ -507,6 +516,38 @@ enum OrderState {
 - 거절하는 설정에서는 보류 중인 주문의 취소도 거절로 답하고 보류를 끝내지 않는다. `accept_hold` 에서만 두 번째 취소가 보류를 끝낸다(짐이 로봇에 없다고 확인된 때).
 - 솔루션이 인계하기 앞에는 짐을 든 주문의 취소를 판정하지 않는다(현장의 설정을 아직 모름). 인계 뒤 첫 틱이 판정한다.
 - 이 설정은 상위의 취소에만 듣는다. 사람이 콘솔에서 하는 취소, 솔루션의 정지, 도면 교체, 노출 기한은 상관없다.
+
+**목적지 변경 `ChangeOrderDestination` (ADR-035 Amendment 5 · TASK-270 S2).** 상위가 주문의 짐을 다른 곳에 내리게 한다. 취소를 거절당한 적이 없어도 되고, 짐을 싣기 앞 · 나르는 중 · 보류 중 언제든 받는다. 답이 곧 판정이다: `accepted` 면 변경이 원장에 적혔고 이미 듣는다. 거절하면 주문의 어느 것도 바뀌지 않는다.
+
+```protobuf
+message ChangeOrderDestinationRequest {
+  probe.common.MessageEnvelope envelope = 1;  // 다시 보내면 같은 message_id
+  string external_id = 2;
+  string destination = 3;        // 제출 때와 같은 이름(`order_targets` 옵션을 거쳐 읽음)
+}
+
+message ChangeOrderDestinationResponse {
+  probe.common.MessageEnvelope envelope = 1;
+  bool accepted = 2;
+  DestinationRefusal refusal = 3; // accepted 가 거짓일 때만
+}
+```
+
+| `DestinationRefusal` | 뜻 · 상위가 할 일 |
+|---|---|
+| `UNKNOWN_ORDER` · `ENDED` | 그 이름의 주문이 없음 · 끝났거나 끝나는 중 |
+| `NOT_TAKEN_IN` | 아직 틱이 들이지 않았거나, 관제가 다시 켜진 뒤 현장을 아직 받지 못함 → 다시 보냄 |
+| `UNAVAILABLE` | 그런 자리가 없음 · 꺼짐 · 내주기만 하는 포트 · 그 로봇이 일할 수 없는 포트(무선 모듈 · 도크). 새 주문의 목적지와 같은 판정 |
+| `NO_ROUTE` | 로봇이 선 자리(달리는 중이면 길을 바꿀 수 있는 자리)에서 갈 길이 없음 |
+| `HANDOVER_STARTED` | 원래 목적지에서 놓기를 보냈거나 시작함(로봇이 아직 답하지 않았어도) |
+| `NOT_CONFIRMED_ABOARD` | 보류 중이고 짐이 로봇에 있는지 모르거나, 관제가 거듭 죽어 따로 둔 주문 → 사람이 확인한 뒤 다시 보냄 |
+| `NOT_ONE_DROP` | 남은 일이 「한 곳에 내리기」 하나가 아님: 작업양식 · 놓기 여럿 · 놓기 뒤의 단계 · 짐 없는 이동 · 사람이 「다시 운반」으로 이미 보낸 짐 |
+
+- **싣기 앞**이면 내릴 곳만 바뀌고 로봇은 하던 일을 그대로 한다(받기도 끊지 않는다). **나르는 중**이면 로봇은 경로를 바꿔도 되는 자리(ADR-106)에서 새 길을 받는다. 이미 길 끝까지 내준 로봇은 원래 자리까지 간 뒤 거기서 떠난다. 그동안 원래 자리에 내리라는 지시는 나가지 않는다. **보류 중**이면 다시 움직이고 로봇의 회로 차단이 풀린다.
+- 새 자리에서는 그 자리의 설비 규약으로 내린다. 끝은 `ORDER_COMPLETED`(까닭 없음 · 짐의 자리 = 새 목적지). `accept_hold` 로 이미 취소를 받은 주문은 `ORDER_CANCELLED` · 까닭 `UPSTREAM_CANCEL` · 짐의 자리 = 새 목적지로 끝난다. 기한 초과로 보류된 주문도 새 자리에 내린 뒤 `ORDER_DEADLINE_EXCEEDED` 로 끝난다.
+- 지금의 목적지를 다시 말하면 받음이고 아무것도 바뀌지 않는다. 상위의 취소 때문에 둘 곳을 기다리며 선 주문(`refuse_wait` · `accept_hold`)에는 「그리로 가라」가 된다. 고장 등 다른 까닭의 보류는 그대로다.
+- 같은 `message_id` 는 두 번 실행하지 않는다. 앞의 요청 뒤에 목적지가 또 바뀌었어도 되돌리지 않는다. 기억하는 요청은 주문마다 16 개이고 우선순위 변경과 함께 센다. 거절된 요청은 기억하지 않아 다시 판정한다.
+- 주문이 처음 적은 목적지는 원장의 `OrderReceived` 에, 변경은 `DestinationChanged`(`from` · `to` · 보류에서 다시 움직인 로봇 `resumed_robot_id`)에 남는다.
 
 **이동은 도크 안으로 가지 않는다 (ADR-094 D12-a · #311).** 단계 없는 이동 주문의 목적지나 이동 단계가 도크의 포트 또는 접점 노드를 가리키면 `REJECTION_MOVE_INTO_DOCK`(15)으로 거절한다 — 로봇은 그 포트의 받기 · 놓기(핸드셰이크)로만 도크에 들어간다. 도크 옆에 세우려면 진입 노드로 이동한다. 받기 · 놓기 없이 작업지시만 도크의 포트를 가리키는 자리는 진입 노드에서 한다(거절하지 않는다).
 
@@ -1024,7 +1065,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/fleet/orders` | Order 목록 |
 | GET | `/api/v1/fleet/orders/{id}` | Order 상세 |
 
-주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1).
+주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1). `destination` 은 지금 가는 곳이고, 상위가 바꾼 적이 있으면 `destination_changed_from` 에 바로 앞의 곳이 온다(TASK-270 S2).
 
 #### 5.3.3 이벤트 / 분석
 
