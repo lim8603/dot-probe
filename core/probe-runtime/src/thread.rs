@@ -180,6 +180,10 @@ pub struct RuntimeHealthSnapshot {
     pub estop_clears: u64,
     /// The cycle's raised alarms, after debounce (ADR-079 D3).
     pub alarms: probe_robot::ActiveAlarms,
+    /// What stopped the robot fully since a person last reset it, still there or gone,
+    /// but for the stop software asks for. A reader slower than the safety loop finds
+    /// here a cause that came and went between two of its reads.
+    pub stops: probe_robot::ActiveAlarms,
     /// The first alarm carrying [`grade`](Self::grade), reported alongside it.
     pub representative: Option<probe_robot::AlarmCode>,
     /// The field set the safety scanner confirmed, `None` without one or before its
@@ -198,18 +202,22 @@ impl RuntimeHealthSnapshot {
         demand: HealthDemand::NONE,
         estop_clears: 0,
         alarms: probe_robot::ActiveAlarms::NONE,
+        stops: probe_robot::ActiveAlarms::NONE,
         representative: None,
         field_set: None,
         field_warnings: 0,
     };
 
-    /// Whether this cycle's grade demands a full stop
+    /// Whether this cycle demands a full stop: by its grade
     /// ([`Emergency`](probe_robot::AlarmGrade::Emergency) or
-    /// [`Critical`](probe_robot::AlarmGrade::Critical)).
+    /// [`Critical`](probe_robot::AlarmGrade::Critical)), or for a cause that is gone and
+    /// nobody has reset.
     #[must_use]
     pub fn is_full_stop(&self) -> bool {
-        self.grade
-            .is_some_and(probe_robot::AlarmGrade::is_full_stop)
+        !self.stops.is_empty()
+            || self
+                .grade
+                .is_some_and(probe_robot::AlarmGrade::is_full_stop)
     }
 }
 
@@ -579,6 +587,7 @@ mod tests {
             demand,
             estop_clears: 0,
             alarms: probe_robot::ActiveAlarms::NONE,
+            stops: probe_robot::ActiveAlarms::NONE,
             representative: None,
             field_set: None,
             field_warnings: 0,
@@ -630,6 +639,7 @@ mod tests {
             demand,
             estop_clears: 0,
             alarms: probe_robot::ActiveAlarms::NONE,
+            stops: probe_robot::ActiveAlarms::NONE,
             representative: None,
             field_set: None,
             field_warnings: 0,
@@ -676,6 +686,7 @@ mod tests {
             demand: HealthDemand::NONE,
             estop_clears: 0,
             alarms: probe_robot::ActiveAlarms::NONE,
+            stops: probe_robot::ActiveAlarms::NONE,
             representative: None,
             field_set: None,
             field_warnings: 0,
@@ -689,6 +700,7 @@ mod tests {
             },
             estop_clears: 1,
             alarms: probe_robot::ActiveAlarms::NONE,
+            stops: probe_robot::ActiveAlarms::NONE,
             representative: None,
             field_set: None,
             field_warnings: 0,

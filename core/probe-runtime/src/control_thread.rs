@@ -23,8 +23,10 @@ use uuid::Uuid;
 
 use crate::joystick_thread::SharedJoystickState;
 use crate::pose_follow::{Follow, Found, Heard, PoseFollow, Wheels};
-use crate::safety_thread::BootVerdict;
-use crate::thread::{HealthReader, Heartbeat, SharedHealth, ShutdownSignal, TickTimer};
+use crate::safety_thread::{BootVerdict, ResetFrontier, SafetyInputs};
+use crate::thread::{
+    HealthReader, Heartbeat, RuntimeHealthSnapshot, SharedHealth, ShutdownSignal, TickTimer,
+};
 use probe_robot::system_reset::{ResetButton, ResetPress};
 
 // ── Latest-value channel ────────────────────────────────────────────────
@@ -915,6 +917,7 @@ fn control_loop(
     // Safety cycles that sampled before the last E-Stop clear this loop made
     // still carry that E-Stop; they must not latch it again.
     let mut clears_seen = safety_inputs.estop_clears();
+    let mut stop_alarms = StopAlarms::default();
     let mut dropped_events = 0_u64;
     let mut last_fault = RobotFaultState::None;
     // Once `Initialize` asked: the time start-up has waited for the first pose.
@@ -988,10 +991,7 @@ fn control_loop(
             //    A cycle sampled before the last reset neither settles it nor latches
             //    again what it lowers.
             if health.estop_clears >= clears_seen {
-                runtime.settle_reset(&health.alarms);
-                if health.is_full_stop() {
-                    runtime.full_stop(&health.alarms);
-                }
+                take_stops(&mut runtime, &health);
             }
 
             // 4. Tick the runtime (actual elapsed time for physics accuracy)
@@ -1003,6 +1003,7 @@ fn control_loop(
             if health.estop_clears < clears_seen {
                 safety_alarms.set(codes::ESTOP_REQUESTED, false);
             }
+            safety_alarms.union(&stop_alarms.unsaid(&health.stops, &health.alarms, delta_ms));
             let verdict = pose.follow(&mut runtime, health.envelope, delta_ms);
             safety_alarms.set(codes::LOCALIZATION_DEGRADED, verdict.degraded);
             safety_alarms.set(codes::LOCALIZATION_LOST, verdict.lost);
@@ -1050,6 +1051,58 @@ fn control_loop(
         tracing::warn!("ControlThread: {dropped_events} RuntimeEvents dropped on a full queue");
     }
     tracing::info!("ControlThread shutting down");
+}
+
+/// Lowers what a requested reset may under `health`, and stops the robot for what it
+/// demands, a cause gone since included.
+fn take_stops(runtime: &mut RobotRuntime, health: &RuntimeHealthSnapshot) {
+    let mut standing = health.alarms;
+    standing.union(&health.stops);
+    runtime.settle_reset(&standing);
+    if health.is_full_stop() {
+        runtime.full_stop(&standing);
+    }
+}
+
+/// How long the alarm of a full stop stays raised at the least, in ms: a few state frames,
+/// so that whoever reads the alarms has read it.
+const CAUSE_READ_MS: u64 = 500;
+
+/// The alarms of full stops whose cause came and went. One this loop never saw raised stays
+/// so until a person's reset, or the stop would not say why; one it saw stays for
+/// [`CAUSE_READ_MS`] and then goes with its cause, as any alarm does. See ADR-079.
+#[derive(Debug, Default)]
+struct StopAlarms {
+    /// The stops nobody has reset, as last heard.
+    stops: ActiveAlarms,
+    /// Those of them this loop saw raised.
+    seen: ActiveAlarms,
+    /// Since the last new stop.
+    ms: u64,
+}
+
+impl StopAlarms {
+    /// The stops of `stops` to keep raised beside `alarms`, a tick of `delta_ms` later.
+    fn unsaid(
+        &mut self,
+        stops: &ActiveAlarms,
+        alarms: &ActiveAlarms,
+        delta_ms: u64,
+    ) -> ActiveAlarms {
+        self.ms = if stops.without(&self.stops).is_empty() {
+            self.ms.saturating_add(delta_ms)
+        } else {
+            0
+        };
+        self.stops = *stops;
+        self.seen.union(alarms);
+        self.seen = self.seen.within(stops);
+        if self.ms < CAUSE_READ_MS {
+            *stops
+        } else {
+            stops.without(&self.seen)
+        }
+    }
 }
 
 /// The whole milliseconds a tick runs for and the rest for the next one, out of
@@ -1286,16 +1339,29 @@ fn wait_for_start(
 /// sent `through` a frontier leaves a stop raised or a work fault reported after it.
 fn alarm_reset(
     runtime: &mut RobotRuntime,
-    safety_inputs: &crate::safety_thread::SafetyInputs,
+    safety_inputs: &SafetyInputs,
     clears_seen: &mut u64,
-    through: Option<crate::safety_thread::ResetFrontier>,
+    through: Option<ResetFrontier>,
+) {
+    let by = SafetyInputs::clear_estop_through;
+    clear_stops(runtime, safety_inputs, clears_seen, through, by);
+}
+
+/// Clears the stops asked for `through` a frontier, `by` a reset or a release, unless a
+/// newer stop overtook it.
+fn clear_stops(
+    runtime: &mut RobotRuntime,
+    safety_inputs: &SafetyInputs,
+    clears_seen: &mut u64,
+    through: Option<ResetFrontier>,
+    by: fn(&SafetyInputs, ResetFrontier),
 ) {
     let through = through.unwrap_or_else(|| safety_inputs.frontier());
     if safety_inputs.estop_requests() > through.stops {
         permit_alloc(|| tracing::warn!("ClearEmergencyStop overtaken by a newer stop"));
         return;
     }
-    safety_inputs.clear_estop_through(through);
+    by(safety_inputs, through);
     *clears_seen = safety_inputs.estop_clears();
     runtime.request_reset();
 }
@@ -1319,10 +1385,9 @@ fn release_stop(
         return;
     }
     runtime.warn_next_start();
-    let stops = through
-        .unwrap_or_else(|| safety_inputs.frontier())
-        .stops_alone();
-    alarm_reset(runtime, safety_inputs, clears_seen, Some(stops));
+    // No person's reset: a cause this loop has yet to hear of keeps the robot stopped.
+    let by = SafetyInputs::release_estop_through;
+    clear_stops(runtime, safety_inputs, clears_seen, through, by);
 }
 
 /// Reads the system panel's reset button at `now_ms`: a short press resets the alarms,
