@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppDispatch } from '../app/hooks';
 import { notificationEnqueued } from '../features/ui/uiSlice';
 import { ApiError } from '../api/types';
+import type { EveryField } from '../api/everyField';
 import type { UseCrudResourceResult } from './useCrudResource';
 
 export interface EditingMeta {
@@ -135,7 +136,8 @@ export function useCrudEditDialog<T extends { id: string; updated_at: string }, 
       setSaving(true);
       try {
         if (dialog === 'edit' && editing) {
-          await update(editing.id, body, editing.etag);
+          // The caller's body type says whether it names every field; here it is any `TUpsert`.
+          await update(editing.id, body as EveryField<TUpsert>, editing.etag);
         } else {
           await create(body);
         }

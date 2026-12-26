@@ -31,6 +31,7 @@ import { useDebouncedCallback } from '../../hooks/useDebouncedCallback';
 import { useMasterDetailSelection } from '../../hooks/useMasterDetailSelection';
 import { usePermission } from '../auth/usePermission';
 import { ApiError, type components } from '../../api/types';
+import type { EveryField } from '../../api/everyField';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import EditToggleBar from '../../components/master/EditToggleBar';
@@ -240,7 +241,7 @@ export default function OrganizationsView() {
     [t],
   );
 
-  const bodyOf = (values: OrgFormValues): UpsertOrganization => ({
+  const bodyOf = (values: OrgFormValues): EveryField<UpsertOrganization> => ({
     name: values.name,
     code: values.code.trim() || null,
     location: values.location.trim() || null,

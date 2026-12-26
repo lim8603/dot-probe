@@ -43,6 +43,18 @@ export const PAYLOAD_GLYPHS: Readonly<Record<PayloadBadge, readonly string[]>> =
   laden: PACKAGE_PATHS,
 };
 
+/** Side of the grid a corner badge is drawn on. */
+export const CORNER_BADGE_GRID = 30;
+
+/** A robot's corner badge as SVG elements on {@link CORNER_BADGE_GRID}: a glyph on a rounded square. */
+export function cornerBadgeSvg(fill: string, edge: string, glyph: readonly string[], ink: string): string {
+  const side = CORNER_BADGE_GRID - 3;
+  return (
+    `<rect x="1.5" y="1.5" width="${side}" height="${side}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="3"/>` +
+    `<g transform="translate(6 6) scale(0.75)">${glyph.map((d) => `<path d="${d}" fill="${ink}"/>`).join('')}</g>`
+  );
+}
+
 /**
  * The badge a robot's payload puts on its marker, or `null`. A hold outranks the rest: it already says
  * that the robot carries something, and it is the one a person acts on.

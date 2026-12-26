@@ -1282,6 +1282,7 @@
       "off": "仅类型"
     },
     "detail": {
+      "noExposureLimit": "无时限",
       "dimensions": "尺寸(mm)",
       "handling": "装载方式",
       "labelRule": "识别方式",
@@ -1296,6 +1297,9 @@
       "name": "名称",
       "weight": "重量 (kg)",
       "volume": "体积 (m³)",
+      "maxExposure": "暴露时限",
+      "maxExposureHint": "从接收订单起，若未在此时间内完成，调度会以“超过期限”结束该订单。留空为无时限",
+      "seconds": "秒",
       "material": "材质",
       "length_mm": "深 D (mm)",
       "width_mm": "宽 W (mm)",
@@ -1310,6 +1314,7 @@
     },
     "validation": {
       "required": "此项为必填项",
+      "exposure": "只能输入 1 以上的整数（秒）；无时限请留空",
       "number": "只能输入数字",
       "dimension": "只能输入 1 以上的整数（mm）"
     },

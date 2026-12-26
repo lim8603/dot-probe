@@ -33,6 +33,7 @@ import { apiClient } from '../../api/client';
 import { useAppDispatch } from '../../app/hooks';
 import { notificationEnqueued } from '../ui/uiSlice';
 import { fetchAllPages } from '../../api/pages';
+import type { EveryField } from '../../api/everyField';
 import SwAutostartSection from './SwAutostartSection';
 import {
   changedFields,
@@ -237,7 +238,7 @@ export default function SwPackagesPanel({ scope, onDrill }: SwPanelProps) {
     setSaving(true);
     async function save() {
       if (draft) {
-        const body: UpsertSwPackage = {
+        const body: EveryField<UpsertSwPackage> = {
           name: draft.name.trim(),
           target_device_type: draft.target_device_type,
           manufacturer_id: draft.manufacturer_id,

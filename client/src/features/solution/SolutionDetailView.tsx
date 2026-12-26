@@ -54,6 +54,7 @@ import { downloadBlob, fileNameSafe } from '../../components/master/downloadFile
 import { originLabel } from '../../components/master/versionRows';
 import { originOf } from '../master/mapVersionJobs';
 import { pollEvery } from '../../api/pollSignal';
+import type { EveryField } from '../../api/everyField';
 
 /** How often a stopping solution is read again, ms. */
 const STOPPING_POLL_MS = 5_000;
@@ -1031,11 +1032,14 @@ type SaveDefinitionFn = (
   successMessage: string,
 ) => Promise<boolean>;
 
+/** What the server keeps when a definition save leaves it out: the fleet has its own endpoint. */
+type KeptSolutionFields = 'fleet_sw_instance_id' | 'fleet_backup_sw_instance_id' | 'map_version_id';
+
 /**
  * Body for a whole-definition update: the server's `UpdateSolution` replaces the whole row,
  * so current values are carried over.
  */
-function updateBody(solution: Solution, patch: Partial<UpdateSolution>): UpdateSolution {
+function updateBody(solution: Solution, patch: Partial<UpdateSolution>): EveryField<UpdateSolution, KeptSolutionFields> {
   return {
     name: solution.name,
     robot_assignments: solution.robot_assignments,

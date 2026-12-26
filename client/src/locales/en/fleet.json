@@ -997,7 +997,6 @@
     "disabledTag": "out of service",
     "legendTitle": "Legend",
     "legend": {
-      "robot": "Robot (heading arrow)",
       "graph": "Route graph (nodes/links)",
       "trail": "Travelled trail (solid)",
       "planned": "Planned route (dashed)",

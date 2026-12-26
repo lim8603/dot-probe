@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ROBOT_KINDS } from '../master/robotKind';
 import {
   KIND_DETAIL_MIN_PX,
-  ROBOT_ARROW_BAR_SRC,
-  ROBOT_ARROW_SRC,
+  robotArrowSrc,
   robotGlyphSrc,
   robotMarkOf,
   robotMarkParts,
@@ -64,14 +63,22 @@ describe('marker images', () => {
   it('has a glyph for every glyph mark and none for the arrows', () => {
     expect(robotGlyphSrc('arrow')).toBeNull();
     expect(robotGlyphSrc('arrowBar')).toBeNull();
-    const glyphs = (['fork', 'figure', 'paw', 'arm'] as const).map(robotGlyphSrc);
+    const glyphs = (['fork', 'figure', 'paw', 'arm'] as const).map((mark) => robotGlyphSrc(mark));
     for (const glyph of glyphs) expect(glyph).toMatch(/^data:image\/svg\+xml/);
     expect(new Set(glyphs).size).toBe(4);
   });
 
   it('draws the AGV arrow apart from the AMR one', () => {
-    expect(ROBOT_ARROW_BAR_SRC).not.toBe(ROBOT_ARROW_SRC);
-    expect(decodeURIComponent(ROBOT_ARROW_BAR_SRC)).toContain('<rect');
+    expect(robotArrowSrc('bar')).not.toBe(robotArrowSrc('plain'));
+    expect(decodeURIComponent(robotArrowSrc('bar'))).toContain('<rect');
+  });
+
+  it('draws arrow and glyph in the ink asked for, one image each', () => {
+    for (const draw of [(ink: string) => robotArrowSrc('plain', ink), (ink: string) => robotGlyphSrc('fork', ink)!]) {
+      expect(decodeURIComponent(draw('#2e7d32'))).toContain('fill="#2e7d32"');
+      expect(draw('#2e7d32')).toBe(draw('#2e7d32'));
+      expect(draw('#2e7d32')).not.toBe(draw('#1565c0'));
+    }
   });
 
   it('reuses one notch image per colour and size', () => {
