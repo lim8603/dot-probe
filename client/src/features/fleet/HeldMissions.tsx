@@ -65,6 +65,8 @@ export interface HeldListProps {
   onRedirect: (missionId: string, place: string) => Promise<void>;
   /** The order's own destination, when the live frame still carries the order. */
   destinationOf: (orderId: string) => string | null;
+  /** The same where the upstream changed it since the order was given; null otherwise. */
+  changedDestinationOf: (orderId: string) => string | null;
   /** Orders this fleet version cannot read; they count as held and are settled the same way. */
   unreadable: UnreadableOrder[];
   onSettleUnreadable: (orderId: string, outcome: SettleOutcome, place: string | null) => Promise<void>;
@@ -86,6 +88,7 @@ export function HeldList({
   onSettle,
   onRedirect,
   destinationOf,
+  changedDestinationOf,
   unreadable,
   onSettleUnreadable,
   solutionId,
@@ -115,6 +118,7 @@ export function HeldList({
           const selectable = hasRobot(row);
           const selected = selectable && row.robot_id === selectedRobotId;
           const minutes = heldMinutes(nowMs, row.since_ms);
+          const changedTo = changedDestinationOf(row.order_id);
           const resolvedColor = row.resumable ? theme.palette.success.main : theme.palette.warning.dark;
           return (
             <Stack
@@ -171,6 +175,14 @@ export function HeldList({
                 <Typography noWrap sx={{ fontSize: fs.help, fontWeight: 600 }}>
                   {heldPlace(t, row)}
                 </Typography>
+                {changedTo && (
+                  <>
+                    <Typography sx={{ fontSize: fs.help, color: 'probe.textFaint' }}>{t('held.destination')}</Typography>
+                    <Typography sx={{ fontSize: fs.help, fontWeight: 600, overflowWrap: 'anywhere' }}>
+                      {t(row.can_resume && !waitsForPlace(row) ? 'held.changedResume' : 'held.changedTo', { destination: changedTo })}
+                    </Typography>
+                  </>
+                )}
               </Box>
               <Stack direction="row" spacing={1}>
                 <Button
@@ -239,6 +251,7 @@ export function HeldList({
           row={dialog.row}
           robot={hasRobot(dialog.row) ? robotOf(dialog.row) : null}
           destination={destinationOf(dialog.row.order_id)}
+          changed={changedDestinationOf(dialog.row.order_id) !== null}
           onClose={() => setDialog(null)}
           onResume={onResume}
         />
@@ -376,6 +389,7 @@ function ResumeHeldDialog({
   row,
   robot,
   destination,
+  changed,
   onClose,
   onResume,
 }: {
@@ -384,12 +398,16 @@ function ResumeHeldDialog({
   robot: string | null;
   /** Where the order goes now, which the upstream may have changed; null when the frame has it no more. */
   destination: string | null;
+  /** The upstream changed the destination, so the order does not go on to where it was going. */
+  changed: boolean;
   onClose: () => void;
   onResume: (missionId: string) => Promise<void>;
 }) {
   const { t } = useTranslation('fleet');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Withdrawn or overdue, it resumes only to a place the upstream has named since, and ends as that says.
+  const ends = row.outcome !== 'mission_failed';
   return (
     <FormDialogFrame
       open
@@ -415,13 +433,18 @@ function ResumeHeldDialog({
     >
       <Typography sx={{ fontSize: fs.body }}>
         {robot
-          ? !waitsForPlace(row)
+          ? !waitsForPlace(row) && !changed && !ends
             ? t('held.resumeLine', { robot })
             : destination
               ? t('held.resumeLineTo', { robot, destination })
               : t('held.resumeLineWaiting', { robot })
           : t('held.resumeLineNoRobot')}
       </Typography>
+      {ends && (
+        <Typography data-resume-ends sx={{ fontSize: fs.body, color: 'text.secondary' }}>
+          {t('held.redirect.reportedOnArrival', { outcome: heldEndsAs(t, row) })}
+        </Typography>
+      )}
       {!row.resumable && (
         <Alert severity="warning" icon={<WarningIcon fontSize="inherit" />} data-held-cause-active>
           {t('held.causeStillActive', { cause: heldBecause(t, row) })}

@@ -489,7 +489,7 @@ test('robot model settings - each value is kept after reopening, and what is lef
   await expect(cell('docking.position_um')).toContainText('기본 판정 안 함');
 
   await page.getByTestId('detail-edit').click();
-  await field('start_warning.standstill_ms').fill('20');
+  await field('start_warning.standstill_ms').fill('8');
   await field('start_warning.warning_ms').fill('0');
   await field('docking.position_um').fill('10');
   await save();
@@ -513,7 +513,7 @@ test('robot model settings - each value is kept after reopening, and what is lef
   await expect(editing).toHaveCount(0);
   const saved = {
     ...hidden,
-    start_warning: { standstill_ms: 20_000, warning_ms: 3_000 },
+    start_warning: { standstill_ms: 8_000, warning_ms: 3_000 },
     after_charge: { contactor: true, every_charges: 5 },
     docking: { position_um: 10_000, heading_urad: 17_453 },
     fork: { leave: { within_mm: 50 }, wait_ms: 30_000 },
@@ -524,7 +524,7 @@ test('robot model settings - each value is kept after reopening, and what is lef
 
   await open();
   const shown = {
-    'start_warning.standstill_ms': '20초',
+    'start_warning.standstill_ms': '8초',
     'start_warning.warning_ms': '3초',
     'after_charge.contactor': '점검함',
     'after_charge.every_charges': '충전 5번마다',

@@ -90,7 +90,7 @@ import {
 } from './fleetRunApi';
 import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
 import EstopStatus from './EstopStatus';
-import { estopStage, releaseStops, resumeAll, stopAnswer, stopRobot, unansweredRobots } from './estop';
+import { estopStage, releaseStops, resumeAll, stopAnswer, stopRobot } from './estop';
 import { sendRobotPose } from './poseRequest';
 import { fetchRobotSettings } from './robotSettingsLive';
 import { servedElsewhere } from './servingGate';
@@ -1188,13 +1188,9 @@ export default function FleetView() {
     (robotId: string) => {
       if (estopStale) return 'unseen';
       const robot = robots.find((r) => r.robotId === robotId);
-      return robot ? stopAnswer(estop, robot, liveAlarms, wallTimeMs) : 'none';
+      return robot ? stopAnswer(estop, robot, liveAlarms) : 'none';
     },
-    [estopStale, estop, robots, liveAlarms, wallTimeMs],
-  );
-  const unanswered = useMemo(
-    () => (estopStale ? [] : unansweredRobots(estop, robots, liveAlarms, wallTimeMs)),
-    [estopStale, estop, robots, liveAlarms, wallTimeMs],
+    [estopStale, estop, robots, liveAlarms],
   );
   const releaseEstop = useCallback(async (stopIds: string[]) => releaseStops(commandToken(), stopIds), [commandToken]);
   const resumeEveryRobot = useCallback(async () => resumeAll(commandToken()), [commandToken]);
@@ -1515,7 +1511,7 @@ export default function FleetView() {
               <EstopStatus
                 estop={estop}
                 stale={estopStale}
-                unanswered={unanswered}
+                noRobots={robots.length === 0}
                 nowMs={wallTimeMs ?? 0}
                 robotName={(robotId) => robotName(robotId) ?? robotId.slice(0, 8)}
                 onSelectRobot={(robotId) => pickRobotOnMap([robotId])}

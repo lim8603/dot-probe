@@ -1900,7 +1900,7 @@
       "remove": {
         "title": "Take robots off the solution",
         "place": "Once a robot taken off goes quiet, the fleet counts its place as empty and sends other robots there.",
-        "orders": "Cancel the order it is on as well: its way stays closed until then.",
+        "orders": "Its way stays closed until its order is ended: settle one with a payload aboard under “Held”, and cancel any other.",
         "check": "The robots above are cleared off the floor",
         "checkFirst": "Check first that the robots are cleared off the floor",
         "submit": "Take off and save"

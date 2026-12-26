@@ -6,7 +6,6 @@ import {
   standingByGroup,
   stopAnswer,
   stopOf,
-  unansweredRobots,
   type EstopLive,
   type EstopStop,
   type StandReason,
@@ -29,8 +28,10 @@ describe('emergency stop', () => {
       { robot_id: 'b', reason: 'not_automatic' },
       { robot_id: 'c', reason: 'offline' },
       { robot_id: 'd', reason: 'said_by_a_newer_fleet' as StandReason },
+      { robot_id: 'e', reason: 'stop_not_taken' },
     ]);
     expect(groups).toEqual({
+      unanswered: [{ robotId: 'e', reason: 'stop_not_taken' }],
       go: [
         { robotId: 'b', reason: 'not_automatic' },
         { robotId: 'd', reason: null },
@@ -58,25 +59,22 @@ describe('emergency stop', () => {
   });
 
   /** The fleet takes a stop at once; the robot stands only when it says so. */
-  it('takes a robot to stand on its own word, and one out of contact or late not to answer', () => {
-    const robot = { robotId: 'a', status: 'Working', fault: 'None' } as const;
-    const held = { ...estop('engaged', stop('mine', 'a')), stops: [{ ...stop('mine', 'a'), since_ms: 10_000 }] };
-    expect(stopAnswer(estop('none'), robot, [], 10_000)).toBe('none');
-    expect(stopAnswer(held, robot, [], 11_000)).toBe('asked');
-    expect(stopAnswer(held, robot, [], 13_000)).toBe('unanswered');
-    expect(stopAnswer(held, robot, [], null)).toBe('unanswered');
-    expect(stopAnswer(held, { ...robot, status: 'Offline' }, [], 10_000)).toBe('unanswered');
-    expect(stopAnswer(held, { ...robot, fault: 'EmergencyStop' }, [], 11_000)).toBe('stands');
+  it('takes a robot to stand on its own word, and not to answer on the word of the fleet', () => {
+    const robot = { robotId: 'a', fault: 'None' };
+    const held = estop('engaged', stop('mine', 'a'));
+    const told = (reason: StandReason) => ({ ...held, standing: [{ robot_id: 'a', reason }] });
+    expect(stopAnswer(estop('none'), robot, [])).toBe('none');
+    // The fleet gives it time before it says anything of it.
+    expect(stopAnswer(held, robot, [])).toBe('asked');
+    expect(stopAnswer(told('stop_not_taken'), robot, [])).toBe('unanswered');
+    // What it said before contact was lost does not say that it stopped for this stop.
+    expect(stopAnswer(told('stop_unconfirmed'), { ...robot, fault: 'EmergencyStop' }, [])).toBe('unanswered');
+    expect(stopAnswer(held, { ...robot, fault: 'EmergencyStop' }, [])).toBe('stands');
     // A fault is not a stop, and another robot's pause says nothing of this one.
-    expect(stopAnswer(held, { ...robot, fault: 'Fault' }, [], 13_000)).toBe('unanswered');
+    expect(stopAnswer(held, { ...robot, fault: 'Fault' }, [])).toBe('asked');
     const paused = (source: string) => [{ code: 'VDA5050_STOPPED_BY_PAUSE', source }];
-    expect(stopAnswer(held, robot, paused('a'), 13_000)).toBe('stands');
-    expect(stopAnswer(held, robot, paused('b'), 13_000)).toBe('unanswered');
-    const others = [robot, { ...robot, robotId: 'b' }, { ...robot, robotId: 'c', status: 'Offline' as const }];
-    expect(unansweredRobots(estop('engaged', stop('all', null)), others, paused('b'), 13_000)).toEqual([
-      { robotId: 'a', offline: false },
-      { robotId: 'c', offline: true },
-    ]);
+    expect(stopAnswer(held, robot, paused('a'))).toBe('stands');
+    expect(stopAnswer(held, robot, paused('b'))).toBe('asked');
   });
 
   it('does not take stops not read yet for none, nor a fleet that sends no such field for either', () => {

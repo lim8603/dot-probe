@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Alert, Box, Divider, IconButton, Stack, TextField, Typography } from '@mui/material';
 import { Add as AddIcon, Lock as LockIcon, Remove as RemoveIcon } from '../../components/icons';
 import { useTranslation } from 'react-i18next';
@@ -7,7 +7,7 @@ import { currentFleetToken } from '../../api/client';
 import { usePermission } from '../auth/usePermission';
 import { getFleetConfig, putFleetConfig } from './fleetOpsHistory';
 import { fleetFailureOf, type FleetFailure } from './fleetRest';
-import { isRecordingOff } from './fleetRewind';
+import { fetchRewindManifest, isRecordingOff } from './fleetRewind';
 import {
   CONFIG_PARTS,
   ORDERED_AGAINST,
@@ -91,6 +91,8 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
   /** The values in force; null until read. */
   const [config, setConfig] = useState<HeldConfig | null>(null);
   const [typed, setTyped] = useState<Typed>({});
+  /** The fleet records nothing, though it keeps the retention for when it does again. */
+  const [notRecording, setNotRecording] = useState(false);
   /** Why the current values could not be read; null when they were. */
   const [readFailure, setReadFailure] = useState<FleetFailure | null>(null);
   const [saving, setSaving] = useState(false);
@@ -117,7 +119,11 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       return;
     }
     setReadFailure(null);
+    setNotRecording(false);
     let alive = true;
+    void fetchRewindManifest(`${base}/rewind`, token).catch((error: unknown) => {
+      if (alive) setNotRecording(isRecordingOff(error));
+    });
     void Promise.allSettled(CONFIG_PARTS.map((part) => getFleetConfig(base, token, part))).then((reads) => {
       if (!alive) return;
       const held: Partial<Record<FleetConfigPart, unknown>> = {};
@@ -308,7 +314,17 @@ export default function FleetSettings({ open, onClose, base, solutionName }: Fle
       </Typography>
     ) : (
       <>
-        {fields.map((f) => row(held, f))}
+        {fields.map((f) => (
+          <Fragment key={f.key}>
+            {row(held, f)}
+            {/* Below the two periods of the recording; the orders' is kept in the fleet database. */}
+            {f.key === 'rec' && notRecording && (
+              <Typography data-settings-no-recording sx={{ fontSize: fs.help, color: 'probe.warningText' }}>
+                {t('fleetSettings.noRecording')}
+              </Typography>
+            )}
+          </Fragment>
+        ))}
         {/* The "today" boundary is fixed to the calendar day: a value to read, not a setting. */}
         <CardRow
           labelWidth={LABEL_WIDTH}
