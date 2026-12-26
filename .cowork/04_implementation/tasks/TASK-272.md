@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#664)** — S0 끝 · S2 = 계약과 차례 ① – ⑥ 끝(화면 2 까지 develop `e42c6a286`) · 차례 ⑦ 의 로봇 몫 끝 · 지금 = S1 의 남은 화면(이중화 셋 = 서버는 막음까지 develop `c168610e3` · `ORDER_SIM_START` 의 칸) · S4 · S3 과 화면 3 끝(develop `d310da96a`) |
+| 상태 | **In Progress (#664)** — S0 끝 · S2 = 계약과 차례 ① – ⑥ 끝(화면 2 까지 develop `e42c6a286`) · 차례 ⑦ 의 로봇 몫 끝 · S1 끝(이중화의 막음 `c168610e3` · 화면 `ada7d8422` · `ORDER_SIM_START` 의 칸은 `first_firing`) · 남은 것 = 묶음 2 끝의 리뷰와 드릴 · S4 · S3 과 화면 3 끝(develop `d310da96a`) |
 | Milestone | MS-007 Solution Client |
 | 담당 | Lux(콘솔) + Forge(관제 · Solution · 계약) + Pulse(로봇) · 검증 = Sage |
 | 근거 | Master 12-26 「옵션(설정)으로 하자고 했는데 화면에서 못고르면 무슨 그게 설정이야. 이전에도 그렇게 옵션, 설정으로 하자고 했는데 화면에 없는것들 전수 조사해서 lux가 표현할 수 있게 만들어」 |
