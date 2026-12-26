@@ -54,6 +54,8 @@ const STOP_EVERY_S: f64 = 1.0;
 const SILENT_AFTER_S: f64 = 10.0;
 /// How long the fleet may wait to hear what came of its stop.
 const STOP_SAID_WITHIN_S: f64 = 12.0;
+/// Nothing is told of a robot unheard for as long: the wait for that starts anew after it.
+const QUIET_S: f64 = 5.0;
 /// How long the robot may stand with nothing to say why.
 const SAID_WITHIN_S: f64 = 45.0;
 /// How long the fleet lets a robot say nothing of work it gave it.
@@ -999,6 +1001,9 @@ impl Play {
         if topic == "state" && self.online {
             if self.now - self.heard >= SILENT_AFTER_S {
                 self.hold_over = self.last_asked.clone();
+            }
+            if self.now - self.heard >= QUIET_S {
+                self.stop_unsaid = None;
             }
             self.heard = self.now;
             if let Some(job) = &mut self.job {

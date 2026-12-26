@@ -2239,6 +2239,15 @@ fn an_order_given_up_unheard_is_told_to_the_next_fleet() {
         bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
     });
     assert_eq!(told(&mut bench).as_deref(), Some(PATH_DROPPED));
+    // Unless it names no last node besides: it was moved by hand, and let the order go for
+    // that person.
+    let mut bench = hear(&|bench| {
+        bench.lists("cancelOrder", &cancel, "FAILED");
+        let id = format!("{}.0", order.order_id);
+        bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+        bench.state["lastNodeId"] = json!("");
+    });
+    assert_eq!(told(&mut bench).as_deref(), Some(TAKEN_OVER));
     // Not through with it yet, it is not judged before it is. The next run asks for the
     // cancel once more, and forgets why it was sent when it is refused.
     let mut bench = hear(&|bench| bench.lists("cancelOrder", &cancel, "RUNNING"));
@@ -2356,6 +2365,206 @@ fn an_order_cleared_for_a_person_has_not_failed() {
             }
         }
     }
+}
+
+/// What the robot says went wrong with its order as a person turns its key: until it stands
+/// it says neither that it is on manual nor that the order is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wrong {
+    /// What it had yet to do failed.
+    Action,
+    /// It refuses the update that came just then.
+    Update,
+}
+
+/// The robot of a pick at `C`, past the node numbered `at`, says that `wrong`, and the fleet
+/// is told nothing yet.
+fn goes_wrong(wrong: Wrong, at: u32) -> (Bench, TaskSpec, Order) {
+    let mut bench = Bench::ready();
+    let mut work = task(&["A", "B", "C"], if wrong == Wrong::Update { 1 } else { 2 });
+    work.task_type = "pick".into();
+    let _ = bench.dispatch(&work);
+    let order = bench.orders().remove(0);
+    bench.hold(&order, at);
+    match wrong {
+        Wrong::Action => {
+            let id = format!("{}.0", order.order_id);
+            bench.state["actionStates"] = json!([{"actionId": id, "actionStatus": "FAILED"}]);
+        }
+        Wrong::Update => {
+            assert!(bench.interrupt(&Interrupt::Release {
+                task_id: work.task_id,
+                attempt: work.attempt,
+                revision: 1,
+                released_until: 2,
+                released_beyond_mm: 0,
+                route_hash: route_hash(work.layout.as_ref(), false, false, &work.route),
+            }));
+            let update = bench.orders().remove(0);
+            bench.state["errors"] = json!([{
+                "errorType": "MOBILE_ROBOT_NOT_AVAILABLE", "errorLevel": "WARNING",
+                "errorDescription": "in Manual",
+                "errorReferences": [
+                    {"referenceKey": "orderId", "referenceValue": update.order_id},
+                    {"referenceKey": "orderUpdateId",
+                     "referenceValue": update.order_update_id.to_string()},
+                ],
+            }]);
+        }
+    }
+    bench.state["driving"] = json!(true);
+    bench.say();
+    bench.stay(Duration::from_secs(1));
+    assert!(bench.events().is_empty(), "{wrong:?}: it still drives");
+    let cancel = bench.instant_of("cancelOrder");
+    bench.lists("cancelOrder", &cancel, "FAILED");
+    bench.say();
+    (bench, work, order)
+}
+
+/// It stands on `mode`, and nothing is left of its order.
+fn lets_go(bench: &mut Bench, mode: &str) {
+    bench.state["operatingMode"] = json!(mode);
+    bench.state["driving"] = json!(false);
+    bench.state["nodeStates"] = json!([]);
+    bench.state["edgeStates"] = json!([]);
+    for action in bench.state["actionStates"].as_array_mut().unwrap() {
+        action["actionStatus"] = json!("FAILED");
+    }
+    bench.say();
+}
+
+/// Its order goes wrong as a person takes the robot over, before it says so. Nothing is wrong
+/// with the work, which it let go for that person. With nobody at it, what it says went wrong
+/// did.
+#[test]
+fn an_order_that_goes_wrong_as_a_person_takes_the_robot_over_has_not_failed() {
+    for wrong in [Wrong::Action, Wrong::Update] {
+        let (mut bench, ..) = goes_wrong(wrong, 2);
+        lets_go(&mut bench, "MANUAL");
+        assert_eq!(bench.failure(), TAKEN_OVER, "{wrong:?}");
+
+        // The person drives it at once, and has turned the key back by the time it stands.
+        let (mut bench, ..) = goes_wrong(wrong, 2);
+        bench.state["nodeStates"] = json!([]);
+        bench.state["edgeStates"] = json!([]);
+        bench.state["operatingMode"] = json!("MANUAL");
+        bench.stay(Duration::from_secs(3));
+        assert!(bench.events().is_empty(), "{wrong:?}: it still drives");
+        bench.state["operatingMode"] = json!("AUTOMATIC");
+        bench.stay(Duration::from_secs(3));
+        lets_go(&mut bench, "AUTOMATIC");
+        assert_eq!(bench.failure(), TAKEN_OVER, "{wrong:?}");
+
+        let (mut bench, ..) = goes_wrong(wrong, 2);
+        lets_go(&mut bench, "AUTOMATIC");
+        assert_ne!(bench.failure(), TAKEN_OVER, "{wrong:?}: nobody had it");
+
+        // A break of the link is no word of a person.
+        let (mut bench, ..) = goes_wrong(wrong, 2);
+        bench.pass(Duration::from_secs(20));
+        lets_go(&mut bench, "AUTOMATIC");
+        assert_ne!(bench.failure(), TAKEN_OVER, "{wrong:?}: nobody was heard");
+    }
+}
+
+/// So it is only short of the node its work is at.
+#[test]
+fn work_that_fails_at_its_node_has_failed_whoever_takes_the_robot_over_then() {
+    let (mut bench, ..) = goes_wrong(Wrong::Action, 2);
+    bench.state["lastNodeId"] = json!("C");
+    bench.state["lastNodeSequenceId"] = json!(4);
+    lets_go(&mut bench, "MANUAL");
+    assert_eq!(bench.failure(), "the robot gives no reason");
+}
+
+/// The fleet calls the order off, or stops the robot, before or after it goes wrong. The
+/// fleet hears its own word, and does not send out again what it wanted back.
+#[test]
+fn the_fleets_own_word_stands_over_a_person_who_took_the_robot_over() {
+    type Ask = fn(&TaskSpec) -> Interrupt;
+    let asks: [(Ask, &str); 2] = [
+        (
+            |work| Interrupt::CancelTask {
+                task_id: work.task_id,
+            },
+            CANCELLED,
+        ),
+        (|_| Interrupt::EmergencyStop, EMERGENCY_STOP),
+    ];
+    for (ask, told) in asks {
+        for wrong in [Wrong::Action, Wrong::Update] {
+            let (mut bench, work, _) = goes_wrong(wrong, 2);
+            assert!(bench.interrupt(&ask(&work)));
+            bench.stay(Duration::from_secs(1));
+            lets_go(&mut bench, "MANUAL");
+            assert_eq!(bench.failure(), told, "{wrong:?}, asked for after");
+        }
+        let mut bench = Bench::ready();
+        let mut work = task(&["A", "B", "C"], 2);
+        work.task_type = "pick".into();
+        let _ = bench.dispatch(&work);
+        let order = bench.orders().remove(0);
+        bench.hold(&order, 2);
+        assert!(bench.interrupt(&ask(&work)));
+        bench.state["driving"] = json!(true);
+        bench.state["actionStates"][0]["actionStatus"] = json!("FAILED");
+        bench.say();
+        lets_go(&mut bench, "MANUAL");
+        assert_eq!(bench.failure(), told, "asked for before");
+    }
+}
+
+/// The fleet restarts while a person drives a robot that let its order go. It says nothing of
+/// that before the robot stands, and takes a cancel of the order until then: refused, the
+/// fleet would forget why it wanted the work back.
+#[test]
+fn an_order_not_yet_told_as_let_go_can_still_be_called_off() {
+    let mut before = Bench::ready();
+    let mut work = task(&["A", "B", "C"], 2);
+    work.task_type = "pick".into();
+    let _ = before.dispatch(&work);
+    let order = before.orders().remove(0);
+    before.hold(&order, 2);
+    before.state["nodeStates"] = json!([]);
+    before.state["edgeStates"] = json!([]);
+    before.state["actionStates"][0]["actionStatus"] = json!("FAILED");
+    before.state["operatingMode"] = json!("MANUAL");
+    before.state["driving"] = json!(true);
+    let cancel = |task_id| Interrupt::CancelTask { task_id };
+    let restarted = |change: &dyn Fn(&mut Bench)| {
+        let mut bench = Bench::new();
+        bench.state = before.state.clone();
+        change(&mut bench);
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.say();
+        bench
+    };
+    for called_off in [false, true] {
+        let mut bench = restarted(&|_| {});
+        assert!(
+            !bench.interrupt(&cancel(Uuid::from_u128(8))),
+            "another task"
+        );
+        if called_off {
+            assert!(bench.interrupt(&cancel(work.task_id)));
+        }
+        bench.stay(Duration::from_secs(3));
+        assert!(bench.events().is_empty(), "it is still driven");
+        bench.state["driving"] = json!(false);
+        bench.stay(Duration::from_secs(3));
+        let told = if called_off { CANCELLED } else { TAKEN_OVER };
+        assert_eq!(bench.failure(), told, "told once");
+        assert!(!bench.interrupt(&cancel(work.task_id)), "it is over");
+    }
+    // Of work that may have been begun nothing is said, now or later: a cancel is refused, or
+    // the fleet would wait for the end of it for good.
+    let mut bench = restarted(&|bench| {
+        bench.state["lastNodeId"] = json!("C");
+        bench.state["lastNodeSequenceId"] = json!(4);
+    });
+    assert!(!bench.interrupt(&cancel(work.task_id)));
 }
 
 /// A robot finishes its work at a port, and a person drives it away before the fleet hears:
