@@ -232,23 +232,17 @@ pub async fn run(
     reconcile_with_command(&manifest, &package, command.manifest.as_ref())?;
     let site = InstallSite::new(&manifest.site_dir(install_root, &package)?);
     let previous = site.current()?;
-    refuse_current_version(&package, previous.as_ref(), &staged.version)?;
-    let version_dir = site.version_dir(&staged.version)?;
-
-    // (4) Unpack. The new version gets its own folder; overwriting would leave nothing to
-    // roll back to.
-    report(progress, pb::InstallState::InstallExtracting, "unpacking").await;
-    unpack(&artifact, &version_dir)?;
-
-    // (5) Post-install: a one-shot step the vendor declared.
-    if let Some(script) = &manifest.post_install_script {
-        report(
-            progress,
-            pb::InstallState::InstallPostScript,
-            "post-install",
-        )
-        .await;
-        run_post_install(&version_dir, script).await?;
+    let values_only = only_values_change(
+        command,
+        previous.as_ref(),
+        supervisor.registry().get(&package),
+        &staged.version,
+    );
+    if !values_only {
+        refuse_current_version(&package, previous.as_ref(), &staged.version)?;
+        // (4) Unpack, and (5) the post-install step.
+        let version_dir = site.version_dir(&staged.version)?;
+        lay_out(&artifact, &version_dir, &manifest, progress).await?;
     }
 
     // (6) Start. Any failure from here on rolls back.
@@ -260,19 +254,14 @@ pub async fn run(
     // The rollback material is taken now: the ledger's old line is overwritten below.
     let previous_entry = supervisor.registry().get(&package).cloned();
     report(progress, pb::InstallState::InstallStarting, "starting").await;
-    // Instance values are facts of the host, not of the version: a command that carries none
-    // keeps the ones the host already has.
-    let instance_config = match &previous_entry {
-        Some(previous) if command.instance_config.is_empty() => previous.env.clone(),
-        _ => command.instance_config.clone().into_iter().collect(),
+    let values = instance_values(command, previous_entry.as_ref());
+    let entry = match &previous_entry {
+        Some(running) if values_only => ManagedEntry {
+            env: values,
+            ..running.clone()
+        },
+        _ => crate::manifest::to_entry(&package, &staged.version, &manifest, &values, &site)?,
     };
-    let entry = crate::manifest::to_entry(
-        &package,
-        &staged.version,
-        &manifest,
-        &instance_config,
-        &site,
-    )?;
     if let Err(e) = take_over(supervisor, entry.clone(), known).await {
         roll_back(supervisor, &package, previous_entry, progress).await;
         return Err(e);
@@ -290,21 +279,87 @@ pub async fn run(
         return Err(InstallError::NotAlive { package });
     }
 
-    // (8) Pointer move. Only after this line is it *installed*.
-    site.set_current(&CurrentInstall {
-        version: staged.version.clone(),
-        release_id: release_id.clone(),
-        installed_at: chrono::Utc::now().to_rfc3339(),
-        previous_version: previous.as_ref().map(|p| p.version.clone()),
-    })?;
+    // (8) Pointer move. Only after this line is it *installed*. A version started again on
+    // new values stays the one the pointer names, with the one behind it still behind it.
+    if !values_only {
+        site.set_current(&CurrentInstall {
+            version: staged.version.clone(),
+            release_id: release_id.clone(),
+            installed_at: chrono::Utc::now().to_rfc3339(),
+            previous_version: previous.as_ref().map(|p| p.version.clone()),
+        })?;
+    }
     report(progress, pb::InstallState::InstallCompleted, "installed").await;
 
     Ok(Installed {
         package_name: package,
         version: staged.version,
-        previous_version: previous.map(|p| p.version),
+        previous_version: previous.and_then(|p| {
+            if values_only {
+                p.previous_version
+            } else {
+                Some(p.version)
+            }
+        }),
         entry,
     })
+}
+
+/// Unpacks a new version into its own folder — overwriting would leave nothing to roll back
+/// to — and runs the one-shot step the vendor declared.
+async fn lay_out(
+    artifact: &[u8],
+    version_dir: &Path,
+    manifest: &Manifest,
+    progress: &ProgressSink,
+) -> Result<(), InstallError> {
+    report(progress, pb::InstallState::InstallExtracting, "unpacking").await;
+    unpack(artifact, version_dir)?;
+    if let Some(script) = &manifest.post_install_script {
+        report(
+            progress,
+            pb::InstallState::InstallPostScript,
+            "post-install",
+        )
+        .await;
+        run_post_install(version_dir, script).await?;
+    }
+    Ok(())
+}
+
+/// The values the program of `command` gets in place of `previous`, the ledger's line.
+///
+/// Instance values are facts of the host, not of the version: a command that carries none
+/// keeps the ones the host already has. Its overrides are laid over either, so what they do
+/// not name stays.
+fn instance_values(
+    command: &pb::InstallCommand,
+    previous: Option<&ManagedEntry>,
+) -> BTreeMap<String, String> {
+    let mut values: BTreeMap<String, String> = match previous {
+        Some(previous) if command.instance_config.is_empty() => previous.env.clone(),
+        _ => command.instance_config.clone().into_iter().collect(),
+    };
+    values.extend(command.instance_overrides.clone());
+    values
+}
+
+/// Whether `command` asks for the version that already runs and its overrides change a value
+/// of it: the program is then started again on them, from the files it runs on.
+fn only_values_change(
+    command: &pb::InstallCommand,
+    current: Option<&CurrentInstall>,
+    running: Option<&ManagedEntry>,
+    version: &str,
+) -> bool {
+    current.is_some_and(|c| c.version == version)
+        && running.is_some_and(|running| {
+            running.version == version
+                && command
+                    .instance_overrides
+                    .iter()
+                    .any(|(name, value)| running.env.get(name) != Some(value))
+        })
 }
 
 /// Operator-requested rollback to the previous version.
@@ -636,7 +691,8 @@ fn reconcile_with_command(
 ///
 /// Unpacking clears the version folder, so the same version would wipe the running copy and
 /// leave nothing to roll back to. The pointer moves only after `Alive`, so a version that
-/// failed to start is not current and can be installed again.
+/// failed to start is not current and can be installed again. [`only_values_change`] is the
+/// one command for the current version that is carried out.
 fn refuse_current_version(
     package: &str,
     current: Option<&CurrentInstall>,

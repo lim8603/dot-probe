@@ -433,6 +433,7 @@ pub(crate) async fn stage_and_install(
         manifest: None,
         instance_config,
         safety_basis: safety_basis as i32,
+        instance_overrides: std::collections::HashMap::default(),
     });
     let installing = tokio::time::timeout(STREAM_QUIET_LIMIT, install)
         .await

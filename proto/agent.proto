@@ -420,6 +420,13 @@ message InstallCommand {
   map<string, string> instance_config = 4;
   // Who established the safety for this install.
   SafetyBasis safety_basis = 5;
+  // Values laid over the ones the program would otherwise get — those `instance_config`
+  // carries, or the ones the host already has — so a caller sets what it owns and leaves
+  // the rest as it is. The agent's ledger then holds the whole of what it applied. When
+  // this map changes a value, the version that is already current is not refused: it is
+  // started again on the new values, from the files it runs on. An install that fails goes
+  // back to the values from before. An agent that predates the field ignores it.
+  map<string, string> instance_overrides = 6;
 }
 
 // The safety conditions are the AND of two owners (ADR-048 §3). The command states who
