@@ -3,10 +3,10 @@ use super::super::tests::{
     RefusingCharger, announcing, carrier, charge_core, charge_input, charging_core,
     core_at_dock_with, core_at_port, core_on_line, core_with_world, crossing, dispatched_to,
     dock_status, en_route_to_dock, ending_of, equipment_port, event_names, fitted_input,
-    handed_over, held_transport, input, late_reporting, line_world, nav_mission_to, node, on_boot,
-    order_state, pinned, refusal, report, sent_to, square_zone, standing, stop_sent, task_mismatch,
-    through_the_ledger, tick, transport_order, transport_past_the_pickup, two_way, wait_core,
-    with_serial, with_upstream, work_wait_core,
+    handed_over, held_transport, holds_when_withdrawn, input, late_reporting, line_world,
+    nav_mission_to, node, on_boot, order_state, pinned, refusal, report, sent_to, square_zone,
+    standing, stop_sent, task_mismatch, through_the_ledger, tick, transport_order,
+    transport_past_the_pickup, two_way, wait_core, with_serial, with_upstream, work_wait_core,
 };
 use super::super::tests::{
     alarm_on, cancelled_by_robot, driving, held_for_update, restarted_while_driving,
@@ -40,7 +40,9 @@ use probe_fleet_interface::ReleaseHeld;
 use probe_fleet_interface::RobotTaskEvent;
 use probe_fleet_interface::capability;
 use probe_fleet_interface::equipment::TransferPhase;
-use probe_host_interface::{HostEndReason, HostPayloadLocation, HostRejectionReason, HostSystem};
+use probe_host_interface::{
+    HostEndReason, HostPayloadLocation, HostRejectionReason, HostSystem, HostWithdrawal,
+};
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
@@ -3991,6 +3993,7 @@ fn a_stop_waiting_long_on_work_under_way_stands_until_it_drains() {
 #[test]
 fn a_withdrawal_restored_and_sent_again_holds_the_order_once() {
     let (mut core, host, carrier, delivery) = transport_past_the_pickup();
+    holds_when_withdrawn(&mut core);
     report(
         &mut core,
         carrier,
@@ -4000,7 +4003,7 @@ fn a_withdrawal_restored_and_sent_again_holds_the_order_once() {
         }],
     );
     core.restore(FleetPersistSnapshot {
-        withdrawals: vec!["MES-H".to_owned()],
+        withdrawals: vec![HostWithdrawal::new("MES-H", "")],
         ..FleetPersistSnapshot::default()
     });
     host.cancel("MES-H");

@@ -34,8 +34,9 @@ const HOST: &str = "mes";
 
 /// What was handed to the ledger by several fleet runs, each cut off with something in it
 /// that only the ledger keeps: work done and under way, a payload left aboard, an order
-/// and a withdrawal no tick took up, a dispatch awaiting its answer, a payload held, work
-/// taken away from a robot not heard.
+/// and a withdrawal no tick took up, a dispatch awaiting its answer, a payload held, a
+/// withdrawal refused whose robot has yet to stop for it, work taken away from a robot not
+/// heard.
 /// Returns that, and the robots of it.
 async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     let id = |name: &str| format!("{PREFIX}{}-{name}", Uuid::new_v4().simple());
@@ -51,6 +52,7 @@ async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     let (carrier, other) = (robot("VDA-A", (-5.0, 0.0)), robot("VDA-B", (10.0, 5.0)));
     let robots: Vec<Arc<dyn BenchRobot>> = vec![Arc::new(carrier.clone()), Arc::new(other.clone())];
     let mut bench = Bench::new(line_with_a_spur(), robots, Arc::clone(&log));
+    bench.site.policy = r#"{"payload_hold": {"on_cancel": "refuse_wait"}}"#;
     bench.ledger.tape = Some(Vec::new());
     let for_carrier = |order: HostOrder| order.pinned_to(Some("VDA-A".to_owned()));
     let step = |kind, at: &str| vec![HostOrderStep::new(kind, at)];
@@ -59,6 +61,22 @@ async fn taped() -> (Vec<Taped>, Vec<Uuid>) {
     let (pick, waits) = (id("pick"), id("waits"));
     let order = HostOrder::new(&pick, "M", "M", "pallet").with_steps(step(HostStepKind::Pick, "M"));
     bench.submit(for_carrier(order));
+    bench
+        .until(PATIENCE, "it takes the payload on", |_| {
+            let actions = carrier.events().action_states;
+            actions.iter().any(|action| !action.action_status.ended())
+        })
+        .await;
+    bench.withdraw(&pick);
+    bench
+        .until(PATIENCE, "it is refused, and to wait", |b| {
+            b.is_refused(&pick)
+        })
+        .await;
+    bench.cut_fleet();
+
+    bench.site.policy = super::HOLDS_WHEN_WITHDRAWN;
+    bench.start_fleet().await;
     bench
         .until(PATIENCE, "a payload is aboard", |b| b.is_completed(&pick))
         .await;
@@ -182,6 +200,16 @@ fn shown(
             "named",
             sorted(holds.named.iter().map(|(m, r)| (m.as_uuid(), r))),
         ),
+        (
+            "to_wait",
+            json!(
+                holds
+                    .to_wait
+                    .iter()
+                    .map(MissionId::as_uuid)
+                    .collect::<Vec<_>>()
+            ),
+        ),
         ("holds", json!(format!("{:?}", holds.holds))),
         ("redirects", json!(format!("{:?}", holds.redirects))),
         (
@@ -196,7 +224,7 @@ fn shown(
                 holds
                     .withdrawals
                     .iter()
-                    .filter(|id| ids.contains(id))
+                    .filter(|request| ids.contains(&&request.external_id))
                     .collect::<Vec<_>>()
             ),
         ),
@@ -254,8 +282,10 @@ async fn a_restart_reads_from_the_bench_ledger_what_it_reads_from_the_database()
                 written.expect("the order is written");
                 orders.insert(order.order_id.expect("its id"), order.external_id);
             }
-            Taped::Withdrawn(order) => {
-                let written = ledger.record_withdrawal(HOST, &order, "").await;
+            Taped::Withdrawn(request) => {
+                let message = request.message_id.unwrap_or_default();
+                let written = ledger.record_withdrawal(HOST, &request.external_id, &message);
+                let written = written.await;
                 assert_eq!(written.expect("it is written"), Withdrawal::Recorded);
             }
             Taped::Committed { reports, offer } => {
@@ -317,6 +347,7 @@ impl FleetPersistSnapshot {
         self.mission_robot
             .retain(|m, _| missions.contains(&m.as_uuid()));
         self.named.retain(|m, _| missions.contains(&m.as_uuid()));
+        self.to_wait.retain(|m| missions.contains(&m.as_uuid()));
         self.holds.retain(|m, _| missions.contains(&m.as_uuid()));
         self.redirects
             .retain(|m, _| missions.contains(&m.as_uuid()));

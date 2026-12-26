@@ -76,6 +76,8 @@ axum = { workspace = true, features = ["multipart"] }
 tower-http = { version = "0.6", features = ["fs"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Names every wrong value of a robot model's settings; axum already pulls it.
+serde_path_to_error = "0.1"
 uuid = { workspace = true }
 chrono = { workspace = true }
 thiserror = { workspace = true }
@@ -137,6 +139,15 @@ probe-world = { path = "../../core/probe-world", features = ["seeded-protocols"]
 # responder in the test would only prove our decoder agrees with our encoder.
 # Standing the real agent up is what catches the two sides drifting.
 probe-agent-server = { path = "../agent", features = ["serve"] }
+# A robot model's settings are followed from the save to the robot through the fleet
+# itself, its broker and a conduit robot: two readings of one message would not show a
+# value either of them drops.
+probe-fleet-server = { path = "../fleet", features = ["serve"] }
+probe-fleet-interface-conduit = { path = "../../plugins/adapters/interfaces/probe-fleet-interface-conduit", features = ["embedded-broker"] }
+probe-scheduler-greedy = { path = "../../plugins/strategies/orchestration/probe-scheduler-greedy" }
+probe-router-astar = { path = "../../plugins/strategies/orchestration/probe-router-astar" }
+probe-traffic-basic = { path = "../../plugins/strategies/orchestration/probe-traffic-basic" }
+rumqttd = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

@@ -242,6 +242,10 @@ export interface Robot {
   redirect?: RedirectLive | null;
   /** The robot's latest self check; `null` = it sends none (an older robot, a recorded frame). */
   selfCheck?: SelfCheckLive | null;
+  /** The position last sent to the robot and how it went; `null` = none was sent. */
+  poseRequest?: components['schemas']['PoseRequestLive'] | null;
+  /** Why no position can be sent to the robot now; `null` = one can. */
+  poseBlocked?: components['schemas']['PoseBlock'] | null;
   /** The robot's wireless link as it last read it; `null` = it reports none (an older robot, a recorded frame). */
   link?: LinkLive | null;
   /** Id of the task being executed. */
@@ -294,6 +298,8 @@ export function robotFromLive(r: RobotLive, held: Pick<Robot, 'seedPose' | 'last
     load: r.load ?? null,
     redirect: r.redirect,
     selfCheck: r.self_check ?? null,
+    poseRequest: r.pose_request ?? null,
+    poseBlocked: r.pose_blocked ?? null,
     link: r.link ?? null,
     currentTask: r.current_task ?? null,
     route: Array.isArray(r.route) ? r.route : [],

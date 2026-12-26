@@ -32,6 +32,7 @@ pub mod protocols;
 pub mod reference_sheet;
 pub mod robot_instances;
 pub mod robot_models;
+pub mod robot_settings;
 pub mod settings;
 pub mod simulation_jobs;
 pub mod solution_overrides;

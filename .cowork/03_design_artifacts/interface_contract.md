@@ -454,7 +454,20 @@ message OrderStatus {
   CancelKind cancel_kind = 7;            // state == ORDER_CANCELLED 일 때만
   uint64 seq = 9;                // 관제 원장 순번(ADR-077) · 재시작을 넘어 증가 · 0 = 원장 밖
   EndReason end_reason = 10;     // 끝난 까닭(TASK-169 §3-b) · 보통 완료 · 거절에는 없음
-  PayloadLocation payload_location = 11; // 끝났을 때 짐의 위치 · 거절에는 없음
+  PayloadLocation payload_location = 11; // 끝났을 때, 그리고 취소를 거절한 답에 짐의 위치 · 접수 거절에는 없음
+  EquipmentFailure equipment_failure = 12; // 핸드셰이크 실패로 끝났을 때
+  CancelRefusal cancel_refusal = 13;     // 상위의 취소를 거절한 답(아래 「상위의 취소」)
+}
+
+message CancelRefusal {
+  string message_id = 1;         // 어느 요청의 답인가 = 그 요청의 envelope.message_id · 없던 요청이면 빈칸
+  CancelRefusalReason reason = 2;
+}
+
+enum CancelRefusalReason {
+  CANCEL_REFUSAL_UNSPECIFIED = 0;
+  CANCEL_REFUSAL_PAYLOAD_ABOARD = 1;        // 로봇이 짐을 싣고 있음
+  CANCEL_REFUSAL_PAYLOAD_MAY_BE_ABOARD = 2; // 받는 · 놓는 도중이거나 짐이 어디 있는지 모름
 }
 
 // 끝난 까닭 — 집계 코드. 사람 정리 = 예외 대기 뒤 사람이 목적지로 옮겨 COMPLETED 로 끝남
@@ -487,6 +500,14 @@ enum OrderState {
 
 **로봇 지정 `robot` (ADR-035 Amendment 2 · TASK-205 S2).** 비우는 것이 보통이다 — 누가 갈지는 관제가 정한다. 지정하면 관제는 그 로봇에게만 일을 주고, 연결된 로봇 중에 그 serial 이 없으면 다른 로봇으로 돌리지 않고 `REJECTION_UNKNOWN_ROBOT` 으로 거절한다. 짐을 든 로봇(받기로 끝난 주문이 짐을 남긴 로봇)은 자기를 지정한 주문만 받는다. **첫 받기 · 놓기가 놓기인 주문은 지정이 필수**다 — 짐이 이미 어느 로봇 위에 있고 그것을 아는 쪽은 상위이므로, 비우면 `REJECTION_DROP_WITHOUT_ROBOT` 으로 거절한다(앞에 이동 단계가 있어도 같다 · 받기가 먼저인 주문은 지정이 필요 없다). 이동 주문의 지정은 콘솔의 이동 지정과 같은 자리(`Move.robot`)에 담긴다.
 
+**상위의 취소 `CancelOrder` (ADR-034 · ADR-035 Amendment 5 · TASK-270 S1).** 답 `accepted` 는 「다음 틱에 넘겼다」이고, 판정은 그 틱이 하여 상태 보고로 알린다. 짐이 로봇에 없으면 취소된다(`ORDER_CANCELLED`). 짐이 실려 있거나 실렸을 수 있으면 `payload_hold.on_cancel` 이 정한다. 거절하는 두 값이면 상태 줄 하나가 `cancel_refusal`(까닭 · 어느 요청의 답)과 `payload_location` 을 싣고 온다. 주문은 취소된 적이 없으므로 `state` 는 그대로다(`ORDER_PROCESSING`, 보류를 알리는 현장에서 보류 중이면 `ORDER_EXCEPTION`).
+
+- 거절은 원장에 남아 `seq` 를 받는다. 끊긴 상위는 `after_seq` 로 이어 받는다. `GetOrderStatus` 의 답과 커서 없이 연 스트림의 첫 상태들에는 그 주문의 **마지막 거절**이 함께 실린다(뒤에 다른 상태가 나왔어도).
+- 거절한 요청은 끝난 요청이다. 관제를 다시 켜도, 짐이 로봇에서 내려간 뒤에도 다시 판정하지 않는다. 같은 `message_id` 로 다시 보내도 같다. 새 `message_id` 는 새 요청이고 그때의 상태로 판정한다. 빈 `message_id` 는 보낼 때마다 새 요청이다.
+- 거절하는 설정에서는 보류 중인 주문의 취소도 거절로 답하고 보류를 끝내지 않는다. `accept_hold` 에서만 두 번째 취소가 보류를 끝낸다(짐이 로봇에 없다고 확인된 때).
+- 솔루션이 인계하기 앞에는 짐을 든 주문의 취소를 판정하지 않는다(현장의 설정을 아직 모름). 인계 뒤 첫 틱이 판정한다.
+- 이 설정은 상위의 취소에만 듣는다. 사람이 콘솔에서 하는 취소, 솔루션의 정지, 도면 교체, 노출 기한은 상관없다.
+
 **이동은 도크 안으로 가지 않는다 (ADR-094 D12-a · #311).** 단계 없는 이동 주문의 목적지나 이동 단계가 도크의 포트 또는 접점 노드를 가리키면 `REJECTION_MOVE_INTO_DOCK`(15)으로 거절한다 — 로봇은 그 포트의 받기 · 놓기(핸드셰이크)로만 도크에 들어간다. 도크 옆에 세우려면 진입 노드로 이동한다. 받기 · 놓기 없이 작업지시만 도크의 포트를 가리키는 자리는 진입 노드에서 한다(거절하지 않는다).
 
 **현장 옵션 — `policy_json` (TASK-252 · 정본 = `probe-fleet-interface` `policy` 모듈).** 솔루션 정책 문서 하나가 현장 옵션 전부를 든다. 없는 키는 기본값이다. **Solution 은 저장 · 승격 때** 정본 어휘 밖 값 · 범위 밖 값 · 모르는 키를 `422`(다른 본문 검사와 같은 코드)로 거절하고 어느 키인지 말한다. 그 전에 저장된 정책은 승격 게이트가 읽는다 — 어휘 · 범위 밖 = `policy_valid`(막음) · 모르는 키 = `policy_keys_known`(권고). **관제는 인계(`InitFleet`) 때** 어휘 밖 · 범위 밖 값은 `INVALID_ARGUMENT` 로 거절하고, 모르는 키는 받되 무시한 키를 로그와 Warning 알람 `fleet_policy_keys_ignored` 로 남긴다(버전이 어긋난 Solution 과도 인계가 깨지지 않게 · 조용히 묻지는 않게). 관제가 지금 적용한 값(기본값을 채운 결과 · 출처 · 배포 조율 값)은 `GET /policy/applied`.
@@ -496,6 +517,7 @@ enum OrderState {
 | `payload_hold.min_grade` | `L1` · `L2` · `L3` | `L2` | 운반물이 로봇 위에 그대로 있다고 사실로 인정할 최저 근거(ADR-035). `L3` 면 원인이 풀릴 때 스스로 재개 |
 | `payload_hold.exception_report` | `silent` · `notify` | `silent` | `notify` = 예외 대기에 들 때 `ORDER_EXCEPTION`(사유 · 운반물 위치 동봉), 다시 돌 때 `ORDER_PROCESSING` |
 | `payload_hold.on_stop` | `inherit` · `wait` | `inherit` | 정상 정지가 예외 대기를 기다리는가. 즉시 정지는 늘 승계 |
+| `payload_hold.on_cancel` | `refuse_continue` · `refuse_wait` · `accept_hold` | `refuse_continue` | 짐이 실려 있거나 실렸을 수 있는 주문을 상위가 취소할 때(ADR-035 Am.5). `refuse_continue` = 거절하고 하던 일을 그대로 함 · `refuse_wait` = 거절하고 갈 수 있는 가까운 대기 노드에서 보류로 섬(없으면 멈춘 자리에 서고, 대기 노드가 비면 감 · 받기와 놓기는 끊지 않음) · `accept_hold` = 취소를 받고 멈춘 자리에서 보류 |
 | `order_targets` | `id` · `auto` | `auto` | 주문이 자리를 부르는 이름 — `id` = 노드 · 포트 id 만 · `auto` = id 먼저, 없으면 그 라벨을 가진 포트 하나(ADR-037) |
 | `charge.when_done` | `wait_node` · `stay` | `wait_node` | 충전을 마치고 일이 없는 로봇이 충전기를 비우고 대기 노드로 가는가(ADR-095) |
 | `charge.low_soc` | 0 – 1 | 0.3 | 쉬는 로봇을 충전하러 보내는 충전량(이하) |
@@ -759,6 +781,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `RobotSettings` 3 – 13 | 출발 경고 · 켤 때 · 충전 뒤 점검 · 도킹 · 포크 · 패널 · 배터리 온도 · 알람 · 장치가 달린 쪽 · 제동 · 정밀 접근. **`settings.model` 을 말한 로봇에만** 보낸다. 14 = 배터리 잔량 기준에 비워 둠 |
 | 묶음 없음 · 묶음 안의 칸 없음 | 관제가 정하지 않음 = 로봇은 자기 파일의 값으로 돈다. 배터리 온도 넷과 도킹 둘은 함께만 보낸다 |
 | `InitRobot.robot_settings_hash`(14) · `SyncRobot.hash` | 관제가 셈한 설정의 해시. 로봇은 `RobotState.robot_settings_hash`(23)에 **받은 그대로** 되말한다 = 「받아서 읽었다」. 비어 있으면(옛 관제) 로봇이 스스로 셈한다 |
+| `fleet.proto` `RobotConfig.settings`(17) | 솔루션이 로봇 모델의 저장된 설정을 명단에 싣는 자리. 3 – 13 의 번호와 칸이 위와 같다. 명단의 해시에 들어가므로 저장하면 도는 관제에 다시 간다. 정하지 않은 모델은 싣지 않고, 해시도 전과 같다 |
 | `RobotAnnounce.software_features` 의 `settings.model` | 이 로봇의 SW 는 3 – 13 을 듣고 보고한다 |
 | `RobotSettingsReport`(토픽 `settings` · 보관) | `boot_id` · `hash`(어느 설정에 대한 답인지) · `in_force`(지금 도는 값 · 파일의 값 포함 · 없음 = 말하지 않음) · `refused[]` · `waiting[]`(서면 · 다시 켜면). 연결마다, 그리고 바뀔 때 |
 | `SettingRefused {path, reason}` | `path` = `after_charge.contactor` · `alarms.<코드>.grade` · 묶음 이름. `reason` = `not_fitted` · `out_of_range` · `conflicts` · `stop_lowered` · `safety_bound` · `unknown_alarm` · `unsupported` |
@@ -772,6 +795,29 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `settings.model` 을 말하지 않는 로봇 + 새 관제 | 1 · 2 만 남긴 설정과 그것의 해시를 보낸다. 모델에 3 – 13 이 있으면 `robot_settings_unsupported` |
 | 새 로봇 + 옛 관제 | 새 칸이 오지 않음 = 파일의 값. 해시는 로봇이 셈하고, 새 칸이 없는 설정의 글자는 전과 같다 |
 | VDA5050 로봇 | 자리가 없다. 해시를 말하지 않으므로 보내지 않고 알람도 없다 |
+
+**저장** — 솔루션 `GET · PUT /api/v1/robot-models/{id}/robot-settings`(읽기 = 로그인한 누구나 · 저장 = 관리자 이상 · 감사 기록 `robot_model.robot_settings`)
+
+| 것 | 규칙 |
+|----|------|
+| 본문 | `{ "settings": { … } }`. **통째로 바꾼다**: 없는 값은 「정하지 않음」이다. `settings` 를 빠뜨린 본문은 422 |
+| 응답 | `settings` · `limits[]`(`path` · `min` · `max`) · `defaults`(파일에도 없을 때 로봇이 쓰는 값 · 설정과 같은 모양) · `updated_at`. 단위는 칸 이름의 끝(ms · µm · µrad …). `defaults` 에 없는 값 = 파일이 반드시 가진 값(포크의 대기와 여유) 또는 없으면 판정하지 않는 값(도킹) |
+| 동시 편집 | `If-Match` 가 다르면 412. **버전은 로봇 모델의 것과 하나다**: 모델을 저장하면 설정의 ETag 도 바뀌고, 그 반대도 같다(출발 각도와 이탈 한도가 서로 묶여 있음) |
+| 틀린 값 | 422 `robot_model.settings_refused` + `refused[]`(아래의 이름표) — 모르는 키 · 다른 타입 · 범위 · 차례 · 한 쌍을 **한 번에 모두** 말하고 아무것도 저장하지 않는다 |
+| 로봇 모델의 저장(`PUT /robot-models/{id}`) | 설정을 건드리지 않는다. 방향 이탈 한도를 저장된 출발 각도 이하로 좁히면 422 `robot_model.heading_deviation_within_departure`(값 `depart` · `least`, 도) |
+
+**로봇이 어떻게 받았나** — 관제 `GET /robots/{id}/settings`(로그인한 누구나)
+
+| 칸 | 뜻 |
+|----|-----|
+| `sent` | 관제가 이 로봇에 넘기는 모델의 설정(이탈 한도와 주행은 뺌). 설정을 받지 않는 로봇에는 `{}`. 관제가 명단을 아직 받지 못했으면 `null` |
+| `in_force` | 로봇이 지금 쓰는 값(파일의 값 포함). **`sent` 에 대한 답이 아직 없으면 `null`** |
+| `refused[]` | 로봇이 거절한 것과 관제가 명단에서 뺀 것 |
+| `waiting[]` | 받았으나 아직 쓰지 않는 것 · `until` = `standing`(일 없이 서면) · `next_start`(다시 켜면) |
+| `takes_settings` | `false` = 옛 로봇 · VDA5050 로봇. 아직 신고한 적이 없으면 `null` |
+
+- 끊긴 로봇은 마지막에 말한 대로 답한다. 그 사이 설정이 바뀌면 새 `sent` 와 `in_force: null` 이다.
+- **이름표**: `refused[]` 와 `waiting[]` 의 `path` 는 openapi 의 닫힌 목록 `SettingPath` 다(두 서버가 같음). 알람은 코드를 떼어 `path = alarms.codes.grade` · `code = MOTOR_STALL` 로 싣는다. `reason` 도 닫힌 목록 `SettingRefusalReason` 이다. 이 서버가 모르는 이름이나 까닭은 `unknown` 이고, 원래 글자는 `name` 에 있다.
 
 ### 4.10 초기 위치 보내기 (ADR-011)
 
@@ -873,6 +919,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | GET | `/api/v1/robot-models` | 모델 목록 |
 | GET | `/api/v1/robot-models/{id}` | 모델 상세 (Capability 포함) |
 | PUT | `/api/v1/robot-models/{id}` | 모델 수정 |
+| GET · PUT | `/api/v1/robot-models/{id}/robot-settings` | 모델이 로봇에 정하는 설정(§4.9) |
 | DELETE | `/api/v1/robot-models/{id}` | 모델 삭제 |
 | POST | `/api/v1/robot-models/{id}/instances` | 로봇 인스턴스 생성 |
 | GET | `/api/v1/robot-models/{id}/instances` | 인스턴스 목록 |
@@ -976,6 +1023,8 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | POST | `/api/v1/fleet/missions/{id}/cancel` | Mission 취소 |
 | GET | `/api/v1/fleet/orders` | Order 목록 |
 | GET | `/api/v1/fleet/orders/{id}` | Order 상세 |
+
+주문 줄(`OrderLive` · 지금은 `/ws` 프레임의 `orders[]`)의 `cancel_refusal` = `{ reason, at_ms }` — 상위의 취소를 마지막으로 거절한 까닭(`payload_aboard` · `payload_may_be_aboard`)과 때(벽시계 · Unix ms). 거절한 적이 없으면 칸이 없고, 주문이 끝난 뒤에도 남는다(TASK-270 S1).
 
 #### 5.3.3 이벤트 / 분석
 

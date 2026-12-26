@@ -183,6 +183,13 @@ impl Hold {
                     | EndReason::SolutionStop
             )
     }
+
+    /// Whether the robot waits, its order still under way for the upstream, for a word of
+    /// where the payload is to go: the upstream withdrew the order and was refused.
+    #[must_use]
+    pub fn waits_for_place(&self) -> bool {
+        self.cause == EndReason::UpstreamCancel && self.outcome == HeldOutcome::MissionFailed
+    }
 }
 
 pub use probe_fleet_interface::policy::EvidenceGrade;

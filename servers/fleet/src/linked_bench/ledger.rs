@@ -5,7 +5,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use probe_host_interface::{HostEndReason, HostOrder, OrderStatusReport};
+use probe_host_interface::{
+    HostEndReason, HostOrder, HostOrderState, HostWithdrawal, OrderStatusReport,
+};
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{Notify, broadcast};
 use tokio::time::Instant;
@@ -63,7 +65,7 @@ pub(super) enum Taped {
     /// A fleet run connected.
     Connected,
     Received(HostOrder),
-    Withdrawn(String),
+    Withdrawn(HostWithdrawal),
     Committed {
         reports: Vec<OrderStatusReport>,
         offer: LedgerOffer,
@@ -103,8 +105,8 @@ pub(crate) struct MemoryLedger {
     reports: Option<broadcast::Receiver<Published>>,
     /// Every status written, the first first, each with when the tick that said it began.
     statuses: Vec<(std::time::Instant, OrderStatusReport)>,
-    /// By withdrawal asked for: its order, and how many statuses stood before it.
-    withdrawals: Vec<(Uuid, usize)>,
+    /// Each withdrawal asked for, with its order and how many statuses stood before it.
+    withdrawals: Vec<(HostWithdrawal, Uuid, usize)>,
     /// The robots the last change written leaves with a payload aboard.
     laden: BTreeSet<Uuid>,
     /// Told once the ledger holds what a tick is about to send. The ledger answers that
@@ -159,17 +161,30 @@ impl MemoryLedger {
         });
     }
 
-    /// Writes that the upstream withdrew `external_id`, as the server does before it
+    /// Writes that the upstream asked to withdraw an order, as the server does before it
     /// says it heard. Returns whether that order was open.
-    pub(super) fn withdraw(&mut self, external_id: &str) -> bool {
-        self.note(|| Taped::Withdrawn(external_id.to_owned()));
+    pub(super) fn withdraw(&mut self, request: &HostWithdrawal) -> bool {
+        self.note(|| Taped::Withdrawn(request.clone()));
         let open = self
             .unfinished()
-            .find(|row| row.external_id == external_id)
+            .find(|row| row.external_id == request.external_id)
             .map(|row| row.order_id);
         self.withdrawals
-            .extend(open.map(|order| (order, self.statuses.len())));
+            .extend(open.map(|order| (request.clone(), order, self.statuses.len())));
         open.is_some()
+    }
+
+    /// Whether a status written refuses `request`.
+    pub(super) fn is_refused(&self, request: &HostWithdrawal) -> bool {
+        let mut statuses = self.statuses.iter().map(|(_, status)| status);
+        statuses.any(|status| status.external_id == request.external_id && refuses(status, request))
+    }
+
+    /// How many statuses written refuse a withdrawal of `external_id`.
+    pub(super) fn refusals_of(&self, external_id: &str) -> usize {
+        let statuses = self.statuses.iter().map(|(_, status)| status);
+        let its = statuses.filter(|status| status.external_id == external_id);
+        its.filter(|status| status.cancel_refusal.is_some()).count()
     }
 
     /// Has the next write a dispatch waits for be the last the run connected does, and
@@ -298,24 +313,26 @@ impl MemoryLedger {
         // No robot is known empty: only a person's word says so, and none is on the bench.
         snapshot.laden = self.laden.iter().copied().collect();
         snapshot.withdrawals = self
-            .unfinished()
-            .filter(|row| self.withdrawal_stands(row))
-            .map(|row| row.external_id.clone())
+            .withdrawals
+            .iter()
+            .filter(|(request, order, before)| {
+                let mut rows = self.unfinished();
+                let row = rows.find(|row| row.order_id == *order);
+                row.is_some_and(|row| self.withdrawal_stands(row, request, *before))
+            })
+            .map(|(request, ..)| request.clone())
             .collect();
         snapshot
     }
 
-    /// Whether `row`'s order was withdrawn and nothing written since carried that out,
-    /// judged as the ledger's own query does.
-    fn withdrawal_stands(&self, row: &Row) -> bool {
-        let mut asked = self.withdrawals.iter();
-        let asked = asked.any(|(order, before)| {
-            let mut since = self.statuses[*before..].iter();
-            *order == row.order_id
-                && !since.any(|(_, status)| {
-                    status.order_id == *order
-                        && status.end_reason == Some(HostEndReason::UpstreamCancel)
-                })
+    /// Whether nothing written after the first `before` statuses answered `request` to
+    /// withdraw `row`'s order, judged as the ledger's own query does.
+    fn withdrawal_stands(&self, row: &Row, request: &HostWithdrawal, before: usize) -> bool {
+        let since = self.statuses[before..].iter().map(|(_, status)| status);
+        let mut since = since.filter(|status| status.order_id == row.order_id);
+        let answered = since.any(|status| {
+            let ends = status.end_reason == Some(HostEndReason::UpstreamCancel);
+            ends && status.state != HostOrderState::Exception || refuses(status, request)
         });
         let bindings = read(&row.bindings);
         let holds = bindings["holds"].as_object().into_iter().flatten();
@@ -323,9 +340,11 @@ impl MemoryLedger {
         let mut holds = holds
             .map(|(_, hold)| hold)
             .chain(sent_on.map(|(_, on)| &on["hold"]));
-        asked
+        !answered
             && !holds.any(|hold| {
-                hold["cause"] == "upstream_cancel" || hold["outcome"]["kind"] == "cancelled"
+                let ends_as = &hold["outcome"]["kind"];
+                hold["cause"] == "upstream_cancel" && ends_as != "mission_failed"
+                    || ends_as == "cancelled"
             })
     }
 
@@ -377,6 +396,12 @@ impl MemoryLedger {
         rows.find(|(id, k, _)| *id == robot && k == kind)
             .map(|(.., body)| body.as_str())
     }
+}
+
+/// Whether `status` answers `request` with a refusal.
+fn refuses(status: &OrderStatusReport, request: &HostWithdrawal) -> bool {
+    let refusal = status.cancel_refusal.as_ref();
+    refusal.is_some_and(|refusal| refusal.message_id == request.message_id)
 }
 
 /// `row` as the ledger holds it.

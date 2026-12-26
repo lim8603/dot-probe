@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
-use super::{Bench, Cut, Log, PAST_THE_WINDOW, SOLUTION, Site};
+use super::{Bench, Cut, HOLDS_WHEN_WITHDRAWN, Log, PAST_THE_WINDOW, SOLUTION, Site};
 use crate::clock;
 use crate::fleet_core::tests::{link, node, two_way};
 
@@ -356,6 +356,7 @@ async fn a_payload_withdrawn_on_its_way_is_held_through_a_fleet_restart() {
     let log = Log::new();
     let (carrier, _, robots) = carrier_and_another(&log);
     let mut bench = Bench::new(line_with_a_spur(), robots, log);
+    bench.site.policy = HOLDS_WHEN_WITHDRAWN;
     bench.start_fleet().await;
     bench.submit(HostOrder::new("T-1", "M", "D", "pallet"));
     bench
@@ -643,6 +644,7 @@ async fn a_payloads_drive_withdrawn_before_its_answer_is_held_where_it_stands() 
     };
     let robot = VdaRobot::new(&spec, &log);
     let mut bench = Bench::new(line(), vec![Arc::new(robot.clone())], log);
+    bench.site.policy = HOLDS_WHEN_WITHDRAWN;
     bench.start_fleet().await;
     bench.submit(HostOrder::new("T-1", "N1", "N11", "pallet"));
     bench

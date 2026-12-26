@@ -431,6 +431,7 @@ const fleetSlice = createSlice({
             livePose,
             redirect: keepSame(existing?.redirect, read.redirect),
             selfCheck: keepSame(existing?.selfCheck, read.selfCheck),
+            poseRequest: keepSame(existing?.poseRequest, read.poseRequest),
             link: keepSame(existing?.link, read.link),
             route: keepSame(existing?.route, read.route),
             // The trail joins measured poses only; placeholder coordinates would draw a fake tail from the origin.
@@ -493,6 +494,8 @@ const fleetSlice = createSlice({
         load: existing?.load,
         redirect: existing?.redirect,
         selfCheck: existing?.selfCheck,
+        poseRequest: existing?.poseRequest,
+        poseBlocked: existing?.poseBlocked,
         link: existing?.link,
         currentTask: existing?.currentTask ?? null,
         route: existing?.route ?? [],

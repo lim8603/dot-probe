@@ -429,6 +429,20 @@ pub struct DeviationLimits {
     pub heading_mrad: u32,
 }
 
+impl DeviationLimits {
+    /// The limits of a robot model that sets them as `path_mm` and `heading_deg`;
+    /// `None` unless both are above zero, as a model may leave either out.
+    #[must_use]
+    pub fn of_model(path_mm: u32, heading_deg: u32) -> Option<Self> {
+        (path_mm > 0 && heading_deg > 0).then(|| Self {
+            path_mm,
+            // Whole degrees of a turn at most, so the rounded product fits.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            heading_mrad: (f64::from(heading_deg).to_radians() * 1000.0).round() as u32,
+        })
+    }
+}
+
 /// What the fleet sets on a robot from its model's master data: the robot
 /// settings scope (ADR-088). A field left `None` is one the fleet does not set.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
