@@ -18,6 +18,10 @@ pub const ENV_HA_DB: &str = "FLEET_HA_DB";
 /// How long a lease lasts after each renewal, in whole seconds.
 pub const ENV_LEASE_TTL: &str = "FLEET_LEASE_TTL_SECS";
 
+/// The pair as Solution knows it (`/fleet-pairs`): a fleet of a pair that keeps two databases
+/// asks Solution for the lease by it. Empty reads as none.
+pub const ENV_PAIR_ID: &str = "FLEET_PAIR_ID";
+
 /// Lease length, seconds, of a fleet given none.
 pub const DEFAULT_LEASE_TTL_SECS: u32 = 10;
 
@@ -167,6 +171,17 @@ impl PairSettings {
         }))
     }
 
+    /// Whether a fleet on these settings and the pair's other one on `other` may both be
+    /// started: whichever does not hold the lease then waits for the one that does.
+    ///
+    /// They may not when either drives without a lease, both of them included, nor when each
+    /// takes its lease in another place. The lease lengths may differ, and `external` stands
+    /// beside `builtin`: there is one lease, and the standby says when it would not take over.
+    #[must_use]
+    pub fn may_run_beside(self, other: Self) -> bool {
+        self.ha != HaMode::Off && other.ha != HaMode::Off && self.ha_db == other.ha_db
+    }
+
     /// The settings as a fleet's variables, `(name, value)`.
     #[must_use]
     pub fn variables(&self) -> [(&'static str, String); 3] {
@@ -242,6 +257,25 @@ mod tests {
         assert!(PairSettings::read(Some("builtin"), Some("two"), None).is_err());
         assert!(PairSettings::read(Some("external"), None, Some("4")).is_err());
         assert!(PairSettings::read(Some("external"), None, Some("ten")).is_err());
+    }
+
+    #[test]
+    fn only_fleets_that_wait_for_one_lease_run_beside_each_other() {
+        let on = |ha, ha_db, lease_ttl_secs| PairSettings {
+            ha,
+            ha_db,
+            lease_ttl_secs,
+        };
+        let shared = on(HaMode::Builtin, HaDb::Shared, 10);
+        assert!(shared.may_run_beside(shared));
+        assert!(shared.may_run_beside(on(HaMode::Builtin, HaDb::Shared, 30)));
+        assert!(shared.may_run_beside(on(HaMode::External, HaDb::Shared, 10)));
+        let off = on(HaMode::Off, HaDb::Shared, 10);
+        assert!(!off.may_run_beside(off), "neither waits for the other");
+        for other in [off, on(HaMode::Builtin, HaDb::Replicated, 10)] {
+            assert!(!shared.may_run_beside(other), "{other:?}");
+            assert!(!other.may_run_beside(shared), "{other:?}");
+        }
     }
 
     /// What is written for a fleet is what it reads back.

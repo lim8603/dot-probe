@@ -38,7 +38,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::fleet_pair_databases::{
     HostDatabase, is_postgres_url, mask_password, parse_database, shows_a_mask,
 };
-use crate::fleet_pair_settings::saved;
+use crate::fleet_pair_settings::{Sent, saved};
 use crate::message_codes as codes;
 
 /// A redundant fleet pair and where its lease stands.
@@ -76,13 +76,17 @@ pub struct FleetPair {
     /// of a new version, or of the one it runs. What a fleet runs on now is the
     /// `pair_settings` of its own `GET /status`.
     pub settings: Option<PairSettings>,
-    /// What the last completed install carried of them to the main's host; `None` = nothing.
-    /// An agent too old to pass them on ignores them, so this is not what the fleet runs on.
+    /// What the last completed install carried of them to the main's host; `None` = nothing,
+    /// or it is not known whether the last one that carried them was completed. An agent too
+    /// old to pass them on ignores them, so this is not what the fleet runs on.
     pub main_sent: Option<PairSettings>,
     /// Likewise the backup's.
     pub backup_sent: Option<PairSettings>,
     /// Whether the saved settings have yet to go to a host with an install. While one of the
-    /// two still awaits it, the pair may not fail over.
+    /// two still awaits it, the pair may not fail over. The install starts that host's fleet
+    /// again on them, also when it is of the version the fleet runs; where the two fleets may
+    /// not run together until both have them, it is refused while the other one is not stopped
+    /// (409 `fleet_pair.other_running` or `fleet_pair.other_unknown`).
     pub main_awaits_install: bool,
     pub backup_awaits_install: bool,
     /// The lease lengths `settings.lease_ttl_secs` may be saved as, seconds, and the one a
@@ -192,10 +196,11 @@ fn masked(database: Option<HostDatabase>) -> Option<HostDatabase> {
 impl FleetPair {
     fn new(row: Row, used_by: Vec<PairUser>) -> Self {
         let settings = saved(row.ha.as_deref(), row.ha_db.as_deref(), row.lease_ttl_secs);
-        let sent = |stored: Option<serde_json::Value>| -> Option<PairSettings> {
-            stored.and_then(|value| serde_json::from_value(value).ok())
+        let [main, backup] = [row.main_sent, row.backup_sent].map(|v| Sent::read(v.as_ref()));
+        let awaits = |sent: Option<Sent>| {
+            settings.is_some()
+                && sent.is_none_or(|s| s.pair_id() != Some(row.id) || s.settings() != settings)
         };
-        let (main_sent, backup_sent) = (sent(row.main_sent), sent(row.backup_sent));
         Self {
             id: row.id,
             name: row.name,
@@ -211,10 +216,10 @@ impl FleetPair {
             backup_install_id: row.backup_install_id,
             used_by,
             settings,
-            main_sent,
-            backup_sent,
-            main_awaits_install: settings.is_some() && settings != main_sent,
-            backup_awaits_install: settings.is_some() && settings != backup_sent,
+            main_sent: main.and_then(|s| s.settings()),
+            backup_sent: backup.and_then(|s| s.settings()),
+            main_awaits_install: awaits(main),
+            backup_awaits_install: awaits(backup),
             min_lease_ttl_secs: MIN_LEASE_TTL_SECS,
             max_lease_ttl_secs: MAX_SAVED_LEASE_TTL_SECS,
             default_lease_ttl_secs: DEFAULT_LEASE_TTL_SECS,

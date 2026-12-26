@@ -3903,7 +3903,10 @@
       "lease_held": "A fleet of this pair holds the lease — stop the pair first",
       "used_by_solution": "Solution {{solution}} runs on this pair — turn its redundancy off first",
       "settings_refused": "Set the time to take over between {{min}} and {{max}} seconds",
-      "no_installs": "This pair has no fleet installs, so its settings would reach no fleet — choose the two fleets in a solution"
+      "no_installs": "This pair has no fleet installs, so its settings would reach no fleet — choose the two fleets in a solution",
+      "other_running": "The fleet on {{other}} is running, and on these settings the one on {{host}} would drive the robots beside it — stop the fleet on {{other}} first",
+      "other_unknown": "Whether the fleet on {{other}} runs is not known, and on these settings the one on {{host}} could drive the robots beside it — have the agent on {{other}} answer, and stop its fleet first",
+      "under_way": "An install or a start of one of this pair's fleets is under way — try again when it ends"
     },
     "simulation": {
       "job_already_active": "This solution already has an active simulation — reload and choose again"

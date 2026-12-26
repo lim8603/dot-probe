@@ -27,6 +27,7 @@ pub mod fleet_client;
 pub mod fleet_drive;
 pub mod fleet_handover;
 pub mod fleet_pair_databases;
+pub mod fleet_pair_guard;
 pub mod fleet_pair_settings;
 pub mod fleet_rejoin;
 pub mod fleet_robot_settings;

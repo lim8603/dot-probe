@@ -674,6 +674,11 @@ async fn drive(pool: &PgPool, signal: &mut Signal) -> Result<(), InstallBreak> {
         )));
     };
 
+    // The host keeps the values it has, which a fleet of a redundant pair is judged on.
+    let _passage = crate::fleet_pair_guard::start(pool, target.instance_id)
+        .await
+        .map_err(InstallBreak::Ended)?;
+
     let Some(mut client) = crate::agent_client::connect(&target).await else {
         return Err(nothing_sent(format!(
             "the host agent at {} did not answer — nothing was installed",

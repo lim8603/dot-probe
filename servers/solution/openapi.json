@@ -1896,7 +1896,7 @@
           },
           "main_awaits_install": {
             "type": "boolean",
-            "description": "Whether the saved settings have yet to go to a host with an install. While one of the\ntwo still awaits it, the pair may not fail over."
+            "description": "Whether the saved settings have yet to go to a host with an install. While one of the\ntwo still awaits it, the pair may not fail over. The install starts that host's fleet\nagain on them, also when it is of the version the fleet runs; where the two fleets may\nnot run together until both have them, it is refused while the other one is not stopped\n(409 `fleet_pair.other_running` or `fleet_pair.other_unknown`)."
           },
           "main_db": {
             "oneOf": [
@@ -1928,7 +1928,7 @@
               },
               {
                 "$ref": "#/components/schemas/PairSettings",
-                "description": "What the last completed install carried of them to the main's host; `None` = nothing.\nAn agent too old to pass them on ignores them, so this is not what the fleet runs on."
+                "description": "What the last completed install carried of them to the main's host; `None` = nothing,\nor it is not known whether the last one that carried them was completed. An agent too\nold to pass them on ignores them, so this is not what the fleet runs on."
               }
             ]
           },
@@ -3137,6 +3137,9 @@
           "fleet_pair.used_by_solution",
           "fleet_pair.settings_refused",
           "fleet_pair.no_installs",
+          "fleet_pair.other_running",
+          "fleet_pair.other_unknown",
+          "fleet_pair.under_way",
           "equipment_type.system_keeps_kind",
           "equipment_type.system_undeletable",
           "equipment_type.in_use",

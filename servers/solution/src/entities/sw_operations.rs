@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::agent_client::{ControlClient, Target, connect, resolve};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult, Refusal};
-use crate::fleet_pair_settings;
+use crate::fleet_pair_guard;
 use crate::message_codes as codes;
 use crate::page::json_with_etag;
 
@@ -505,6 +505,16 @@ fn install_failure(p: &pb::InstallProgress) -> Option<ApiError> {
     })
 }
 
+/// Carries an operation out to its end even when the caller goes away: what it holds and has
+/// yet to note on the ledger must not end with the connection.
+async fn seen_through<T: Send + 'static>(
+    operation: impl Future<Output = ApiResult<T>> + Send + 'static,
+) -> ApiResult<T> {
+    tokio::spawn(operation)
+        .await
+        .map_err(|e| ApiError::Internal(format!("the operation broke off: {e}")))?
+}
+
 /// Remote operation routes.
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -550,7 +560,8 @@ async fn observe_one(
 /// A refusal is not an error of this server: when the agent refuses (for example for safety),
 /// its reason is returned as 409 so the screen can say "requested and refused". On success the
 /// host is observed again and the re-read row is returned. Requires the Administrator role or
-/// above.
+/// above. A fleet of a redundant pair is not started on settings on which it would drive the
+/// robots beside the pair's other fleet, until that one is stopped.
 #[utoipa::path(
     post, path = "/api/v1/sw-instances/{id}/control",
     params(("id" = Uuid, Path, description = "Install id")),
@@ -558,7 +569,7 @@ async fn observe_one(
     responses(
         (status = 200, description = "The install, observed again after the operation"),
         (status = 404, description = "No such install"),
-        (status = 409, description = "No host agent, or the agent refused or did not answer"),
+        (status = 409, description = "No host agent, the agent refused or did not answer, or the other fleet of its pair must be stopped first"),
         (status = 422, description = "Unknown verb"),
     ),
     tag = "sw-instances"
@@ -571,6 +582,10 @@ async fn control_one(
 ) -> ApiResult<Response> {
     crate::auth::require_sw_install(&user)?;
     let verb = verb_of(&body.verb)?;
+    seen_through(control(state, id, verb)).await
+}
+
+async fn control(state: AppState, id: Uuid, verb: pb::ControlVerb) -> ApiResult<Response> {
     let target = resolve(&state.pool, id).await?;
 
     let Some(mut client) = connect(&target).await else {
@@ -584,6 +599,12 @@ async fn control_one(
                 target.agent_address
             ),
         ));
+    };
+
+    let _passage = if verb == pb::ControlVerb::ControlStop {
+        None
+    } else {
+        Some(fleet_pair_guard::start(&state.pool, id).await?)
     };
 
     let ack = client
@@ -761,7 +782,8 @@ async fn force_stop_one(
 /// This is slow: an artifact can be up to 256 MiB and the transfer completes inside this request.
 /// The agent refuses to install the version that is already current on that host, unless the
 /// program is a fleet of a redundant pair whose saved settings differ from those the host has:
-/// it is then started again on them.
+/// it is then started again on them. Such a fleet is not installed on settings on which it
+/// would drive the robots beside the pair's other fleet, until that one is stopped.
 #[utoipa::path(
     post, path = "/api/v1/sw-instances/{id}/install",
     params(("id" = Uuid, Path, description = "Id of an install on the target host")),
@@ -769,7 +791,7 @@ async fn force_stop_one(
     responses(
         (status = 200, description = "The install, observed again after installing"),
         (status = 404, description = "No such install"),
-        (status = 409, description = "No host agent, no build for the host OS, or the agent refused or did not answer"),
+        (status = 409, description = "No host agent, no build for the host OS, the agent refused or did not answer, or the other fleet of the pair must be stopped first"),
     ),
     tag = "sw-instances"
 )]
@@ -780,6 +802,10 @@ async fn install_one(
     Json(body): Json<InstallRequest>,
 ) -> ApiResult<Response> {
     crate::auth::require_sw_install(&user)?;
+    seen_through(install(state, id, body)).await
+}
+
+async fn install(state: AppState, id: Uuid, body: InstallRequest) -> ApiResult<Response> {
     let target = resolve(&state.pool, id).await?;
     // The host decides the OS: the ledger holds that value, not the request.
     let artifact_id = resolve_artifact(&state.pool, &body, &target.agent_os).await?;
@@ -798,22 +824,24 @@ async fn install_one(
     };
 
     // A fleet of a redundant pair takes the pair's saved settings with it.
-    let pair = fleet_pair_settings::outgoing(&state.pool, &target.agent_id, artifact_id).await?;
+    let passage = fleet_pair_guard::install(&state.pool, &target.agent_id, artifact_id).await?;
 
     // Both phases go through the function shared with the signal-triggered installer. This path's
     // safety basis is `HumanAtSite`.
-    stage_and_install(
+    let ended = stage_and_install(
         &mut client,
         artifact_id,
         pb::SafetyBasis::HumanAtSite,
-        pair.as_ref()
-            .map(|pair| pair.variables.clone())
+        passage
+            .as_ref()
+            .map(|passage| passage.variables.clone())
             .unwrap_or_default(),
     )
-    .await?;
-    if let Some(pair) = pair {
-        pair.record(&state.pool).await?;
+    .await;
+    if let Some(passage) = passage {
+        passage.settle(&state.pool, &ended).await?;
     }
+    ended?;
 
     // No ledger row is written here. Health frames update only rows already on the ledger (a
     // report of software the ledger does not know is logged, not inserted), so observing again

@@ -29,10 +29,7 @@ use crate::ledger::Ledger;
 use crate::pair::Peers;
 use crate::replication::SyncGuard;
 
-pub use probe_fleet_interface::pair_settings::{ENV_HA_DB, HaDb};
-
-/// `FLEET_PAIR_ID`: the pair as Solution knows it (`/fleet-pairs`).
-pub const ENV_PAIR_ID: &str = "FLEET_PAIR_ID";
+pub use probe_fleet_interface::pair_settings::{ENV_HA_DB, ENV_PAIR_ID, HaDb};
 
 /// Solution's witness for one pair, as this fleet reaches it.
 #[derive(Clone, Debug)]
