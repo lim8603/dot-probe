@@ -9,6 +9,7 @@ use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use crate::pose::{PoseAnswer, PoseGiven, PoseReceipt, PoseRefusal, PoseRefused};
 use crate::robot_settings::RobotSettingsReport;
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
+use crate::stop::{ReleaseAnswer, ReleaseReceipt};
 use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 
 /// A robot's answer to a dispatch, in already or still to come.
@@ -347,6 +348,19 @@ pub trait FleetInterfacePort: Send + Sync {
     fn send_pose(&mut self, _given: &PoseGiven) -> Result<PoseReceipt, AdapterError> {
         let refused = PoseRefused::because(PoseRefusal::NotSupported);
         Ok(PoseReceipt::answered(PoseAnswer::Refused(refused)))
+    }
+
+    /// Ask the robot to let go of the emergency stop the fleet raised and to stand on, held
+    /// until a [`Resume`](Interrupt::Resume), without waiting for its answer, which comes on
+    /// the receipt: an emergency stop must not queue behind it. A robot something else keeps
+    /// stopped refuses and changes nothing; one with no such stop is held all the same. The
+    /// default is that of a robot that does not know the request. See ADR-088.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdapterError`] if the adapter is disconnected or the send fails.
+    fn release_stop(&mut self) -> Result<ReleaseReceipt, AdapterError> {
+        Ok(ReleaseReceipt::answered(ReleaseAnswer::Refused(None)))
     }
 }
 

@@ -148,6 +148,12 @@ impl StubRobot {
         true
     }
 
+    /// Lets go of an emergency stop and stands held until a resume.
+    pub fn release_stop(&mut self) {
+        self.fault = RobotFaultState::None;
+        self.paused = true;
+    }
+
     /// Handle an interrupt command.
     pub fn handle_interrupt(&mut self, interrupt: &Interrupt) {
         match interrupt {

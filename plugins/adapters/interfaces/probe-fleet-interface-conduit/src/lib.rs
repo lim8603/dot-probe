@@ -79,10 +79,13 @@ pub use handover::{
     layout_to_pb, mode_from_pb, mode_to_pb, report_from_pb, run_state_from_pb, run_state_to_pb,
     settings_from_pb, settings_to_pb, slot_to_pb, sync_from_pb, sync_to_pb,
 };
+mod one_reply;
 mod pose_cmd;
 pub use pose_cmd::PoseReplies;
 mod port_work;
 use port_work::{Outcome, PortWork};
+mod release_cmd;
+pub use release_cmd::ReleaseReplies;
 mod reports;
 pub use reports::{ReportStreams, RobotReports};
 mod robot_settings;
@@ -881,6 +884,7 @@ pub struct MqttConduitAdapter {
     /// Counters replies the I/O thread decodes, handed to the command each answers.
     counters_replies: CountersReplies,
     pose_replies: PoseReplies,
+    release_replies: ReleaseReplies,
     settings_rx: Mutex<Option<mpsc::Receiver<RobotSettingsReport>>>,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
@@ -1070,6 +1074,7 @@ impl MqttConduitAdapter {
             counters_rx: Mutex::new(Some(streams.counters)),
             counters_replies: streams.counters_replies,
             pose_replies: streams.pose_replies,
+            release_replies: streams.release_replies,
             settings_rx: Mutex::new(Some(streams.settings)),
             _shutdown: shutdown_tx,
         })
@@ -1168,6 +1173,20 @@ impl FleetInterfacePort for MqttConduitAdapter {
                     request.encode_to_vec(),
                 )
                 .map_err(|e| AdapterError::NotConnected(format!("pose: {e}")))
+        })
+    }
+
+    fn release_stop(&mut self) -> Result<probe_fleet_interface::ReleaseReceipt, AdapterError> {
+        let (client, robot_id) = (&self.client, self.robot_id);
+        self.release_replies.send(|request| {
+            client
+                .try_publish(
+                    interrupt_topic(robot_id),
+                    QoS::AtLeastOnce,
+                    false,
+                    request.encode_to_vec(),
+                )
+                .map_err(|e| AdapterError::NotConnected(format!("release: {e}")))
         })
     }
 
@@ -3430,6 +3449,41 @@ mod hub_tracer {
             probe_fleet_interface::PoseRefusal::NotSupported,
         );
         assert_eq!(answer, probe_fleet_interface::PoseAnswer::Refused(refused));
+    }
+
+    /// A robot lets go of the fleet's emergency stop and stands held until a resume; its
+    /// answer comes on the receipt.
+    #[test]
+    fn a_released_stop_is_answered_and_leaves_the_robot_held() {
+        let (port, hub) = test_broker::start(None);
+        let robot_id = Uuid::new_v4();
+        let _robot = robot_up(MqttConduitRobot::new(robot_id), port);
+        let mut adapter = hub.adapter(robot_id, Capabilities::new()).unwrap();
+        let states = adapter.subscribe_state();
+        let stopped = adapter.interrupt(&Interrupt::EmergencyStop).unwrap();
+        assert!(stopped.is_accepted());
+        let receipt = adapter.release_stop().unwrap();
+        let started = std::time::Instant::now();
+        let answer = loop {
+            if let Some(answer) = receipt.try_take() {
+                break answer;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(answer, probe_fleet_interface::ReleaseAnswer::Taken);
+        let until = |what: &str, is: fn(&RobotStateUpdated) -> bool| {
+            let started = std::time::Instant::now();
+            while !states.try_iter().any(|s| is(&s)) {
+                assert!(started.elapsed() < Duration::from_secs(10), "never {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until("held, with no stop left", |s| {
+            s.paused && s.fault == probe_fleet_interface::RobotFaultState::None
+        });
+        assert!(adapter.interrupt(&Interrupt::Resume).unwrap().is_accepted());
+        until("let go by the resume", |s| !s.paused);
     }
 
     /// A dispatch no robot answers comes back undelivered within its wait, not
