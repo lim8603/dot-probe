@@ -1,4 +1,5 @@
 import {
+  Box,
   Button,
   Dialog,
   DialogActions,
@@ -15,8 +16,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { components } from '../../api/generated';
 import { fetchAllPages } from '../../api/pages';
+import HintLabel from '../../components/master/HintLabel';
 import PickOrTypeField from '../../components/master/PickOrTypeField';
 import { useOverlayDocument } from '../layout/useOverlayDocument';
+import ReservationStepsField from './ReservationStepsField';
+import { plainHaul, stepsBody, stepsOf } from './reservationSteps';
 import type { SimulationReservation, UpsertReservation } from './useScenario';
 import { fs } from '../../theme/tokens';
 
@@ -30,10 +34,9 @@ type Payload = components['schemas']['Payload'];
  * value the lists do not hold: a solution whose map is not drawn yet can still be given a
  * reservation. A new row starts with nothing picked.
  *
- * The mock-up's job template and work instruction publish modes and the deadline are ahead
- * of the contract: `steps` is in the contract but has no editing UI yet. On edit the
- * existing row's `steps`, `extra_json` and `limit` are sent back unchanged: PUT replaces
- * the whole row, so leaving them out would delete them rather than merely hide them.
+ * The steps are the fleet's to plan unless a person dictates them, in a second column that stands only
+ * then. `extra_json` has no field here and is sent back unchanged: PUT replaces the whole row, so
+ * leaving it out would delete it rather than merely hide it.
  */
 export default function ReservationDialog({
   open,
@@ -82,7 +85,7 @@ export default function ReservationDialog({
     };
   }, [open]);
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth={false}>
       <DialogTitle>
         {row ? t('dialog.editTitle', { name: row.name }) : t('dialog.addTitle')}
       </DialogTitle>
@@ -134,6 +137,9 @@ function ReservationForm({
   const [jitterSecs, setJitterSecs] = useState(String(row?.jitter_secs ?? 0));
   const [priority, setPriority] = useState(row?.priority ?? 1);
   const [paused, setPaused] = useState(row?.paused ?? false);
+  const [limitText, setLimitText] = useState(row?.limit == null ? '' : String(row.limit));
+  const [steps, setSteps] = useState(() => stepsOf(row?.steps));
+  const [dictated, setDictated] = useState(steps.length > 0);
 
   const period = Number(periodSecs);
   const jitter = Number(jitterSecs);
@@ -141,9 +147,18 @@ function ReservationForm({
   // show why, not just disable the button. The server has the final say.
   const incomplete =
     !name.trim() || !origin.trim() || !destination.trim() || !payloadType.trim();
-  const badPeriod = !Number.isFinite(period) || period <= 0;
-  const badJitter = !Number.isFinite(jitter) || jitter < 0;
+  const badPeriod = !Number.isInteger(period) || period <= 0;
+  const badJitter = jitterSecs.trim() === '' || !Number.isInteger(jitter) || jitter < 0;
+  const limit = limitText.trim() === '' ? null : Number(limitText);
+  const badLimit = limit !== null && !(Number.isInteger(limit) && limit >= 1);
+  const badSteps = dictated && (steps.length === 0 || steps.some((s) => !s.target.trim()));
   const nameTaken = takenNames.includes(name.trim());
+
+  const dictate = (on: boolean) => {
+    setDictated(on);
+    // Dictating starts from the haul the fleet would plan, so only what differs is edited.
+    if (on && steps.length === 0) setSteps(plainHaul(origin, destination));
+  };
 
   const submit = () => {
     onSave({
@@ -155,17 +170,27 @@ function ReservationForm({
       jitter_secs: jitter,
       priority,
       paused,
-      // Fields the dialog does not show are sent back as they were (whole-row replace, see above).
-      limit: row?.limit ?? null,
+      limit,
+      // Not shown here, so sent back as it was (whole-row replace, see above).
       extra_json: row?.extra_json ?? null,
-      steps: row?.steps ?? [],
+      steps: dictated ? stepsBody(steps) : [],
       position: null,
     });
   };
 
   return (
     <>
-      <DialogContent>
+      <DialogContent
+        sx={{
+          width: dictated ? 960 : 600,
+          maxWidth: '100%',
+          boxSizing: 'border-box',
+          display: 'grid',
+          gridTemplateColumns: dictated ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
+          columnGap: 3,
+          alignItems: 'start',
+        }}
+      >
         <Stack sx={{ gap: 2, mt: 0.5 }}>
           <TextField
             label={t('dialog.name')}
@@ -209,6 +234,7 @@ function ReservationForm({
               value={jitterSecs}
               onChange={(e) => setJitterSecs(e.target.value)}
               error={jitterSecs !== '' && badJitter}
+              helperText={jitterSecs !== '' && badJitter ? t('dialog.jitterInvalid') : undefined}
               slotProps={{ htmlInput: { inputMode: 'numeric' } }}
             />
           </Stack>
@@ -235,6 +261,28 @@ function ReservationForm({
               ))}
             </TextField>
           </Stack>
+          <Stack direction="row" sx={{ gap: 2, alignItems: 'flex-start' }}>
+            <TextField
+              fullWidth
+              label={<HintLabel label={t('dialog.limit')} hint={t('dialog.limitHint')} />}
+              placeholder={t('dialog.limitNone')}
+              value={limitText}
+              onChange={(e) => setLimitText(e.target.value)}
+              error={badLimit}
+              helperText={badLimit ? t('dialog.periodInvalid') : undefined}
+              slotProps={{ htmlInput: { inputMode: 'numeric' } }}
+            />
+            <TextField
+              fullWidth
+              select
+              label={t('steps.title')}
+              value={dictated ? 'dictated' : 'planned'}
+              onChange={(e) => dictate(e.target.value === 'dictated')}
+            >
+              <MenuItem value="planned">{t('steps.planned')}</MenuItem>
+              <MenuItem value="dictated">{t('steps.dictated')}</MenuItem>
+            </TextField>
+          </Stack>
           <FormControlLabel
             control={<Switch checked={paused} onChange={(e) => setPaused(e.target.checked)} />}
             label={t('dialog.paused')}
@@ -243,6 +291,11 @@ function ReservationForm({
             <Typography sx={{ fontSize: fs.caption, color: 'error.main' }}>{error}</Typography>
           )}
         </Stack>
+        {dictated && (
+          <Box sx={{ mt: 0.5, minWidth: 0 }}>
+            <ReservationStepsField steps={steps} onChange={setSteps} places={places} />
+          </Box>
+        )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button onClick={onClose} disabled={saving} color="inherit" variant="outlined">
@@ -251,7 +304,7 @@ function ReservationForm({
         <Button
           onClick={submit}
           variant="contained"
-          disabled={saving || incomplete || nameTaken || badPeriod || badJitter}
+          disabled={saving || incomplete || nameTaken || badPeriod || badJitter || badLimit || badSteps}
         >
           {row ? t('dialog.save') : t('dialog.add')}
         </Button>

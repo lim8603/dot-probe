@@ -7,14 +7,15 @@
 ### 1.1 관제 ↔ 우리 로봇 (conduit)
 
 - `InterruptKind::SET_POSE = 8`. `InterruptRequest` 에 `optional double pose_x_m = 10` · `pose_y_m = 11` · `pose_theta_rad = 12` · `string pose_map = 13`(배치의 지도 이름).
-- 답 = 있는 `InterruptAck`. 거절의 까닭 `reason` 은 코드 하나이고, `optional uint32 pose_off_mm = 4` 로 측정한 자리와의 거리를 함께 말한다.
+- 답 = 있는 `InterruptAck`. 거절의 까닭 `reason` 은 코드 하나이고, `optional uint32 pose_off_mm = 4` 와 `pose_off_mrad = 5` 로 측정한 자리와의 거리와 방향의 차이를 함께 말한다.
 
 | 거절 코드 | 뜻 |
 |---|---|
-| `pose_too_far` | 자기 자리를 아는데 찍은 자리가 너무 멂. 얼마가 너무 먼지는 로봇의 값 |
+| `pose_too_far` | 자기 자리를 아는데 찍은 자리가 너무 멀거나 방향이 너무 다름. 얼마부터인지는 로봇의 값(우리 로봇 = 1.0 m · 45°) |
 | `pose_other_map` | 로봇이 쓰는 지도가 아님 |
 | `pose_while_driving` | 달리는 중 |
 | `pose_not_supported` | 이 로봇의 측위가 밖에서 주는 자리를 쓰지 않음 |
+| `pose_invalid` | 네 칸 가운데 빠진 것이 있거나 수가 아님 |
 
 - 「받음」은 자리를 찾았다는 뜻이 아니다. 찾았는지는 상태 프레임의 `localized` 가 말한다. 모르는 종류를 거절하는 규칙이 이미 있으므로, 이 명령을 모르는 옛 로봇의 거절은 `pose_not_supported` 로 읽는다.
 
@@ -33,7 +34,7 @@
 | `request_id` · `x` · `y` · `theta` | 무엇을 보냈는가 |
 | `by` · `sent_ms` · `answered_ms` | 누가 · 언제 |
 | `state` | `sent`(답을 기다림) · `working`(로봇이 잡는 중 · VDA5050 만) · `taken`(받음) · `refused` · `no_answer`(10 초 안에 답이 없음 · `working` 이면 60 초) |
-| `refusal` · `off_mm` · `robot_text` | 거절의 코드 · 거리 · 로봇이 적은 글 |
+| `refusal` · `off_mm` · `off_mrad` · `robot_text` | 거절의 코드 · 거리 · 방향의 차이 · 로봇이 적은 글 |
 
 - 로봇 프레임의 `pose_blocked`: 지금 보낼 수 없는 까닭 하나(`pose_not_supported` · `offline`) · 없으면 보낼 수 있음. 달리는 중인지는 로봇이 판정하므로 관제가 막지 않는다. 화면은 달리는 로봇에 미리 알릴 수 있다.
 - 받은 뒤 찾았는지 = 있는 `localized`. 되찾은 자리는 ADR-103 D11 대로 안정된 뒤에 믿고, 쥔 일이 있으면 로봇이 `awaits_route` 로 말해 새 길을 받는다(TASK-269).
@@ -58,7 +59,7 @@
 
 ### 2.2 두 단계
 
-1. **해제** `POST /estop/release` · 본문 `{ stop_id }`(비우면 모두) · 관리자. 로봇에 `InterruptKind::RELEASE_STOP = 9` 를 보낸다. 뜻 = 「소프트웨어 요청(`ESTOP_REQUESTED`)으로 선 비상정지를 내려놓고, 선 채로 있는다」. 다른 원인(배선된 입력 · HW 프로텍션 · 고장)이 남은 로봇은 거절하고 까닭을 말한다. **아무도 움직이지 않는다.**
+1. **해제** `POST /estop/release` · 본문 `{ stop_id }`(비우면 모두) · 관리자. 로봇에 `InterruptKind::RELEASE_STOP = 9` 를 보낸다. 뜻 = 「소프트웨어 요청(`ESTOP_REQUESTED`)으로 선 비상정지를 내려놓고, 선 채로 있는다」. 다른 원인(배선된 입력 · HW 프로텍션 · 고장)이 남은 로봇은 거절하고 까닭을 말한다. **아무도 움직이지 않는다.** 거절의 코드 = `estop_input` · `hw_protective` · `fault`. 선 채로 있음은 `PAUSE` 와 같은 잡아 둠이고 로봇은 `paused = true` 로 말한다. 건 정지가 없는 로봇도 받고 선다. **해제와 재개 사이에 다시 접속한 로봇에는 `RejoinAck.paused = true` 를 실어야 한다**: 로봇은 접속할 때 그 값으로 잡아 둠을 바꾼다.
 2. **전체 재개** `POST /estop/resume` · 관리자. 자동 모드이고 관제가 건 정지만 남은 로봇에 `RESUME`(VDA5050 = `stopPause`)을 보낸다. 조건이 나중에 풀린 로봇에는 그때 보낸다. 언제 움직일지는 로봇이 정한다(보호 필드 · 출발 경고).
    - 해제하지 않은 정지가 남아 있으면 409.
    - 빼는 로봇 = 자동이 아닌 로봇 · 누가 건 정지인지 모르는 VDA5050 로봇 · 사람이 로봇에서 건 정지. 로봇에서 푼다.

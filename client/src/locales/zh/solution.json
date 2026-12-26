@@ -2883,6 +2883,20 @@
       "searchPlaceholder": "按主机名称或地址查找",
       "rescan": "重新搜索",
       "scanning": "搜索中…",
+      "scanTargets": "本次搜索的地址",
+      "scanTargetsEmpty": "留空则按服务器设置",
+      "scanTargetsHelp": "广播无法到达路由器另一侧的主机，请填写其 IP 地址，用逗号或空格分隔。填写后只询问这些地址。地址不会保存，重新打开本页面时为空。",
+      "scanTargetInvalid": "“{{target}}”不是 IPv4 地址——不能使用主机名或子网（10.0.0.0/24）",
+      "scanTuning": "高级",
+      "scanTunedCount": "高级 · 已指定 {{count}} 项",
+      "scanServerSetting": "服务器设置",
+      "scanPort": "agent 端口",
+      "scanPortInvalid": "1 – 65535 的整数",
+      "scanWindow": "等待应答时间(秒)",
+      "scanWindowInvalid": "{{min}} – {{max}} 秒",
+      "scanMdns": "mDNS 搜索",
+      "scanMdnsOn": "同时使用",
+      "scanMdnsOff": "不使用",
       "empty": "没有主机响应",
       "listFailed": "无法读取候选列表：{{detail}}",
       "scanFailed": "无法搜索：{{detail}}",
@@ -3297,7 +3311,7 @@
           },
           "s4": {
             "title": "发现",
-            "body": "发现通过广播 · mDNS 询问，各主机的 agent 作答。广播无法跨越子网，路由化现场若无响应，请使用「按地址直接登记」。"
+            "body": "发现通过广播 · mDNS 询问，各主机的 agent 作答。广播无法跨越子网，路由器另一侧的主机请在「本次搜索的地址」中填写 IP 地址来查找。若仍无响应，请使用「按地址直接登记」。"
           },
           "s5": {
             "title": "权限",
@@ -3630,8 +3644,8 @@
       "counters_restore": "只有经理及以上角色可以恢复机器人计数"
     },
     "agent": {
-      "no_scan_target": "没有扫描目标——请检查服务器的 {{env}} 设置",
-      "scan_target_invalid": "扫描目标“{{target}}”不是 IP 地址——请检查服务器的扫描设置",
+      "no_scan_target": "没有扫描目标——请填写要搜索的地址，或检查服务器的 {{env}} 设置",
+      "scan_target_invalid": "扫描目标“{{target}}”不是 IP 地址——请更正所填地址；若未填写地址，请检查服务器的扫描设置",
       "cloned": "代理 ID {{agent}} 从 {{count}} 个地址（{{addresses}}）应答——这些主机由同一磁盘映像克隆，身份重复。除一台外删除其余主机的 <root>/agent-id 并重启代理",
       "no_build_for_os": "此版本没有该主机操作系统（{{os}}）的构建——请上传构建或选择其他版本",
       "enrolled_here_before": "该主机已由此前的审批登记到本服务器，但台账记录已不存在——不转移接管则无法审批",

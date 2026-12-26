@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -6,6 +6,7 @@ import {
   Checkbox,
   Chip,
   FormControlLabel,
+  InputLabel,
   MenuItem,
   Stack,
   TextField,
@@ -14,6 +15,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
+import AdvancedToggle from '../../components/CrudTable/AdvancedToggle';
 import MasterDetailLayout from '../../components/CrudTable/MasterDetailLayout';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '../../api/client';
@@ -21,11 +23,13 @@ import { fetchAllPages } from '../../api/pages';
 import { ApiError, type components } from '../../api/types';
 import { OrganizationSelect } from './OrganizationField';
 import { useOrganizations } from './useOrganizations';
+import { EMPTY_SCAN, WINDOW_SECS, readScan, type MdnsChoice, type ScanDraft } from './agentScan';
 import { SW_HOST_KINDS, formatFileSize, type SwHostKind } from './swPackageMeta';
 import { MONO_FONT } from '../../theme/theme';
 import { SearchField } from '../../components/master/FilterField';
 import HintLabel from '../../components/master/HintLabel';
 import PickField from '../../components/master/PickField';
+import { withUnit } from '../../components/master/withUnit';
 import { fs } from '../../theme/tokens';
 import { usePermission } from '../auth/usePermission';
 
@@ -135,6 +139,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
 
   const [candidates, setCandidates] = useState<AgentCandidate[] | null>(null);
   const [scanning, setScanning] = useState(false);
+  /** Where and how the next scan asks. Kept on this screen only: the server holds its own setting. */
+  const [scan, setScan] = useState<ScanDraft>(EMPTY_SCAN);
+  const [scanTuning, setScanTuning] = useState(false);
+  const scanRead = readScan(scan);
+  const targetsId = useId();
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ApproveDraft | null>(null);
@@ -212,10 +221,11 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
   }, [loadCandidates]);
 
   function rescan() {
+    if (!scanRead.request || scanning || approving) return;
     setScanning(true);
     setListError(null);
     void apiClient
-      .post<AgentCandidate[]>('/agent-discovery/scan', {})
+      .post<AgentCandidate[]>('/agent-discovery/scan', scanRead.request)
       .then(setCandidates)
       .catch((e: Error) => setListError({ key: 'scanFailed', detail: e.message }))
       .finally(() => setScanning(false));
@@ -417,19 +427,104 @@ export default function AgentDiscoveryPanel({ head, onApproved }: Props) {
       list={
         <Stack spacing={1} sx={{ flex: 1, minHeight: 0, px: 1, py: 1 }}>
           {head}
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              {/* An approval's answer is about the host on screen, so nothing takes that one away until it comes. */}
-              <SearchField
-                placeholder={t('software.discovery.searchPlaceholder')}
-                onChange={setQuery}
-                disabled={approving}
-              />
-              {canScan && (
-                <Button variant="outlined" color="inherit" onClick={rescan} disabled={scanning || approving}>
-                  {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
-                </Button>
-              )}
-            </Stack>
+            {canScan && (
+              <Stack
+                component="form"
+                noValidate
+                sx={{ flex: 'none', pt: 0.5 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  rescan();
+                }}
+              >
+                {/* The label stands outside the field, so the button lines up with the input and not with the label. */}
+                <InputLabel htmlFor={targetsId} error={scanRead.badTarget !== null}>
+                  <HintLabel
+                    label={t('software.discovery.scanTargets')}
+                    hint={t('software.discovery.scanTargetsHelp')}
+                  />
+                </InputLabel>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                  <TextField
+                    fullWidth
+                    id={targetsId}
+                    placeholder={t('software.discovery.scanTargetsEmpty')}
+                    value={scan.targets}
+                    onChange={(e) => setScan({ ...scan, targets: e.target.value })}
+                    error={scanRead.badTarget !== null}
+                    helperText={
+                      scanRead.badTarget !== null
+                        ? t('software.discovery.scanTargetInvalid', { target: scanRead.badTarget })
+                        : undefined
+                    }
+                  />
+                  <Button
+                    type="submit"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={scanning || approving || !scanRead.request}
+                    sx={{ flex: 'none' }}
+                  >
+                    {t(scanning ? 'software.discovery.scanning' : 'software.discovery.rescan')}
+                  </Button>
+                </Stack>
+                <Box>
+                  {/* Folded, it still says that a setting under it is in force. */}
+                  <AdvancedToggle
+                    open={scanTuning}
+                    label={
+                      scanRead.tuned > 0
+                        ? t('software.discovery.scanTunedCount', { count: scanRead.tuned })
+                        : t('software.discovery.scanTuning')
+                    }
+                    onToggle={() => setScanTuning((open) => !open)}
+                  />
+                </Box>
+                {(scanTuning || scanRead.badPort || scanRead.badWindow) && (
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', pt: 0.5 }}>
+                    <TextField
+                      fullWidth
+                      label={t('software.discovery.scanPort')}
+                      placeholder={t('software.discovery.scanServerSetting')}
+                      value={scan.port}
+                      onChange={(e) => setScan({ ...scan, port: e.target.value })}
+                      error={scanRead.badPort}
+                      helperText={scanRead.badPort ? t('software.discovery.scanPortInvalid') : undefined}
+                      slotProps={{ htmlInput: { inputMode: 'numeric' } }}
+                    />
+                    <TextField
+                      fullWidth
+                      {...withUnit(t('software.discovery.scanWindow'), {
+                        htmlInput: { inputMode: 'decimal' },
+                      })}
+                      placeholder={t('software.discovery.scanServerSetting')}
+                      value={scan.windowSecs}
+                      onChange={(e) => setScan({ ...scan, windowSecs: e.target.value })}
+                      error={scanRead.badWindow}
+                      helperText={scanRead.badWindow ? t('software.discovery.scanWindowInvalid', WINDOW_SECS) : undefined}
+                    />
+                    <TextField
+                      select
+                      fullWidth
+                      label={t('software.discovery.scanMdns')}
+                      value={scan.mdns}
+                      onChange={(e) => setScan({ ...scan, mdns: e.target.value as MdnsChoice })}
+                    >
+                      <MenuItem value="server">{t('software.discovery.scanServerSetting')}</MenuItem>
+                      <MenuItem value="on">{t('software.discovery.scanMdnsOn')}</MenuItem>
+                      <MenuItem value="off">{t('software.discovery.scanMdnsOff')}</MenuItem>
+                    </TextField>
+                  </Stack>
+                )}
+              </Stack>
+            )}
+            {/* An approval's answer is about the host on screen, so nothing takes that one away until it comes. */}
+            <SearchField
+              placeholder={t('software.discovery.searchPlaceholder')}
+              onChange={setQuery}
+              block
+              disabled={approving}
+            />
 
             {listError && (
               <Alert severity="error" variant="outlined" sx={{ flex: 'none', fontSize: fs.body }}>
