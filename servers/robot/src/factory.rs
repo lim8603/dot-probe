@@ -370,6 +370,14 @@ pub struct Causes {
     _nothing: (),
 }
 
+#[cfg(not(feature = "virtual"))]
+impl Causes {
+    /// Drops the way to lose the place: no cause can name it here.
+    pub(crate) fn with_place_lost(self, _lost: Option<PlaceLost>) -> Self {
+        self
+    }
+}
+
 /// When the motion the transfer device acts on ends. The virtual lift and
 /// conveyor note it as they act on each command; a virtual battery draws its
 /// work share until then.
