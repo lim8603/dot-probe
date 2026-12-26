@@ -13,7 +13,7 @@
 #![cfg(feature = "virtual")]
 
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,17 @@ struct Robot {
 
 impl Drop for Robot {
     fn drop(&mut self) {
+        // Told before the log goes: why it ended by itself, or what it was at.
+        if std::thread::panicking() {
+            let log = std::fs::read_to_string(&self.log).unwrap_or_default();
+            let lines: Vec<&str> = log.lines().collect();
+            let last = &lines[lines.len().saturating_sub(25)..];
+            eprintln!(
+                "robot-serve {:?}\n{}",
+                self.child.try_wait(),
+                last.join("\n")
+            );
+        }
         let _ = self.child.kill();
         // Windows keeps the files of a killed process open until it has exited.
         let _ = self.child.wait();
@@ -369,6 +380,7 @@ impl Linked {
         if data_blocked {
             std::fs::write(&data, b"not a directory").expect("block the data directory");
         }
+        let said = std::fs::File::create(&log).expect("the robot's log");
         let child = Command::new(env!("CARGO_BIN_EXE_robot-serve"))
             .arg(&model_path)
             .env("ROBOT_PEER_ADDR", format!("127.0.0.1:{peer}"))
@@ -380,8 +392,8 @@ impl Linked {
             .env_remove("PROBE_TLS_CA")
             .env_remove("PROBE_TLS_CLIENT_CERT")
             .env_remove("PROBE_TLS_CLIENT_KEY")
-            .stdout(std::fs::File::create(&log).expect("the robot's log"))
-            .stderr(Stdio::null())
+            .stderr(said.try_clone().expect("the robot's log"))
+            .stdout(said)
             .spawn()
             .expect("start robot-serve");
         let robot = Robot {
