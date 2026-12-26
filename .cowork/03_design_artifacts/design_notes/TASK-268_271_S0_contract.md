@@ -65,7 +65,7 @@
    - 전체의 정지가 걸려 있거나 푼 정지가 없으면 409. 한 대의 정지가 남아 있으면 그 로봇만 빼고 재개한다(P17 · ADR-015). 그 로봇은 자기 정지를 풀고 다시 재개할 때 간다.
    - 빼는 로봇 = 자동이 아닌 로봇 · 누가 건 정지인지 모르는 VDA5050 로봇 · 사람이 로봇에서 건 정지. 로봇에서 푼다.
 - 한 대의 비상정지 `POST /robots/{id}/estop` · 역할 = 회로 차단 해제와 같음(멈추는 쪽은 넓게).
-- 해제와 재개 사이, 재개를 보내는 중에 관제가 꺼져도 같은 자리에서 잇는다: 단계는 기록의 줄에서 읽는다.
+- 해제와 재개 사이, 재개를 보내는 중에 관제가 꺼져도 같은 자리에서 잇는다: 단계는 기록의 줄에서 읽는다. 로봇이 등록되기 전에 재개했으면, 그 정지로 서 있는 로봇이 뒤에 등록될 때 해제와 재개를 보낸다. 그 로봇이 가는 것을 보거나 새 정지가 걸리면 끝난다(#666).
 - 옛 로봇이 `RELEASE_STOP` 을 모르면 거절하고, 화면은 「로봇에서 풀 것」을 보인다.
 
 ### 2.3 콘솔이 읽는 것 (프레임의 `estop`)
@@ -75,13 +75,14 @@
 | `phase` | `none` · `engaged`(전체의 정지가 걸림 · 또는 한 대의 정지만 있음) · `released`(푼 정지가 재개를 기다림 · **재개는 이 단계에서만 받는다**) · `resuming`(아직 선 로봇이 있음) |
 | `stops` | 걸린 정지의 목록(2.1). 단계와 상관없이 싣는다: 한 대의 정지는 전체의 해제와 재개 뒤에도 남는다 |
 | `released_by` · `released_ms` · `resumed_by` · `resumed_ms` | 마지막 해제와 재개 |
-| `standing` | 아직 선 로봇마다 `{ robot_id, reason }` |
+| `standing` | 아직 선 로봇마다 `{ robot_id, reason }`. 정지가 걸려 있는 동안(`engaged` 포함)에는 섰는지 모르는 로봇도 싣는다(#666) |
 
 | `reason` | 할 일 |
 |---|---|
 | `not_automatic` · `paused_at_robot` · `estop_input` · `hw_protective` · `fault` · `release_refused` | 로봇으로 가야 함 |
 | `field_occupied` · `traffic` · `start_warning` | 저절로 재개됨 |
 | `offline` | 연결되면 다시 판정 |
+| `stop_not_taken`(보고는 하는데 5 초 안에 섰다고 하지 않음) · `stop_unconfirmed`(정지 뒤로 듣지 못함) | 로봇에서 직접 세워야 함. 우리 로봇의 앞의 것은 알람 `robot_estop_not_taken`(Danger)으로도 섬. 관제는 그 로봇의 허가를 늘리지 않음(#666) |
 
 - `resuming` 은 선 로봇이 「로봇으로 가야 함」과 `offline` 만 남으면 끝난다(`none`). 그 로봇의 까닭은 로봇마다의 알람이 계속 말한다.
 - 운영 이력에 `estop_engaged` · `estop_released` · `estop_resumed`(사람 · 범위 · 까닭).

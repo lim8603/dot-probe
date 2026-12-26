@@ -1155,7 +1155,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 
 | 요청 | 역할 | 하는 일 |
 |---|---|---|
-| `POST /robots/{id}/estop` | 로그인한 누구나(회로 차단 해제와 같음) | 그 로봇만 세운다. `200 { stop_id }`. 이미 걸린 정지가 있으면 그 `stop_id`. 연결이 끊긴 로봇은 돌아오는 대로 선다 |
+| `POST /robots/{id}/estop` | 로그인한 누구나(회로 차단 해제와 같음) | 그 로봇만 세운다. `200 { stop_id }`. 이미 걸린 정지가 있으면 그 `stop_id` 이고, 다른 사람이 눌렀으면 이력에 `EstopEngaged` 가 같은 `stop_id` 로 한 줄 더 남는다. 연결이 끊긴 로봇은 돌아오는 대로 선다 |
 | `POST /estop/release` · 본문 `{ stop_id }` | 관리자 | 그 정지를, `stop_id` 가 없거나 본문이 비면 걸린 정지를 모두 푼다. `200`. 아무도 움직이지 않는다 |
 | `POST /estop/resume` | 관리자 | 푼 정지의 로봇을 모두 재개한다. `200`. 자기 정지가 아직 걸린 로봇만 빼고, 그 로봇이 다른 로봇의 재개를 막지 않는다 |
 
@@ -1166,7 +1166,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `409` `fleet.no_estop_latched` | 풀 정지가 없거나, 그 `stop_id` 는 걸려 있지 않음 |
 | `409` `fleet.estop_not_released` | 재개: 전체의 정지가 걸려 있음 · 한 대의 정지뿐이고 푼 것이 없음 |
 | `409` `fleet.no_estop_released` | 재개: 푼 정지가 없음 |
-| `503` `fleet.estop_unread` | 재개: 저장된 정지를 아직 읽지 못함 |
+| `503` `fleet.estop_unread` | 해제 · 재개: 저장된 정지를 아직 읽지 못함 |
 
 솔루션의 즉시 정지는 `ShutdownFleetRequest.requested_by`(`sub` · `role`)로 누른 사람을 싣는다. 비어 있으면 주체는 `unknown` 이다.
 
@@ -1178,7 +1178,7 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 | `EstopReleased`(정지 한 건마다) | `stop_id` · `scope` · `by` · `role` |
 | `EstopResumed` | `by` · `role` |
 
-기록 = `ledger.estop_latch` 의 정지 한 건마다 한 줄(누가 걸고 · 풀고 · 재개했는가 · 재개한 뒤 아직 움직일 수 있게 되지 않은 로봇). 관제를 다시 켜거나 대기 서버가 넘겨받으면 여기서 같은 단계로 잇는다. 한 판 앞의 관제는 마지막 줄의 `engaged` 만 읽으므로 이 칸은 재개할 때까지 true 다.
+기록 = `ledger.estop_latch` 의 정지 한 건마다 한 줄(누가 걸고 · 풀고 · 재개했는가 · 재개한 뒤 아직 움직일 수 있게 되지 않은 로봇). 관제를 다시 켜거나 대기 서버가 넘겨받으면 여기서 같은 단계로 잇는다. 전체의 정지는 세운 로봇의 목록도 가지므로, 로봇이 등록되기 전에 재개해도 뒤에 등록되는 로봇에게 해제와 재개가 간다. 판 26 보다 낮은 관제는 여러 정지를 옳게 읽지 못해 이 원장을 넘겨받지 않는다(`min_reader`).
 
 ---
 
