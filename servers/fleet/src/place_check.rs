@@ -59,6 +59,9 @@ const MOVES_FOR: Duration = Duration::from_secs(2);
 
 /// How many steps in a row a robot may say it stands before that counts against its
 /// word: one that has just stopped says so of the step before.
+///
+/// Its speed is read off its places from then on: read so at once, a robot that has just
+/// stopped would seem to drive on.
 const DISAGREES_AFTER: u32 = 3;
 
 /// What the fleet makes of where a robot says it is.
@@ -77,6 +80,8 @@ pub struct Placing {
     pub doubt: Option<PlaceDoubt>,
     /// Whether it moves, by its places and its speed together.
     pub motion: PlaceMotion,
+    /// How fast it goes by its places (m/s), where it says step after step that it stands.
+    pub steps_mps: Option<f64>,
 }
 
 /// A place that does not add up.
@@ -226,7 +231,9 @@ impl Known {
 /// The step a robot's place last made.
 #[derive(Debug, Clone, Copy)]
 struct Step {
-    at: (f64, f64),
+    to: Fix,
+    /// How fast it went over it (m/s).
+    mps: f64,
     /// When, and whether the robot said it drives; `None` before the first.
     made: Option<(Instant, bool)>,
 }
@@ -267,7 +274,9 @@ pub struct PlaceCheck {
     jumps: VecDeque<Instant>,
     doubt: Option<PlaceDoubt>,
     step: Option<Step>,
-    /// The steps in a row it made while it said it stands.
+    /// The steps in a row it made while it said it stands, on its own by its order or not.
+    unsaid: u32,
+    /// Those of them no order nor person explains.
     disagreed: u32,
 }
 
@@ -333,6 +342,7 @@ impl PlaceCheck {
         let Some(at) = said.at else {
             self.lost = true;
             self.step = None;
+            self.unsaid = 0;
             if let Some(trying) = &mut self.trying {
                 trying.since = now;
             }
@@ -351,6 +361,7 @@ impl PlaceCheck {
             self.motion(said, &fix)
         } else {
             self.step = None;
+            self.unsaid = 0;
             unplaced(said)
         };
         if believed && self.distrusts() {
@@ -394,6 +405,7 @@ impl PlaceCheck {
         now: Instant,
     ) -> Placing {
         let at_its_word = unsure.filter(|_| self.known.is_empty());
+        let says_it_stands = motion == PlaceMotion::MovesUnsaid && self.unsaid >= DISAGREES_AFTER;
         Placing {
             unsure,
             stands: self
@@ -404,6 +416,7 @@ impl PlaceCheck {
             settling: false,
             doubt: self.standing_doubt(now),
             motion,
+            steps_mps: self.step.filter(|_| says_it_stands).map(|step| step.mps),
         }
     }
 
@@ -504,17 +517,23 @@ impl PlaceCheck {
     /// automatic, where a person may carry or push it.
     fn motion(&mut self, said: &Said<'_>, fix: &Fix) -> PlaceMotion {
         let mut step = *self.step.get_or_insert(Step {
-            at: fix.at,
+            to: *fix,
+            mps: 0.0,
             made: None,
         });
-        if apart(step.at, fix.at) >= STEP_M {
+        let far = apart(step.to.at, fix.at);
+        if far >= STEP_M {
+            let took_s = step.to.until(fix).as_secs_f64();
             step = Step {
-                at: fix.at,
+                to: *fix,
+                mps: if took_s > 0.0 { far / took_s } else { step.mps },
                 made: Some((fix.heard, said.says_it_drives())),
             };
             self.step = Some(step);
+            let says_it_stands = said.speed.is_some() && !said.says_it_drives();
+            self.unsaid = if says_it_stands { self.unsaid + 1 } else { 0 };
             let on_its_own = said.automatic && !said.at_work;
-            let disagrees = on_its_own && said.speed.is_some() && !said.says_it_drives();
+            let disagrees = on_its_own && says_it_stands;
             self.disagreed = if disagrees { self.disagreed + 1 } else { 0 };
             if self.disagreed == DISAGREES_AFTER
                 && let Some(last) = self.believed

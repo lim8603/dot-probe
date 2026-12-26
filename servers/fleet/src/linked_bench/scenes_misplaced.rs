@@ -203,17 +203,22 @@ async fn the_place_a_robot_jumped_to_is_kept_past_its_boot() {
 
 /// Another is on its way past already when a robot says that it is on that way, at a node of
 /// it or between two. The one on its way stops short of there, also where it says nothing of
-/// its speed, and goes on by itself once the robot is known to be elsewhere.
+/// its speed or that it stands all the way, and goes on by itself once the robot is known to
+/// be elsewhere.
 #[tokio::test(start_paused = true)]
 async fn a_robot_on_its_way_stops_short_of_where_another_says_it_is() {
     let ahead = (FAR.0, FAR.1 + 4.0);
-    for (said, speed_unsaid) in [(FAR, false), (ahead, false), (FAR, true), (ahead, true)] {
+    let says_right = |_: &VdaRobot| {};
+    let speeds = [
+        says_right,
+        VdaRobot::leaves_out_its_speed,
+        VdaRobot::says_a_speed_of_zero,
+    ];
+    for (said, of_its_speed) in [FAR, ahead].iter().flat_map(|s| speeds.map(|v| (*s, v))) {
         let log = Log::new();
         let first = ours_at(ELSEWHERE, &log);
         let (mut bench, other) = both_known(Arc::new(first.clone()), log).await;
-        if speed_unsaid {
-            other.leaves_out_its_speed();
-        }
+        of_its_speed(&other);
         sent(&mut bench, "O-2", &other, "C");
         let under_way = |_: &Bench| {
             let mut ahead = other.events().node_states.into_iter();
