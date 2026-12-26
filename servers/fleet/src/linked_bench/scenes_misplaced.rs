@@ -259,7 +259,9 @@ async fn two_robots_that_say_they_are_in_each_others_way_go_on() {
         let other = VdaRobot::new(&VdaSpec::new("VDA-02", (0.0, 20.0)), &log);
         let robots: [&VdaRobot; 2] = [&first, &other];
         if pause_unsaid {
-            robots.iter().for_each(|robot| robot.leaves_out_its_pause());
+            for robot in robots {
+                robot.leaves_out_its_pause();
+            }
         }
         let each = robots.map(|r| Arc::new(r.clone()) as Arc<dyn BenchRobot>);
         let mut bench = Bench::new(site(), each.to_vec(), log);

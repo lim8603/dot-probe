@@ -2004,7 +2004,7 @@ impl RobotLink {
     fn pause_alarms(&self, now: Now, mut raise: impl FnMut(&str, bool, &str, &[(&str, &str)])) {
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;
         let unheard = |since: Instant| now.at.saturating_duration_since(since) >= STOP_WITHIN;
-        let paused = self.state.as_ref().is_some_and(|state| state.is_paused());
+        let paused = self.state.as_ref().is_some_and(State::is_paused);
         let begun = self.stop == Stop::Stands && !paused;
         if self.stop == Stop::Refused
             || (self.stop == Stop::Asked || begun) && self.stop_since.is_some_and(unheard)

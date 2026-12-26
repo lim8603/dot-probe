@@ -1253,9 +1253,9 @@ fn a_robot_that_does_not_say_it_is_paused_is_known_by_its_list() {
     bench.state["instantActionStates"] = json!([]);
     bench.lists("startPause", &hold, "FINISHED");
     bench.stay(CANCEL_WITHIN);
-    let held = bench.report();
-    assert!(held.paused);
-    assert_eq!(codes(&held), BTreeSet::new());
+    let robot = bench.report();
+    assert!(robot.paused);
+    assert_eq!(codes(&robot), BTreeSet::new());
     // Read once, it is known with the list cleared.
     bench.state["instantActionStates"] = json!([]);
     bench.say();

@@ -89,6 +89,10 @@ struct Message {
     payload: Vec<u8>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each holds of the robot or not, apart from the others"
+)]
 struct Body {
     robot: Robot,
     most_nodes: Option<usize>,
