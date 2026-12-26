@@ -22,7 +22,7 @@
 ### 1.2 관제 ↔ VDA5050 로봇
 
 - 즉시 동작 `initializePosition`(x · y · theta · mapId · lastNodeId). `lastNodeId` = 찍은 자리가 노드의 도착 반경 안이면 그 노드, 아니면 빈 글.
-- factsheet 의 동작 목록에 없으면 보내지 않고 `pose_not_supported`. 동작 상태 `FINISHED` = 받음, `FAILED` = 거절(로봇이 적은 `resultDescription` 을 그대로 보임), 그 앞의 상태 = 진행 중.
+- factsheet 의 동작 목록에 없으면 보내지 않고 `pose_not_supported`. 동작 상태 `FINISHED` = 받음, `FAILED` = 거절. 까닭은 동작 상태가 아니라 `errors` 로 온다(표준 3.0.1 의 `actionState` 에는 결과의 글 `actionResult` 만 있다): `errorReferences` 의 `actionId` 가 이 동작인 오류의 `errorDescription` 을 그대로 보임, 그 앞의 상태 = 진행 중.
 
 ### 1.3 콘솔 ↔ 관제
 
@@ -38,6 +38,7 @@
 
 - 로봇 프레임의 `pose_blocked`: 지금 보낼 수 없는 까닭 하나(`pose_not_supported` · `offline`) · 없으면 보낼 수 있음. 달리는 중인지는 로봇이 판정하므로 관제가 막지 않는다. 화면은 달리는 로봇에 미리 알릴 수 있다.
 - 받은 뒤 찾았는지 = 있는 `localized`. 되찾은 자리는 ADR-103 D11 대로 안정된 뒤에 믿고, 쥔 일이 있으면 로봇이 `awaits_route` 로 말해 새 길을 받는다(TASK-269).
+- **로봇마다 다른 점(#648)**: 자기 자리를 모르는 VDA5050 로봇은 틀린 자리에 `FAILED` 로 답한다. 우리 로봇은 받고, 찾지 못하면 `localized = false` 로 남는다. 우리 로봇의 상태에 실린 자리는 찍은 자리로 곧바로 바뀌므로, **`localized = false` 인 동안의 자리로는 노드를 잡거나 놓지 않는다.** 모르는 동안 `awaits_route` 는 false 다.
 - 저장해 둔 초기 위치(`robot_instances.seed_pose`)는 그대로 두고 로봇에 보내지 않는다.
 - 운영 이력에 `robot_pose_sent` · `robot_pose_answered`(사람 · 자리 · 결과).
 
