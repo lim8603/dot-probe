@@ -80,6 +80,13 @@ impl OdometryEngine {
         self.pose = self.fk.integrate_odometry(&self.pose, wheels, dt);
     }
 
+    /// Where `wheels` take a robot at `pose` in `dt` seconds, as
+    /// [`update_from_wheels`](Self::update_from_wheels) integrates them.
+    #[must_use]
+    pub fn driven_from(&self, pose: &Pose, wheels: &WheelVelocities, dt: f64) -> Pose {
+        self.fk.integrate_odometry(pose, wheels, dt)
+    }
+
     /// The robot-frame velocity `wheels` drive the robot at, as
     /// [`update_from_wheels`](Self::update_from_wheels) integrates them.
     #[must_use]

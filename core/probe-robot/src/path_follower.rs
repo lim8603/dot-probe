@@ -1659,7 +1659,8 @@ impl PathFollower {
     /// Looked for from the leg it was on to the end of what is released, the nearest
     /// one, the earlier where two are as near. Not behind: the fleet gives the nodes
     /// a robot has passed to others, so one put back there drives them only on a new
-    /// route. A robot at the end of what is released has only that place to stand at.
+    /// route. A robot at the end of what is released has only that place to stand at,
+    /// and before its first leg is released, only the place that one starts from.
     ///
     /// A robot that was moved turns to its leg's heading before it drives. It is no
     /// longer on its path, and `false` comes back with the path left as it was, where
@@ -1686,13 +1687,17 @@ impl PathFollower {
             None => self.waypoints[0].from.unwrap_or(start),
         };
         if self.waits() {
-            let end = match self.current_index.checked_sub(1) {
-                Some(before) => self.waypoints[before].distance_to(x, y),
-                None => {
-                    segment_distance(from(0), (self.waypoints[0].x, self.waypoints[0].y), (x, y))
-                }
+            let next = &self.waypoints[self.current_index];
+            let (end_x, end_y) = match self.current_index.checked_sub(1) {
+                Some(before) => (self.waypoints[before].x, self.waypoints[before].y),
+                None => from(0),
             };
-            return !moved || end <= self.stands_within(&self.waypoints[self.current_index]);
+            let origin = from(self.current_index);
+            let frame = self.track(origin, next).ok().flatten();
+            let frame = frame.map(|track| track.frame(x, y, 0.0));
+            return !moved
+                || (x - end_x).hypot(y - end_y) <= self.stands_within(next)
+                    && self.may_align(self.current_index, origin, frame.as_ref(), (x, y, theta));
         }
         let mut found = (f64::INFINITY, self.current_index);
         for index in self.current_index..count {

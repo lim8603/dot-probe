@@ -342,6 +342,48 @@ pub enum StopCause {
 const MOVED_M: f64 = 0.01;
 const MOVED_RAD: f64 = 0.01;
 
+/// How far from where its own drive took it a robot that slowed to a stand is still
+/// taken to have come there by itself: the wheels lag what they are asked by up to
+/// [`SLOWED_S`] of the speed they had, and its localization corrects it on the way.
+const SLOWED_M: f64 = 0.05;
+const SLOWED_RAD: f64 = 0.05;
+const SLOWED_S: f64 = 0.5;
+/// Below this the wheels of a robot asked to stand stand, m/s and rad/s.
+const STILL_MPS: f64 = 0.01;
+const STILL_RADPS: f64 = 0.02;
+
+/// A robot slowing to a stand by itself, off automatic.
+#[derive(Debug, Clone, Copy)]
+struct Slowing {
+    /// Where what its drive was asked has brought it by now.
+    brought_to: Pose,
+    /// How its wheels moved it as it left automatic.
+    from: RobotVelocity,
+}
+
+impl Slowing {
+    /// Whether the robot may be at `pose` with nobody having moved it.
+    fn explains(&self, pose: Pose) -> bool {
+        let turned = crate::kinematics::delta_theta(self.brought_to.theta, pose.theta).abs();
+        let turns = SLOWED_S.mul_add(self.from.omega.abs(), SLOWED_RAD);
+        let speed = self.from.vx.hypot(self.from.vy);
+        let (dx, dy) = (pose.x - self.brought_to.x, pose.y - self.brought_to.y);
+        let (along, aside) = if speed > 0.0 {
+            let heading = self.brought_to.theta + self.from.vy.atan2(self.from.vx);
+            let (sin, cos) = heading.sin_cos();
+            (dx * cos + dy * sin, dy * cos - dx * sin)
+        } else {
+            (0.0, dx.hypot(dy))
+        };
+        // On past there it goes on turning as it did.
+        let ahead = along.max(0.0);
+        turned <= turns
+            && along >= -SLOWED_M
+            && ahead <= SLOWED_S.mul_add(speed, SLOWED_M)
+            && aside.abs() <= ahead.mul_add(turns, SLOWED_M)
+    }
+}
+
 /// What people did with the robot since its operating switch left automatic.
 #[derive(Debug, Clone, Copy, Default)]
 #[expect(
@@ -352,8 +394,14 @@ struct Hands {
     /// The switch left automatic on the path the robot holds, which is not judged
     /// until it is back: a person moves the robot as they like.
     away: bool,
-    /// Where the robot first stood since, `(x, y, theta)`; `None` while it slows.
+    /// Where the robot first stood since, `(x, y, theta)`; `None` while it slows, and
+    /// where it was moved before it stood.
     stood: Option<(f64, f64, f64)>,
+    /// How it came to a stand since; `None` where the switch has not left automatic.
+    slowing: Option<Slowing>,
+    /// It was moved as it slowed: back on automatic it slows on, and is judged once it
+    /// stands.
+    swept: bool,
     /// A person moved the robot on the path it holds, and it drives on from there.
     moved: bool,
     /// The robot stands off the path it holds and waits for another.
@@ -2333,6 +2381,7 @@ impl RobotRuntime {
     fn slows_to_stand(&self) -> bool {
         !self.mode.is_automatic()
             || self.hands.off_path
+            || self.hands.swept
             || self.hands.unplaced
             || self.holds.fleet
             || self.holds.work
@@ -2344,27 +2393,54 @@ impl RobotRuntime {
     /// released: on its path, or off it to wait for another. Returns whether the path
     /// is the robot's to drive this tick; off automatic, or not found yet, it never
     /// is, and is judged in no way.
+    ///
+    /// Back on automatic before it stood, a robot nobody moved meanwhile drives on; one
+    /// that was moved comes to its stand first.
     fn has_path_back(&mut self) -> bool {
         let (x, y, theta) = (self.odometry.x(), self.odometry.y(), self.odometry.theta());
+        let stands = self.current_velocity.is_stopped();
         if !self.mode.is_automatic() {
             self.hands.away = true;
-            if self.current_velocity.is_stopped() {
-                self.hands.stood.get_or_insert((x, y, theta));
+            // Asked to stand, the wheels still roll on for a moment.
+            let rolls = self.odometry.velocity_of(&self.drive.feedback());
+            let slowing = self.hands.slowing.get_or_insert(Slowing {
+                brought_to: Pose::new(x, y, theta),
+                from: rolls,
+            });
+            let still = rolls.vx.hypot(rolls.vy) < STILL_MPS && rolls.omega.abs() < STILL_RADPS;
+            if stands && still && self.hands.stood.is_none() && !self.hands.swept {
+                self.hands.swept = !slowing.explains(Pose::new(x, y, theta));
+                self.hands.stood = (!self.hands.swept).then_some((x, y, theta));
             }
             return false;
         }
         if self.hands.unplaced {
             return false;
         }
+        if self.hands.stood.is_none()
+            && let Some(slowing) = &self.hands.slowing
+        {
+            self.hands.swept |= !slowing.explains(Pose::new(x, y, theta));
+            if self.hands.swept && !stands {
+                return false;
+            }
+        }
         let carried = std::mem::take(&mut self.hands.carried);
+        let swept = std::mem::take(&mut self.hands.swept);
         if std::mem::take(&mut self.hands.away) || carried {
             let moved = carried
+                || swept
                 || self.hands.off_path
                 || self.hands.stood.is_some_and(|(sx, sy, st)| {
                     (x - sx).hypot(y - sy) > MOVED_M
                         || crate::kinematics::delta_theta(st, theta).abs() > MOVED_RAD
                 });
             self.hands.stood = None;
+            self.hands.slowing = None;
+            if swept {
+                // It may have been back on automatic before it stood.
+                self.start_warning.warn_next();
+            }
             self.hands.off_path =
                 !self
                     .path_follower
@@ -2520,6 +2596,9 @@ impl RobotRuntime {
         let target = self
             .odometry
             .compensate_saturation(&target, self.motor.max_linear);
+        if let Some(slowing) = &mut self.hands.slowing {
+            slowing.brought_to = self.odometry.driven_from(&slowing.brought_to, &target, dt);
+        }
         self.drive.drive(&target, dt)
     }
 
@@ -8145,6 +8224,7 @@ mod tests {
     mod field_flip;
     mod ladder_jerk;
     mod node_stand;
+    mod slowed_off_automatic;
     mod steer_check;
     mod stop_overrun;
     mod uturn_climb;

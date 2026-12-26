@@ -441,6 +441,31 @@ fn a_robot_moved_onto_a_leg_that_is_not_its_own_is_off_its_path() {
     assert_eq!(left_at(&mut waiting(), (3.0, 0.0, 0.0)), None);
 }
 
+/// Waiting at the end of what is released, the robot has only that place to stand at,
+/// and before its first leg is released, the place it starts from. Turned there where
+/// the leg after it allows no turn, it is off its path no less.
+#[test]
+fn a_robot_moved_as_it_waits_for_its_release_stands_only_where_it_waited() {
+    let left = |released, turns, pose| {
+        let path = [(5.0, 0.0), (10.0, 0.0)]
+            .map(|(x, y)| Waypoint::new(x, y).with_leg(tangent(turns)))
+            .to_vec();
+        let mut p = on_leg(watching(), path, released);
+        p.set_released(Some(released));
+        assert!(p.waits());
+        left_at(&mut p, pose)
+    };
+    for turns in [false, true] {
+        assert_eq!(left(0, turns, (0.2, 0.1, 0.0)), Some(0));
+        assert_eq!(left(0, turns, (3.0, 0.0, 0.0)), None, "not released yet");
+        assert_eq!(left(0, turns, (5.0, 0.0, 0.0)), None, "not released yet");
+        assert_eq!(left(1, turns, (5.0, 0.1, 0.0)), Some(1));
+        for (at, x) in [(0, 0.0), (1, 5.0)] {
+            assert_eq!(left(at, turns, (x, 0.0, PI)), turns.then_some(at), "turned");
+        }
+    }
+}
+
 /// A path that comes back over itself: the robot goes on along the leg it was on,
 /// not the later one along the same line.
 #[test]

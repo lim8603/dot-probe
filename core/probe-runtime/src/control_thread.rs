@@ -3062,7 +3062,7 @@ mod tests {
     /// The safety and control threads run every 10 and 20 ms, but a loaded CI
     /// runner can starve them far past a fixed wait.
     fn eventually(mut check: impl FnMut() -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
             if check() {
                 return true;
