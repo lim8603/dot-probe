@@ -28,6 +28,7 @@ use crate::boot::Boot;
 
 /// A robot moved by hand on its task.
 mod hand_moved;
+mod model_settings;
 
 const ROBOT: Uuid = Uuid::from_u128(0x5eed);
 const WALL_MS: i64 = 1_760_000_000_000;
@@ -2862,10 +2863,10 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     assert!(
         orders
             .robot
-            .contains(&RobotOrder::SetDeviation(DeviationLimits {
+            .contains(&RobotOrder::SetDeviation(Some(DeviationLimits {
                 path_mm: 500,
                 heading_mrad: 785,
-            })),
+            }))),
         "{:?}",
         orders.robot
     );
@@ -2891,10 +2892,10 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     assert_eq!(orders.settings, Some(Box::new(limits(300, 349))));
     assert_eq!(
         orders.robot,
-        [RobotOrder::SetDeviation(DeviationLimits {
+        [RobotOrder::SetDeviation(Some(DeviationLimits {
             path_mm: 300,
             heading_mrad: 349,
-        })]
+        }))]
     );
     assert_eq!(
         state(&link).robot_settings_hash,
@@ -2910,9 +2911,10 @@ fn the_fleet_sets_the_robots_settings_and_reads_them_back() {
     let unset = RobotSettings::default();
     let orders = link.take_sync(&settings_sync(&unset, 4)).expect("applied");
     assert_eq!(orders.settings, Some(Box::new(unset)));
-    assert!(
-        orders.robot.is_empty(),
-        "a model that sets none leaves the robot's own"
+    assert_eq!(
+        orders.robot,
+        [RobotOrder::SetDeviation(None)],
+        "limits taken back are watched no more"
     );
     assert_eq!(
         state(&link).robot_settings_hash,

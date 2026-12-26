@@ -70,7 +70,7 @@ use crate::door_work::{self, DoorRobot, Passed};
 use crate::factory::{DoorSetUp, PortSetUp};
 use crate::kept_frontier::Unsettled;
 use crate::layout_store::Dock;
-use crate::port_work::{self, ChargeStop, DockingModel, Robot};
+use crate::port_work::{self, ChargeStop, Robot};
 
 /// Slower than this the robot does not move: its wheels read it at rest.
 const MOVING_MPS: f64 = 0.01;
@@ -187,6 +187,8 @@ pub struct RobotFeed {
     /// Writes what the robot reports of its work that must outlive the program;
     /// `None` when the robot has no data directory.
     pub kept: Option<Arc<crate::kept_frontier::FrontierKeeper>>,
+    /// Writes the settings the fleet set; `None` when the robot has no data directory.
+    pub kept_settings: Option<Arc<crate::kept_settings::SettingsKeeper>>,
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
@@ -299,8 +301,6 @@ pub struct PortTools {
     /// The PIO module, when the robot has one. Held by one handshake at a time
     /// either way: a robot works one port at a time.
     pub pio: tokio::sync::Mutex<Option<PioHandle>>,
-    /// How the robot docks.
-    pub docking: DockingModel,
     /// On a simulated robot, puts the equipment of a task's port in front of it
     /// before the handshake.
     pub set_up: Option<PortSetUp>,
@@ -313,9 +313,6 @@ pub struct PortTools {
     pub alarm_table: probe_robot::AlarmTable,
     /// Its payload sensors, for a transfer without signals.
     pub sensing: port_work::TransferSensing,
-    /// What the model checks of its own behaviour at set times; `None` checks
-    /// nothing.
-    pub behavior_check: Option<probe_runtime::BehaviorCheckSection>,
     /// The check after the latest charge; `None` before the first.
     pub after_charge: watch::Sender<Option<SelfCheck>>,
 }
@@ -323,7 +320,6 @@ pub struct PortTools {
 impl std::fmt::Debug for PortTools {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PortTools")
-            .field("docking", &self.docking)
             .field("simulated", &self.set_up.is_some())
             .finish_non_exhaustive()
     }
@@ -577,6 +573,13 @@ impl Seat {
         }
     }
 
+    /// Hands the settings the fleet set to their writer, when the robot keeps them.
+    fn keep_settings(&self) {
+        if let Some(keeper) = &self.feed.kept_settings {
+            keeper.keep(self.link().kept_settings());
+        }
+    }
+
     /// Counts a task's worker the writer waits for at a stop, when the robot keeps
     /// its work.
     fn unsettled(&self) -> Option<Unsettled> {
@@ -635,27 +638,29 @@ impl Seat {
         }
     }
 
-    /// What the robot's software answers for, as it announces it: the counters
-    /// commands while it keeps a report chain to answer them from.
+    /// What the robot's software answers for, as it announces it: the model's settings
+    /// where it runs by a model file, and the counters commands while it keeps a report
+    /// chain to answer them from.
     fn software_features(&self) -> Vec<String> {
+        use probe_fleet_interface::handover::features;
+        let mut answers = Vec::new();
+        if self.link().takes_model_settings() {
+            answers.push(features::SETTINGS_MODEL);
+        }
         let keeps_chain = self
             .feed
             .counters
             .as_ref()
             .is_some_and(|book| book.chain().is_some());
         if keeps_chain {
-            use probe_fleet_interface::handover::features;
-            [
+            answers.extend([
                 features::COUNTERS_CHAIN_AFTER,
                 features::COUNTERS_REPLACE_PART,
                 features::COUNTERS_SET_BASELINE,
                 features::COUNTERS_RESTORE_TARGET,
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        } else {
-            Vec::new()
+            ]);
         }
+        answers.into_iter().map(str::to_owned).collect()
     }
 
     /// Takes a command on the lifetime counters and answers it on a task of its
@@ -984,10 +989,14 @@ impl Seat {
     /// Carries out what the fleet asked, reports the state that follows, then
     /// the task it ended, if any.
     async fn carry_out(self: &Arc<Self>, orders: Orders) {
+        // Whatever is ordered: settings the robot refused order nothing, and are kept
+        // all the same.
+        self.keep_settings();
         if let Some(settings) = &orders.settings {
             tracing::info!(
                 deviation = ?settings.deviation,
                 payloads = settings.drive.as_ref().map(|drive| drive.loads.len()),
+                model = ?settings.model.groups(),
                 "fleet link: the fleet set the robot's settings"
             );
             lock(&self.feed.drive).set_settings(settings.drive.as_deref());
@@ -1001,8 +1010,10 @@ impl Seat {
                 RobotOrder::Hold(held) => ControlCommand::Hold(held),
                 RobotOrder::SetPose(place) => ControlCommand::SetPose(place),
                 RobotOrder::SetDeviation(limits) => {
-                    ControlCommand::SetLegDeviation(super::leg_deviation(limits))
+                    ControlCommand::SetLegDeviation(limits.map(super::leg_deviation))
                 }
+                RobotOrder::SetStartWarning(config) => ControlCommand::SetStartWarning(config),
+                RobotOrder::SetLongPress(ms) => ControlCommand::SetLongPress(ms),
                 RobotOrder::Release { path, count } => ControlCommand::ReleasePath {
                     task_id: path,
                     count,
@@ -1707,15 +1718,14 @@ impl Seat {
     /// this charge is one it checks after among those it has begun. The lifetime
     /// count takes in a charge only once its current has flowed, so this one is added
     /// to it.
-    fn after_charge_checks<'p>(
+    fn after_charge_checks(
         &self,
-        port: &'p PortTools,
         step: &EquipmentStep,
-    ) -> Option<&'p probe_runtime::BehaviorCheckSection> {
-        let checks = port
-            .behavior_check
-            .as_ref()
-            .filter(|_| step.direction.is_none())?;
+    ) -> Option<probe_runtime::BehaviorCheckSection> {
+        if step.direction.is_some() {
+            return None;
+        }
+        let checks = self.link().behavior_check().cloned()?;
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -1744,7 +1754,8 @@ impl Seat {
         if let Some(set_up) = &port.set_up {
             set_up(step).map_err(Ending::of)?;
         }
-        let checks = self.after_charge_checks(port, step);
+        let checks = self.after_charge_checks(step);
+        let docking = self.link().docking().clone();
         let robot = Robot {
             control: self.feed.control.clone(),
             motion: &self.feed.motion,
@@ -1760,8 +1771,10 @@ impl Seat {
             alarms: Some((&self.feed.alarms, &port.alarm_table)),
             stays,
             checks_contactor: checks
+                .as_ref()
                 .is_some_and(probe_runtime::BehaviorCheckSection::checks_contactor),
             checks_steer: checks
+                .as_ref()
                 .and_then(probe_runtime::BehaviorCheckSection::steer_check)
                 .map(|spec| spec.limit_ms()),
             after_charge: Some(&port.after_charge),
@@ -1769,7 +1782,7 @@ impl Seat {
             payload_moves: Some(payload_moves),
             on_task: Some(on_task),
         };
-        match port_work::run(robot, step, dock, &port.docking).await {
+        match port_work::run(robot, step, dock, &docking).await {
             // A charge stopped early, by the fleet or by people, ends as cancelled.
             Ok(Some(ended)) => {
                 if ended.moved_off {

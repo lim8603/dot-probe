@@ -48,6 +48,7 @@ use probe_robot_server::causes::{CauseBoard, FleetLink};
 use probe_robot_server::dock_marker::DockMarker;
 use probe_robot_server::fleet_link::mqtt::Brokers;
 use probe_robot_server::kept_frontier::FrontierFile;
+use probe_robot_server::kept_settings::SettingsFile;
 use probe_robot_server::{log_queue, rt_late, tick_report};
 use probe_runtime::config::ModelConfig;
 use probe_runtime::realtime::{RealtimeConfig, RealtimeMode};
@@ -617,8 +618,9 @@ const DEFAULT_HTTP_ADDR: &str = "127.0.0.1:21111";
 /// Removes what a robot's last run left in `dir` of where it stood and what it did.
 /// The simulator puts every robot where its roster says at every start, a new world
 /// with a new fleet: a dock marker from before would tell the robot it stands
-/// docked somewhere it does not, and the work it kept would report tasks this run's
-/// fleet never gave. The lifetime counters in the same directory go on.
+/// docked somewhere it does not, the work it kept would report tasks this run's fleet
+/// never gave, and the settings it kept are not this fleet's. The lifetime counters in
+/// the same directory go on.
 async fn forget_last_run(dir: &Path) -> Result<(), String> {
     let marker = DockMarker::in_dir(dir);
     if marker.stands() {
@@ -630,7 +632,11 @@ async fn forget_last_run(dir: &Path) -> Result<(), String> {
     FrontierFile::in_dir(dir)
         .forget()
         .await
-        .map_err(|e| format!("kept work in {}: {e}", dir.display()))
+        .map_err(|e| format!("kept work in {}: {e}", dir.display()))?;
+    SettingsFile::in_dir(dir)
+        .forget()
+        .await
+        .map_err(|e| format!("kept settings in {}: {e}", dir.display()))
 }
 
 /// Every robot's real-time threads, named `r<index>/<thread>`.

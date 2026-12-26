@@ -544,6 +544,8 @@ pub enum DataStore {
     DockMarker = 2,
     /// What the robot reported of its work that must outlive the program.
     Frontier = 4,
+    /// The settings the fleet set on the robot.
+    Settings = 8,
 }
 
 /// What a person's reset covers: the E-Stop requests made and the work faults

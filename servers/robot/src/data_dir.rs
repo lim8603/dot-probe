@@ -1,5 +1,6 @@
 //! Where the robot keeps what must outlive the program: its lifetime counters,
-//! whether it stood docked when it stopped and the work it last reported.
+//! whether it stood docked when it stopped, the work it last reported and the
+//! settings its fleet set.
 //!
 //! The drive server runs from a directory per installed version, so a file kept
 //! beside it would be lost on a new version, a rollback or a reinstall. The data
