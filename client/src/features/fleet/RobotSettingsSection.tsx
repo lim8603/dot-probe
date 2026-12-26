@@ -18,7 +18,9 @@ import { ChevronRight as OpenIcon, Close as CloseIcon, HourglassEmpty as Waiting
 import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { fs } from '../../theme/tokens';
 import { pollEvery } from '../../api/pollSignal';
+import type { AlarmSet } from '../master/alarmSettings';
 import type { RobotSettingsLive } from '../master/robotSettingsTypes';
+import { useAlarmWords } from '../master/useAlarmWords';
 import { useSettingWords } from '../master/useSettingWords';
 import { settingRows, type SettingRow } from './robotSettingsLive';
 
@@ -42,6 +44,17 @@ export default function RobotSettingsSection({
   const { t } = useTranslation('solution');
   const { t: tc } = useTranslation('common');
   const { name, valueOf } = useSettingWords();
+  const alarmWords = useAlarmWords();
+  const alarmText = (set: AlarmSet | null) =>
+    set
+      ? [set.grade && alarmWords.grade(set.grade), alarmWords.summary(set)].filter(Boolean).join(' · ')
+      : t('robotSettings.alarm.asBuilt');
+  const nameOf = (row: SettingRow) => {
+    if (row.path === 'unknown') return row.written;
+    if (row.code === null) return name(row.path);
+    const alarm = alarmWords.name({ key: row.code });
+    return row.path === 'alarms.codes' ? alarm : `${alarm} · ${name(row.path)}`;
+  };
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<{ live: RobotSettingsLive } | { failed: string } | null>(null);
 
@@ -128,13 +141,13 @@ export default function RobotSettingsSection({
             </TableHead>
             <TableBody>
               {live &&
-                settingRows(live, valueOf).map((row) => {
+                settingRows(live, valueOf, alarmText).map((row) => {
                   const dim = row.sent === null && !row.refused && !row.waits;
                   return (
                     <TableRow key={row.key} data-live-setting={row.key} sx={dim ? { '& td': { color: 'text.secondary' } } : undefined}>
-                      <TableCell>{[row.path === 'unknown' ? row.written : name(row.path), row.code].filter(Boolean).join(' · ')}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{row.sent ?? '—'}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{row.inForce ?? '—'}</TableCell>
+                      <TableCell sx={{ wordBreak: 'keep-all' }}>{nameOf(row)}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: row.code ? 'normal' : 'nowrap' }}>{row.sent ?? '—'}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: row.code ? 'normal' : 'nowrap' }}>{row.inForce ?? '—'}</TableCell>
                       <TableCell>
                         <Stack direction="row" alignItems="center" spacing={0.5} sx={row.refused ? { color: 'probe.warningText', fontWeight: 600 } : undefined}>
                           {row.refused && <WarningIcon sx={{ fontSize: 14, flex: 'none' }} />}

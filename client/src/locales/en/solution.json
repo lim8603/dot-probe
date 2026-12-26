@@ -1293,7 +1293,10 @@
       "startWarning": "Start warning",
       "afterCharge": "Checks after a charge",
       "dockAndTransfer": "Docking and transfer",
-      "startAndReset": "Start-up and reset"
+      "startAndReset": "Start-up and reset",
+      "alarms": "Pause and alarms",
+      "batteryTemperature": "Battery temperature",
+      "structure": "Model structure"
     },
     "name": {
       "start_warning-standstill_ms": "Standing time",
@@ -1360,29 +1363,48 @@
       "fork-leave": "How long a robot waits for its lift at the entry node before it drives in. One without a lift refuses this",
       "fork-leave-within_mm": "It drives in once the lift is this close to its height",
       "fork-wait_ms": "How long it waits for that height. Past it, an alarm is raised",
-      "panel-long_press_ms": "Holding the reset button this long resets the system"
+      "panel-long_press_ms": "Holding the reset button this long resets the system",
+      "start_up-block_work_until_tested": "Whether the robot takes no new work after start-up until its brake release test is confirmed",
+      "alarms-resume_hold_ms": "How long the robot waits after the cause of a pause clears before it moves on. An alarm with its own value uses that",
+      "battery_temperature-warning_c": "Above this cell temperature the robot warns and slows. Set all four together",
+      "battery_temperature-danger_c": "Above this cell temperature the robot pauses. Set all four together",
+      "battery_temperature-emergency_c": "Above this cell temperature the robot stops. The temperature at which the battery cuts itself off does not change",
+      "battery_temperature-low_c": "Below this cell temperature the robot stops. The temperature at which the battery cuts itself off does not change",
+      "braking-without_regen": "Whether the model slows without giving power back to the battery. If it can, the battery's charging limit no longer holds its speed down"
     },
     "choice": {
       "yes": "Checked",
       "no": "Not checked",
       "at_once": "At once",
-      "within": "Once near its height"
+      "within": "Once near its height",
+      "block": {
+        "yes": "Refused",
+        "no": "Accepted"
+      },
+      "able": {
+        "yes": "Yes",
+        "no": "No"
+      }
     },
     "unit": {
       "seconds": "s",
       "mm": "mm",
       "degrees": "°",
-      "charges": "charges"
+      "charges": "charges",
+      "celsius": "°C"
     },
     "value": {
       "seconds": "{{value}} s",
       "mm": "{{value}} mm",
       "degrees": "{{value}}°",
-      "charges": "every {{value}} charges"
+      "charges": "every {{value}} charges",
+      "celsius": "{{value}} °C"
     },
     "invalid": {
       "range": "Must be a number from {{min}} to {{max}}",
-      "pair": "Set the distance and the angle together"
+      "pair": "Set the distance and the angle together",
+      "whole": "Must be a whole number from {{min}} to {{max}}",
+      "four": "Set all four temperatures together"
     },
     "reason": {
       "not_fitted": "not fitted",
@@ -1411,6 +1433,64 @@
         "set": "Set",
         "now": "Now",
         "status": "Status"
+      }
+    },
+    "alarm": {
+      "add": "Add alarm",
+      "edit": "Alarm settings",
+      "remove": "Remove settings",
+      "none": "No alarm set",
+      "search": "Search by name…",
+      "unread": "Could not read the alarms: {{detail}}",
+      "common": "common {{value}}",
+      "asBuilt": "Default",
+      "field": {
+        "alarm": "Alarm",
+        "grade": "Grade",
+        "stop": "Way to stop",
+        "resumeHold": "Resume wait",
+        "slow": "Speed limit",
+        "blocksWork": "New work",
+        "debounce": "Debounce"
+      },
+      "hint": {
+        "grade": "What the robot does while the alarm stands",
+        "stop": "Whether a pause brings the robot to rest gently or at once",
+        "resumeHold": "How long the robot waits after the cause clears before it moves on.",
+        "slow": "The share of its speed the robot may use while the alarm stands.",
+        "blocksWork": "Whether the robot refuses new work while the alarm stands",
+        "debounce": "How long the cause must last before the alarm is raised."
+      },
+      "stop": {
+        "decelerate": "Decelerate",
+        "immediate": "Immediate"
+      },
+      "blocks": {
+        "yes": "New work refused",
+        "no": "New work accepted"
+      },
+      "said": {
+        "resumeHold": "resume wait {{value}} s",
+        "slow": "speed {{value}} %",
+        "debounce": "debounce {{value}} ms"
+      },
+      "effect": {
+        "pauses": "Pauses, goes on by itself",
+        "stops": "Stops until a person clears it",
+        "slows": "Speed {{value}} %"
+      },
+      "held": {
+        "safety_bound": "safety sensors and brakes are set at the robot only",
+        "stop": "a stop cannot be lowered",
+        "pause": "a pause cannot be lowered or delayed",
+        "ends_charge": "ends a charge, cannot be lowered or delayed",
+        "link_lost": "up to a warning only"
+      },
+      "steps": {
+        "PIO_TIMEOUT_RECEIVE": "A step of the pick-up signal exchange timed out (all steps)",
+        "PIO_TIMEOUT_DELIVER": "A step of the drop-off signal exchange timed out (all steps)",
+        "PIO_TIMEOUT_CHARGE": "A step of the charging signal exchange timed out (all steps)",
+        "PIO_TIMEOUT_DOOR": "A step of the door signal exchange timed out (all steps)"
       }
     }
   },

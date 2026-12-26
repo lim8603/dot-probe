@@ -1293,7 +1293,10 @@
       "startWarning": "出发警告",
       "afterCharge": "充电后检查",
       "dockAndTransfer": "对接与移载",
-      "startAndReset": "启动与复位"
+      "startAndReset": "启动与复位",
+      "alarms": "暂停与报警",
+      "batteryTemperature": "电池温度",
+      "structure": "型号结构"
     },
     "name": {
       "start_warning-standstill_ms": "静止时间",
@@ -1360,29 +1363,48 @@
       "fork-leave": "决定在进入节点等待升降多久后出发。没有升降装置的机器人会拒绝此值",
       "fork-leave-within_mm": "离目标高度还剩此值时出发",
       "fork-wait_ms": "等待该高度的时限。超过后报警",
-      "panel-long_press_ms": "按住复位按钮达到此时间时复位系统"
+      "panel-long_press_ms": "按住复位按钮达到此时间时复位系统",
+      "start_up-block_work_until_tested": "启动后，在制动释放测试得到确认之前是否不接新任务",
+      "alarms-resume_hold_ms": "暂停原因消除后等待这么久再出发。单独设定的报警使用其自身的值",
+      "battery_temperature-warning_c": "电芯温度高于此值时发出警告并减速。四项须一起设置",
+      "battery_temperature-danger_c": "电芯温度高于此值时暂停。四项须一起设置",
+      "battery_temperature-emergency_c": "电芯温度高于此值时停止。电池自行切断的温度不会改变",
+      "battery_temperature-low_c": "电芯温度低于此值时停止。电池自行切断的温度不会改变",
+      "braking-without_regen": "该型号是否无需向电池回馈电能即可减速。设为可以时，不再因电池充电限值而降低速度"
     },
     "choice": {
       "yes": "检查",
       "no": "不检查",
       "at_once": "立即",
-      "within": "接近目标高度时"
+      "within": "接近目标高度时",
+      "block": {
+        "yes": "不接",
+        "no": "照常接收"
+      },
+      "able": {
+        "yes": "可以",
+        "no": "不可以"
+      }
     },
     "unit": {
       "seconds": "秒",
       "mm": "mm",
       "degrees": "°",
-      "charges": "次"
+      "charges": "次",
+      "celsius": "℃"
     },
     "value": {
       "seconds": "{{value}} 秒",
       "mm": "{{value}} mm",
       "degrees": "{{value}}°",
-      "charges": "每充电 {{value}} 次"
+      "charges": "每充电 {{value}} 次",
+      "celsius": "{{value}} ℃"
     },
     "invalid": {
       "range": "必须是 {{min}} 到 {{max}} 之间的数字",
-      "pair": "距离和角度必须一起设置"
+      "pair": "距离和角度必须一起设置",
+      "whole": "必须是 {{min}} 到 {{max}} 的整数",
+      "four": "四个温度必须一起设置"
     },
     "reason": {
       "not_fitted": "未安装设备",
@@ -1411,6 +1433,64 @@
         "set": "设定值",
         "now": "当前值",
         "status": "状态"
+      }
+    },
+    "alarm": {
+      "add": "添加报警",
+      "edit": "报警设置",
+      "remove": "删除设置",
+      "none": "没有单独设定的报警",
+      "search": "按名称搜索…",
+      "unread": "无法读取报警列表：{{detail}}",
+      "common": "通用 {{value}}",
+      "asBuilt": "默认",
+      "field": {
+        "alarm": "报警",
+        "grade": "等级",
+        "stop": "停止方式",
+        "resumeHold": "恢复等待",
+        "slow": "速度限制",
+        "blocksWork": "新任务",
+        "debounce": "防抖"
+      },
+      "hint": {
+        "grade": "设定报警期间机器人的动作",
+        "stop": "设定暂停时平稳停下还是立即停下",
+        "resumeHold": "原因消除后等待这么久再出发。",
+        "slow": "报警期间可使用的速度比例。",
+        "blocksWork": "设定报警期间是否不接新任务",
+        "debounce": "原因持续这么久才发出报警。"
+      },
+      "stop": {
+        "decelerate": "减速停止",
+        "immediate": "立即停止"
+      },
+      "blocks": {
+        "yes": "不接新任务",
+        "no": "照常接新任务"
+      },
+      "said": {
+        "resumeHold": "恢复等待 {{value}} 秒",
+        "slow": "速度 {{value}} %",
+        "debounce": "防抖 {{value}} ms"
+      },
+      "effect": {
+        "pauses": "暂停，消除后自行恢复",
+        "stops": "停止，直到人员解除",
+        "slows": "速度 {{value}} %"
+      },
+      "held": {
+        "safety_bound": "安全传感器和制动只能在机器人上设定",
+        "stop": "停止等级不能降低",
+        "pause": "暂停不能降低或延后",
+        "ends_charge": "结束充电的报警不能降低或延后",
+        "link_lost": "最高到警告"
+      },
+      "steps": {
+        "PIO_TIMEOUT_RECEIVE": "取货信号交换步骤超时（全部步骤）",
+        "PIO_TIMEOUT_DELIVER": "放货信号交换步骤超时（全部步骤）",
+        "PIO_TIMEOUT_CHARGE": "充电信号交换步骤超时（全部步骤）",
+        "PIO_TIMEOUT_DOOR": "过门信号交换步骤超时（全部步骤）"
       }
     }
   },

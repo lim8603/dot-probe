@@ -1293,7 +1293,10 @@
       "startWarning": "출발 경고",
       "afterCharge": "충전 뒤 점검",
       "dockAndTransfer": "도킹과 이재",
-      "startAndReset": "켤 때와 리셋"
+      "startAndReset": "켤 때와 리셋",
+      "alarms": "일시정지와 알람",
+      "batteryTemperature": "배터리 온도",
+      "structure": "모델 구조"
     },
     "name": {
       "start_warning-standstill_ms": "서 있던 시간",
@@ -1360,29 +1363,48 @@
       "fork-leave": "진입 노드에서 리프트를 얼마나 기다렸다 출발할지 정합니다. 리프트가 없는 로봇은 이 값을 거절합니다",
       "fork-leave-within_mm": "목표 높이까지 이만큼 남으면 출발합니다",
       "fork-wait_ms": "그 높이를 기다리는 한도입니다. 넘으면 알람을 올립니다",
-      "panel-long_press_ms": "리셋 단추를 이만큼 누르고 있으면 시스템을 리셋합니다"
+      "panel-long_press_ms": "리셋 단추를 이만큼 누르고 있으면 시스템을 리셋합니다",
+      "start_up-block_work_until_tested": "켠 뒤 브레이크 해제 시험이 확인될 때까지 새 일을 받지 않을지 정합니다",
+      "alarms-resume_hold_ms": "일시정지의 원인이 풀린 뒤 이만큼 기다렸다가 다시 출발합니다. 따로 정한 알람은 그 값을 씁니다",
+      "battery_temperature-warning_c": "셀 온도가 이 값을 넘으면 경고를 올리고 속도를 낮춥니다. 넷을 함께 정합니다",
+      "battery_temperature-danger_c": "셀 온도가 이 값을 넘으면 일시정지합니다. 넷을 함께 정합니다",
+      "battery_temperature-emergency_c": "셀 온도가 이 값을 넘으면 정지합니다. 배터리가 스스로 끊는 온도는 바뀌지 않습니다",
+      "battery_temperature-low_c": "셀 온도가 이 값보다 낮으면 정지합니다. 배터리가 스스로 끊는 온도는 바뀌지 않습니다",
+      "braking-without_regen": "배터리로 전력을 되돌리지 않고도 감속하는 모델인지 정합니다. 가능으로 정하면 배터리의 충전 한계 때문에 속도를 낮추지 않습니다"
     },
     "choice": {
       "yes": "점검함",
       "no": "점검 안 함",
       "at_once": "바로",
-      "within": "높이에 가까워지면"
+      "within": "높이에 가까워지면",
+      "block": {
+        "yes": "막음",
+        "no": "안 막음"
+      },
+      "able": {
+        "yes": "가능",
+        "no": "불가"
+      }
     },
     "unit": {
       "seconds": "초",
       "mm": "mm",
       "degrees": "°",
-      "charges": "번"
+      "charges": "번",
+      "celsius": "℃"
     },
     "value": {
       "seconds": "{{value}}초",
       "mm": "{{value}} mm",
       "degrees": "{{value}}°",
-      "charges": "충전 {{value}}번마다"
+      "charges": "충전 {{value}}번마다",
+      "celsius": "{{value}} ℃"
     },
     "invalid": {
       "range": "{{min}}부터 {{max}}까지의 숫자여야 합니다",
-      "pair": "거리와 각도를 함께 정해야 합니다"
+      "pair": "거리와 각도를 함께 정해야 합니다",
+      "whole": "{{min}}부터 {{max}}까지의 정수여야 합니다",
+      "four": "네 온도를 함께 정해야 합니다"
     },
     "reason": {
       "not_fitted": "장치 없음",
@@ -1411,6 +1433,64 @@
         "set": "정한 값",
         "now": "지금 값",
         "status": "상태"
+      }
+    },
+    "alarm": {
+      "add": "알람 추가",
+      "edit": "알람 설정",
+      "remove": "설정 지우기",
+      "none": "따로 정한 알람 없음",
+      "search": "이름으로 검색…",
+      "unread": "알람 목록을 읽지 못했습니다: {{detail}}",
+      "common": "공통 {{value}}",
+      "asBuilt": "기본",
+      "field": {
+        "alarm": "알람",
+        "grade": "등급",
+        "stop": "멈추는 방식",
+        "resumeHold": "재개 대기",
+        "slow": "속도 제한",
+        "blocksWork": "새 일",
+        "debounce": "떨림 거르기"
+      },
+      "hint": {
+        "grade": "알람이 섰을 때 로봇이 하는 일을 정합니다",
+        "stop": "일시정지할 때 부드럽게 설지, 바로 설지 정합니다",
+        "resumeHold": "원인이 풀린 뒤 이만큼 기다렸다가 다시 출발합니다.",
+        "slow": "알람이 선 동안 낼 수 있는 속도의 비율입니다.",
+        "blocksWork": "알람이 선 동안 새 일을 받지 않을지 정합니다",
+        "debounce": "원인이 이만큼 이어져야 알람을 올립니다."
+      },
+      "stop": {
+        "decelerate": "감속 정지",
+        "immediate": "즉시 정지"
+      },
+      "blocks": {
+        "yes": "새 일 막음",
+        "no": "새 일 안 막음"
+      },
+      "said": {
+        "resumeHold": "재개 대기 {{value}}초",
+        "slow": "속도 {{value}} %",
+        "debounce": "떨림 거르기 {{value}} ms"
+      },
+      "effect": {
+        "pauses": "일시정지, 풀리면 스스로 재개",
+        "stops": "정지, 사람이 풀 때까지",
+        "slows": "속도 {{value}} %"
+      },
+      "held": {
+        "safety_bound": "안전 센서와 제동은 로봇에서만 정함",
+        "stop": "정지 등급은 못 낮춤",
+        "pause": "일시정지는 못 낮추고 못 늦춤",
+        "ends_charge": "충전을 끝내는 알람은 못 낮추고 못 늦춤",
+        "link_lost": "경고까지만"
+      },
+      "steps": {
+        "PIO_TIMEOUT_RECEIVE": "받기 신호 교환의 단계 시간 초과(모든 단계)",
+        "PIO_TIMEOUT_DELIVER": "놓기 신호 교환의 단계 시간 초과(모든 단계)",
+        "PIO_TIMEOUT_CHARGE": "충전 신호 교환의 단계 시간 초과(모든 단계)",
+        "PIO_TIMEOUT_DOOR": "문 통과 신호 교환의 단계 시간 초과(모든 단계)"
       }
     }
   },

@@ -23,6 +23,11 @@ const LIMITS: RobotModelSettings['limits'] = [
   { path: 'fork.leave.within_mm', min: 0, max: 5_000 },
   { path: 'fork.wait_ms', min: 1_000, max: 600_000 },
   { path: 'panel.long_press_ms', min: 5_000, max: 60_000 },
+  { path: 'alarms.resume_hold_ms', min: 1_000, max: 60_000 },
+  { path: 'battery_temperature.warning_c', min: 30, max: 65 },
+  { path: 'battery_temperature.danger_c', min: 30, max: 65 },
+  { path: 'battery_temperature.emergency_c', min: 30, max: 65 },
+  { path: 'battery_temperature.low_c', min: -20, max: 0 },
 ];
 const field = (path: SettingPath) => SETTING_FIELDS.find((f) => f.path === path)!;
 const save = (stored: ModelSettings, typed: Partial<Record<SettingPath, string>>) =>
@@ -53,6 +58,9 @@ describe('settingsToSave', () => {
       ['fork.wait_ms', '30', { fork: { wait_ms: 30_000 } }],
       ['start_up.first_pose_timeout_ms', '300', { start_up: { first_pose_timeout_ms: 300_000 } }],
       ['panel.long_press_ms', '8', { panel: { long_press_ms: 8_000 } }],
+      ['start_up.block_work_until_tested', 'yes', { start_up: { block_work_until_tested: true } }],
+      ['alarms.resume_hold_ms', '5', { alarms: { resume_hold_ms: 5_000 } }],
+      ['braking.without_regen', 'yes', { braking: { without_regen: true } }],
     ];
     for (const [path, typed, settings] of cases) {
       expect(save({}, { [path]: typed }), path).toEqual({ settings, problems: {}, changed: true });
@@ -88,9 +96,9 @@ describe('settingsToSave', () => {
     const range = (path: SettingPath, typed: string) => save({}, { [path]: typed }).problems[path];
     expect(range('start_warning.warning_ms', '0')).toEqual({ kind: 'range', min: 1, max: 30 });
     expect(range('start_warning.standstill_ms', 'soon')).toEqual({ kind: 'range', min: 0, max: 60 });
-    expect(range('after_charge.every_charges', '1.5')).toEqual({ kind: 'range', min: 1, max: 1000 });
+    expect(range('after_charge.every_charges', '1.5')).toEqual({ kind: 'whole', min: 1, max: 1000 });
     expect(save({}, { 'fork.leave': 'within' }).problems).toEqual({
-      'fork.leave.within_mm': { kind: 'range', min: 0, max: 5000 },
+      'fork.leave.within_mm': { kind: 'whole', min: 0, max: 5000 },
     });
     // Both ends said are ones the server takes.
     const heading = shownRange(field('docking.heading_urad'), LIMITS)!;
@@ -112,15 +120,58 @@ describe('settingsToSave', () => {
   });
 });
 
+describe('the alarms and the temperatures', () => {
+  const temperatures = (warning: string, danger: string, emergency: string, low: string) => ({
+    'battery_temperature.warning_c': warning,
+    'battery_temperature.danger_c': danger,
+    'battery_temperature.emergency_c': emergency,
+    'battery_temperature.low_c': low,
+  });
+
+  it('wants the four temperatures whole, in whole degrees', () => {
+    expect(save({}, temperatures('50', '55', '60', '-10')).settings).toEqual({
+      battery_temperature: { warning_c: 50, danger_c: 55, emergency_c: 60, low_c: -10 },
+    });
+    expect(save({}, temperatures('50', '', '', '')).problems).toEqual({
+      'battery_temperature.danger_c': { kind: 'four' },
+      'battery_temperature.emergency_c': { kind: 'four' },
+      'battery_temperature.low_c': { kind: 'four' },
+    });
+    expect(save({}, temperatures('50.5', '55', '60', '-10')).problems).toEqual({
+      'battery_temperature.warning_c': { kind: 'whole', min: 30, max: 65 },
+    });
+  });
+
+  it('saves the alarms beside their common hold, and lets go of the group with the last of them', () => {
+    const stored: ModelSettings = { alarms: { resume_hold_ms: 5_000, codes: [{ code: 'IMU_COMM_LOSS', grade: 'Danger' }] } };
+    const typed = (over: Partial<Record<SettingPath, string>>, alarms: { code: string; grade: 'Danger' }[]) =>
+      settingsToSave(stored, { ...draftOf(stored), ...over }, LIMITS, alarms);
+    expect(typed({}, [{ code: 'IMU_COMM_LOSS', grade: 'Danger' }])).toEqual({ settings: stored, problems: {}, changed: false });
+    expect(typed({}, []).settings).toEqual({ alarms: { resume_hold_ms: 5_000 } });
+    expect(typed({ 'alarms.resume_hold_ms': '' }, [{ code: 'EQUIPMENT_PAUSED', grade: 'Danger' }]).settings).toEqual({
+      alarms: { codes: [{ code: 'EQUIPMENT_PAUSED', grade: 'Danger' }] },
+    });
+    expect(typed({ 'alarms.resume_hold_ms': '' }, [])).toEqual({ settings: {}, problems: {}, changed: true });
+  });
+});
+
 describe('refusedFields', () => {
   it('places a refusal on its field, one of a group on all of it, and tells of one the card does not show', () => {
     const refusal = (path: SettingPath) => ({ path, name: path, reason: 'conflicts' });
     expect(refusedFields([refusal('panel.long_press_ms')])).toEqual({
       problems: { 'panel.long_press_ms': { kind: 'refused', reason: 'conflicts' } },
+      alarms: [],
       elsewhere: [],
     });
+    const ofAlarm = { ...refusal('alarms.codes.grade'), code: 'IMU_COMM_LOSS' };
+    expect(refusedFields([ofAlarm], ['IMU_COMM_LOSS'])).toEqual({ problems: {}, alarms: [ofAlarm], elsewhere: [] });
+    expect(refusedFields([ofAlarm], [])).toEqual({ problems: {}, alarms: [], elsewhere: [ofAlarm] });
     expect(Object.keys(refusedFields([refusal('docking')])!.problems)).toEqual(['docking.position_um', 'docking.heading_urad']);
-    expect(refusedFields([refusal('faces.charge_mrad')])).toEqual({ problems: {}, elsewhere: [refusal('faces.charge_mrad')] });
+    expect(refusedFields([refusal('faces.charge_mrad')])).toEqual({
+      problems: {},
+      alarms: [],
+      elsewhere: [refusal('faces.charge_mrad')],
+    });
     expect(refusedFields(undefined)).toBeNull();
   });
 });

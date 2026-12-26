@@ -1,3 +1,4 @@
+import { alarmsSet, sameAlarms, type AlarmSet } from './alarmSettings';
 import {
   REFUSAL_REASONS,
   SETTING_PATHS,
@@ -15,14 +16,23 @@ export const LEAVE_CHOICES = ['at_once', 'within'] as const;
 export interface RobotSettingField {
   path: SettingPath;
   kind: 'number' | 'check' | 'leave';
-  unit?: 'seconds' | 'mm' | 'degrees' | 'charges';
-  /** How many of the contract's unit one shown unit is. */
+  /** The words of a check's two choices; whether something is checked where left out. */
+  words?: 'block' | 'able';
+  unit?: 'seconds' | 'mm' | 'degrees' | 'charges' | 'celsius';
+  /** How many of the contract's unit one shown unit is; 1 = the value is whole. */
   per: number;
   /** What a robot does where neither the model nor its file says it: no check is made. */
   uncheckedWithout?: boolean;
 }
 
-export type RobotSettingGroup = 'startWarning' | 'afterCharge' | 'dockAndTransfer' | 'startAndReset';
+export type RobotSettingGroup =
+  | 'startWarning'
+  | 'afterCharge'
+  | 'dockAndTransfer'
+  | 'startAndReset'
+  | 'alarms'
+  | 'batteryTemperature'
+  | 'structure';
 
 /** One degree in microradians. */
 const DEGREE_URAD = (Math.PI / 180) * 1e6;
@@ -58,7 +68,25 @@ export const SETTING_GROUPS: readonly { group: RobotSettingGroup; fields: readon
     fields: [
       { path: 'start_up.first_pose_timeout_ms', kind: 'number', unit: 'seconds', per: 1000 },
       { path: 'panel.long_press_ms', kind: 'number', unit: 'seconds', per: 1000 },
+      { path: 'start_up.block_work_until_tested', kind: 'check', words: 'block', per: 1 },
     ],
+  },
+  {
+    group: 'alarms',
+    fields: [{ path: 'alarms.resume_hold_ms', kind: 'number', unit: 'seconds', per: 1000 }],
+  },
+  {
+    group: 'batteryTemperature',
+    fields: [
+      { path: 'battery_temperature.warning_c', kind: 'number', unit: 'celsius', per: 1 },
+      { path: 'battery_temperature.danger_c', kind: 'number', unit: 'celsius', per: 1 },
+      { path: 'battery_temperature.emergency_c', kind: 'number', unit: 'celsius', per: 1 },
+      { path: 'battery_temperature.low_c', kind: 'number', unit: 'celsius', per: 1 },
+    ],
+  },
+  {
+    group: 'structure',
+    fields: [{ path: 'braking.without_regen', kind: 'check', words: 'able', per: 1 }],
   },
 ];
 
@@ -103,9 +131,9 @@ export function fieldShown(field: RobotSettingField, leave: string | undefined):
 
 /** What is wrong with one field. */
 export type SettingProblem =
-  | { kind: 'range'; min: number; max: number }
-  /** The other of its pair is set and it is not. */
-  | { kind: 'pair' }
+  | { kind: 'range' | 'whole'; min: number; max: number }
+  /** Another of a set that goes together is set and it is not: the docking pair, the four temperatures. */
+  | { kind: 'pair' | 'four' }
   /** The server refused it. */
   | { kind: 'refused'; reason: SettingRefusalReason };
 export type SettingProblems = Partial<Record<SettingPath, SettingProblem>>;
@@ -118,10 +146,18 @@ export function shownRange(field: RobotSettingField, limits: RobotModelSettings[
   return { min: tenth(limit.min, Math.ceil), max: tenth(limit.max, Math.floor) };
 }
 
-/** The docking tolerance is set whole: each of its two values, and the other. */
-const DOCKING_PAIR: readonly (readonly [SettingPath, SettingPath])[] = [
-  ['docking.position_um', 'docking.heading_urad'],
-  ['docking.heading_urad', 'docking.position_um'],
+/** The values set together or not at all. */
+const TOGETHER: readonly { kind: 'pair' | 'four'; paths: readonly SettingPath[] }[] = [
+  { kind: 'pair', paths: ['docking.position_um', 'docking.heading_urad'] },
+  {
+    kind: 'four',
+    paths: [
+      'battery_temperature.warning_c',
+      'battery_temperature.danger_c',
+      'battery_temperature.emergency_c',
+      'battery_temperature.low_c',
+    ],
+  },
 ];
 
 /** Sets or, with `undefined`, takes out the value at a `group.value` path. */
@@ -137,12 +173,13 @@ function put(settings: Node, path: string, value: unknown) {
  * The settings to save and what holds the save.
  *
  * Saving replaces them all, so it starts from those stored: a value this card does not show, or one
- * left as it was, goes back as it is, not as the screen rounded it.
+ * left as it was, goes back as it is, not as the screen rounded it. `alarms` = those the card sets.
  */
 export function settingsToSave(
   stored: ModelSettings,
   draft: RobotSettingsDraft,
   limits: RobotModelSettings['limits'],
+  alarms: readonly AlarmSet[] = alarmsSet(stored),
 ): { settings: ModelSettings; problems: SettingProblems; changed: boolean } {
   const settings: Node = { ...stored };
   const problems: SettingProblems = {};
@@ -152,9 +189,12 @@ export function settingsToSave(
     const limit = limits.find((l) => l.path === field.path);
     const value = Math.round(Number(text(field.path)) * field.per);
     if (text(field.path) !== '' && Number.isFinite(value) && (!limit || (value >= limit.min && value <= limit.max))) {
-      if (field.unit !== 'charges' || Number.isInteger(Number(text(field.path)))) return value;
+      if (field.per !== 1 || Number.isInteger(Number(text(field.path)))) return value;
     }
-    problems[field.path] = { kind: 'range', ...(shownRange(field, limits) ?? { min: 0, max: Infinity }) };
+    problems[field.path] = {
+      kind: field.per === 1 ? 'whole' : 'range',
+      ...(shownRange(field, limits) ?? { min: 0, max: Infinity }),
+    };
     return null;
   };
   for (const field of SETTING_FIELDS) {
@@ -180,8 +220,13 @@ export function settingsToSave(
       if (value !== null) put(settings, field.path, value);
     }
   }
-  for (const [one, other] of DOCKING_PAIR) {
-    if (text(one) === '' && text(other) !== '') problems[one] = { kind: 'pair' };
+  for (const { kind, paths } of TOGETHER) {
+    if (paths.every((path) => text(path) === '')) continue;
+    for (const path of paths) if (text(path) === '') problems[path] = { kind };
+  }
+  if (!sameAlarms(alarms, alarmsSet(stored))) {
+    changed = true;
+    put(settings, 'alarms.codes', alarms.length > 0 ? alarms : undefined);
   }
   for (const [group, value] of Object.entries(settings)) {
     const node = asNode(value);
@@ -191,21 +236,29 @@ export function settingsToSave(
 }
 
 /**
- * Where the server's refusal of a save belongs: the fields it names, and those this card does not
- * show. `null` = the error is not about the values.
+ * Where the server's refusal of a save belongs: the fields it names, the alarms of `codes` it names,
+ * and what this card does not show. `null` = the error is not about the values.
  */
-export function refusedFields(refused: unknown): { problems: SettingProblems; elsewhere: NamedRefusal[] } | null {
+export function refusedFields(
+  refused: unknown,
+  codes: readonly string[] = [],
+): { problems: SettingProblems; alarms: NamedRefusal[]; elsewhere: NamedRefusal[] } | null {
   if (!Array.isArray(refused) || refused.length === 0) return null;
   const problems: SettingProblems = {};
+  const alarms: NamedRefusal[] = [];
   const elsewhere: NamedRefusal[] = [];
   for (const refusal of refused as NamedRefusal[]) {
-    const { path, reason } = refusal;
+    const { path, reason, code } = refusal;
+    if (code != null && codes.includes(code)) {
+      alarms.push(refusal);
+      continue;
+    }
     const fields = SETTING_FIELDS.filter((f) => f.path === path || f.path.startsWith(`${path}.`));
     // The choice stands for the height under it when only the choice is on screen.
     if (fields.length === 0) elsewhere.push(refusal);
     for (const field of fields) problems[field.path] = { kind: 'refused', reason };
   }
-  return { problems, elsewhere };
+  return { problems, alarms, elsewhere };
 }
 
 /** Key of a path's name under `robotSettings.name`; a dot would nest the group under its own name. */

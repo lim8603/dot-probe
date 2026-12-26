@@ -41,6 +41,9 @@ import SlotPayloadField, { type PayloadOption } from '../../components/master/Sl
 import RobotInstancePanel from './RobotInstancePanel';
 import RobotSettingsPanel from './RobotSettingsPanel';
 import { draftOf as settingsDraftOf, refusedFields, settingsToSave, type RobotSettingsDraft, type SettingProblems } from './robotSettingsForm';
+import { alarmsSet, type AlarmSet } from './alarmSettings';
+import type { NamedRefusal } from './robotSettingsTypes';
+import { useRobotAlarmCatalog } from './useRobotAlarmCatalog';
 import { useRobotModelSettings, type SettingsVersion } from './useRobotModelSettings';
 import { useSettingWords } from './useSettingWords';
 import { useCrudResource } from '../../hooks/useCrudResource';
@@ -496,19 +499,23 @@ export default function RobotsView() {
   // enough. The draft is the model's it was begun on, so picking another model leaves it behind.
   const drivingId = selectedModel && !isFixedKind(robotKindOf(selectedModel.robot_kind)) ? selectedModel.id : null;
   const settings = useRobotModelSettings(tab === 'settings' ? drivingId : null, selectedModel?.updated_at ?? null);
+  const alarmCatalog = useRobotAlarmCatalog(tab === 'settings' && drivingId !== null);
   const settingWords = useSettingWords();
   const [settingsEdit, setSettingsEdit] = useState<{
     id: string;
     from: SettingsVersion;
     draft: RobotSettingsDraft;
+    alarms: AlarmSet[];
     problems: SettingProblems;
+    /** What the last save was refused of the alarms. */
+    refusedAlarms: NamedRefusal[];
   } | null>(null);
   const settingsEditing = settingsEdit !== null && settingsEdit.id === drivingId && tab === 'settings' ? settingsEdit : null;
   const settingsShown = (settingsEditing?.from ?? settings.read)?.data;
   const saveSettings = async () => {
     if (!settingsEditing) return;
-    const { from, draft } = settingsEditing;
-    const next = settingsToSave(from.data.settings, draft, from.data.limits);
+    const { from, draft, alarms } = settingsEditing;
+    const next = settingsToSave(from.data.settings, draft, from.data.limits, alarms);
     if (Object.keys(next.problems).length > 0) {
       setSettingsEdit({ ...settingsEditing, problems: next.problems });
       return;
@@ -532,8 +539,8 @@ export default function RobotsView() {
         crud.refresh();
         return;
       }
-      const refused = error instanceof ApiError ? refusedFields(error.problem?.refused) : null;
-      if (refused) setSettingsEdit({ ...settingsEditing, problems: refused.problems });
+      const refused = error instanceof ApiError ? refusedFields(error.problem?.refused, alarms.map((a) => a.code)) : null;
+      if (refused) setSettingsEdit({ ...settingsEditing, problems: refused.problems, refusedAlarms: refused.alarms });
       // Said under its field, a refusal needs no toast; one of a value not on screen does.
       if (!refused || refused.elsewhere.length > 0) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1100,7 +1107,14 @@ export default function RobotsView() {
                   ? canWrite && settings.read
                     ? () => {
                         const from = settings.read!;
-                        setSettingsEdit({ id: drivingId, from, draft: settingsDraftOf(from.data.settings), problems: {} });
+                        setSettingsEdit({
+                          id: drivingId,
+                          from,
+                          draft: settingsDraftOf(from.data.settings),
+                          alarms: alarmsSet(from.data.settings),
+                          problems: {},
+                          refusedAlarms: [],
+                        });
                       }
                     : undefined
                   : canStartEdit
@@ -1298,6 +1312,10 @@ export default function RobotsView() {
                     problems={settingsEditing?.problems}
                     // What was wrong is judged again at the next save; typing takes the words away.
                     onDraftChange={(draft) => setSettingsEdit((held) => held && { ...held, draft, problems: {} })}
+                    catalog={alarmCatalog}
+                    alarms={settingsEditing?.alarms}
+                    refusedAlarms={settingsEditing?.refusedAlarms}
+                    onAlarmsChange={(alarms) => setSettingsEdit((held) => held && { ...held, alarms, refusedAlarms: [] })}
                   />
                 ) : settings.failed !== null ? (
                   <Typography data-robot-settings-unread sx={{ fontSize: fs.body, color: 'probe.warningText', py: 2 }}>
