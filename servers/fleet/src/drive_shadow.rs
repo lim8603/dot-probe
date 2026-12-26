@@ -13,9 +13,10 @@
 //!
 //! The table is worked out off the tick: on a site of a thousand links it
 //! takes a large part of a second, and the outlines it is for grow as robots
-//! join. Until one for a robot's outline is in, nothing tells what that robot
-//! would meet, and traffic lets it no further. Coordination, not a safety device:
-//! the robots' scanners keep them apart. See ADR-103.
+//! join. Until one for the outline of every robot on the floor is in, nothing tells
+//! what those it is not for would meet, nor what the others would meet of them, and
+//! traffic lets no robot further. Coordination, not a safety device: the robots'
+//! scanners keep them apart. See ADR-103.
 
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
@@ -51,6 +52,8 @@ pub type LinkSpans = HashMap<LinkKey, Vec<SpanPartner>>;
 pub struct ShadowTable {
     built_for: Option<Vec<RobotOutline>>,
     spans: Arc<LinkSpans>,
+    /// A robot was on the floor, as the table was last asked for, that it is not for.
+    lacks_one: bool,
     pending: Option<Pending>,
     /// Work the table out where it is asked for, as a test does to stay
     /// deterministic.
@@ -64,6 +67,7 @@ impl Clone for ShadowTable {
         Self {
             built_for: self.built_for.clone(),
             spans: Arc::clone(&self.spans),
+            lacks_one: self.lacks_one,
             pending: None,
             inline: self.inline,
         }
@@ -101,7 +105,7 @@ impl Pending {
             self.told += 1;
             tracing::warn!(
                 waited_s = waited.as_secs(),
-                "the drive shadow's link stretches are still being worked out: no robot they are for is let further, and no reserved world goes in, before they are"
+                "the drive shadow's link stretches are still being worked out: with a robot they are for on the floor, no robot is let further, and no reserved world goes in, before they are"
             );
         }
     }
@@ -122,36 +126,51 @@ impl ShadowTable {
     /// thread may be in before a test has looked.
     #[cfg(test)]
     pub(crate) fn in_the_works() -> (Self, mpsc::Sender<LinkSpans>) {
-        let (send, done) = mpsc::channel();
-        let table = Self {
-            pending: Some(Pending::new(Vec::new(), done)),
-            ..Self::inline()
-        };
-        (table, send)
+        let mut table = Self::inline();
+        let worked_out = table.work_out_again();
+        (table, worked_out)
     }
 
-    /// Takes a table worked out since, then has one worked out on `graph` for
-    /// `outlines` and those it is for already, unless those cover `outlines`
-    /// or one is still being worked out: the next call after it is in asks
-    /// again. Robots of one outline count once; outlines only grow, so a
-    /// table for fewer stays right, only no tighter, as the node pair table
-    /// does.
+    /// Has the table as it stands be worked out again for as long as the sender returned is
+    /// kept, as [`Self::in_the_works`] does with none in.
+    #[cfg(test)]
+    pub(crate) fn work_out_again(&mut self) -> mpsc::Sender<LinkSpans> {
+        let (send, done) = mpsc::channel();
+        self.pending = Some(Pending::new(Vec::new(), done));
+        send
+    }
+
+    /// Takes a table worked out since (see [`Self::poll`]), then asks for one for
+    /// `outlines` (see [`Self::ask`]).
     pub fn refresh(&mut self, graph: &RouteGraph, outlines: Vec<RobotOutline>) {
         self.poll();
-        if self.pending.is_some() {
+        self.ask(graph, outlines);
+    }
+
+    /// Has a table worked out on `graph` for `outlines`, those of the robots on the floor,
+    /// and those it is for already, unless those cover `outlines` or one is still being
+    /// worked out: the next call after it is in asks again. Robots of one outline count
+    /// once; outlines only grow, so a table for fewer stays right, only no tighter, as the
+    /// node pair table does.
+    ///
+    /// It takes no table in that was worked out on another thread. Where the robots are is
+    /// read by the table in force, by the index of their outlines: another put in before
+    /// they are read again would judge them by the wrong ones, or as if none were there.
+    pub fn ask(&mut self, graph: &RouteGraph, outlines: Vec<RobotOutline>) {
+        let built = self.built_for.as_ref();
+        self.lacks_one = !built.is_some_and(|built| outlines.iter().all(|o| built.contains(o)));
+        if !self.lacks_one || self.pending.is_some() {
             return;
         }
-        let mut outlines: Vec<RobotOutline> = match &self.built_for {
-            Some(built) if outlines.iter().all(|o| built.contains(o)) => return,
-            Some(built) => built.iter().copied().chain(outlines).collect(),
-            None => outlines,
-        };
+        let built = built.into_iter().flatten().copied();
+        let mut outlines: Vec<RobotOutline> = built.chain(outlines).collect();
         outlines.sort_by(RobotOutline::order);
         outlines.dedup();
         // For no outline there is nothing to work out.
         if self.inline || outlines.is_empty() {
             self.spans = Arc::new(work_out(graph, &outlines));
             self.built_for = Some(outlines);
+            self.lacks_one = false;
             return;
         }
         let (send, done) = mpsc::channel();
@@ -186,7 +205,7 @@ impl ShadowTable {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 tracing::warn!(
-                    "the drive shadow's link stretches were not worked out, and are asked for again: no robot they are for is let further before they are in"
+                    "the drive shadow's link stretches were not worked out, and are asked for again: with a robot they are for on the floor, no robot is let further before they are in"
                 );
             }
         }
@@ -198,13 +217,20 @@ impl ShadowTable {
         self.built_for.is_some()
     }
 
-    /// Whether the table tells what a robot of `outline` meets on its way: one is in, and it
-    /// is for that outline among others. Of no known outline (`None`), a robot is taken to
-    /// meet any the table has.
+    /// Whether the table is for the outline of every robot that was on the floor as it was
+    /// last asked for. Of one it is not for, it does not tell how close another may pass.
+    #[must_use]
+    pub fn is_for_all(&self) -> bool {
+        self.ready() && !self.lacks_one
+    }
+
+    /// Whether the table tells what a robot of `outline` meets on its way: it is for that
+    /// outline, and for those of all the others it may meet (see [`Self::is_for_all`]). Of no
+    /// known outline (`None`), a robot is taken to meet any the table has.
     #[must_use]
     pub fn judges(&self, outline: Option<&RobotOutline>) -> bool {
         let built = self.built_for.as_ref();
-        built.is_some_and(|built| outline.is_none_or(|o| built.contains(o)))
+        self.is_for_all() && built.is_some_and(|built| outline.is_none_or(|o| built.contains(o)))
     }
 
     /// The index of `outline` among those the table is for, which

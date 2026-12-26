@@ -184,8 +184,9 @@ impl FleetCore {
     }
 
     /// Whether it can be told what `input`'s robot would meet on its way: the world's link
-    /// stretch table for its outline is in (see [`ShadowTable::judges`]). Until then it is
-    /// let on nowhere, or it would be let across another as if that one were not there.
+    /// stretch table is for its outline and for those of all robots on the floor (see
+    /// [`ShadowTable::judges`]). Until then it is let on nowhere, or it would be let across
+    /// another as if that one were not there.
     ///
     /// [`ShadowTable::judges`]: crate::drive_shadow::ShadowTable::judges
     pub(super) fn shadow_judges(&self, input: &RobotInput) -> bool {
@@ -193,13 +194,12 @@ impl FleetCore {
         world.is_none_or(|world| world.shadow.judges(robot_outline(input).as_ref()))
     }
 
-    /// Has what `robot` would meet worked out where it cannot be told: the first robot of a run
-    /// may be sent before traffic has asked for it.
-    pub(super) fn ask_for_its_shadow(&mut self, robot: Uuid, inputs: &[RobotInput]) {
-        let input = inputs.iter().find(|i| i.robot_id == robot);
-        if input.is_some_and(|input| !self.shadow_judges(input)) {
-            self.refresh_node_pairs(inputs);
-        }
+    /// Has the link stretch table of the world in force be worked out again for as long as
+    /// what is returned is kept.
+    #[cfg(test)]
+    pub(crate) fn link_stretches_worked_out_again(&mut self) -> impl Sized + use<> {
+        let world = self.world.as_mut().expect("a world");
+        world.shadow.work_out_again()
     }
 
     pub(super) fn shadows(&self) -> Shadows<'_> {
@@ -325,7 +325,7 @@ impl FleetCore {
     /// The rest of the link `input`'s robot, at `spot`, may still drive on to the first
     /// node of its route, or of the way kept for it where its work ended unheard: no
     /// link of that route is the one it is on. `None` once it is past that node.
-    fn way_onto_first(
+    pub(super) fn way_onto_first(
         &self,
         input: &RobotInput,
         progress: Option<&RouteProgress>,
@@ -435,22 +435,26 @@ impl FleetCore {
     /// set off into the body again. Two paused for each other stand under
     /// [`SHADOW_HEAD_ON_CODE`]. A robot gone silent is not judged: the pause
     /// it holds stands as it was, neither sent again nor let go, until it is
-    /// heard. So it is for every robot while no link stretch table is in, which
-    /// nothing can be judged by.
+    /// heard. So it is for every robot while no link stretch table is in for all robots on
+    /// the floor (see [`ShadowTable::is_for_all`]): nothing tells that its way is clear.
+    /// With one in for some of them, a robot is paused all the same for what that one tells.
     ///
     /// A robot whose work was taken away is judged by the way kept for it, as long as it
     /// may drive it. One called off partway through a turn on a node is let finish the turn
     /// whatever stands ahead: it answers the cancel only then, and drives nowhere on it.
     /// See ADR-103.
+    ///
+    /// [`ShadowTable::is_for_all`]: crate::drive_shadow::ShadowTable::is_for_all
     pub(super) fn pause_shadowed(&mut self, inputs: &[RobotInput]) -> Vec<InterruptIntent> {
         let mut hit: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
         if let Some(world) = self.world.as_ref() {
             let judges = world.shadow.ready();
+            let tells_of_all = world.shadow.is_for_all();
             let standing = self.standing(world, inputs);
             for input in inputs.iter().filter(|i| drives_by_release(i)) {
                 let robot = input.robot_id;
                 let paused_for = self.shadow_paused.get(&robot);
-                if input.silent || !judges {
+                if input.silent || !judges || (!tells_of_all && paused_for.is_some()) {
                     if let Some(near) = paused_for {
                         hit.insert(robot, near.clone());
                     }

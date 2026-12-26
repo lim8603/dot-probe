@@ -43,6 +43,8 @@ pub(super) struct VdaSpec {
     pub(super) serial: &'static str,
     /// Where it stands at the start, m.
     pub(super) at: (f64, f64),
+    /// Which way it faces then, rad.
+    pub(super) faces: f64,
     /// How long a message takes, either way.
     pub(super) lag: Duration,
     /// The most nodes its factsheet says it takes in an order and lists in a state.
@@ -54,6 +56,8 @@ pub(super) struct VdaSpec {
     /// What it goes into as a person takes it over: `Manual`, which clears its order, or
     /// `Intervened`, which keeps it.
     pub(super) taken_over: OperatingMode,
+    /// Its length and width as people entered them, m; `None` where they did not.
+    pub(super) size: Option<(f64, f64)>,
     /// More lines of its roster entry.
     pub(super) more: &'static str,
 }
@@ -65,11 +69,13 @@ impl VdaSpec {
             id: Uuid::new_v4(),
             serial,
             at,
+            faces: 0.0,
             lag: Duration::from_millis(100),
             most_nodes: None,
             charge: 100.0,
             cancels_at_node: false,
             taken_over: OperatingMode::Manual,
+            size: Some((1.0, 0.8)),
             more: "",
         }
     }
@@ -81,6 +87,7 @@ pub(super) struct VdaRobot {
     id: Uuid,
     serial: &'static str,
     taken_over: OperatingMode,
+    size: Option<(f64, f64)>,
     body: Arc<Mutex<Body>>,
 }
 
@@ -151,18 +158,19 @@ impl VdaRobot {
         let (serial, (x, y), charge) = (spec.serial, spec.at, spec.charge);
         let roster = format!(
             "[fleet]\nbroker = \"none:0\"\n[[robots]]\nid = \"{id}\"\n\
-             serial_number = \"{serial}\"\nstart = {{ x = {x:.3}, y = {y:.3}, map = \"{MAP}\" }}\n\
+             serial_number = \"{serial}\"\nstart = {{ x = {x:.3}, y = {y:.3}, theta = {:.3}, map = \"{MAP}\" }}\n\
              maps = [{{ id = \"{MAP}\", version = \"1\" }}]\n\
              maximum_speed = 2.0\nacceleration = 2.0\nmaximum_angular_speed = 3.0\n\
              start_charge = {charge:.1}\ncharge_per_second = {CHARGES}\n\
              cancels_at_node = {}\n{}\n",
-            spec.cancels_at_node, spec.more
+            spec.faces, spec.cancels_at_node, spec.more
         );
         let mut roster = Roster::parse(&roster, std::path::Path::new(".")).expect("a roster");
         Self {
             id,
             serial,
             taken_over: spec.taken_over,
+            size: spec.size,
             body: Arc::new(Mutex::new(Body {
                 robot: Robot::new(roster.robots.remove(0)),
                 most_nodes: spec.most_nodes,
@@ -208,6 +216,11 @@ impl VdaRobot {
     /// When each order and update got to it, told again or not.
     pub(super) fn orders_got(&self) -> Vec<Instant> {
         self.body().orders_got.clone()
+    }
+
+    /// Which way it faces, rad.
+    pub(super) fn faces(&self) -> f64 {
+        self.body().state().mobile_robot_position.theta
     }
 
     /// Loses its place on the map: it goes on saying all but its position.
@@ -287,14 +300,14 @@ impl BenchRobot for VdaRobot {
                 capability::NAVIGATION,
                 capability::LOAD_HANDLING,
             ]),
-            longer_side_m: Some(1.0),
+            longer_side_m: self.size.map(|(length, _)| length),
             deviation: None,
             drive: crate::drive_settings::ModelDrive::default(),
             settings: crate::robot_settings::DeclaredSettings::default(),
             model_id: None,
-            footprint: Some(Footprint {
-                length_m: 1.0,
-                width_m: 0.8,
+            footprint: self.size.map(|(length_m, width_m)| Footprint {
+                length_m,
+                width_m,
                 field_side_margin_m: 0.3,
                 field_front_margin_m: 0.3,
             }),

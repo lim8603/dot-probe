@@ -549,13 +549,14 @@ impl FleetCore {
 
     /// Works out again which nodes traffic holds together, and has the drive
     /// shadow's link stretch table worked out again off the tick, if the robots
-    /// in `inputs` or the world changed since (see [`robot_outline`]).
+    /// in `inputs` or the world changed since (see [`robot_outline`]). Traffic takes that
+    /// table in as it begins a tick, before it reads where the robots are by it.
     pub(super) fn refresh_node_pairs(&mut self, inputs: &[RobotInput]) {
         let Some(world) = self.world.as_mut() else {
             return;
         };
         let outlines: Vec<_> = inputs.iter().filter_map(robot_outline).collect();
-        world.shadow.refresh(&world.design.graph, outlines.clone());
+        world.shadow.ask(&world.design.graph, outlines.clone());
         world.node_pairs.refresh(&world.design.graph, outlines);
     }
 
@@ -678,6 +679,9 @@ impl FleetCore {
         let set_off = self.set_off_turns();
         let lap = Lap::start(self.tick_times.as_ref());
         self.recover_releases(inputs);
+        if let Some(world) = self.world.as_mut() {
+            world.shadow.poll();
+        }
         let (progress, holds) = self.progress_and_holds(inputs);
         lap.end(Phase::TrafficProgress);
         self.place_robots(inputs, &progress);
@@ -1149,9 +1153,7 @@ impl FleetCore {
                     holds.take_standing(node, robot, world);
                 }
             }
-            if let Some((from, to)) = self.link_set_off_on(input) {
-                holds.take_link_onto(from, to, robot, &world.lanes);
-            }
+            self.hold_way_onto_first(&mut holds, input, progress.get(&robot), world);
             // With no route to read, a robot at no node is on a link: one stopped
             // there, or one whose task was taken back mid-link and still drives
             // on to stop. Holding nothing, it would be driven through.
@@ -1178,6 +1180,25 @@ impl FleetCore {
             }
         }
         holds
+    }
+
+    /// Takes in `holds` for `input`'s robot the link it drives to the first node of its way,
+    /// which is no link of that way: the rest of it where its place shows it, and else all of
+    /// the one it set off on.
+    fn hold_way_onto_first(
+        &self,
+        holds: &mut NodeHolds,
+        input: &RobotInput,
+        progress: Option<&RouteProgress>,
+        world: &WorldContext,
+    ) {
+        if let Some((from, to)) = self.link_set_off_on(input) {
+            holds.take_link_onto(from, to, input.robot_id, &world.lanes);
+        } else if let Some(spot) = self.spot_of(input, world)
+            && let Some(way) = self.way_onto_first(input, progress, world, &spot)
+        {
+            holds.take_way_onto(&way, input.robot_id);
+        }
     }
 
     /// The links `input`'s robot may yet drive on a release of a route the

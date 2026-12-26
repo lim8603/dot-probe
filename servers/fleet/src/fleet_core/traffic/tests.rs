@@ -2564,6 +2564,74 @@ pub(in super::super) fn mid_link(
     (core, [on_link, other])
 }
 
+/// A robot sent on from the middle of a link that is no link of its route keeps others off
+/// the nodes beside the rest of that link, and off none it has passed. The lane it is on is
+/// not entered against it either, past the node it leaves it by.
+#[test]
+fn a_robot_sent_from_mid_link_holds_the_nodes_beside_the_rest_of_it() {
+    let graph = RouteGraph::from_nodes_and_links(
+        vec![
+            node("A", 0.0, 0.0),
+            node("B", 30.0, 0.0),
+            node("C", 50.0, 0.0),
+            node("D", 30.0, 20.0),
+            node("P", 4.0, 1.4),
+            node("P+", 4.0, 20.0),
+            node("Q", 16.0, 1.4),
+            node("Q+", 16.0, 20.0),
+        ],
+        &[
+            two_way("AB", "A", "B"),
+            two_way("BC", "B", "C"),
+            two_way("BD", "B", "D"),
+            two_way("PP", "P", "P+"),
+            two_way("QQ", "Q", "Q+"),
+        ]
+        .concat(),
+    );
+    let mut core = core_on_line(&graph, Vec::new());
+    let (robot, task, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let on_way = |x: f64| {
+        let at = announcing_drive(input(robot, x, 0.0, false), false);
+        [
+            carrier(RobotInput {
+                reported_executing: Some(task),
+                ..at
+            }),
+            carrier(input(other, 50.0, 0.0, false)),
+        ]
+    };
+    let route = ["B", "C"].map(str::to_owned).to_vec();
+    core.take_route(robot, task, route, (8.0, 0.0));
+    core.releases.insert(
+        robot,
+        RouteRelease {
+            task,
+            attempt: 0,
+            until: 1,
+            revision: 0,
+            floor: 0,
+            doors: Vec::new(),
+            short_since: None,
+            route_hash: String::new(),
+        },
+    );
+    for (x, beside) in [(8.0, true), (16.0, true), (22.0, false)] {
+        for said in [None, Some(0)] {
+            let mut inputs = on_way(x);
+            inputs[0].route_next = said;
+            let holds = core.holds_of_others(other, &inputs);
+            let case = format!("at {x}, says {said:?}");
+            assert!(holds.holders_of("P", other).is_empty(), "{case}");
+            assert_eq!(!holds.holders_of("Q", other).is_empty(), beside, "{case}");
+            let world = core.world.as_ref().expect("a world");
+            let against = ["D", "B", "A"].map(str::to_owned);
+            let held = holds.first_held(&against, 0, 2, other, world);
+            assert_eq!(held.map(|held| held.holders), Some(vec![robot]), "{case}");
+        }
+    }
+}
+
 /// A robot is at a node that was switched off under it all the same: it stands there and not
 /// on a link, and turning there it faces along none of the links drawn. So is one not
 /// believed at the node it says it is at.
