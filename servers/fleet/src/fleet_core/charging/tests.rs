@@ -2442,6 +2442,65 @@ fn a_robot_moved_off_before_it_charges_lets_its_charger_go() {
     }
 }
 
+/// People moved a robot off its charger while the fleet did not hear it, or was gone: where it
+/// says it stands as it is heard is not where it was asked to charge. The charger is free
+/// again, and one found at its charger keeps its cycle.
+#[test]
+fn a_robot_found_off_its_charger_lets_it_go_whoever_saw_it_there() {
+    for restarted in [false, true] {
+        for stage in [ChargeStage::Docking, ChargeStage::Charging] {
+            for (x, keeps) in [(12.0, false), (19.5, true)] {
+                let (robot, mut core, _, _) = en_route_to_dock();
+                let cycle = core.charge_assignments.get_mut(&robot).unwrap();
+                let nav = cycle.nav_task;
+                let charge = cycle.charge_task;
+                let mut events = vec![RobotTaskEvent::TaskCompleted {
+                    robot_id: robot,
+                    task_id: nav,
+                }];
+                if restarted || stage == ChargeStage::Charging {
+                    cycle.stage = stage;
+                    events.clear();
+                }
+                if restarted {
+                    let mut again = charge_core();
+                    again.restore(through_the_ledger(&core, &[]));
+                    core = again;
+                }
+                let found = charge_input(robot, x, 0.0, true, 0.2, events);
+                core.begin_tick(std::slice::from_ref(&found));
+                let cycle = core.charge_assignments.get(&robot);
+                let kept = cycle.is_some_and(|c| c.charge_task == charge);
+                assert_eq!(kept, keeps, "at {x}, {stage:?}, restarted {restarted}");
+            }
+        }
+    }
+}
+
+/// A robot that works its charger over its own PIO is asked to charge at the entry node of
+/// the dock, short of the charger. It has not left it there, nor on its way in.
+#[test]
+fn a_robot_before_its_charger_has_not_left_it() {
+    for (x, y, keeps) in [(20.0, 0.0, true), (20.8, 0.0, true), (20.0, 5.0, false)] {
+        let mut core = core_at_dock_with(
+            equipment_port(ProtocolExecutor::Robot),
+            vec![pinned("p-1")],
+            0.0,
+        )
+        .with_charger(Box::new(StubCharger::new("EQ-1", (21.5, 0.0), 7_000.0)))
+        .with_energy_policy(0.3, 0.9);
+        let robot = Uuid::new_v4();
+        core.begin_tick(&[fitted_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
+        core.finish_tick();
+        let cycle = core.charge_assignments.get_mut(&robot).unwrap();
+        cycle.stage = ChargeStage::Docking;
+        assert_eq!(cycle.dock_node.as_deref(), Some("D"));
+        core.begin_tick(&[fitted_input(robot, x, y, true, 0.2, vec![])]);
+        let kept = core.charge_assignments.contains_key(&robot);
+        assert_eq!(kept, keeps, "at {x} {y}");
+    }
+}
+
 /// A charge at a charger the fleet commands says which node the charger stands on. The
 /// robot may last have passed another.
 #[test]
@@ -3397,13 +3456,15 @@ fn any_robot_fits_a_charger_the_fleet_commands() {
 }
 
 /// Runs `robot`'s cycle from low to its accepted charge task at whichever
-/// charger the fleet picks, standing at `xy`. Returns the charger and the
-/// charge task.
+/// charger the fleet picks. The robot stays at the origin, which passes for the
+/// charger. Returns the charger and the charge task.
 fn charging_at_any(core: &mut FleetCore, robot: Uuid) -> (String, Uuid) {
     let d1 = core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.2, vec![])]);
     assert_eq!(d1.dispatches.len(), 1, "sent to charge");
     let nav = d1.dispatches[0].task_uuid;
     core.confirm_dispatch(nav, robot);
+    let cycle = core.charge_assignments.get_mut(&robot).unwrap();
+    cycle.docked_at = Some((0.0, 0.0));
     let arrived = RobotTaskEvent::TaskCompleted {
         robot_id: robot,
         task_id: nav,
@@ -3663,7 +3724,7 @@ fn a_charge_ended_on_the_fleets_stop_is_no_failure() {
     let mut core = charge_core();
     let robot = Uuid::new_v4();
     let (_, charge) = charging_at_any(&mut core, robot);
-    core.begin_tick(&[charge_input(robot, 20.0, 0.0, false, 0.95, vec![])]);
+    core.begin_tick(&[charge_input(robot, 0.0, 0.0, false, 0.95, vec![])]);
     let stopped = RobotTaskEvent::TaskFailed {
         door: None,
         robot_id: robot,
@@ -3672,7 +3733,7 @@ fn a_charge_ended_on_the_fleets_stop_is_no_failure() {
         handshake: None,
         attempt: 0,
     };
-    core.begin_tick(&[charge_input(robot, 20.0, 0.0, true, 0.95, vec![stopped])]);
+    core.begin_tick(&[charge_input(robot, 0.0, 0.0, true, 0.95, vec![stopped])]);
     assert!(!core.charge_assignments.contains_key(&robot));
     assert!(standing(&core, CHARGE_FAILED_CODE, robot).is_none());
 }
