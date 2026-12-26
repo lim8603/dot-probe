@@ -135,7 +135,7 @@ impl LateWakes {
     /// with the latest among them, those kept back before included; `None` while the
     /// log rests.
     fn take(&mut self, now: Instant, late: Duration) -> Option<(u32, Duration)> {
-        self.untold += 1;
+        self.untold = self.untold.saturating_add(1);
         self.worst = self.worst.max(late);
         if self
             .told
@@ -291,6 +291,16 @@ mod tests {
         shutdown.trigger();
         sup.await.unwrap();
         beater.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_late_wake_past_the_last_count_is_still_taken() {
+        let mut wakes = LateWakes {
+            told: Some(Instant::now()),
+            untold: u32::MAX,
+            worst: Duration::ZERO,
+        };
+        assert_eq!(wakes.take(Instant::now(), Duration::ZERO), None);
     }
 
     /// A thread that never runs ends the process all the same, which says so.

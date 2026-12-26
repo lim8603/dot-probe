@@ -7,7 +7,7 @@
 
 use probe_device::pio::PioAddressError;
 use probe_device::{PioAddress, PioLink, PioPeer, PioSample};
-use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole};
+use probe_world::protocol::{PinnedProtocol, ProtocolBody, SignalRole, TakenOver};
 
 use probe_fleet_interface::equipment::{
     EquipmentStep, HandshakeCause, HandshakeFailure, PayloadHolder, TransferDirection,
@@ -101,6 +101,7 @@ fn receive_plan(retries: u8) -> Plan {
         branches: Vec::new(),
         retries,
         pause_limit_ms: PAUSE_LIMIT_MS,
+        waits_for_people: false,
     }
 }
 
@@ -134,6 +135,7 @@ fn deliver_plan() -> Plan {
         branches: Vec::new(),
         retries: 0,
         pause_limit_ms: PAUSE_LIMIT_MS,
+        waits_for_people: false,
     }
 }
 
@@ -367,6 +369,7 @@ impl World {
             own_load: Some(self.own_load()),
             drive: self.drive_report,
             transfer: self.transfer_report,
+            device_at_goal: true,
             full_stop: self.estop,
             mode: self.mode,
             charge_contactor: None,
@@ -656,6 +659,29 @@ fn a_ports_pause_limit_in_its_protocol_times_a_pause_out_at_it() {
     assert_eq!(world.finished(), Some(Ok(())), "{:?}", world.events);
 }
 
+/// The robot waits for a person to finish a transfer where the protocol says so and the
+/// two trade signals. A protocol over no medium never has it wait, whatever it says.
+#[test]
+fn only_a_signalled_protocol_that_says_so_waits_for_people() {
+    let [transfer, _, _] = seeded_bodies();
+    let signal_less = signal_less::signal_less_body();
+    for (body, medium, signalled) in [(transfer, "RF", true), (signal_less, "NONE", false)] {
+        for taken_over in [TakenOver::Error, TakenOver::Wait] {
+            let body = ProtocolBody {
+                taken_over,
+                ..body.clone()
+            };
+            let step = equipment_step(Some(pinned(body, medium)), TransferDirection::Receive);
+            let plan = dispatch::plan_for(&step).unwrap().unwrap();
+            assert_eq!(
+                plan.waits_for_people,
+                signalled && taken_over == TakenOver::Wait,
+                "{medium} {taken_over:?}"
+            );
+        }
+    }
+}
+
 /// A pause the robot sees end only once it has lasted the port's limit times the
 /// step out all the same: the cycle that sees the pause gone measures it to that
 /// cycle, as the step's clock does, and holds it to the limit. A pause seen gone a
@@ -733,6 +759,7 @@ fn first_receive_cycle(ex: &mut Executor, events: &mut Vec<Event>) -> Inputs {
         own_load: Some(false),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,
@@ -838,6 +865,7 @@ fn an_active_low_plan_inverts_at_the_lines() {
         own_load: Some(false),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,
@@ -963,6 +991,7 @@ fn a_request_without_the_rest_of_the_branchs_expectation_is_not_yet_an_answer() 
         own_load: Some(false),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,
@@ -1059,6 +1088,7 @@ fn run_sim_timed(
             own_load: Some(!material.load(Ordering::Acquire)),
             drive: drive_report,
             transfer: transfer_report,
+            device_at_goal: true,
             full_stop: false,
             mode: Mode::Automatic,
             charge_contactor: None,
@@ -1275,6 +1305,7 @@ fn dock_started(plan: Plan) -> (Executor, Inputs, Outputs, Vec<Event>) {
         own_load: Some(false),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,
@@ -1782,6 +1813,7 @@ fn equipment_asking_for_the_other_way_fails_at_once_and_is_not_retried() {
         own_load: Some(true),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,
@@ -1832,6 +1864,7 @@ fn a_direction_mismatch_is_not_retried_even_with_both_sensors_at_their_start() {
         own_load: Some(false),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,
@@ -2124,6 +2157,7 @@ fn retried_after_a_failed_docking(body: &ProtocolBody, material_after: u8) -> bo
         own_load: Some(true),
         drive: None,
         transfer: None,
+        device_at_goal: true,
         full_stop: false,
         mode: Mode::Automatic,
         charge_contactor: None,

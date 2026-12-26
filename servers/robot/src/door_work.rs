@@ -232,6 +232,7 @@ impl DoorWork {
                 progress: p.progress,
             }),
             transfer: None,
+            device_at_goal: true,
             full_stop: !sensed.duty.fault.is_clear(),
             mode: crate::port_work::mode_of(sensed.duty.mode),
             charge_contactor: None,

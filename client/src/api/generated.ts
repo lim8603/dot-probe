@@ -2145,6 +2145,11 @@ export interface components {
              *     carries no action.
              */
             stages: components["schemas"]["Stage"][];
+            /**
+             * @description What a person taking the robot over during a transfer makes of it. Left out, it
+             *     is an error.
+             */
+            taken_over?: components["schemas"]["TakenOver"];
         };
         /**
          * @description Who runs a port's handshake. See ADR-085.
@@ -3786,6 +3791,12 @@ export interface components {
              */
             reservations: number;
         };
+        /**
+         * @description What a transfer makes of a person who turns the robot's key away from automatic
+         *     while the payload changes hands. See ADR-085.
+         * @enum {string}
+         */
+        TakenOver: "error" | "wait";
         /**
          * @description Deployment target label: where the software is meant to run. It does not gate installation.
          * @enum {string}
