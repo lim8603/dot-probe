@@ -12,6 +12,8 @@ use super::{
     Zone, ZoneBox, ZoneTaxonomy, capability, congestion, links_by_near, node_constraint,
     standing_off_route,
 };
+use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
+
 /// How far off a node's centre a robot at the node still stands where node
 /// holds read it, in metres. One that stops at the centre, to turn on the spot
 /// or at a precise link's end, settles within a centimetre of it; one that
@@ -1669,6 +1671,22 @@ pub(super) fn body_reach(input: &RobotInput) -> f64 {
         .map(|f| f.length_m.hypot(f.width_m) / 2.0)
         .or_else(|| input.longer_side_m.map(|side| side / 2.0))
         .unwrap_or(0.0)
+}
+
+/// Whether the size of `input`'s robot is entered: [`body_reach`] reads another as a point.
+pub(super) const fn has_size(input: &RobotInput) -> bool {
+    input.footprint.is_some() || input.longer_side_m.is_some()
+}
+
+/// The least distance (m) between the centres of the robots of `a` and `b` at which neither
+/// body is in the other's field, whichever way they face, as far as their sizes are entered.
+pub(super) fn clear_apart(a: &RobotInput, b: &RobotInput) -> f64 {
+    let field = |input: &RobotInput| {
+        input.footprint.map_or(DEFAULT_FIELD_SIDE_MARGIN_M, |f| {
+            f.field_side_margin_m.max(f.field_front_margin_m)
+        })
+    };
+    body_reach(a) + body_reach(b) + field(a).max(field(b))
 }
 
 /// Whether a robot standing at `at` with its body reaching `reach` (m) stands

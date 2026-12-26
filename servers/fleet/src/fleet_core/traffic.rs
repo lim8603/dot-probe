@@ -7,10 +7,9 @@ use super::{
     Interrupt, InterruptIntent, Lap, LinkKey, LinkShape, NodeHolds, NodeWait, Phase, Place,
     ProbeEvent, ReleaseStep, RobotAnnounce, RobotInput, RouteHead, RouteProgress, RouteRelease,
     RouteSent, Shadows, Spot, Task, TrafficContext, TrafficDecision, TrafficTurn, UnheardWay, Uuid,
-    WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait, body_reach,
-    distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
+    WaitKind, WaitedFor, WorldContext, ZoneOccupancy, ZoneRequest, ZoneState, ZoneWait,
+    clear_apart, distance, door_spans, hold_let_on, robot_outline, standing_on, whole_link,
 };
-use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
 use crate::place_check::PlaceMotion;
 
 /// What a tick's traffic turns came to: the zones each robot asked for, those
@@ -411,7 +410,7 @@ impl FleetCore {
         };
         let shadows = self.shadows();
         let clear_of_all = |other: &RobotInput| {
-            let clear = body_reach(other) + body_reach(input) + DEFAULT_FIELD_SIDE_MARGIN_M;
+            let clear = clear_apart(other, input);
             let mut places = other.place().into_iter().chain(other.placing.unsure);
             places.all(|(x, y)| {
                 nodes

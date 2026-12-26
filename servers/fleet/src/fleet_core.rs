@@ -3011,7 +3011,9 @@ impl FleetCore {
 }
 
 mod world;
-use world::{body_reach, hold_let_on, joins_links, robot_outline, stands_in};
+use world::{
+    body_reach, clear_apart, has_size, hold_let_on, joins_links, robot_outline, stands_in,
+};
 mod doors;
 use doors::{door_spans, keep_out_of_doors};
 mod charging;
