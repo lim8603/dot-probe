@@ -149,7 +149,11 @@
     "origin": "Origin",
     "destination": "Destination",
     "period": "Period (s)",
-    "periodInvalid": "Must be greater than 0",
+    "periodInvalid": "Enter a whole number, 1 or more",
+    "jitterInvalid": "Enter a whole number, 0 or more",
+    "limit": "Publish limit (orders)",
+    "limitNone": "Empty: unlimited",
+    "limitHint": "The reservation stops after this many orders. Saving a reservation or the settings during a run counts every reservation from 0 again.",
     "jitter": "Jitter (s)",
     "payload": "Payload type",
     "priority": "Priority",
@@ -166,6 +170,36 @@
     "nameTaken": "A reservation of this name exists: the log could not tell the two apart"
   },
   "title": "Virtual orders",
+  "settings": {
+    "title": "Settings of all reservations",
+    "cancelRate": "Cancel share",
+    "cancelRateHint": "This share of the published orders is cancelled, as if the upstream withdrew them. Some are cancelled before assignment and some after.",
+    "cancelRateInvalid": "0 – 100",
+    "seed": "Random seed",
+    "seedHint": "Where the random numbers behind the jitter start. The same seed and reservations publish at the same intervals.",
+    "seedInvalid": "Enter a whole number, 0 or more",
+    "noJob": "Add a reservation first"
+  },
+  "steps": {
+    "title": "Steps",
+    "planned": "Planned by the fleet",
+    "dictated": "Set here",
+    "hint": "The order follows this sequence instead of the origin and the destination.",
+    "add": "Add step",
+    "kindOf": "Step {{n}} kind",
+    "targetOf": "Step {{n}} target",
+    "up": "Move step {{n}} up",
+    "down": "Move step {{n}} down",
+    "delete": "Delete step {{n}}",
+    "empty": "Add at least one step",
+    "dropFirst": "A drop comes before any pick, so the fleet refuses every order of this reservation",
+    "kind": {
+      "move": "Move",
+      "pick": "Pick",
+      "drop": "Drop",
+      "work_instruction": "Work instruction"
+    }
+  },
   "detail": {
     "none": "None",
     "route": "Origin → destination",
