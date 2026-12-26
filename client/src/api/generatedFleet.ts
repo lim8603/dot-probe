@@ -1105,6 +1105,19 @@ export interface components {
             /** @description Why. */
             reason: components["schemas"]["CancelRefusalReason"];
         };
+        /** @description What a cancelled order that has not ended yet waits for. */
+        CancelWaitsFor: {
+            /**
+             * @description What it was cancelled for: `upstream_cancel` · `operator_cancel` ·
+             *     `deadline_exceeded` · `solution_stop` · `world_swap`.
+             */
+            cause: string;
+            /**
+             * @description The robots whose word it waits for. Empty for the moment after a restart in which
+             *     none is known.
+             */
+            robot_ids: string[];
+        };
         /**
          * @description Whether a robot carries a payload now, as the fleet judges it.
          * @enum {string}
@@ -2313,6 +2326,7 @@ export interface components {
              */
             cancel_kind?: string | null;
             cancel_refusal?: null | components["schemas"]["CancelRefused"];
+            cancel_waits_for?: null | components["schemas"]["CancelWaitsFor"];
             /** @description Drop-off location id: where the order takes its payload now. */
             destination: string;
             /**

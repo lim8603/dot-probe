@@ -1380,3 +1380,37 @@ fn an_overdue_order_that_ends_at_once_is_noted_as_overdue() {
         assert_eq!(noted, 1, "it waited: {waits}");
     }
 }
+
+/// The console says of an order taken away that it waits, for whose word and why, while it
+/// does: not before, nor once the order ended or is held for a person.
+#[test]
+fn an_order_taken_away_says_whose_word_it_waits_for() {
+    let waits = |sent: &Sent| {
+        let mut orders = sent.core.recent_orders().chain(sent.core.orders());
+        let record = orders.next().expect("the order");
+        let waits = sent.core.cancel_waits_for(record);
+        waits.map(|w| (w.cause, w.robot_ids))
+    };
+    for (by, cause) in [
+        (By::Upstream, "upstream_cancel"),
+        (By::Person, "operator_cancel"),
+        (By::Deadline, "deadline_exceeded"),
+    ] {
+        for came_to_the_payload in [false, true] {
+            let mut sent = sent(by);
+            let (robot, task) = (sent.robot, sent.task);
+            assert_eq!(waits(&sent), None, "{by:?}: under way");
+            sent.take_away(by, &unheard(robot, task));
+            let expected = Some((cause.to_owned(), vec![robot]));
+            assert_eq!(waits(&sent), expected, "{by:?}");
+            let says = if came_to_the_payload {
+                finished(robot, 10.0, task)
+            } else {
+                let_go(robot, task)
+            };
+            sent.hears(&says);
+            assert_eq!(sent.core.held().len(), usize::from(came_to_the_payload));
+            assert_eq!(waits(&sent), None, "{by:?}: it said");
+        }
+    }
+}

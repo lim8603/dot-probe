@@ -4073,6 +4073,15 @@ impl FleetRuntime {
         self.core.recent_orders()
     }
 
+    /// See [`FleetCore::cancel_waits_for`].
+    #[must_use]
+    pub fn cancel_waits_for(
+        &self,
+        record: &crate::order_manager::OrderRecord,
+    ) -> Option<crate::wire::CancelWaitsFor> {
+        self.core.cancel_waits_for(record)
+    }
+
     /// See [`FleetCore::retire_on_commit`].
     pub fn retire_on_commit(&mut self) {
         self.core.retire_on_commit();

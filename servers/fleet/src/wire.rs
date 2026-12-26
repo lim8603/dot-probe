@@ -1201,6 +1201,22 @@ pub struct OrderLive {
     /// maybe being, aboard a robot. Absent when none was. It stays once the order has ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel_refusal: Option<crate::order::CancelRefused>,
+    /// The order was cancelled and stays open until the robots that may still have some of it
+    /// say what became of that. Absent for any other order, one that ended, and one held for a
+    /// person, which `/missions/held` lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_waits_for: Option<CancelWaitsFor>,
+}
+
+/// What a cancelled order that has not ended yet waits for.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct CancelWaitsFor {
+    /// What it was cancelled for: `upstream_cancel` · `operator_cancel` ·
+    /// `deadline_exceeded` · `solution_stop` · `world_swap`.
+    pub cause: String,
+    /// The robots whose word it waits for. Empty for the moment after a restart in which
+    /// none is known.
+    pub robot_ids: Vec<Uuid>,
 }
 
 /// One zone's live occupancy for the console's occupancy colouring. Only zones

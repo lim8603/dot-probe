@@ -1185,7 +1185,7 @@ pub(crate) fn build_update(
     let orders = runtime
         .recent_orders()
         .chain(runtime.orders())
-        .map(order_live)
+        .map(|record| order_live(record, runtime.cancel_waits_for(record)))
         .collect();
 
     let zones = runtime
@@ -1227,7 +1227,10 @@ pub(crate) fn build_update(
 }
 
 /// Flatten an order for the fanout's order lane.
-fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderLive {
+fn order_live(
+    record: &crate::order_manager::OrderRecord,
+    cancel_waits_for: Option<crate::wire::CancelWaitsFor>,
+) -> crate::wire::OrderLive {
     let order = record.order();
     let spec = order.spec();
     crate::wire::OrderLive {
@@ -1267,6 +1270,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
             .cancellation()
             .map(|k| crate::order::CancelKind::name(k).to_string()),
         cancel_refusal: record.cancel_refused(),
+        cancel_waits_for,
         destination_changed_from: record.destination_changed_from().map(str::to_owned),
     }
 }
@@ -8201,7 +8205,7 @@ mod order_stream_tests {
             orders.accept(order, "MES-1", None);
             let live = |orders: &OrderManager| {
                 let record = orders.records().first().expect("the order");
-                serde_json::to_value(order_live(record)).expect("JSON")
+                serde_json::to_value(order_live(record, None)).expect("JSON")
             };
             assert!(live(&orders).get("cancel_refusal").is_none());
             orders.note_cancel_refused(id, reason, 1_700_000_000_000);
