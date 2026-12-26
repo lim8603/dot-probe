@@ -68,7 +68,7 @@ describe('settingsToSave', () => {
 
   /** The save replaces everything, so what the card does not show must go back as it was. */
   it('keeps what the card does not show, and a value left alone as it is stored, not as it is rounded', () => {
-    const stored = {
+    const stored: ModelSettings = {
       start_warning: { standstill_ms: 12_345 },
       after_charge: { contactor: true, steer: true },
       docking: { position_um: 10_000, heading_urad: 20_000 },
@@ -117,10 +117,10 @@ describe('refusedFields', () => {
     const refusal = (path: SettingPath) => ({ path, name: path, reason: 'conflicts' });
     expect(refusedFields([refusal('panel.long_press_ms')])).toEqual({
       problems: { 'panel.long_press_ms': { kind: 'refused', reason: 'conflicts' } },
-      elsewhere: false,
+      elsewhere: [],
     });
     expect(Object.keys(refusedFields([refusal('docking')])!.problems)).toEqual(['docking.position_um', 'docking.heading_urad']);
-    expect(refusedFields([refusal('faces.charge_mrad')])).toEqual({ problems: {}, elsewhere: true });
+    expect(refusedFields([refusal('faces.charge_mrad')])).toEqual({ problems: {}, elsewhere: [refusal('faces.charge_mrad')] });
     expect(refusedFields(undefined)).toBeNull();
   });
 });

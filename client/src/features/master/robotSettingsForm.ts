@@ -191,17 +191,18 @@ export function settingsToSave(
 }
 
 /**
- * Where the server's refusal of a save belongs: the fields it names, and whether it named anything
- * this card does not show. `null` = the error is not about the values.
+ * Where the server's refusal of a save belongs: the fields it names, and those this card does not
+ * show. `null` = the error is not about the values.
  */
-export function refusedFields(refused: unknown): { problems: SettingProblems; elsewhere: boolean } | null {
+export function refusedFields(refused: unknown): { problems: SettingProblems; elsewhere: NamedRefusal[] } | null {
   if (!Array.isArray(refused) || refused.length === 0) return null;
   const problems: SettingProblems = {};
-  let elsewhere = false;
-  for (const { path, reason } of refused as NamedRefusal[]) {
+  const elsewhere: NamedRefusal[] = [];
+  for (const refusal of refused as NamedRefusal[]) {
+    const { path, reason } = refusal;
     const fields = SETTING_FIELDS.filter((f) => f.path === path || f.path.startsWith(`${path}.`));
     // The choice stands for the height under it when only the choice is on screen.
-    if (fields.length === 0) elsewhere = true;
+    if (fields.length === 0) elsewhere.push(refusal);
     for (const field of fields) problems[field.path] = { kind: 'refused', reason };
   }
   return { problems, elsewhere };

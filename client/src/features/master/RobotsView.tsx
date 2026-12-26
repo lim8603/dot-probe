@@ -41,7 +41,8 @@ import SlotPayloadField, { type PayloadOption } from '../../components/master/Sl
 import RobotInstancePanel from './RobotInstancePanel';
 import RobotSettingsPanel from './RobotSettingsPanel';
 import { draftOf as settingsDraftOf, refusedFields, settingsToSave, type RobotSettingsDraft, type SettingProblems } from './robotSettingsForm';
-import { useRobotModelSettings } from './useRobotModelSettings';
+import { useRobotModelSettings, type SettingsVersion } from './useRobotModelSettings';
+import { useSettingWords } from './useSettingWords';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -495,11 +496,19 @@ export default function RobotsView() {
   // enough. The draft is the model's it was begun on, so picking another model leaves it behind.
   const drivingId = selectedModel && !isFixedKind(robotKindOf(selectedModel.robot_kind)) ? selectedModel.id : null;
   const settings = useRobotModelSettings(tab === 'settings' ? drivingId : null, selectedModel?.updated_at ?? null);
-  const [settingsEdit, setSettingsEdit] = useState<{ id: string; draft: RobotSettingsDraft; problems: SettingProblems } | null>(null);
+  const settingWords = useSettingWords();
+  const [settingsEdit, setSettingsEdit] = useState<{
+    id: string;
+    from: SettingsVersion;
+    draft: RobotSettingsDraft;
+    problems: SettingProblems;
+  } | null>(null);
   const settingsEditing = settingsEdit !== null && settingsEdit.id === drivingId && tab === 'settings' ? settingsEdit : null;
+  const settingsShown = (settingsEditing?.from ?? settings.read)?.data;
   const saveSettings = async () => {
-    if (!settingsEditing || !settings.data) return;
-    const next = settingsToSave(settings.data.settings, settingsEditing.draft, settings.data.limits);
+    if (!settingsEditing) return;
+    const { from, draft } = settingsEditing;
+    const next = settingsToSave(from.data.settings, draft, from.data.limits);
     if (Object.keys(next.problems).length > 0) {
       setSettingsEdit({ ...settingsEditing, problems: next.problems });
       return;
@@ -510,7 +519,7 @@ export default function RobotsView() {
     }
     setInlineSaving(true);
     try {
-      await settings.save(next.settings);
+      await settings.save(from, next.settings);
       setSettingsEdit(null);
       dispatch(notificationEnqueued(t('robotSettings.saved'), 'success'));
       // The settings share the model's version, which the list holds for its own next save.
@@ -526,8 +535,13 @@ export default function RobotsView() {
       const refused = error instanceof ApiError ? refusedFields(error.problem?.refused) : null;
       if (refused) setSettingsEdit({ ...settingsEditing, problems: refused.problems });
       // Said under its field, a refusal needs no toast; one of a value not on screen does.
-      if (!refused || refused.elsewhere) {
-        const detail = error instanceof Error ? error.message : String(error);
+      if (!refused || refused.elsewhere.length > 0) {
+        const message = error instanceof Error ? error.message : String(error);
+        const named = refused?.elsewhere.map(({ path, code, name, reason }) => {
+          const setting = [path === 'unknown' ? name : settingWords.name(path), code].filter(Boolean).join(' ');
+          return `${setting} (${t(`robotSettings.reason.${reason}`)})`;
+        });
+        const detail = named ? `${message} — ${named.join(', ')}` : message;
         dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
       }
     } finally {
@@ -599,6 +613,11 @@ export default function RobotsView() {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
         setEditingFor(null);
         crud.refresh();
+      } else if (
+        error instanceof ApiError &&
+        error.problem?.reason_code === 'robot_model.heading_deviation_within_departure'
+      ) {
+        form.setError('heading_deviation_deg', { message: error.message }, { shouldFocus: true });
       }
     } finally {
       setInlineSaving(false);
@@ -1078,8 +1097,11 @@ export default function RobotsView() {
               }
               onEdit={
                 tab === 'settings' && drivingId
-                  ? canWrite && settings.data
-                    ? () => setSettingsEdit({ id: drivingId, draft: settingsDraftOf(settings.data!.settings), problems: {} })
+                  ? canWrite && settings.read
+                    ? () => {
+                        const from = settings.read!;
+                        setSettingsEdit({ id: drivingId, from, draft: settingsDraftOf(from.data.settings), problems: {} });
+                      }
                     : undefined
                   : canStartEdit
                     ? startEdit
@@ -1269,9 +1291,9 @@ export default function RobotsView() {
                   )}
                 </>
               ) : tab === 'settings' && drivingId ? (
-                settings.data ? (
+                settingsShown ? (
                   <RobotSettingsPanel
-                    read={settings.data}
+                    read={settingsShown}
                     draft={settingsEditing?.draft}
                     problems={settingsEditing?.problems}
                     // What was wrong is judged again at the next save; typing takes the words away.
