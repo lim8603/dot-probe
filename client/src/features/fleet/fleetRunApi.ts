@@ -50,15 +50,3 @@ export async function fetchAnyFleetRunStatus(
     (await (await fleetRequest('/status', token, init, base)).json()) as FleetRunStatus;
   return (await askFleetTogether(urls, ask, (status) => !STANDBY_PHASES.has(status.phase))).value;
 }
-
-/**
- * `POST /estop/release`: ends the fleet's hold on its emergency stop. Administrator.
- *
- * Only the fleet's hold ends; a robot whose own emergency stop is set stays stopped until it is
- * released at the vehicle. See ADR-088.
- *
- * @throws `FleetRequestError` with the server's reason.
- */
-export async function releaseFleetEstop(token: string): Promise<void> {
-  await fleetRequest('/estop/release', token, { method: 'POST' });
-}

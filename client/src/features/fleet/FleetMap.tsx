@@ -151,6 +151,9 @@ export interface FleetMapProps {
   sendPoseBlocked?: (robotId: string) => string | undefined;
   /** The fleet's wall clock; `null` during rewind. */
   wallNowMs?: number | null;
+  /** Stops one robot at once; hidden when omitted. */
+  onEmergencyStop?: (robotId: string) => Promise<void>;
+  emergencyStopBlocked?: (robotId: string) => string | undefined;
   /** Starts placing a robot's stored initial pose, which only the screen draws; hidden when omitted. */
   onStartSeeding?: (robotId: string) => void;
   onClearSeed?: () => void;
@@ -429,6 +432,8 @@ export default function FleetMap({
   onSendPose,
   sendPoseBlocked,
   wallNowMs = null,
+  onEmergencyStop,
+  emergencyStopBlocked,
   onStartSeeding,
   onClearSeed,
   seedBusy = false,
@@ -1095,6 +1100,8 @@ export default function FleetMap({
               onSendPose={onSendPose ? () => onSendPose(selectedRobot.robotId) : undefined}
               sendPoseBlockedReason={sendPoseBlocked?.(selectedRobot.robotId)}
               wallNowMs={wallNowMs}
+              onEmergencyStop={onEmergencyStop ? () => onEmergencyStop(selectedRobot.robotId) : undefined}
+              emergencyStopBlockedReason={emergencyStopBlocked?.(selectedRobot.robotId)}
               onStartSeeding={onStartSeeding ? () => onStartSeeding(selectedRobot.robotId) : undefined}
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}

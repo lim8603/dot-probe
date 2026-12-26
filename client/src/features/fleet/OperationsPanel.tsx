@@ -53,7 +53,7 @@ import { STATUS_TONE, alarmGradeMark, modeIsTrustworthy, modeMark, type ModeMark
 import { groupAlarmQueues } from './alarmQueues';
 import AlarmQueueRow, { AlarmGradeChip } from './AlarmQueueRow';
 import { useUserName } from '../auth/userNames';
-import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence } from './alarmText';
+import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence, stopActor } from './alarmText';
 import { HeldList } from './HeldMissions';
 import OrderList from './OrderList';
 import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
@@ -1250,9 +1250,13 @@ const TimelineRow = memo(function TimelineRow({
   // only human-readable values remain (mission names, task content, zones, alarm text).
   const what = eventHeadline(t, event);
   const headline = [what, who].filter(Boolean).join(' · ');
-  // Who sent a position is what its record is read for; the account's id is not shown for it.
-  const sender = useUserName(event.kind === 'RobotPoseSent' ? (event.params?.by ?? null) : null);
-  const said = sender === null ? t('popup.unknownUser') : (sender ?? detail);
+  // Who did it is what these records are read for; an account's id is not shown for a name.
+  const byPerson = event.kind === 'RobotPoseSent' || event.kind.startsWith('Estop');
+  const person = useUserName(byPerson ? (event.params?.by ?? null) : null);
+  const name = person === null ? t('popup.unknownUser') : person;
+  const said = event.kind.startsWith('Estop')
+    ? [detail, name ?? (event.params?.actor ? stopActor(t, event.params.actor) : null)].filter(Boolean).join(' · ')
+    : (name ?? detail);
   const extra = said && !UUID_RE.test(said) ? said : null;
   return (
     <Stack direction="row" spacing={1.25}>

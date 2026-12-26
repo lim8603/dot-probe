@@ -61,10 +61,6 @@
     "unreadNoOrders": "无法确认正在运行的方案，因此不能下发订单",
     "unreadNoOrdersWhy": "无法确认正在运行的方案，因此不能下发订单：{{detail}}",
     "disconnectedNoOrders": "未连接管控服务器，无法发送订单",
-    "estopLatched": "管控正在保持急停，任务分配与恢复已停止。由管理员解除。",
-    "estopRelease": "解除急停",
-    "estopReleaseLine": "解除管控的急停保持。分配与恢复将重新开始。自身处于急停的机器人须在车辆上解除后才会移动。",
-    "estopReleaseFailed": "未能解除 — {{reason}}",
     "switching": "正在连接 {{name}} 管控…",
     "fleetSilent": "管控服务器无响应 · 已 {{s}} 秒",
     "consoleUnknown": "无法读取 {{name}} 管控地址",
@@ -179,7 +175,7 @@
       "VDA5050_MAP_NOT_ENABLED": "机器人未启用管控当前使用的地图（{{map}}），因此不分配任务 — 请在机器人上加载或启用该地图",
       "VDA5050_CANCEL_UNANSWERED": "已要求机器人取消订单，但机器人未答复已取消。管控会继续通知 — 请检查机器人",
       "VDA5050_EMERGENCY_STOPPED": "机器人处于急停状态 — 确认安全后请在机器人上解除",
-      "VDA5050_STOPPED_BY_PAUSE": "管控的急停已使该机器人暂停。无法从管控对该机器人施加急停 — 确认安全后请在机器人上解除暂停",
+      "VDA5050_STOPPED_BY_PAUSE": "管控的急停已使该机器人暂停（该机器人不接受急停命令）— 确认安全后，在管控解除急停并全部恢复，即可继续行驶",
       "VDA5050_STOP_NOT_TAKEN": "机器人未接受管控的急停，可能仍在行驶 — 请在机器人上直接停车。管控会继续请求",
       "VDA5050_PAUSE_NOT_ENDED": "交通管理已允许出发，但机器人未退出暂停 — 请在机器人上解除暂停，或确认机器人是否接受 stopPause",
       "VDA5050_PAUSED_AT_ROBOT": "机器人处于只能由人工解除的暂停状态。可能是有人在机器人上设置，也可能是在与管控失联期间设置 — 确认安全后请在机器人上解除暂停",
@@ -965,6 +961,64 @@
       "unsaid": "无原因"
     }
   },
+  "estopStatus": {
+    "stage": {
+      "engaged": "急停中",
+      "robots": "急停 {{count}} 台",
+      "released": "已解除 · 等待恢复",
+      "resuming": "恢复中 · 停止 {{count}} 台",
+      "unread": "急停状态未读取"
+    },
+    "unreadWhy": "管控尚未读取已保存的急停。读取之前不分配也不恢复任务",
+    "release": "解除急停",
+    "releaseOne": "解除",
+    "releasedAct": "解除",
+    "resumedAct": "恢复",
+    "releaseAll": "全部解除",
+    "resume": "全部恢复",
+    "nothingToRelease": "已解除",
+    "releaseFirst": "请先解除",
+    "releaseLine": "仅解除不会使机器人移动。请接着按“全部恢复”。",
+    "resumeLine": "各机器人在自身安全时出发。机器人旁边没有人吗？",
+    "resumeExcept": "{{count}} 台仍有自身急停的机器人保持停止。",
+    "byAdministrator": "仅限管理员",
+    "failed": "发送失败 · {{reason}}",
+    "wholeFleet": "全部机器人",
+    "stopRobot": "急停",
+    "stopFailed": "发送失败 · 请按机器人上的急停按钮（{{reason}}）",
+    "alreadyStopped": "已处于急停",
+    "rewindBlocked": "回放中无法发送",
+    "actor": {
+      "person": "人员",
+      "robot": "机器人",
+      "equipment": "设备",
+      "unknown": "未知"
+    },
+    "cause": {
+      "immediate_stop": "方案立即停止",
+      "robot_emergency_stop": "机器人急停",
+      "robot_stopped_by_person": "单台急停",
+      "unknown": "原因未知"
+    },
+    "group": {
+      "go": "现场确认 {{count}}",
+      "itself": "自动恢复 {{count}}",
+      "offline": "离线 {{count}}"
+    },
+    "reason": {
+      "not_automatic": "非自动模式",
+      "paused_at_robot": "机器人上暂停",
+      "estop_input": "急停按钮",
+      "hw_protective": "HW 保护",
+      "fault": "故障",
+      "release_refused": "拒绝解除",
+      "field_occupied": "保护区域",
+      "traffic": "等待交通",
+      "start_warning": "出发警告",
+      "offline": "已离线",
+      "unsaid": "原因未知"
+    }
+  },
   "estop": {
     "Manual": "需现场解除",
     "Remote": "远程解除"
@@ -1011,7 +1065,7 @@
     "AlarmCleared": "报警解除",
     "EstopEngaged": "急停",
     "EstopReleased": "急停解除",
-    "EstopResumed": "急停后全部恢复运行",
+    "EstopResumed": "全部恢复",
     "ChargingStarted": "充电开始",
     "ChargingCompleted": "充电完成",
     "WorldStateChanged": "世界状态变更",
@@ -1550,10 +1604,10 @@
       "standby": "备用管控不接受订单 — 请发送到主用管控",
       "starting": "管控正在启动，等待解决方案移交 — 请稍后重新发送",
       "stopping": "管控正在停止 — 请在管控重新启动后发送",
-      "no_estop_latched": "当前没有锁定的急停，无需解除",
-      "estop_not_released": "仍有未解除的急停，请解除后再恢复运行",
-      "no_estop_released": "没有已解除的急停，无需恢复运行",
-      "estop_unread": "尚未读取已保存的急停记录，请稍后再试",
+      "no_estop_latched": "没有可解除的急停 — 请确认是否已解除",
+      "estop_not_released": "仍有急停未解除 — 请先解除",
+      "no_estop_released": "没有等待恢复的机器人 — 请确认是否已恢复",
+      "estop_unread": "管控尚未读取已保存的急停 — 请稍后再按",
       "mission_not_held": "该任务不在异常等待中 — 已经处理完毕。请重新查看列表",
       "mission_not_resumable": "该订单已不再需要，无法恢复 — 请指明搬运物位置进行处理",
       "mission_not_redirectable": "剩余工作不是单一行程，无法改送 — 请改为处理",
