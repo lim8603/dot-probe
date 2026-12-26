@@ -1649,7 +1649,12 @@ impl Link {
                     nodes: taken.map(|t| t.nodes.clone()).unwrap_or_default(),
                 }));
             }
-            Ok(pb::InterruptKind::Unspecified) | Err(_) => {
+            Ok(
+                pb::InterruptKind::SetPose
+                | pb::InterruptKind::ReleaseStop
+                | pb::InterruptKind::Unspecified,
+            )
+            | Err(_) => {
                 return Err("unknown interrupt kind".to_owned());
             }
         }
