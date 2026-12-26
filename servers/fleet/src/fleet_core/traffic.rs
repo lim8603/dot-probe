@@ -592,6 +592,17 @@ impl FleetCore {
             // as those a known release reaches into are.
             let reach = self.may_reach(input, world);
             let mut may_enter = world.zones_along(&reach, &current);
+            // With no place it may be at any node of its way: a zone around the first of
+            // them is entered by no link of that way.
+            for node in self.way_left(input).iter().filter(|_| place.is_none()) {
+                let node = world.drawn().get_node(node);
+                let around = node.map(|n| world.zones_of(n.position.x, n.position.y));
+                for zone in around.into_iter().flatten() {
+                    if !may_enter.iter().any(|known| known == zone) {
+                        may_enter.push(zone.to_owned());
+                    }
+                }
+            }
             if let Some(at) = place
                 && let Some(entry) = self
                     .unheld_entry(input, world)
@@ -1357,7 +1368,7 @@ impl FleetCore {
 
     /// The links `input`'s robot may yet drive that the fleet reads from no
     /// route it holds for it; none for a robot on a route whose place on it is
-    /// known. Zones and the drive shadow read them as the robot's, as node holds
+    /// known and believed. Zones and the drive shadow read them as the robot's, as node holds
     /// and lanes are taken for each case, so that no judgement gives another robot what
     /// this one may still drive:
     ///
@@ -1370,26 +1381,33 @@ impl FleetCore {
     ///   and that drives on to stop, that link. Once it stands it holds only
     ///   where it is: a robot left standing on a link for long would
     ///   otherwise close every zone the link enters;
+    /// - moving where it says it is and is not believed, on a route or not, the link it
+    ///   says it is on;
     /// - on a route and never yet heard to say where it stands, all it was let
     ///   drive of that route, and the link it set off on.
     pub(super) fn may_reach(&self, input: &RobotInput, world: &WorldContext) -> Vec<LinkKey> {
-        if self.routes.contains_key(&input.robot_id) && input.place().is_some() {
-            return Vec::new();
+        let moves = self.moves(input);
+        let mut links = Vec::new();
+        let mut drives_on_from = |spot: &Spot| {
+            if spot.node.is_none() {
+                links.extend(world.links_under(spot));
+            }
+        };
+        if let Some((x, y)) = input.placing.unsure.filter(|_| moves) {
+            drives_on_from(&world.spot(x, y, true));
         }
-        let mut links = self.unheld_reach(input, world);
+        if self.routes.contains_key(&input.robot_id) && input.place().is_some() {
+            return links;
+        }
+        if let Some(spot) = self.spot_of(input, world).filter(|_| moves) {
+            drives_on_from(&spot);
+        }
+        links.extend(self.unheld_reach(input, world));
         let set_off_on = self.link_set_off_on(input);
         links.extend(set_off_on.map(|(from, to)| (from.to_owned(), to.to_owned())));
         links.extend(links_along(self.way_left(input)));
-        if self.moves(input)
-            && let Some(spot) = self.spot_of(input, world)
-            && spot.node.is_none()
-        {
-            for link in world.links_under(&spot) {
-                if !links.contains(&link) {
-                    links.push(link);
-                }
-            }
-        }
+        let mut seen = HashSet::new();
+        links.retain(|link| seen.insert(link.clone()));
         links
     }
 

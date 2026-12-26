@@ -981,6 +981,62 @@ fn a_zone_on_the_way_kept_for_a_robot_not_heard_from_is_not_given_to_another() {
     );
 }
 
+/// A robot that never said where it is may stand at any node of the way it was let drive, or
+/// at the one node of a way that has no link to read: the zone that node lies in is not given
+/// to another robot, with its work out or ended.
+#[test]
+fn a_zone_around_the_one_node_of_a_way_is_not_given_to_another() {
+    for ended in [false, true] {
+        let (mut core, other, crossing) = line_crossed_in_a_zone();
+        let (gone, task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, gone, task, vec!["N7".to_owned()], 0);
+        let mut at = releasing(gone, 5.5, 0, task);
+        at.localized = false;
+        core.keep_unheard_ways(std::slice::from_ref(&at));
+        if ended {
+            core.clear_route(gone);
+            assert!(core.unheard_ways.contains_key(&gone));
+        }
+
+        let verdicts = core.gate_traffic(&[at, crossing]);
+        assert!(
+            released(&verdicts, other).is_empty(),
+            "ended: {ended}, let into the zone: {verdicts:?}"
+        );
+    }
+}
+
+/// A robot that is not believed where it says it is, and moves there, may yet drive the rest
+/// of the link it says it is on, with a route elsewhere or none: a zone that link enters is
+/// not given to another robot. Once it stands there, short of the zone, the zone is free.
+#[test]
+fn a_zone_ahead_of_where_an_unbelieved_robot_says_it_moves_is_not_given_to_another() {
+    for routed in [false, true] {
+        let (mut core, other, crossing) = line_crossed_in_a_zone();
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut moving = releasing(robot, 0.0, 1, task);
+        if routed {
+            hold_release(&mut core, robot, task, line_route(3), 2);
+        } else {
+            moving.reported_executing = None;
+            moving.release = None;
+        }
+        moving.localized = false;
+        moving.last_place = Some((0.0, 0.0));
+        moving.placing.unsure = Some((6.4, 0.0));
+        moving.drive.speed = 1.0;
+
+        let verdicts = core.gate_traffic(&[moving.clone(), crossing.clone()]);
+        assert!(
+            released(&verdicts, other).is_empty(),
+            "routed: {routed}, let into the zone: {verdicts:?}"
+        );
+        moving.drive.speed = 0.0;
+        let verdicts = core.gate_traffic(&[moving, crossing]);
+        assert_eq!(released(&verdicts, other), [(1, 1)], "routed: {routed}");
+    }
+}
+
 /// A robot with no route still moving on a link, as one whose task was
 /// taken back mid-link and that drives on to stop, may yet drive the rest
 /// of that link: a zone the link enters is not given to another robot. Once
