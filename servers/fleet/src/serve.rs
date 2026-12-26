@@ -26,6 +26,8 @@
 // The lint is answering a question this file does not get to decide.
 #![allow(clippy::result_large_err)]
 
+mod estop_api;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -383,6 +385,8 @@ pub enum ServerCommand {
         owner: String,
         /// Stop at once in the fastest safe state instead of draining.
         immediate: bool,
+        /// The person who asked, where the solution says who.
+        by: Option<crate::estop_latch::Person>,
         /// Where the stop stands.
         reply: oneshot::Sender<crate::runtime::StopOutcome>,
     },
@@ -491,7 +495,7 @@ pub struct FleetServerHandle {
     /// The run's order retention, which the REST surface reads and
     /// writes.
     pub order_retention: Arc<crate::order_retention_config::OrderRetentionConfig>,
-    /// The run's emergency stop latch, which the REST surface releases.
+    /// The run's emergency stops, which people set, release and resume from over REST.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the loop has ticked to. Raised only: the sim
     /// clock never steps back within a run.
@@ -1197,6 +1201,7 @@ pub(crate) fn build_update(
             .active_alarms()
             .map(crate::wire::AlarmLive::from_alarm)
             .collect(),
+        estop: runtime.estop_live().cloned(),
     }
 }
 
@@ -1659,6 +1664,18 @@ fn admitted(runtime: &mut FleetRuntime, command: ServerCommand) -> Option<Server
     Some(command)
 }
 
+async fn apply_shutdown(runtime: &mut FleetRuntime, command: ServerCommand) {
+    if let ServerCommand::Shutdown {
+        owner,
+        immediate,
+        by,
+        reply,
+    } = command
+    {
+        let _ = reply.send(runtime.stop_for_solution(&owner, immediate, by).await);
+    }
+}
+
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1752,13 +1769,7 @@ async fn apply_command(
         ServerCommand::Status { reply } => {
             let _ = reply.send(status_snapshot(runtime));
         }
-        ServerCommand::Shutdown {
-            owner,
-            immediate,
-            reply,
-        } => {
-            let _ = reply.send(runtime.stop_for_solution(&owner, immediate).await);
-        }
+        command @ ServerCommand::Shutdown { .. } => apply_shutdown(runtime, command).await,
         command @ (ServerCommand::ReadyForService { .. }
         | ServerCommand::BeginService { .. }
         | ServerCommand::OpenSession { .. }
@@ -4410,10 +4421,16 @@ impl FleetService for FleetGrpc {
             &req.fleet_id,
             crate::service_session::Gate::Stop,
         )?;
+        let by = req.requested_by.filter(|actor| !actor.sub.is_empty());
+        let by = by.map(|actor| crate::estop_latch::Person {
+            sub: actor.sub,
+            role: actor.role,
+        });
         let outcome = self
             .call(&scope, |reply| ServerCommand::Shutdown {
                 owner: req.fleet_id,
                 immediate,
+                by,
                 reply,
             })
             .await?;
@@ -4541,7 +4558,8 @@ pub struct RunInfo {
     pub network_config: Arc<crate::network_config::NetworkConfig>,
     /// The run's order retention: `/config/retention`.
     pub order_retention: Arc<crate::order_retention_config::OrderRetentionConfig>,
-    /// The run's emergency stop latch: `/estop/release`.
+    /// The run's emergency stops: `/estop/release`, `/estop/resume` and
+    /// `/robots/{id}/estop`.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the run has ticked to: which run a rewind
     /// window's sim time names.
@@ -4606,7 +4624,15 @@ pub fn ws_router(
         .route("/status", get(status_handler).options(rewind_preflight))
         .route(
             "/estop/release",
-            post(estop_release_handler).options(world_preflight),
+            post(estop_api::release_handler).options(orders_preflight),
+        )
+        .route(
+            "/estop/resume",
+            post(estop_api::resume_handler).options(orders_preflight),
+        )
+        .route(
+            "/robots/{id}/estop",
+            post(estop_api::stop_robot_handler).options(orders_preflight),
         )
         .route(
             "/rewind/manifest",
@@ -4794,35 +4820,6 @@ async fn status_handler(State(state): State<WsState>, headers: HeaderMap) -> Axu
         })
         .into_response(),
     )
-}
-
-/// `POST /estop/release` — ends the fleet's hold on its emergency stop: dispatch
-/// and resume go out again, and a robot released at the vehicle is no longer
-/// stopped again. It does not release any robot; each is released at the vehicle
-/// (ADR-079). Administrator, kept in the fleet database with who released it.
-async fn estop_release_handler(State(state): State<WsState>, headers: HeaderMap) -> AxumResponse {
-    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
-    let claims = match state.auth.authenticate_bearer(authorization) {
-        Ok(claims) => claims,
-        Err(e) => return token_refused(e),
-    };
-    if !crate::ws_auth::role_at_least_administrator(&claims.role) {
-        return administrator_required("releasing the emergency stop requires Administrator");
-    }
-    let by = crate::estop_latch::Releaser {
-        sub: claims.sub.to_string(),
-        role: claims.role.clone(),
-    };
-    match state.run.estop_latch.release(by) {
-        Ok(()) => {
-            tracing::warn!(sub = %claims.sub, role = %claims.role, "emergency stop latch released");
-            with_cors(StatusCode::OK.into_response())
-        }
-        Err(e) => refuse(
-            StatusCode::CONFLICT,
-            ErrorBody::coded(codes::NO_ESTOP_LATCHED, e.to_string()),
-        ),
-    }
 }
 
 /// Hand the ledger what the commands and ticks since the last offer changed:
@@ -9254,6 +9251,38 @@ mod tests {
         status.code() == tonic::Code::FailedPrecondition && status.message().contains(token)
     }
 
+    /// An immediate stop is kept with the person the solution names. A solution that names
+    /// nobody, as an older one, leaves it at not known.
+    #[tokio::test]
+    async fn an_immediate_stop_is_kept_with_who_asked_for_it() {
+        use crate::estop_latch::{Person, StoppedBy};
+        let person = Person {
+            sub: "u-1".to_owned(),
+            role: "Manager".to_owned(),
+        };
+        for asked in [Some(person), None] {
+            let handle =
+                spawn_fleet_loop(runtime(), Duration::from_millis(20), None, None, None, None);
+            let grpc = FleetGrpc::new(handle.commands.clone(), None);
+            let session = start_session(&grpc, "sol-1").await;
+            grpc.shutdown_fleet(Request::new(ShutdownFleetRequest {
+                envelope: Some(in_session(&session)),
+                fleet_id: "sol-1".to_owned(),
+                mode: probe_proto::fleet::StopMode::Immediate.into(),
+                requested_by: asked.clone().map(|by| probe_proto::fleet::Actor {
+                    sub: by.sub,
+                    role: by.role,
+                }),
+            }))
+            .await
+            .expect("the session's stop");
+            let state = handle.estop_latch.state();
+            assert_eq!(state.stops.len(), 1);
+            let by = asked.map_or_else(StoppedBy::unknown, Into::into);
+            assert_eq!(state.stops[0].by, by);
+        }
+    }
+
     /// A late `InitFleet` of the same session is ordered by generation: it does
     /// not bring back a link a later `SyncFleet` switched off.
     #[tokio::test]
@@ -9337,6 +9366,7 @@ mod tests {
                 envelope: Some(in_session(&first)),
                 fleet_id: "sol-1".to_owned(),
                 mode: 0,
+                requested_by: None,
             }))
             .await
             .expect_err("the previous session's stop");
@@ -9457,6 +9487,7 @@ mod tests {
             envelope: Some(in_session(session)),
             fleet_id: owner.to_owned(),
             mode: 0,
+            requested_by: None,
         };
 
         let first = open_session(&grpc, "sol-a").await;
@@ -9575,6 +9606,7 @@ mod tests {
             envelope: Some(in_session("")),
             fleet_id: "sol-1".to_owned(),
             mode: 0,
+            requested_by: None,
         };
         assert_eq!(
             grpc.init_fleet(Request::new(init))

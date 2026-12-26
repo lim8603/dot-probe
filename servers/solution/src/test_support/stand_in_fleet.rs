@@ -89,6 +89,7 @@ pub struct StandIn {
     tickets: Arc<Mutex<Vec<(String, String)>>>,
     opened: Arc<Mutex<Vec<String>>>,
     carried: Arc<Mutex<Vec<(String, String)>>>,
+    stopped_by: Arc<Mutex<Vec<Option<pb::Actor>>>>,
     /// Signalled each time an outcome reaches a [`Updates::Mute`] fleet.
     outcome_entered: Arc<tokio::sync::Notify>,
     /// The session opened last, which the fleet serves.
@@ -388,6 +389,12 @@ impl StandIn {
             .collect()
     }
 
+    /// Who asked for each stop heard, in order; `None` where the Solution named nobody.
+    #[must_use]
+    pub fn stopped_by(&self) -> Vec<Option<pb::Actor>> {
+        self.stopped_by.lock().unwrap().clone()
+    }
+
     fn carry(&self, rpc: &str, envelope: Option<&probe_proto::common::MessageEnvelope>) {
         self.carried.lock().unwrap().push((
             rpc.to_owned(),
@@ -682,6 +689,10 @@ impl FleetService for StandIn {
     ) -> Result<Response<pb::ShutdownFleetResponse>, Status> {
         let request = request.into_inner();
         self.carry("shutdown", request.envelope.as_ref());
+        self.stopped_by
+            .lock()
+            .unwrap()
+            .push(request.requested_by.clone());
         self.note("shutdown", &request.fleet_id);
         if Self::take_hold(&self.hold_shutdown) {
             self.shutdown_held.notify_one();

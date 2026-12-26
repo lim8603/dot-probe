@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_vda5050::hub::Vda5050Hub;
+use probe_fleet_server::estop_latch::{LatchCause, Person, StopScope};
+use probe_fleet_server::estop_live::EstopPhase;
 use probe_fleet_server::fleet_core::{PoseRequestState, PoseSender, WorldParts};
 use probe_fleet_server::runtime::WorldInstall;
 use probe_fleet_server::{FleetRuntime, Mission, MissionSpec, RobotSession, Task, TaskDag};
@@ -299,4 +301,44 @@ async fn a_robot_without_the_fleets_map_is_given_no_work() {
         })
         .await;
     assert!(!went, "given {task} all the same");
+}
+
+/// Stopped from the fleet on its way, the robot stands through the release and drives again
+/// only after the resume. The fleet does all of it: nobody goes to the robot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_robot_stopped_from_the_fleet_is_let_go_from_it() {
+    let mut site = site("");
+    site.drive_to("B");
+    let drives = |fleet: &FleetRuntime, robot| snapshot(fleet, robot).x > 2.0;
+    assert!(site.until(PATIENCE, drives).await);
+    let person = || Person {
+        sub: "u-1".to_owned(),
+        role: "Administrator".to_owned(),
+    };
+    let latch = site.fleet.estop_latch();
+    let scope = StopScope::Robot(site.robot);
+    latch.stop(scope, LatchCause::RobotStoppedByPerson, person().into());
+    let stands = |fleet: &FleetRuntime, robot| {
+        let robot = snapshot(fleet, robot);
+        robot.paused && robot.velocity.abs() < 1e-6 && robot.current_task.is_none()
+    };
+    assert!(site.until(PATIENCE, stands).await, "{:?}", site.alarms());
+    let stood = snapshot(&site.fleet, site.robot).x;
+
+    latch.release(None, person()).unwrap();
+    let task = site.drive_to("B");
+    let moved = move |fleet: &FleetRuntime, robot| (snapshot(fleet, robot).x - stood).abs() > 0.01;
+    assert!(!site.until(Duration::from_secs(5), moved).await);
+    let live = site.fleet.estop_live().expect("read").clone();
+    assert_eq!(live.phase, EstopPhase::Released);
+    assert_eq!(live.standing, []);
+
+    latch.resume(person()).unwrap();
+    site.arrives(task, (20.0, 0.0)).await;
+    let over = |fleet: &FleetRuntime, _| {
+        let live = fleet.estop_live().expect("read");
+        live.phase == EstopPhase::None && live.standing.is_empty()
+    };
+    assert!(site.until(PATIENCE, over).await);
+    assert!(site.alarms().is_empty(), "{:?}", site.alarms());
 }

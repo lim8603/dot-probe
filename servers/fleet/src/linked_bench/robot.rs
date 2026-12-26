@@ -39,7 +39,9 @@ use probe_fleet_interface_conduit::{
 };
 use probe_robot::alarm::codes;
 use probe_robot::types::{Pose, RobotVelocity, Waypoint};
-use probe_robot::{ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState};
+use probe_robot::{
+    ActiveAlarms, AlarmTable, RobotFaultState, RobotModeState, RobotRunState, StopCause,
+};
 use probe_robot_server::boot::{Boot, local_offset};
 use probe_robot_server::fleet_link::mqtt::changed;
 use probe_robot_server::fleet_link::{
@@ -115,6 +117,10 @@ pub(super) struct OurRobot {
 }
 
 /// The robot, its power on or off, and its side of the fleet's adapter.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is something a scene sets of the robot, apart from the others"
+)]
 pub(super) struct Body {
     id: Uuid,
     serial: &'static str,
@@ -156,6 +162,10 @@ pub(super) struct Body {
     /// How many cancels of the task it drives for it took.
     cancels_taken: usize,
     places_given: usize,
+    /// Someone stands in its protective field.
+    in_field: bool,
+    /// Its software is from before a fleet could let it out of a stop.
+    knows_no_release: bool,
     log: Arc<Log>,
 }
 
@@ -179,6 +189,18 @@ struct On {
     said: Option<(pb::RobotState, Instant)>,
     /// Handed to the disk, there with the next step.
     kept: Vec<u8>,
+}
+
+impl On {
+    /// Into an emergency stop: its path is gone.
+    fn stop(&mut self) {
+        self.drive = None;
+        self.duty.awaits_route = false;
+        self.duty.fault = RobotFaultState::EmergencyStop;
+        self.duty.run = RobotRunState::Idle;
+        self.duty.task = None;
+        self.duty.path = None;
+    }
 }
 
 /// The path it is on.
@@ -227,6 +249,8 @@ impl OurRobot {
             drives_on_when_cancelled: false,
             cancels_taken: 0,
             places_given: 0,
+            in_field: false,
+            knows_no_release: false,
             log: Arc::clone(log),
         };
         body.start(Duration::ZERO);
@@ -330,6 +354,36 @@ impl OurRobot {
     /// How many places it was given, taken or not.
     pub(super) fn places_given(&self) -> usize {
         self.body().places_given
+    }
+
+    /// Someone steps into its protective field, or out of it.
+    pub(super) fn has_someone_in_its_field(&self, there: bool) {
+        let mut body = self.body();
+        body.note(&format!("has someone in its field: {there}"));
+        body.in_field = there;
+    }
+
+    /// From now on it refuses to let go of a stop, as software does that does not know the
+    /// request.
+    pub(super) fn knows_no_release(&self) {
+        self.body().knows_no_release = true;
+    }
+
+    /// `cause` stops it, beside any stop software asked for.
+    pub(super) fn is_stopped_by(&self, cause: StopCause) {
+        let mut body = self.body();
+        body.note(&format!("is stopped by {cause:?}"));
+        body.stop();
+        body.on().duty.stopped_by = Some(cause);
+    }
+
+    /// A person resets it at its panel: nothing stops it any more.
+    pub(super) fn is_reset(&self) {
+        let mut body = self.body();
+        body.note("is reset at its panel");
+        let duty = &mut body.on().duty;
+        duty.stopped_by = None;
+        duty.fault = RobotFaultState::None;
     }
 
     /// What it would say of itself now, sent or not. Its power is on.
@@ -672,6 +726,9 @@ impl Body {
         if fault == Some(RobotFaultState::EmergencyStop) {
             alarms.raise(codes::ESTOP_REQUESTED);
         }
+        if self.in_field {
+            alarms.raise(codes::SAFETY_FIELD_SW_PROTECTIVE);
+        }
         alarms
     }
 
@@ -781,6 +838,10 @@ impl Body {
     pub(super) fn take_interrupt(&mut self, asked: &pb::InterruptRequest) -> pb::InterruptAck {
         self.note(&format!("is asked {:?} `{}`", asked.kind(), asked.task_id));
         self.places_given += usize::from(asked.kind() == pb::InterruptKind::SetPose);
+        if self.knows_no_release && asked.kind() == pb::InterruptKind::ReleaseStop {
+            let refused = "unknown interrupt kind".into();
+            return interrupt_ack(asked.request_id.clone(), Some(refused));
+        }
         let (pose, moving) = (self.pose, self.speed > 0.0);
         let on = self.on();
         let stance = Stance {
@@ -799,6 +860,10 @@ impl Body {
         interrupt_ack(asked.request_id.clone(), refused)
     }
 
+    fn stop(&mut self) {
+        self.on().stop();
+    }
+
     fn carry_out(&mut self, orders: Orders) {
         let speed = self.speed;
         let heeds = !self.drives_on_when_cancelled;
@@ -814,14 +879,7 @@ impl Body {
                         drive.stopping.get_or_insert(speed * speed / (2.0 * SLOWS));
                     }
                 }
-                RobotOrder::EmergencyStop => {
-                    on.drive = None;
-                    on.duty.awaits_route = false;
-                    on.duty.fault = RobotFaultState::EmergencyStop;
-                    on.duty.run = RobotRunState::Idle;
-                    on.duty.task = None;
-                    on.duty.path = None;
-                }
+                RobotOrder::EmergencyStop => on.stop(),
                 RobotOrder::ReleaseStop => {
                     on.duty.fault = RobotFaultState::None;
                     on.duty.held = true;
@@ -933,6 +991,7 @@ impl Body {
             (pose.x, pose.y) = step_by_hand((pose.x, pose.y), to);
         }
         let driven = (pose.x - self.pose.x).hypot(pose.y - self.pose.y);
+        let in_field = self.in_field;
         let on = self.on();
         let Some(drive) = &mut on.drive else {
             if driven_to.is_some() {
@@ -954,7 +1013,7 @@ impl Body {
         let may = match drive.stopping {
             _ if by_hand || on.duty.awaits_route => 0.0,
             Some(left) => left.min(SPEED * STEP.as_secs_f64()),
-            None if on.duty.held => 0.0,
+            None if on.duty.held || in_field => 0.0,
             None => top * STEP.as_secs_f64(),
         };
         let mut left = may;

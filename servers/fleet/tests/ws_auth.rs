@@ -106,6 +106,7 @@ fn frame_at(sim_time_ms: u64) -> Arc<str> {
         orders: vec![],
         zones: vec![],
         chargers: vec![],
+        estop: None,
         alarms: vec![],
     };
     serde_json::to_string(&update).expect("encode").into()

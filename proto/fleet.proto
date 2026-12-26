@@ -749,6 +749,15 @@ message ShutdownFleetRequest {
   probe.common.MessageEnvelope envelope = 1;
   string fleet_id = 2;
   StopMode mode = 3;
+  // Who asked, as an immediate stop is recorded with. Absent where no person did, and
+  // from a Solution that does not say.
+  Actor requested_by = 4;
+}
+
+// A person signed in to Solution.
+message Actor {
+  string sub = 1;   // user id
+  string role = 2;  // the role they acted with
 }
 
 message ShutdownFleetResponse {

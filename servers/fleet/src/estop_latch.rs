@@ -1,24 +1,23 @@
-//! The fleet's emergency stop latch.
+//! The emergency stops the fleet raised, of itself whole or of one robot, from when each was
+//! set until a person lets the robots go on.
 //!
-//! An emergency stop the fleet raises (one robot's stop broadcast to the whole
-//! fleet, or a solution's immediate stop) stays in force until a person releases
-//! it on purpose: a robot that missed the broadcast, joins later or was reset at
-//! the vehicle is stopped again, and nothing is dispatched or resumed while it
-//! stands. Releasing it here only ends the fleet's hold; each robot is still
-//! released at the vehicle, by its own rules. See ADR-088.
+//! A stop stays in force until an administrator releases it on purpose: a robot that missed
+//! it, joins later or was reset at the vehicle is stopped again. Releasing it lets the robots
+//! out of their emergency stop and moves none: they stand on, and nothing is dispatched to
+//! them, until an administrator resumes. Then each sets off when it finds it safe. One robot's
+//! stop holds that robot alone. See ADR-088 and ADR-015.
 //!
-//! The latch outlives a restart and a takeover by the standby: every engage and
-//! release is a row in the fleet database, and the last row is read back once the
-//! database is reached. A restore only ever engages, so a row lost or read late
-//! never releases a stop. Until the stored latch is read, the fleet does not know
-//! whether a stop stands, so it holds as if one did: nothing is dispatched or
-//! resumed. It sends no stop for it, though: an unread latch is not a stop.
+//! The stops outlive a restart and a takeover by the standby: each is a row in the fleet
+//! database, read back once the database is reached, with who set, released and resumed it
+//! and which robots have not been seen to go on yet. What is read back only adds stops, so a
+//! row read late never releases one. Until then the fleet does not know whether a stop
+//! stands, so it holds as if one did: nothing is dispatched or resumed. It sends no stop for
+//! it, though: an unread latch is not a stop.
 //!
-//! Neither wait is silent: a latch still unread past a grace, and an engage or
-//! release the database has not taken, each stand as a fleet alarm until they
-//! end (`FleetCore::judge_estop_latch`).
+//! Neither wait is silent: a latch still unread past a grace, and a change the database has
+//! not taken, each stand as a fleet alarm until they end (`FleetCore::judge_estop_latch`).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -27,13 +26,18 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-/// What engaged the latch.
+#[cfg(feature = "serve")]
+mod store;
+#[cfg(feature = "serve")]
+pub use store::{await_stored, spawn_keeper};
+
+/// Why a stop was set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LatchCause {
     /// A robot went into emergency stop and an earlier build stopped every robot
-    /// for it. Kept so such a latch reads back from the fleet database; a robot's
-    /// emergency stop no longer engages the latch.
+    /// for it. Kept so such a stop reads back from the fleet database; a robot's
+    /// emergency stop no longer stops the others.
     RobotEmergencyStop {
         /// The robot that stopped first.
         robot_id: Uuid,
@@ -43,97 +47,379 @@ pub enum LatchCause {
         /// The solution that stopped it.
         solution: String,
     },
+    /// A person stopped one robot from the fleet.
+    RobotStoppedByPerson,
     /// Read back from the fleet database with a cause this build cannot read.
     Unknown,
 }
 
-/// Who released the latch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Releaser {
+impl LatchCause {
+    /// The name it has in the frame and in the operations history.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::RobotEmergencyStop { .. } => "robot_emergency_stop",
+            Self::ImmediateStop { .. } => "immediate_stop",
+            Self::RobotStoppedByPerson => "robot_stopped_by_person",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Which robots a stop stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopScope {
+    Fleet,
+    Robot(Uuid),
+}
+
+impl StopScope {
+    #[must_use]
+    pub fn covers(self, robot: Uuid) -> bool {
+        match self {
+            Self::Fleet => true,
+            Self::Robot(one) => one == robot,
+        }
+    }
+
+    /// The name it has in the frame and in the operations history.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Fleet => "fleet",
+            Self::Robot(_) => "robot",
+        }
+    }
+
+    /// The one robot it stops; `None` where it stops all.
+    #[must_use]
+    pub const fn robot(self) -> Option<Uuid> {
+        match self {
+            Self::Fleet => None,
+            Self::Robot(robot) => Some(robot),
+        }
+    }
+}
+
+/// What kind of actor set a stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StopActorKind {
+    Person,
+    Robot,
+    Equipment,
+    /// Nobody said, or an earlier build kept the stop without it.
+    Unknown,
+}
+
+impl StopActorKind {
+    const ALL: [Self; 4] = [Self::Person, Self::Robot, Self::Equipment, Self::Unknown];
+
+    /// The name it has in the frame, the fleet database and the operations history.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Robot => "robot",
+            Self::Equipment => "equipment",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The kind `name` names; [`Unknown`](Self::Unknown) where it is none of these.
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        let mut all = Self::ALL.into_iter();
+        all.find(|kind| kind.name() == name)
+            .unwrap_or(Self::Unknown)
+    }
+}
+
+/// Who set a stop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedBy {
+    pub kind: StopActorKind,
+    /// User id of a person.
+    pub sub: Option<String>,
+    pub role: Option<String>,
+}
+
+impl StoppedBy {
+    #[must_use]
+    pub const fn unknown() -> Self {
+        Self {
+            kind: StopActorKind::Unknown,
+            sub: None,
+            role: None,
+        }
+    }
+}
+
+impl From<Person> for StoppedBy {
+    fn from(person: Person) -> Self {
+        Self {
+            kind: StopActorKind::Person,
+            sub: Some(person.sub),
+            role: Some(person.role),
+        }
+    }
+}
+
+/// A person who sets, releases or resumes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
     /// Token subject.
     pub sub: String,
     /// Token role.
     pub role: String,
 }
 
-/// The latch as it stands.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LatchState {
-    /// Whether the fleet holds its emergency stop.
-    pub engaged: bool,
-    /// What engaged it, while engaged.
-    pub cause: Option<LatchCause>,
-    /// Wall clock (Unix ms, UTC) of the engage, while engaged.
-    pub since_ms: Option<u64>,
-    /// Who released it last, while released.
-    pub released_by: Option<Releaser>,
-    /// Bumped by every engage and release made in this run; a restore leaves it,
-    /// so what was read back is not written again.
-    pub generation: u64,
+/// Who did something, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deed {
+    pub by: Person,
+    /// Wall clock, Unix ms, UTC.
+    pub at_ms: u64,
 }
 
-/// The release was refused: nothing is latched.
+/// One emergency stop, from when it was set until the robots are resumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stop {
+    pub id: Uuid,
+    pub scope: StopScope,
+    pub by: StoppedBy,
+    pub cause: LatchCause,
+    /// Wall clock, Unix ms, UTC.
+    pub since_ms: u64,
+    /// Who released it; `None` while it is in force.
+    pub released: Option<Deed>,
+    /// Its place among the stops this run knows of, from 1: the later the higher.
+    number: u64,
+}
+
+/// Where the fleet stands with one robot. Each holds the number of the last stop of it, which
+/// tells one stop from the next however quickly they follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// No stop of the fleet's is about it.
+    Clear,
+    /// A stop is in force on it.
+    Stopped(u64),
+    /// Its stops are released, and it stands until the fleet resumes.
+    Released(u64),
+    /// The fleet resumed it, and has not seen it free of the stop yet.
+    Resumed(u64),
+}
+
+impl Stage {
+    /// Whether nothing is to set the robot going: it is stopped, or waits for the resume.
+    #[must_use]
+    pub const fn holds(self) -> bool {
+        matches!(self, Self::Stopped(_) | Self::Released(_))
+    }
+}
+
+/// The stops as they stand.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LatchState {
+    /// The stops in force and those released that wait for the resume, oldest first.
+    pub stops: Vec<Stop>,
+    /// The last release.
+    pub released: Option<Deed>,
+    /// The last resume.
+    pub resumed: Option<Deed>,
+    /// The robots resumed and not seen free of the stop since, each with that stop's number.
+    owed: BTreeMap<Uuid, u64>,
+    /// The number of the last stop.
+    last: u64,
+}
+
+impl LatchState {
+    /// The stops in force.
+    pub fn in_force(&self) -> impl Iterator<Item = &Stop> {
+        self.stops.iter().filter(|stop| stop.released.is_none())
+    }
+
+    /// Whether a stop of the whole fleet is in force.
+    #[must_use]
+    pub fn fleet_stopped(&self) -> bool {
+        self.in_force().any(|stop| stop.scope == StopScope::Fleet)
+    }
+
+    /// Whether a released stop waits for the resume.
+    #[must_use]
+    pub fn awaits_resume(&self) -> bool {
+        self.stops.iter().any(|stop| stop.released.is_some())
+    }
+
+    /// Where the fleet stands with `robot`.
+    #[must_use]
+    pub fn stage_of(&self, robot: Uuid) -> Stage {
+        let covering = || self.stops.iter().filter(|stop| stop.scope.covers(robot));
+        let last = covering().map(|stop| stop.number).max();
+        match last {
+            Some(number) if covering().any(|stop| stop.released.is_none()) => {
+                Stage::Stopped(number)
+            }
+            Some(number) => Stage::Released(number),
+            None => self
+                .owed
+                .get(&robot)
+                .map_or(Stage::Clear, |number| Stage::Resumed(*number)),
+        }
+    }
+
+    /// The robots resumed and not seen free of the stop since.
+    pub fn owed(&self) -> impl Iterator<Item = Uuid> {
+        self.owed.keys().copied()
+    }
+
+    fn next_number(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+}
+
+/// No stop is in force, or not the one named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("no emergency stop is latched")]
 pub struct NotEngaged;
 
-/// The latch, shared by the fast path, every robot actor, the tick and the REST
+/// Why the fleet is not resumed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ResumeRefused {
+    #[error("an emergency stop is not released yet")]
+    NotReleased,
+    /// The stored stops are not read, so whether one is in force is not known.
+    #[error("the stored emergency stops are not read yet")]
+    Unread,
+    #[error("no released emergency stop waits to be resumed")]
+    NothingReleased,
+}
+
+/// A change to keep in the fleet database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LatchWrite {
+    Stopped(Stop),
+    Released {
+        stops: Vec<Uuid>,
+        by: Deed,
+    },
+    Resumed {
+        stops: Vec<Uuid>,
+        by: Deed,
+        /// The robots to be seen going on.
+        owed: Vec<Uuid>,
+    },
+    /// A resumed robot was seen free of the stop.
+    WentOn(Uuid),
+}
+
+/// What a person or a solution did, for the operations history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LatchAct {
+    Stopped(Stop),
+    /// The stop as it is released, with who released it.
+    Released(Stop),
+    Resumed(Person),
+}
+
+/// What the fleet database holds of the stops.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stored {
+    /// Not resumed yet, oldest first.
+    pub stops: Vec<StoredStop>,
+    /// The robots resumed and not seen free of the stop since.
+    pub owed: Vec<Uuid>,
+    pub released: Option<Deed>,
+    pub resumed: Option<Deed>,
+}
+
+/// One stop as the fleet database holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredStop {
+    pub id: Uuid,
+    pub scope: StopScope,
+    pub by: StoppedBy,
+    pub cause: LatchCause,
+    pub since_ms: u64,
+    pub released: Option<Deed>,
+}
+
+/// The stops, shared by the fast path, every robot actor, the tick and the REST
 /// surface.
 #[derive(Debug)]
 pub struct EstopLatch {
-    /// Read on every actor poll; mirrors `state.engaged`.
-    engaged: AtomicBool,
-    /// The stored latch is read, or there is none to read.
+    /// The stored stops are read, or there are none to read.
     read: AtomicBool,
-    /// Monotonic time the fleet began waiting for the stored latch, while it
+    /// Monotonic time the fleet began waiting for the stored stops, while it
     /// waits.
     unread_since: Mutex<Option<Instant>>,
-    /// The last write of an engage or release failed and none has gone in
-    /// since: a restart now would not see it.
+    /// The last write of a change failed and none has gone in since: a restart
+    /// now would not see it.
     not_kept: AtomicBool,
     state: Mutex<LatchState>,
-    /// Every engage and release of this run not kept yet, oldest first: each one
-    /// is a row of its own, so a release made while the database was away is
-    /// not lost under the engage that followed it.
-    unkept: Mutex<VecDeque<LatchState>>,
+    /// The robots of the fleet: whom a stop of the whole fleet stops.
+    robots: Mutex<BTreeSet<Uuid>>,
+    /// Every change of this run not kept yet, oldest first, each with its number:
+    /// a release made while the database was away is not lost under the stop that
+    /// followed it.
+    unkept: Mutex<VecDeque<(u64, LatchWrite)>>,
+    /// What was done and is not in the operations history yet, oldest first.
+    acts: Mutex<Vec<LatchAct>>,
+    /// The number of the last change of this run.
     changed: watch::Sender<u64>,
 }
 
 impl Default for EstopLatch {
     fn default() -> Self {
         Self {
-            engaged: AtomicBool::new(false),
             read: AtomicBool::new(true),
             unread_since: Mutex::new(None),
             not_kept: AtomicBool::new(false),
-            state: Mutex::new(LatchState::default()),
-            unkept: Mutex::new(VecDeque::new()),
+            state: Mutex::default(),
+            robots: Mutex::default(),
+            unkept: Mutex::default(),
+            acts: Mutex::default(),
             changed: watch::channel(0).0,
         }
     }
 }
 
 impl EstopLatch {
-    /// Whether the fleet holds its emergency stop.
+    /// Whether a stop is in force, on the fleet or on one robot.
     #[must_use]
     pub fn is_engaged(&self) -> bool {
-        self.engaged.load(Ordering::Acquire)
+        self.lock().in_force().next().is_some()
     }
 
-    /// Whether dispatch and resume wait: the latch is engaged, or the stored one
-    /// is not read yet.
+    /// Whether dispatch and resume wait for the whole fleet: a stop of all of it is
+    /// in force or waits for the resume, or the stored ones are not read yet.
     #[must_use]
     pub fn holds(&self) -> bool {
-        self.is_engaged() || !self.read.load(Ordering::Acquire)
+        let all = |stop: &Stop| stop.scope == StopScope::Fleet;
+        self.is_unread() || self.lock().stops.iter().any(all)
     }
 
-    /// Whether a stored latch is still to be read.
+    /// Whether dispatch and resume wait for `robot`.
+    #[must_use]
+    pub fn holds_robot(&self, robot: Uuid) -> bool {
+        self.is_unread() || self.stage_of(robot).holds()
+    }
+
+    /// See [`LatchState::stage_of`].
+    #[must_use]
+    pub fn stage_of(&self, robot: Uuid) -> Stage {
+        self.lock().stage_of(robot)
+    }
+
+    /// Whether stored stops are still to be read.
     #[must_use]
     pub fn is_unread(&self) -> bool {
         !self.read.load(Ordering::Acquire)
     }
 
-    /// How long the fleet has waited for the stored latch, while it waits.
+    /// How long the fleet has waited for the stored stops, while it waits.
     #[must_use]
     pub fn unread_for(&self) -> Option<Duration> {
         if !self.is_unread() {
@@ -142,117 +428,207 @@ impl EstopLatch {
         lock(&self.unread_since).map(crate::clock::since)
     }
 
-    /// Whether an engage or release is not in the fleet database because its
-    /// last write failed.
+    /// Whether a change is not in the fleet database because its last write failed.
     #[must_use]
     pub fn is_not_kept(&self) -> bool {
         self.not_kept.load(Ordering::Acquire)
     }
 
-    /// Marks a stored latch as still to be read. Called before the fleet starts
+    /// Marks stored stops as still to be read. Called before the fleet starts
     /// work, so its first tick already holds.
     pub fn await_stored(&self) {
         lock(&self.unread_since).get_or_insert_with(crate::clock::now);
         self.read.store(false, Ordering::Release);
     }
 
-    /// The latch as it stands.
+    /// The stops as they stand.
     #[must_use]
     pub fn state(&self) -> LatchState {
         self.lock().clone()
     }
 
-    /// Engages the latch. Returns whether it was released before; an engaged
-    /// latch keeps its first cause.
-    pub fn engage(&self, cause: LatchCause) -> bool {
-        let mut state = self.lock();
-        if state.engaged {
-            return false;
-        }
-        state.engaged = true;
-        state.cause = Some(cause);
-        state.since_ms = Some(now_ms());
-        state.released_by = None;
-        state.generation += 1;
-        self.engaged.store(true, Ordering::Release);
-        self.keep(&state);
-        true
+    /// Notes that `robot` is one of the fleet's.
+    pub fn add_robot(&self, robot: Uuid) {
+        lock(&self.robots).insert(robot);
     }
 
-    /// Releases the latch on a person's explicit act.
+    /// Whether `robot` is one of the fleet's.
+    #[must_use]
+    pub fn has_robot(&self, robot: Uuid) -> bool {
+        lock(&self.robots).contains(&robot)
+    }
+
+    /// Sets a stop, and returns its id and whether it is new: one of the same scope in
+    /// force already stands as it is, with its first cause.
+    pub fn stop(&self, scope: StopScope, cause: LatchCause, by: StoppedBy) -> (Uuid, bool) {
+        let mut state = self.lock();
+        let same = state.in_force().find(|stop| stop.scope == scope);
+        if let Some(stop) = same {
+            return (stop.id, false);
+        }
+        let stop = Stop {
+            id: Uuid::new_v4(),
+            scope,
+            by,
+            cause,
+            since_ms: now_ms(),
+            released: None,
+            number: state.next_number(),
+        };
+        let id = stop.id;
+        state.owed.retain(|robot, _| !scope.covers(*robot));
+        state.stops.push(stop.clone());
+        lock(&self.acts).push(LatchAct::Stopped(stop.clone()));
+        self.keep(LatchWrite::Stopped(stop));
+        (id, true)
+    }
+
+    /// Releases the stop `id`, or every one in force where none is named, on a person's
+    /// explicit act. Nobody moves for it.
     ///
     /// # Errors
-    /// [`NotEngaged`] when nothing is latched.
-    pub fn release(&self, by: Releaser) -> Result<(), NotEngaged> {
+    /// [`NotEngaged`] when none such is in force.
+    pub fn release(&self, id: Option<Uuid>, by: Person) -> Result<(), NotEngaged> {
         let mut state = self.lock();
-        if !state.engaged {
+        let deed = Deed {
+            by,
+            at_ms: now_ms(),
+        };
+        let mut stops = Vec::new();
+        for stop in &mut state.stops {
+            if stop.released.is_none() && id.is_none_or(|id| id == stop.id) {
+                stop.released = Some(deed.clone());
+                stops.push(stop.id);
+                lock(&self.acts).push(LatchAct::Released(stop.clone()));
+            }
+        }
+        if stops.is_empty() {
             return Err(NotEngaged);
         }
-        state.engaged = false;
-        state.cause = None;
-        state.since_ms = None;
-        state.released_by = Some(by);
-        state.generation += 1;
-        self.engaged.store(false, Ordering::Release);
-        self.keep(&state);
+        state.released = Some(deed.clone());
+        self.keep(LatchWrite::Released { stops, by: deed });
         Ok(())
     }
 
-    /// Applies the latch read back from the fleet database. Only engages: a latch
-    /// engaged in this run stays as it is, and one released in this run after a
-    /// stored engage was a person's act this run already recorded.
-    pub fn restore(&self, cause: LatchCause, since_ms: u64) {
+    /// Lets the robots of every released stop go on, on a person's explicit act.
+    ///
+    /// # Errors
+    /// Why not: see [`ResumeRefused`].
+    pub fn resume(&self, by: Person) -> Result<(), ResumeRefused> {
         let mut state = self.lock();
-        if state.engaged || state.generation > 0 {
-            return;
+        if self.is_unread() {
+            return Err(ResumeRefused::Unread);
         }
-        state.engaged = true;
-        state.cause = Some(cause);
-        state.since_ms = Some(since_ms);
-        self.engaged.store(true, Ordering::Release);
+        if state.in_force().next().is_some() {
+            return Err(ResumeRefused::NotReleased);
+        }
+        if state.stops.is_empty() {
+            return Err(ResumeRefused::NothingReleased);
+        }
+        let robots = lock(&self.robots).clone();
+        let mut owed = Vec::new();
+        for robot in robots {
+            if let Stage::Released(number) = state.stage_of(robot) {
+                state.owed.insert(robot, number);
+                owed.push(robot);
+            }
+        }
+        let stops = state.stops.drain(..).map(|stop| stop.id).collect();
+        let deed = Deed {
+            by,
+            at_ms: now_ms(),
+        };
+        state.resumed = Some(deed.clone());
+        lock(&self.acts).push(LatchAct::Resumed(deed.by.clone()));
+        self.keep(LatchWrite::Resumed {
+            stops,
+            by: deed,
+            owed,
+        });
+        Ok(())
     }
 
-    /// The stored latch is read: applied by [`restore`](Self::restore) when it
-    /// was engaged. Dispatch no longer waits on it.
+    /// Notes that `robot`, resumed from the stop `number`, was seen free of it: another it
+    /// reports from now on is not the fleet's.
+    pub fn went_on(&self, robot: Uuid, number: u64) {
+        let mut state = self.lock();
+        if state.stage_of(robot) == Stage::Resumed(number) {
+            state.owed.remove(&robot);
+            self.keep(LatchWrite::WentOn(robot));
+        }
+    }
+
+    /// Adds what the fleet database holds. It takes nothing back: a stop set or released in
+    /// this run stays as it is.
+    pub fn restore(&self, stored: Stored) {
+        let mut state = self.lock();
+        let mut earlier = Vec::new();
+        for stop in stored.stops {
+            if state.stops.iter().any(|known| known.id == stop.id) {
+                continue;
+            }
+            let number = state.next_number();
+            earlier.push(Stop {
+                id: stop.id,
+                scope: stop.scope,
+                by: stop.by,
+                cause: stop.cause,
+                since_ms: stop.since_ms,
+                released: stop.released,
+                number,
+            });
+        }
+        earlier.append(&mut state.stops);
+        state.stops = earlier;
+        for robot in stored.owed {
+            let number = state.next_number();
+            state.owed.entry(robot).or_insert(number);
+        }
+        state.released = state.released.take().or(stored.released);
+        state.resumed = state.resumed.take().or(stored.resumed);
+    }
+
+    /// The stored stops are read: applied by [`restore`](Self::restore). Dispatch no
+    /// longer waits on them.
     pub fn mark_read(&self) {
         self.read.store(true, Ordering::Release);
         *lock(&self.unread_since) = None;
     }
 
-    /// Records whether the last write of an engage or release went in.
+    /// Records whether the last write of a change went in.
     pub fn note_saved(&self, saved: bool) {
         self.not_kept.store(!saved, Ordering::Release);
     }
 
-    /// Ticks once per engage and release, for the writer that keeps them.
+    /// Ticks once per change: for the writer that keeps them, and for the robots' actors.
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }
 
-    /// The oldest engage or release not kept yet.
+    /// The oldest change not kept yet, with its number.
     #[must_use]
-    pub fn next_unkept(&self) -> Option<LatchState> {
-        self.unkept_lock().front().cloned()
+    pub fn next_unkept(&self) -> Option<(u64, LatchWrite)> {
+        lock(&self.unkept).front().cloned()
     }
 
-    /// The oldest engage or release not kept yet is kept now.
-    pub fn kept(&self, generation: u64) {
-        let mut unkept = self.unkept_lock();
-        if unkept.front().is_some_and(|s| s.generation == generation) {
-            unkept.pop_front();
-        }
+    /// The oldest change not kept yet, numbered `number`, is kept now.
+    pub fn kept(&self, number: u64) {
+        lock(&self.unkept).pop_front_if(|(oldest, _)| *oldest == number);
     }
 
-    /// Queues `state` for the writer, under the state lock so the queue keeps
-    /// the order of the transitions.
-    fn keep(&self, state: &LatchState) {
-        self.unkept_lock().push_back(state.clone());
-        self.changed.send_replace(state.generation);
+    /// Hands over what was done since the last call, for the operations history.
+    #[must_use]
+    pub fn take_acts(&self) -> Vec<LatchAct> {
+        std::mem::take(&mut lock(&self.acts))
     }
 
-    fn unkept_lock(&self) -> std::sync::MutexGuard<'_, VecDeque<LatchState>> {
-        lock(&self.unkept)
+    /// Queues `write` for the writer. Called under the state lock, so the queue keeps
+    /// the order of the changes.
+    fn keep(&self, write: LatchWrite) {
+        let number = *self.changed.borrow() + 1;
+        lock(&self.unkept).push_back((number, write));
+        self.changed.send_replace(number);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LatchState> {
@@ -267,270 +643,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-#[cfg(feature = "serve")]
-pub use store::{await_stored, spawn_keeper};
-
-#[cfg(feature = "serve")]
-mod store {
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    use tokio::sync::watch;
-
-    use super::{EstopLatch, LatchCause, LatchState};
-    use crate::ledger::{Intake, Ledger};
-
-    /// Marks `latch` unread when `intake` has a database to read it from. Called
-    /// before the fleet starts work, so no tick runs on a latch it has not read.
-    pub fn await_stored(intake: &Intake, latch: &EstopLatch) {
-        if matches!(intake, Intake::Ledger(_) | Intake::Connecting(_)) {
-            latch.await_stored();
-        }
-    }
-
-    /// How long a read or write that failed waits before trying again.
-    const RETRY: Duration = Duration::from_secs(5);
-
-    /// Once the fleet database is reached: reads the stored latch back, then
-    /// writes every engage and release this run makes, retrying until each is
-    /// kept. A fleet without a database holds the latch for this run only.
-    pub fn spawn_keeper(intake: &Intake, latch: Arc<EstopLatch>) {
-        let mut reached = match intake {
-            Intake::Ledger(ledger) => watch::channel(Some(ledger.clone())).1,
-            Intake::Connecting(reached) => reached.clone(),
-            Intake::Volatile | Intake::Unavailable => return,
-        };
-        tokio::spawn(async move {
-            let held = reached.borrow().clone();
-            let ledger = match held {
-                Some(ledger) => ledger,
-                None => match reached.wait_for(Option::is_some).await {
-                    Ok(ready) => match ready.clone() {
-                        Some(ledger) => ledger,
-                        None => return,
-                    },
-                    Err(_) => return,
-                },
-            };
-            let mut changes = latch.subscribe();
-            loop {
-                match load(&ledger).await {
-                    Ok(stored) => {
-                        if let Some((cause, since_ms)) = stored {
-                            latch.restore(cause, since_ms);
-                        }
-                        latch.mark_read();
-                        break;
-                    }
-                    Err(e) => {
-                        tracing::warn!("emergency stop latch unread ({e}); trying again");
-                        tokio::time::sleep(RETRY).await;
-                    }
-                }
-            }
-            loop {
-                while let Some(state) = latch.next_unkept() {
-                    if let Err(e) = save(&ledger, &state).await {
-                        tracing::error!(
-                            "emergency stop latch not kept ({e}); a restart would not see it yet"
-                        );
-                        latch.note_saved(false);
-                        tokio::time::sleep(RETRY).await;
-                        continue;
-                    }
-                    latch.note_saved(true);
-                    latch.kept(state.generation);
-                }
-                if changes.changed().await.is_err() {
-                    return;
-                }
-            }
-        });
-    }
-
-    /// The last stored latch, when it is engaged: its cause and engage time.
-    async fn load(ledger: &Ledger) -> Result<Option<(LatchCause, u64)>, sqlx::Error> {
-        let row: Option<(bool, Option<serde_json::Value>, i64)> = sqlx::query_as(
-            "SELECT engaged, cause, (extract(epoch FROM at) * 1000)::bigint
-             FROM ledger.estop_latch ORDER BY id DESC LIMIT 1",
-        )
-        .fetch_optional(ledger.pool())
-        .await?;
-        Ok(row.and_then(|(engaged, cause, at_ms)| {
-            engaged.then(|| {
-                let cause = cause
-                    .and_then(|c| serde_json::from_value(c).ok())
-                    .unwrap_or(LatchCause::Unknown);
-                (cause, u64::try_from(at_ms).unwrap_or(0))
-            })
-        }))
-    }
-
-    async fn save(ledger: &Ledger, state: &LatchState) -> Result<(), sqlx::Error> {
-        let cause = state
-            .cause
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()
-            .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
-        let by = state.released_by.as_ref();
-        sqlx::query(
-            "INSERT INTO ledger.estop_latch (engaged, cause, actor_sub, actor_role)
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(state.engaged)
-        .bind(cause)
-        .bind(by.map(|b| b.sub.as_str()))
-        .bind(by.map(|b| b.role.as_str()))
-        .execute(ledger.pool())
-        .await?;
-        Ok(())
-    }
+    u64::try_from(crate::clock::wall_ms()).unwrap_or(0)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An unread latch holds without being engaged; read, it holds only if what
-    /// was stored was engaged.
-    #[test]
-    fn an_unread_latch_holds_until_read() {
-        let latch = EstopLatch::default();
-        assert!(!latch.holds(), "nothing stored to read");
-        latch.await_stored();
-        assert!(latch.holds() && !latch.is_engaged());
-        latch.mark_read();
-        assert!(!latch.holds());
-
-        let stored = EstopLatch::default();
-        stored.await_stored();
-        stored.restore(LatchCause::Unknown, 1);
-        stored.mark_read();
-        assert!(stored.holds() && stored.is_engaged());
-    }
-
-    /// The wait for the stored latch is timed from the first call to wait for
-    /// it, and ends with the read.
-    #[test]
-    fn an_unread_latch_counts_how_long_it_waited() {
-        let latch = EstopLatch::default();
-        assert_eq!(latch.unread_for(), None);
-        latch.await_stored();
-        let first = latch.unread_for().expect("waiting");
-        std::thread::sleep(Duration::from_millis(5));
-        latch.await_stored();
-        assert!(latch.unread_for().expect("still waiting") > first);
-        latch.mark_read();
-        assert_eq!(latch.unread_for(), None);
-    }
-
-    /// A failed write stands until a write goes in.
-    #[test]
-    fn a_failed_write_stands_until_one_goes_in() {
-        let latch = EstopLatch::default();
-        assert!(!latch.is_not_kept());
-        latch.note_saved(false);
-        assert!(latch.is_not_kept());
-        latch.note_saved(true);
-        assert!(!latch.is_not_kept());
-    }
-
-    /// Every engage and release waits to be kept on its own, in order, however
-    /// many come before the writer gets to them.
-    #[test]
-    fn every_transition_is_kept_in_order() {
-        let latch = EstopLatch::default();
-        latch.engage(LatchCause::Unknown);
-        latch.release(admin()).unwrap();
-        latch.engage(LatchCause::ImmediateStop {
-            solution: "B".into(),
-        });
-        let mut kept = Vec::new();
-        while let Some(state) = latch.next_unkept() {
-            kept.push((state.engaged, state.released_by.map(|b| b.sub)));
-            latch.kept(state.generation);
-        }
-        assert_eq!(
-            kept,
-            vec![(true, None), (false, Some("u1".into())), (true, None)]
-        );
-        assert_eq!(latch.next_unkept(), None);
-    }
-
-    /// Keeping a generation that is not the oldest unkept leaves the queue.
-    #[test]
-    fn keeping_out_of_order_changes_nothing() {
-        let latch = EstopLatch::default();
-        latch.engage(LatchCause::Unknown);
-        latch.release(admin()).unwrap();
-        latch.kept(2);
-        assert_eq!(latch.next_unkept().map(|s| s.generation), Some(1));
-    }
-
-    fn admin() -> Releaser {
-        Releaser {
-            sub: "u1".into(),
-            role: "administrator".into(),
-        }
-    }
-
-    #[test]
-    fn an_engaged_latch_keeps_its_first_cause_until_a_person_releases_it() {
-        let latch = EstopLatch::default();
-        let first = LatchCause::RobotEmergencyStop {
-            robot_id: Uuid::new_v4(),
-        };
-        assert!(latch.engage(first.clone()));
-        assert!(!latch.engage(LatchCause::ImmediateStop {
-            solution: "s1".into()
-        }));
-        assert!(latch.is_engaged());
-        assert_eq!(latch.state().cause, Some(first));
-
-        latch.release(admin()).expect("engaged");
-        assert!(!latch.is_engaged());
-        assert_eq!(latch.state().released_by, Some(admin()));
-        assert_eq!(latch.release(admin()), Err(NotEngaged));
-    }
-
-    #[test]
-    fn every_engage_and_release_is_a_change_to_keep() {
-        let latch = EstopLatch::default();
-        let changes = latch.subscribe();
-        latch.engage(LatchCause::Unknown);
-        assert_eq!(*changes.borrow(), 1);
-        latch.engage(LatchCause::Unknown);
-        assert_eq!(*changes.borrow(), 1, "no change while engaged");
-        latch.release(admin()).expect("engaged");
-        assert_eq!(*changes.borrow(), 2);
-    }
-
-    #[test]
-    fn a_restore_only_engages_and_is_not_written_again() {
-        let latch = EstopLatch::default();
-        latch.restore(LatchCause::Unknown, 7);
-        assert!(latch.is_engaged());
-        assert_eq!(latch.state().since_ms, Some(7));
-        assert_eq!(latch.state().generation, 0, "nothing new to write");
-
-        // Released in this run: a stored engage read late does not undo it.
-        latch.release(admin()).expect("engaged");
-        latch.restore(LatchCause::Unknown, 7);
-        assert!(!latch.is_engaged());
-
-        // Engaged in this run: the stored cause does not replace it.
-        let fresh = EstopLatch::default();
-        let cause = LatchCause::ImmediateStop {
-            solution: "s1".into(),
-        };
-        fresh.engage(cause.clone());
-        fresh.restore(LatchCause::Unknown, 7);
-        assert_eq!(fresh.state().cause, Some(cause));
-    }
-}
+mod tests;

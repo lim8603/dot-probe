@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use probe_fleet_interface::state::RobotFaultState;
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::{ConduitHub, MqttConduitRobot, pb};
+use probe_fleet_server::estop_latch::{LatchCause, Person, StopScope};
+use probe_fleet_server::estop_live::EstopPhase;
 use probe_fleet_server::persist::FleetPersistSnapshot;
 use probe_fleet_server::runtime::DEFAULT_POLL_DT_MS;
 use probe_fleet_server::{FleetRuntime, RobotSession, TaskId};
@@ -114,7 +116,7 @@ async fn a_cancelled_conduit_robots_task_is_dropped_and_another_robots_stop_stop
         RobotFaultState::EmergencyStop,
         "one robot's emergency stop stopped another"
     );
-    assert!(!rt.estop_latch().state().engaged);
+    assert!(!rt.estop_latch().is_engaged());
 
     rt.shutdown().await;
 }
@@ -142,7 +144,7 @@ async fn an_emergency_stop_does_not_wait_for_a_robot_slow_to_answer_its_dispatch
 
     // The solution's immediate stop stops the fleet.
     let pressed = Instant::now();
-    rt.stop_for_solution("sol-1", true).await;
+    rt.stop_for_solution("sol-1", true, None).await;
     let reached = drive_until(&mut rt, 50, |_| *interrupts.borrow() > 0).await;
     assert!(reached, "the emergency stop never reached the slow robot");
     assert!(
@@ -476,7 +478,7 @@ async fn a_held_conduit_robot_pauses_drops_its_cancelled_task_and_runs_on_past_a
             "one robot's emergency stop stopped another"
         );
     }
-    assert!(!rt.estop_latch().state().engaged);
+    assert!(!rt.estop_latch().is_engaged());
 
     rt.shutdown().await;
 }
@@ -537,4 +539,57 @@ async fn robots_driving_through_a_fleet_restart_are_not_let_into_one_zone() {
     );
 
     after.shutdown().await;
+}
+
+/// The fleet stops one of its robots, releases it and resumes, over the broker: the robot
+/// lets go of the stop and stands held until the resume, takes no work meanwhile, and the
+/// other robot is told nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_conduit_robot_is_stopped_released_and_resumed_from_the_fleet() {
+    let (port, hub) = start_broker();
+    let mut rt = line_runtime();
+    let (robot, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut told_other = None;
+    attach(&mut rt, &hub, port, robot, |r| r).await;
+    attach(&mut rt, &hub, port, other, |r| {
+        let r = r.at_pose(20.0, 0.0, 0.0);
+        told_other = Some(r.interrupt_counter());
+        r
+    })
+    .await;
+    let both = |rt: &FleetRuntime| {
+        let ready = |id| snapshot(rt, id).is_available();
+        ready(robot) && ready(other)
+    };
+    assert!(drive_until(&mut rt, 50, both).await);
+    let person = || Person {
+        sub: "u-1".to_owned(),
+        role: "Administrator".to_owned(),
+    };
+    let latch = rt.estop_latch();
+    let scope = StopScope::Robot(robot);
+    latch.stop(scope, LatchCause::RobotStoppedByPerson, person().into());
+    let stopped = |rt: &FleetRuntime| snapshot(rt, robot).fault == RobotFaultState::EmergencyStop;
+    assert!(drive_until(&mut rt, 50, stopped).await);
+    assert!(snapshot(&rt, other).is_available());
+
+    latch.release(None, person()).unwrap();
+    let held = |rt: &FleetRuntime| {
+        let robot = snapshot(rt, robot);
+        robot.paused && robot.fault == RobotFaultState::None
+    };
+    assert!(drive_until(&mut rt, 50, held).await);
+    // Past the pace a robot that holds a pause the fleet does not is resumed at.
+    drive_until(&mut rt, 60, |_| false).await;
+    assert!(held(&rt), "nothing lets it go before the resume");
+    assert_eq!(*told_other.unwrap().borrow(), 0);
+
+    latch.resume(person()).unwrap();
+    let goes_on = |rt: &FleetRuntime| {
+        let live = rt.estop_live().expect("the stops are read");
+        !snapshot(rt, robot).paused && live.phase == EstopPhase::None
+    };
+    assert!(drive_until(&mut rt, 100, goes_on).await);
+
+    rt.shutdown().await;
 }

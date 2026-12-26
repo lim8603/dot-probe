@@ -143,6 +143,8 @@ pub fn runs_as_simulation(lifecycle: &str) -> bool {
 /// The stop is read first, with its `version`: whatever this comes to settles
 /// that stop only (see [`settle_asked`]).
 ///
+/// `by` is the person who asked, `None` where the Solution asks again of itself.
+///
 /// # Errors
 /// The step that did not go through; the fleet is not asked when ① fails.
 pub async fn ask(
@@ -150,6 +152,7 @@ pub async fn ask(
     id: Uuid,
     simulation: bool,
     immediate: bool,
+    by: Option<probe_proto::fleet::Actor>,
 ) -> Result<StopAsked, StopAskError> {
     let Some(stop_version) = stopping_version(pool, id)
         .await
@@ -167,7 +170,7 @@ pub async fn ask(
             }
             Ok(())
         },
-        || crate::fleet_client::shutdown_fleet(pool, id, immediate),
+        || crate::fleet_client::shutdown_fleet(pool, id, immediate, by),
     )
     .await?;
     Ok(answer.map_or(StopAsked::Unasked { stop_version }, StopAsked::Answered))
@@ -205,7 +208,7 @@ pub async fn reconcile(pool: &PgPool) {
             }
         };
     for (id, lifecycle) in stopping {
-        match ask(pool, id, runs_as_simulation(&lifecycle), false).await {
+        match ask(pool, id, runs_as_simulation(&lifecycle), false, None).await {
             Ok(asked) => {
                 let _ = settle_asked(pool, id, &asked).await;
             }

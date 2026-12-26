@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/robots/{id}/estop` stops one robot, `/estop/release` releases an emergency stop and `/estop/resume` lets the robots go on (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -941,11 +941,31 @@
     "/estop/release": {
       "post": {
         "tags": [],
-        "summary": "`POST /estop/release` — ends the fleet's hold on its emergency stop.\nAdministrator.",
+        "summary": "`POST /estop/release` — releases one emergency stop, or every one where the body names\nnone (an empty body too). Its robots let go of it and stand on: nobody moves, and nothing\nis dispatched to them, before `POST /estop/resume`. One that something else keeps stopped\nstays stopped, and the frame's `estop.standing` says why. Administrator. See ADR-088.",
         "operationId": "estop_release_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseEstop"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "Released: dispatch resumes once each robot is released at the vehicle"
+            "description": "Released. The robots stand until the resume."
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing, invalid, or non-access bearer token",
@@ -968,7 +988,59 @@
             }
           },
           "409": {
-            "description": "No emergency stop is latched",
+            "description": "No emergency stop is in force, or not the one named",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/estop/resume": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /estop/resume` — lets the robots of every released emergency stop go on. Each sets\noff when it finds it safe; one a person has, paused or stopped at the robot goes on once\nthat is over, and `estop.standing` says so. Administrator. See ADR-088.",
+        "operationId": "estop_resume_doc",
+        "responses": {
+          "200": {
+            "description": "Resumed"
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The role is below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An emergency stop is still in force, or none was released",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The stored emergency stops are not read yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -2036,6 +2108,57 @@
           },
           "503": {
             "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/robots/{id}/estop": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /robots/{id}/estop` — stops one robot at once, until it is released and resumed; the\nothers go on. A robot not heard is stopped once it is. Asked again, it answers the stop\nalready in force on it. Any access token. See ADR-088.",
+        "operationId": "stop_robot_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The robot's fleet id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stop in force on the robot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RobotStopped"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such robot in this fleet",
             "content": {
               "application/json": {
                 "schema": {
@@ -3447,6 +3570,157 @@
           }
         }
       },
+      "EstopActor": {
+        "type": "object",
+        "description": "Who set a stop.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/StopActorKind"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sub": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "User id of a person."
+          }
+        }
+      },
+      "EstopLive": {
+        "type": "object",
+        "description": "The fleet's emergency stops.",
+        "required": [
+          "phase",
+          "stops",
+          "standing"
+        ],
+        "properties": {
+          "phase": {
+            "$ref": "#/components/schemas/EstopPhase"
+          },
+          "released_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "User id of who made the last release."
+          },
+          "released_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "resumed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "User id of who made the last resume."
+          },
+          "resumed_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "standing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EstopStanding"
+            },
+            "description": "The robots of released stops that do not stand for the resume alone, or after it have\nnot gone on. Empty in the phase `none`, though a robot a person has to go to may\nstill stand: its own alarm says so."
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EstopStop"
+            },
+            "description": "The stops in force, oldest first."
+          }
+        }
+      },
+      "EstopPhase": {
+        "type": "string",
+        "description": "Where the fleet's emergency stops stand.",
+        "enum": [
+          "none",
+          "engaged",
+          "released",
+          "resuming"
+        ]
+      },
+      "EstopStanding": {
+        "type": "object",
+        "description": "A robot that still stands, and why.",
+        "required": [
+          "robot_id",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/StandReason"
+          },
+          "robot_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EstopStop": {
+        "type": "object",
+        "description": "One emergency stop in force.",
+        "required": [
+          "id",
+          "scope",
+          "by",
+          "cause",
+          "since_ms"
+        ],
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/EstopActor"
+          },
+          "cause": {
+            "type": "string",
+            "description": "`immediate_stop` (a solution stopped the fleet), `robot_stopped_by_person`,\n`robot_emergency_stop` (kept by an earlier build) or `unknown`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "What `POST /estop/release` names it by."
+          },
+          "robot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "scope": {
+            "type": "string",
+            "description": "`fleet`, or `robot` with `robot_id`."
+          },
+          "since_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "EventCategory": {
         "type": "string",
         "description": "Which timeline lane an event belongs to — the console's filter chips\n(all, order, mission, robot, alarm).",
@@ -3604,7 +3878,7 @@
           },
           "estop_latched": {
             "type": "boolean",
-            "description": "The fleet holds its emergency stop: nothing is dispatched or resumed and\na robot reporting no emergency stop is sent one again, until an\nadministrator releases it (`POST /estop/release`). Each robot is still\nreleased at the vehicle."
+            "description": "An emergency stop of the whole fleet is in force: nothing is dispatched or\nresumed and a robot reporting no emergency stop is sent one again, until an\nadministrator releases it (`POST /estop/release`). Nobody moves before the\nresume that follows (`POST /estop/resume`): the frame's `estop` says how far\nthat is."
           },
           "handover_overdue": {
             "type": "boolean",
@@ -3681,6 +3955,17 @@
               "$ref": "#/components/schemas/ChargerLive"
             },
             "description": "Registered charge stations. Empty when the runner has none."
+          },
+          "estop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EstopLive",
+                "description": "The fleet's emergency stops, and who still stands of them (ADR-088). `None` while the\nstored ones are not read (`fleet_estop_latch_unread`), and on rewind frames recorded\nbefore this field existed."
+              }
+            ]
           },
           "events": {
             "type": "array",
@@ -4180,6 +4465,9 @@
           "fleet.starting",
           "fleet.stopping",
           "fleet.no_estop_latched",
+          "fleet.estop_not_released",
+          "fleet.no_estop_released",
+          "fleet.estop_unread",
           "fleet.mission_not_held",
           "fleet.mission_not_resumable",
           "fleet.mission_not_redirectable",
@@ -4903,6 +5191,20 @@
           }
         }
       },
+      "ReleaseEstop": {
+        "type": "object",
+        "description": "`POST /estop/release` body. An empty body releases every stop.",
+        "properties": {
+          "stop_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The stop to release; every one in force where it is left out."
+          }
+        }
+      },
       "Restart": {
         "type": "object",
         "description": "`restart`: what a fleet does as it comes back up. Read at boot, before any\nhandover, so the fleet goes by the policy its last handover applied.",
@@ -5602,6 +5904,19 @@
           "Starting"
         ]
       },
+      "RobotStopped": {
+        "type": "object",
+        "description": "Answer to `POST /robots/{id}/estop`: the stop in force on the robot from now on.",
+        "required": [
+          "stop_id"
+        ],
+        "properties": {
+          "stop_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "RouteCostBody": {
         "type": "object",
         "description": "How routes are costed, as the deployment set it (`FLEET_ROUTE_BY`,\n`FLEET_PIVOT_*`, `FLEET_STEER_*`, `FLEET_BUSY_*`).",
@@ -5723,6 +6038,22 @@
           "on"
         ]
       },
+      "StandReason": {
+        "type": "string",
+        "description": "Why a robot of a released stop still stands.",
+        "enum": [
+          "not_automatic",
+          "paused_at_robot",
+          "estop_input",
+          "hw_protective",
+          "fault",
+          "release_refused",
+          "field_occupied",
+          "traffic",
+          "start_warning",
+          "offline"
+        ]
+      },
       "Stop": {
         "type": "object",
         "description": "`stop`: what a graceful stop does.",
@@ -5738,6 +6069,16 @@
           }
         },
         "additionalProperties": false
+      },
+      "StopActorKind": {
+        "type": "string",
+        "description": "What kind of actor set a stop.",
+        "enum": [
+          "person",
+          "robot",
+          "equipment",
+          "unknown"
+        ]
       },
       "SubmitOrderBody": {
         "type": "object",
