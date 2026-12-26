@@ -119,7 +119,7 @@
     "/config/comms": {
       "get": {
         "tags": [],
-        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline or its alarm turns Danger, and the restart claim window, with the\naccepted ranges. Any access token reads.",
+        "summary": "`GET /config/comms` — how long a robot may stay silent before it reads as\noffline or its alarm turns Danger, the restart claim window and the new-place\nwait, with the accepted ranges. Any access token reads.",
         "operationId": "config_comms_get_doc",
         "responses": {
           "200": {
@@ -146,7 +146,7 @@
       },
       "put": {
         "tags": [],
-        "summary": "`PUT /config/comms` — set the offline threshold, the danger threshold and the\nrestart claim window. Administrator and above only; saved to the fleet\ndatabase first, then applied on the next poll.",
+        "summary": "`PUT /config/comms` — set the offline threshold, the danger threshold, the\nrestart claim window and the new-place wait. Administrator and above only;\nsaved to the fleet database first, then applied on the next poll.",
         "operationId": "config_comms_put_doc",
         "requestBody": {
           "content": {
@@ -328,6 +328,112 @@
         }
       }
     },
+    "/config/intake": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/intake` — how many live orders the fleet holds before it refuses\nnew ones, with the accepted range. Any access token reads.",
+        "operationId": "config_intake_get_doc",
+        "responses": {
+          "200": {
+            "description": "The live-order guard and its range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/intake` — set the live-order guard, or `null` to have it follow\nthe robots. Administrator and above only; saved to the fleet database first,\nthen applied on the next tick. Orders the fleet holds are never let go for it.",
+        "operationId": "config_intake_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntakeSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A number outside the range, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/config/layout-rollout": {
       "get": {
         "tags": [],
@@ -434,14 +540,120 @@
         }
       }
     },
+    "/config/network": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /config/network` — how far a robot may stand from the route network, and\nhow far an idle one may be moved before a world swap, with the accepted\nranges. Any access token reads.",
+        "operationId": "config_network_get_doc",
+        "responses": {
+          "200": {
+            "description": "The network limits and their ranges.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [],
+        "summary": "`PUT /config/network` — set any of the network limits. Administrator and above\nonly; saved to the fleet database first, then applied on the next tick.",
+        "operationId": "config_network_put_doc",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings (same shape as the GET).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value outside its range, or a malformed body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but below Administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Not saved; nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet database is configured but not reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/config/retention": {
       "get": {
         "tags": [],
-        "summary": "`GET /config/retention` — the two retention windows + the fixed boundary\n(ADR-056). Any access token reads; the settings page renders it read-only\nbelow Administrator.",
+        "summary": "`GET /config/retention` — the two retention windows, the order retention with\nits range, and the fixed boundary\n(ADR-056). Any access token reads; the settings page renders it read-only\nbelow Administrator.",
         "operationId": "config_retention_get_doc",
         "responses": {
           "200": {
-            "description": "The two retention axes and the read-only calendar-day boundary.",
+            "description": "The two retention axes, the order retention and its range, and the read-only calendar-day boundary.",
             "content": {
               "application/json": {
                 "schema": {
@@ -474,7 +686,7 @@
       },
       "put": {
         "tags": [],
-        "summary": "`PUT /config/retention` — set both windows (ADR-056). Administrator and\nabove only; applies to the running prune threads at once and persists for\nthe next restart.",
+        "summary": "`PUT /config/retention` — set both windows (ADR-056) and the order retention.\nAdministrator and above only; the windows apply to the running prune threads\nat once and persist for the next restart, and the order retention applies\nonce saved.",
         "operationId": "config_retention_put_doc",
         "requestBody": {
           "content": {
@@ -498,7 +710,7 @@
             }
           },
           "400": {
-            "description": "A value below 1 (both must be at least 1 of their unit), or a malformed body",
+            "description": "A window below 1 of its unit, an order retention outside its range, or a malformed body",
             "content": {
               "application/json": {
                 "schema": {
@@ -2807,7 +3019,7 @@
       },
       "CommsSettings": {
         "type": "object",
-        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, and how long one may stay\nsilent holding work before its alarm turns Danger, and how long a restarted\nfleet waits for a robot it has not heard, with the accepted ranges.",
+        "description": "`GET /config/comms` response (also what a successful `PUT` echoes): how long\na robot may stay silent before it reads as offline, how long one may stay\nsilent holding work before its alarm turns Danger, how long a restarted fleet\nwaits for a robot it has not heard, and how long a robot is heard before a\nplace nothing speaks for is believed, with the accepted ranges.",
         "required": [
           "offline_after_secs",
           "min_offline_after_secs",
@@ -2820,7 +3032,11 @@
           "restart_claim_secs",
           "min_restart_claim_secs",
           "max_restart_claim_secs",
-          "default_restart_claim_secs"
+          "default_restart_claim_secs",
+          "new_place_wait_secs",
+          "min_new_place_wait_secs",
+          "max_new_place_wait_secs",
+          "default_new_place_wait_secs"
         ],
         "properties": {
           "danger_after_mins": {
@@ -2833,6 +3049,12 @@
             "type": "integer",
             "format": "int64",
             "description": "The danger threshold a fleet runs with when none was saved, in minutes.",
+            "minimum": 0
+          },
+          "default_new_place_wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The new-place wait of a fleet whose host and administrator set none, in\nseconds.",
             "minimum": 0
           },
           "default_offline_after_secs": {
@@ -2853,6 +3075,12 @@
             "description": "Longest accepted danger threshold, in minutes.",
             "minimum": 0
           },
+          "max_new_place_wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Longest accepted new-place wait, in seconds.",
+            "minimum": 0
+          },
           "max_offline_after_secs": {
             "type": "integer",
             "format": "int64",
@@ -2871,6 +3099,12 @@
             "description": "Shortest accepted danger threshold, in minutes.",
             "minimum": 0
           },
+          "min_new_place_wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Shortest accepted new-place wait, in seconds.",
+            "minimum": 0
+          },
           "min_offline_after_secs": {
             "type": "integer",
             "format": "int64",
@@ -2881,6 +3115,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Shortest accepted claim window, in seconds.",
+            "minimum": 0
+          },
+          "new_place_wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The new-place wait in seconds: how long a robot is heard before the fleet\nbelieves where it says it is, when that is not where the fleet last knew\nit to be (a robot new to the fleet, or one moved while it was off). It\ntakes no work meanwhile. Outside the accepted range only when the host\nset it so (`FLEET_NEW_PLACE_WAIT_S`).",
             "minimum": 0
           },
           "offline_after_secs": {
@@ -2911,6 +3151,15 @@
             ],
             "format": "int64",
             "description": "New danger threshold in minutes, within the range the `GET` reports.\nLeft out, the threshold stays as it is.",
+            "minimum": 0
+          },
+          "new_place_wait_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New new-place wait in seconds, within the range the `GET` reports; robots\nwaiting now go by it. A value given here also replaces the one the host\nset, at later starts too. Left out, the wait stays as it is.",
             "minimum": 0
           },
           "offline_after_secs": {
@@ -3571,6 +3820,70 @@
           }
         }
       },
+      "IntakeSettings": {
+        "type": "object",
+        "description": "`GET /config/intake` response (also what a successful `PUT` echoes): how many\nlive orders the fleet holds before it refuses new ones, with the accepted\nrange.",
+        "required": [
+          "max_live_orders",
+          "applied_max_live_orders",
+          "default_max_live_orders",
+          "min_max_live_orders",
+          "max_max_live_orders"
+        ],
+        "properties": {
+          "applied_max_live_orders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The guard in force: the number set, or what following the robots gives\nnow.",
+            "minimum": 0
+          },
+          "default_max_live_orders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What following the robots gives now: twice the robots registered, at\nleast 200. The guard of a fleet whose host and administrator set none.",
+            "minimum": 0
+          },
+          "max_live_orders": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Live orders before a new one is refused (`QUEUE_OVERFLOW`); `null` = the\nguard follows the robots. Outside the accepted range only when the host\nset it so (`FLEET_MAX_LIVE_ORDERS`).",
+            "minimum": 0
+          },
+          "max_max_live_orders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Most accepted.",
+            "minimum": 0
+          },
+          "min_max_live_orders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fewest accepted.",
+            "minimum": 0
+          }
+        }
+      },
+      "IntakeSettingsUpdate": {
+        "type": "object",
+        "description": "`PUT /config/intake` request body.",
+        "required": [
+          "max_live_orders"
+        ],
+        "properties": {
+          "max_live_orders": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "New guard within the range the `GET` reports, or `null` to follow the\nrobots; either also replaces the number the host set, at later starts too.\nOrders the fleet holds stay, however low the guard: only new ones are\nrefused until fewer are left. Must be given.",
+            "minimum": 0
+          }
+        }
+      },
       "LadenYield": {
         "type": "string",
         "description": "Whether a robot carrying a payload gives way to another it faces when\nneither can go round. See ADR-103.",
@@ -3835,6 +4148,116 @@
           "waiting_for_robot": {
             "type": "boolean",
             "description": "The mission stands waiting for a robot: a task whose dependencies are\ndone is not yet allocated to any robot. An order becomes the fleet's\nthe moment it arrives, so this, not the order's state, is what an\nunassigned count reads."
+          }
+        }
+      },
+      "NetworkSettings": {
+        "type": "object",
+        "description": "`GET /config/network` response (also what a successful `PUT` echoes): how far\na robot may stand from the route network, and how far an idle one may be\nmoved before a world swap, with the accepted ranges. A value is outside its\nrange only when the host set it so.",
+        "required": [
+          "off_graph_size_factor",
+          "min_off_graph_size_factor",
+          "max_off_graph_size_factor",
+          "default_off_graph_size_factor",
+          "off_graph_tolerance_m",
+          "min_off_graph_tolerance_m",
+          "max_off_graph_tolerance_m",
+          "default_off_graph_tolerance_m",
+          "world_swap_park_limit_m",
+          "min_world_swap_park_limit_m",
+          "max_world_swap_park_limit_m",
+          "default_world_swap_park_limit_m"
+        ],
+        "properties": {
+          "default_off_graph_size_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "The factor of a fleet whose host and administrator set none."
+          },
+          "default_off_graph_tolerance_m": {
+            "type": "number",
+            "format": "double",
+            "description": "The distance of a fleet whose host and administrator set none, m."
+          },
+          "default_world_swap_park_limit_m": {
+            "type": "number",
+            "format": "double",
+            "description": "The park limit of a fleet whose host and administrator set none, m."
+          },
+          "max_off_graph_size_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "Largest accepted factor."
+          },
+          "max_off_graph_tolerance_m": {
+            "type": "number",
+            "format": "double",
+            "description": "Largest accepted distance, m."
+          },
+          "max_world_swap_park_limit_m": {
+            "type": "number",
+            "format": "double",
+            "description": "Longest accepted park limit, m."
+          },
+          "min_off_graph_size_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "Smallest accepted factor."
+          },
+          "min_off_graph_tolerance_m": {
+            "type": "number",
+            "format": "double",
+            "description": "Smallest accepted distance, m."
+          },
+          "min_world_swap_park_limit_m": {
+            "type": "number",
+            "format": "double",
+            "description": "Shortest accepted park limit, m."
+          },
+          "off_graph_size_factor": {
+            "type": "number",
+            "format": "double",
+            "description": "How far a robot may stand from the route network, as times its model's\nlonger side. Farther, it raises `off_graph` and is given no work."
+          },
+          "off_graph_tolerance_m": {
+            "type": "number",
+            "format": "double",
+            "description": "The same distance for a robot whose model has no size, m."
+          },
+          "world_swap_park_limit_m": {
+            "type": "number",
+            "format": "double",
+            "description": "How far along the current routes an idle robot may be moved onto a\nreserved world's network before the swap, m. A robot farther away stays\nwhere it is and does not hold the swap."
+          }
+        }
+      },
+      "NetworkSettingsUpdate": {
+        "type": "object",
+        "description": "`PUT /config/network` request body: each value within the range the `GET`\nreports. A value given here also replaces the one the host set, at later\nstarts too; one left out stays as it is.",
+        "properties": {
+          "off_graph_size_factor": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "New factor on the model's longer side."
+          },
+          "off_graph_tolerance_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "New distance for a robot whose model has no size, m."
+          },
+          "world_swap_park_limit_m": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "New park limit, m of route."
           }
         }
       },
@@ -4301,6 +4724,10 @@
         "required": [
           "ops_history_retention_days",
           "rewind_retention_hours",
+          "order_retention_days",
+          "min_order_retention_days",
+          "max_order_retention_days",
+          "default_order_retention_days",
           "boundary_kind",
           "boundary_utc_offset_minutes"
         ],
@@ -4314,10 +4741,34 @@
             "format": "int32",
             "description": "The server's local UTC offset in minutes (e.g. `540` = UTC+09:00) — the\nzone whose midnight is the boundary. The client renders it; the boundary\nitself is not user-adjustable."
           },
+          "default_order_retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The order retention of a fleet whose host and administrator set none, in\ndays.",
+            "minimum": 0
+          },
+          "max_order_retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Longest accepted order retention, in days.",
+            "minimum": 0
+          },
+          "min_order_retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Shortest accepted order retention, in days.",
+            "minimum": 0
+          },
           "ops_history_retention_days": {
             "type": "integer",
             "format": "int64",
             "description": "Days the ops-history counts/list are kept (the \"today…N days ago\" reach).",
+            "minimum": 0
+          },
+          "order_retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days the order ledger keeps a finished order. A shorter period deletes the\norders past it at the next hourly sweep, and they are answered as unknown\nat once; an unfinished order is never deleted, nor one whose final status\nthe upstream was never sent. Outside the accepted range only when the host\nset it so (`FLEET_LEDGER_RETENTION_DAYS`).",
             "minimum": 0
           },
           "rewind_retention_hours": {
@@ -4330,7 +4781,7 @@
       },
       "RetentionUpdate": {
         "type": "object",
-        "description": "`PUT /config/retention` request body — the two adjustable retention windows\n(ADR-056). Both must be at least 1 of their unit; the boundary is fixed\nand therefore not part of the request.",
+        "description": "`PUT /config/retention` request body — the two adjustable retention windows\n(ADR-056), at least 1 of their unit each, and the order retention. The\nboundary is fixed and therefore not part of the request.",
         "required": [
           "ops_history_retention_days",
           "rewind_retention_hours"
@@ -4340,6 +4791,15 @@
             "type": "integer",
             "format": "int64",
             "description": "New ops-history retention in days (≥ 1).",
+            "minimum": 0
+          },
+          "order_retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "New order retention in days, within the range the `GET` reports. A value\ngiven here also replaces the one the host set, at later starts too. Left\nout, the period stays as it is.",
             "minimum": 0
           },
           "rewind_retention_hours": {

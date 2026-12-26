@@ -180,14 +180,15 @@ fn timeline_list_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn timeline_throughput_doc() {}
 
-/// `GET /config/retention` — the two retention windows + the fixed boundary
+/// `GET /config/retention` — the two retention windows, the order retention with
+/// its range, and the fixed boundary
 /// (ADR-056). Any access token reads; the settings page renders it read-only
 /// below Administrator.
 #[utoipa::path(
     get,
     path = "/config/retention",
     responses(
-        (status = 200, description = "The two retention axes and the read-only calendar-day boundary.", body = wire::RetentionSettings),
+        (status = 200, description = "The two retention axes, the order retention and its range, and the read-only calendar-day boundary.", body = wire::RetentionSettings),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
     )
@@ -195,16 +196,17 @@ fn timeline_throughput_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_retention_get_doc() {}
 
-/// `PUT /config/retention` — set both windows (ADR-056). Administrator and
-/// above only; applies to the running prune threads at once and persists for
-/// the next restart.
+/// `PUT /config/retention` — set both windows (ADR-056) and the order retention.
+/// Administrator and above only; the windows apply to the running prune threads
+/// at once and persist for the next restart, and the order retention applies
+/// once saved.
 #[utoipa::path(
     put,
     path = "/config/retention",
     request_body = wire::RetentionUpdate,
     responses(
         (status = 200, description = "Updated settings (same shape as the GET).", body = wire::RetentionSettings),
-        (status = 400, description = "A value below 1 (both must be at least 1 of their unit), or a malformed body", body = ErrorBody),
+        (status = 400, description = "A window below 1 of its unit, an order retention outside its range, or a malformed body", body = ErrorBody),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
         (status = 500, description = "Applied for this run but could not be persisted", body = ErrorBody),
@@ -215,8 +217,8 @@ fn config_retention_get_doc() {}
 fn config_retention_put_doc() {}
 
 /// `GET /config/comms` — how long a robot may stay silent before it reads as
-/// offline or its alarm turns Danger, and the restart claim window, with the
-/// accepted ranges. Any access token reads.
+/// offline or its alarm turns Danger, the restart claim window and the new-place
+/// wait, with the accepted ranges. Any access token reads.
 #[utoipa::path(
     get,
     path = "/config/comms",
@@ -377,9 +379,9 @@ fn config_layout_rollout_get_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn config_layout_rollout_put_doc() {}
 
-/// `PUT /config/comms` — set the offline threshold, the danger threshold and the
-/// restart claim window. Administrator and above only; saved to the fleet
-/// database first, then applied on the next poll.
+/// `PUT /config/comms` — set the offline threshold, the danger threshold, the
+/// restart claim window and the new-place wait. Administrator and above only;
+/// saved to the fleet database first, then applied on the next poll.
 #[utoipa::path(
     put,
     path = "/config/comms",
@@ -395,6 +397,70 @@ fn config_layout_rollout_put_doc() {}
 )]
 #[allow(dead_code, clippy::unused_unit)]
 fn config_comms_put_doc() {}
+
+/// `GET /config/intake` — how many live orders the fleet holds before it refuses
+/// new ones, with the accepted range. Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/intake",
+    responses(
+        (status = 200, description = "The live-order guard and its range.", body = wire::IntakeSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_intake_get_doc() {}
+
+/// `PUT /config/intake` — set the live-order guard, or `null` to have it follow
+/// the robots. Administrator and above only; saved to the fleet database first,
+/// then applied on the next tick. Orders the fleet holds are never let go for it.
+#[utoipa::path(
+    put,
+    path = "/config/intake",
+    request_body = wire::IntakeSettingsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::IntakeSettings),
+        (status = 400, description = "A number outside the range, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_intake_put_doc() {}
+
+/// `GET /config/network` — how far a robot may stand from the route network, and
+/// how far an idle one may be moved before a world swap, with the accepted
+/// ranges. Any access token reads.
+#[utoipa::path(
+    get,
+    path = "/config/network",
+    responses(
+        (status = 200, description = "The network limits and their ranges.", body = wire::NetworkSettings),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_network_get_doc() {}
+
+/// `PUT /config/network` — set any of the network limits. Administrator and above
+/// only; saved to the fleet database first, then applied on the next tick.
+#[utoipa::path(
+    put,
+    path = "/config/network",
+    request_body = wire::NetworkSettingsUpdate,
+    responses(
+        (status = 200, description = "Updated settings (same shape as the GET).", body = wire::NetworkSettings),
+        (status = 400, description = "A value outside its range, or a malformed body", body = ErrorBody),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
+        (status = 500, description = "Not saved; nothing changed", body = ErrorBody),
+        (status = 503, description = "The fleet database is configured but not reached", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn config_network_put_doc() {}
 
 /// `GET /world` — the world the fleet runs on, the one reserved to replace it,
 /// and what the swap waits for (ADR-039 Amendment 4). Any access token reads.
@@ -727,6 +793,10 @@ fn submit_order_doc() {}
         config_layout_rollout_put_doc,
         config_clock_tolerance_get_doc,
         config_clock_tolerance_put_doc,
+        config_intake_get_doc,
+        config_intake_put_doc,
+        config_network_get_doc,
+        config_network_put_doc,
         world_get_doc,
         world_withdraw_doc,
         held_missions_doc,
@@ -818,6 +888,10 @@ fn submit_order_doc() {}
         wire::LayoutRolloutSettingsUpdate,
         wire::ClockToleranceSettings,
         wire::ClockToleranceSettingsUpdate,
+        wire::IntakeSettings,
+        wire::IntakeSettingsUpdate,
+        wire::NetworkSettings,
+        wire::NetworkSettingsUpdate,
         wire::WorldSwapStatus,
         wire::PayloadPlaceWire,
         wire::HeldMission,
@@ -896,6 +970,10 @@ mod tests {
             "LayoutRolloutSettingsUpdate",
             "ClockToleranceSettings",
             "ClockToleranceSettingsUpdate",
+            "IntakeSettings",
+            "IntakeSettingsUpdate",
+            "NetworkSettings",
+            "NetworkSettingsUpdate",
             "WorldSwapStatus",
             "PayloadPlaceWire",
             "HeldMission",
@@ -953,6 +1031,8 @@ mod tests {
             "/timeline/throughput",
             "/config/retention",
             "/config/comms",
+            "/config/intake",
+            "/config/network",
             "/world",
             "/world/withdraw",
             "/missions/held",

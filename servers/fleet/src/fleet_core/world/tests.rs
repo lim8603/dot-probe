@@ -158,6 +158,23 @@ fn the_off_graph_tolerance_follows_the_robot_size() {
     );
 }
 
+/// A changed tolerance is judged by from the next tick, whichever way it went.
+#[test]
+fn a_changed_off_graph_tolerance_is_judged_by_at_once() {
+    let mut core = core_with_world();
+    let (sized, unsized_robot) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tick = |default_m, factor| {
+        core.set_off_graph_tolerance(default_m, factor);
+        let mut big = input(sized, 5.0, 2.5, false);
+        big.longer_side_m = Some(2.0);
+        core.begin_tick(&[big, input(unsized_robot, 5.0, 2.5, false)]);
+        [sized, unsized_robot].map(|robot| off_graph_alarm(&core, robot).is_some())
+    };
+    assert_eq!(tick(1.0, 1.5), [false, true]);
+    assert_eq!(tick(3.0, 1.0), [true, false]);
+    assert_eq!(tick(1.0, 1.5), [false, true]);
+}
+
 /// A robot that has not localized is nowhere yet, not off the graph.
 #[test]
 fn a_robot_that_has_not_localized_is_not_judged_off_the_graph() {

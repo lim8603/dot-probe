@@ -1,7 +1,8 @@
 //! How long a robot may stay silent before the fleet takes it as offline, how
-//! long one may stay silent holding work before its alarm turns Danger, and how
+//! long one may stay silent holding work before its alarm turns Danger, how
 //! long a restarted fleet waits for a robot it has not heard (the restart claim
-//! window).
+//! window), and how long a robot is heard before a place nothing speaks for is
+//! believed (the new-place wait).
 //!
 //! An administrator changes them from the console while the fleet runs, and the
 //! robot Actors and the tick loop read them on their next pass, so a change
@@ -9,9 +10,10 @@
 //! It is a property of the site's network rather than of a solution version,
 //! which is why it lives with the fleet and not in the solution's site policy.
 //!
-//! The claim window alone may also be set by the host (`FLEET_RECOVERY_CLAIM_S`):
-//! that is what a run starts with, and a value saved from the console replaces
-//! it for the waits after a restart.
+//! The claim window and the new-place wait may also be set by the host
+//! (`FLEET_RECOVERY_CLAIM_S`, `FLEET_NEW_PLACE_WAIT_S`): that is what a run starts
+//! with, and a value saved from the console replaces it, the claim window's for
+//! the waits after a restart.
 //!
 //! The value is persisted in the fleet's own database, which a redundant pair
 //! replicates, so the fleet that takes over judges by the same value.
@@ -128,6 +130,42 @@ pub fn check_restart_claim_secs(secs: u64) -> Result<(), RestartClaimOutOfRange>
     }
 }
 
+/// The new-place wait of a run whose host and administrator set none. See
+/// [`FleetCore::set_new_place_after`](crate::fleet_core::FleetCore::set_new_place_after).
+pub const DEFAULT_NEW_PLACE_WAIT: Duration = crate::place_check::NEW_PLACE_AFTER;
+
+/// Shortest new-place wait accepted, in seconds. A localizer that starts wrong
+/// may hold its wrong place for a while, and a robot believed there is sent off
+/// on it.
+pub const MIN_NEW_PLACE_WAIT_SECS: u64 = 30;
+
+/// Longest new-place wait accepted, in seconds. A robot takes no work meanwhile.
+pub const MAX_NEW_PLACE_WAIT_SECS: u64 = 600;
+
+/// A new-place wait, in seconds, outside the accepted range.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "new_place_wait_secs must be between {min} and {max}, got {got}",
+    min = MIN_NEW_PLACE_WAIT_SECS,
+    max = MAX_NEW_PLACE_WAIT_SECS,
+    got = .0
+)]
+pub struct NewPlaceWaitOutOfRange(pub u64);
+
+/// Checks a new-place wait in whole seconds against the accepted range.
+///
+/// # Errors
+///
+/// [`NewPlaceWaitOutOfRange`] outside
+/// [`MIN_NEW_PLACE_WAIT_SECS`]..=[`MAX_NEW_PLACE_WAIT_SECS`].
+pub fn check_new_place_wait_secs(secs: u64) -> Result<(), NewPlaceWaitOutOfRange> {
+    if (MIN_NEW_PLACE_WAIT_SECS..=MAX_NEW_PLACE_WAIT_SECS).contains(&secs) {
+        Ok(())
+    } else {
+        Err(NewPlaceWaitOutOfRange(secs))
+    }
+}
+
 /// The live thresholds, shared by the REST surface that writes them and the
 /// robot Actors and tick loop that read them.
 #[derive(Debug)]
@@ -137,6 +175,9 @@ pub struct CommsConfig {
     restart_claim_ms: AtomicU64,
     /// The claim window saved from the console; 0 when none was.
     saved_restart_claim_secs: AtomicU64,
+    new_place_wait_ms: AtomicU64,
+    /// The new-place wait saved from the console; 0 when none was.
+    saved_new_place_wait_secs: AtomicU64,
 }
 
 impl Default for CommsConfig {
@@ -146,6 +187,8 @@ impl Default for CommsConfig {
             danger_after_ms: AtomicU64::new(duration_ms(DEFAULT_DANGER_AFTER)),
             restart_claim_ms: AtomicU64::new(duration_ms(DEFAULT_RESTART_CLAIM)),
             saved_restart_claim_secs: AtomicU64::new(0),
+            new_place_wait_ms: AtomicU64::new(duration_ms(DEFAULT_NEW_PLACE_WAIT)),
+            saved_new_place_wait_secs: AtomicU64::new(0),
         }
     }
 }
@@ -250,6 +293,56 @@ impl CommsConfig {
         self.restart_claim_ms.store(window_ms, Ordering::Relaxed);
     }
 
+    /// How long a robot is heard before a place nothing speaks for is believed.
+    #[must_use]
+    pub fn new_place_wait(&self) -> Duration {
+        Duration::from_millis(self.new_place_wait_ms.load(Ordering::Relaxed))
+    }
+
+    /// The new-place wait in whole seconds, as the console speaks it.
+    #[must_use]
+    pub fn new_place_wait_secs(&self) -> u64 {
+        self.new_place_wait().as_secs()
+    }
+
+    /// The new-place wait saved from the console, if one was; kept saved as
+    /// [`saved_restart_claim_secs`](Self::saved_restart_claim_secs) is.
+    #[must_use]
+    pub fn saved_new_place_wait_secs(&self) -> Option<u64> {
+        Some(self.saved_new_place_wait_secs.load(Ordering::Relaxed)).filter(|secs| *secs > 0)
+    }
+
+    /// Applies a new-place wait saved from the console; a robot waiting now goes
+    /// by it from its next poll.
+    ///
+    /// # Errors
+    ///
+    /// [`NewPlaceWaitOutOfRange`] as [`check_new_place_wait_secs`]; nothing
+    /// changes then.
+    pub fn apply_new_place_wait_secs(&self, secs: u64) -> Result<(), NewPlaceWaitOutOfRange> {
+        check_new_place_wait_secs(secs)?;
+        self.saved_new_place_wait_secs
+            .store(secs, Ordering::Relaxed);
+        self.new_place_wait_ms
+            .store(secs.saturating_mul(1_000), Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Applies what the fleet database holds over the wait the run started with.
+    /// With none saved, or one out of range, that one stands.
+    pub fn apply_saved_new_place_wait(&self, saved: Option<u64>) {
+        if let Some(Err(e)) = saved.map(|secs| self.apply_new_place_wait_secs(secs)) {
+            tracing::warn!("fleet settings: saved new-place wait refused ({e})");
+        }
+    }
+
+    /// Sets the new-place wait a run starts with, without the range check: a
+    /// drill that starts on an empty ledger goes far shorter than any site would.
+    pub fn set_new_place_wait(&self, wait: Duration) {
+        self.new_place_wait_ms
+            .store(duration_ms(wait), Ordering::Relaxed);
+    }
+
     /// Sets the threshold without the range check, for tests that need a robot
     /// to go offline faster than any site would allow.
     #[doc(hidden)]
@@ -305,5 +398,24 @@ mod tests {
             );
         }
         assert_eq!(config.danger_after_mins(), 1);
+    }
+
+    #[test]
+    fn a_saved_new_place_wait_replaces_the_hosts_and_keeps_to_its_range() {
+        let config = CommsConfig::default();
+        assert_eq!(config.new_place_wait_secs(), 60);
+        config.set_new_place_wait(Duration::from_secs(3));
+        assert_eq!(config.saved_new_place_wait_secs(), None);
+        for refused in [0, 29, 601] {
+            assert_eq!(
+                config.apply_new_place_wait_secs(refused),
+                Err(NewPlaceWaitOutOfRange(refused))
+            );
+        }
+        config.apply_saved_new_place_wait(None);
+        assert_eq!(config.new_place_wait_secs(), 3, "the host's stands");
+        config.apply_saved_new_place_wait(Some(120));
+        assert_eq!(config.new_place_wait(), Duration::from_mins(2));
+        assert_eq!(config.saved_new_place_wait_secs(), Some(120));
     }
 }

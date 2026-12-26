@@ -342,6 +342,28 @@ async fn a_robot_moved_while_it_was_off_is_heard_for_a_while_first() {
     }
 }
 
+/// How long a robot is heard before it is believed elsewhere is a setting, and one that
+/// waits goes by it as it is then: longer it waits on, shorter it is believed sooner.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_waits_goes_by_the_wait_as_it_is_changed() {
+    let log = Log::new();
+    let robot = ours_on_the_crossing(&log);
+    let (mut bench, _) = both_known(Arc::new(robot.clone()), log).await;
+    robot.power_cut();
+    bench.pass(Duration::from_secs(1)).await;
+    robot.is_carried_to(ELSEWHERE);
+    robot.power_on();
+    let localized = |_: &Bench| robot.heard().is_some_and(|h| h.localized == Some(true));
+    bench.until(PATIENCE, "it has its pose", localized).await;
+    let comms = bench.fleet().comms();
+    comms.apply_new_place_wait_secs(300).expect("in range");
+    bench.pass(NEW_PLACE_AFTER * 2).await;
+    assert!(settling(&bench, robot.id()), "past the wait it began with");
+    comms.apply_new_place_wait_secs(30).expect("in range");
+    bench.pass(Duration::from_secs(10)).await;
+    assert!(!settling(&bench, robot.id()), "believed once it holds");
+}
+
 /// The last the fleet heard of `robot`: whether it is heard on before its place is believed.
 fn settling(bench: &Bench, robot: Uuid) -> bool {
     let run = bench.run.as_ref().expect("a fleet runs");

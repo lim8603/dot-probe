@@ -1,8 +1,8 @@
 //! The settings an administrator changes while the fleet runs (`/config/comms`,
 //! `/config/sw-update`, `/config/drive-stall`, `/config/layout-rollout`,
-//! `/config/clock-tolerance`, the retention windows): saved to the fleet database before they apply, and
-//! applied again by the next run, which is what lets a pair's standby take over
-//! with them.
+//! `/config/clock-tolerance`, `/config/intake`, `/config/network`, the
+//! retention periods): saved to the fleet database before they apply, and applied
+//! again by the next run, which is what lets a pair's standby take over with them.
 //!
 //! The database half is gated like `ledger_schema.rs`: `TEST_FLEET_DATABASE_URL`
 //! (a `_test` database) or skip, and `PROBE_REQUIRE_DB` turns a skip into a
@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use probe_fleet_server::FleetRuntime;
 use probe_fleet_server::clock_tolerance_config::ClockToleranceConfig;
 use probe_fleet_server::comms_config::CommsConfig;
 use probe_fleet_server::drive_stall_config::DriveStallConfig;
@@ -25,12 +26,19 @@ use probe_fleet_server::fleet_settings::{
     self, StoredClockTolerance, StoredComms, StoredDriveStall, StoredLayoutRollout,
     StoredRetention, StoredSwUpdate,
 };
+use probe_fleet_server::intake_config::IntakeConfig;
 use probe_fleet_server::layout_rollout_config::LayoutRolloutConfig;
 use probe_fleet_server::ledger::{Intake, Ledger};
+use probe_fleet_server::ledger_restore;
+use probe_fleet_server::network_config::{NetworkConfig, NetworkLimits};
 use probe_fleet_server::retention_config::RetentionConfig;
 use probe_fleet_server::serve::{ReplaySources, RunInfo, ws_router};
 use probe_fleet_server::sw_update_config::SwUpdateConfig;
 use probe_fleet_server::ws_auth::WsAuth;
+use probe_router_astar::AstarRouter;
+use probe_scheduler_greedy::GreedyScheduler;
+use probe_traffic_basic::BasicTrafficManager;
+use probe_world::RouteGraph;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
@@ -52,12 +60,17 @@ async fn serve(intake: Intake, comms: Arc<CommsConfig>) -> u16 {
 
 /// Serves the REST surface over `intake` for `run`.
 async fn serve_run(intake: Intake, run: RunInfo) -> u16 {
+    serve_with(intake, run, ReplaySources::default()).await
+}
+
+/// [`serve_run`] with what the replay and retention routes read.
+async fn serve_with(intake: Intake, run: RunInfo, replay: ReplaySources) -> u16 {
     let (updates, _) = broadcast::channel(4);
     let (commands, _commands) = mpsc::channel(4);
     let app = ws_router(
         updates,
         Arc::new(WsAuth::from_secret(SECRET)),
-        ReplaySources::default(),
+        replay,
         commands,
         intake,
         run,
@@ -508,6 +521,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
             offline_after_secs: 25,
             danger_after_mins: 5,
             restart_claim_secs: None,
+            new_place_wait_secs: None,
         }),
         "a window nobody set is not saved"
     );
@@ -696,6 +710,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         Some(StoredRetention {
             ops_history_retention_days: 30,
             rewind_retention_hours: 24,
+            order_retention_days: None,
         }),
         "retention never saved is shared from this host"
     );
@@ -706,6 +721,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
         &StoredRetention {
             ops_history_retention_days: 7,
             rewind_retention_hours: 6,
+            order_retention_days: None,
         },
     )
     .await
@@ -716,8 +732,293 @@ async fn a_saved_change_is_applied_by_the_next_run() {
     assert_eq!(other_host.rewind_hours(), 6);
 
     the_restore_waits_for_a_change_and_settles(&ledger, &dir).await;
+    a_restart_goes_by_the_saved_limits(&ledger, &dir).await;
 
     let _ = std::fs::remove_dir_all(&dir);
+    // The other suites' fleets would read them back.
+    sqlx::query("DELETE FROM ledger.fleet_settings")
+        .execute(ledger.pool())
+        .await
+        .unwrap();
+}
+
+/// Anyone signed in reads the live-order guard; only an administrator changes
+/// it, within the range or to follow the robots, and never by leaving it out.
+#[tokio::test]
+async fn the_order_guard_reads_for_anyone_and_changes_for_an_administrator() {
+    let guard = Arc::new(IntakeConfig::default());
+    guard.note_robots(120);
+    let port = serve_run(
+        Intake::Volatile,
+        RunInfo {
+            intake_config: Arc::clone(&guard),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let at = |method, json, role: Option<&str>| {
+        let bearer = role.map(token_as);
+        async move { request_at(port, "/config/intake", method, json, bearer.as_deref()).await }
+    };
+
+    assert_eq!(at("GET", "", None).await.0, 401);
+    let (status, body) = at("GET", "", Some("Operator")).await;
+    assert_eq!(status, 200);
+    for field in [
+        "\"max_live_orders\":null",
+        "\"applied_max_live_orders\":240",
+        "\"default_max_live_orders\":240",
+        "\"min_max_live_orders\":10",
+        "\"max_max_live_orders\":5000",
+    ] {
+        assert!(body.contains(field), "{field}: {body}");
+    }
+
+    let to = r#"{"max_live_orders":300}"#;
+    assert_eq!(at("PUT", to, None).await.0, 401);
+    assert_eq!(at("PUT", to, Some("Manager")).await.0, 403);
+    for refused in [
+        r#"{"max_live_orders":9}"#,
+        r#"{"max_live_orders":5001}"#,
+        r#"{"max_live_orders":-1}"#,
+        "{}",
+    ] {
+        let (status, body) = at("PUT", refused, Some("Administrator")).await;
+        assert!((400..500).contains(&status), "{refused}: {status} {body}");
+    }
+    assert_eq!(
+        (guard.limit(), guard.is_saved()),
+        (240, false),
+        "refusals change nothing"
+    );
+
+    let (status, body) = at("PUT", to, Some("Administrator")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"max_live_orders\":300"), "{body}");
+    assert!(body.contains("\"applied_max_live_orders\":300"), "{body}");
+    assert_eq!(guard.limit(), 300);
+    let follow = r#"{"max_live_orders":null}"#;
+    let (status, body) = at("PUT", follow, Some("Administrator")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"max_live_orders\":null"), "{body}");
+    assert_eq!(guard.limit(), 240);
+}
+
+/// Anyone signed in reads the network limits and their ranges; only an
+/// administrator changes them, each on its own.
+#[tokio::test]
+async fn the_network_limits_read_for_anyone_and_change_for_an_administrator() {
+    let network = Arc::new(NetworkConfig::default());
+    let port = serve_run(
+        Intake::Volatile,
+        RunInfo {
+            network_config: Arc::clone(&network),
+            ..RunInfo::default()
+        },
+    )
+    .await;
+    let at = |method, json, role: Option<&str>| {
+        let bearer = role.map(token_as);
+        async move { request_at(port, "/config/network", method, json, bearer.as_deref()).await }
+    };
+
+    assert_eq!(at("GET", "", None).await.0, 401);
+    let (status, body) = at("GET", "", Some("Operator")).await;
+    assert_eq!(status, 200);
+    for field in [
+        "\"off_graph_size_factor\":1.5",
+        "\"min_off_graph_size_factor\":0.5",
+        "\"max_off_graph_size_factor\":3.0",
+        "\"default_off_graph_size_factor\":1.5",
+        "\"off_graph_tolerance_m\":1.0",
+        "\"min_off_graph_tolerance_m\":0.3",
+        "\"max_off_graph_tolerance_m\":3.0",
+        "\"default_off_graph_tolerance_m\":1.0",
+        "\"world_swap_park_limit_m\":10.0",
+        "\"min_world_swap_park_limit_m\":1.0",
+        "\"max_world_swap_park_limit_m\":100.0",
+        "\"default_world_swap_park_limit_m\":10.0",
+    ] {
+        assert!(body.contains(field), "{field}: {body}");
+    }
+
+    let factor = r#"{"off_graph_size_factor":2}"#;
+    assert_eq!(at("PUT", factor, Some("Manager")).await.0, 403);
+    for refused in [
+        r#"{"off_graph_size_factor":0.4}"#,
+        r#"{"off_graph_tolerance_m":3.1}"#,
+        r#"{"off_graph_size_factor":2,"world_swap_park_limit_m":0}"#,
+    ] {
+        let (status, body) = at("PUT", refused, Some("Administrator")).await;
+        assert_eq!(status, 400, "{refused}: {body}");
+    }
+    assert_eq!(network.limits(), NetworkLimits::default());
+
+    for (json, now) in [
+        (factor, (2.0, 1.0, 10.0)),
+        (r#"{"off_graph_tolerance_m":0.5}"#, (2.0, 0.5, 10.0)),
+        (r#"{"world_swap_park_limit_m":25}"#, (2.0, 0.5, 25.0)),
+    ] {
+        let (status, body) = at("PUT", json, Some("Administrator")).await;
+        assert_eq!(status, 200, "{body}");
+        let NetworkLimits {
+            off_graph_size_factor,
+            off_graph_tolerance_m,
+            world_swap_park_limit_m,
+        } = network.limits();
+        let limits = (
+            off_graph_size_factor,
+            off_graph_tolerance_m,
+            world_swap_park_limit_m,
+        );
+        assert_eq!(limits, now, "{json}");
+    }
+}
+
+/// The new-place wait keeps to its range and stays as it is when left out.
+#[tokio::test]
+async fn the_new_place_wait_reads_and_changes_with_the_comms_settings() {
+    let comms = Arc::new(CommsConfig::default());
+    let port = serve(Intake::Volatile, Arc::clone(&comms)).await;
+    let admin = token_as("Administrator");
+    let (status, body) = request(port, "GET", "", Some(&admin)).await;
+    assert_eq!(status, 200);
+    for field in [
+        "\"new_place_wait_secs\":60",
+        "\"min_new_place_wait_secs\":30",
+        "\"max_new_place_wait_secs\":600",
+        "\"default_new_place_wait_secs\":60",
+    ] {
+        assert!(body.contains(field), "{field}: {body}");
+    }
+    for refused in [29, 601] {
+        let json = format!(r#"{{"offline_after_secs":20,"new_place_wait_secs":{refused}}}"#);
+        assert_eq!(request(port, "PUT", &json, Some(&admin)).await.0, 400);
+    }
+    assert_eq!(comms.offline_after_secs(), 10, "refusals change nothing");
+    for json in [
+        r#"{"offline_after_secs":10,"new_place_wait_secs":90}"#,
+        r#"{"offline_after_secs":20}"#,
+    ] {
+        let (status, body) = request(port, "PUT", json, Some(&admin)).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(comms.new_place_wait(), Duration::from_secs(90), "{json}");
+    }
+}
+
+/// A runtime no robot has joined, whose host gave it values of its own.
+fn host_set_runtime() -> FleetRuntime {
+    let mut runtime = FleetRuntime::new(
+        Box::new(GreedyScheduler::new()),
+        Box::new(AstarRouter::new(RouteGraph::default())),
+        Box::new(BasicTrafficManager::new()),
+    );
+    runtime.set_new_place_after(Duration::from_secs(3));
+    runtime.set_max_live_orders(50);
+    runtime.set_off_graph_tolerance(0.7, 1.2);
+    runtime.set_park_limit_m(5.0);
+    runtime.order_retention_config().set_host_days(30);
+    runtime
+}
+
+/// What a run reads back with its orders: values saved from the console stand
+/// over the host's, whichever the run learns first, and one never saved leaves
+/// the host's. Expects no intake, network or order retention saved.
+async fn a_restart_goes_by_the_saved_limits(ledger: &Ledger, dir: &Path) {
+    let restarted = async || {
+        let mut runtime = host_set_runtime();
+        let ledger = ledger
+            .clone()
+            .with_retention(runtime.order_retention_config());
+        let (snapshot, _) = ledger_restore::load(&ledger, "simulator").await.unwrap();
+        runtime.restore(snapshot);
+        (runtime, ledger)
+    };
+    let (unsaved, kept) = restarted().await;
+    assert_eq!(unsaved.comms().new_place_wait_secs(), 3);
+    assert_eq!(unsaved.intake_config().limit(), 50);
+    assert_eq!(
+        unsaved.network_config().limits(),
+        NetworkLimits {
+            off_graph_size_factor: 1.2,
+            off_graph_tolerance_m: 0.7,
+            world_swap_park_limit_m: 5.0,
+        }
+    );
+    assert_eq!(kept.retention_days(), 30);
+
+    let host = RetentionConfig::load_or_init(&dir.join("orders"), 30, 24);
+    let run = RunInfo {
+        order_retention: Arc::clone(&unsaved.order_retention_config()),
+        intake_config: unsaved.intake_config(),
+        network_config: unsaved.network_config(),
+        comms: unsaved.comms(),
+        ..RunInfo::default()
+    };
+    let port = serve_with(
+        Intake::Ledger(ledger.clone()),
+        run,
+        ReplaySources {
+            retention: Some(host),
+            ..ReplaySources::default()
+        },
+    )
+    .await;
+    let admin = token_as("Administrator");
+    let put = async |path: &str, json: &str| {
+        let (status, body) = request_at(port, path, "PUT", json, Some(&admin)).await;
+        assert_eq!(status, 200, "{path} {json}: {body}");
+        body
+    };
+    put(
+        "/config/comms",
+        r#"{"offline_after_secs":10,"new_place_wait_secs":45}"#,
+    )
+    .await;
+    put("/config/comms", r#"{"offline_after_secs":10}"#).await;
+    put("/config/intake", r#"{"max_live_orders":700}"#).await;
+    put("/config/network", r#"{"off_graph_tolerance_m":2.5}"#).await;
+    put("/config/network", r#"{"world_swap_park_limit_m":40}"#).await;
+    let windows = r#""ops_history_retention_days":7,"rewind_retention_hours":6"#;
+    let refused = format!(r#"{{{windows},"order_retention_days":6}}"#);
+    let (status, _) = request_at(port, "/config/retention", "PUT", &refused, Some(&admin)).await;
+    assert_eq!(status, 400);
+    assert_eq!(kept.retention_days(), 30, "a refusal changes nothing");
+    let days = format!(r#"{{{windows},"order_retention_days":400}}"#);
+    let body = put("/config/retention", &days).await;
+    for field in [
+        "\"order_retention_days\":400",
+        "\"min_order_retention_days\":7",
+        "\"max_order_retention_days\":3650",
+        "\"default_order_retention_days\":90",
+    ] {
+        assert!(body.contains(field), "{field}: {body}");
+    }
+    assert_eq!(kept.retention_days(), 400, "the ledger goes by it at once");
+    let body = put("/config/retention", &format!("{{{windows}}}")).await;
+    assert!(body.contains("\"order_retention_days\":400"), "{body}");
+
+    let (next, kept) = restarted().await;
+    assert_eq!(next.comms().new_place_wait_secs(), 45);
+    assert_eq!(next.intake_config().limit(), 700);
+    assert_eq!(
+        next.network_config().limits(),
+        NetworkLimits {
+            off_graph_size_factor: 1.2,
+            off_graph_tolerance_m: 2.5,
+            world_swap_park_limit_m: 40.0,
+        },
+        "the factor nobody saved stays the host's"
+    );
+    assert_eq!(kept.retention_days(), 400);
+
+    put("/config/intake", r#"{"max_live_orders":null}"#).await;
+    let (next, _) = restarted().await;
+    assert_eq!(
+        (next.intake_config().chosen(), next.intake_config().limit()),
+        (None, 200),
+        "to follow the robots is a choice kept over the host's number"
+    );
 }
 
 /// A restore runs after a change in flight, never between its save and its
@@ -739,6 +1040,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
             offline_after_secs: 40,
             danger_after_mins: 12,
             restart_claim_secs: None,
+            new_place_wait_secs: None,
         },
     )
     .await
@@ -772,6 +1074,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
         &StoredRetention {
             ops_history_retention_days: 30,
             rewind_retention_hours: 24,
+            order_retention_days: None,
         },
     )
     .await
@@ -781,6 +1084,7 @@ async fn the_restore_waits_for_a_change_and_settles(ledger: &Ledger, dir: &Path)
         Some(StoredRetention {
             ops_history_retention_days: 7,
             rewind_retention_hours: 6,
+            order_retention_days: None,
         }),
         "a seed never replaces a saved value"
     );

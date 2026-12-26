@@ -64,6 +64,7 @@ use probe_fleet_server::lease::{self, HaMode, LeaseLost, LeaseTerms, LoopBeat};
 use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
+use probe_fleet_server::order_retention_config::OrderRetentionConfig;
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
 use probe_fleet_server::place_check::NEW_PLACE_AFTER;
 use probe_fleet_server::recorder::RecorderHandle;
@@ -368,7 +369,7 @@ fn wire_off_graph(
         "off-graph: beyond {off_graph_factor} × the model's longer side, or {off_graph_default} m \
          for a model with no size (FLEET_OFF_GRAPH_SIZE_FACTOR · FLEET_OFF_GRAPH_TOLERANCE_M); \
          before a world swap idle robots move up to {park_limit} m onto the new network \
-         (FLEET_WORLD_SWAP_PARK_LIMIT_M)"
+         (FLEET_WORLD_SWAP_PARK_LIMIT_M); a value saved from the console replaces its own"
     );
     Ok(())
 }
@@ -888,8 +889,8 @@ fn wire_stub_robots(
 }
 
 /// How long a robot is heard before its place is believed where nothing the fleet knew
-/// speaks for it (`FLEET_NEW_PLACE_WAIT_S`, seconds). Before the first robot is registered,
-/// which is told it then.
+/// speaks for it (`FLEET_NEW_PLACE_WAIT_S`, seconds), until a wait saved from the console
+/// replaces it. Before the first robot is registered, which is told it then.
 fn wire_new_place_wait(
     runtime: &mut FleetRuntime,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1095,8 +1096,9 @@ fn spawn_handover(
     );
 }
 
-/// Finished orders past `FLEET_LEDGER_RETENTION_DAYS` leave the ledger, once
-/// it is reached and then hourly.
+/// Finished orders past the order retention leave the ledger, once it is reached
+/// and then hourly. After the restore, which reads the period saved from the
+/// console.
 fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
     match intake {
         Intake::Ledger(ledger) => {
@@ -1226,15 +1228,12 @@ async fn order_intake(
 ) -> Result<(Intake, Option<LateLedger>), Box<dyn std::error::Error + Send + Sync>> {
     let retention_days =
         ledger_retention_days(std::env::var("FLEET_LEDGER_RETENTION_DAYS").ok().as_deref())?;
+    let retention = runtime.order_retention_config();
+    retention.set_host_days(retention_days);
     if let Some((ledger, beat)) = leased {
         runtime.set_loop_beat(beat);
-        println!(
-            "order ledger: finished orders kept {retention_days} days (FLEET_LEDGER_RETENTION_DAYS)"
-        );
-        return Ok((
-            Intake::Ledger(ledger.with_retention_days(retention_days)),
-            None,
-        ));
+        announce_retention(&retention);
+        return Ok((Intake::Ledger(ledger.with_retention(retention)), None));
     }
     match std::env::var("FLEET_LEDGER").ok().as_deref() {
         None => {}
@@ -1247,7 +1246,17 @@ async fn order_intake(
         }
         Some(v) => return Err(format!("FLEET_LEDGER=`{v}`: only `off` is recognised").into()),
     }
-    Ok(open_ledger(retention_days).await)
+    Ok(open_ledger(retention).await)
+}
+
+/// The banner line for how long finished orders are kept, before the ledger was
+/// asked for a period saved from the console.
+fn announce_retention(retention: &OrderRetentionConfig) {
+    println!(
+        "order ledger: finished orders kept {} days (FLEET_LEDGER_RETENTION_DAYS), unless the \
+         ledger holds a period saved from the console",
+        retention.days()
+    );
 }
 
 /// Order intake: the gRPC `OrderService` writes to the ledger and pushes into
@@ -1782,22 +1791,17 @@ async fn connect_until_reached(url: &str) -> Ledger {
 /// unfinished orders are restored and intake opens (the returned [`LateLedger`]).
 /// The ops-history database (`FLEET_HISTORY_DATABASE_URL`) defaults to the same
 /// instance and is only announced here.
-async fn open_ledger(retention_days: u32) -> (Intake, Option<LateLedger>) {
+async fn open_ledger(retention: Arc<OrderRetentionConfig>) -> (Intake, Option<LateLedger>) {
     let Ok(url) = std::env::var("FLEET_LEDGER_DATABASE_URL") else {
         eprintln!("order ledger: UNAVAILABLE (FLEET_LEDGER_DATABASE_URL unset) — {REFUSING}");
         return (Intake::Unavailable, None);
     };
     let target = ledger::describe_url(&url);
-    println!(
-        "order ledger: finished orders kept {retention_days} days (FLEET_LEDGER_RETENTION_DAYS)"
-    );
+    announce_retention(&retention);
     let opened = match Ledger::connect(&url).await {
         Ok(ledger) => {
             println!("order ledger: PostgreSQL at {target} (schema `ledger`, migrations applied)");
-            (
-                Intake::Ledger(ledger.with_retention_days(retention_days)),
-                None,
-            )
+            (Intake::Ledger(ledger.with_retention(retention)), None)
         }
         Err(e) => {
             eprintln!(
@@ -1805,7 +1809,7 @@ async fn open_ledger(retention_days: u32) -> (Intake, Option<LateLedger>) {
             );
             let (open, gate) = watch::channel(None);
             let late = LateLedger {
-                connected: ledger::connect_in_background_retaining(url.clone(), retention_days),
+                connected: ledger::connect_in_background_retaining(url.clone(), retention),
                 open,
                 target,
             };
@@ -2477,8 +2481,9 @@ fn wire_max_live_orders(
     if std::env::var_os("FLEET_MAX_LIVE_ORDERS").is_none() {
         println!(
             "order intake: up to twice the robots, at least {} live orders \
-             (FLEET_MAX_LIVE_ORDERS unset)",
-            probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS
+             (FLEET_MAX_LIVE_ORDERS unset){}",
+            probe_fleet_server::DEFAULT_MAX_LIVE_ORDERS,
+            guard_saved(runtime)
         );
         return Ok(());
     }
@@ -2488,8 +2493,23 @@ fn wire_max_live_orders(
         "orders",
     )?;
     runtime.set_max_live_orders(usize::try_from(max_live_orders).unwrap_or(usize::MAX));
-    println!("order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS)");
+    println!(
+        "order intake: up to {max_live_orders} live orders (FLEET_MAX_LIVE_ORDERS){}",
+        guard_saved(runtime)
+    );
     Ok(())
+}
+
+/// The banner's note that a guard saved from the console replaces the host's.
+fn guard_saved(runtime: &FleetRuntime) -> String {
+    let config = runtime.intake_config();
+    if !config.is_saved() {
+        return String::new();
+    }
+    config.chosen().map_or_else(
+        || " — replaced by twice the robots, saved from the console".to_owned(),
+        |orders| format!(" — replaced by {orders}, saved from the console"),
+    )
 }
 
 /// Times the fleet loop's phases into the file `FLEET_TICK_REPORT` names, when

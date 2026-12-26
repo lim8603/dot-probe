@@ -788,6 +788,11 @@ fn the_live_order_guard_is_sized_by_the_runner() {
     ));
     core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
     assert_eq!(refusal(&host, "MES-Q2"), HostRejectionReason::QueueOverflow);
+    assert_eq!(
+        host.status_of("MES-Q1").expect("a verdict").state,
+        HostOrderState::Processing,
+        "the guard refuses only new orders"
+    );
 
     // Negative control: raise the guard and the same next order is taken.
     core.set_max_live_orders(DEFAULT_MAX_LIVE_ORDERS);

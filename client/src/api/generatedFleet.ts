@@ -39,14 +39,14 @@ export interface paths {
         };
         /**
          * `GET /config/comms` — how long a robot may stay silent before it reads as
-         *     offline or its alarm turns Danger, and the restart claim window, with the
-         *     accepted ranges. Any access token reads.
+         *     offline or its alarm turns Danger, the restart claim window and the new-place
+         *     wait, with the accepted ranges. Any access token reads.
          */
         get: operations["config_comms_get_doc"];
         /**
-         * `PUT /config/comms` — set the offline threshold, the danger threshold and the
-         *     restart claim window. Administrator and above only; saved to the fleet
-         *     database first, then applied on the next poll.
+         * `PUT /config/comms` — set the offline threshold, the danger threshold, the
+         *     restart claim window and the new-place wait. Administrator and above only;
+         *     saved to the fleet database first, then applied on the next poll.
          */
         put: operations["config_comms_put_doc"];
         post?: never;
@@ -82,6 +82,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/intake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/intake` — how many live orders the fleet holds before it refuses
+         *     new ones, with the accepted range. Any access token reads.
+         */
+        get: operations["config_intake_get_doc"];
+        /**
+         * `PUT /config/intake` — set the live-order guard, or `null` to have it follow
+         *     the robots. Administrator and above only; saved to the fleet database first,
+         *     then applied on the next tick. Orders the fleet holds are never let go for it.
+         */
+        put: operations["config_intake_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/layout-rollout": {
         parameters: {
             query?: never;
@@ -108,6 +133,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /config/network` — how far a robot may stand from the route network, and
+         *     how far an idle one may be moved before a world swap, with the accepted
+         *     ranges. Any access token reads.
+         */
+        get: operations["config_network_get_doc"];
+        /**
+         * `PUT /config/network` — set any of the network limits. Administrator and above
+         *     only; saved to the fleet database first, then applied on the next tick.
+         */
+        put: operations["config_network_put_doc"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/retention": {
         parameters: {
             query?: never;
@@ -116,15 +166,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /config/retention` — the two retention windows + the fixed boundary
+         * `GET /config/retention` — the two retention windows, the order retention with
+         *     its range, and the fixed boundary
          *     (ADR-056). Any access token reads; the settings page renders it read-only
          *     below Administrator.
          */
         get: operations["config_retention_get_doc"];
         /**
-         * `PUT /config/retention` — set both windows (ADR-056). Administrator and
-         *     above only; applies to the running prune threads at once and persists for
-         *     the next restart.
+         * `PUT /config/retention` — set both windows (ADR-056) and the order retention.
+         *     Administrator and above only; the windows apply to the running prune threads
+         *     at once and persist for the next restart, and the order retention applies
+         *     once saved.
          */
         put: operations["config_retention_put_doc"];
         post?: never;
@@ -1004,9 +1056,10 @@ export interface components {
         };
         /**
          * @description `GET /config/comms` response (also what a successful `PUT` echoes): how long
-         *     a robot may stay silent before it reads as offline, and how long one may stay
-         *     silent holding work before its alarm turns Danger, and how long a restarted
-         *     fleet waits for a robot it has not heard, with the accepted ranges.
+         *     a robot may stay silent before it reads as offline, how long one may stay
+         *     silent holding work before its alarm turns Danger, how long a restarted fleet
+         *     waits for a robot it has not heard, and how long a robot is heard before a
+         *     place nothing speaks for is believed, with the accepted ranges.
          */
         CommsSettings: {
             /**
@@ -1022,6 +1075,12 @@ export interface components {
              * @description The danger threshold a fleet runs with when none was saved, in minutes.
              */
             default_danger_after_mins: number;
+            /**
+             * Format: int64
+             * @description The new-place wait of a fleet whose host and administrator set none, in
+             *     seconds.
+             */
+            default_new_place_wait_secs: number;
             /**
              * Format: int64
              * @description The value a fleet runs with when none was saved, in seconds.
@@ -1040,6 +1099,11 @@ export interface components {
             max_danger_after_mins: number;
             /**
              * Format: int64
+             * @description Longest accepted new-place wait, in seconds.
+             */
+            max_new_place_wait_secs: number;
+            /**
+             * Format: int64
              * @description Longest accepted value, in seconds.
              */
             max_offline_after_secs: number;
@@ -1055,6 +1119,11 @@ export interface components {
             min_danger_after_mins: number;
             /**
              * Format: int64
+             * @description Shortest accepted new-place wait, in seconds.
+             */
+            min_new_place_wait_secs: number;
+            /**
+             * Format: int64
              * @description Shortest accepted value, in seconds.
              */
             min_offline_after_secs: number;
@@ -1063,6 +1132,15 @@ export interface components {
              * @description Shortest accepted claim window, in seconds.
              */
             min_restart_claim_secs: number;
+            /**
+             * Format: int64
+             * @description The new-place wait in seconds: how long a robot is heard before the fleet
+             *     believes where it says it is, when that is not where the fleet last knew
+             *     it to be (a robot new to the fleet, or one moved while it was off). It
+             *     takes no work meanwhile. Outside the accepted range only when the host
+             *     set it so (`FLEET_NEW_PLACE_WAIT_S`).
+             */
+            new_place_wait_secs: number;
             /**
              * Format: int64
              * @description Seconds without a report before a robot reads as offline.
@@ -1087,6 +1165,13 @@ export interface components {
              *     Left out, the threshold stays as it is.
              */
             danger_after_mins?: number | null;
+            /**
+             * Format: int64
+             * @description New new-place wait in seconds, within the range the `GET` reports; robots
+             *     waiting now go by it. A value given here also replaces the one the host
+             *     set, at later starts too. Left out, the wait stays as it is.
+             */
+            new_place_wait_secs?: number | null;
             /**
              * Format: int64
              * @description New offline threshold in seconds, within the range the `GET` reports.
@@ -1488,6 +1573,53 @@ export interface components {
             refused: string[];
         };
         /**
+         * @description `GET /config/intake` response (also what a successful `PUT` echoes): how many
+         *     live orders the fleet holds before it refuses new ones, with the accepted
+         *     range.
+         */
+        IntakeSettings: {
+            /**
+             * Format: int64
+             * @description The guard in force: the number set, or what following the robots gives
+             *     now.
+             */
+            applied_max_live_orders: number;
+            /**
+             * Format: int64
+             * @description What following the robots gives now: twice the robots registered, at
+             *     least 200. The guard of a fleet whose host and administrator set none.
+             */
+            default_max_live_orders: number;
+            /**
+             * Format: int64
+             * @description Live orders before a new one is refused (`QUEUE_OVERFLOW`); `null` = the
+             *     guard follows the robots. Outside the accepted range only when the host
+             *     set it so (`FLEET_MAX_LIVE_ORDERS`).
+             */
+            max_live_orders: number | null;
+            /**
+             * Format: int64
+             * @description Most accepted.
+             */
+            max_max_live_orders: number;
+            /**
+             * Format: int64
+             * @description Fewest accepted.
+             */
+            min_max_live_orders: number;
+        };
+        /** @description `PUT /config/intake` request body. */
+        IntakeSettingsUpdate: {
+            /**
+             * Format: int64
+             * @description New guard within the range the `GET` reports, or `null` to follow the
+             *     robots; either also replaces the number the host set, at later starts too.
+             *     Orders the fleet holds stay, however low the guard: only new ones are
+             *     refused until fewer are left. Must be given.
+             */
+            max_live_orders: number | null;
+        };
+        /**
          * @description Whether a robot carrying a payload gives way to another it faces when
          *     neither can go round. See ADR-103.
          * @enum {string}
@@ -1645,6 +1777,99 @@ export interface components {
              *     unassigned count reads.
              */
             waiting_for_robot: boolean;
+        };
+        /**
+         * @description `GET /config/network` response (also what a successful `PUT` echoes): how far
+         *     a robot may stand from the route network, and how far an idle one may be
+         *     moved before a world swap, with the accepted ranges. A value is outside its
+         *     range only when the host set it so.
+         */
+        NetworkSettings: {
+            /**
+             * Format: double
+             * @description The factor of a fleet whose host and administrator set none.
+             */
+            default_off_graph_size_factor: number;
+            /**
+             * Format: double
+             * @description The distance of a fleet whose host and administrator set none, m.
+             */
+            default_off_graph_tolerance_m: number;
+            /**
+             * Format: double
+             * @description The park limit of a fleet whose host and administrator set none, m.
+             */
+            default_world_swap_park_limit_m: number;
+            /**
+             * Format: double
+             * @description Largest accepted factor.
+             */
+            max_off_graph_size_factor: number;
+            /**
+             * Format: double
+             * @description Largest accepted distance, m.
+             */
+            max_off_graph_tolerance_m: number;
+            /**
+             * Format: double
+             * @description Longest accepted park limit, m.
+             */
+            max_world_swap_park_limit_m: number;
+            /**
+             * Format: double
+             * @description Smallest accepted factor.
+             */
+            min_off_graph_size_factor: number;
+            /**
+             * Format: double
+             * @description Smallest accepted distance, m.
+             */
+            min_off_graph_tolerance_m: number;
+            /**
+             * Format: double
+             * @description Shortest accepted park limit, m.
+             */
+            min_world_swap_park_limit_m: number;
+            /**
+             * Format: double
+             * @description How far a robot may stand from the route network, as times its model's
+             *     longer side. Farther, it raises `off_graph` and is given no work.
+             */
+            off_graph_size_factor: number;
+            /**
+             * Format: double
+             * @description The same distance for a robot whose model has no size, m.
+             */
+            off_graph_tolerance_m: number;
+            /**
+             * Format: double
+             * @description How far along the current routes an idle robot may be moved onto a
+             *     reserved world's network before the swap, m. A robot farther away stays
+             *     where it is and does not hold the swap.
+             */
+            world_swap_park_limit_m: number;
+        };
+        /**
+         * @description `PUT /config/network` request body: each value within the range the `GET`
+         *     reports. A value given here also replaces the one the host set, at later
+         *     starts too; one left out stays as it is.
+         */
+        NetworkSettingsUpdate: {
+            /**
+             * Format: double
+             * @description New factor on the model's longer side.
+             */
+            off_graph_size_factor?: number | null;
+            /**
+             * Format: double
+             * @description New distance for a robot whose model has no size, m.
+             */
+            off_graph_tolerance_m?: number | null;
+            /**
+             * Format: double
+             * @description New park limit, m of route.
+             */
+            world_swap_park_limit_m?: number | null;
         };
         /** @description Orders that ended alike. */
         OrderEndingCount: {
@@ -1928,10 +2153,35 @@ export interface components {
              */
             boundary_utc_offset_minutes: number;
             /**
+             * Format: int32
+             * @description The order retention of a fleet whose host and administrator set none, in
+             *     days.
+             */
+            default_order_retention_days: number;
+            /**
+             * Format: int32
+             * @description Longest accepted order retention, in days.
+             */
+            max_order_retention_days: number;
+            /**
+             * Format: int32
+             * @description Shortest accepted order retention, in days.
+             */
+            min_order_retention_days: number;
+            /**
              * Format: int64
              * @description Days the ops-history counts/list are kept (the "today…N days ago" reach).
              */
             ops_history_retention_days: number;
+            /**
+             * Format: int32
+             * @description Days the order ledger keeps a finished order. A shorter period deletes the
+             *     orders past it at the next hourly sweep, and they are answered as unknown
+             *     at once; an unfinished order is never deleted, nor one whose final status
+             *     the upstream was never sent. Outside the accepted range only when the host
+             *     set it so (`FLEET_LEDGER_RETENTION_DAYS`).
+             */
+            order_retention_days: number;
             /**
              * Format: int64
              * @description Hours the mcap rewind recording is kept (how far back a scrub can go).
@@ -1940,8 +2190,8 @@ export interface components {
         };
         /**
          * @description `PUT /config/retention` request body — the two adjustable retention windows
-         *     (ADR-056). Both must be at least 1 of their unit; the boundary is fixed
-         *     and therefore not part of the request.
+         *     (ADR-056), at least 1 of their unit each, and the order retention. The
+         *     boundary is fixed and therefore not part of the request.
          */
         RetentionUpdate: {
             /**
@@ -1949,6 +2199,13 @@ export interface components {
              * @description New ops-history retention in days (≥ 1).
              */
             ops_history_retention_days: number;
+            /**
+             * Format: int32
+             * @description New order retention in days, within the range the `GET` reports. A value
+             *     given here also replaces the one the host set, at later starts too. Left
+             *     out, the period stays as it is.
+             */
+            order_retention_days?: number | null;
             /**
              * Format: int64
              * @description New rewind-recording retention in hours (≥ 1).
@@ -3064,6 +3321,104 @@ export interface operations {
             };
         };
     };
+    config_intake_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The live-order guard and its range. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    config_intake_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntakeSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntakeSettings"];
+                };
+            };
+            /** @description A number outside the range, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     config_layout_rollout_get_doc: {
         parameters: {
             query?: never;
@@ -3162,6 +3517,104 @@ export interface operations {
             };
         };
     };
+    config_network_get_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The network limits and their ranges. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkSettings"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    config_network_put_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated settings (same shape as the GET). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkSettings"];
+                };
+            };
+            /** @description A value outside its range, or a malformed body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authenticated but below Administrator */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Not saved; nothing changed */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet database is configured but not reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     config_retention_get_doc: {
         parameters: {
             query?: never;
@@ -3171,7 +3624,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The two retention axes and the read-only calendar-day boundary. */
+            /** @description The two retention axes, the order retention and its range, and the read-only calendar-day boundary. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3222,7 +3675,7 @@ export interface operations {
                     "application/json": components["schemas"]["RetentionSettings"];
                 };
             };
-            /** @description A value below 1 (both must be at least 1 of their unit), or a malformed body */
+            /** @description A window below 1 of its unit, an order retention outside its range, or a malformed body */
             400: {
                 headers: {
                     [name: string]: unknown;
