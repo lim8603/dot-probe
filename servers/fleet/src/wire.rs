@@ -1146,6 +1146,10 @@ pub struct OrderLive {
     /// `Cancelled`. Whether missions were already out changes what the operator
     /// should go and check.
     pub cancel_kind: Option<String>,
+    /// The last withdrawal by the upstream that the fleet refused, the payload being, or
+    /// maybe being, aboard a robot. Absent when none was. It stays once the order has ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_refusal: Option<crate::order::CancelRefused>,
 }
 
 /// One zone's live occupancy for the console's occupancy colouring. Only zones

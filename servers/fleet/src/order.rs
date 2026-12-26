@@ -380,6 +380,36 @@ pub enum PrioritySetBy {
     Waiting,
 }
 
+/// Why the fleet refused the upstream's withdrawal of an order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[derive(utoipa::ToSchema)]
+pub enum CancelRefusalReason {
+    /// A robot carries the payload.
+    PayloadAboard,
+    /// The payload was being handed over, or nothing told where it was.
+    PayloadMayBeAboard,
+}
+
+impl From<probe_host_interface::HostCancelRefusalReason> for CancelRefusalReason {
+    fn from(reason: probe_host_interface::HostCancelRefusalReason) -> Self {
+        match reason {
+            probe_host_interface::HostCancelRefusalReason::PayloadAboard => Self::PayloadAboard,
+            // A reason this build does not know still left the payload in doubt.
+            _ => Self::PayloadMayBeAboard,
+        }
+    }
+}
+
+/// The last withdrawal of an order by the upstream that the fleet refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CancelRefused {
+    /// Why.
+    pub reason: CancelRefusalReason,
+    /// When (wall clock, Unix ms).
+    pub at_ms: u64,
+}
+
 /// What the upstream system asked for: the intent, priority, and whatever else
 /// it needs the robot to know (ADR-036).
 ///

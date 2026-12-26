@@ -57,6 +57,24 @@ pub enum HeldOnStop {
     Wait,
 }
 
+/// What the fleet does when the upstream withdraws an order whose robot carries, or may
+/// carry, the payload. An order with nothing aboard is cancelled whatever this says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum LadenCancel {
+    /// The withdrawal is refused and the robot goes on with what it was doing.
+    #[default]
+    RefuseContinue,
+    /// The withdrawal is refused and the robot goes to a wait node near it, held until a
+    /// person says where the payload is to go. Where it can reach none it stands where it
+    /// stopped.
+    RefuseWait,
+    /// The withdrawal is taken: the robot stops where it is, held until a person says where
+    /// the payload is to go, and the order ends as cancelled.
+    AcceptHold,
+}
+
 /// What an order may call a place by: the contract with the upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -211,6 +229,8 @@ pub struct PayloadHold {
     pub exception_report: ExceptionReport,
     /// See [`HeldOnStop`].
     pub on_stop: HeldOnStop,
+    /// See [`LadenCancel`].
+    pub on_cancel: LadenCancel,
 }
 
 /// `charge`: when robots charge and what they do once charged.
@@ -406,7 +426,7 @@ pub struct PolicyDocument {
 const KNOWN_KEYS: &[(&str, &[&str])] = &[
     (
         "payload_hold",
-        &["min_grade", "exception_report", "on_stop"],
+        &["min_grade", "exception_report", "on_stop", "on_cancel"],
     ),
     ("order_targets", &[]),
     (
@@ -599,7 +619,8 @@ mod tests {
     use super::*;
 
     const EVERY_KEY: &str = r#"{
-        "payload_hold": {"min_grade": "L3", "exception_report": "notify", "on_stop": "wait"},
+        "payload_hold": {"min_grade": "L3", "exception_report": "notify", "on_stop": "wait",
+                         "on_cancel": "refuse_wait"},
         "order_targets": "id",
         "charge": {"when_done": "stay", "low_soc": 0.2, "target_soc": 0.95, "release_for_work_soc": 0.7,
                    "release_for_urgent": "high", "release_for_urgent_soc": 0.4},
@@ -618,6 +639,7 @@ mod tests {
         assert!(close(defaults.charge.target_soc, 0.9));
         assert!(close(defaults.charge.release_for_work_soc, 0.8));
         assert_eq!(defaults.stop.unstarted, UnstartedOnStop::Cancel);
+        assert_eq!(defaults.payload_hold.on_cancel, LadenCancel::RefuseContinue);
         assert_eq!(defaults.restart.quarantine, Quarantine::On);
         assert_eq!(defaults.traffic.speed_cap, SpeedCapMode::Off);
         assert_eq!(defaults.traffic.release_nodes, 3);
@@ -644,6 +666,7 @@ mod tests {
                     min_grade: EvidenceGrade::L3,
                     exception_report: ExceptionReport::Notify,
                     on_stop: HeldOnStop::Wait,
+                    on_cancel: LadenCancel::RefuseWait,
                 },
                 order_targets: TargetNaming::Id,
                 charge: Charge {
@@ -709,6 +732,7 @@ mod tests {
         for raw in [
             r#"{"payload_hold": {"min_grade": "L4"}}"#,
             r#"{"payload_hold": {"on_stop": "linger"}}"#,
+            r#"{"payload_hold": {"on_cancel": "refuse"}}"#,
             r#"{"order_targets": "label"}"#,
             r#"{"charge": {"when_done": "home"}}"#,
             r#"{"charge": {"low_soc": 1.5}}"#,

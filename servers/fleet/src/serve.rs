@@ -233,6 +233,12 @@ pub enum ServerCommand {
         /// `None` for a robot this fleet does not hold.
         reply: oneshot::Sender<Option<crate::runtime::DriveLimitsRead>>,
     },
+    /// What the fleet hands a robot of its model's settings and what it makes of them.
+    RobotSettings {
+        robot_id: Uuid,
+        /// `None` for a robot this fleet does not hold.
+        reply: oneshot::Sender<Option<crate::robot_settings::RobotSettingsLive>>,
+    },
     /// The site's policy as the fleet acts on it now (`GET /policy/applied`).
     PolicyApplied {
         /// Reply channel.
@@ -1240,6 +1246,7 @@ fn order_live(record: &crate::order_manager::OrderRecord) -> crate::wire::OrderL
         cancel_kind: order
             .cancellation()
             .map(|k| crate::order::CancelKind::name(k).to_string()),
+        cancel_refusal: record.cancel_refused(),
     }
 }
 
@@ -1508,8 +1515,8 @@ fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerComm
     }
 }
 
-/// The reads of what robots report: the channels no robot came in on, and the
-/// limits one drives by.
+/// The reads of what robots report: the channels no robot came in on, the limits one
+/// drives by, and what one makes of its settings.
 fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::UnconnectedChannels { reply } => {
@@ -1517,6 +1524,9 @@ fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
         }
         ServerCommand::DriveLimits { robot_id, reply } => {
             let _ = reply.send(runtime.drive_limits_of(robot_id));
+        }
+        ServerCommand::RobotSettings { robot_id, reply } => {
+            let _ = reply.send(runtime.robot_settings_of(robot_id));
         }
         _ => {}
     }
@@ -1659,6 +1669,7 @@ fn admitted(runtime: &mut FleetRuntime, command: ServerCommand) -> Option<Server
     Some(command)
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm a command")]
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1745,7 +1756,8 @@ async fn apply_command(
             apply_robot_act(runtime, command).await;
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
-        | ServerCommand::DriveLimits { .. }) => answer_robot_read(runtime, command),
+        | ServerCommand::DriveLimits { .. }
+        | ServerCommand::RobotSettings { .. }) => answer_robot_read(runtime, command),
         ServerCommand::RegisterRobots { sessions, reply } => {
             register_robots(runtime, sessions, reply);
         }
@@ -2168,6 +2180,7 @@ fn proto_status(published: &crate::host_queue::Published) -> ProtoOrderStatus {
             .equipment_failure
             .as_ref()
             .map(proto_equipment_failure),
+        cancel_refusal: report.cancel_refusal.as_ref().map(proto_cancel_refusal),
     }
 }
 
@@ -2805,6 +2818,23 @@ fn proto_cancel_kind(kind: Option<probe_host_interface::HostCancelKind>) -> i32 
     k as i32
 }
 
+/// Map the refusal of a withdrawal onto the proto message.
+fn proto_cancel_refusal(
+    refusal: &probe_host_interface::HostCancelRefusal,
+) -> probe_proto::order::CancelRefusal {
+    use probe_host_interface::HostCancelRefusalReason as R;
+    use probe_proto::order::CancelRefusalReason as P;
+    let reason = match refusal.reason {
+        R::PayloadAboard => P::CancelRefusalPayloadAboard,
+        R::PayloadMayBeAboard => P::CancelRefusalPayloadMayBeAboard,
+        _ => P::CancelRefusalUnspecified,
+    };
+    probe_proto::order::CancelRefusal {
+        message_id: refusal.message_id.clone().unwrap_or_default(),
+        reason: reason as i32,
+    }
+}
+
 /// Map why an order ended onto the proto enum.
 fn proto_end_reason(reason: Option<probe_host_interface::HostEndReason>) -> i32 {
     use probe_host_interface::HostEndReason as R;
@@ -3437,7 +3467,10 @@ fn roster_from_configs(
         let longer_mm = config.width_mm.max(config.depth_mm);
         let drive = model_drive(&config)?;
         let body = footprint(&config);
-        let deviation = deviation_limits(config.path_deviation_mm, config.heading_deviation_deg);
+        let deviation = probe_fleet_interface::DeviationLimits::of_model(
+            config.path_deviation_mm,
+            config.heading_deviation_deg,
+        );
         let settings =
             crate::robot_settings::declared_from_wire(config.settings.as_ref(), deviation);
         roster.push(crate::runtime::RobotDeclaration {
@@ -3596,20 +3629,6 @@ fn declared_from_wire(
             })
             .collect(),
     }
-}
-
-/// A model's deviation limits as the robot takes them: the heading turned from
-/// whole degrees into milliradians. `None` unless both are entered.
-fn deviation_limits(
-    path_mm: u32,
-    heading_deg: u32,
-) -> Option<probe_fleet_interface::DeviationLimits> {
-    (path_mm > 0 && heading_deg > 0).then(|| probe_fleet_interface::DeviationLimits {
-        path_mm,
-        // Degrees are at most a few hundred, so the rounded product fits.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        heading_mrad: (f64::from(heading_deg).to_radians() * 1000.0).round() as u32,
-    })
 }
 
 /// The answer for a scope that reports only whether it changed.
@@ -4713,6 +4732,10 @@ pub fn ws_router(
             get(drive_limits_handler).options(world_preflight),
         )
         .route(
+            "/robots/{id}/settings",
+            get(robot_settings_handler).options(world_preflight),
+        )
+        .route(
             "/doors/{id}/closed",
             post(confirm_door_closed_handler).options(orders_preflight),
         )
@@ -5296,6 +5319,36 @@ async fn drive_limits_handler(
             })
             .into_response(),
         ),
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),
+        ),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `GET /robots/{id}/settings` — what the fleet hands the robot of its model's
+/// settings and what the robot makes of them. Any access token. Read on demand, as the
+/// drive limits are. See ADR-088.
+async fn robot_settings_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return token_refused(e);
+    }
+    let (tx, rx) = oneshot::channel();
+    let asked = ServerCommand::RobotSettings {
+        robot_id,
+        reply: tx,
+    };
+    if state.commands.send(asked).await.is_err() {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Some(read)) => with_cors(axum::Json(read).into_response()),
         Ok(None) => refuse(
             StatusCode::NOT_FOUND,
             ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),
@@ -7931,6 +7984,68 @@ mod order_stream_tests {
             seq: None,
         });
         assert!(plain.equipment_failure.is_none());
+    }
+
+    /// The refusal of a withdrawal reaches the upstream with the request it answers and the
+    /// place of the payload, and the console with when it was. Neither shows one where none
+    /// was refused.
+    #[test]
+    fn a_refused_withdrawal_reaches_the_upstream_and_the_console() {
+        use crate::order::{Order, OrderSource, OrderSpec};
+        use crate::order_manager::OrderManager;
+        use probe_host_interface::{
+            HostCancelRefusal, HostCancelRefusalReason as Reason, HostPayloadLocation,
+        };
+        use probe_proto::order::{CancelRefusalReason as Wire, PayloadPlace};
+
+        let plain = report("MES-1", HostOrderState::Processing);
+        let wire = |report: OrderStatusReport| {
+            proto_status(&crate::host_queue::Published { report, seq: None })
+        };
+        assert!(wire(plain.clone()).cancel_refusal.is_none());
+        for (reason, request, says, name) in [
+            (
+                Reason::PayloadAboard,
+                Some("m-1"),
+                Wire::CancelRefusalPayloadAboard,
+                "payload_aboard",
+            ),
+            (
+                Reason::PayloadMayBeAboard,
+                None,
+                Wire::CancelRefusalPayloadMayBeAboard,
+                "payload_may_be_aboard",
+            ),
+        ] {
+            let refusal = HostCancelRefusal::new(request.map(str::to_owned), reason);
+            let refused = plain
+                .clone()
+                .with_ending(None, Some(HostPayloadLocation::Unknown))
+                .with_cancel_refusal(refusal);
+            let told = wire(refused);
+            let refusal = told.cancel_refusal.as_ref().expect("set");
+            assert_eq!(refusal.message_id, request.unwrap_or_default());
+            assert_eq!(refusal.reason(), says);
+            assert_eq!(told.state(), ProtoOrderState::OrderProcessing);
+            assert_eq!(told.end_reason(), ProtoEndReason::Unspecified);
+            let place = told.payload_location.expect("where it is");
+            assert_eq!(place.kind(), PayloadPlace::Unknown);
+
+            let order = Order::new(OrderSource::Mes, OrderSpec::new("A", "B", "pallet"));
+            let id = order.id();
+            let mut orders = OrderManager::new();
+            orders.accept(order, "MES-1", None);
+            let live = |orders: &OrderManager| {
+                let record = orders.records().first().expect("the order");
+                serde_json::to_value(order_live(record)).expect("JSON")
+            };
+            assert!(live(&orders).get("cancel_refusal").is_none());
+            orders.note_cancel_refused(id, reason, 1_700_000_000_000);
+            assert_eq!(
+                live(&orders)["cancel_refusal"],
+                serde_json::json!({ "reason": name, "at_ms": 1_700_000_000_000_u64 })
+            );
+        }
     }
 
     async fn open(

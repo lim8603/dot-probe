@@ -24,7 +24,8 @@ use crate::fleet_core::alarm_params;
 use crate::ids::{MissionId, OrderId, TaskId};
 use crate::mission::{Mission, MissionSpec};
 use crate::order::{
-    CancelKind, Order, OrderIntent, OrderPriority, OrderState, PrioritySetBy, RejectionReason,
+    CancelKind, CancelRefused, Order, OrderIntent, OrderPriority, OrderState, PrioritySetBy,
+    RejectionReason,
 };
 use crate::stamped::Stamped;
 use crate::task::{Task, TaskDag};
@@ -252,6 +253,9 @@ pub struct OrderRecord {
     /// oldest first, at most [`PRIORITY_REQUESTS_KEPT`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     priority_requests: Vec<String>,
+    /// The last withdrawal by the upstream that was refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cancel_refused: Option<CancelRefused>,
 }
 
 /// How many carried out priority requests an order remembers: a request is sent
@@ -361,6 +365,12 @@ impl OrderRecord {
     #[must_use]
     pub fn priority_by(&self) -> PrioritySetBy {
         self.priority_by
+    }
+
+    /// The last withdrawal by the upstream that the fleet refused.
+    #[must_use]
+    pub fn cancel_refused(&self) -> Option<CancelRefused> {
+        self.cancel_refused
     }
 
     /// How long (sim ms) the order has stood at the priority it has.
@@ -481,6 +491,7 @@ impl OrderManager {
             priority_by: PrioritySetBy::Order,
             level_wait: None,
             priority_requests: Vec::new(),
+            cancel_refused: None,
         });
     }
 
@@ -549,6 +560,20 @@ impl OrderManager {
                 requests.remove(0);
             }
             requests.push(request.to_owned());
+        }
+    }
+
+    /// Remember that a withdrawal of `order_id` was refused for `reason` at the wall instant
+    /// `at_ms`.
+    pub(crate) fn note_cancel_refused(
+        &mut self,
+        order_id: OrderId,
+        reason: probe_host_interface::HostCancelRefusalReason,
+        at_ms: u64,
+    ) {
+        if let Ok(record) = self.record_mut(order_id) {
+            let reason = reason.into();
+            record.cancel_refused = Some(CancelRefused { reason, at_ms });
         }
     }
 

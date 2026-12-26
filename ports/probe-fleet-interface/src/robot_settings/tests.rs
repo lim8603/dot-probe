@@ -252,3 +252,165 @@ fn a_key_there_is_none_of_is_refused() {
         assert!(serde_json::from_value::<ModelSettings>(settings).is_err());
     }
 }
+
+/// [`full`] as it is written, which holds every value there is: a field added to a type
+/// does not compile here until it is named, and one left out of [`full`] fails.
+fn every_value() -> Value {
+    let settings = read(full());
+    let ModelSettings {
+        start_warning:
+            Some(StartWarningSettings {
+                standstill_ms: Some(_),
+                warning_ms: Some(_),
+            }),
+        start_up:
+            Some(StartUpSettings {
+                block_work_until_tested: Some(_),
+                first_pose_timeout_ms: Some(_),
+            }),
+        after_charge:
+            Some(AfterChargeSettings {
+                contactor: Some(_),
+                steer: Some(_),
+                every_charges: Some(_),
+            }),
+        docking:
+            Some(DockingSettings {
+                position_um: _,
+                heading_urad: _,
+            }),
+        fork:
+            Some(ForkSettings {
+                leave: Some(ForkLeave::WithinMm(_)),
+                wait_ms: Some(_),
+                under_mm: Some(_),
+                over_mm: Some(_),
+            }),
+        panel: Some(PanelSettings {
+            long_press_ms: Some(_),
+        }),
+        battery_temperature:
+            Some(BatteryTemperature {
+                warning_c: _,
+                danger_c: _,
+                emergency_c: _,
+                low_c: _,
+            }),
+        alarms:
+            Some(AlarmSettings {
+                codes,
+                resume_hold_ms: Some(_),
+            }),
+        faces:
+            Some(Faces {
+                transfer_mrad: Some(_),
+                charge_mrad: Some(_),
+            }),
+        braking: Some(BrakingSettings {
+            without_regen: Some(_),
+        }),
+        precise_drive:
+            Some(PreciseDriveSettings {
+                align_urad: Some(_),
+                depart_urad: Some(_),
+                approach_zone_mm: Some(_),
+                creep_mmps: Some(_),
+                settle_mmps: Some(_),
+                stop_um: Some(_),
+                node_stop_um: Some(_),
+                arrive_offset_um: Some(_),
+            }),
+    } = &settings
+    else {
+        panic!("a value is not set: {settings:?}");
+    };
+    let [
+        AlarmSetting {
+            code: _,
+            grade: Some(_),
+            debounce_ms: Some(_),
+            stop: Some(_),
+            resume_hold_ms: Some(_),
+            slow_permille: Some(_),
+            blocks_work: Some(_),
+        },
+    ] = codes.as_slice()
+    else {
+        panic!("a value of a code is not set: {codes:?}");
+    };
+    json!(settings)
+}
+
+/// The closed list of names is what can be named: every value the settings hold, their
+/// groups, and the two that stand for more than a value.
+#[test]
+fn every_setting_has_a_name_in_the_closed_list() {
+    let mut derived: Vec<String> = ["drive", "settings", "unknown"].map(str::to_owned).to_vec();
+    for (group, values) in every_value().as_object().unwrap() {
+        derived.push(group.clone());
+        for (value, held) in values.as_object().unwrap() {
+            derived.push(format!("{group}.{value}"));
+            let inner = held.as_object().or_else(|| held.get(0)?.as_object());
+            let keys = inner.into_iter().flat_map(serde_json::Map::keys);
+            derived.extend(
+                keys.filter(|key| *key != "code")
+                    .map(|key| format!("{group}.{value}.{key}")),
+            );
+        }
+    }
+    derived.sort_unstable();
+    let mut listed = names::ALL.map(str::to_owned).to_vec();
+    listed.sort_unstable();
+    assert_eq!(derived, listed);
+}
+
+/// What the check refuses is named as it is written, an alarm's value with its code
+/// apart; a name or a reason a newer robot sends is `unknown`, its own words beside it.
+#[test]
+fn a_refused_setting_is_named_with_its_alarm_code_apart() {
+    for limit in limits::ALL {
+        for refused in judged(&[(limit.path, limit.max + 1)], None) {
+            let named = names::NamedRefusal::from(&refused);
+            assert_eq!(json!(named)["path"], limit.path, "{refused:?}");
+        }
+    }
+    let named = |path: &str, reason: &str| {
+        json!(names::NamedRefusal::from(&SettingRefused::new(
+            path, reason
+        )))
+    };
+    let said = |path: &str, code: Option<&str>, name: &str, reason: &str| json!({ "path": path, "code": code, "name": name, "reason": reason });
+    let stall = Some("MOTOR_STALL");
+    let grade = "alarms.MOTOR_STALL.grade";
+    assert_eq!(
+        named(grade, "stop_lowered"),
+        said("alarms.codes.grade", stall, grade, "stop_lowered")
+    );
+    assert_eq!(
+        named("alarms.MOTOR_STALL", "unknown_alarm"),
+        said("alarms.codes", stall, "alarms.MOTOR_STALL", "unknown_alarm")
+    );
+    assert_eq!(
+        named("drive", "out_of_range"),
+        said("drive", None, "drive", "out_of_range")
+    );
+    for path in [
+        "charge_bands.low",
+        "alarms.MOTOR_STALL.colour",
+        "alarms.",
+        "alarms..grade",
+    ] {
+        assert_eq!(
+            named(path, "a_newer_word"),
+            said("unknown", None, path, "unknown")
+        );
+    }
+}
+
+/// The defaults are settings themselves, each within its limits.
+#[test]
+fn the_defaults_could_be_set() {
+    let mut taken = defaults();
+    assert_eq!(taken.take_refused(None), []);
+    assert_eq!(taken, defaults());
+}

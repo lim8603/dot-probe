@@ -1923,6 +1923,15 @@
               "inherit": "Hand to the next solution",
               "wait": "Wait until they end"
             }
+          },
+          "on_cancel": {
+            "label": "Cancelling an order already loaded",
+            "hint": "The answer when the upstream cancels an order whose payload is, or may be, aboard. An order not yet loaded is cancelled whatever this says",
+            "values": {
+              "refuse_continue": "Refuse and drive on to its destination",
+              "refuse_wait": "Refuse and stand until a new destination comes",
+              "accept_hold": "Accept and hold until a place is chosen"
+            }
           }
         }
       },
@@ -3851,7 +3860,9 @@
       "slot_payloads_missing": "A slot names a payload type that no longer exists — choose the slot payloads again",
       "system_undeletable": "A generic system model cannot be deleted",
       "in_use": "The model is used by {{count}} robot(s) — delete them or swap their model first",
-      "assigned": "The model is assigned in {{count}} solution(s) — take it off their robot assignments first"
+      "assigned": "The model is assigned in {{count}} solution(s) — take it off their robot assignments first",
+      "settings_refused": "{{count}} setting(s) cannot be saved: {{names}}",
+      "heading_deviation_within_departure": "The heading deviation must be at least {{least}}° — the model's settings let a robot depart {{depart}}° off its heading"
     },
     "settings": {
       "prefix_too_long": "A serial prefix is at most {{max}} characters"

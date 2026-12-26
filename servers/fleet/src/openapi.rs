@@ -645,6 +645,23 @@ fn send_pose_doc() {}
 #[allow(dead_code, clippy::unused_unit)]
 fn drive_limits_doc() {}
 
+/// `GET /robots/{id}/settings` — what the fleet hands the robot of the settings its
+/// model sets, what the robot runs by, what it refuses and why, and what it waits with
+/// (ADR-088). A robot not heard answers as it last said. Any access token.
+#[utoipa::path(
+    get,
+    path = "/robots/{id}/settings",
+    params(("id" = String, Path, description = "Robot id")),
+    responses(
+        (status = 200, description = "The settings sent and what the robot last said of them.", body = crate::robot_settings::RobotSettingsLive),
+        (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
+        (status = 404, description = "No such robot in this fleet", body = ErrorBody),
+        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
+    )
+)]
+#[allow(dead_code, clippy::unused_unit)]
+fn robot_settings_doc() {}
+
 /// `POST /missions/{id}/redirect` — the payload is still aboard and goes to
 /// another place: the same robot drives there and its circuit breaker is
 /// cleared; on arrival the order ends as a settlement there would end it
@@ -794,7 +811,7 @@ fn submit_order_doc() {}
 #[openapi(
     info(
         title = "Probe Fleet Server Realtime API",
-        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+        description = "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099), `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088) and `/robots/{id}/pose` a person saying where a robot stands (ADR-011); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
         version = "0.1.0"
     ),
     paths(
@@ -831,6 +848,7 @@ fn submit_order_doc() {}
         release_breaker_doc,
         send_pose_doc,
         drive_limits_doc,
+        robot_settings_doc,
         redirect_held_doc,
         order_endings_doc,
         unreadable_orders_doc,
@@ -848,6 +866,28 @@ fn submit_order_doc() {}
         wire::LinkLive,
         wire::IntakeLive,
         wire::RobotDriveLimits,
+        crate::robot_settings::RobotSettingsLive,
+        probe_fleet_interface::ModelSettings,
+        probe_fleet_interface::robot_settings::StartWarningSettings,
+        probe_fleet_interface::robot_settings::StartUpSettings,
+        probe_fleet_interface::robot_settings::AfterChargeSettings,
+        probe_fleet_interface::robot_settings::DockingSettings,
+        probe_fleet_interface::robot_settings::ForkSettings,
+        probe_fleet_interface::robot_settings::ForkLeave,
+        probe_fleet_interface::robot_settings::PanelSettings,
+        probe_fleet_interface::robot_settings::BatteryTemperature,
+        probe_fleet_interface::robot_settings::AlarmSettings,
+        probe_fleet_interface::robot_settings::AlarmSetting,
+        probe_fleet_interface::robot_settings::AlarmStop,
+        probe_fleet_interface::robot_settings::Faces,
+        probe_fleet_interface::robot_settings::BrakingSettings,
+        probe_fleet_interface::robot_settings::PreciseDriveSettings,
+        probe_fleet_interface::robot_settings::names::NamedRefusal,
+        probe_fleet_interface::robot_settings::names::NamedWait,
+        probe_fleet_interface::robot_settings::names::SettingPath,
+        probe_fleet_interface::robot_settings::names::SettingRefusalReason,
+        probe_fleet_interface::SettingWait,
+        probe_fleet_interface::AlarmGrade,
         wire::RedirectLive,
         wire::PoseRequestLive,
         crate::fleet_core::PoseRequestState,
@@ -863,6 +903,8 @@ fn submit_order_doc() {}
         wire::EventCategory,
         wire::MissionLive,
         wire::OrderLive,
+        crate::order::CancelRefused,
+        crate::order::CancelRefusalReason,
         wire::ConsoleOrderKind,
         wire::SubmitOrderBody,
         wire::ChangeOrderPriorityBody,
@@ -903,6 +945,7 @@ fn submit_order_doc() {}
         probe_fleet_interface::policy::EvidenceGrade,
         probe_fleet_interface::policy::ExceptionReport,
         probe_fleet_interface::policy::HeldOnStop,
+        probe_fleet_interface::policy::LadenCancel,
         probe_fleet_interface::policy::TargetNaming,
         probe_fleet_interface::policy::ChargeDone,
         probe_fleet_interface::policy::WorkDone,
@@ -961,6 +1004,10 @@ mod tests {
             "CheckStepLive",
             "LinkLive",
             "RobotDriveLimits",
+            "RobotSettingsLive",
+            "ModelSettings",
+            "SettingPath",
+            "SettingRefusalReason",
             "RedirectLive",
             "PoseRequestLive",
             "PoseRequestState",
@@ -976,6 +1023,8 @@ mod tests {
             "EventCategory",
             "MissionLive",
             "OrderLive",
+            "CancelRefused",
+            "CancelRefusalReason",
             "ConsoleOrderKind",
             "SubmitOrderBody",
             "SubmitOrderReceipt",
@@ -1075,6 +1124,7 @@ mod tests {
             "/missions/{id}/settle",
             "/robots/{id}/payload",
             "/robots/{id}/drive-limits",
+            "/robots/{id}/settings",
             "/robots/{id}/pose",
             "/missions/{id}/redirect",
             "/orders/endings",

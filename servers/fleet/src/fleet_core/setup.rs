@@ -216,6 +216,7 @@ impl FleetCore {
             restored_intake: Vec::new(),
             received_before_restart: Vec::new(),
             waiting_withdrawals: Vec::new(),
+            to_wait: BTreeSet::new(),
             retirement: Retirement::ByCount,
             recent: std::collections::VecDeque::new(),
             wall_clock: system_wall_ms,
