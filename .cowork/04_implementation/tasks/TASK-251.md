@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#472 갱신)** — A1 – A4 · B1 – B5 · C1a · C1c · **E Done(#472 · E 드릴 장면 1 – 5 PASS)** · 남음 = S1 · S2 · S3 · 순서 = 📨 칸 |
+| 상태 | **In Progress (#664)** — A1 – A4 · B1 – B5 · C1a · C1c · **E Done(#472 · E 드릴 장면 1 – 5 PASS)** · S1 관제 쪽 끝(콘솔 칸 넷 = Lux) · 남음 = S2 · S3 · 순서 = 📨 칸 |
 | Milestone | MS-005 Fleet |
 | 담당 | 관제 = Forge(메인) · 로봇 · conduit 계약 · robot-sim = Pulse · 콘솔 레이어 = Lux · 검증 = Sage |
 | 근거 | 점검 = [network_link_loss_audit.md](../../03_design_artifacts/design_notes/network_link_loss_audit.md)(위험 11 · 몫) · 결정 = [ADR-110](../../03_design_artifacts/adrs/ADR-110.md) · 세션 로그 #458(메인) · #459(Pulse) |
@@ -32,7 +32,7 @@
 - **B 로봇(Pulse)**: B1 위험 4 로봇 링크 알람 → B2 위험 3 + ADR-110 D1(계약 판 하나) → B3 위험 6 묵은 프레임 → B4 위험 7 카운터 publish → B5 위험 11 + ADR-110 D3 robot-sim 신호장 · 조용한 끊김 주입.
 - **C 신호강도(메인)**: ADR-110 D4 최신값 · 약전계 알람 · 끊김 사건 → D5 10 분 분석 · 저장 · REST.
   - **C1a Done `0a714119` (#460)** — 포트 `LinkSample` · conduit `link_from_pb` · 스냅숏 보고마다 덮어씀 · `RobotLive.link` · 생성물. **C1c Done `139ffa23`** — 보고 간격 ≥ 3 s = 끊김 사건(시작 · 길이 · 마지막 · 다시 들은 위치 · 직전 표본) · Actor → 채널 → ledger `link_drops`(0017) · 틱 밖.
-  - **S1 남음** = 약전계 알람(매체별 문턱 · N 초 · 히스테리시스) + 링크 설정(문턱 · 끊김 간격).
+  - **S1 관제 쪽 끝 `f24d2a659` (#664)** — 알람 `robot_link_weak`(Warning · 매체 · 신호 · 문턱 · 가까운 노드) = 보고된 신호가 문턱을 10 초 밑돌면 서고 문턱보다 5 dB 넘게 세지면 내려간다. 보고에 신호가 빠지면 그 시간만큼 판정을 이어 가고, 끊겼거나 막 돌아온 로봇에는 세우지 않는다. 교통 · 할당 · 속도는 읽지 않는다. 설정 = `/config/comms` 의 `weak_wifi_dbm` · `weak_cellular_dbm` · `weak_after_secs` · `link_drop_gap_secs`(범위 · 기본 = `interface_contract.md` §5.3.5). 남은 것 = 콘솔 칸 넷(Lux) — 넣을 때까지 `fleetSettingsForm.test.ts` 의 「hold every value …」 하나가 실패한다.
   - **S2 남음** = D5 10 분 분석 · 히스토그램 표 · 보존 정리(`link_drops` 포함 90 일) · REST(→ Lux S3 지도 레이어).
 - **S3 콘솔(Lux)**: 신호 지도 레이어 · 음영 구역 목록.
 - **E 드릴**: robot-sim 주입으로 끊김 장면(이동 중 · 작업 중 · 간헐) 끝에서 끝. **Done (#472)** — `link_loss_drill.py` 장면 1 – 5 · across PASS(23:20 – 23:37 · 드릴 집 W1 · W2 · 관제 고침 `d47c4f58` · `d6261292` · `a9ad4052` · `21072496` · 로봇 고침 `0945f9d4` · `e9df2156`).
