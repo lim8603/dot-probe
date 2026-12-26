@@ -14,6 +14,7 @@ use probe_device::{PioCapability, PioMedium};
 use probe_fleet_interface::AnnouncedLimits;
 use probe_fleet_interface::types::{Capabilities, capability};
 use probe_fleet_interface_conduit::settings_from_pb;
+use probe_robot::HandOnWheels;
 use probe_robot::runtime::RobotRuntimeConfig;
 use probe_runtime::attachment_runtime::AttachmentRuntimeConfig;
 use probe_runtime::config::ModelConfig;
@@ -73,6 +74,9 @@ pub struct AssembledRobot {
     pub docked_at_start: bool,
     /// The handles a simulation puts causes on its virtual devices by. See ADR-101.
     pub causes: factory::Causes,
+    /// The hand a simulation has a person move the robot by; `None` for a model that is
+    /// not simulated. See ADR-101.
+    pub by_hand: Option<HandOnWheels>,
     /// The params of its raised alarms: work off the real-time path sets them as
     /// it raises its code, and the fleet link reports them.
     pub alarm_params: crate::alarm_params::AlarmParams,
@@ -256,7 +260,7 @@ pub async fn assemble(
         now: started_by.first_pose_timeout()?.unwrap_or(algorithm),
         algorithm,
     };
-    let (mut process, alarm_table) = spawn_on(
+    let (mut process, alarm_table, by_hand) = spawn_on(
         &started_by,
         localization,
         spec.robot_id,
@@ -332,6 +336,7 @@ pub async fn assemble(
         counter_writer,
         docked_at_start: kept.docked_at_start,
         causes,
+        by_hand,
         alarm_params: crate::alarm_params::AlarmParams::default(),
         fleet,
         link: None,
@@ -399,16 +404,27 @@ pub fn spawn_robot(
 ) -> Result<(RobotProcess, Box<probe_robot::AlarmTable>), Box<dyn std::error::Error>> {
     let localization =
         factory::localization_for(&config.algorithms.localization, config.simulation)?;
-    spawn_on(config, localization, robot_id, restarted_on_reset)
+    let (process, alarm_table, _) = spawn_on(config, localization, robot_id, restarted_on_reset)?;
+    Ok((process, alarm_table))
 }
 
-/// [`spawn_robot`] on the `localization` built already.
+/// What [`spawn_on`] spawned: the robot's process, the alarm table it grades by and the
+/// hand on its simulated wheels.
+type Spawned = (
+    RobotProcess,
+    Box<probe_robot::AlarmTable>,
+    Option<HandOnWheels>,
+);
+
+/// [`spawn_robot`] on the `localization` built already, with the hand on its wheels where
+/// they are simulated.
 fn spawn_on(
     config: &ModelConfig,
     localization: Box<dyn probe_localization::LocalizationPort>,
     robot_id: uuid::Uuid,
     restarted_on_reset: bool,
-) -> Result<(RobotProcess, Box<probe_robot::AlarmTable>), Box<dyn std::error::Error>> {
+) -> Result<Spawned, Box<dyn std::error::Error>> {
+    let by_hand = config.simulation.map(|_| HandOnWheels::default());
     let navigation = factory::build_navigation(&config.algorithms.navigation)?;
     let perception = factory::build_perception(&config.algorithms.perception)?;
     tracing::info!(
@@ -432,7 +448,8 @@ fn spawn_on(
                 .simulation
                 .and_then(|s| s.steer_fault)
                 .map(|f| f.fault()),
-        );
+        )
+        .with_by_hand(by_hand.clone());
     if let Some(start) = config.simulation.and_then(|s| s.start) {
         robot_config = robot_config.with_position(start.x, start.y, start.theta);
     }
@@ -465,7 +482,7 @@ fn spawn_on(
             agent: restarted_on_reset,
         });
     let process = RobotProcess::spawn(process_config, localization, navigation, perception);
-    Ok((process, Box::new(alarm_table)))
+    Ok((process, Box::new(alarm_table), by_hand))
 }
 
 /// Assembles every device of the model, safety devices onto the safety thread, and

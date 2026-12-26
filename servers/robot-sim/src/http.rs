@@ -30,6 +30,7 @@ use probe_robot_server::sim_doors::{DOOR_FAULT_NAMES, DoorFault, DoorFaultError,
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::hand::{Hand, NotThere, Place};
 use crate::world::Collisions;
 
 /// Roles allowed to put causes on robots: Administrator and above, the same rung
@@ -42,6 +43,9 @@ pub struct SimRobot {
     /// The name its model gives it.
     pub model: String,
     pub board: Arc<CauseBoard>,
+    /// The way to have a person drive it by hand; `None` where its wheels are not
+    /// simulated.
+    pub hand: Option<Hand>,
 }
 
 /// Why a request was turned away: who are you, or may you.
@@ -129,6 +133,7 @@ impl AppState {
 
 /// The router: `GET /robots`, `GET /robots/{robot_id}/causes`,
 /// `PUT` and `DELETE /robots/{robot_id}/causes/{cause}`, `POST /robots/{robot_id}/reset` (`?held_s=`),
+/// `POST /robots/{robot_id}/drive_by_hand`,
 /// for the doors of `doors`, `GET /world/doors` and `PUT` and
 /// `DELETE /world/doors/{equipment_id}/causes/{cause}`, and `GET /world/collisions`.
 ///
@@ -150,6 +155,10 @@ pub fn router(
             put(put_cause).delete(fix_cause).options(preflight),
         )
         .route("/robots/{robot_id}/reset", post(reset).options(preflight))
+        .route(
+            "/robots/{robot_id}/drive_by_hand",
+            post(drive_by_hand).options(preflight),
+        )
         .route("/world/doors", get(list_doors).options(preflight))
         .route(
             "/world/doors/{equipment_id}/causes/{cause}",
@@ -356,6 +365,42 @@ async fn reset(
     })
 }
 
+/// A person driving the robot by hand to the place in the body (`x`, `y` and, to leave it
+/// so, `theta`), its key turned to manual by the cause `switch_position` before. Answers
+/// once the robot stands there; a caller who hangs up leaves it where it got to.
+async fn drive_by_hand(
+    State(state): State<AppState>,
+    Path(robot_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(denial) = state.verifier.authorize(&headers) {
+        return with_cors(denial.response());
+    }
+    let Some(robot) = state.robot(&robot_id) else {
+        return with_cors(no_robot());
+    };
+    let place: Place = match serde_json::from_slice(&body) {
+        Ok(place) if Place::is_finite(place) => place,
+        Ok(_) => {
+            let why = "x, y and theta are finite numbers";
+            return with_cors((StatusCode::UNPROCESSABLE_ENTITY, why).into_response());
+        }
+        Err(e) => {
+            return with_cors((StatusCode::UNPROCESSABLE_ENTITY, e.to_string()).into_response());
+        }
+    };
+    let Some(hand) = &robot.hand else {
+        let why = "the robot's wheels are not simulated";
+        return with_cors((StatusCode::CONFLICT, why).into_response());
+    };
+    with_cors(match hand.drive_to(place).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e @ NotThere::Late) => (StatusCode::GATEWAY_TIMEOUT, e.why()).into_response(),
+        Err(e) => (StatusCode::CONFLICT, e.why()).into_response(),
+    })
+}
+
 /// Every door a robot here has met or a fault stands on: whether it stands open,
 /// `null` until a robot meets it, and its faults; with the faults a door takes.
 async fn list_doors(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -517,6 +562,11 @@ mod tests {
             id,
             model: config.robot.name.clone(),
             board: Arc::new(CauseBoard::new(fitted.causes)),
+            hand: Some(Hand {
+                wheels: probe_robot::HandOnWheels::default(),
+                motion: process.async_handle.motion_rx.clone(),
+                duty: process.async_handle.duty_rx.clone(),
+            }),
         }];
         let verifier = Arc::new(TokenVerifier::from_secret(SECRET));
         let doors = Arc::new(DoorWorld::default());
@@ -746,6 +796,30 @@ mod tests {
                 "{query}: past the query, a robot without a panel"
             );
         }
+    }
+
+    /// A person drives a robot to a place alone, and only one whose key is on manual.
+    #[tokio::test]
+    async fn a_robot_is_driven_by_hand_to_a_place_and_only_on_manual() {
+        let (app, id, _robot) = app();
+        let developer = token("Administrator", "fleet_access");
+        let auth = Some(developer.as_str());
+        let uri = format!("/robots/{id}/drive_by_hand");
+        for (body, expected) in [
+            ("{\"x\": 1, \"y\": 2.5}", StatusCode::CONFLICT),
+            ("{\"x\": 1, \"y\": 2, \"theta\": 0.5}", StatusCode::CONFLICT),
+            ("{\"x\": 1}", StatusCode::UNPROCESSABLE_ENTITY),
+            (
+                "{\"x\": 1, \"y\": 2, \"z\": 0}",
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            ("", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let (status, why) = call(&app, "POST", &uri, auth, body).await;
+            assert_eq!(status, expected, "{body}: {why}");
+        }
+        let (status, _) = call(&app, "POST", &uri, None, "{\"x\": 1, \"y\": 2}").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
