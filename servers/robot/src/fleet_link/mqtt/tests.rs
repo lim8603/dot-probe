@@ -369,6 +369,7 @@ fn feed_of(process: &RobotProcess, keeps: Keeps) -> RobotFeed {
         self_check: handle.self_check_rx.clone(),
         events: handle.subscribe_events(),
         control: handle.sender(),
+        judge: None,
         transfer: None,
         senses_load: false,
         port: None,
@@ -1158,6 +1159,7 @@ fn every_frame_carries_a_danger_the_safety_loop_holds() {
         self_check: handle.self_check_rx.clone(),
         events: handle.subscribe_events(),
         control: handle.sender(),
+        judge: None,
         transfer: None,
         senses_load: false,
         port: None,
@@ -1834,6 +1836,57 @@ fn a_path_ended_by_the_robots_own_emergency_stop_names_it() {
         Err(error) => assert_eq!(error, probe_fleet_interface::EMERGENCY_STOP),
         Ok(_) => panic!("a stopped path did not complete"),
     }
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// What a robot model sets of how the robot is judged reaches the loops of the running
+/// robot, from the link by the look it takes for changes.
+#[test]
+fn the_robots_loops_judge_it_by_what_its_model_sets() {
+    use probe_runtime::config::ModelConfig;
+    use probe_runtime::model_settings::Fitted;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _inside = runtime.enter();
+    let (mut process, _) = process_and_link(Uuid::new_v4(), None, |_| {});
+    let file = ModelConfig::from_toml_str(
+        "[robot]\nname = \"r\"\n[self_test]\nbrake = \"none\"\nbrake_release_test = false\n\
+         main_contactor = \"none\"\nlocalization_motion = \"none\"\n",
+    )
+    .unwrap();
+    let looks = Duration::from_mins(3);
+    let model = crate::fleet_link::ModelInForce::new(
+        file,
+        Fitted { charge_aux: false },
+        crate::fleet_link::FirstPose {
+            now: looks,
+            algorithm: looks,
+        },
+    );
+    let mut link =
+        crate::fleet_link::tests::ready(&crate::fleet_link::tests::row("f1")).with_model(model);
+    let settings = probe_fleet_interface::RobotSettings {
+        model: serde_json::from_value(serde_json::json!({
+            "braking": { "without_regen": true },
+            "alarms": { "codes": [{ "code": "IMU_COMM_LOSS", "grade": "Danger" }] },
+        }))
+        .unwrap(),
+        ..Default::default()
+    };
+    link.restore_settings(&crate::kept_settings::KeptSettings {
+        settings: Some(probe_fleet_interface_conduit::settings_to_pb(&settings)),
+        ..Default::default()
+    });
+    let mut feed = feed_of(&process, Keeps::default());
+    feed.judge = process.take_judge().map(Mutex::new);
+    let seat = seat_on(link, feed);
+    let judged = process.async_handle.sender().judged();
+    let code = probe_robot::alarm::codes::IMU_COMM_LOSS;
+    assert_eq!(judged.now(), probe_runtime::JudgedBy::default());
+    runtime.block_on(seat.look());
+    let by = judged.now();
+    assert!(by.brakes_without_regen);
+    assert_eq!(by.alarm_table.grade(code), probe_robot::AlarmGrade::Danger);
     runtime.block_on(process.shutdown()).unwrap();
 }
 

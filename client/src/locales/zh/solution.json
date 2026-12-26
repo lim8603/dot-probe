@@ -1280,6 +1280,140 @@
       "overrideRemoveConfirm": "删除 {{payload}} 的行驶限值"
     }
   },
+  "robotSettings": {
+    "tab": "设置",
+    "readFailed": "无法读取设置：{{detail}}",
+    "byFile": "机器人文件值",
+    "default": "默认 {{value}}",
+    "unchecked": "不判定",
+    "range": "{{min}} 到 {{max}} {{unit}}",
+    "leaveWithin": "距目标高度 {{mm}} mm",
+    "saved": "设置已保存。各机器人在可接收时应用。",
+    "group": {
+      "startWarning": "出发警告",
+      "afterCharge": "充电后检查",
+      "dockAndTransfer": "对接与移载",
+      "startAndReset": "启动与复位"
+    },
+    "name": {
+      "start_warning-standstill_ms": "静止时间",
+      "start_warning-warning_ms": "警告时间",
+      "start_up-block_work_until_tested": "制动测试前不接新任务",
+      "start_up-first_pose_timeout_ms": "首次定位时限",
+      "after_charge-contactor": "接触器检查",
+      "after_charge-steer": "转向检查",
+      "after_charge-every_charges": "检查间隔",
+      "docking-position_um": "对接允许距离",
+      "docking-heading_urad": "对接允许角度",
+      "fork-leave": "升降出发时机",
+      "fork-leave-within_mm": "剩余高度",
+      "fork-wait_ms": "升降等待时限",
+      "fork-under_mm": "载货面下方余量",
+      "fork-over_mm": "载货面上方余量",
+      "panel-long_press_ms": "复位按钮按下时间",
+      "battery_temperature-warning_c": "电池温度警告",
+      "battery_temperature-danger_c": "电池温度危险",
+      "battery_temperature-emergency_c": "电池温度紧急",
+      "battery_temperature-low_c": "电池温度低温",
+      "alarms-codes": "报警",
+      "alarms-codes-grade": "报警等级",
+      "alarms-codes-debounce_ms": "报警防抖",
+      "alarms-codes-stop": "报警停止方式",
+      "alarms-codes-resume_hold_ms": "报警恢复等待",
+      "alarms-codes-slow_permille": "报警减速",
+      "alarms-codes-blocks_work": "报警时不接新任务",
+      "alarms-resume_hold_ms": "再次出发前等待",
+      "faces-transfer_mrad": "移载侧",
+      "faces-charge_mrad": "充电侧",
+      "braking-without_regen": "无再生减速",
+      "precise_drive-align_urad": "对准角度",
+      "precise_drive-depart_urad": "出发允许角度",
+      "precise_drive-approach_zone_mm": "低速区间",
+      "precise_drive-creep_mmps": "低速速度",
+      "precise_drive-settle_mmps": "最终速度",
+      "precise_drive-stop_um": "停止距离",
+      "precise_drive-node_stop_um": "节点停止距离",
+      "precise_drive-arrive_offset_um": "到达允许距离",
+      "start_warning": "出发警告",
+      "start_up": "启动",
+      "after_charge": "充电后检查",
+      "docking": "对接",
+      "fork": "升降",
+      "panel": "复位按钮",
+      "battery_temperature": "电池温度",
+      "alarms": "报警",
+      "faces": "设备安装侧",
+      "braking": "减速",
+      "precise_drive": "精密接近",
+      "drive": "行驶设置",
+      "settings": "全部设置",
+      "unknown": "未知设置"
+    },
+    "hint": {
+      "start_warning-standstill_ms": "静止超过此时间的机器人在自行出发前发出警告",
+      "start_warning-warning_ms": "停在原地警告的时间。只能在机器人文件中关闭警告",
+      "start_up-first_pose_timeout_ms": "启动后寻找位置的时限。超过后报警。从下次启动起生效",
+      "after_charge-contactor": "充电结束后检查充电接触器是否断开。没有可读触点的机器人会拒绝此值",
+      "after_charge-every_charges": "每充电多少次检查一次",
+      "docking-position_um": "离对接位置超过此距离时不执行设备作业。需与角度一起设置",
+      "docking-heading_urad": "与对接方向偏差超过此角度时不执行设备作业。需与距离一起设置",
+      "fork-leave": "决定在进入节点等待升降多久后出发。没有升降装置的机器人会拒绝此值",
+      "fork-leave-within_mm": "离目标高度还剩此值时出发",
+      "fork-wait_ms": "等待该高度的时限。超过后报警",
+      "panel-long_press_ms": "按住复位按钮达到此时间时复位系统"
+    },
+    "choice": {
+      "yes": "检查",
+      "no": "不检查",
+      "at_once": "立即",
+      "within": "接近目标高度时"
+    },
+    "unit": {
+      "seconds": "秒",
+      "mm": "mm",
+      "degrees": "°",
+      "charges": "次"
+    },
+    "value": {
+      "seconds": "{{value}} 秒",
+      "mm": "{{value}} mm",
+      "degrees": "{{value}}°",
+      "charges": "每充电 {{value}} 次"
+    },
+    "invalid": {
+      "range": "必须是 {{min}} 到 {{max}} 之间的数字",
+      "pair": "距离和角度必须一起设置"
+    },
+    "reason": {
+      "not_fitted": "未安装设备",
+      "out_of_range": "超出范围",
+      "conflicts": "与其他值不符",
+      "stop_lowered": "停止等级不能降低",
+      "safety_bound": "受安全约束",
+      "unknown_alarm": "没有该报警",
+      "unsupported": "软件尚不支持",
+      "unknown": "原因未知"
+    },
+    "live": {
+      "refused": "拒绝",
+      "refusedCount": "拒绝 {{count}}",
+      "waitingCount": "等待 {{count}}",
+      "takesNone": "不接收设置",
+      "failed": "无法读取",
+      "fromFile": "机器人文件",
+      "unsaid": "机器人未应答",
+      "until": {
+        "standing": "任务结束后生效",
+        "next_start": "重新启动后生效"
+      },
+      "column": {
+        "name": "名称",
+        "set": "设定值",
+        "now": "当前值",
+        "status": "状态"
+      }
+    }
+  },
   "payloadTags": {
     "title": "行驶配置",
     "filterPlaceholder": "按名称搜索…",
@@ -3727,8 +3861,8 @@
       "system_undeletable": "通用系统型号不能删除",
       "in_use": "有 {{count}} 台机器人使用此型号——请先删除或更换型号",
       "assigned": "该型号分配在 {{count}} 个解决方案中——请先从机器人分配中移除",
-      "settings_refused": "有 {{count}} 项设置无法保存：{{names}}",
-      "heading_deviation_within_departure": "航向偏差限值必须不小于 {{least}}°——该型号的设置允许机器人偏离航向 {{depart}}° 出发"
+      "settings_refused": "有 {{count}} 项设置无法保存",
+      "heading_deviation_within_departure": "航向误差必须不小于 {{least}}°——该型号的出发允许角度为 {{depart}}°"
     },
     "settings": {
       "prefix_too_long": "编号前缀最多 {{max}} 个字符"

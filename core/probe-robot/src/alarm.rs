@@ -861,32 +861,36 @@ impl Iterator for Bits {
 // ── Table ──────────────────────────────────────────────────────────────
 
 /// Grades, debounce, stop attributes and whether new work is refused, per code: catalog
-/// defaults plus model overrides (ADR-079 D2, Amendments 2 and 8). Built once at start-up;
-/// reading it never allocates.
-#[derive(Debug, Clone)]
+/// defaults plus model overrides (ADR-079 D2, Amendments 2 and 8). Plain data with no heap
+/// behind it: a real-time loop reads it and takes another in its place without allocating
+/// or freeing.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlarmTable {
-    grades: Box<[AlarmGrade]>,
-    debounce_ms: Box<[u32]>,
-    stop_modes: Box<[StopMode]>,
-    resume_hold_ms: Box<[u32]>,
+    grades: [AlarmGrade; CODES],
+    debounce_ms: [u32; CODES],
+    stop_modes: [StopMode; CODES],
+    resume_hold_ms: [u32; CODES],
     /// A speed factor stricter than the grade's own, for one code (the warning steps of
     /// a safety scanner each slow the robot by their own amount).
-    slow_factors: Box<[Option<f64>]>,
+    slow_factors: [Option<f64>; CODES],
     /// Whether a raised code refuses new work, where the model says other than its grade.
-    blocks_work: Box<[Option<bool>]>,
+    blocks_work: [Option<bool>; CODES],
 }
+
+/// How many codes the catalog has.
+const CODES: usize = CATALOG.len();
 
 impl AlarmTable {
     /// The catalog defaults.
     #[must_use]
     pub fn catalog() -> Self {
         Self {
-            grades: CATALOG.iter().map(|s| s.grade).collect(),
-            debounce_ms: CATALOG.iter().map(|s| s.debounce_ms).collect(),
-            stop_modes: CATALOG.iter().map(|s| default_stop_mode(s.code)).collect(),
-            resume_hold_ms: vec![DEFAULT_RESUME_HOLD_MS; CATALOG.len()].into_boxed_slice(),
-            slow_factors: vec![None; CATALOG.len()].into_boxed_slice(),
-            blocks_work: vec![None; CATALOG.len()].into_boxed_slice(),
+            grades: std::array::from_fn(|i| CATALOG[i].grade),
+            debounce_ms: std::array::from_fn(|i| CATALOG[i].debounce_ms),
+            stop_modes: std::array::from_fn(|i| default_stop_mode(CATALOG[i].code)),
+            resume_hold_ms: [DEFAULT_RESUME_HOLD_MS; CODES],
+            slow_factors: [None; CODES],
+            blocks_work: [None; CODES],
         }
     }
 
@@ -963,6 +967,18 @@ impl AlarmTable {
         } else {
             self.debounce_ms[code.index()]
         }
+    }
+
+    /// How `code` brings the robot to rest while it pauses it.
+    #[must_use]
+    pub fn stop_mode(&self, code: AlarmCode) -> StopMode {
+        self.stop_modes[code.index()]
+    }
+
+    /// How long `code` must stay clear before the robot moves on once it paused it.
+    #[must_use]
+    pub fn resume_hold_ms(&self, code: AlarmCode) -> u32 {
+        self.resume_hold_ms[code.index()]
     }
 
     /// Whether `code` is a full stop in the catalog or in this table.

@@ -176,6 +176,12 @@ impl Witness {
             .map(|(robot, _)| robot)
     }
 
+    /// Whether the robot of `order` takes its payload up itself, so that its own word tells
+    /// whether that is aboard.
+    pub(super) fn is_loaded_by_robot(&self, order: &str) -> bool {
+        self.seen().orders[order].by_itself
+    }
+
     /// How many times a robot was sent to where the payload of `order` was, by any run.
     pub(super) fn fetches(&self, order: &str) -> usize {
         self.seen().orders[order].fetches

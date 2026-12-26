@@ -2373,6 +2373,25 @@ fn an_order_cleared_for_a_person_has_not_failed() {
     }
 }
 
+/// The robot took an order, went out of reach before it said so, and is first heard with it
+/// once it has cleared it. After long, a person may have had it meanwhile, as with an order it
+/// was heard on.
+#[test]
+fn an_order_taken_and_cleared_out_of_reach_has_not_failed() {
+    for (secs, taken_over) in [(15, true), (25, true), (5, false)] {
+        let mut bench = Bench::ready();
+        let _ = bench.dispatch(&task(&["A", "B", "C"], 2));
+        let order = bench.orders().remove(0);
+        bench.pass(Duration::from_secs(secs));
+        bench.state["orderId"] = json!(order.order_id);
+        bench.state["lastNodeId"] = json!("A");
+        bench.state["lastNodeSequenceId"] = json!(0);
+        bench.clear_order();
+        let why = if taken_over { TAKEN_OVER } else { PATH_DROPPED };
+        assert_eq!(bench.failure(), why, "unheard for {secs} s");
+    }
+}
+
 /// What the robot says went wrong with its order as a person turns its key: until it stands
 /// it says neither that it is on manual nor that the order is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2708,17 +2727,64 @@ fn a_restarted_fleet_goes_on_with_a_charge() {
     bench.instant_of("stopCharging");
     at_charger(&mut bench, &order, false, 60.0);
     assert_eq!(bench.failure(), CANCELLED);
+}
 
-    // Ended while no fleet ran: not done, and not under way.
-    let mut bench = Bench::new();
-    bench.state = before.state.clone();
-    bench.state["powerSupply"]["charging"] = json!(false);
-    bench.connect();
-    bench.factsheet(&[]);
-    bench.say();
-    let robot = bench.report();
+/// A charge ended while no fleet ran, short of a full battery, with nobody asking for that:
+/// a person took the robot off its charger, or the robot or the charger stopped. The next
+/// fleet hears so once, or it would take the robot to charge on.
+#[test]
+fn a_charge_that_ended_unheard_is_told_to_the_next_fleet() {
+    let (before, task, order) = charging();
+    let hear = |change: &dyn Fn(&mut Bench)| {
+        let mut bench = Bench::new();
+        bench.state = before.state.clone();
+        bench.state["powerSupply"]["charging"] = json!(false);
+        change(&mut bench);
+        bench.connect();
+        bench.factsheet(&[]);
+        bench.say();
+        bench.say();
+        bench
+    };
+    let robot = hear(&|_| {}).report();
     assert_eq!(robot.executing_task, None);
     assert!(robot.completed_tasks.is_empty());
+    assert_eq!(hear(&|_| {}).failure(), CHARGE_ENDED);
+    for mode in ["MANUAL", "INTERVENED", "AUTOMATIC"] {
+        let mut bench = hear(&|bench| {
+            bench.state["operatingMode"] = json!(mode);
+            bench.state["lastNodeId"] = json!("");
+        });
+        assert_eq!(bench.failure(), CHARGE_ENDED, "{mode}");
+    }
+    // Driven by hand, it is told once it stands.
+    let mut bench = hear(&|bench| bench.state["driving"] = json!(true));
+    assert!(bench.events().is_empty());
+    bench.state["driving"] = json!(false);
+    bench.say();
+    assert_eq!(bench.failure(), CHARGE_ENDED);
+    // The run before asked for the end.
+    let uncharge = format!("{}.uncharge", order.order_id);
+    let mut bench = hear(&|bench| bench.lists("stopCharging", &uncharge, "RUNNING"));
+    assert!(bench.events().is_empty(), "it is still at that");
+    bench.state["instantActionStates"][0]["actionStatus"] = json!("FINISHED");
+    bench.say();
+    assert_eq!(bench.failure(), CANCELLED);
+    // It never began.
+    let mut bench = hear(&|bench| {
+        bench.state["actionStates"][0]["actionStatus"] = json!("FAILED");
+        bench.state["actionStates"][0]["actionResult"] = json!("no contact");
+    });
+    assert_eq!(bench.failure(), "no contact");
+    // It says only now that it charges: the fleet can still end that.
+    let mut bench = hear(&|_| {});
+    assert_eq!(bench.failure(), CHARGE_ENDED);
+    bench.state["powerSupply"]["charging"] = json!(true);
+    bench.say();
+    let task_id = task.task_id;
+    assert_eq!(bench.report().executing_task, Some(task_id));
+    assert!(bench.interrupt(&Interrupt::CancelTask { task_id }));
+    bench.instant_of("stopCharging");
 }
 
 /// A factsheet has no field for a load sensor: that is not said to be missing. That it

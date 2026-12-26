@@ -39,6 +39,10 @@ import {
 } from '../../components/master/cellArray';
 import SlotPayloadField, { type PayloadOption } from '../../components/master/SlotPayloadField';
 import RobotInstancePanel from './RobotInstancePanel';
+import RobotSettingsPanel from './RobotSettingsPanel';
+import { draftOf as settingsDraftOf, refusedFields, settingsToSave, type RobotSettingsDraft, type SettingProblems } from './robotSettingsForm';
+import { useRobotModelSettings, type SettingsVersion } from './useRobotModelSettings';
+import { useSettingWords } from './useSettingWords';
 import { useCrudResource } from '../../hooks/useCrudResource';
 import { useCrudEditDialog } from '../../hooks/useCrudEditDialog';
 import { useCrudGridModels } from '../../hooks/useCrudGridModels';
@@ -488,6 +492,63 @@ export default function RobotsView() {
   const [tabAction, setTabAction] = useState<HTMLElement | null>(null);
   const [previewPayloadId, setPreviewPayloadId] = useState<string | null>(null);
 
+  // The settings tab edits by itself: they have a route of their own, and the model's form is long
+  // enough. The draft is the model's it was begun on, so picking another model leaves it behind.
+  const drivingId = selectedModel && !isFixedKind(robotKindOf(selectedModel.robot_kind)) ? selectedModel.id : null;
+  const settings = useRobotModelSettings(tab === 'settings' ? drivingId : null, selectedModel?.updated_at ?? null);
+  const settingWords = useSettingWords();
+  const [settingsEdit, setSettingsEdit] = useState<{
+    id: string;
+    from: SettingsVersion;
+    draft: RobotSettingsDraft;
+    problems: SettingProblems;
+  } | null>(null);
+  const settingsEditing = settingsEdit !== null && settingsEdit.id === drivingId && tab === 'settings' ? settingsEdit : null;
+  const settingsShown = (settingsEditing?.from ?? settings.read)?.data;
+  const saveSettings = async () => {
+    if (!settingsEditing) return;
+    const { from, draft } = settingsEditing;
+    const next = settingsToSave(from.data.settings, draft, from.data.limits);
+    if (Object.keys(next.problems).length > 0) {
+      setSettingsEdit({ ...settingsEditing, problems: next.problems });
+      return;
+    }
+    if (!next.changed) {
+      setSettingsEdit(null);
+      return;
+    }
+    setInlineSaving(true);
+    try {
+      await settings.save(from, next.settings);
+      setSettingsEdit(null);
+      dispatch(notificationEnqueued(t('robotSettings.saved'), 'success'));
+      // The settings share the model's version, which the list holds for its own next save.
+      crud.refresh();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 412) {
+        dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
+        setSettingsEdit(null);
+        settings.refresh();
+        crud.refresh();
+        return;
+      }
+      const refused = error instanceof ApiError ? refusedFields(error.problem?.refused) : null;
+      if (refused) setSettingsEdit({ ...settingsEditing, problems: refused.problems });
+      // Said under its field, a refusal needs no toast; one of a value not on screen does.
+      if (!refused || refused.elsewhere.length > 0) {
+        const message = error instanceof Error ? error.message : String(error);
+        const named = refused?.elsewhere.map(({ path, code, name, reason }) => {
+          const setting = [path === 'unknown' ? name : settingWords.name(path), code].filter(Boolean).join(' ');
+          return `${setting} (${t(`robotSettings.reason.${reason}`)})`;
+        });
+        const detail = named ? `${message} — ${named.join(', ')}` : message;
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
+      }
+    } finally {
+      setInlineSaving(false);
+    }
+  };
+
   // A driving model is edited once its overrides are read: begun on none, a save would delete them.
   const canStartEdit = canWrite && !!selectedModel && (isFixedKind(robotKindOf(selectedModel.robot_kind)) || readPairs !== null);
   const startEdit = () => {
@@ -552,6 +613,11 @@ export default function RobotsView() {
         dispatch(notificationEnqueued(tc('crud.conflictTitle'), 'warning'));
         setEditingFor(null);
         crud.refresh();
+      } else if (
+        error instanceof ApiError &&
+        error.problem?.reason_code === 'robot_model.heading_deviation_within_departure'
+      ) {
+        form.setError('heading_deviation_deg', { message: error.message }, { shouldFocus: true });
       }
     } finally {
       setInlineSaving(false);
@@ -1029,9 +1095,23 @@ export default function RobotsView() {
               titleAdornment={
                 <Chip variant="outlined" label={t(`robots.kind.${robotKindOf(selectedModel.robot_kind)}`)} />
               }
-              onEdit={canStartEdit ? startEdit : undefined}
-              editing={editing}
+              onEdit={
+                tab === 'settings' && drivingId
+                  ? canWrite && settings.read
+                    ? () => {
+                        const from = settings.read!;
+                        setSettingsEdit({ id: drivingId, from, draft: settingsDraftOf(from.data.settings), problems: {} });
+                      }
+                    : undefined
+                  : canStartEdit
+                    ? startEdit
+                    : undefined
+              }
+              editing={editing || settingsEditing !== null}
               footer={
+                settingsEditing ? (
+                  <EditToggleBar onCancel={() => setSettingsEdit(null)} onSave={() => void saveSettings()} saving={inlineSaving} />
+                ) :
                 editing ? (
                   <EditToggleBar
                     onCancel={() => {
@@ -1045,7 +1125,7 @@ export default function RobotsView() {
               }
               // A model that does not drive has no drive tab.
               tabs={
-                editing || isFixedKind(robotKindOf(selectedModel.robot_kind))
+                editing || settingsEditing || isFixedKind(robotKindOf(selectedModel.robot_kind))
                   ? undefined
                   : {
                       value: tab,
@@ -1055,11 +1135,12 @@ export default function RobotsView() {
                       items: [
                         { key: 'instances', label: t('driveLimits.payload.tabInstances'), count: selectedModel.instance_count },
                         { key: 'drive', label: t('driveLimits.robot.tab') },
+                        { key: 'settings', label: t('robotSettings.tab') },
                       ],
                     }
               }
               // While editing, the form below carries the same values; do not show the read grid twice.
-              attributes={editing ? undefined : [
+              attributes={editing || settingsEditing ? undefined : [
                 {
                   label: t('organizations.field.manufacturerLabel'),
                   value: orgLabel(selectedModel.manufacturer_id),
@@ -1169,7 +1250,7 @@ export default function RobotsView() {
                 },
               ]}
               extra={
-                editing ? undefined : (
+                editing || settingsEditing ? undefined : (
                   <Box>
                     <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
                       {t('robots.detail.slots')}
@@ -1209,6 +1290,20 @@ export default function RobotsView() {
                     </Box>
                   )}
                 </>
+              ) : tab === 'settings' && drivingId ? (
+                settingsShown ? (
+                  <RobotSettingsPanel
+                    read={settingsShown}
+                    draft={settingsEditing?.draft}
+                    problems={settingsEditing?.problems}
+                    // What was wrong is judged again at the next save; typing takes the words away.
+                    onDraftChange={(draft) => setSettingsEdit((held) => held && { ...held, draft, problems: {} })}
+                  />
+                ) : settings.failed !== null ? (
+                  <Typography data-robot-settings-unread sx={{ fontSize: fs.body, color: 'probe.warningText', py: 2 }}>
+                    {t('robotSettings.readFailed', { detail: settings.failed })}
+                  </Typography>
+                ) : null
               ) : tab === 'drive' && !isFixedKind(robotKindOf(selectedModel.robot_kind)) ? (
                 <RobotDrivePanel
                   model={selectedModel}

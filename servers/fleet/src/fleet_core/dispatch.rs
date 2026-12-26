@@ -18,6 +18,9 @@ use super::{
 use crate::task::RouteSent;
 use probe_fleet_interface::{Capabilities, ROUTE_DIFFERS, capability};
 
+/// How many of the orders that wait an alarm over all of them names.
+const ORDERS_NAMED: usize = 5;
+
 /// What planning a task's route came to (see
 /// [`FleetCore::plan_route_round_idle`]).
 enum Routed {
@@ -581,6 +584,28 @@ impl FleetCore {
         self.judge_behind_idle(&held.behind_idle, planned, inputs);
     }
 
+    /// Which orders the work `tasks` held back is of, for the alarm that stands once over
+    /// all of it: `orders`, the first few by their upstream's ids, and `order_count`, how
+    /// many there are. Without them the alarm would leave a person to guess whose work
+    /// waits. Empty where no order asked for any of it.
+    pub(super) fn orders_held_back(
+        &self,
+        tasks: impl Iterator<Item = Uuid>,
+    ) -> BTreeMap<String, String> {
+        let missions = tasks.filter_map(|task| self.mission_of_task(task));
+        let orders: BTreeSet<&str> = missions
+            .filter_map(|mission| self.orders.external_id_for_mission(mission))
+            .collect();
+        if orders.is_empty() {
+            return BTreeMap::new();
+        }
+        let named: Vec<&str> = orders.iter().copied().take(ORDERS_NAMED).collect();
+        alarm_params([
+            ("orders", named.join(", ")),
+            ("order_count", orders.len().to_string()),
+        ])
+    }
+
     /// Raises [`ROUTE_UNAVAILABLE_CODE`] while any drive is held back for want of
     /// a route, logging each drive once when it starts waiting, and clears it when
     /// none is.
@@ -610,6 +635,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
+                .with_params(self.orders_held_back(self.unroutable.iter().copied()))
                 .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )
@@ -650,6 +676,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
+                .with_params(self.orders_held_back(self.unworkable.iter().copied()))
                 .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )
@@ -688,6 +715,7 @@ impl FleetCore {
                     "fleet",
                     now_ms,
                 )
+                .with_params(self.orders_held_back(self.unequipped.iter().copied()))
                 .with_recovery(AlarmRecovery::Auto)
                 .with_origin(AlarmOrigin::Control),
             )

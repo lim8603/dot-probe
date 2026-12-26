@@ -322,6 +322,15 @@ impl<T: Copy> Subscriber<T> {
         value
     }
 
+    /// The newest value if one was published since the last read, so a large value is
+    /// copied only when it changed. Wait-free.
+    pub fn read_fresh(&mut self) -> Option<T> {
+        self.hub.slots[self.slot]
+            .triple
+            .has_fresh()
+            .then(|| self.read())
+    }
+
     /// Another reader of the same writer, or `None` when every slot is taken.
     #[must_use]
     pub fn subscribe(&self) -> Option<Subscriber<T>> {

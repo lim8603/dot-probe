@@ -29,6 +29,8 @@ import { intakeView } from './intake';
 import SelfCheckSection from './SelfCheckSection';
 import { selfCheckView } from './selfCheck';
 import DriveLimitsSection from './DriveLimitsSection';
+import RobotSettingsSection from './RobotSettingsSection';
+import type { RobotSettingsLive } from '../master/robotSettingsTypes';
 import LinkSection from './LinkSection';
 import type { LiveDriveLimits } from './driveLimitsLive';
 import { RobotDashboard, RobotStateChips } from './RobotDashboard';
@@ -148,6 +150,8 @@ export interface RobotPopupProps {
    * shown and the speed gauge has no scale (rewind).
    */
   loadDriveLimits?: (signal: AbortSignal) => Promise<LiveDriveLimits>;
+  /** Reads what the robot makes of its model's settings; without it the row is not shown. */
+  loadSettings?: (signal: AbortSignal) => Promise<RobotSettingsLive>;
   /**
    * Starts following the robot (navigation mode); the button is hidden when omitted. It is the
    * popup's main action: a person beside the robot opens it to bring the robot onto a node.
@@ -206,6 +210,7 @@ export default function RobotPopup({
   breakerBlockedReason,
   onOpenOrders,
   loadDriveLimits,
+  loadSettings,
   onFollow,
   followBlockedReason,
   kind,
@@ -255,6 +260,7 @@ export default function RobotPopup({
     checkInView ? null : t('selfCheck.title'),
     robot.link ? t('link.title') : null,
     loadDriveLimits ? tSolution('driveLimits.live.title') : null,
+    loadSettings ? tSolution('robotSettings.tab') : null,
     onStartSeeding ? t('seed.stored') : null,
     overrideWired ? t('override.use') : null,
   ].filter((name): name is string => name !== null);
@@ -499,6 +505,9 @@ export default function RobotPopup({
                 {robot.link && <LinkSection link={robot.link} />}
                 {/* Keyed apart from the self-check beside it: siblings sharing a key are duplicated on update. */}
                 {loadDriveLimits && <DriveLimitsSection key={`drive-${robot.robotId}`} load={loadDriveLimits} />}
+                {loadSettings && (
+                  <RobotSettingsSection key={`settings-${robot.robotId}`} robot={robot.serialNumber ?? ''} load={loadSettings} />
+                )}
                 {onStartSeeding && (
                   <Stack direction="row" alignItems="center" spacing={0.75} data-popup-seed>
                     <Typography component="span" sx={{ fontSize: fs.caption, color: 'text.secondary', flex: 1, minWidth: 0 }}>

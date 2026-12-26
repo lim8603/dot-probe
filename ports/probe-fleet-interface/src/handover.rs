@@ -441,6 +441,14 @@ impl DeviationLimits {
             heading_mrad: (f64::from(heading_deg).to_radians() * 1000.0).round() as u32,
         })
     }
+
+    /// Whether a robot that departs up to `depart_urad` off its leg's heading stays
+    /// within them. It may turn off the heading by that much on purpose, and limits no
+    /// wider would stop it for that.
+    #[must_use]
+    pub fn allow_departure(&self, depart_urad: u32) -> bool {
+        u64::from(depart_urad) < u64::from(self.heading_mrad) * 1_000
+    }
 }
 
 /// What the fleet sets on a robot from its model's master data: the robot

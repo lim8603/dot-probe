@@ -572,12 +572,10 @@ impl ModelSettings {
         keep(&mut self.faces, r);
         keep(&mut self.braking, r);
         keep(&mut self.precise_drive, r);
-        // A robot may turn off a leg's heading by the departure angle on purpose: a
-        // deviation limit no wider would stop it for that.
         let departs = self.precise_drive.and_then(|p| p.depart_urad);
         if departs
             .zip(deviation)
-            .is_some_and(|(urad, d)| u64::from(urad) >= u64::from(d.heading_mrad) * 1_000)
+            .is_some_and(|(urad, limits)| !limits.allow_departure(urad))
         {
             self.precise_drive = None;
             r.push(SettingRefused::new(

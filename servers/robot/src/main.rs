@@ -432,7 +432,7 @@ async fn serve(
         process.async_handle.duty_rx.clone(),
         process.async_handle.motion_rx.clone(),
         process.async_handle.alarms_rx.clone(),
-        robot.alarm_table.clone(),
+        process.async_handle.sender().judged(),
         process
             .attachment_handles()
             .iter()
