@@ -2353,13 +2353,16 @@ export interface components {
              */
             port?: number | null;
             /**
-             * @description Where to send the query. A broadcast does not cross subnets (ADR-047), so on routed sites
-             *     the operator lists the target subnets here.
+             * @description IPv4 addresses to send the query to, each a host or the broadcast address of a subnet.
+             *     Neither a host name nor a subnet in CIDR form is accepted. A broadcast to
+             *     255.255.255.255 does not cross subnets (ADR-047), so on routed sites the operator lists
+             *     the addresses in the other subnets here.
              */
             targets?: string[] | null;
             /**
              * Format: int64
-             * @description Window for collecting answers, in milliseconds.
+             * @description Window for collecting answers, in milliseconds, from 100 to 30000. The request stays open
+             *     that long.
              */
             window_ms?: number | null;
         };

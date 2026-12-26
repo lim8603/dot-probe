@@ -417,18 +417,46 @@ async fn a_target_that_is_not_an_address_is_reported_not_skipped() {
         eprintln!("skipping: TEST_DATABASE_URL not set");
         return;
     };
-    let (status, body) = send(
-        &fx.app,
-        "POST",
-        "/api/v1/agent-discovery/scan",
-        Some(json!({ "targets": ["10.0.0.1", "typo-here"] })),
-    )
-    .await;
-    assert_eq!(
-        status,
-        axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-        "a silent skip would pass off a mistyped address as \"nobody there\": {body}"
-    );
+    for target in ["typo-here", "10.0.0.0/24", "fe80::1"] {
+        let (status, body) = send(
+            &fx.app,
+            "POST",
+            "/api/v1/agent-discovery/scan",
+            Some(json!({ "targets": ["10.0.0.1", target] })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "a silent skip would pass off a mistyped address as \"nobody there\": {body}"
+        );
+    }
+}
+
+/// The request stays open for the whole window, so one of an hour would hold the
+/// screen, and a socket with it, for an hour.
+#[tokio::test]
+async fn a_window_out_of_range_is_refused_before_anything_is_sent() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    for window_ms in [0, 99, 30_001, u64::MAX] {
+        let asked = send(
+            &fx.app,
+            "POST",
+            "/api/v1/agent-discovery/scan",
+            Some(json!({ "targets": ["127.0.0.1"], "window_ms": window_ms, "mdns": false })),
+        );
+        let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(5), asked)
+            .await
+            .expect("refused, not waited out");
+        assert_eq!(
+            status,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "{window_ms}: {body}"
+        );
+    }
 }
 
 /// The second branch: a host visible only over mDNS also becomes a candidate
