@@ -929,6 +929,18 @@ pub enum ReleaseBreakerError {
     /// with no order.
     #[error("nothing holds the robot that a person releases")]
     NotTripped,
+    /// The robot's session did not take the release: nothing changed.
+    #[error("the robot's session did not take the release; nothing changed")]
+    NotTaken,
+}
+
+/// What a person let go of a robot from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Released {
+    /// The failures in a row it had.
+    pub failures: u32,
+    /// What held it: `breaker`, `place_doubted` and `uncommanded`, one at least.
+    pub held_for: Vec<&'static str>,
 }
 
 /// Why the place a person gives is not taken up.
@@ -976,6 +988,8 @@ pub struct FleetRuntime {
     /// down, which stay small however much the core holds.
     core: Box<FleetCore>,
     handles: Vec<RobotActorHandle>,
+    /// The robots whose actors did not take yet where the fleet knew them to have been.
+    known_untold: HashSet<Uuid>,
     /// How many live orders are held before new ones are refused, which the REST
     /// surface writes and every tick applies.
     intake_config: Arc<IntakeConfig>,
@@ -1667,6 +1681,7 @@ impl FleetRuntime {
             closing: false,
             world_hash: None,
             reserved_hash: None,
+            known_untold: HashSet::new(),
             tick_times: None,
             _fast_path: fast_path,
         }
@@ -2321,13 +2336,22 @@ impl FleetRuntime {
     /// Tells the actor of each robot whose place is not believed yet where the fleet knows
     /// the robot to have been. A robot may be on the broker before the ledger is read back,
     /// and before the world its way lies on is in.
-    fn tell_where_known(&self) {
+    fn tell_where_known(&mut self) {
+        self.known_untold = self.handles.iter().map(|handle| handle.robot_id).collect();
+        self.tell_where_untold();
+    }
+
+    /// Tells it to the actors that have not taken it yet. One that did not would believe the
+    /// robot at its word, with no person seeing to a doubt the fleet had of it.
+    fn tell_where_untold(&mut self) {
         let after = self.core.new_place_after();
-        for handle in &self.handles {
+        let untold = std::mem::take(&mut self.known_untold);
+        for handle in self.handles.iter().filter(|h| untold.contains(&h.robot_id)) {
             let robot = handle.robot_id;
             let known = Command::WasOn(self.core.known_of(robot), after);
             if handle.command_tx.try_send(known).is_err() {
-                tracing::warn!(%robot, "the robot's actor did not take where the fleet knew it: its place is believed once it has held for a while");
+                self.known_untold.insert(robot);
+                tracing::warn!(%robot, "the robot's actor did not take where the fleet knew it: it is told again");
             }
         }
     }
@@ -3103,30 +3127,30 @@ impl FleetRuntime {
     }
 
     async fn reset_breaker(&mut self, robot: Uuid) {
-        self.tell_actor(robot, Command::ResetBreaker).await;
+        self.tell_actor(robot, [Command::ResetBreaker]).await;
     }
 
-    async fn tell_actor(&mut self, robot: Uuid, command: Command) {
-        let Some(command_tx) = self
-            .handles
-            .iter()
-            .find(|h| h.robot_id == robot)
-            .map(|h| h.command_tx.clone())
-        else {
-            return;
+    /// Gives `robot`'s actor all of `commands`, or none where it does not take them in time.
+    /// Returns whether it took them.
+    async fn tell_actor<const N: usize>(&mut self, robot: Uuid, commands: [Command; N]) -> bool {
+        let mut handles = self.handles.iter();
+        let Some(handle) = handles.find(|h| h.robot_id == robot) else {
+            return false;
         };
-        if command_tx
-            .send_timeout(command, INTERRUPT_SEND_TIMEOUT)
-            .await
-            .is_err()
-        {
+        let places = handle.command_tx.reserve_many(N);
+        let Ok(Ok(places)) = tokio::time::timeout(INTERRUPT_SEND_TIMEOUT, places).await else {
             tracing::warn!(%robot, "the robot is not released: its actor did not take the command");
+            return false;
+        };
+        for (place, command) in places.zip(commands) {
+            place.send(command);
         }
+        true
     }
 
     /// A person releases `robot`'s tripped circuit breaker, having seen to why
     /// its work kept failing: it is offered work again from the next tick, and
-    /// its breaker alarm comes down. Returns the failures in a row it had.
+    /// its breaker alarm comes down. Returns what held it.
     ///
     /// The same word lets go of what else the fleet holds the robot back for until a person
     /// has seen to it: that its place is not believed (see
@@ -3135,9 +3159,10 @@ impl FleetRuntime {
     ///
     /// # Errors
     /// [`ReleaseBreakerError::UnknownRobot`] for a robot this fleet does not
-    /// hold, and [`ReleaseBreakerError::NotTripped`] for one that none of
-    /// these holds back.
-    pub async fn release_breaker(&mut self, robot: Uuid) -> Result<u32, ReleaseBreakerError> {
+    /// hold, [`ReleaseBreakerError::NotTripped`] for one that none of
+    /// these holds back, and [`ReleaseBreakerError::NotTaken`] where its actor does not
+    /// take the release: it is held as before then, and so is the core.
+    pub async fn release_breaker(&mut self, robot: Uuid) -> Result<Released, ReleaseBreakerError> {
         let mut handles = self.handles.iter();
         let handle = handles.find(|h| h.robot_id == robot);
         let report = handle
@@ -3145,16 +3170,30 @@ impl FleetRuntime {
             .latest_report();
         let failures = report.consecutive_failures;
         let doubt = report.snapshot.placing.doubt.as_ref();
-        let distrusted = self.core.trust_place(robot) || doubt.is_some_and(|doubt| doubt.lasting);
-        let stray = self.core.let_stray_go(robot);
-        if failures < self.threshold && !distrusted && !stray {
+        let distrusted = self.core.is_doubted(robot) || doubt.is_some_and(|doubt| doubt.lasting);
+        let held_for: Vec<&'static str> = [
+            (failures >= self.threshold, "breaker"),
+            (distrusted, "place_doubted"),
+            (self.core.is_stray(robot), "uncommanded"),
+        ]
+        .into_iter()
+        .filter_map(|(holds, why)| holds.then_some(why))
+        .collect();
+        if held_for.is_empty() {
             return Err(ReleaseBreakerError::NotTripped);
         }
-        if distrusted {
-            self.tell_actor(robot, Command::TrustPlace).await;
+        let took = if distrusted {
+            let both = [Command::TrustPlace, Command::ResetBreaker];
+            self.tell_actor(robot, both).await
+        } else {
+            self.tell_actor(robot, [Command::ResetBreaker]).await
+        };
+        if !took {
+            return Err(ReleaseBreakerError::NotTaken);
         }
-        self.reset_breaker(robot).await;
-        Ok(failures)
+        self.core.trust_place(robot);
+        self.core.let_stray_go(robot);
+        Ok(Released { failures, held_for })
     }
 
     /// Sends `robot` the place `(x, y, theta)` a person says it stands at, on the map of the
@@ -4474,6 +4513,7 @@ impl FleetRuntime {
     /// not told of it lets others onto its way. Traffic interrupts do not wait.
     pub async fn tick_gated<G: DispatchGate>(&mut self, ledger: Option<&mut G>) -> TickReport {
         let tick_lap = Lap::start(self.tick_times.as_ref());
+        self.tell_where_untold();
         let (mut events_by_robot, mut answers_by_robot) = self.drain_events();
 
         // Gather inputs from each Actor's latest report, then hand each robot
@@ -8155,6 +8195,21 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
     }
 
+    /// A robot whose place is not believed until a person has seen to it.
+    fn doubted_known() -> crate::place_check::Known {
+        let doubt = crate::place_check::PlaceDoubt {
+            variant: "jumped",
+            from: (0.0, 0.0),
+            to: (5.0, 0.0),
+            times: 3,
+            lasting: true,
+        };
+        crate::place_check::Known {
+            doubt: Some(doubt),
+            ..crate::place_check::Known::default()
+        }
+    }
+
     /// Once the Actor has taken a person's word on where its robot is, the report the next tick
     /// reads says so too, though the robot has said nothing since: read with the doubt still in
     /// it, the alarm the word took down would stand again.
@@ -8164,18 +8219,7 @@ mod tests {
         let mut runtime = runtime();
         let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 7));
         let mut session = RobotSession::new(Box::new(adapter));
-        let doubt = crate::place_check::PlaceDoubt {
-            variant: "jumped",
-            from: (0.0, 0.0),
-            to: (5.0, 0.0),
-            times: 3,
-            lasting: true,
-        };
-        let known = crate::place_check::Known {
-            doubt: Some(doubt),
-            ..crate::place_check::Known::default()
-        };
-        session.was_on(known, Duration::from_mins(1));
+        session.was_on(doubted_known(), Duration::from_mins(1));
         runtime.register_robot(session);
         let doubted = |runtime: &FleetRuntime| {
             let report = runtime.handles[0].latest_report();
@@ -8184,12 +8228,72 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 1)).await;
         assert!(doubted(&runtime));
 
-        assert_eq!(runtime.release_breaker(robot).await.ok(), Some(0));
+        let released = runtime.release_breaker(robot).await.expect("it is doubted");
+        assert_eq!(
+            (released.failures, released.held_for),
+            (0, vec!["place_doubted"])
+        );
         // The clock stands still while anything is ready to run, so no poll is due.
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
         assert!(!doubted(&runtime));
+    }
+
+    /// A robot whose session takes nothing is not released: whoever asked is told, and what
+    /// holds it stands, for them to ask again.
+    #[tokio::test(start_paused = true)]
+    async fn a_release_the_actor_does_not_take_releases_nothing() {
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 7));
+        let mut session = RobotSession::new(Box::new(adapter));
+        session.was_on(doubted_known(), Duration::from_mins(1));
+        runtime.register_robot(session);
+        tokio::time::sleep(Duration::from_millis(DEFAULT_POLL_DT_MS + 1)).await;
+        runtime.tick().await;
+        assert!(runtime.core.is_doubted(robot));
+        // One place is left: the breaker's word would get through, and the doubt's not.
+        let (tx, mut rx) = mpsc::channel(2);
+        tx.try_send(Command::ForgetTask(Uuid::nil())).unwrap();
+        runtime.handles[0].command_tx = tx;
+
+        let refused = runtime.release_breaker(robot).await;
+        assert_eq!(refused, Err(ReleaseBreakerError::NotTaken));
+        assert!(
+            runtime.core.is_doubted(robot),
+            "a person is still to see to it"
+        );
+        assert!(matches!(rx.try_recv(), Ok(Command::ForgetTask(_))));
+        assert!(rx.try_recv().is_err(), "nothing of it got through");
+
+        let released = runtime.release_breaker(robot).await.expect("room by now");
+        assert_eq!(released.held_for, ["place_doubted"]);
+        assert!(!runtime.core.is_doubted(robot));
+        assert!(matches!(rx.try_recv(), Ok(Command::TrustPlace)));
+        assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
+        runtime.shutdown().await;
+    }
+
+    /// Where the fleet knew a robot to have been, and what a person is to see to of it, is
+    /// told its session again until that has taken it.
+    #[tokio::test(start_paused = true)]
+    async fn an_actor_that_did_not_take_where_its_robot_was_is_told_again() {
+        let robot = Uuid::new_v4();
+        let mut runtime = runtime();
+        let adapter = StubAdapter::new(StubAdapterConfig::new(robot, nav_caps(), 7));
+        runtime.register_robot(RobotSession::new(Box::new(adapter)));
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send(Command::ResetBreaker).unwrap();
+        runtime.handles[0].command_tx = tx;
+        runtime.tell_where_known();
+        assert!(matches!(rx.try_recv(), Ok(Command::ResetBreaker)));
+        assert!(rx.try_recv().is_err(), "it had no room");
+        runtime.tick().await;
+        assert!(matches!(rx.try_recv(), Ok(Command::WasOn(..))));
+        runtime.tick().await;
+        assert!(rx.try_recv().is_err(), "once it has it, it is told no more");
+        runtime.shutdown().await;
     }
 
     /// The core moved the robot's traffic edge when it decided a Pause, so a

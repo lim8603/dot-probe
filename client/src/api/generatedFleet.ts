@@ -2094,7 +2094,7 @@ export interface components {
          * @description The code of a message worded in the operator's language. See ADR-076.
          * @enum {string}
          */
-        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
+        MessageCode: "fleet.token_refused" | "fleet.administrator_required" | "fleet.manager_required" | "fleet.not_answering" | "fleet.standby" | "fleet.starting" | "fleet.stopping" | "fleet.no_estop_latched" | "fleet.estop_not_released" | "fleet.no_estop_released" | "fleet.estop_unread" | "fleet.mission_not_held" | "fleet.mission_not_resumable" | "fleet.mission_not_redirectable" | "fleet.unknown_place" | "fleet.unknown_robot" | "held" | "under_way" | "fleet.breaker_not_tripped" | "fleet.release_not_taken" | "fleet.door_not_left_open" | "fleet.no_world_swap_reserved" | "fleet.order_not_unreadable" | "fleet.unknown_order" | "fleet.order_not_taken_in" | "fleet.order_ended" | "fleet.order_assigned" | "fleet.ledger_not_reached" | "fleet.database_not_reached" | "fleet.setting_not_saved" | "fleet.retention_not_saved" | "fleet.retention_not_saved_for_pair" | "fleet.recording_off" | "fleet.history_off";
         /** @description One active mission, as the console's mission lane lists it. */
         MissionLive: {
             /**
@@ -5468,7 +5468,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The fleet loop is not running */
+            /** @description The fleet loop is not running, or the robot's session did not take the release: nothing changed */
             503: {
                 headers: {
                     [name: string]: unknown;

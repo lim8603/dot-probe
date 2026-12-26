@@ -340,8 +340,9 @@ pub enum ServerCommand {
     ReleaseBreaker {
         /// The robot.
         robot_id: Uuid,
-        /// The failures in a row it had, or why not.
-        reply: oneshot::Sender<Result<u32, crate::runtime::ReleaseBreakerError>>,
+        /// What held it, or why it is not released.
+        reply:
+            oneshot::Sender<Result<crate::runtime::Released, crate::runtime::ReleaseBreakerError>>,
     },
     /// A person says where a robot stands. See ADR-011.
     SendPose {
@@ -5615,8 +5616,9 @@ async fn release_breaker_handler(
         return not_answering("fleet loop is not running");
     }
     match rx.await {
-        Ok(Ok(failures)) => {
-            tracing::warn!(robot = %robot_id, failures, sub = %claims.sub, role = %claims.role, "a person released a robot's circuit breaker");
+        Ok(Ok(released)) => {
+            let crate::runtime::Released { failures, held_for } = released;
+            tracing::warn!(robot = %robot_id, failures, ?held_for, sub = %claims.sub, role = %claims.role, "a person released a robot");
             let actor = crate::ledger::Actor {
                 sub: claims.sub.to_string(),
                 role: claims.role.clone(),
@@ -5624,7 +5626,7 @@ async fn release_breaker_handler(
             let recorded = match state.intake.current() {
                 crate::ledger::Intake::Ledger(ledger) => {
                     match ledger
-                        .record_breaker_release(robot_id, failures, &actor)
+                        .record_breaker_release(robot_id, failures, &held_for, &actor)
                         .await
                     {
                         Ok(()) => true,
@@ -5656,6 +5658,10 @@ async fn release_breaker_handler(
         Ok(Err(e @ crate::runtime::ReleaseBreakerError::NotTripped)) => refuse(
             StatusCode::CONFLICT,
             ErrorBody::coded(codes::BREAKER_NOT_TRIPPED, e.to_string()),
+        ),
+        Ok(Err(e @ crate::runtime::ReleaseBreakerError::NotTaken)) => refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorBody::coded(codes::RELEASE_NOT_TAKEN, e.to_string()),
         ),
         Err(_) => not_answering("fleet loop is not running"),
     }

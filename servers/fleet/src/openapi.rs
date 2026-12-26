@@ -598,7 +598,7 @@ fn confirm_door_closed_doc() {}
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 404, description = "No such robot in this fleet", body = ErrorBody),
         (status = 409, description = "Nothing a person releases holds the robot: no tripped breaker, no place in doubt until a person has seen to it, no stop for moving with no order", body = ErrorBody),
-        (status = 503, description = "The fleet loop is not running", body = ErrorBody)
+        (status = 503, description = "The fleet loop is not running, or the robot's session did not take the release: nothing changed", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]

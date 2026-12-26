@@ -1626,6 +1626,7 @@
       "unknown_place": "The place is not one to stand on in the running world — choose another destination; pass-through nodes and charging spots cannot be chosen",
       "unknown_robot": "This fleet holds no such robot — check which solution the fleet is serving",
       "breaker_not_tripped": "Nothing holds this robot, so there is nothing to release",
+      "release_not_taken": "The robot's session did not take the release, so nothing changed. Release it again in a moment",
       "door_not_left_open": "No door-left-open alarm stands for this door — it has closed or someone confirmed it already",
       "no_world_swap_reserved": "No world swap is reserved — it has already happened or was withdrawn",
       "order_not_unreadable": "Not an unfinished order this fleet cannot read — it has been settled or the fleet has taken it back",

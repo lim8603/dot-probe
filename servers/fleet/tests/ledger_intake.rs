@@ -819,8 +819,8 @@ async fn a_door_closure_is_written_with_who() {
     assert_eq!(role, "Operator");
 }
 
-/// A person who released a robot's breaker is written with the robot, the
-/// failures it had and who did it.
+/// A person who released a robot is written with the robot, the failures it had, what held it
+/// and who did it. A row of an earlier build tells of none.
 #[tokio::test]
 async fn a_breaker_release_is_written_with_who() {
     let Some((_, pool)) = ledger().await else {
@@ -833,19 +833,31 @@ async fn a_breaker_release_is_written_with_who() {
         role: "Operator".to_owned(),
     };
     ledger
-        .record_breaker_release(robot, 3, &actor)
+        .record_breaker_release(robot, 3, &["breaker", "uncommanded"], &actor)
         .await
         .unwrap();
-    let (failures, sub, role): (i64, String, String) = sqlx::query_as(
-        "SELECT failures, actor_sub, actor_role FROM ledger.breaker_releases WHERE robot_id = $1",
+    let (failures, held_for, sub, role): (i64, Vec<String>, String, String) = sqlx::query_as(
+        "SELECT failures, held_for, actor_sub, actor_role FROM ledger.breaker_releases \
+         WHERE robot_id = $1",
     )
     .bind(robot)
     .fetch_one(&pool)
     .await
     .unwrap();
     assert_eq!(failures, 3);
+    assert_eq!(held_for, ["breaker", "uncommanded"]);
     assert_eq!(sub, "u-9");
     assert_eq!(role, "Operator");
+
+    let held_for: Vec<String> = sqlx::query_scalar(
+        "INSERT INTO ledger.breaker_releases (robot_id, failures, actor_sub, actor_role) \
+         VALUES ($1, 0, 'u-9', 'Operator') RETURNING held_for",
+    )
+    .bind(Uuid::new_v4())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(held_for.is_empty());
 }
 
 /// A gap in a robot's reports is written with where it was last heard and

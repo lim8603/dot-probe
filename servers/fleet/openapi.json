@@ -2047,7 +2047,7 @@
             }
           },
           "503": {
-            "description": "The fleet loop is not running",
+            "description": "The fleet loop is not running, or the robot's session did not take the release: nothing changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -4908,6 +4908,7 @@
           "held",
           "under_way",
           "fleet.breaker_not_tripped",
+          "fleet.release_not_taken",
           "fleet.door_not_left_open",
           "fleet.no_world_swap_reserved",
           "fleet.order_not_unreadable",

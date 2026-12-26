@@ -461,6 +461,12 @@ impl FleetCore {
         }
     }
 
+    /// Whether a person is to see to where `robot` says it is before that is believed.
+    #[must_use]
+    pub fn is_doubted(&self, robot: Uuid) -> bool {
+        self.place_doubts.contains_key(&robot)
+    }
+
     /// A person has seen to where `robot` says it is. Returns whether it waited for that.
     ///
     /// The others are kept from where it said it was until it is heard, as in a run that
