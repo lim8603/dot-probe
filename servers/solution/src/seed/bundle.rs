@@ -291,7 +291,6 @@ pub fn bundle(
                 name: m.robot.clone(),
                 body: json!({
                     "name": m.robot,
-                    "robot_type": "AMR",
                     "robot_kind": "amr",
                     "drive": "differential",
                     "capabilities": caps,

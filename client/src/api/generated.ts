@@ -2589,8 +2589,6 @@ export interface components {
              *     and never the target of a swap from a real model. See ADR-069.
              */
             is_system: boolean;
-            kinematics_model?: string | null;
-            localization_strategy?: string | null;
             /**
              * Format: uuid
              * @description The manufacturer, an organization; its name lives in `organizations`. See
@@ -2623,8 +2621,6 @@ export interface components {
             reach_mm?: number | null;
             /** @description One of [`ROBOT_KINDS`]. */
             robot_kind: string;
-            /** @description Optional vendor label; `robot_kind` is the classification. */
-            robot_type?: string | null;
             /**
              * Format: int32
              * @description Working minutes on a full battery. With `charge_time_min` it feeds the
@@ -4164,8 +4160,6 @@ export interface components {
             heading_deviation_deg?: number | null;
             /** Format: int32 */
             height_mm?: number | null;
-            kinematics_model?: string | null;
-            localization_strategy?: string | null;
             /** Format: uuid */
             manufacturer_id?: string | null;
             /** Format: double */
@@ -4184,7 +4178,6 @@ export interface components {
             reach_mm?: number | null;
             /** @description Defaults to `amr`, the most common kind. */
             robot_kind?: string;
-            robot_type?: string | null;
             /** Format: int32 */
             runtime_min?: number | null;
             /** @description Model-level serial prefix; omitted, `null` or blank = the setting applies. */
