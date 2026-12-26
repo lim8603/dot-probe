@@ -252,7 +252,7 @@ pub async fn assemble(
         .data_dir
         .as_deref()
         .and_then(|dir| SettingsFile::in_dir(dir).load(&config.robot.name));
-    let localization =
+    let (localization, place_lost) =
         factory::localization_for(&config.algorithms.localization, config.simulation)?;
     let started_by = started_by(config, kept_settings.as_ref());
     let algorithm = localization.initial_pose_timeout();
@@ -267,7 +267,7 @@ pub async fn assemble(
         spec.restarted_on_reset,
     )?;
     let mut fitted = attach_devices(&mut process, config)?;
-    let causes = std::mem::take(&mut fitted.causes);
+    let causes = std::mem::take(&mut fitted.causes).with_place_lost(place_lost);
     if config.self_test.brake == probe_runtime::config::BrakeTest::Feedback {
         process.check_brake_hold_at_start()?;
     }
@@ -402,7 +402,7 @@ pub fn spawn_robot(
     robot_id: uuid::Uuid,
     restarted_on_reset: bool,
 ) -> Result<(RobotProcess, Box<probe_robot::AlarmTable>), Box<dyn std::error::Error>> {
-    let localization =
+    let (localization, _) =
         factory::localization_for(&config.algorithms.localization, config.simulation)?;
     let (process, alarm_table, _) = spawn_on(config, localization, robot_id, restarted_on_reset)?;
     Ok((process, alarm_table))

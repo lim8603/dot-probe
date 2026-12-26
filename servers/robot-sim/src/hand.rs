@@ -283,4 +283,49 @@ mod tests {
         assert!(driven.hand.stands());
         driven.robot.process.shutdown().await.unwrap();
     }
+
+    /// A robot that lost its place stands under its alarm and knows it again only once a
+    /// person says one near where it stands: there, and not where they pointed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_robot_that_lost_its_place_finds_it_by_a_word_near_it_alone() {
+        use probe_robot::Pose;
+        use probe_robot::alarm::codes::LOCALIZATION_LOST;
+        use probe_runtime::control_thread::ControlCommand;
+
+        let driven = Box::pin(Driven::started(DRILLED)).await;
+        let (x, y, theta) = driven.at();
+        let says = async |place| {
+            let command = ControlCommand::SetPose(place);
+            driven.robot.process.send_command(command).await.unwrap();
+        };
+        let lost = || {
+            let alarms = driven.robot.process.async_handle.alarms_rx.borrow();
+            alarms.contains(LOCALIZATION_LOST) && !driven.hand.duty.borrow().localized
+        };
+        let cause = Cause::parse("place_lost", &serde_json::Value::Null).unwrap();
+        driven.board.put(cause, 0).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !lost() {
+                tokio::time::sleep(LOOKS_EVERY).await;
+            }
+        })
+        .await
+        .expect("lost");
+
+        says(Pose::new(x + 5.0, y, theta)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(lost(), "told a wrong place");
+        says(Pose::new(x + 0.6, y - 0.4, theta + 0.3)).await;
+        let mut duty = driven.hand.duty.clone();
+        tokio::time::timeout(Duration::from_secs(10), duty.wait_for(|d| d.localized))
+            .await
+            .expect("found")
+            .unwrap();
+        let (found_x, found_y, found) = driven.at();
+        assert!(
+            (found_x - x).hypot(found_y - y) < 0.01 && turn(found, theta).abs() < 0.01,
+            "at ({found_x:.3}, {found_y:.3}, {found:.3})"
+        );
+        driven.robot.process.shutdown().await.unwrap();
+    }
 }

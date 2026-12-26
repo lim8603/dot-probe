@@ -29,4 +29,5 @@ pub mod sampler;
 pub mod sim_doors;
 #[cfg(feature = "virtual")]
 pub mod sim_equipment;
+pub mod sim_localization;
 pub mod tick_report;

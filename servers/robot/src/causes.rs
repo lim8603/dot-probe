@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use crate::fleet_link::{CapFault, CapFaultHandle};
 
 use crate::factory::DeviceRole;
+use crate::sim_localization::PlaceLost;
 
 /// How long a reset holds the panel's button down: several of the panel's cycles,
 /// and well short of the long press that would ask for a system reset.
@@ -60,6 +61,9 @@ pub enum Cause {
     DeviceDisconnected(String),
     /// The operating switch is turned to this position.
     SwitchPosition(SwitchPosition),
+    /// The robot loses its place, until a person tells it one near where it stands or the
+    /// cause is fixed.
+    PlaceLost,
     /// The robot leans by this roll, in degrees.
     Tilt(f64),
     /// The robot's link to the fleet's broker is lost, the way [`LinkLoss`] says.
@@ -104,7 +108,7 @@ pub struct FleetLink {
 }
 
 /// Every cause name, in the order a robot lists the ones it takes.
-pub const CAUSE_NAMES: [&str; 14] = [
+pub const CAUSE_NAMES: [&str; 15] = [
     "estop_pressed",
     "field_breach",
     "brake_stuck_released",
@@ -114,6 +118,7 @@ pub const CAUSE_NAMES: [&str; 14] = [
     "device_silent",
     "device_disconnected",
     "switch_position",
+    "place_lost",
     "tilt",
     "fleet_link_lost",
     "soc_jump",
@@ -190,6 +195,7 @@ impl Cause {
                 "maintenance" => SwitchPosition::Maintenance,
                 other => return Err(bad("position", other, "auto, manual or maintenance")),
             }),
+            "place_lost" => Self::PlaceLost,
             "tilt" => {
                 let roll = params
                     .get("roll_deg")
@@ -250,6 +256,7 @@ impl Cause {
             Self::DeviceSilent(_) => "device_silent",
             Self::DeviceDisconnected(_) => "device_disconnected",
             Self::SwitchPosition(_) => "switch_position",
+            Self::PlaceLost => "place_lost",
             Self::Tilt(_) => "tilt",
             Self::FleetLinkLost(_) => "fleet_link_lost",
             Self::SocJump(_) => "soc_jump",
@@ -267,6 +274,7 @@ impl Cause {
             | Self::ContactorWelded
             | Self::BmsSilent
             | Self::ChargerNoCurrent
+            | Self::PlaceLost
             | Self::FleetLinkLost(LinkLoss::Cut) => json!({}),
             Self::FleetLinkLost(LinkLoss::Silent) | Self::SpeedCapUnheeded(CapFault::Silent) => {
                 json!({ "mode": "silent" })
@@ -343,6 +351,8 @@ pub struct Causes {
     pub(crate) switch: Option<(SwitchLever, SwitchPosition)>,
     pub(crate) panel: Option<PanelButton>,
     pub(crate) tilt: Option<Tilt>,
+    /// The way to have the robot lose its place, where its localization is simulated.
+    place_lost: Option<PlaceLost>,
     /// The robot's link to the fleet's broker, where whatever runs the robot relays
     /// that link and can cut it.
     fleet_link: Option<FleetLink>,
@@ -436,6 +446,14 @@ impl Causes {
         self.fleet_link = Some(link);
     }
 
+    /// Takes `lost` as the way to have the robot lose its place; `None` where its
+    /// localization is not simulated.
+    #[must_use]
+    pub(crate) fn with_place_lost(mut self, lost: Option<PlaceLost>) -> Self {
+        self.place_lost = lost;
+        self
+    }
+
     /// Takes `handle` as the way to have the robot fail the fleet's flow cap.
     pub fn set_cap_fault(&mut self, handle: CapFaultHandle) {
         self.cap_fault = Some(handle);
@@ -465,6 +483,7 @@ impl Causes {
             "bms_silent" => self.links.iter().any(|d| d.role == DeviceRole::Bms),
             "device_silent" | "device_disconnected" => !self.links.is_empty(),
             "switch_position" => self.switch.is_some(),
+            "place_lost" => self.place_lost.is_some(),
             "tilt" => self.tilt.is_some(),
             "fleet_link_lost" => self.fleet_link.is_some(),
             "speed_cap_unheeded" => self.cap_fault.is_some(),
@@ -476,6 +495,7 @@ impl Causes {
             "contactor_welded" => "contactor bank",
             "bms_fault" | "bms_silent" | "soc_jump" | "charger_no_current" => "BMS",
             "switch_position" => "operating switch",
+            "place_lost" => "simulated localization",
             "tilt" => "IMU",
             "fleet_link_lost" => "relayed fleet link",
             "speed_cap_unheeded" => "fleet link",
@@ -545,6 +565,11 @@ impl Causes {
             Cause::SwitchPosition(position) => {
                 if let Some((lever, built)) = &self.switch {
                     lever.turn(if on { *position } else { *built });
+                }
+            }
+            Cause::PlaceLost => {
+                if let Some(lost) = &self.place_lost {
+                    lost.set(on);
                 }
             }
             Cause::Tilt(roll_deg) => {
@@ -743,6 +768,7 @@ mod tests {
             ("device_silent", json!({ "device": "bms" })),
             ("device_disconnected", json!({ "device": "scanner" })),
             ("switch_position", json!({ "position": "manual" })),
+            ("place_lost", json!({})),
             ("tilt", json!({ "roll_deg": 4.5 })),
             ("fleet_link_lost", json!({})),
             ("soc_jump", json!({ "by": 0.15 })),

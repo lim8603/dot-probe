@@ -33,10 +33,16 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
                 robots' model: the robots run by the first two and grade the
                 alarm so when it is raised, refuse the third and wait with the
                 fourth. What the model set before is put back
+  11 told wrong CONDUIT-01 loses its place on its way to its drop and is told one
+                5 m off from the console: it takes the word, finds nothing by it
+                and stands on with its alarm, its order kept. Finding itself
+                later, it goes on
+  12 told right the same, told a place half a metre from where it stands: it is
+                found where it stands, not where it was pointed at, and goes on
 
 --run reboot, CONDUIT-01 a robot server of its own (handover-reboot.toml):
 
-  10 switched off  killed laden on its way to its drop, and started again on its
+  21 switched off  killed laden on its way to its drop, and started again on its
                 data folder with the payload still on its conveyor: its order is
                 held for a person, who resumes it, and it ends; what the model
                 was set to while the robot was off waits until the payload is
@@ -46,10 +52,9 @@ A scene that did not come to what it is for reads NOT REACHED, never PASS. Every
 run also fails on a robot that stood a minute on its task with no alarm, on a
 collision and on a task taken twice.
 
-Not here: a robot that lost its place and is told it from the console, for the
-simulated pose is always found, and VDA 5050 robots, which this stack does not
-run. For those a mixed run does it (vda_mix.py, whose behaviours `driven_manual`
-and `driven_intervened` have a person drive the robot; vda_report.py judges).
+Not here: VDA 5050 robots, which this stack does not run. A mixed run has them
+(vda_mix.py, whose behaviours `driven_manual` and `driven_intervened` have a
+person drive the robot; vda_report.py judges).
 
 The curve seed with -DriveLimits, for its wait nodes and a payload; the host
 checked first, the stack started afresh for each run:
@@ -108,6 +113,15 @@ MANUAL, AUTOMATIC = "Manual", "Automatic"
 NOT_ONE_PICK = "picked its payload up {n} times"
 PICK_DONE = re.compile(r"fleet link: took task (\S+) \(pick\) of mission (\S+)")
 TASK_DONE = re.compile(r"fleet link: task (\S+) done")
+# How far from where it stands a lost robot is told that it is, m: far past what a robot
+# takes for near (1 m), and well within it.
+WRONG_BY, RIGHT_BY = 5.0, 0.5
+# How long a robot looks for itself by a place it is told, s: its estimates have to agree
+# for a second.
+LOOKS_S = 10
+# How near where it stood a found robot is, m.
+FOUND_M = 0.1
+LOST = "LOCALIZATION_LOST"
 # What scene 9 saves, and what the robot is to say of it.
 GRADED, GRADE = "BMS_COMMUNICATION_LOST", "Emergency"
 SETTINGS = {
@@ -170,6 +184,28 @@ def judge_off_net(kept_task: bool, moved_m: float, alarms: list[str]) -> list[st
     if not alarms:
         failed.append("it stands off the net with no alarm")
     return failed
+
+
+def judge_told_wrong(request: str | None, found: bool, alarmed: bool, drove: bool, kept_task: bool) -> list[str]:
+    """What failed of a lost robot told a wrong place: it takes the word, is not found by
+    it, and stands with its alarm and its task."""
+    failed = [] if request == "taken" else [f"the place told it reads {request}, not taken"]
+    if found:
+        failed.append("it was found by a wrong place")
+    if not alarmed:
+        failed.append(f"no {LOST} says why it stands")
+    if drove:
+        failed.append("it drove while it was lost")
+    if not kept_task:
+        failed.append("it let its task go while it was lost")
+    return failed
+
+
+def judge_told_right(found_off_m: float | None) -> list[str]:
+    """What failed of a lost robot told a place near it: it is found, where it stood."""
+    if found_off_m is None:
+        return ["it was not found by a place near it"]
+    return [f"it was found {found_off_m:.2f} m from where it stood"] if found_off_m > FOUND_M else []
 
 
 def judge_released(moved: dict[str, float]) -> list[str]:
@@ -330,7 +366,7 @@ class Hands(Drill):
         for serial in (C1, C2):
             if serial not in self.w.robot:
                 continue
-            for cause in ("switch_position", "field_breach", "bms_silent"):
+            for cause in ("switch_position", "field_breach", "bms_silent", "place_lost"):
                 try:
                     sim_cause(self.w.robot_id(serial), cause, None)
                 except OSError as e:
@@ -559,6 +595,43 @@ def destination(d: Hands) -> tuple[list[str], list[str]]:
     return failed, [] if was_held else ["the stop held no order"]
 
 
+def told(d: Hands, off_m: float) -> tuple[list[str], list[str]]:
+    """CONDUIT-01 loses its place on its way laden and is told one `off_m` from where it
+    came to stand."""
+    order = d.order(C1)
+    if not d.under_way(C1, True):
+        close([order])
+        return [], [f"{C1} was never on its way laden"]
+    robot = d.w.robot_id(C1)
+    sim_cause(robot, "place_lost", {})
+    if not d.until(lambda: LOST in d.w.alarms_on(C1) and handover_drill.stands(d.w, C1), 15):
+        close([order])
+        return [], [f"{C1} never stood lost"]
+    d.until(lambda: False, 2)
+    stood, theta = d.at(C1), d.w.robot[C1]["theta"]
+    http("POST", f"{FLEET_HTTP}/robots/{robot}/pose", token(), {"x": stood[0] + off_m, "y": stood[1], "theta": theta})
+    d.w.say(f"{C1} told it is {off_m} m from where it stands")
+    if off_m < WRONG_BY:
+        found = d.until(lambda: d.w.robot[C1].get("localized"), LOOKS_S)
+        return judge_told_right(d.moved(C1, stood) if found else None) + d.kept(order, True), []
+    # Its pose in the frames is what it was told, so whether it drives is read off its speed.
+    seen = {"found": False, "drove": False}
+
+    def look() -> bool:
+        seen["found"] |= bool(d.w.robot[C1].get("localized"))
+        seen["drove"] |= not handover_drill.stands(d.w, C1)
+        return False
+
+    d.until(look, LOOKS_S)
+    r = d.w.robot[C1]
+    failed = judge_told_wrong((r.get("pose_request") or {}).get("state"), seen["found"], LOST in d.w.alarms_on(C1),
+                              seen["drove"], bool(r.get("current_task")))
+    sim_cause(robot, "place_lost", None)
+    if not d.until(lambda: d.w.robot[C1].get("localized"), LOOKS_S):
+        failed.append("it did not find itself once it could")
+    return failed + d.kept(order, True), []
+
+
 def solution_token() -> str:
     return http("POST", f"{SOLUTION}/api/v1/auth/login",
                 body={"username": "developer", "password": "developer"})["access_token"]
@@ -649,8 +722,10 @@ HANDS = {
     7: ("one stopped", one_stopped),
     8: ("destination", destination),
     9: ("settings", settings),
+    11: ("told wrong", lambda d: told(d, WRONG_BY)),
+    12: ("told right", lambda d: told(d, RIGHT_BY)),
 }
-REBOOT = {10: ("switched off", switched_off)}
+REBOOT = {21: ("switched off", switched_off)}
 
 
 def main() -> int:

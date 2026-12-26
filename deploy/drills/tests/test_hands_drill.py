@@ -6,7 +6,9 @@ An order passes only completed by the robot that had it, its payload picked up
 once. A robot off the net passes only keeping its task, still and under an alarm.
 Nobody may move between a release and the resume, and a robot kept back by a
 cause of its own passes only standing with that cause named. A withdrawal of a
-laden order passes only refused for the payload aboard, the order alive. The
+laden order passes only refused for the payload aboard, the order alive. A lost
+robot told a wrong place passes only still lost, still and alarmed, and one told
+a right one only found where it stood. The
 settings pass only with each value where it belongs: run by, refused or waiting.
 """
 
@@ -66,6 +68,16 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(len(drill.judge_held_back("A", 0.0, None, why)), 1)
         self.assertEqual(len(drill.judge_held_back("A", 0.0, "traffic", why)), 1)
         self.assertEqual(len(drill.judge_held_back("A", 1.0, "not_automatic", why)), 1)
+
+    def test_a_wrong_place_leaves_the_robot_lost_and_says_so(self):
+        self.assertEqual(drill.judge_told_wrong("taken", False, True, False, True), [])
+        self.assertEqual(len(drill.judge_told_wrong("refused", False, True, False, True)), 1)
+        self.assertEqual(len(drill.judge_told_wrong(None, True, False, True, False)), 5)
+
+    def test_a_right_place_finds_the_robot_where_it_stood(self):
+        self.assertEqual(drill.judge_told_right(0.02), [])
+        self.assertEqual(len(drill.judge_told_right(None)), 1)
+        self.assertEqual(len(drill.judge_told_right(drill.RIGHT_BY)), 1, "where it was pointed at")
 
     def test_a_laden_order_is_not_withdrawn(self):
         aboard = "CANCEL_REFUSAL_PAYLOAD_ABOARD"

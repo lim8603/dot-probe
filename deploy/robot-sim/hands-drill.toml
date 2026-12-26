@@ -14,7 +14,7 @@ brake_release_test = false
 main_contactor = "none"
 localization_motion = "none"
 
-# The pose is simulated and always found; the roster sets where each robot starts.
+# The pose is simulated, and found but while the cause place_lost stands; the roster sets where each robot starts.
 [simulation]
 level = "localization"
 
