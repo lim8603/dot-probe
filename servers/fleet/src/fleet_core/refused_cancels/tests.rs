@@ -459,8 +459,8 @@ fn a_person_has_the_order_go_on_with_its_robot_on_the_way_to_wait() {
     assert_eq!(run.runs_to_its_end().state, HostOrderState::Completed);
 }
 
-/// A person says where the payload went. The order ends for the withdrawal, and not as
-/// withdrawn, as the upstream was told that it is not.
+/// A person says where the payload went. The order ends as withdrawn, which is what the
+/// upstream asked for, and not as failed.
 #[test]
 fn a_person_settles_an_order_that_waits() {
     let mut run = Run::new(LadenCancel::RefuseWait);
@@ -473,7 +473,7 @@ fn a_person_settles_an_order_that_waits() {
     let mission = run.mission();
     run.core.settle_held(mission, &settled).expect("held");
     let end = run.host.status_of(ORDER).expect("told");
-    assert_eq!(end.state, HostOrderState::Failed);
+    assert_eq!(end.state, HostOrderState::Cancelled);
     assert_eq!(end.end_reason, Some(HostEndReason::UpstreamCancel));
     assert_eq!(
         end.payload_location,

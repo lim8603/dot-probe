@@ -2,12 +2,12 @@
 //! and settling it.
 
 use super::{
-    BTreeMap, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport, FleetCore,
-    HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure, HashSet, HeldOutcome,
-    Hold, HoldError, HostEndReason, HostOrderState, MissionId, NAVIGATE, OrderId, OrderIntent,
-    OrderStatusReport, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect, RobotFaultState,
-    RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState, TransferDirection,
-    Uuid,
+    BTreeMap, CancelKind, ENDED_TASK_GRACE_MS, EndReason, Ending, EvidenceGrade, ExceptionReport,
+    FleetCore, HANDSHAKE_STOP_FALLBACK_MS, HANDSHAKE_STOP_MARGIN_MS, HandshakeFailure, HashSet,
+    HeldOutcome, Hold, HoldError, HostEndReason, HostOrderState, MissionId, NAVIGATE, OrderId,
+    OrderIntent, OrderStatusReport, PayloadJudgement, PayloadPlace, ProbeEvent, Redirect,
+    RobotFaultState, RobotInput, RobotTaskEvent, Settlement, StepKind, Task, TaskId, TaskState,
+    TransferDirection, Uuid,
 };
 
 impl FleetCore {
@@ -528,7 +528,9 @@ impl FleetCore {
 
     /// End the held `missions` of `order_id` with the payload at `place`.
     /// Delivered completes the order; otherwise it ends as it would have when
-    /// it was held, and a withdrawn or overdue order ends as such.
+    /// it was held, and a withdrawn or overdue order ends as such. So does one whose
+    /// withdrawal was refused: ended by a person, it is what the upstream asked for, and
+    /// no failure.
     fn close_hold(
         &mut self,
         missions: &[MissionId],
@@ -543,6 +545,13 @@ impl FleetCore {
             withdrawn,
             ..
         } = self.held[&missions[0]];
+        let outcome = if self.held[&missions[0]].waits_for_place() {
+            HeldOutcome::Cancelled {
+                stage: CancelKind::InFlight,
+            }
+        } else {
+            outcome
+        };
         for mission in missions {
             self.held.remove(mission);
         }
