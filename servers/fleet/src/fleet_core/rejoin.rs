@@ -6,8 +6,10 @@ use super::{
     FleetCore, HashSet, Kinematics, OFF_GRAPH_CODE, ParkMove, REJOIN_AFTER_AUTO_MS,
     REJOIN_MAX_OFF_AXIS_RAD, REJOIN_REACH_M, ReportedAlarm, RobotAnnounce, RobotInput,
     RobotRunState, RobotTaskEvent, STRANDED_ON_LINK_CODE, TaskBinding, TaskSpec, Uuid,
-    alarm_params,
+    alarm_params, body_reach,
 };
+use crate::node_pairs::DEFAULT_FIELD_SIDE_MARGIN_M;
+use crate::place_check::off;
 
 /// Where a robot off the network is brought back onto it. See ADR-107.
 #[derive(Debug, Clone)]
@@ -585,6 +587,10 @@ impl FleetCore {
 
     /// Whether `node` is free for `robot` to be brought back onto: no other robot holds
     /// it or a node beside it, and it is not `claimed` by a rejoin sent this tick.
+    ///
+    /// As with the first drive of a robot on a link, one that only stands off the node is no
+    /// bar, or two stranded on either side of it would keep each other from it for good. Its
+    /// body is: it must be clear of all of the way there. See ADR-103.
     fn rejoin_node_free(
         &mut self,
         robot: Uuid,
@@ -592,11 +598,31 @@ impl FleetCore {
         inputs: &[RobotInput],
         claimed: &BTreeSet<String>,
     ) -> bool {
-        !claimed.contains(node)
-            && self
-                .holds_of_others(robot, inputs)
-                .holders_of(node, robot)
-                .is_empty()
+        if claimed.contains(node) {
+            return false;
+        }
+        let mut holds = self.holds_of_others(robot, inputs);
+        if let Some(input) = inputs.iter().find(|i| i.robot_id == robot) {
+            let mut no_bar = self.no_bar_to(input, std::slice::from_ref(&node.to_owned()), inputs);
+            no_bar.retain(|other| {
+                let other = inputs.iter().find(|i| i.robot_id == *other);
+                other.is_some_and(|other| self.clear_of_the_way(input, node, other))
+            });
+            holds.without(&no_bar);
+        }
+        holds.holders_of(node, robot).is_empty()
+    }
+
+    /// Whether `other`, wherever it says it is or may be, stands clear of `input`'s robot all
+    /// the way from where that stands straight to `node`.
+    fn clear_of_the_way(&self, input: &RobotInput, node: &str, other: &RobotInput) -> bool {
+        let to = self.world.as_ref().and_then(|w| w.drawn().get_node(node));
+        let Some((from, to)) = input.place().zip(to.map(|n| (n.position.x, n.position.y))) else {
+            return false;
+        };
+        let clear = body_reach(other) + body_reach(input) + DEFAULT_FIELD_SIDE_MARGIN_M;
+        let mut places = other.place().into_iter().chain(other.placing.unsure);
+        other.place().is_some() && places.all(|at| off(at, from, to) > clear)
     }
 
     /// Forgets `robot`'s rejoin, driven as `task`, and notes the task ended:
