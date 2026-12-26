@@ -961,6 +961,8 @@
     "TaskCompleted": "作业完成",
     "TaskFailed": "作业失败",
     "RobotStateUpdated": "机器人状态更新",
+    "RobotPoseSent": "已发送机器人位置",
+    "RobotPoseAnswered": "机器人位置应答",
     "ZoneEntryGranted": "区域进入许可",
     "ZoneEntryDenied": "区域进入拒绝",
     "AlarmRaised": "报警发生",

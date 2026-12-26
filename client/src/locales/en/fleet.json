@@ -961,6 +961,8 @@
     "TaskCompleted": "Task completed",
     "TaskFailed": "Task failed",
     "RobotStateUpdated": "Robot state updated",
+    "RobotPoseSent": "Robot pose sent",
+    "RobotPoseAnswered": "Robot pose answered",
     "ZoneEntryGranted": "Zone entry granted",
     "ZoneEntryDenied": "Zone entry denied",
     "AlarmRaised": "Alarm raised",

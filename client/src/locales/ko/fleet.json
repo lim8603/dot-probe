@@ -961,6 +961,8 @@
     "TaskCompleted": "작업 완료",
     "TaskFailed": "작업 실패",
     "RobotStateUpdated": "로봇 상태 갱신",
+    "RobotPoseSent": "로봇 위치 보냄",
+    "RobotPoseAnswered": "로봇 위치 응답",
     "ZoneEntryGranted": "구역 진입 허가",
     "ZoneEntryDenied": "구역 진입 거부",
     "AlarmRaised": "알람 발생",
