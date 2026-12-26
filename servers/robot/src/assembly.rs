@@ -164,12 +164,12 @@ impl AssembledRobot {
         let mut drive = process.drive.clone();
         if let Some(held) = link.settings() {
             drive.set_settings(held.drive.as_deref());
-            if let Some(limits) = held.deviation {
-                let limits = crate::fleet_link::leg_deviation(limits);
-                process
-                    .send_command(ControlCommand::SetLegDeviation(Some(limits)))
-                    .await?;
-            }
+        }
+        if let Some(limits) = link.deviation() {
+            let limits = crate::fleet_link::leg_deviation(limits);
+            process
+                .send_command(ControlCommand::SetLegDeviation(Some(limits)))
+                .await?;
         }
         let kept_settings = fleet.settings_file.map(|file| {
             let sender = process.async_handle.sender();

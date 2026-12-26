@@ -7,7 +7,7 @@ use probe_fleet_interface::DeviationLimits;
 use probe_fleet_interface::robot_settings::{
     ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting, refusal,
 };
-use probe_fleet_interface_conduit::{pb, settings_from_pb};
+use probe_fleet_interface_conduit::{pb, settings_from_pb, settings_to_pb};
 use probe_robot::ActiveAlarms;
 use probe_runtime::config::ModelConfig;
 use probe_runtime::model_settings::Fitted;
@@ -96,6 +96,13 @@ impl ModelInForce {
         self.runs = next;
     }
 
+    /// Docks as it did by `set`, which it took before.
+    fn dock_by(&mut self, set: &ModelSettings) {
+        // Nothing of `set` is judged again: what was refused is out of it already.
+        let (docked, _) = self.file.overlaid(&mut set.clone(), None, self.fitted);
+        self.runs.hold_docking_back_from(&docked);
+    }
+
     /// What the robot holds and does not run by yet: until it stands with no work
     /// ([`stand`](Self::stand)), or its next start.
     fn waiting(&self) -> Vec<SettingWaiting> {
@@ -136,6 +143,19 @@ pub(super) struct HeldSettings {
     refused: Vec<SettingRefused>,
     /// `None` for a robot that runs by no model file, which refuses the model's groups.
     model: Option<ModelInForce>,
+    /// The groups that say how the robot docks now, as it took them; those of `settings`
+    /// once they no longer wait.
+    docks_by: ModelSettings,
+}
+
+/// The groups of `set` with a value that how the robot docks is held back in.
+fn docking_of(set: &ModelSettings) -> ModelSettings {
+    ModelSettings {
+        fork: set.fork,
+        faces: set.faces.clone(),
+        precise_drive: set.precise_drive,
+        ..ModelSettings::default()
+    }
 }
 
 impl HeldSettings {
@@ -166,9 +186,20 @@ impl HeldSettings {
     /// The robot stands with no work: it runs by what waited for that. See
     /// [`ModelInForce::stand`].
     pub(super) fn stand(&mut self, carries: bool, raised: &ActiveAlarms) {
+        if !carries {
+            self.docks_by = self.docking_set();
+        }
         if let Some(model) = &mut self.model {
             model.stand(carries, raised);
         }
+    }
+
+    /// How the robot is to dock by the settings held.
+    fn docking_set(&self) -> ModelSettings {
+        self.settings
+            .as_ref()
+            .map(|held| docking_of(&held.model))
+            .unwrap_or_default()
     }
 
     /// What the fleet set, without what the robot refused of it.
@@ -235,18 +266,31 @@ impl HeldSettings {
         Some(settings)
     }
 
-    /// What of them must outlive the program; `None` before a fleet set any.
+    /// What of them must outlive the program, on a robot that is `laden` or may be and
+    /// goes by the limits `deviation`; `None` before a fleet set any.
     ///
     /// The drive settings in force are kept beside the ones sent while the robot
     /// refuses those, so a start in between neither drives by its file nor takes work.
-    pub(super) fn kept(&self) -> Option<KeptSettings> {
+    /// So is how it docks while what was sent waits, and the limits that go with it.
+    pub(super) fn kept(
+        &self,
+        laden: bool,
+        deviation: Option<DeviationLimits>,
+    ) -> Option<KeptSettings> {
         let sent = self.sent.clone()?;
         let drive = self
             .settings
             .as_ref()
             .filter(|_| self.refuses_drive())
-            .map(probe_fleet_interface_conduit::settings_to_pb)
+            .map(settings_to_pb)
             .and_then(|held| held.drive);
+        let docks_by = (self.docks_by != self.docking_set()).then(|| {
+            settings_to_pb(&RobotSettings {
+                model: Box::new(self.docks_by.clone()),
+                deviation,
+                ..RobotSettings::default()
+            })
+        });
         Some(KeptSettings {
             model: self
                 .model
@@ -256,12 +300,15 @@ impl HeldSettings {
             hash: self.hash.clone(),
             settings: Some(sent),
             drive,
+            docks_by,
+            laden,
         })
     }
 
     /// Takes back what an earlier run [`kept`](Self::kept), as if the fleet sent it
-    /// again.
-    pub(super) fn take_back(&mut self, kept: &KeptSettings) {
+    /// again, on a robot that docks as it did then. Returns the deviation limits it went
+    /// by.
+    pub(super) fn take_back(&mut self, kept: &KeptSettings) -> Option<DeviationLimits> {
         if kept.drive.is_some() {
             let (held, _) = settings_from_pb(&pb::RobotSettings {
                 drive: kept.drive.clone(),
@@ -270,6 +317,30 @@ impl HeldSettings {
             self.settings = Some(held);
         }
         self.take(&kept.settings.clone().unwrap_or_default(), &kept.hash);
+        let went_by = kept.docks_by.as_ref().map(|by| {
+            let limits = pb::RobotSettings {
+                deviation: by.deviation,
+                ..pb::RobotSettings::default()
+            };
+            // Read apart: how it docks was taken before those limits were set.
+            let docking = pb::RobotSettings {
+                deviation: None,
+                ..by.clone()
+            };
+            (
+                *settings_from_pb(&docking).0.model,
+                settings_from_pb(&limits).0.deviation,
+            )
+        });
+        let (docks_by, deviation) = went_by.unwrap_or_else(|| {
+            let set = self.settings.as_ref().and_then(|held| held.deviation);
+            (self.docking_set(), set)
+        });
+        if let Some(model) = &mut self.model {
+            model.dock_by(&docks_by);
+        }
+        self.docks_by = docks_by;
+        deviation
     }
 
     /// What the robot makes of them and the values it runs by, as `boot_id` reports it.

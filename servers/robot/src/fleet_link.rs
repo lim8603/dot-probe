@@ -661,7 +661,7 @@ pub struct Link {
     load: Option<bool>,
     /// Whether a payload is aboard or may be, for as long as `load` does not say: by
     /// whichever came last of the sensor's reading, the robot's own transfer and the
-    /// fleet's word with a task. A start knows of none.
+    /// fleet's word with a task. A start knows of the one kept with the settings.
     laden: bool,
     /// How far the robot may stray from its legs: as the fleet set it, or as before for
     /// as long as the departure angle set beside it waits and the one in force is wider.
@@ -780,15 +780,24 @@ impl Link {
     /// set. See [`kept_settings`](crate::kept_settings).
     #[must_use]
     pub fn kept_settings(&self) -> Option<KeptSettings> {
-        self.settings.kept()
+        self.settings.kept(self.carries(), self.deviation)
     }
 
     /// Takes back the settings an earlier run kept, before the link starts. What the
     /// runtime is to run by of them is the caller's to hand it.
+    ///
+    /// A payload aboard then is aboard still, for all the robot knows until its sensor or
+    /// its fleet tells: it goes on docking as it took that in.
     pub fn restore_settings(&mut self, kept: &KeptSettings) {
-        self.settings.take_back(kept);
+        self.laden = kept.laden;
+        self.deviation = self.settings.take_back(kept);
         self.dock_by_model();
         self.watch_deviation();
+    }
+
+    /// How far the robot may stray from its legs, as it goes by now.
+    pub(crate) const fn deviation(&self) -> Option<DeviationLimits> {
+        self.deviation
     }
 
     /// How the robot docks, as its model says now.

@@ -544,3 +544,88 @@ fn a_robot_that_refused_its_drive_settings_still_does_after_a_restart() {
     take(&mut again, &work);
     assert_eq!(again.kept_settings().unwrap().drive, None);
 }
+
+/// A payload aboard outlasts a restart: the robot sets it down by what it took it in by,
+/// the deviation limits its old departure angle needs beside it, and runs by the values
+/// that waited once it is down.
+#[test]
+fn a_robot_started_again_with_a_payload_aboard_docks_as_it_took_it_in() {
+    let limits = |heading_mrad| DeviationLimits {
+        path_mm: 300,
+        heading_mrad,
+    };
+    let sent = |heading_mrad, depart_urad: u32, under_mm: u32| RobotSettings {
+        deviation: Some(limits(heading_mrad)),
+        ..model_set(serde_json::json!({
+            "precise_drive": { "depart_urad": depart_urad },
+            "fork": { "under_mm": under_mm },
+        }))
+    };
+    let runs = |link: &Link| {
+        let docking = link.docking();
+        let depart_mrad = (docking.tuning.depart_rad * 1e3).round();
+        let under_mm = docking.fork.unwrap().under_mm;
+        (under_mm, depart_mrad, link.deviation)
+    };
+    let restarted = |link: &Link| {
+        let mut again = on_a_model();
+        again.restore_settings(&link.kept_settings().expect("kept"));
+        again
+    };
+    let old = (15, 80.0, Some(limits(200)));
+    let new = (10, 30.0, Some(limits(50)));
+
+    let mut link = on_a_model();
+    update(&mut link, &sent(200, 80_000, 15), 1);
+    link.transfer_begins();
+    link.transferred(TransferDirection::Receive);
+
+    // Set while it was off: nothing waited as it stopped.
+    let mut set_meanwhile = restarted(&link);
+    assert_eq!(runs(&set_meanwhile), old);
+    update(&mut set_meanwhile, &sent(50, 30_000, 10), 1);
+    assert_eq!(runs(&set_meanwhile), old);
+
+    update(&mut link, &sent(50, 30_000, 10), 2);
+    assert_eq!(runs(&link), old);
+    let mut again = restarted(&link);
+    assert_eq!(runs(&again), old);
+    assert_eq!(report(&again), report(&link));
+    assert_eq!(report(&again).waiting.len(), 2);
+    assert_eq!(again.kept_settings(), link.kept_settings());
+    assert_eq!(runs(&restarted(&again)), old, "and once more");
+
+    again.sense_load(Some(false));
+    assert_eq!((runs(&again), report(&again).waiting), (new, vec![]));
+    let empty = restarted(&again);
+    assert_eq!((runs(&empty), report(&empty).waiting), (new, vec![]));
+}
+
+/// Values that waited for a task to end wait for nothing after a restart, which ended it.
+#[test]
+fn what_waited_for_a_task_runs_from_the_next_start() {
+    let mut link = on_a_model();
+    let (notice, bytes) = layout("F1", 2.0);
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&notice)),
+        ..this_boot()
+    }));
+    link.receive_layout(&notice, &bytes).expect("kept");
+    job(
+        &mut link,
+        &navigate(&task(1), MISSION, &["A", "B"], &notice),
+    );
+    let sent = model_set(serde_json::json!({ "fork": { "under_mm": 10 } }));
+    link.take_sync(&pb::SyncRobot {
+        hash: sent.hash(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(settings_to_pb(&sent))),
+        ..sync("e1", 1)
+    })
+    .expect("applied");
+    assert_eq!(link.docking().fork.unwrap().under_mm, 20);
+
+    let mut again = on_a_model();
+    again.restore_settings(&link.kept_settings().expect("kept"));
+    assert_eq!(again.docking().fork.unwrap().under_mm, 10);
+    assert_eq!(report(&again).waiting, []);
+}

@@ -539,6 +539,8 @@ impl Seat {
             link.sense_load(load);
             link.sense_alarms(&raised);
         }
+        // A payload taken aboard or set down since, and what that let the robot dock by.
+        self.keep_settings();
         self.judge_by_model();
         self.announce_if_drive_changed();
         self.publish_settings(false);
@@ -613,7 +615,8 @@ impl Seat {
         }
     }
 
-    /// Hands the settings the fleet set to their writer, when the robot keeps them.
+    /// Hands the settings the fleet set, and how the robot docks with what it carries, to
+    /// their writer, when the robot keeps them.
     fn keep_settings(&self) {
         if let Some(keeper) = &self.feed.kept_settings {
             keeper.keep(self.link().kept_settings());

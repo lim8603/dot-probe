@@ -32,6 +32,14 @@ pub struct KeptSettings {
     /// The drive settings in force while the robot refuses the ones sent.
     #[prost(message, optional, tag = "4")]
     pub drive: Option<pb::DriveSettings>,
+    /// How the robot docks while the values of the ones sent wait, and the deviation
+    /// limits it goes by with it; `None` while none of them wait.
+    #[prost(message, optional, tag = "5")]
+    pub docks_by: Option<pb::RobotSettings>,
+    /// Whether a payload is aboard or may be, which the robot sets down by how it docked
+    /// as it took it in: what waits, or is set later, waits for that after a start too.
+    #[prost(bool, tag = "6")]
+    pub laden: bool,
 }
 
 /// The record in one data directory.
@@ -142,7 +150,7 @@ mod tests {
             model: model.to_owned(),
             hash: hash.to_owned(),
             settings: Some(pb::RobotSettings::default()),
-            drive: None,
+            ..KeptSettings::default()
         }
     }
 
