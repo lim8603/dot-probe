@@ -2490,7 +2490,7 @@ pub struct FleetCore {
     places_said: HashMap<Uuid, (f64, f64)>,
     /// See [`set_new_place_after`](Self::set_new_place_after).
     new_place_after: std::time::Duration,
-    /// The robots heard driving a way as the latest tick began: the way is kept for the
+    /// The robots heard driving along a way as the latest tick began: the way is kept for the
     /// next run, and no place, which would be behind them by the time it is read.
     driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see

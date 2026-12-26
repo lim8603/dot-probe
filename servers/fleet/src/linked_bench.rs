@@ -47,7 +47,7 @@ use probe_host_interface::{
 use probe_router_astar::AstarRouter;
 use probe_scheduler_greedy::GreedyScheduler;
 use probe_traffic_basic::BasicTrafficManager;
-use probe_world::{RouteGraph, RouteLink, RouteNode};
+use probe_world::{RouteGraph, RouteLink, RouteNode, Zone};
 use uuid::Uuid;
 
 use crate::clock;
@@ -84,6 +84,7 @@ mod scenes_misplaced;
 mod scenes_ours;
 mod scenes_places;
 mod scenes_refused;
+mod scenes_rejoin;
 mod scenes_set_pose;
 mod scenes_strays;
 mod scenes_unanswered;
@@ -227,6 +228,8 @@ struct Bench {
     site: Site,
     /// The chargers on the floor, by name, and where a robot stands at each.
     chargers: Vec<(String, (f64, f64))>,
+    /// The zones on the floor.
+    zones: Vec<Zone>,
     robots: Vec<Arc<dyn BenchRobot>>,
     witness: Arc<Witness>,
     ledger: MemoryLedger,
@@ -289,6 +292,7 @@ impl Bench {
         Self {
             site,
             chargers: Vec::new(),
+            zones: Vec::new(),
             robots,
             witness,
             ledger: MemoryLedger::default(),
@@ -351,6 +355,7 @@ impl Bench {
             let charger = StubCharger::new(id.as_str(), *at, 7_000.0);
             world.parts.chargers.push(Box::new(charger));
         }
+        world.parts.zones.clone_from(&self.zones);
         self.fleet().install_world(world);
         self.tick().await;
         tokio::time::sleep(OFF_THE_TICK).await;

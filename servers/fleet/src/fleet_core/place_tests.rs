@@ -415,6 +415,49 @@ fn a_robots_place_is_kept_for_the_next_run_and_does_not_waver() {
     assert_eq!(row_of(&core, robot), Some((16.0, 0.0)), "it went silent");
 }
 
+/// A robot that moves off every link of the way held for it is kept its place too: a person
+/// drives it, or its way is the one node it is brought back onto the network at. On a link of
+/// that way, also the one it set off on, its way alone is kept, however far along it is.
+#[test]
+fn a_robot_that_moves_off_its_way_is_kept_its_place() {
+    let robot = Uuid::new_v4();
+    let rows = |route: &[&str], behind: Option<&str>, next: Option<usize>, at: (f64, f64)| {
+        let mut core = core_with_world();
+        let task = Uuid::new_v4();
+        let route = route.iter().map(|&id| id.to_owned()).collect();
+        core.take_route(robot, task, route, at);
+        let head = core.route_heads.get_mut(&robot).expect("a route");
+        head.behind = behind.map(str::to_owned);
+        let mut moving = input(robot, at.0, at.1, false);
+        moving.drive.speed = 1.0;
+        moving.reported_executing = Some(task);
+        moving.route_next = next;
+        moving.release = Some(ReleaseHeld::dispatched(1));
+        core.keep_places(std::slice::from_ref(&moving));
+        row_of(&core, robot)
+    };
+    let whole = ["A", "M", "B"];
+    for (next, x) in [(0, 0.0), (1, 5.0), (1, 9.8), (2, 9.8), (2, 15.0), (3, 19.8)] {
+        for next in [None, Some(next)] {
+            let kept = rows(&whole, None, next, (x, 0.3));
+            assert_eq!(kept, None, "on its way at {x}, says {next:?}");
+        }
+    }
+    for (next, x) in [(0, 5.0), (1, 15.0), (2, 19.8)] {
+        for next in [None, Some(next)] {
+            let kept = rows(&["M", "B"], Some("A"), next, (x, 0.0));
+            assert_eq!(kept, None, "set off from a link, at {x}, says {next:?}");
+        }
+    }
+    for (route, at) in [
+        (&whole[..], (5.0, 2.0)),
+        (&["M", "B"], (5.0, 0.0)),
+        (&["M"], (9.2, 0.0)),
+    ] {
+        assert_eq!(rows(route, None, None, at), Some(at), "{route:?}");
+    }
+}
+
 /// The next run knows the place, past the window it waits for its robots in, and hands it
 /// on to the one after. What the robot says itself stands over it.
 #[test]
