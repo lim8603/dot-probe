@@ -125,6 +125,7 @@ impl FleetCore {
         signals.extend(self.watch_software_updates());
         for dispatch in dispatches.iter_mut() {
             dispatch.spec.load = self.load_at_start(dispatch.robot_id, dispatch.task_uuid);
+            dispatch.spec.payload = self.payload_handled_by(&dispatch.spec);
         }
         part.end(Phase::AfterRest);
         interrupts

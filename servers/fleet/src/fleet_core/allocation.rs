@@ -625,6 +625,7 @@ impl FleetCore {
             let free = inputs.iter().any(|input| {
                 input.robot_id == robot_id
                     && (regardless || self.payload_fits(input, mission, &bound))
+                    && self.handles_load_of(input, mission)
                     && !self.waits_for_charge(mission, input)
                     && input.available
                     && !input.tripped
@@ -749,7 +750,9 @@ impl FleetCore {
             }
         }
         for (cap, payload) in payloads {
-            if self.payload_facts.carries(input.robot_id, payload) {
+            if self.payload_facts.carries(input.robot_id, payload)
+                && Self::handles_load(input, payload)
+            {
                 capabilities.add(cap.clone());
             }
         }

@@ -371,8 +371,19 @@ pub fn factsheet(header: &Header, robot: &RobotConfig) -> Value {
                 ],
             }],
         },
-        "loadSpecification": { "loadPositions": [LOAD_POSITION] },
+        "loadSpecification": loads(&robot.load_types),
     })
+}
+
+fn loads(types: &[String]) -> Value {
+    let mut loads = json!({ "loadPositions": [LOAD_POSITION] });
+    if !types.is_empty() {
+        loads["loadSets"] = types
+            .iter()
+            .map(|kind| json!({ "setName": kind, "loadType": kind }))
+            .collect();
+    }
+    loads
 }
 
 fn described(spec: &Spec) -> Value {

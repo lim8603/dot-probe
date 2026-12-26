@@ -287,6 +287,35 @@ async fn a_payload_goes_on_with_its_robot_through_a_fleet_restart() {
     }
 }
 
+/// A robot whose factsheet lists the loads it handles is told with the pick and the drop
+/// which it is: it says so of what it has aboard. One that lists none is told nothing of it.
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_lists_its_loads_is_told_which_it_picks_up() {
+    for (more, told) in [("load_types = [\"pallet\"]", Some("pallet")), ("", None)] {
+        let log = Log::new();
+        let spec = VdaSpec {
+            more,
+            ..VdaSpec::new("VDA-01", (-5.0, 0.0))
+        };
+        let robot = VdaRobot::new(&spec, &log);
+        let mut bench = Bench::new(line_with_a_spur(), vec![Arc::new(robot.clone())], log);
+        bench.start_fleet().await;
+        let steps = vec![step(HostStepKind::Pick, "M"), step(HostStepKind::Drop, "D")];
+        bench.submit(HostOrder::new("T-1", "M", "D", "pallet").with_steps(steps));
+        bench
+            .until(PATIENCE, "the payload is taken up", |_| {
+                !robot.events().loads.is_empty()
+            })
+            .await;
+        assert_eq!(robot.events().loads[0].load_type.as_deref(), told);
+        bench
+            .until(PATIENCE, "the payload is where it goes", |b| {
+                b.is_completed("T-1")
+            })
+            .await;
+    }
+}
+
 /// The payload is loaded and the drive that takes it on is about to go out, or just did,
 /// as the fleet is cut off. Wherever that is in the tick, the drive goes to the robot
 /// that stands with the payload, not to the one nearer to where it goes.

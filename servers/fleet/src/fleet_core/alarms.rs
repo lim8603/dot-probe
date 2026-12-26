@@ -6,11 +6,12 @@ use super::{
     BREAKER_TRIPPED_CODE, BTreeMap, CAPABILITY_MISSING_CODE, CLOCK_OFF_CODE, COMMS_LOST_CODE,
     CONTRACT_UNSUPPORTED_CODE, COUNTERS_UNTAKEN_CODE, ClockLevel, ESTOP_LATCH_NOT_SAVED_CODE,
     ESTOP_LATCH_UNREAD_CODE, FleetCore, HashMap, HashSet, HistorySink, LEDGER_STALLED_CODE,
-    LINK_WEAK_CODE, LinkMedium, MISMATCH_CODE, Mission, MissionId, PAYLOAD_MISMATCH_CODE,
-    POSITION_IMPLAUSIBLE_CODE, PayloadJudgement, ProbeEvent, ROBOT_NOT_ANNOUNCED_CODE, Readiness,
-    ReportedAlarm, RobotInput, SYSTEM_RESET_CODE, SYSTEM_RESET_REFUSED_CODE, SignalWatch,
-    UTC_OFFSET_MISMATCH_CODE, Unready, Uuid, WEAK_LINK_MARGIN_DB, WireAlarmCategory,
-    WireAlarmGrade, WireAlarmRecovery, alarm_params, order_alarm,
+    LINK_WEAK_CODE, LOAD_TYPE_UNLISTED_CODE, LinkMedium, MISMATCH_CODE, Mission, MissionId,
+    PAYLOAD_MISMATCH_CODE, POSITION_IMPLAUSIBLE_CODE, PayloadJudgement, ProbeEvent,
+    ROBOT_NOT_ANNOUNCED_CODE, Readiness, ReportedAlarm, RobotInput, SYSTEM_RESET_CODE,
+    SYSTEM_RESET_REFUSED_CODE, SignalWatch, UTC_OFFSET_MISMATCH_CODE, Unready, Uuid,
+    WEAK_LINK_MARGIN_DB, WireAlarmCategory, WireAlarmGrade, WireAlarmRecovery, alarm_params,
+    order_alarm,
 };
 
 /// How many system resets, refused and taken, the fleet remembers having noted,
@@ -921,6 +922,8 @@ impl FleetCore {
                 )]))
             });
             self.stand_alarm(CAPABILITY_MISSING_CODE, &source, alarm);
+            let alarm = self.unlisted_loads_alarm(input);
+            self.stand_alarm(LOAD_TYPE_UNLISTED_CODE, &source, alarm);
 
             let alarm =
                 (readiness.unannounced && !self.announcing_soon(input.robot_id)).then(|| {
@@ -956,6 +959,34 @@ impl FleetCore {
             });
             self.stand_alarm(PAYLOAD_MISMATCH_CODE, &source, alarm);
         }
+    }
+
+    /// [`LOAD_TYPE_UNLISTED_CODE`] for `input`'s robot if it handles, by its own word, not
+    /// all of the declared payloads that its model takes.
+    fn unlisted_loads_alarm(&self, input: &RobotInput) -> Option<Alarm> {
+        let announce = input.handover.announce.as_ref()?;
+        let listed = announce.load_types.as_ref()?;
+        let declared = self.payload_facts.declared.as_ref()?.keys();
+        let unlisted: Vec<&str> = declared
+            .filter(|payload| self.payload_facts.carries(input.robot_id, payload))
+            .filter(|payload| !Self::handles_load(input, payload))
+            .map(String::as_str)
+            .collect();
+        let alarm = Alarm::new(
+            LOAD_TYPE_UNLISTED_CODE,
+            AlarmGrade::Warning,
+            "the robot does not list a payload its model takes by the roster among the loads it \
+             handles — work with that payload is not given to it, other work is; add the type \
+             to the robot's load sets, or correct what the slots of its model take",
+            input.robot_id.to_string(),
+            self.clock.sim_time_ms(),
+        );
+        (!unlisted.is_empty()).then(|| {
+            alarm.with_params(alarm_params([
+                ("payloads", unlisted.join(", ")),
+                ("listed", listed.join(", ")),
+            ]))
+        })
     }
 
     /// Raises or clears the clock alarm of `robot` on a new frame, and leaves

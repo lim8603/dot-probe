@@ -386,6 +386,7 @@ pub fn announce_from_pb(msg: &pb::RobotAnnounce) -> Option<RobotAnnounce> {
         contract_version: msg.contract_version,
         model: msg.model.clone(),
         capabilities: msg.capabilities.clone(),
+        load_types: None,
         announced_at_ms: msg.announced_at_ms,
         drive: msg.drive.as_ref().and_then(drive_from_pb),
         hardware: msg.hardware.as_ref().map(|limits| AnnouncedLimits {
@@ -614,6 +615,7 @@ mod tests {
             contract_version: CONTRACT_VERSION,
             model: "M1".into(),
             capabilities: vec!["navigation".into()],
+            load_types: None,
             announced_at_ms: 1_791_000_000_000,
             drive: None,
             hardware: None,
@@ -659,6 +661,7 @@ mod tests {
             contract_version: CONTRACT_VERSION,
             model: "M1".into(),
             capabilities: Vec::new(),
+            load_types: None,
             announced_at_ms: 1_791_000_000_000,
             drive: None,
             hardware: Some(AnnouncedLimits {
@@ -689,6 +692,7 @@ mod tests {
             contract_version: CONTRACT_VERSION,
             model: "M1".into(),
             capabilities: Vec::new(),
+            load_types: None,
             announced_at_ms: 0,
             drive: None,
             hardware: None,

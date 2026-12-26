@@ -318,6 +318,8 @@ impl Task {
             rejoin: false,
             // The robot's load is the fleet's to know, not the task's.
             load: probe_fleet_interface::LoadAboard::Unknown,
+            // Nor is the payload type: the order names it.
+            payload: None,
         }
     }
 

@@ -73,19 +73,10 @@ impl PayloadFacts {
         self.declared.as_ref()?.get(payload)?.on_cancel
     }
 
-    /// Whether `payload` is judged when work goes to robots: a declared type.
-    /// A type that left the declaration after the order came in is not judged,
-    /// so its work still finds a robot rather than waiting for none.
-    #[must_use]
-    pub fn judged(&self, payload: &str) -> bool {
-        self.declared
-            .as_ref()
-            .is_some_and(|declared| declared.contains_key(payload))
-    }
-
     /// Whether `robot` can carry `payload`: a slot takes it and the robot bears
-    /// its weight. A payload not judged, or a robot no roster describes, is not
-    /// judged, and carries it.
+    /// its weight. A robot no roster describes is not judged, and carries it. Nor
+    /// is a payload not declared: one that left the declaration after its order
+    /// came in still finds a robot rather than waiting for none.
     #[must_use]
     pub fn carries(&self, robot: Uuid, payload: &str) -> bool {
         let Some(weight) = self
@@ -171,12 +162,10 @@ mod tests {
     fn only_a_declaration_makes_payload_types_judged() {
         let none = PayloadFacts::default();
         assert!(!none.unknown("roll"));
-        assert!(!none.judged("roll"));
         assert!(none.carries(LIFT, "cart"));
 
         let facts = facts();
         assert!(facts.unknown("drum"));
-        assert!(!facts.judged("drum"));
         assert!(facts.carries(LIFT, "drum"));
 
         let declares_none = PayloadFacts {

@@ -4058,3 +4058,105 @@ fn a_stop_a_pause_and_a_cancel_do_not_wait_for_the_order_interval() {
     let cancel: BTreeSet<String> = names(&["cancelOrder"]);
     assert_eq!(asked(&Interrupt::CancelTask { task_id }), cancel);
 }
+
+/// The answer of a robot that lists the loads `sets`, with a pick and a drop that take the
+/// parameters `takes`, to `kind` of work with a pallet, and the parameters it went out with.
+fn hands_over(
+    kind: &str,
+    sets: &[&str],
+    takes: &[&str],
+    extra: Value,
+) -> (Option<String>, BTreeMap<String, Value>) {
+    let mut bench = Bench::new();
+    bench.connect();
+    bench.factsheet_with(&[], |sheet| {
+        let keys = |keys: &[&str]| -> Vec<Value> {
+            let keys = keys.iter();
+            keys.map(|k| json!({"key": k, "valueDataType": "STRING"}))
+                .collect()
+        };
+        let sets: Vec<Value> = sets
+            .iter()
+            .map(|kind| json!({"setName": kind, "loadType": kind}))
+            .collect();
+        sheet["loadSpecification"] = json!({ "loadSets": sets });
+        for action in 0..2 {
+            sheet["protocolFeatures"]["mobileRobotActions"][action]["actionParameters"] =
+                json!(keys(takes));
+        }
+    });
+    bench.say();
+    bench.init(|_| {});
+    let mut work = task(&["A", "B"], 1);
+    work.task_type = kind.to_owned();
+    work.equipment = Some(contact("B"));
+    work.payload = Some("pallet".to_owned());
+    if !extra.is_null() {
+        work = work.with_param(probe_fleet_interface::HOST_EXTRA_KEY, extra);
+    }
+    let answer = bench.dispatch(&work);
+    let orders = bench.orders();
+    let Some(order) = orders.first() else {
+        return (Some(reason(answer)), BTreeMap::new());
+    };
+    let action = &order.nodes.last().unwrap().actions[0];
+    let given = action.action_parameters.iter();
+    let given = given.map(|p| (p.key.clone(), p.value.clone())).collect();
+    (None, given)
+}
+
+/// A robot that lists the loads it handles is told the type of the one it picks up or puts
+/// down, where its action takes that. One that lists none is told as before.
+#[test]
+fn a_pick_and_a_drop_name_a_load_the_robot_lists() {
+    let takes = ["stationName", "loadType"];
+    for kind in ["pick", "drop"] {
+        let (_, given) = hands_over(kind, &["EPAL", "pallet"], &takes, Value::Null);
+        assert_eq!(given["loadType"], "pallet", "{kind}");
+        let (_, given) = hands_over(kind, &[], &takes, Value::Null);
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["stationName"], "{kind}");
+        let (_, given) = hands_over(kind, &["pallet"], &["stationName"], Value::Null);
+        assert_eq!(given.keys().collect::<Vec<_>>(), ["stationName"], "{kind}");
+    }
+    let own = json!({"loadType": "EPAL-2"});
+    let (_, given) = hands_over("pick", &["pallet"], &takes, own);
+    assert_eq!(given["loadType"], "EPAL-2", "the upstream's word stands");
+}
+
+/// A pick of a load the robot does not list is refused by name. A drop is not: the payload
+/// is aboard and has to come off, whatever the robot lists by now.
+#[test]
+fn a_pick_of_a_load_the_robot_does_not_list_is_refused_and_a_drop_is_not() {
+    let takes = ["stationName", "loadType"];
+    let (why, _) = hands_over("pick", &["EPAL"], &takes, Value::Null);
+    assert!(why.expect("a refusal").contains("`pallet`"));
+    let (why, given) = hands_over("drop", &["EPAL"], &takes, Value::Null);
+    assert_eq!(why, None);
+    assert!(!given.contains_key("loadType"));
+}
+
+/// A factsheet whose list of loads is not of the standard's shape is read for the rest: the
+/// robot works on as one that lists none.
+#[test]
+fn a_list_of_loads_that_cannot_be_read_costs_the_robot_no_work() {
+    for loads in [
+        Value::Null,
+        json!({"loadSets": null}),
+        json!({"loadSets": [{"setName": "S"}]}),
+        json!([]),
+    ] {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["loadSpecification"] = loads.clone();
+            sheet["protocolFeatures"]["mobileRobotActions"][0]["actionParameters"] = Value::Null;
+        });
+        bench.say();
+        bench.init(|_| {});
+        let mut pick = task(&["A", "B"], 1);
+        pick.task_type = "pick".into();
+        pick.payload = Some("pallet".into());
+        let _ = bench.dispatch(&pick);
+        assert_eq!(bench.orders().len(), 1, "{loads}");
+    }
+}

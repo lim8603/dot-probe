@@ -41,7 +41,7 @@ use crate::order::{
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
-use crate::work::{CHARGE, instant, task_actions};
+use crate::work::{CHARGE, PICK, instant, task_actions};
 
 /// How long a dispatch waits for the robot to say it holds the order.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
@@ -1273,7 +1273,17 @@ impl RobotLink {
         if task.starts_on_link || task.released_beyond_mm > 0 {
             return Err(refused("a VDA5050 order starts and ends on a node"));
         }
-        let actions = task_actions(task).map_err(|e| refused(&e.to_string()))?;
+        // A payload aboard is put down whatever the robot lists by now.
+        if let Some(kind) = task.payload.as_deref()
+            && task.task_type == PICK
+            && !facts.handles(kind)
+        {
+            return Err(refused(&format!(
+                "the robot's factsheet lists no load of type `{kind}`"
+            )));
+        }
+        let names_load = |kind: &str| facts.takes_load_type(&task.task_type, kind);
+        let actions = task_actions(task, names_load).map_err(|e| refused(&e.to_string()))?;
         if let Some(action) = actions.iter().find(|a| !facts.does_on_node(&a.action_type)) {
             return Err(refused(&format!(
                 "the robot's factsheet lists no action `{}` on a node",

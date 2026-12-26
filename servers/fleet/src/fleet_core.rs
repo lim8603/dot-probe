@@ -935,6 +935,11 @@ pub const UTC_OFFSET_MISMATCH_CODE: &str = "robot_utc_offset_mismatch";
 /// robot is put right.
 pub const CAPABILITY_MISSING_CODE: &str = "robot_capability_missing";
 
+/// A robot lists the loads it handles, and a payload its model takes by the roster is
+/// not among them. Work with that payload is not given to it, other work is, until its
+/// list or the model's slots are put right.
+pub const LOAD_TYPE_UNLISTED_CODE: &str = "robot_load_type_unlisted";
+
 /// A robot that names its boot has not announced that boot within
 /// [`ANNOUNCE_GRACE_MS`](crate::readiness::ANNOUNCE_GRACE_MS). It clears once
 /// the announcement comes. A robot out of contact stands the comms alarm

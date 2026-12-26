@@ -123,6 +123,10 @@ pub struct RobotConfig {
     /// no orders it refuses each.
     #[serde(default = "default_mode")]
     pub operating_mode: OperatingMode,
+    /// The types of the loads its factsheet says it handles; empty, it names none. It takes
+    /// on whatever it is told to pick.
+    #[serde(default)]
+    pub load_types: Vec<String>,
     /// Predefined actions it does not support, by name. Its factsheet leaves them
     /// out. `cancelOrder`, `startPause` and `stopPause` are every robot's.
     #[serde(default)]

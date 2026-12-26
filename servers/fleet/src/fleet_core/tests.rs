@@ -1497,6 +1497,7 @@ pub(super) fn announcing(mut robot: RobotInput, boot: &str) -> RobotInput {
         contract_version: CONTRACT_VERSION,
         model: "m".into(),
         capabilities: Vec::new(),
+        load_types: None,
         announced_at_ms: 0,
         drive: None,
         hardware: None,
