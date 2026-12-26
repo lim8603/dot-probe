@@ -586,7 +586,12 @@ impl Bench {
                 "{order} ended {:?}: {:?}, {:?}",
                 told.state, told.end_reason, told.detail
             );
-            let carrier = self.witness.carrier(order, began);
+            let carrier = self.witness.carrier(order, began).filter(|carrier| {
+                let mut robots = self.robots.iter();
+                let empty = robots.any(|robot| robot.id() == *carrier && robot.reads_empty());
+                // Its pick failed, say.
+                !(empty && self.witness.is_loaded_by_robot(order))
+            });
             if let Some(robot) = carrier.filter(|_| !self.settled.contains(order)) {
                 self.fail(&format!("{ended}, its payload aboard robot {robot}"));
             }

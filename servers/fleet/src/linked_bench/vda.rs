@@ -231,6 +231,10 @@ impl BenchRobot for VdaRobot {
         self.id
     }
 
+    fn reads_empty(&self) -> bool {
+        self.events().loads.is_empty()
+    }
+
     fn declaration(&self) -> RobotDeclaration {
         RobotDeclaration {
             serial_number: self.serial.to_owned(),
