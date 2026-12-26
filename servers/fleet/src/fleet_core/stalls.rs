@@ -219,9 +219,10 @@ impl FleetCore {
     /// Watched = the fleet holds a route for the robot, or a move it holds back
     /// while the robot's first leg is held, or the drive shadow holds it on the way of work
     /// taken away from it (see [`Self::waits_to_set_off`]), or a person has the robot while
-    /// work it let go of for that waits for it. Left out while the robot works at a place on automatic (it stands there by design, and its own step limits
-    /// watch the handshake; people having taken it over, those stand still, and it waits
-    /// with its work in hand), charges (it has no way to drive, and the charge's
+    /// work it let go of for that waits for it. Left out while the robot works at a place
+    /// on automatic (it stands there by design, and its own step limits watch the
+    /// handshake; people having taken it over, those stand still, and it waits with its
+    /// work in hand), charges (it has no way to drive, and the charge's
     /// own watch tells one that does not rise), is faulted or raises an alarm that refuses work
     /// (that alarm already names the stop), or is silent (the comms alarm
     /// does). Progress = its position moves by more than [`STALL_MOVE_M`] or its
