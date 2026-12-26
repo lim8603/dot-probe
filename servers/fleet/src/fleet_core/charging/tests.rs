@@ -4936,3 +4936,30 @@ fn a_charge_trip_waits_for_the_way_off_its_link_and_keeps_its_charger() {
     assert_eq!(sent.dispatches.len(), 1, "{sent:?}");
     assert_eq!(sent.dispatches[0].robot_id, robot);
 }
+
+/// A robot kept from every drive needs charging: one found moving on its own, and one that
+/// has yet to announce the boot it runs. It waits for a person, or for its word, and not for
+/// a charger: that none is free is not said of it.
+#[test]
+fn a_robot_that_may_not_be_sent_to_charge_stands_no_charge_waiting() {
+    for why in ["nothing", "stray", "unannounced"] {
+        let robot = Uuid::new_v4();
+        let mut core = charge_core();
+        let mut low = charge_input(robot, 0.0, 0.0, why != "nothing", 0.1, vec![]);
+        match why {
+            "stray" => {
+                let stray =
+                    super::super::uncommanded::Stray::kept("no_task", None, BTreeMap::new());
+                core.restore_stray(robot, stray);
+            }
+            "unannounced" => low.handover.report.boot_id = Some("b2".to_owned()),
+            _ => {}
+        }
+        for _ in 0..CHARGE_WAITING_AFTER_MS / DEFAULT_TICK_DT_MS + 2 {
+            tick(&mut core, std::slice::from_ref(&low));
+        }
+        assert!(core.charge_assignments.is_empty(), "{why}");
+        let stands = standing(&core, CHARGE_WAITING_CODE, robot).is_some();
+        assert_eq!(stands, why == "nothing", "{why}");
+    }
+}

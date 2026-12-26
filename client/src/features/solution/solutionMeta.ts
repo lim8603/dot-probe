@@ -69,6 +69,18 @@ export function robotCountOf(assignments: unknown): number {
 }
 
 /**
+ * Robots assigned in `before` that `after` assigns nowhere, in their order; one moved to another
+ * model's row stays assigned.
+ */
+export function removedRobots(
+  before: ReadonlyArray<{ instances: string[] }>,
+  after: ReadonlyArray<{ instances: string[] }>,
+): string[] {
+  const kept = new Set(after.flatMap((row) => row.instances));
+  return before.flatMap((row) => row.instances).filter((id) => !kept.has(id));
+}
+
+/**
  * "Update available": a newer background version number has been published than the pinned
  * one. A pin never moves by itself (ADR-020), so this is a notice, not a state.
  */

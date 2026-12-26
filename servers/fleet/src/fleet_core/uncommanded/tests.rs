@@ -2,8 +2,8 @@ use super::super::tests::{
     charge_core, core_with_world, input, nav_mission_to, sent_to, task_mismatch, tick,
 };
 use super::super::{
-    BTreeSet, DEFAULT_TICK_DT_MS, FleetCore, Interrupt, Overrides, ParkMove, RobotInput,
-    RouteRelease, TickDecision, UnclaimedWork, Uuid,
+    BTreeSet, ChargeStage, DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, FleetCore, Interrupt,
+    Overrides, ParkMove, RobotInput, RouteRelease, TickDecision, UnclaimedWork, Uuid,
 };
 use super::{GRACE_MS, HOLD_RESEND_EVERY_MS, STOPPING_GRACE_MS};
 use crate::ids::MissionId;
@@ -684,4 +684,116 @@ fn a_robot_that_no_longer_says_its_mode_is_neither_let_go_nor_found_out() {
     let resumed = (0..10).any(|_| sent_to(&walk.tick(), robot, &Interrupt::Resume));
     assert!(resumed);
     assert_eq!(walk.mismatch(), None);
+}
+
+/// Driving out its link, a robot told to stop still names the ended work, and no person is
+/// called for that: the word is right, and it lets the work go at the node.
+#[test]
+fn a_robot_driving_out_its_link_is_not_named_for_keeping_ended_work() {
+    let never_named = |walk: &mut Walk, ms: u64, why: &str| {
+        for _ in 0..ms / DEFAULT_TICK_DT_MS {
+            walk.tick();
+            assert_eq!(walk.mismatch(), None, "{why}");
+        }
+    };
+    for mps in [0.5, 0.1] {
+        let mut walk = told_to_stop(true, 1);
+        walk.goes(mps, PlaceMotion::Moves);
+        never_named(&mut walk, 8_000, "at first");
+        walk.stands();
+        never_named(&mut walk, 20_000, "something holds it up");
+    }
+    let mut walk = told_to_stop(true, 1);
+    walk.goes(0.5, PlaceMotion::Moves);
+    never_named(&mut walk, 9_800, "on its way");
+    walk.stands();
+    never_named(&mut walk, ENDED_TASK_GRACE_MS - 1_000, "at the node");
+}
+
+/// Past the end of its link, stood there with the work, held up on the way for long, or never
+/// under way, a robot that keeps ended work is for a person.
+#[test]
+fn a_robot_that_keeps_ended_work_is_named_once_it_does_not_drive_out_its_link() {
+    let node_ms = 10_000;
+    for (why, drives_ms, from, to) in [
+        ("past the end", 60_000, node_ms, node_ms + 7_000),
+        ("at the end", node_ms, node_ms + 4_000, node_ms + 7_000),
+        ("on the way", 4_000, 33_000, 36_000),
+        ("never under way", 0, 3_000, 6_000),
+    ] {
+        let mut walk = told_to_stop(true, 1);
+        walk.goes(0.5, PlaceMotion::Moves);
+        let mut named_at = None;
+        for n in 1..=60_000 / DEFAULT_TICK_DT_MS {
+            if (n - 1) * DEFAULT_TICK_DT_MS >= drives_ms {
+                walk.stands();
+            }
+            walk.tick();
+            if walk.mismatch().is_some() {
+                named_at = Some(n * DEFAULT_TICK_DT_MS);
+                break;
+            }
+        }
+        let named_at = named_at.unwrap_or_else(|| panic!("{why}: no person is called"));
+        assert!((from..=to).contains(&named_at), "{why}: {named_at}");
+        assert_eq!(walk.mismatch().as_deref(), Some("ended_kept"), "{why}");
+    }
+}
+
+/// The place of a robot that stood wavered a little. The time it stood since is no part of
+/// the move a person starts with it: the key may be told of a moment later.
+#[test]
+fn a_robot_that_stood_moves_only_since_it_set_off() {
+    let mut walk = Walk::idle(core_with_world());
+    walk.gone += 0.12;
+    walk.goes(0.0, PlaceMotion::MovesUnsaid);
+    assert!(walk.ticks(2_000).is_empty());
+    walk.stands();
+    assert!(walk.ticks(50_000).is_empty());
+    walk.goes(0.8, PlaceMotion::Moves);
+    let told = walk.ticks(10_000);
+    assert!((3_000..=4_500).contains(&told[0]), "{told:?}");
+}
+
+/// A drive to a charger that was called off is no order any more, as no work is whose cancel
+/// is out: one that drives on is told to stand. One the fleet lets off its charger drives by
+/// the fleet's word.
+#[test]
+fn a_robot_that_drives_on_after_its_charge_drive_is_called_off_is_told_to_stand() {
+    for (stage, called_off, caught) in [
+        (ChargeStage::EnRoute, true, true),
+        (ChargeStage::EnRoute, false, false),
+        (ChargeStage::Releasing, true, false),
+    ] {
+        let mut walk = Walk::idle(charge_core());
+        let robot = walk.robot.robot_id;
+        walk.robot.battery = 0.2;
+        walk.tick();
+        let cycle = walk.core.charge_assignments.get_mut(&robot);
+        let cycle = cycle.expect("it is sent to charge");
+        cycle.stage = stage;
+        let nav = cycle.nav_task;
+        let on = if stage == ChargeStage::Releasing {
+            cycle.charge_task
+        } else {
+            nav
+        };
+        walk.robot.reported_executing = Some(on);
+        walk.robot.reported_task = Some(on);
+        walk.robot.available = false;
+        if called_off {
+            walk.core.reroute_cancels.insert(nav, BTreeSet::new());
+        }
+        let told = walk.ticks(STOPPING_GRACE_MS + 10_000);
+        assert_eq!(
+            !told.is_empty(),
+            caught,
+            "{stage:?}, called off: {called_off}"
+        );
+        assert_eq!(
+            walk.is_caught(),
+            caught,
+            "{stage:?}, called off: {called_off}"
+        );
+    }
 }

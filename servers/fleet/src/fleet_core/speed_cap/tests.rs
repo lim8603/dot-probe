@@ -1023,3 +1023,12 @@ fn speed_caps_of_300_robots_in_lines() {
     );
     assert_eq!(capped, LINES as usize * (PER_LINE - 1), "every follower");
 }
+
+/// The way clears as fast behind a robot that drives in reverse.
+#[test]
+fn a_robot_behind_one_that_drives_in_reverse_is_capped() {
+    let (mut core, [_, behind], mut inputs) = following(CONTRACT_VERSION, -0.5);
+    let decision = heard_tick(&mut core, &mut inputs);
+    let cap = caps(&decision, behind).first().map(|(_, cap)| *cap);
+    assert_eq!(cap, Some(Some(following_cap(0.5))), "{decision:?}");
+}

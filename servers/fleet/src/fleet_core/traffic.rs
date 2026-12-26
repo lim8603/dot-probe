@@ -400,7 +400,7 @@ impl FleetCore {
     /// while it stands clear of `nodes`, also where it says it is and is not believed; the
     /// one sent first keeps the other from them. Nor is a robot that stands paused for this
     /// one (see [`Shadows::stands_for`]). Where either stands is judged apart, by its body.
-    fn no_bar_to(
+    pub(super) fn no_bar_to(
         &self,
         input: &RobotInput,
         nodes: &[String],

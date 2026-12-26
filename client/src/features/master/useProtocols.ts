@@ -49,14 +49,6 @@ export const EMPTY_PROTOCOL_BODY: ProtocolBody = {
 
 export type SignalDirection = keyof ProtocolBody['signals'];
 
-const cloneStages = (stages: ProtocolStage[]): ProtocolStage[] =>
-  stages.map((st) => ({
-    ...st,
-    expect: [...st.expect],
-    output: [...st.output],
-    ...(st.expect_off ? { expect_off: [...st.expect_off] } : {}),
-  }));
-
 /**
  * Applies `edit` to every list that names signals of `direction`: each stage's `output` (robot to
  * equipment) or `expect` and `expect_off` (equipment to robot), in the shared stages and in every
@@ -93,21 +85,41 @@ export function mapSignalNames(
 /**
  * Deep copy, so loading a template body into form state never touches the original.
  *
- * Branches are part of the body (see ADR-063). Leaving them out would silently drop a
- * bidirectional protocol's branches the moment it serves as a template: the save would erase a
- * value the form never showed.
+ * Copied whole rather than field by field: a save replaces the body, so a field left out here would
+ * be erased by whoever opened the protocol to change something else, without a word on screen.
  */
 export function cloneBody(body: ProtocolBody): ProtocolBody {
-  return {
-    signals: {
-      robot_to_equipment: body.signals.robot_to_equipment.map((s) => ({ ...s })),
-      equipment_to_robot: body.signals.equipment_to_robot.map((s) => ({ ...s })),
-    },
-    stages: cloneStages(body.stages),
-    ...(body.branches
-      ? { branches: body.branches.map((b) => ({ ...b, when: [...b.when], stages: cloneStages(b.stages) })) }
-      : {}),
-  };
+  return structuredClone(body);
+}
+
+/** The stages a panel edits: a branch's own, or the shared ones without `branch`. */
+export function stagesOf(body: ProtocolBody, branch?: number): ProtocolStage[] {
+  return branch === undefined ? body.stages : (body.branches?.[branch]?.stages ?? []);
+}
+
+/** `body` with those stages put in place of what {@link stagesOf} gives. */
+export function withStages(body: ProtocolBody, stages: ProtocolStage[], branch?: number): ProtocolBody {
+  if (branch === undefined) return { ...body, stages };
+  return { ...body, branches: body.branches?.map((b, i) => (i === branch ? { ...b, stages } : b)) };
+}
+
+export const TAKEN_OVER = ['error', 'wait'] as const satisfies readonly components['schemas']['TakenOver'][];
+
+/**
+ * Whether a robot can wait for a person who took it over during the transfer: there are signals to
+ * hold and a stage that moves a payload. The server refuses the wait anywhere else. See ADR-085.
+ */
+export function canWaitForPerson(medium: string, body: ProtocolBody): boolean {
+  const stages = [...body.stages, ...(body.branches ?? []).flatMap((b) => b.stages)];
+  return medium !== 'NONE' && stages.some((stage) => stage.action === 'transfer');
+}
+
+/** The body to save over `medium`: the wait goes where it cannot be, as its field is not shown there. */
+export function bodyToSave(medium: string, body: ProtocolBody): ProtocolBody {
+  if (body.taken_over === undefined || canWaitForPerson(medium, body)) return body;
+  const saved = { ...body };
+  delete saved.taken_over;
+  return saved;
 }
 
 /**

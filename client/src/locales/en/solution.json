@@ -743,6 +743,7 @@
         "seedAllOrNone": "Fill in all of x, y and heading — or none"
       },
       "unplaced": "Unassigned",
+      "deleteAssigned": "This robot is assigned to a live solution — delete it only once it is cleared off the floor. Once a deleted robot goes quiet, the fleet counts its place as empty and sends other robots there. Cancel the order it is on as well: its way stays closed until then.",
       "morePlacements": "+{{count}} more",
       "noSoftware": "No software installed",
       "softwareLink": "Manage in Software",
@@ -775,6 +776,17 @@
     "outdatedHint": "Fixed below the latest v{{latest}} — change it from the solution detail"
   },
   "protocols": {
+    "takenOver": {
+      "label": "When a person switches to manual during a transfer",
+      "error": {
+        "name": "End as an error",
+        "then": "The equipment is told of an error and the transfer ends. A person has to clear the payload and reset."
+      },
+      "wait": {
+        "name": "Wait",
+        "then": "The robot's transfer device stops and its signals stay as they are, without telling the equipment. The transfer goes on if a person finishes it by hand and switches back to automatic within the stage's timeout. Late, half done or not done at all, it ends as an error."
+      }
+    },
     "branch": {
       "shared": "Shared opening",
       "title": "Branch · {{name}}",
@@ -1879,7 +1891,15 @@
       "addTitle": "Add assignment",
       "listTitle": "Assignments",
       "pickPlaceholder": "Select robots",
-      "empty": "No robots assigned"
+      "empty": "No robots assigned",
+      "remove": {
+        "title": "Take robots off the solution",
+        "place": "Once a robot taken off goes quiet, the fleet counts its place as empty and sends other robots there.",
+        "orders": "Cancel the order it is on as well: its way stays closed until then.",
+        "check": "The robots above are cleared off the floor",
+        "checkFirst": "Check first that the robots are cleared off the floor",
+        "submit": "Take off and save"
+      }
     },
     "policies": {
       "groups": {

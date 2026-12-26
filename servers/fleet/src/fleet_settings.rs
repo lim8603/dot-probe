@@ -224,8 +224,8 @@ pub async fn save_if_absent<T: Serialize + DeserializeOwned>(
 /// Once the fleet's database is reached, applies the saved settings over what
 /// this run started with. Retention never saved before is written from this
 /// host's value (its file or env seed), so the pair shares it from then on.
-/// Until retention is known nothing is pruned; a restore that could not read it
-/// tries again.
+/// Until retention is known nothing is pruned; a restore that could not read it,
+/// or the offline threshold, tries again.
 ///
 /// Must be called inside a Tokio runtime. Without a ledger nothing is saved and
 /// the run keeps its defaults.
@@ -348,15 +348,16 @@ pub async fn restore_clock_tolerance(ledger: &Ledger, clock_tolerance: &ClockTol
 }
 
 /// Applies the saved settings, seeding retention when it was never saved.
-/// Returns whether retention is settled; `false` = it could not be read, and
-/// nothing is pruned yet.
+/// Returns whether both were read; `false` = to be asked for again. Until
+/// retention is read nothing is pruned, and until the offline threshold is the
+/// run judges by its own.
 pub async fn restore(
     ledger: &Ledger,
     comms: &CommsConfig,
     retention: Option<&RetentionConfig>,
 ) -> bool {
     let _writes = write_lock().await;
-    match load::<StoredComms>(ledger, COMMS).await {
+    let comms_read = match load::<StoredComms>(ledger, COMMS).await {
         Ok(Some(saved)) => {
             if let Err(e) = comms.apply_secs(saved.offline_after_secs) {
                 tracing::warn!("fleet settings: saved offline threshold refused ({e})");
@@ -366,15 +367,19 @@ pub async fn restore(
             }
             comms.apply_saved_restart_claim(saved.restart_claim_secs);
             comms.apply_saved_new_place_wait(saved.new_place_wait_secs);
+            true
         }
-        Ok(None) => {}
-        Err(e) => tracing::warn!(
-            "fleet settings: offline threshold unread ({e}); judging by {} s",
-            comms.offline_after_secs()
-        ),
-    }
+        Ok(None) => true,
+        Err(e) => {
+            tracing::warn!(
+                "fleet settings: offline threshold unread ({e}); judging by {} s until it is",
+                comms.offline_after_secs()
+            );
+            false
+        }
+    };
     let Some(retention) = retention else {
-        return true;
+        return comms_read;
     };
     let saved = match load::<StoredRetention>(ledger, RETENTION).await {
         Ok(Some(saved)) => Ok(Some(saved)),
@@ -405,5 +410,5 @@ pub async fn restore(
         }
     }
     retention.settle();
-    true
+    comms_read
 }

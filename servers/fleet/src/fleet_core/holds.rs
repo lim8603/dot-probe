@@ -55,10 +55,10 @@ impl FleetCore {
         // destination ends the way it was held for as well.
         let wound_up = self.winding_up.get(&mission_id).cloned();
         let before = redirect.map(|r| r.hold).or(wound_up);
-        let withdrawn = before.as_ref().is_some_and(|hold| {
-            self.winding_up.contains_key(&mission_id)
-                && (hold.withdrawn || hold.cause == EndReason::UpstreamCancel)
-        });
+        // Nor is it wanted any more for having been sent on, by the upstream or a person.
+        let withdrawn = before
+            .as_ref()
+            .is_some_and(|hold| hold.withdrawn || hold.cause == EndReason::UpstreamCancel);
         let (cause, outcome) = match before {
             Some(hold) if outcome == HeldOutcome::MissionFailed => {
                 // One that waited for where its payload is to go waits for that again.

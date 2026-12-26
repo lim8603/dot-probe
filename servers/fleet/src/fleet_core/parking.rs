@@ -541,8 +541,16 @@ impl FleetCore {
             .filter(|other| other.robot_id != input.robot_id)
             .flat_map(|other| self.nodes_kept_by(other, world))
             .collect();
+        // A park or a rejoin holds no route before it goes out.
+        let to_go = |id: &str| {
+            let moves = self.park_moves.iter().chain(&self.rejoin_moves);
+            moves
+                .filter(|(robot, _)| **robot != input.robot_id)
+                .any(|(_, to)| to.node == id)
+        };
         let taken = |id: &str| {
             kept.contains(id)
+                || to_go(id)
                 || self.wait_moves.values().any(|wait| wait.node == id)
                 || self.routes.iter().any(|(robot, route)| {
                     *robot != input.robot_id && route.last().is_some_and(|last| last == id)

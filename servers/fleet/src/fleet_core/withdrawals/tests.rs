@@ -6,7 +6,8 @@ use super::super::tests::{
 };
 use super::super::{
     DEFAULT_TICK_DT_MS, ENDED_TASK_GRACE_MS, EndReason, FleetCore, HeldOutcome, Interrupt,
-    OrderState, ParkMove, RobotInput, RobotTaskEvent, TickDecision, Uuid, WorldParts, order_alarm,
+    OrderState, ParkMove, ProbeEvent, RobotInput, RobotTaskEvent, TickDecision, Uuid, WorldParts,
+    order_alarm,
 };
 use crate::host_queue::QueuedHost;
 use crate::place_check::PlaceMotion;
@@ -1353,4 +1354,63 @@ fn a_robot_held_by_traffic_is_told_to_stop_its_work_before_it_is_let_go() {
     let stop = place(&Interrupt::CancelTask { task_id: task }).expect("told to stop");
     let go = place(&Interrupt::Resume).expect("let go");
     assert!(stop < go, "{:?}", told.interrupts);
+}
+
+/// An order past its deadline whose robot is gone for good ends in the tick that finds it so.
+/// The timeline says why, once, as it does of one that waited for its robot.
+#[test]
+fn an_overdue_order_that_ends_at_once_is_noted_as_overdue() {
+    for waits in [false, true] {
+        let mut sent = sent(By::Deadline);
+        let (robot, task) = (sent.robot, sent.task);
+        if waits {
+            sent.take_away(By::Deadline, &unheard(robot, task));
+            assert!(sent.deadline_alarm_stands());
+        }
+        sent.core.robot_taken_off(robot, 0);
+        for _ in 0..2_600 / DEFAULT_TICK_DT_MS {
+            tick(&mut sent.core, &[]);
+        }
+        sent.ended(By::Deadline, &HostPayloadLocation::Unknown);
+        let mut noted = 0;
+        for event in sent.core.event_log().events() {
+            noted += usize::from(matches!(event, ProbeEvent::AlarmRaised { alarm_code, .. }
+                if alarm_code == order_alarm::DEADLINE_CODE));
+        }
+        assert_eq!(noted, 1, "it waited: {waits}");
+    }
+}
+
+/// The console says of an order taken away that it waits, for whose word and why, while it
+/// does: not before, nor once the order ended or is held for a person.
+#[test]
+fn an_order_taken_away_says_whose_word_it_waits_for() {
+    let waits = |sent: &Sent| {
+        let mut orders = sent.core.recent_orders().chain(sent.core.orders());
+        let record = orders.next().expect("the order");
+        let waits = sent.core.cancel_waits_for(record);
+        waits.map(|w| (w.cause, w.robot_ids))
+    };
+    for (by, cause) in [
+        (By::Upstream, "upstream_cancel"),
+        (By::Person, "operator_cancel"),
+        (By::Deadline, "deadline_exceeded"),
+    ] {
+        for came_to_the_payload in [false, true] {
+            let mut sent = sent(by);
+            let (robot, task) = (sent.robot, sent.task);
+            assert_eq!(waits(&sent), None, "{by:?}: under way");
+            sent.take_away(by, &unheard(robot, task));
+            let expected = Some((cause.to_owned(), vec![robot]));
+            assert_eq!(waits(&sent), expected, "{by:?}");
+            let says = if came_to_the_payload {
+                finished(robot, 10.0, task)
+            } else {
+                let_go(robot, task)
+            };
+            sent.hears(&says);
+            assert_eq!(sent.core.held().len(), usize::from(came_to_the_payload));
+            assert_eq!(waits(&sent), None, "{by:?}: it said");
+        }
+    }
 }

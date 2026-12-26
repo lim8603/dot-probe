@@ -385,7 +385,8 @@ async fn a_person_lets_a_stopped_robot_go_without_its_key() {
         bench.pass(Duration::from_secs(5)).await;
 
         let released = bench.fleet().release_breaker(robot.id()).await;
-        released.expect("there is something to release");
+        let released = released.expect("there is something to release");
+        assert_eq!(released.held_for, ["uncommanded"]);
         bench.submit(pinned(order, &robot, "X"));
         bench
             .until(PATIENCE, "it does its work", |b| b.is_completed(order))
