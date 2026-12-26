@@ -141,7 +141,17 @@ export interface FleetMapProps {
   seeding?: SeedingState | null;
   onSeedPoint?: (x: number, y: number) => void;
   onSeedCancel?: () => void;
-  /** Starts setting a robot's initial pose (the popup's button, a robot's menu); hidden when omitted. */
+  /** Sends the position placed, in its `review` stage. */
+  onSeedSend?: () => void;
+  /** Places the position again from the start. */
+  onSeedRetake?: () => void;
+  /** Starts placing a position to send to a robot (the popup's button, a robot's menu); hidden when omitted. */
+  onSendPose?: (robotId: string) => void;
+  /** Why no position can be sent to the robot now; `undefined` = one can. */
+  sendPoseBlocked?: (robotId: string) => string | undefined;
+  /** The fleet's wall clock; `null` during rewind. */
+  wallNowMs?: number | null;
+  /** Starts placing a robot's stored initial pose, which only the screen draws; hidden when omitted. */
   onStartSeeding?: (robotId: string) => void;
   onClearSeed?: () => void;
   seedBusy?: boolean;
@@ -169,12 +179,20 @@ export interface FleetMapProps {
   onFollowResume?: () => void;
 }
 
-/** The two steps of the initial pose gesture: click the position, then the heading. */
+/**
+ * Placing a robot on the map: click the position, then the heading. A position to be sent to the robot
+ * is then looked over before it goes, since a heading read the wrong way round sends it off wrong.
+ */
 export interface SeedingState {
   /** Display name of the target robot (serial first). */
   label: string;
-  /** `position` = waiting for the position click, `heading` = waiting for the heading click. */
-  stage: 'position' | 'heading';
+  /** `position` and `heading` wait for a click, `review` for the word to send. */
+  stage: 'position' | 'heading' | 'review';
+  /** The robot is driving, so it may refuse. */
+  moving?: boolean;
+  busy?: boolean;
+  /** Why the last sending failed. */
+  error?: string | null;
 }
 
 /** Monitoring display options: the five overlay layers plus route and trail. */
@@ -406,6 +424,11 @@ export default function FleetMap({
   seeding = null,
   onSeedPoint,
   onSeedCancel,
+  onSeedSend,
+  onSeedRetake,
+  onSendPose,
+  sendPoseBlocked,
+  wallNowMs = null,
   onStartSeeding,
   onClearSeed,
   seedBusy = false,
@@ -957,7 +980,7 @@ export default function FleetMap({
         height: '100%',
         // The banner alone does not signal the mode: the user's eyes are on the map, not the banner. The
         // cursor has to change so it is noticed right before clicking.
-        ...(seeding ? { cursor: 'crosshair' } : null),
+        ...(seeding && seeding.stage !== 'review' ? { cursor: 'crosshair' } : null),
         // A popup opened on the map covers the notices standing on it: under one, its head and the button
         // that closes it would be out of reach. OL sets this layer's own z-index inline. Navigation mode
         // keeps its panels on top.
@@ -1069,6 +1092,9 @@ export default function FleetMap({
               onFollow={onFollow ? () => onFollow(selectedRobot.robotId) : undefined}
               followBlockedReason={selectedMarker ? undefined : t('nav.noPose')}
               onClose={() => onSelectRobot(null)}
+              onSendPose={onSendPose ? () => onSendPose(selectedRobot.robotId) : undefined}
+              sendPoseBlockedReason={sendPoseBlocked?.(selectedRobot.robotId)}
+              wallNowMs={wallNowMs}
               onStartSeeding={onStartSeeding ? () => onStartSeeding(selectedRobot.robotId) : undefined}
               onClearSeed={onClearSeed}
               hasSeed={hasSeed}
@@ -1139,15 +1165,39 @@ export default function FleetMap({
             zIndex: 3,
             display: 'flex',
             alignItems: 'center',
-            gap: 1.5,
+            flexWrap: 'wrap',
+            width: 'max-content',
+            maxWidth: 'calc(100% - 128px)',
+            columnGap: 1.5,
+            rowGap: 0.75,
           }}
         >
           <Typography variant="body2">
             {t(`seed.hint.${seeding.stage}`, { robot: seeding.label })}
           </Typography>
-          <Button variant="outlined" color="inherit" onClick={onSeedCancel}>
+          {seeding.stage === 'review' && (
+            <>
+              <Button variant="contained" onClick={onSeedSend} disabled={seeding.busy} data-pose-send>
+                {t('poseSend.send')}
+              </Button>
+              <Button variant="outlined" color="inherit" onClick={onSeedRetake} disabled={seeding.busy}>
+                {t('poseSend.retake')}
+              </Button>
+            </>
+          )}
+          <Button variant="outlined" color="inherit" onClick={onSeedCancel} disabled={seeding.busy}>
             {t('seed.cancel')}
           </Button>
+          {seeding.moving && (
+            <Typography sx={{ flexBasis: '100%', fontSize: fs.caption, color: 'probe.warningText' }}>
+              {t('poseSend.moving')}
+            </Typography>
+          )}
+          {seeding.error && (
+            <Typography role="alert" sx={{ flexBasis: '100%', fontSize: fs.caption, color: 'error.main' }}>
+              {t('poseSend.failed', { reason: seeding.error })}
+            </Typography>
+          )}
         </Paper>
       )}
       {following && selectedRobot && (
@@ -1284,7 +1334,7 @@ export default function FleetMap({
         anchorReference="anchorPosition"
         anchorPosition={robotMenu ? { top: robotMenu.y, left: robotMenu.x } : undefined}
         slotProps={{
-          paper: { 'data-robot-menu': menuRobot?.robotId, sx: { minWidth: 200 } } as object,
+          paper: { 'data-robot-menu': menuRobot?.robotId, sx: { minWidth: 200, maxWidth: 300 } } as object,
           list: { 'aria-label': menuRobot?.label },
         }}
       >
@@ -1323,23 +1373,23 @@ export default function FleetMap({
         >
           {t('nav.openDashboard')}
         </MenuItem>
-        {onStartSeeding && (
+        {onSendPose && (
           <MenuItem
             sx={ROBOT_MENU_ROW}
-            disabled={inRewind}
+            disabled={menuRobot ? sendPoseBlocked?.(menuRobot.robotId) !== undefined : true}
             onClick={() => {
               if (menuRobot) {
                 pickObject(null);
-                onStartSeeding(menuRobot.robotId);
+                onSendPose(menuRobot.robotId);
               }
               setRobotMenu(null);
             }}
           >
             {/* A disabled row takes no pointer for a tooltip, so its reason is written under it. */}
             <ListItemText
-              primary={t(menuRobot?.source === 'seed' ? 'seed.reassign' : 'seed.assign')}
-              secondary={inRewind ? t('seed.rewindBlocked') : undefined}
-              slotProps={{ primary: { fontSize: fs.body }, secondary: { fontSize: fs.help } }}
+              primary={t('poseSend.action')}
+              secondary={menuRobot ? sendPoseBlocked?.(menuRobot.robotId) : undefined}
+              slotProps={{ primary: { fontSize: fs.body }, secondary: { fontSize: fs.help, whiteSpace: 'normal' } }}
             />
           </MenuItem>
         )}

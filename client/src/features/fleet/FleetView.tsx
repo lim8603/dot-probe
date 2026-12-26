@@ -90,6 +90,7 @@ import {
 } from './fleetRunApi';
 import { notTakingOf, streamBehindOf, type StreamBehind } from './fleetRunState';
 import EstopLatchBand from './EstopLatchBand';
+import { sendRobotPose } from './poseRequest';
 import { servedElsewhere } from './servingGate';
 import { opsPanelCollapseToggled } from '../ui/uiSlice';
 import {
@@ -184,6 +185,23 @@ interface LiveOps {
   /** Order events the event stream has not taken past the bound; null while none is shown. */
   streamBehind?: StreamBehind | null;
 }
+
+/** A robot being placed on the map by hand; see where it is held. */
+interface Seeding {
+  robotId: string;
+  label: string;
+  /** Whether the position goes to the robot, or is only stored for the screen to draw. */
+  send: boolean;
+  anchor: Pose | null;
+  pose: Pose | null;
+  busy: boolean;
+  error: string | null;
+}
+const PLACING = { anchor: null, pose: null, busy: false, error: null } as const;
+/** Marker id of a position not sent yet; no robot has it. */
+const DRAFT_MARKER = 'pose-draft';
+/** Above this speed a robot reads as driving; a standing one reports a little noise. */
+const MOVING_MPS = 0.02;
 
 /** Zone occupancy as drawn: the same kind and chip text need no repaint. */
 const sameZoneStates = (a: Record<string, ZoneOccupancy>, b: Record<string, ZoneOccupancy>) =>
@@ -293,8 +311,9 @@ export default function FleetView() {
   const [orderNotice, setOrderNotice] = useState<string | null>(null);
   // The rewind bar's gear opens the retention settings dialog (ADR-056).
   const [retentionOpen, setRetentionOpen] = useState(false);
-  // The initial pose being placed on the map, `anchor` once its position is clicked.
-  const [seeding, setSeeding] = useState<{ robotId: string; label: string; anchor: Pose | null } | null>(null);
+  // The robot being placed on the map, `anchor` once its position is clicked. One to be sent (`send`)
+  // then holds its whole `pose` until the person says so; a stored initial pose is saved at once.
+  const [seeding, setSeeding] = useState<Seeding | null>(null);
 
   // WS subscription: one socket, to the picked floor's fleet (ADR-082). Picking another floor closes
   // the previous socket, drops what that fleet sent and connects to the new one; with no live
@@ -831,6 +850,17 @@ export default function FleetView() {
     [displayRobots, heldByRobot, displayAlarms, alarmGrades, seedStore.entries, kindOfModel],
   );
 
+  // The position about to be sent, drawn as a pale marker of its own beside the one the robot has now.
+  const draftPose = inRewind ? null : (seeding?.pose ?? null);
+  const draftLabel = seeding?.label ?? '';
+  const shownMarkers = useMemo<RobotMarker[]>(
+    () =>
+      draftPose
+        ? [...markers, { robotId: DRAFT_MARKER, label: draftLabel, ...draftPose, source: 'seed', status: null }]
+        : markers,
+    [markers, draftPose, draftLabel],
+  );
+
   // Full state for the popup; markers carry only what drawing needs, so they lack battery and mode.
   const selectedRobot = useMemo(
     () => displayRobots.find((r) => r.robotId === selectedRobotId) ?? null,
@@ -1031,17 +1061,19 @@ export default function FleetView() {
   const [seedError, setSeedError] = useState<string | null>(null);
 
   // A robot's menu starts it on a robot not yet picked, so the robot is picked with it.
-  const startSeeding = useCallback(
-    (robotId: string) => {
+  const startPlacing = useCallback(
+    (robotId: string, send: boolean) => {
       const robot = displayRobots.find((r) => r.robotId === robotId);
       if (!robot || inRewind) return;
       setSeedError(null);
       setFollow(null);
       dispatch(robotSelected(robotId));
-      setSeeding({ robotId, label: robotLabel(robot), anchor: null });
+      setSeeding({ ...PLACING, robotId, label: robotLabel(robot), send });
     },
     [displayRobots, inRewind, dispatch],
   );
+  const startSeeding = useCallback((robotId: string) => startPlacing(robotId, false), [startPlacing]);
+  const startSendingPose = useCallback((robotId: string) => startPlacing(robotId, true), [startPlacing]);
 
   const cancelSeeding = useCallback(() => setSeeding(null), []);
 
@@ -1066,7 +1098,7 @@ export default function FleetView() {
 
   const handleSeedPoint = useCallback(
     (x: number, y: number) => {
-      if (!seeding || inRewind) return;
+      if (!seeding || seeding.pose || inRewind) return;
       if (!seeding.anchor) {
         setSeeding({ ...seeding, anchor: { x, y, theta: 0 } });
         return;
@@ -1077,6 +1109,10 @@ export default function FleetView() {
       const dy = y - seeding.anchor.y;
       const theta = dx === 0 && dy === 0 ? 0 : Math.atan2(dy, dx);
       const pose: Pose = { x: seeding.anchor.x, y: seeding.anchor.y, theta };
+      if (seeding.send) {
+        setSeeding({ ...seeding, pose });
+        return;
+      }
       // State updates and side effects happen **outside the updater**. A setState updater must be pure,
       // and React calls it twice in development: saving inside it would send the PUT twice, and the
       // later one would fail with 412 on the ETag the first just made stale.
@@ -1085,6 +1121,36 @@ export default function FleetView() {
       void persistSeed(seeding.robotId, pose);
     },
     [seeding, inRewind, dispatch, persistSeed],
+  );
+
+  const sendPlacedPose = useCallback(() => {
+    if (!seeding?.pose || seeding.busy) return;
+    const { robotId, pose } = seeding;
+    // Another placing may have begun by the time the answer comes; it is not this one's to end.
+    const settle = (next: (held: Seeding) => Seeding | null) =>
+      setSeeding((held) => (held?.pose === pose ? next(held) : held));
+    setSeeding({ ...seeding, busy: true, error: null });
+    void (async () => {
+      try {
+        await sendRobotPose(robotId, pose, commandToken());
+        settle(() => null);
+      } catch (err) {
+        settle((held) => ({ ...held, busy: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+    })();
+  }, [seeding, commandToken]);
+  const retakePose = useCallback(
+    () => setSeeding((held) => held && { ...held, anchor: null, pose: null, error: null }),
+    [],
+  );
+  const sendPoseBlocked = useCallback(
+    (robotId: string) => {
+      if (inRewind) return t('poseSend.rewindBlocked');
+      const blocked = displayRobots.find((r) => r.robotId === robotId)?.poseBlocked;
+      if (!blocked) return undefined;
+      return t(`poseSend.blocked.${blocked}`, { defaultValue: t('poseSend.blocked.unsaid') });
+    },
+    [inRewind, displayRobots, t],
   );
 
   const handleClearSeed = useCallback(() => {
@@ -1469,7 +1535,7 @@ export default function FleetView() {
             solutionId={live?.id ?? null}
             mapId={live?.mapId ?? null}
             mapVersionId={live?.mapVersionId ?? null}
-            robots={markers}
+            robots={shownMarkers}
             selectedRobotId={selectedRobotId}
             selectedRobot={selectedRobot}
             selectedRobotAlarm={selectedRobotAlarm}
@@ -1498,11 +1564,22 @@ export default function FleetView() {
             robotName={robotName}
             seeding={
               seeding && !inRewind
-                ? { label: seeding.label, stage: seeding.anchor ? 'heading' : 'position' }
+                ? {
+                    label: seeding.label,
+                    stage: seeding.pose ? 'review' : seeding.anchor ? 'heading' : 'position',
+                    moving: seeding.send && Math.abs(selectedRobot?.velocity ?? 0) > MOVING_MPS,
+                    busy: seeding.busy,
+                    error: seeding.error,
+                  }
                 : null
             }
             onSeedPoint={handleSeedPoint}
             onSeedCancel={cancelSeeding}
+            onSeedSend={sendPlacedPose}
+            onSeedRetake={retakePose}
+            onSendPose={live ? startSendingPose : undefined}
+            sendPoseBlocked={sendPoseBlocked}
+            wallNowMs={inRewind ? null : wallTimeMs}
             onStartSeeding={startSeeding}
             onClearSeed={handleClearSeed}
             seedBusy={seedStore.saving !== null}
