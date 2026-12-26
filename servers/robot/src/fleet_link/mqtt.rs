@@ -188,7 +188,7 @@ pub struct RobotFeed {
     /// `None` when the robot has no data directory.
     pub kept: Option<Arc<crate::kept_frontier::FrontierKeeper>>,
     /// Writes the settings the fleet set; `None` when the robot has no data directory.
-    pub kept_settings: Option<crate::kept_settings::SettingsKeeper>,
+    pub kept_settings: Option<Arc<crate::kept_settings::SettingsKeeper>>,
     /// The lifetime counters, which count the tasks done and the transfers; `None`
     /// when the robot keeps none.
     pub counters: Option<Arc<crate::counters::CounterBook>>,
@@ -989,6 +989,9 @@ impl Seat {
     /// Carries out what the fleet asked, reports the state that follows, then
     /// the task it ended, if any.
     async fn carry_out(self: &Arc<Self>, orders: Orders) {
+        // Whatever is ordered: settings the robot refused order nothing, and are kept
+        // all the same.
+        self.keep_settings();
         if let Some(settings) = &orders.settings {
             tracing::info!(
                 deviation = ?settings.deviation,
@@ -2151,7 +2154,6 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                 _ = beat.tick() => beating.report(),
                 _ = poll.tick() => {
                     beating.drive_by().await;
-                    beating.keep_settings();
                     beating.publish_settings(false);
                     beating.publish_counters(false);
                     beating.report_change();

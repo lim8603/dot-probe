@@ -89,6 +89,8 @@ pub struct AssembledRobot {
     /// Keeps the work the fleet link reported on disk, once the link has started
     /// and when the robot has a data directory.
     kept: Option<Arc<FrontierKeeper>>,
+    /// Keeps the settings its fleet set on disk, as `kept` does the work.
+    kept_settings: Option<Arc<SettingsKeeper>>,
     /// Set once the robot takes a system reset and its process ends for it, which
     /// its fleet link reports on every state frame from then on.
     pub system_reset: Arc<std::sync::atomic::AtomicBool>,
@@ -111,6 +113,13 @@ impl AssembledRobot {
     #[must_use]
     pub fn kept_work(&self) -> Option<Arc<FrontierKeeper>> {
         self.kept.clone()
+    }
+
+    /// What keeps the settings its fleet set on disk, for a stop asked for to wait on;
+    /// `None` as [`kept_work`](Self::kept_work) is.
+    #[must_use]
+    pub fn kept_settings(&self) -> Option<Arc<SettingsKeeper>> {
+        self.kept_settings.clone()
     }
 
     /// What the program asks of the fleet link as it ends, set once
@@ -165,10 +174,15 @@ impl AssembledRobot {
         }
         let kept_settings = fleet.settings_file.map(|file| {
             let sender = process.async_handle.sender();
-            SettingsKeeper::start(file, link.kept_settings(), move |failed| {
-                sender.set_data_store_failed(DataStore::Settings, failed);
-            })
+            Arc::new(SettingsKeeper::start(
+                file,
+                link.kept_settings(),
+                move |failed| {
+                    sender.set_data_store_failed(DataStore::Settings, failed);
+                },
+            ))
         });
+        let settings_keeper = kept_settings.clone();
         let kept = fleet.kept_frontier.map(|file| {
             let sender = process.async_handle.sender();
             Arc::new(take_back(file, &mut link, move |failed| {
@@ -214,6 +228,7 @@ impl AssembledRobot {
         let ending = crate::fleet_link::mqtt::spawn(link, feed, fleet.brokers)?;
         let _ = self.link_ending.set(ending);
         self.kept = kept_work;
+        self.kept_settings = settings_keeper;
         Ok(())
     }
 }
@@ -323,6 +338,7 @@ pub async fn assemble(
         link: None,
         work: tokio::sync::watch::Sender::new(None),
         kept: None,
+        kept_settings: None,
         system_reset: Arc::default(),
         link_ending: Arc::default(),
     })

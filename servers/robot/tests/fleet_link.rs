@@ -377,6 +377,35 @@ fn a_robot_killed_after_a_task_reports_it_finished_from_its_next_boot() {
     );
 }
 
+/// Settings that reach the robot each in its own way: read as it starts, set on its
+/// runtime, or read by the link as it works.
+fn settings_of_each_kind() -> RobotSettings {
+    RobotSettings {
+        model: serde_json::from_value(serde_json::json!({
+            "start_warning": { "warning_ms": 4_000 },
+            "start_up": { "first_pose_timeout_ms": 45_500 },
+            "docking": { "position_um": 8_000, "heading_urad": 9_000 },
+            "panel": { "long_press_ms": 6_000 },
+        }))
+        .unwrap(),
+        drive: Some(
+            serde_json::from_value(serde_json::json!({
+                "tuned": {},
+                "loads": [{
+                    "payload": "glass",
+                    "weight_kg": 0.0,
+                    "pinned": { "limits": { "speed_mps": 0.3 } }
+                }]
+            }))
+            .unwrap(),
+        ),
+        deviation: Some(probe_fleet_interface::DeviationLimits {
+            path_mm: 500,
+            heading_mrad: 785,
+        }),
+    }
+}
+
 /// The settings a fleet sets on the robot from its model are what the robot runs by,
 /// and what it runs by after it was killed and started where no fleet answers: it keeps
 /// them in its data directory. The one it reads only as it starts waits until then.
@@ -412,16 +441,7 @@ fn a_robot_killed_runs_by_its_fleets_settings_again_with_the_fleet_down() {
         .expect("robot-serve's announcement");
     assert!(announced.carries(handover::features::SETTINGS_MODEL));
 
-    let settings = RobotSettings {
-        model: serde_json::from_value(serde_json::json!({
-            "start_warning": { "warning_ms": 4_000 },
-            "start_up": { "first_pose_timeout_ms": 45_500 },
-            "docking": { "position_um": 8_000, "heading_urad": 9_000 },
-            "panel": { "long_press_ms": 6_000 },
-        }))
-        .unwrap(),
-        ..RobotSettings::default()
-    };
+    let settings = settings_of_each_kind();
     let hash = settings.hash();
     hand_over_with(
         &mut fleet,
@@ -449,8 +469,9 @@ fn a_robot_killed_runs_by_its_fleets_settings_again_with_the_fleet_down() {
     drop(fleet);
 
     let port = broker();
-    let _robot = robot_serve_in(robot_id, port, data);
+    let mut robot = robot_serve_in(robot_id, port, data);
     let fleet = connect(port, robot_id);
+    let states = fleet.subscribe_state();
     let first = report_of(&fleet)(&|r| r.boot_id != announced.boot_id);
     assert_eq!(first.hash, hash, "with no handover of this boot");
     assert_eq!((first.refused, first.waiting), (vec![], vec![]));
@@ -460,5 +481,20 @@ fn a_robot_killed_runs_by_its_fleets_settings_again_with_the_fleet_down() {
     assert_eq!(
         (runs.docking, runs.panel),
         (settings.model.docking, settings.model.panel)
+    );
+    // Its lift senses no load, so it drives as if it carried the payload it may.
+    await_state(
+        &states,
+        &mut robot,
+        "driving by the payload's limits",
+        |s| {
+            s.handover.handover_boot_id.is_none()
+                && s.drive_limits
+                    .as_ref()
+                    .and_then(|d| d.axes.speed_mps.as_ref())
+                    .is_some_and(|limit| {
+                        limit.source != probe_fleet_interface::LimitSource::Hardware
+                    })
+        },
     );
 }

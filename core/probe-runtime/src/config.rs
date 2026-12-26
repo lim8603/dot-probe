@@ -69,8 +69,8 @@ pub enum ConfigError {
     /// A `[start_warning]` time is not a number of seconds from 0 to an hour.
     #[error("[start_warning] {0} must be a number of seconds from 0 to 3600")]
     StartWarning(&'static str),
-    /// The first-pose timeout is not a number of seconds from 0 to a day.
-    #[error("[algorithms.localization] initial_pose_timeout_s must be from 0 to 86400")]
+    /// The first-pose timeout is not a number of seconds from 0 up.
+    #[error("[algorithms.localization] initial_pose_timeout_s must be a number of seconds from 0")]
     FirstPoseTimeout,
     /// A `[docking]` tolerance is not a positive, finite number.
     #[error("[docking] {0} must be a positive number")]
@@ -1057,17 +1057,15 @@ impl ModelConfig {
     /// takes the localization algorithm's own time.
     ///
     /// # Errors
-    /// [`ConfigError::FirstPoseTimeout`] for a time that is not from 0 to 86,400
-    /// seconds.
+    /// [`ConfigError::FirstPoseTimeout`] for a time below 0, or none a [`Duration`] holds.
+    ///
+    /// [`Duration`]: std::time::Duration
     pub fn first_pose_timeout(&self) -> Result<Option<std::time::Duration>, ConfigError> {
         self.algorithms
             .localization
             .initial_pose_timeout_s
             .map(|s| {
-                (0.0..=86_400.0)
-                    .contains(&s)
-                    .then(|| std::time::Duration::from_secs_f64(s))
-                    .ok_or(ConfigError::FirstPoseTimeout)
+                std::time::Duration::try_from_secs_f64(s).map_err(|_| ConfigError::FirstPoseTimeout)
             })
             .transpose()
     }
@@ -2470,7 +2468,12 @@ name = \"r\"
             timeout("initial_pose_timeout_s = 90"),
             Some(std::time::Duration::from_secs(90))
         );
-        for bad in ["-1", "nan", "1e9"] {
+        assert_eq!(
+            timeout("initial_pose_timeout_s = 1000000"),
+            Some(std::time::Duration::from_secs(1_000_000)),
+            "a file is not held to the limits of a fleet"
+        );
+        for bad in ["-1", "nan", "1e30"] {
             assert!(
                 matches!(
                     model(&format!("initial_pose_timeout_s = {bad}")),

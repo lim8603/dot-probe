@@ -6,8 +6,10 @@
 //! over again on every connection, so a record lost costs the time until then.
 
 use std::path::Path;
+use std::time::Duration;
 
 use probe_fleet_interface_conduit::pb;
+use prost::Message as _;
 use tokio::sync::watch;
 
 use crate::kept_file::KeptFile;
@@ -62,13 +64,31 @@ impl SettingsFile {
         }
         Some(kept)
     }
+
+    /// Removes the settings an earlier run kept, as a start that begins a new world
+    /// does. Nothing kept is nothing to remove.
+    ///
+    /// # Errors
+    /// The file could not be removed, or its directory synced.
+    pub async fn forget(&self) -> std::io::Result<()> {
+        self.file.forget().await
+    }
+}
+
+/// Whether two records write the same file. By value, settings that carry a number that
+/// is none, which the robot refuses and keeps as sent, would never equal themselves.
+fn same(a: Option<&KeptSettings>, b: Option<&KeptSettings>) -> bool {
+    a.map(KeptSettings::encode_to_vec) == b.map(KeptSettings::encode_to_vec)
 }
 
 /// Keeps the record up to date: a task of its own writes each change handed to
-/// [`keep`](Self::keep), and ends with the runtime.
+/// [`keep`](Self::keep), and ends with the runtime, so a stop asked for waits on
+/// [`flush`](Self::flush) first.
 #[derive(Debug)]
 pub struct SettingsKeeper {
     kept: watch::Sender<Option<KeptSettings>>,
+    /// The record last on disk; `None` until a write succeeds.
+    written: watch::Receiver<Option<KeptSettings>>,
 }
 
 impl SettingsKeeper {
@@ -82,18 +102,29 @@ impl SettingsKeeper {
         failed: impl Fn(bool) + Send + 'static,
     ) -> Self {
         let kept = watch::Sender::new(kept);
-        tokio::spawn(
-            file.file
-                .write_newest(kept.subscribe(), failed, watch::Sender::new(None)),
-        );
-        Self { kept }
+        let (wrote, written) = watch::channel(None);
+        tokio::spawn(file.file.write_newest(kept.subscribe(), failed, wrote));
+        Self { kept, written }
+    }
+
+    /// Waits, at most `within`, until the newest record handed to [`keep`](Self::keep)
+    /// is on disk. Returns whether it is.
+    pub async fn flush(&self, within: Duration) -> bool {
+        let wanted = self.kept.borrow().clone();
+        let mut written = self.written.clone();
+        tokio::time::timeout(
+            within,
+            written.wait_for(|on_disk| same(on_disk.as_ref(), wanted.as_ref())),
+        )
+        .await
+        .is_ok_and(|found| found.is_ok())
     }
 
     /// Hands the writer `record`, when it differs from the last one handed. `None`, a
     /// robot no fleet set anything on, leaves the file as it is.
     pub fn keep(&self, record: Option<KeptSettings>) {
         self.kept.send_if_modified(|held| {
-            let changed = record.is_some() && *held != record;
+            let changed = record.is_some() && !same(held.as_ref(), record.as_ref());
             if changed {
                 *held = record;
             }
@@ -104,8 +135,6 @@ impl SettingsKeeper {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     fn record(model: &str, hash: &str) -> KeptSettings {
@@ -129,17 +158,36 @@ mod tests {
         keeper.keep(Some(record("amr", "one")));
         keeper.keep(Some(record("amr", "two")));
         keeper.keep(None);
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while file.load("amr") != Some(record("amr", "two")) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("written in time");
+        assert!(keeper.flush(Duration::from_secs(10)).await);
+        assert_eq!(file.load("amr"), Some(record("amr", "two")));
         assert_eq!(file.load("forklift"), None, "another model's");
 
         std::fs::write(dir.join(FILE), [0xff; 7]).unwrap();
         assert_eq!(file.load("amr"), None, "a broken record is none");
+        file.forget().await.unwrap();
+        assert!(!dir.join(FILE).exists(), "forgotten");
+
+        // A number that is none equals nothing, itself included.
+        let odd = || {
+            let mut odd = record("amr", "odd");
+            odd.settings = Some(pb::RobotSettings {
+                docking: Some(pb::DockTolerance {
+                    position_m: f64::NAN,
+                    ..pb::DockTolerance::default()
+                }),
+                ..pb::RobotSettings::default()
+            });
+            odd
+        };
+        keeper.keep(Some(odd()));
+        assert!(keeper.flush(Duration::from_secs(10)).await);
+        let mut handed = keeper.kept.subscribe();
+        handed.mark_unchanged();
+        keeper.keep(Some(odd()));
+        assert!(
+            !handed.has_changed().unwrap(),
+            "the same is not written again"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
