@@ -515,7 +515,7 @@ impl Bench {
     /// The codes and variants of the alarms that say why `order` does not move on: one that names it
     /// or a robot it has to do with. An order no robot has waits for one of those that
     /// could do it, so there one stands about each of them, or about the payload held on
-    /// it.
+    /// it or the order it is on.
     fn told_why(&self, order: &UnderWay<'_>) -> Vec<String> {
         let run = self.run.as_ref().expect("a fleet runs");
         let lists = |value: &str, name: &str| value.split(", ").any(|one| one == name);
@@ -533,11 +533,16 @@ impl Bench {
                 .collect()
         };
         let held = run.fleet.held_missions();
+        let ids: Vec<Uuid> = self.robots.iter().map(|robot| robot.id()).collect();
+        let under_way = self.ledger.under_way(&ids);
         let about_robot = |robot: &Uuid| {
+            let on = under_way.iter().filter(|on| on.robots.contains(robot));
+            let of_order = on.flat_map(|on| naming(on.external_id));
             let robot = robot.to_string();
             let holds = held.iter().filter(|held| held.robot_id == robot);
             let of_held = holds.flat_map(|held| naming(&held.external_id));
-            of_held.chain(naming(&robot)).collect::<Vec<_>>()
+            let of_work = of_held.chain(of_order);
+            of_work.chain(naming(&robot)).collect::<Vec<_>>()
         };
         let mut codes = naming(order.external_id);
         codes.extend(naming(&order.order_id.to_string()));
