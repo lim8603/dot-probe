@@ -170,3 +170,69 @@ test('a robot model is edited only once its overrides are read, and a save keeps
   expect(deletes).toEqual([]);
   expect(await (await request.get(pairPath, auth)).json()).toEqual(before);
 });
+
+test('a robot model keeps, sets and clears the share of the stability limit it drives by', async ({ page, request, cleanup }) => {
+  const model = 'e2e-margin-agv';
+  cleanup.track('robot-models', model);
+  await cleanup.reclaim();
+  const auth = { headers: { Authorization: `Bearer ${await apiToken(request)}` } };
+  const orgs = await request.get(`/api/v1/organizations?filter[name]=${encodeURIComponent(SEED.organization)}`, auth);
+  const manufacturerId = ((await orgs.json()) as { items: { id: string; name: string }[] }).items.find(
+    (o) => o.name === SEED.organization,
+  )?.id;
+  const created = await request.post('/api/v1/robot-models', {
+    ...auth,
+    data: {
+      name: model,
+      robot_kind: 'amr',
+      manufacturer_id: manufacturerId,
+      drive_profile: { speed_mps: 1.5 },
+      body_mass_kg: 120,
+      support_width_mm: 500,
+      deck_height_mm: 400,
+      body_cog_height_mm: 200,
+      stability_margin: 0.4,
+      // The one slot the card writes for a model that carries one payload.
+      payload_slots: { rows: 1, cols: 1, levels: 1, cells: [{ id: 'A1', row: 0, col: 0, level: 0, enabled: true }] },
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  const stored = async (): Promise<Record<string, unknown>> => {
+    const row = (await (await request.get(`/api/v1/robot-models/${id}`, auth)).json()) as Record<string, unknown>;
+    return { ...row, updated_at: undefined };
+  };
+  const before = await stored();
+
+  await page.goto('/master/robots');
+  await page.getByPlaceholder('모델명으로 검색…').fill(model);
+  await page.getByRole('gridcell', { name: model }).first().click();
+  await page.getByTestId('detail-tab-drive').click();
+  const tab = page.getByTestId('robot-drive-tab');
+  const share = tab.getByLabel('안정 한계 사용 비율');
+  const save = async () => {
+    await page.getByTestId('edit-toggle-save').click();
+    await expect(page.getByTestId('detail-editing')).toBeHidden();
+  };
+
+  // Another field changed: the share, and all else, stays.
+  await page.getByTestId('detail-edit').click();
+  await expect(share).toHaveValue('0.4');
+  await tab.getByLabel('차체 중량 (kg)').fill('130');
+  await save();
+  expect(await stored()).toEqual({ ...before, body_mass_kg: 130 });
+
+  await page.getByTestId('detail-edit').click();
+  await share.fill('1.5');
+  await page.getByTestId('edit-toggle-save').click();
+  await expect(tab.getByText('0보다 크고 1 이하인 수를 입력하세요')).toBeVisible();
+  await share.fill('0.3');
+  await save();
+  expect(await stored()).toEqual({ ...before, body_mass_kg: 130, stability_margin: 0.3 });
+
+  await page.getByTestId('detail-edit').click();
+  await share.fill('');
+  await save();
+  await expect(tab.getByText('기본 0.5', { exact: true })).toBeVisible();
+  expect(await stored()).toEqual({ ...before, body_mass_kg: 130, stability_margin: null });
+});

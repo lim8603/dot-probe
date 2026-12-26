@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { components } from '../../api/types';
 import {
+  DEFAULT_STABILITY_MARGIN,
   EMPTY_DECLARED,
   computeDriveLimits,
   declaredFromDraft,
@@ -68,7 +69,7 @@ describe('robot model drive draft', () => {
     const draft = robotDriveDraftOf(model({ drive_profile: { speed_mps: 1.2 }, body_mass_kg: 80, deck_height_mm: 300 }), []);
     expect(draft.body.support_width_mm).toBe('');
     expect(robotDriveBody(draft)).toEqual({
-      body: { drive_profile: { speed_mps: 1.2 }, body_mass_kg: 80, support_width_mm: null, deck_height_mm: 300, body_cog_height_mm: null },
+      body: { drive_profile: { speed_mps: 1.2 }, body_mass_kg: 80, support_width_mm: null, deck_height_mm: 300, body_cog_height_mm: null, stability_margin: null },
     });
   });
 
@@ -77,6 +78,19 @@ describe('robot model drive draft', () => {
     draft.body.deck_height_mm = '12.5';
     draft.profile.decel_mps2 = '0';
     expect(robotDriveBody(draft)).toEqual({ errors: { profile: { decel_mps2: 'limit' }, body: { deck_height_mm: true } } });
+  });
+
+  it('takes a stability margin above zero and up to one', () => {
+    const draft = robotDriveDraftOf(model({ stability_margin: 0.4 }), []);
+    expect(draft.body.stability_margin).toBe('0.4');
+    for (const good of ['0.05', '1']) {
+      draft.body.stability_margin = good;
+      expect(robotDriveBody(draft)).toMatchObject({ body: { stability_margin: Number(good) } });
+    }
+    for (const bad of ['0', '1.1', 'half']) {
+      draft.body.stability_margin = bad;
+      expect(robotDriveBody(draft)).toEqual({ errors: { profile: {}, body: { stability_margin: true } } });
+    }
   });
 
   it('writes only the overrides that changed and removes the ones dropped', () => {
@@ -89,6 +103,18 @@ describe('robot model drive draft', () => {
 });
 
 describe('computeDriveLimits', () => {
+  it('drives by the default margin the screen names when a model has none', () => {
+    const body = { body_mass_kg: 100, support_width_mm: 500, deck_height_mm: 400, body_cog_height_mm: 200, max_payload_kg: 100 };
+    const load = loadInputOf(payload({ weight_kg: 50, length_mm: 300, width_mm: 300, height_mm: 1200 }), [], EMPTY_DECLARED);
+    const lateral = (stability_margin: number | null) => {
+      const outcome = computeDriveLimits(robotInputOf(model({ ...body, stability_margin })), load);
+      return outcome.ok ? outcome.limits.axes.lateral_accel_mps2?.value : outcome.reason;
+    };
+    expect(lateral(null)).toBeGreaterThan(0);
+    expect(lateral(null)).toBe(lateral(DEFAULT_STABILITY_MARGIN));
+    expect(lateral(null)).not.toBe(lateral(1));
+  });
+
   it('names the site tuning, the payload, its tag and the pair as the robot would', () => {
     const robot = robotInputOf(model({ drive_profile: { speed_mps: 1.5, accel_mps2: 0.8, lateral_accel_mps2: 1 } }));
     const tags = [tag({ drive_limits: { limits: { lateral_accel_mps2: 0.3 }, bands: [] } })];

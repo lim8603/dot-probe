@@ -52,24 +52,60 @@ export function summarizePorts(ports: EquipmentPort[], t: TFunction<'solution'>)
 /** Timeout of one protocol stage: the protocol default and this port's value (falls back to the default). */
 export interface StageTimeout {
   index: number;
+  /** The stage, or past the fork the branch's first one at this place. */
   name: string;
   base: number;
+  /** Past the fork, every branch's stage at this place: one timeout is set for them all. */
+  branches?: { branch: string; name: string; base: number }[];
   current: number | undefined;
 }
 
+type TimedStage = { name: string; timeout_s: number };
+
 /**
- * One timeout line per stage. `overrides` is the contract field `timeout_overrides`.
+ * One timeout line per stage number a port may set. `overrides` is the contract field
+ * `timeout_overrides`.
+ *
+ * Stages are numbered from 0 through the shared ones and on into each branch, so a number past the
+ * shared stages names that place in every branch and sets them all alike. See ADR-085.
  */
 export function stageTimeouts(
-  stages: ReadonlyArray<{ name: string; timeout_s: number }>,
+  body: { stages: readonly TimedStage[]; branches?: readonly { name: string; stages: readonly TimedStage[] }[] } | undefined,
   overrides: Record<string, number> | null | undefined,
 ): StageTimeout[] {
-  return stages.map((stage, index) => ({
-    index,
-    name: stage.name,
-    base: stage.timeout_s,
-    current: overrides?.[String(index)],
-  }));
+  if (!body) return [];
+  const { stages, branches = [] } = body;
+  const shared = stages.map(
+    (stage, index): StageTimeout => ({
+      index,
+      name: stage.name,
+      base: stage.timeout_s,
+      current: overrides?.[String(index)],
+    }),
+  );
+  const longest = Math.max(0, ...branches.map((branch) => branch.stages.length));
+  const forked = Array.from({ length: longest }, (_, place): StageTimeout => {
+    const index = stages.length + place;
+    const at = branches.flatMap((branch) => {
+      const stage = branch.stages[place];
+      return stage ? [{ branch: branch.name, name: stage.name, base: stage.timeout_s }] : [];
+    });
+    return { index, name: at[0].name, base: at[0].base, branches: at, current: overrides?.[String(index)] };
+  });
+  return [...shared, ...forked];
+}
+
+/**
+ * A line's stages for reading, each branch by its name past the fork, and the timeouts the protocol
+ * gives them. Branches that agree at this place read once.
+ */
+export function stageTimeoutText(row: StageTimeout, name: (stage: string) => string): { names: string[]; base: string } {
+  if (!row.branches) return { names: [name(row.name)], base: String(row.base) };
+  const alike = new Set(row.branches.map((b) => b.name)).size === 1;
+  return {
+    names: alike ? [name(row.name)] : row.branches.map((b) => `${name(b.branch)} · ${name(b.name)}`),
+    base: [...new Set(row.branches.map((b) => b.base))].join(' / '),
+  };
 }
 
 /** `Equipment.ports` as a list; typed by the server, but defended because it is open JSON. */

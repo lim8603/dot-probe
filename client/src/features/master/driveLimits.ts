@@ -245,12 +245,19 @@ export function loadInputOf(payload: Payload, tags: readonly PayloadTag[], pair:
   };
 }
 
-/** A robot model's body facts tipping is worked out from, with the unit each is entered in. */
+/** The share the motion kernel drives by when a model names none. */
+export const DEFAULT_STABILITY_MARGIN = 0.5;
+
+/**
+ * A robot model's body facts tipping is worked out from, with the unit each is entered in, and the share
+ * of the tipping and sliding limits to drive by, which has none.
+ */
 export const BODY_FIELDS = [
   { key: 'body_mass_kg', label: 'bodyMass', unit: 'kg' },
   { key: 'support_width_mm', label: 'supportWidth', unit: 'mm' },
   { key: 'deck_height_mm', label: 'deckHeight', unit: 'mm' },
   { key: 'body_cog_height_mm', label: 'bodyCog', unit: 'mm' },
+  { key: 'stability_margin', label: 'stabilityMargin', unit: '' },
 ] as const;
 export type BodyKey = (typeof BODY_FIELDS)[number]['key'];
 
@@ -281,10 +288,22 @@ export function robotDriveDraftOf(model: RobotModel, pairs: readonly PayloadLimi
 
 const MM_RE = /^[1-9]\d*$/;
 
+/** Whether the server takes `text` as this body field. */
+function bodyFieldFits(key: BodyKey, text: string): boolean {
+  switch (key) {
+    case 'body_mass_kg':
+      return NUMBER_RE.test(text);
+    case 'stability_margin':
+      return NUMBER_RE.test(text) && Number(text) > 0 && Number(text) <= 1;
+    default:
+      return MM_RE.test(text);
+  }
+}
+
 /**
  * The model fields a draft writes, or the fields it cannot: the profile's axes are above zero, the
- * body mass is not negative and the lengths are whole millimetres above zero, as the server and the
- * kernel take them.
+ * body mass is not negative, the lengths are whole millimetres above zero and the margin is above zero
+ * and at most one, as the server and the kernel take them.
  */
 export function robotDriveBody(draft: RobotDriveDraft): { body: Partial<RobotModel> } | { errors: RobotDriveErrors } {
   const { values, errors: profile } = axesFromDraft(draft.profile);
@@ -293,7 +312,7 @@ export function robotDriveBody(draft: RobotDriveDraft): { body: Partial<RobotMod
   for (const { key } of BODY_FIELDS) {
     const s = draft.body[key].trim();
     if (!s) body[key] = null;
-    else if ((key === 'body_mass_kg' ? NUMBER_RE : MM_RE).test(s)) body[key] = Number(s);
+    else if (bodyFieldFits(key, s)) body[key] = Number(s);
     else bodyErrors[key] = true;
   }
   if (Object.keys(profile).length > 0 || Object.keys(bodyErrors).length > 0) {
