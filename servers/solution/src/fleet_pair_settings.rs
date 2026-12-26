@@ -48,6 +48,10 @@ pub struct Sent {
     /// good when nobody heard how it ended.
     #[serde(default)]
     landed: bool,
+    /// While it has not landed: the settings of the same pair the fleet has if the install
+    /// did not go through. `None` when they are not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    or: Option<PairSettings>,
 }
 
 impl Sent {
@@ -57,6 +61,7 @@ impl Sent {
             pair_id,
             other,
             landed: true,
+            or: None,
         }
     }
 
@@ -70,10 +75,20 @@ impl Sent {
         serde_json::to_value(self).map_err(|e| sqlx::Error::Encode(e.into()))
     }
 
-    /// The same, not known to have landed.
-    pub(crate) fn unconfirmed(self) -> Self {
+    /// The same, not known to have landed on a fleet that was last given `before`.
+    pub(crate) fn unconfirmed(self, before: Option<Self>) -> Self {
+        let or = before
+            .filter(|before| before.pair_id == self.pair_id)
+            .and_then(|before| {
+                if before.settings == self.settings {
+                    before.or
+                } else {
+                    before.settings()
+                }
+            });
         Self {
             landed: false,
+            or,
             ..self
         }
     }
@@ -82,6 +97,16 @@ impl Sent {
     #[must_use]
     pub fn settings(&self) -> Option<PairSettings> {
         self.landed.then_some(self.settings)
+    }
+
+    /// The settings the fleet may have: the ones it was given and, while it is not known
+    /// whether they landed, the ones from before. None when those are not known.
+    pub(crate) fn possible(&self) -> impl Iterator<Item = PairSettings> + Clone {
+        let known = self.landed || self.or.is_some();
+        known
+            .then_some(self.settings)
+            .into_iter()
+            .chain(self.or.filter(|_| !self.landed))
     }
 
     /// The settings that were sent, landed or not.

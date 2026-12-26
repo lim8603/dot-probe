@@ -1775,6 +1775,10 @@ fn tell_refusal(reason: &str, detail: &str) {
              other host, or it was given others: its fleet may be driving the robots on a lease \
              of its own; install them on the other host too"
         ),
+        "unknown_pair" => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER — Solution knows no pair by this fleet's \
+             FLEET_PAIR_ID; save the pair's settings and install them on both hosts"
+        ),
         "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
         other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
     }

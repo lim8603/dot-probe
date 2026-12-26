@@ -240,6 +240,43 @@ async fn an_assignment_saved_while_its_robot_is_deleted_is_refused() {
     );
 }
 
+/// A solution being started or promoted as its robot is deleted is waited for, and the
+/// delete then sees how it stands.
+#[tokio::test]
+async fn a_robot_of_a_solution_that_is_just_being_started_is_not_deleted() {
+    let Some(fx) = fixture().await else { return };
+    for (lifecycle, state) in [("draft", "Running(Simulation)"), ("live", "Stopped")] {
+        let (solution, robot, _) = assigned(&fx.app, "del-start").await;
+        let mut starting = fx.pool.begin().await.expect("a transaction");
+        let holder = common::backend_pid(&mut starting).await;
+        sqlx::query("UPDATE solutions SET lifecycle = $2, state = $3 WHERE id = $1")
+            .bind(Uuid::parse_str(&solution).expect("solution id"))
+            .bind(lifecycle)
+            .bind(state)
+            .execute(&mut *starting)
+            .await
+            .expect("start");
+        let uri = format!("/api/v1/robot-instances/{robot}");
+        let rest_of_start = async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                common::wait_until_blocked_by(&fx.pool, holder),
+            )
+            .await
+            .ok();
+            starting.commit().await.expect("commit");
+        };
+        let ((code, body), ()) = tokio::join!(delete(&fx.app, &uri), rest_of_start);
+        assert_eq!(code, StatusCode::CONFLICT, "{lifecycle} {state}: {body}");
+        assert_eq!(body["reason_code"], "robot_instance.assigned", "{body}");
+        sqlx::query("UPDATE solutions SET lifecycle = 'retired', state = 'Stopped' WHERE id = $1")
+            .bind(Uuid::parse_str(&solution).expect("solution id"))
+            .execute(&fx.pool)
+            .await
+            .expect("put away");
+    }
+}
+
 /// Rule 1: a robot model is not deleted while instances exist or a solution
 /// assignment points at it.
 #[tokio::test]

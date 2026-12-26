@@ -1104,6 +1104,14 @@
           "verb"
         ],
         "properties": {
+          "confirmed_stopped": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "With `Start`: the fleets, by install, that the caller has seen stopped at their hosts,\nwhere no agent answers for them. Each is one a 409 `fleet_pair.other_unknown` named in\n`other_install` with `confirmable` = `true`. It is put on record with the caller's name,\nand does not count against an agent that says the fleet runs."
+          },
           "verb": {
             "type": "string",
             "description": "`Start`, `Stop` or `Restart`."
@@ -2451,6 +2459,14 @@
           "version"
         ],
         "properties": {
+          "confirmed_stopped": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The fleets, by install, that the caller has seen stopped at their hosts, as with\n`ControlRequest`. Taken only for one that is no longer a pair with the fleet installed."
+          },
           "package_id": {
             "type": "string",
             "format": "uuid",

@@ -62,6 +62,7 @@ use crate::agent_client::Target;
 use crate::entities::sw_operations::{self, InstallBreak};
 use crate::error::ApiError;
 use crate::fleet_client::{UpdateOutcome, deliver_update_outcome};
+use crate::fleet_pair_guard;
 
 /// How often `pending` signals are scanned. A robot parking for an update is a
 /// rare event, so there is no reason to poll tightly — the next tick picks up
@@ -675,9 +676,14 @@ async fn drive(pool: &PgPool, signal: &mut Signal) -> Result<(), InstallBreak> {
     };
 
     // The host keeps the values it has, which a fleet of a redundant pair is judged on.
-    let _passage = crate::fleet_pair_guard::start(pool, target.instance_id)
-        .await
-        .map_err(InstallBreak::Ended)?;
+    let _passage = fleet_pair_guard::start(
+        pool,
+        target.instance_id,
+        fleet_pair_guard::Action::Restart,
+        &fleet_pair_guard::Word::default(),
+    )
+    .await
+    .map_err(InstallBreak::Ended)?;
 
     let Some(mut client) = crate::agent_client::connect(&target).await else {
         return Err(nothing_sent(format!(
@@ -697,13 +703,7 @@ async fn drive(pool: &PgPool, signal: &mut Signal) -> Result<(), InstallBreak> {
 
     // The safety basis is **the Fleet's** (it parked and holds the robot). No value is
     // overridden: the host keeps the ones its first install set.
-    sw_operations::stage_and_install(
-        &mut client,
-        artifact_id,
-        pb::SafetyBasis::FleetPrepared,
-        HashMap::default(),
-    )
-    .await
+    sw_operations::stage_and_install(&mut client, artifact_id, pb::SafetyBasis::FleetPrepared).await
 }
 
 /// Logs a DB error **in full** and hands the operator a short sentence — the
