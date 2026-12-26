@@ -128,6 +128,80 @@ async fn job_crud_roundtrip_with_etag() {
     assert_eq!(gone.status, StatusCode::NO_CONTENT);
 }
 
+/// Where the payload of a refused withdrawal goes and when the reservations publish first
+/// are kept with the scenario: not said, they are `null`; what names no place or no start
+/// changes nothing; and a save of the row as it was read keeps both.
+#[tokio::test]
+async fn a_scenario_keeps_its_cancel_destination_and_first_firing() {
+    let Some(fx) = fixture().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let solution_id = seed_solution(&fx).await;
+    let created = seed_job(&fx, &solution_id).await;
+    let kept = |row: &Value| {
+        (
+            row["cancel_destination"].clone(),
+            row["first_firing"].clone(),
+        )
+    };
+    assert_eq!(kept(&created), (Value::Null, Value::Null));
+
+    let said = json!({
+        "solution_id": solution_id, "name": name("job"),
+        "cancel_destination": "port-9", "first_firing": "one_period_out",
+    });
+    let (status, said) = send(&fx.app, "POST", "/api/v1/simulation-jobs", Some(said)).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {said}");
+    assert_eq!(kept(&said), (json!("port-9"), json!("one_period_out")));
+
+    let uri = format!(
+        "/api/v1/simulation-jobs/{}",
+        created["id"].as_str().expect("id")
+    );
+    let with = |row: &Value, key: &str, value: Value| {
+        let mut body = row.clone();
+        body[key] = value;
+        body
+    };
+    let body = with(&created, "cancel_destination", json!("port-9"));
+    let body = with(&body, "first_firing", json!("spread"));
+    let (status, saved) = send(&fx.app, "PUT", &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "body = {saved}");
+    assert_eq!(kept(&saved), (json!("port-9"), json!("spread")));
+
+    for (key, value) in [
+        ("cancel_destination", json!(" ")),
+        ("cancel_destination", json!("p".repeat(201))),
+        ("first_firing", json!("one-period-out")),
+        ("first_firing", json!("")),
+    ] {
+        let bad = with(&saved, key, value);
+        let (status, body) = send(&fx.app, "PUT", &uri, Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        let (status, body) = send(&fx.app, "POST", "/api/v1/simulation-jobs", Some(bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    let body = with(&saved, "cancel_rate", json!(0.25));
+    let (status, again) = send(&fx.app, "PUT", &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "body = {again}");
+    assert_eq!(kept(&again), kept(&saved));
+
+    // Turning a scenario on and off leaves its settings alone.
+    for act in ["activate", "deactivate"] {
+        let (status, row) = send(&fx.app, "POST", &format!("{uri}/{act}"), None).await;
+        assert_eq!(status, StatusCode::OK, "body = {row}");
+        assert_eq!(kept(&row), kept(&saved), "{act}");
+    }
+
+    let body = with(&again, "cancel_destination", Value::Null);
+    let body = with(&body, "first_firing", Value::Null);
+    let (status, given_back) = send(&fx.app, "PUT", &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "body = {given_back}");
+    assert_eq!(kept(&given_back), (Value::Null, Value::Null));
+}
+
 #[tokio::test]
 async fn one_active_scenario_per_solution() {
     let Some(fx) = fixture().await else {
@@ -544,7 +618,12 @@ async fn deleting_the_solution_cascades_the_scenarios() {
 /// the job, the reservation ids)`.
 async fn live_solution_with_a_scenario(fx: &Fixture) -> (String, Value, Vec<String>) {
     let solution_id = seed_solution(fx).await;
-    let job = seed_job(fx, &solution_id).await;
+    let body = json!({
+        "solution_id": solution_id, "name": name("job"), "rate": 2.0, "seed": 7,
+        "cancel_rate": 0.25, "cancel_destination": "port-9", "first_firing": "spread",
+    });
+    let (status, job) = send(&fx.app, "POST", "/api/v1/simulation-jobs", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "body = {job}");
     let job_id = job["id"].as_str().expect("id").to_owned();
     let mut reservations = Vec::new();
     for n in ["first", "second"] {
@@ -692,7 +771,16 @@ async fn a_live_solutions_scenarios_are_kept_read_only_and_follow_its_clone() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {copy}");
     let (copied, names) = only_scenario(&fx, copy["id"].as_str().expect("id")).await;
-    assert_eq!(copied["name"], job["name"]);
+    for setting in [
+        "name",
+        "rate",
+        "seed",
+        "cancel_rate",
+        "cancel_destination",
+        "first_firing",
+    ] {
+        assert_eq!(copied[setting], job[setting], "{setting}");
+    }
     assert_eq!(copied["active"], true);
     assert_eq!(names, ["first", "second"]);
 }

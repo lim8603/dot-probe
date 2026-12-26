@@ -61,6 +61,29 @@ const SPEC: ListSpec = ListSpec {
 /// editing surface keeps a typo from becoming a surprise `move`.
 const STEP_KINDS: [&str; 4] = ["move", "pick", "drop", "work_instruction"];
 
+/// The longest place name a scenario stores, as its column holds.
+const MAX_PLACE_CHARS: usize = 200;
+
+/// When a scenario's reservations publish first after a start or a reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstFiring {
+    /// Each one period out: the run warms up over its longest period.
+    OnePeriodOut,
+    /// Each at a moment drawn evenly over its first period: the run starts as a site
+    /// already at work, and a reservation slower than the run still publishes in it.
+    Spread,
+}
+
+impl FirstFiring {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::OnePeriodOut => "one_period_out",
+            Self::Spread => "spread",
+        }
+    }
+}
+
 /// A simulation job (scenario) of one solution.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct SimulationJob {
@@ -75,13 +98,22 @@ pub struct SimulationJob {
     pub seed: i64,
     /// Share of publications withdrawn on purpose, `0..=1`.
     pub cancel_rate: f64,
+    /// Where a payload goes when the fleet refuses to withdraw its order, since a robot
+    /// has it: named as a reservation's `destination` is. `null` = back to the order's
+    /// own origin. See ADR-035.
+    pub cancel_destination: Option<String>,
+    /// When the reservations publish first after a start or a reset. `null` = as the
+    /// order simulator itself is set up (`ORDER_SIM_START`, one period out unless set).
+    #[schema(value_type = Option<FirstFiring>)]
+    pub first_firing: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub version: i32,
 }
 
 /// Body of `POST /simulation-jobs`. `rate` defaults to 1.0, `seed` to 1 and
-/// `cancel_rate` to 0; a new job starts inactive.
+/// `cancel_rate` to 0; a new job starts inactive. `cancel_destination` and
+/// `first_firing` left out are `null`: see [`SimulationJob`].
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateSimulationJob {
     pub solution_id: Uuid,
@@ -92,15 +124,25 @@ pub struct CreateSimulationJob {
     pub seed: i64,
     #[serde(default)]
     pub cancel_rate: f64,
+    #[serde(default)]
+    pub cancel_destination: Option<String>,
+    #[serde(default)]
+    pub first_firing: Option<FirstFiring>,
 }
 
-/// Body of `PUT /simulation-jobs/{id}`.
+/// Body of `PUT /simulation-jobs/{id}`. It replaces the whole row: `cancel_destination`
+/// and `first_firing` left out are `null`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateSimulationJob {
     pub name: String,
     pub rate: f64,
     pub seed: i64,
     pub cancel_rate: f64,
+    /// Not empty, and at most 200 characters.
+    #[serde(default)]
+    pub cancel_destination: Option<String>,
+    #[serde(default)]
+    pub first_firing: Option<FirstFiring>,
 }
 
 fn default_rate() -> f64 {
@@ -177,9 +219,16 @@ pub struct UpsertSimulationReservation {
 }
 
 /// Run-setting checks: the order simulator's env parser rules (positive `rate`,
-/// `cancel_rate` in `0..=1`) plus a non-negative seed, applied when saved. The DB
-/// CHECK is the last belt; this gives the 422 message.
-fn validate_job(name: &str, rate: f64, seed: i64, cancel_rate: f64) -> ApiResult<()> {
+/// `cancel_rate` in `0..=1`) plus a non-negative seed and a `cancel_destination` that
+/// names a place, applied when saved. The DB CHECK is the last belt; this gives the 422
+/// message.
+fn validate_job(
+    name: &str,
+    rate: f64,
+    seed: i64,
+    cancel_rate: f64,
+    cancel_destination: Option<&str>,
+) -> ApiResult<()> {
     if name.trim().is_empty() {
         return Err(ApiError::Validation("name must not be empty".to_owned()));
     }
@@ -195,6 +244,13 @@ fn validate_job(name: &str, rate: f64, seed: i64, cancel_rate: f64) -> ApiResult
         return Err(ApiError::Validation(
             "cancel_rate must be between 0.0 and 1.0".to_owned(),
         ));
+    }
+    if cancel_destination
+        .is_some_and(|place| place.trim().is_empty() || place.chars().count() > MAX_PLACE_CHARS)
+    {
+        return Err(ApiError::Validation(format!(
+            "cancel_destination must name a place in 1 to {MAX_PLACE_CHARS} characters, or be null"
+        )));
     }
     Ok(())
 }
@@ -327,8 +383,10 @@ pub(crate) async fn copy_to(
             .await?;
     for job in &jobs {
         let copy: Uuid = sqlx::query_scalar(
-            "INSERT INTO simulation_jobs (solution_id, name, active, rate, seed, cancel_rate)
-             SELECT $2, name, active, rate, seed, cancel_rate FROM simulation_jobs WHERE id = $1
+            "INSERT INTO simulation_jobs
+                (solution_id, name, active, rate, seed, cancel_rate, cancel_destination, first_firing)
+             SELECT $2, name, active, rate, seed, cancel_rate, cancel_destination, first_firing
+               FROM simulation_jobs WHERE id = $1
              RETURNING id",
         )
         .bind(job)
@@ -401,12 +459,19 @@ async fn create(
     ip: ClientIp,
     Json(body): Json<CreateSimulationJob>,
 ) -> ApiResult<(StatusCode, Json<SimulationJob>)> {
-    validate_job(&body.name, body.rate, body.seed, body.cancel_rate)?;
+    validate_job(
+        &body.name,
+        body.rate,
+        body.seed,
+        body.cancel_rate,
+        body.cancel_destination.as_deref(),
+    )?;
     require_draft(&state.pool, Owner::Solution(body.solution_id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationJob>(
-        "INSERT INTO simulation_jobs (solution_id, name, rate, seed, cancel_rate)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO simulation_jobs
+            (solution_id, name, rate, seed, cancel_rate, cancel_destination, first_firing)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *",
     )
     .bind(body.solution_id)
@@ -414,6 +479,8 @@ async fn create(
     .bind(body.rate)
     .bind(body.seed)
     .bind(body.cancel_rate)
+    .bind(&body.cancel_destination)
+    .bind(body.first_firing.map(FirstFiring::as_str))
     .fetch_one(&mut *tx)
     .await?;
     audit::record(
@@ -439,13 +506,20 @@ async fn update(
     headers: HeaderMap,
     Json(body): Json<UpdateSimulationJob>,
 ) -> ApiResult<Response> {
-    validate_job(&body.name, body.rate, body.seed, body.cancel_rate)?;
+    validate_job(
+        &body.name,
+        body.rate,
+        body.seed,
+        body.cancel_rate,
+        body.cancel_destination.as_deref(),
+    )?;
     let expected = expected_version(&headers)?;
     require_draft(&state.pool, Owner::Job(id)).await?;
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query_as::<_, SimulationJob>(
         "UPDATE simulation_jobs SET
             name = $2, rate = $3, seed = $4, cancel_rate = $5,
+            cancel_destination = $7, first_firing = $8,
             version = version + 1, updated_at = now()
          WHERE id = $1 AND ($6::integer IS NULL OR version = $6)
          RETURNING *",
@@ -456,6 +530,8 @@ async fn update(
     .bind(body.seed)
     .bind(body.cancel_rate)
     .bind(expected)
+    .bind(&body.cancel_destination)
+    .bind(body.first_firing.map(FirstFiring::as_str))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {

@@ -45,7 +45,7 @@ export interface ScenarioState {
   addRow: (body: UpsertReservation) => Promise<boolean>;
   updateRow: (row: SimulationReservation, body: UpsertReservation) => Promise<boolean>;
   removeRow: (row: SimulationReservation) => Promise<boolean>;
-  /** Changes the scenario's own settings; its name and speed go back as they were. */
+  /** Changes the scenario's own settings; every other value goes back as it was. */
   updateJob: (settings: JobSettings) => Promise<boolean>;
 }
 
@@ -168,6 +168,8 @@ export function useScenario(solutionId: string | undefined): ScenarioState {
           rate: job.rate,
           seed: settings.seed,
           cancel_rate: settings.cancel_rate,
+          cancel_destination: job.cancel_destination,
+          first_firing: job.first_firing,
         };
         await apiClient.put(`/simulation-jobs/${job.id}`, body, { ifMatch: `"${job.version}"` });
       }),

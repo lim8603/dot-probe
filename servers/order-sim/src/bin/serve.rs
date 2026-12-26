@@ -32,11 +32,14 @@
 //! | `ORDER_SIM_SEED` | `1` | Fallback RNG seed (BR-004) — a synced scenario carries its own |
 //! | `ORDER_SIM_RATE` | `1.0` | Fallback speed multiplier — `10` runs a 10-min cycle in 1 min |
 //! | `ORDER_SIM_CANCEL_RATE` | `0.0` | Fallback share of publications withdrawn on purpose (ADR-034) |
-//! | `ORDER_SIM_START` | `one-period-out` | When each rule fires first, for a synced scenario and a schedule file alike — `spread` draws it evenly over the rule's first period, so rules slower than the run still fire in it |
+//! | `ORDER_SIM_START` | `one-period-out` | When each rule fires first, for a schedule file and for a synced scenario that does not say — `spread` draws it evenly over the rule's first period, so rules slower than the run still fire in it |
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use probe_order_sim_server::diversion::{
+    CancelRefusal, CancelRefusalReason, ChangeAnswer, ChangeRequest, DestinationRefusal,
+};
 use probe_order_sim_server::http::{
     Control, ControlOutcome, OrderWithdrawer, RunControl, SharedRuntime, SnapshotSource,
     TokenVerifier, WithdrawFailure,
@@ -49,7 +52,9 @@ use probe_order_sim_server::{
 use probe_proto::common::MessageEnvelope;
 use probe_proto::order::order_service_client::OrderServiceClient;
 use probe_proto::order::{
-    CancelKind as ProtoCancelKind, CancelOrderRequest, EndReason as ProtoEndReason,
+    CancelKind as ProtoCancelKind, CancelOrderRequest, CancelRefusal as ProtoCancelRefusal,
+    CancelRefusalReason as ProtoCancelRefusalReason, ChangeOrderDestinationRequest,
+    DestinationRefusal as ProtoDestinationRefusal, EndReason as ProtoEndReason,
     GetOrderStatusRequest, OrderPriority, OrderState, OrderStatus as ProtoOrderStatus,
     OrderStep as ProtoOrderStep, PayloadLocation as ProtoPayloadLocation,
     PayloadPlace as ProtoPayloadPlace, RejectionReason as ProtoRejectionReason,
@@ -58,7 +63,10 @@ use probe_proto::order::{
 use probe_proto::ordersim::order_sim_sync_service_server::{
     OrderSimSyncService, OrderSimSyncServiceServer,
 };
-use probe_proto::ordersim::{SimulationSnapshot, SyncSimulationRequest, SyncSimulationResponse};
+use probe_proto::ordersim::{
+    FirstFiring as ProtoFirstFiring, SimulationSnapshot, SyncSimulationRequest,
+    SyncSimulationResponse,
+};
 
 // All defaults sit below every OS's dynamic/ephemeral range — Linux 32768–60999,
 // Windows/macOS 49152–65535 — so no source-port steal or WinNAT/Hyper-V exclusion
@@ -80,6 +88,9 @@ const RESUBSCRIBE_DELAY: Duration = Duration::from_secs(2);
 /// How long one fleet address may take to answer a connection before the next
 /// is tried.
 const FLEET_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the fleet may take to answer a change of an order's destination before the
+/// answer is taken for lost and the request sent again.
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Publications the console can scroll back through.
 const JOURNAL_CAP: usize = 200;
 /// Sim-ms window an injected withdrawal fires within, counted from publication.
@@ -96,6 +107,9 @@ struct Runtime {
     rate: f64,
     /// Which of the publications are withdrawn again, and when.
     injector: CancelInjector,
+    /// Where a payload goes when the fleet refuses to withdraw its order; `None` = back to
+    /// where the order took it from.
+    cancel_destination: Option<String>,
     /// Sim ms, accumulated rather than read off a start instant — that is what makes
     /// stopping possible. Against a fixed origin a stopped run keeps aging, and resuming
     /// would fire every rule that came due while it was held: an operator who paused
@@ -121,6 +135,8 @@ impl SnapshotSource for Runtime {
             running: self.running,
             rate: self.rate,
             cancel_rate: self.injector.rate(),
+            cancel_destination: self.cancel_destination.clone(),
+            first_firing: self.schedules.start(),
             elapsed_ms: self.elapsed_ms,
             wall_time_ms: wall_time_ms(),
             schedules: self.schedules.views(self.elapsed_ms),
@@ -175,11 +191,18 @@ impl Runtime {
     /// the simulator idles, explicitly.
     fn apply_sync(
         &mut self,
-        snapshot: Option<(ScheduleSet, f64, f64, u64)>,
+        snapshot: Option<Scenario>,
         solution_id: String,
         hash: String,
     ) -> usize {
-        let count = if let Some((mut set, rate, cancel_rate, seed)) = snapshot {
+        let count = if let Some(scenario) = snapshot {
+            let Scenario {
+                mut set,
+                rate,
+                cancel_rate,
+                cancel_destination,
+                seed,
+            } = scenario;
             set.rebase(self.elapsed_ms);
             if self.config_source == ConfigSource::Sync {
                 set.carry_on(&self.schedules, self.elapsed_ms);
@@ -188,6 +211,7 @@ impl Runtime {
             self.schedules = set;
             self.rate = rate;
             self.injector.set_rate(cancel_rate);
+            self.cancel_destination = cancel_destination;
             if self.seed != seed {
                 self.injector.reseed(seed);
             }
@@ -275,33 +299,53 @@ fn schedules_from(snapshot: &SimulationSnapshot) -> Result<Vec<Schedule>, String
         .collect()
 }
 
+/// A pushed scenario, checked and ready to run.
+struct Scenario {
+    set: ScheduleSet,
+    rate: f64,
+    cancel_rate: f64,
+    cancel_destination: Option<String>,
+    seed: u64,
+}
+
 /// The scenario a pushed snapshot describes, checked in full before it may replace
-/// the running one. Its rules first fire as `ORDER_SIM_START` says, the same as a
-/// schedule file's.
+/// the running one. Its rules first fire as it says itself; one that does not say goes
+/// by `start`, what `ORDER_SIM_START` says.
 ///
 /// # Errors
 ///
 /// Every error is an invalid argument: the snapshot, not the simulator, is wrong.
-fn scenario(
-    snap: &SimulationSnapshot,
-    start: FirstFiring,
-) -> Result<(ScheduleSet, f64, f64, u64), String> {
+fn scenario(snap: &SimulationSnapshot, start: FirstFiring) -> Result<Scenario, String> {
     if !(snap.rate.is_finite() && snap.rate > 0.0) {
         return Err("rate must be a positive number".to_owned());
     }
     if !(snap.cancel_rate.is_finite() && (0.0..=1.0).contains(&snap.cancel_rate)) {
         return Err("cancel_rate must be between 0.0 and 1.0".to_owned());
     }
+    let start = match ProtoFirstFiring::try_from(snap.first_firing) {
+        Ok(ProtoFirstFiring::Unspecified) => start,
+        Ok(ProtoFirstFiring::OnePeriodOut) => FirstFiring::OnePeriodOut,
+        Ok(ProtoFirstFiring::Spread) => FirstFiring::Spread,
+        Err(_) => return Err("first_firing names no start this simulator knows".to_owned()),
+    };
     let set = ScheduleSet::new(schedules_from(snap)?, snap.seed)
         .map_err(|e| e.to_string())?
         .with_start(start, snap.seed);
-    Ok((set, snap.rate, snap.cancel_rate, snap.seed))
+    let place = &snap.cancel_destination;
+    Ok(Scenario {
+        set,
+        rate: snap.rate,
+        cancel_rate: snap.cancel_rate,
+        cancel_destination: (!place.is_empty()).then(|| place.clone()),
+        seed: snap.seed,
+    })
 }
 
 /// The Solution's push surface (ADR-043) — `SyncSimulation` over gRPC.
 struct SyncService {
     runtime: Arc<Mutex<Runtime>>,
-    /// When a synced scenario's rules first fire (`ORDER_SIM_START`, read at startup).
+    /// When the rules of a synced scenario that does not say first fire
+    /// (`ORDER_SIM_START`, read at startup).
     start: FirstFiring,
 }
 
@@ -615,17 +659,7 @@ async fn submit_one(
                     "publish {external_id}: {name} — {} → {}",
                     due.origin, due.destination
                 );
-                Outcome::Accepted {
-                    order_id: body.order_id,
-                    state: OrderProgress::Received,
-                    reason: None,
-                    cancel_kind: None,
-                    // Not split yet — the fleet mints missions on its own tick,
-                    // and the stream tells us when it has.
-                    mission_ids: Vec::new(),
-                    end_reason: None,
-                    payload_location: None,
-                }
+                Outcome::taken(body.order_id)
             } else {
                 tracing::warn!("fleet refused {external_id}: {}", body.error_message);
                 Outcome::Refused {
@@ -680,6 +714,121 @@ impl probe_order_sim_server::http::OrderWithdrawer for FleetWithdrawer {
             }
             Err(status) => Err(WithdrawFailure::Refused(status.message().to_owned())),
         }
+    }
+}
+
+/// Asks the fleet to take the payloads of refused withdrawals elsewhere for as long as this
+/// process lives, whether or not the run is stopped: the orders of a stopped run go on, and
+/// a robot may be waiting for the word.
+async fn divert_refused(runtime: Arc<Mutex<Runtime>>, url: String) {
+    let started = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(POLL).await;
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        send_changes(&runtime, &url, now_ms).await;
+    }
+}
+
+/// Sends the changes of destination due at `now_ms` and takes in their answers.
+async fn send_changes(runtime: &Mutex<Runtime>, url: &str, now_ms: u64) {
+    let due = {
+        let mut rt = lock(runtime);
+        let place = rt.cancel_destination.clone();
+        rt.journal.changes_due(now_ms, place.as_deref())
+    };
+    if due.is_empty() {
+        return;
+    }
+    // Dialled per batch, which are rare, so it reaches whichever fleet of a pair is active.
+    let mut client = match probe_tls::grpc::connect_first(url, FLEET_CONNECT_TIMEOUT).await {
+        Ok(channel) => Some(OrderServiceClient::new(channel)),
+        Err(e) => {
+            tracing::warn!(
+                "no fleet to ask for {} destination changes: {e:#}",
+                due.len()
+            );
+            None
+        }
+    };
+    for request in due {
+        let answer = match client.as_mut() {
+            Some(client) => send_change(client, &request).await,
+            None => ChangeAnswer::Unanswered,
+        };
+        lock(runtime).journal.change_answered(&request, answer);
+    }
+}
+
+/// Sends one change of destination and says what came of it.
+async fn send_change(
+    client: &mut OrderServiceClient<tonic::transport::Channel>,
+    request: &ChangeRequest,
+) -> ChangeAnswer {
+    let ChangeRequest {
+        external_id,
+        destination,
+        message_id,
+        ..
+    } = request;
+    let asked = client.change_order_destination(ChangeOrderDestinationRequest {
+        envelope: Some(MessageEnvelope {
+            message_id: message_id.clone(),
+            ..envelope(external_id)
+        }),
+        external_id: external_id.clone(),
+        destination: destination.clone(),
+    });
+    match tokio::time::timeout(CHANGE_TIMEOUT, asked).await {
+        Ok(Ok(response)) => {
+            let body = response.into_inner();
+            if body.accepted {
+                println!("divert {external_id}: to {destination}");
+                return ChangeAnswer::Accepted;
+            }
+            let why = destination_refusal(body.refusal);
+            tracing::warn!("{external_id} does not go to {destination}: the fleet says {why:?}");
+            ChangeAnswer::Refused(why)
+        }
+        Ok(Err(status)) => {
+            tracing::warn!("divert {external_id} to {destination} had no answer: {status}");
+            ChangeAnswer::Unanswered
+        }
+        Err(_) => {
+            tracing::warn!("divert {external_id} to {destination} had no answer in time");
+            ChangeAnswer::Unanswered
+        }
+    }
+}
+
+/// Map why a destination was not changed onto ours. `UNSPECIFIED` and a value newer than
+/// this build become `None`: a refusal, of a reason not known.
+fn destination_refusal(raw: i32) -> Option<DestinationRefusal> {
+    use ProtoDestinationRefusal as Proto;
+    Some(match Proto::try_from(raw).ok()? {
+        Proto::UnknownOrder => DestinationRefusal::UnknownOrder,
+        Proto::Ended => DestinationRefusal::Ended,
+        Proto::NotTakenIn => DestinationRefusal::NotTakenIn,
+        Proto::Unavailable => DestinationRefusal::Unavailable,
+        Proto::NoRoute => DestinationRefusal::NoRoute,
+        Proto::HandoverStarted => DestinationRefusal::HandoverStarted,
+        Proto::NotConfirmedAboard => DestinationRefusal::NotConfirmedAboard,
+        Proto::NotOneDrop => DestinationRefusal::NotOneDrop,
+        Proto::Unspecified => return None,
+    })
+}
+
+/// Map a refused withdrawal onto ours, its reason as [`destination_refusal`] does.
+fn cancel_refusal(raw: &ProtoCancelRefusal) -> CancelRefusal {
+    use ProtoCancelRefusalReason as Proto;
+    CancelRefusal {
+        message_id: raw.message_id.clone(),
+        reason: match Proto::try_from(raw.reason) {
+            Ok(Proto::CancelRefusalPayloadAboard) => Some(CancelRefusalReason::PayloadAboard),
+            Ok(Proto::CancelRefusalPayloadMayBeAboard) => {
+                Some(CancelRefusalReason::PayloadMayBeAboard)
+            }
+            Ok(Proto::CancelRefusalUnspecified) | Err(_) => None,
+        },
     }
 }
 
@@ -959,6 +1108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         journal: Journal::new(JOURNAL_CAP),
         rate,
         injector: CancelInjector::new(cancel_rate, CANCEL_SPAN_MS, seed),
+        cancel_destination: None,
         elapsed_ms: 0,
         // Booting is not starting (ADR-070). The process being up and the simulation
         // running are different facts, and starting is the solution's job — `apply_sync`
@@ -995,6 +1145,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // below: publishing and following are independent, and a reconnect must not hold up
     // the next publication.
     tokio::spawn(follow_status(Arc::clone(&runtime), url.clone()));
+    tokio::spawn(divert_refused(Arc::clone(&runtime), url.clone()));
 
     let mut last = std::time::Instant::now();
     let run = probe_order_sim_server::run_token(wall_time_ms());
@@ -1186,6 +1337,7 @@ fn status_update(body: &ProtoOrderStatus) -> Option<StatusUpdate> {
         mission_ids: body.linked_mission_ids.clone(),
         end_reason: end_reason(body.end_reason),
         payload_location: body.payload_location.as_ref().and_then(payload_location),
+        cancel_refusal: body.cancel_refusal.as_ref().map(cancel_refusal),
     })
 }
 
@@ -1323,8 +1475,10 @@ mod tests {
     #[test]
     fn a_synced_scenario_first_fires_as_order_sim_start_says() {
         let first_due = |start| {
-            let (set, ..) = scenario(&hourly_snapshot(), start).expect("a valid snapshot");
-            set.views(0)
+            let scenario = scenario(&hourly_snapshot(), start).expect("a valid snapshot");
+            scenario
+                .set
+                .views(0)
                 .into_iter()
                 .map(|v| v.next_due_in_ms.expect("an active rule"))
                 .collect::<Vec<_>>()
@@ -1336,6 +1490,31 @@ mod tests {
             "spread first firings fall inside the first period: {spread:?}"
         );
         assert_ne!(spread[0], spread[1], "each rule draws its own first firing");
+    }
+
+    /// What the scenario says of its first firings stands above `ORDER_SIM_START`; one that
+    /// does not say goes by it. A start this simulator does not know refuses the scenario.
+    #[test]
+    fn a_scenarios_own_first_firing_stands_above_order_sim_start() {
+        let env = [FirstFiring::OnePeriodOut, FirstFiring::Spread];
+        for env in env {
+            for (says, starts) in [
+                (ProtoFirstFiring::Unspecified, env),
+                (ProtoFirstFiring::OnePeriodOut, FirstFiring::OnePeriodOut),
+                (ProtoFirstFiring::Spread, FirstFiring::Spread),
+            ] {
+                let mut snapshot = hourly_snapshot();
+                snapshot.set_first_firing(says);
+                let scenario = scenario(&snapshot, env).expect("a valid snapshot");
+                assert_eq!(scenario.set.start(), starts, "{env:?}, {says:?}");
+                let mut rt = waiting();
+                rt.apply_sync(Some(scenario), "sol-1".to_owned(), "hash-1".to_owned());
+                assert_eq!(rt.snapshot().first_firing, starts, "the console sees it");
+            }
+        }
+        let mut snapshot = hourly_snapshot();
+        snapshot.first_firing = 99;
+        assert!(scenario(&snapshot, FirstFiring::Spread).is_err());
     }
 
     /// A journal with `ids` accepted and open.
@@ -1350,15 +1529,7 @@ mod tests {
                 payload_type: "tote".to_string(),
                 sim_time_ms: 0,
                 wall_time_ms: 0,
-                outcome: Outcome::Accepted {
-                    order_id: (*id).to_string(),
-                    state: OrderProgress::Received,
-                    reason: None,
-                    cancel_kind: None,
-                    mission_ids: Vec::new(),
-                    end_reason: None,
-                    payload_location: None,
-                },
+                outcome: Outcome::taken((*id).to_string()),
                 snapshot_hash: None,
             });
         }
@@ -1416,6 +1587,206 @@ mod tests {
         assert_eq!(journal.tally().orphaned, 1);
     }
 
+    /// What the fleet of the test below has heard and done.
+    #[derive(Default)]
+    struct Heard {
+        /// The withdrawals, by message id.
+        withdrawals: Vec<String>,
+        /// Each change of destination: its message id and where to.
+        changes: Vec<(String, String)>,
+        /// Where it takes the payload, once told; the requests it has carried out.
+        goes_to: Option<String>,
+        carried_out: Vec<String>,
+    }
+
+    /// A fleet whose robot has the payload of its one order: it refuses each withdrawal,
+    /// and carries out a change of destination once. The answer to the first is lost.
+    #[derive(Clone, Default)]
+    struct LadenFleet(Arc<Mutex<Heard>>);
+
+    impl LadenFleet {
+        fn heard(&self) -> std::sync::MutexGuard<'_, Heard> {
+            self.0.lock().expect("not poisoned")
+        }
+    }
+
+    #[tonic::async_trait]
+    impl probe_proto::order::order_service_server::OrderService for LadenFleet {
+        type StreamOrderStatusStream = tonic::codegen::BoxStream<ProtoOrderStatus>;
+
+        async fn submit_order(
+            &self,
+            _: tonic::Request<SubmitOrderRequest>,
+        ) -> Result<tonic::Response<probe_proto::order::SubmitOrderResponse>, tonic::Status>
+        {
+            Err(tonic::Status::unimplemented("the test submits none"))
+        }
+
+        async fn get_order_status(
+            &self,
+            _: tonic::Request<GetOrderStatusRequest>,
+        ) -> Result<tonic::Response<ProtoOrderStatus>, tonic::Status> {
+            Err(tonic::Status::unimplemented("the test does not ask"))
+        }
+
+        /// The order as it stands, and the end of the stream.
+        async fn stream_order_status(
+            &self,
+            _: tonic::Request<StreamOrderStatusRequest>,
+        ) -> Result<tonic::Response<Self::StreamOrderStatusStream>, tonic::Status> {
+            let heard = self.heard();
+            let state = match heard.goes_to {
+                Some(_) => OrderState::OrderCompleted,
+                None => OrderState::OrderProcessing,
+            };
+            let refusal = |message_id: &String| ProtoCancelRefusal {
+                message_id: message_id.clone(),
+                reason: ProtoCancelRefusalReason::CancelRefusalPayloadAboard as i32,
+            };
+            let status = ProtoOrderStatus {
+                external_id: "OSIM-1".to_owned(),
+                state: state as i32,
+                cancel_refusal: heard.withdrawals.last().map(refusal),
+                payload_location: heard.goes_to.as_ref().map(|to| ProtoPayloadLocation {
+                    kind: ProtoPayloadPlace::Destination as i32,
+                    target: to.clone(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let stream = tonic::codegen::tokio_stream::iter([Ok(status)]);
+            Ok(tonic::Response::new(Box::pin(stream)))
+        }
+
+        async fn cancel_order(
+            &self,
+            request: tonic::Request<CancelOrderRequest>,
+        ) -> Result<tonic::Response<probe_proto::order::CancelOrderResponse>, tonic::Status>
+        {
+            let envelope = request.into_inner().envelope.expect("an envelope");
+            self.heard().withdrawals.push(envelope.message_id);
+            Ok(tonic::Response::new(
+                probe_proto::order::CancelOrderResponse {
+                    envelope: None,
+                    accepted: true,
+                },
+            ))
+        }
+
+        async fn change_order_priority(
+            &self,
+            _: tonic::Request<probe_proto::order::ChangeOrderPriorityRequest>,
+        ) -> Result<tonic::Response<probe_proto::order::ChangeOrderPriorityResponse>, tonic::Status>
+        {
+            Err(tonic::Status::unimplemented("the test changes none"))
+        }
+
+        async fn change_order_destination(
+            &self,
+            request: tonic::Request<ChangeOrderDestinationRequest>,
+        ) -> Result<
+            tonic::Response<probe_proto::order::ChangeOrderDestinationResponse>,
+            tonic::Status,
+        > {
+            let request = request.into_inner();
+            assert_eq!(request.external_id, "OSIM-1");
+            let id = request.envelope.expect("an envelope").message_id;
+            let mut heard = self.heard();
+            heard
+                .changes
+                .push((id.clone(), request.destination.clone()));
+            if !heard.carried_out.contains(&id) {
+                heard.carried_out.push(id);
+                heard.goes_to = Some(request.destination);
+            }
+            if heard.changes.len() == 1 {
+                return Err(tonic::Status::unavailable("the answer is lost"));
+            }
+            Ok(tonic::Response::new(
+                probe_proto::order::ChangeOrderDestinationResponse {
+                    accepted: true,
+                    ..Default::default()
+                },
+            ))
+        }
+    }
+
+    /// Over the wire: the withdrawal a person makes at the console is refused, so the payload
+    /// is asked to go where the scenario says. The answer is lost, the same request goes out
+    /// again and is carried out once, and the order comes to its end there.
+    #[tokio::test]
+    async fn a_refused_withdrawal_has_the_fleet_take_the_payload_elsewhere() {
+        use probe_proto::order::order_service_server::OrderServiceServer;
+
+        let fleet = LadenFleet::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let incoming = tonic::transport::server::TcpIncoming::from(listener);
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .add_service(OrderServiceServer::new(fleet.clone()))
+                .serve_with_incoming(incoming),
+        );
+        let mut rt = waiting();
+        rt.cancel_destination = Some("P-RETURNS".to_owned());
+        rt.journal = open_orders(&["OSIM-1"]);
+        let runtime = Mutex::new(rt);
+        let hear = async || {
+            subscribe_status(&runtime, &url, &mut false, &mut None, &mut 0)
+                .await
+                .expect("the fleet answers");
+        };
+
+        let withdrawer = FleetWithdrawer { url: url.clone() };
+        assert_eq!(withdrawer.withdraw("OSIM-1").await, Ok(true));
+        hear().await;
+        send_changes(&runtime, &url, 0).await;
+        send_changes(&runtime, &url, 500).await;
+        assert_eq!(
+            fleet.heard().changes.len(),
+            1,
+            "it waits before it asks again"
+        );
+        send_changes(&runtime, &url, 1_000).await;
+        {
+            let heard = fleet.heard();
+            let [first, again] = &heard.changes[..] else {
+                panic!("asked twice: {:?}", heard.changes);
+            };
+            assert_eq!(first, again, "the same request");
+            assert_eq!(first.1, "P-RETURNS");
+            assert_eq!(heard.carried_out.len(), 1);
+        }
+        hear().await;
+
+        let snapshot = lock(&runtime).snapshot();
+        let tally = snapshot.tally;
+        assert_eq!((tally.cancel_refused, tally.destination_changed), (1, 1));
+        assert_eq!((tally.completed, tally.in_flight()), (1, 0));
+        assert_eq!((tally.cancelled, tally.failed), (0, 0));
+        let row = serde_json::to_value(&snapshot.recent[0].outcome).unwrap();
+        assert_eq!(row["cancel_refusal"], "payload_aboard");
+        assert_eq!(row["diverted_to"], "P-RETURNS");
+        assert_eq!(row["payload_location"]["target"], "P-RETURNS");
+    }
+
+    /// Every reason the contract has is told apart, so one the fleet gives is not counted
+    /// as unknown.
+    #[test]
+    fn every_reason_not_to_change_a_destination_is_known() {
+        let known = (1..=8).map(destination_refusal);
+        let known: Vec<_> = known.map(|why| why.expect("known")).collect();
+        for (i, why) in known.iter().enumerate() {
+            assert!(!known[..i].contains(why), "{why:?} twice");
+        }
+        assert_eq!(destination_refusal(0), None);
+        assert_eq!(
+            destination_refusal(9),
+            None,
+            "none added to the contract since"
+        );
+    }
+
     /// A runtime as it stands right after boot: nothing has given it a scenario.
     fn waiting() -> Runtime {
         Runtime {
@@ -1423,6 +1794,7 @@ mod tests {
             journal: Journal::new(JOURNAL_CAP),
             rate: 1.0,
             injector: CancelInjector::new(0.0, CANCEL_SPAN_MS, 1),
+            cancel_destination: None,
             elapsed_ms: 0,
             running: false,
             seed: 1,
@@ -1485,11 +1857,14 @@ mod tests {
             42,
         )
         .expect("one valid rule");
-        rt.apply_sync(
-            Some((set, 1.0, 0.0, 42)),
-            "sol-1".to_owned(),
-            "hash-1".to_owned(),
-        );
+        let scenario = Scenario {
+            set,
+            rate: 1.0,
+            cancel_rate: 0.0,
+            cancel_destination: None,
+            seed: 42,
+        };
+        rt.apply_sync(Some(scenario), "sol-1".to_owned(), "hash-1".to_owned());
         assert!(rt.running, "a scenario with rules starts publishing");
 
         let count = rt.apply_sync(None, "sol-1".to_owned(), "hash-empty".to_owned());

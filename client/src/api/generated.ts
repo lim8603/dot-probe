@@ -625,11 +625,14 @@ export interface components {
         };
         /**
          * @description Body of `POST /simulation-jobs`. `rate` defaults to 1.0, `seed` to 1 and
-         *     `cancel_rate` to 0; a new job starts inactive.
+         *     `cancel_rate` to 0; a new job starts inactive. `cancel_destination` and
+         *     `first_firing` left out are `null`: see [`SimulationJob`].
          */
         CreateSimulationJob: {
+            cancel_destination?: string | null;
             /** Format: double */
             cancel_rate?: number;
+            first_firing?: null | components["schemas"]["FirstFiring"];
             name: string;
             /** Format: double */
             rate?: number;
@@ -970,6 +973,11 @@ export interface components {
             /** @default null */
             transfer_mrad: number[] | null;
         };
+        /**
+         * @description When a scenario's reservations publish first after a start or a reset.
+         * @enum {string}
+         */
+        FirstFiring: "one_period_out" | "spread";
         /** @description Where the console reaches a solution's fleet (`GET /solutions/{id}/fleet-console`). */
         FleetConsole: {
             /**
@@ -3010,12 +3018,19 @@ export interface components {
             /** @description At most one job per solution is active: the one the push sends. */
             active: boolean;
             /**
+             * @description Where a payload goes when the fleet refuses to withdraw its order, since a robot
+             *     has it: named as a reservation's `destination` is. `null` = back to the order's
+             *     own origin. See ADR-035.
+             */
+            cancel_destination?: string | null;
+            /**
              * Format: double
              * @description Share of publications withdrawn on purpose, `0..=1`.
              */
             cancel_rate: number;
             /** Format: date-time */
             created_at: string;
+            first_firing?: null | components["schemas"]["FirstFiring"];
             /** Format: uuid */
             id: string;
             name: string;
@@ -3821,10 +3836,16 @@ export interface components {
          * @enum {string}
          */
         UnstartedOnStop: "cancel" | "hold";
-        /** @description Body of `PUT /simulation-jobs/{id}`. */
+        /**
+         * @description Body of `PUT /simulation-jobs/{id}`. It replaces the whole row: `cancel_destination`
+         *     and `first_firing` left out are `null`.
+         */
         UpdateSimulationJob: {
+            /** @description Not empty, and at most 200 characters. */
+            cancel_destination?: string | null;
             /** Format: double */
             cancel_rate: number;
+            first_firing?: null | components["schemas"]["FirstFiring"];
             name: string;
             /** Format: double */
             rate: number;

@@ -181,6 +181,7 @@ use crate::entities::{
         simulation_jobs::SimulationJob,
         simulation_jobs::CreateSimulationJob,
         simulation_jobs::UpdateSimulationJob,
+        simulation_jobs::FirstFiring,
         simulation_jobs::SimulationReservation,
         simulation_jobs::UpsertSimulationReservation,
         solutions::Solution,
