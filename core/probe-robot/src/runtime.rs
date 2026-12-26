@@ -7,8 +7,8 @@ use crate::alarm::{
     ActiveAlarms, AlarmCode, AlarmTable, BATTERY_ALARMS, CATALOG, StopMode, WARNING_FIELDS, codes,
 };
 use crate::drive::{
-    SteerFault, SteerFaultDrive, VirtualDrive, WheelDrive, steering_angles, steering_still,
-    steering_wheels,
+    HandDrivenDrive, HandOnWheels, SteerFault, SteerFaultDrive, VirtualDrive, WheelDrive,
+    steering_angles, steering_still, steering_wheels,
 };
 use crate::envelope::MotionEnvelope;
 use crate::error::RobotError;
@@ -73,6 +73,9 @@ pub struct RobotRuntimeConfig {
     /// A steering wheel the simulated drive fails, and how; `None` for one that
     /// steers as asked. Only the drive the runtime starts with simulates it.
     pub steer_fault: Option<(usize, SteerFault)>,
+    /// A person's hand on the simulated drive's wheels; `None` for a robot nobody moves
+    /// so. Only the drive the runtime starts with heeds it.
+    pub by_hand: Option<HandOnWheels>,
 }
 
 /// What a robot can do at all, as the motion kernel's hardware axes: its top speed
@@ -130,6 +133,7 @@ impl RobotRuntimeConfig {
             leg_tuning: LegTuning::default(),
             steer_check: None,
             steer_fault: None,
+            by_hand: None,
         }
     }
 
@@ -224,6 +228,13 @@ impl RobotRuntimeConfig {
     #[must_use]
     pub fn with_steer_fault(mut self, steer_fault: Option<(usize, SteerFault)>) -> Self {
         self.steer_fault = steer_fault;
+        self
+    }
+
+    /// Lets a person move the simulated robot by `hand`; `None` for nobody.
+    #[must_use]
+    pub fn with_by_hand(mut self, hand: Option<HandOnWheels>) -> Self {
+        self.by_hand = hand;
         self
     }
 }
@@ -573,6 +584,10 @@ impl RobotRuntime {
                 VirtualDrive::new(config.kinematics, config.max_steer_angle)
                     .with_switches(switches),
             ),
+        };
+        let drive: Box<dyn WheelDrive> = match config.by_hand {
+            Some(hand) => Box::new(HandDrivenDrive::new(drive, motor, hand)),
+            None => drive,
         };
 
         Self {

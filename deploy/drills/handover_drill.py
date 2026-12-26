@@ -359,11 +359,13 @@ def settle_latch(w: World, latch: Latch) -> list[str]:
     return failed
 
 
-def run_robot_of_its_own(fresh: bool, boot: int, start: tuple[float, float] | None = None) -> subprocess.Popen:
+def run_robot_of_its_own(fresh: bool, boot: int, start: tuple[float, float] | None = None,
+                         loaded: bool = False) -> subprocess.Popen:
     """Starts CONDUIT-01 as a robot server on the stack's broker, its data folder
     emptied first when `fresh`, at `start` (x, y, m) when given, else where its
-    model starts it. Only a fresh robot starts where its model says: one started
-    on its data folder stands where it last stood."""
+    model starts it, with a payload on its conveyor when `loaded`: a process started
+    again knows of none by itself. Only a fresh robot starts where its model says: one
+    started on its data folder stands where it last stood."""
     if not ROBOT_SERVER.exists():
         sys.exit(f"FAIL: no {ROBOT_SERVER}: build it first (see the drill's notes)")
     data = SCRATCH / "data"
@@ -388,6 +390,12 @@ def run_robot_of_its_own(fresh: bool, boot: int, start: tuple[float, float] | No
             sys.exit(f"FAIL: {model} no longer reads `{line}`: the drill cannot move its start")
         model = SCRATCH / f"robot-1-boot-{boot}.toml"
         model.write_text(text.replace(line, f"start = {{ x = {start[0]}, y = {start[1]} }}"), encoding="utf-8")
+    if loaded:
+        text = model.read_text(encoding="utf-8")
+        if text.count("[attachment]\n") != 1:
+            sys.exit(f"FAIL: {model} no longer has one [attachment]: the drill cannot load it")
+        model = SCRATCH / f"robot-1-boot-{boot}.toml"
+        model.write_text(text.replace("[attachment]\n", "[attachment]\nloaded = true\n"), encoding="utf-8")
     return subprocess.Popen([str(ROBOT_SERVER), str(model)], env=env, stdout=log, stderr=subprocess.STDOUT)
 
 

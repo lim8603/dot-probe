@@ -27,6 +27,7 @@ use probe_runtime::pio_binding::PioHandle;
 use probe_runtime::{DeviceBoot, PowerRail, RobotProcess};
 
 use crate::port_work::TransferSensing;
+use crate::sim_localization::{PlaceLost, SimLocalization};
 
 /// Error assembling a plugin from config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +132,8 @@ pub type DoorSetUp = Box<dyn Fn(&DoorPass) -> Result<(), String> + Send + Sync>;
 // ── AlgoFactory ──────────────────────────────────────────────────────────
 
 /// The localization a model runs: the simulated one for a robot simulated down to its
-/// localization, from its start pose, else the configured algorithm (ADR-011).
+/// localization, from its start pose, with the way to have it lose its place, else the
+/// configured algorithm (ADR-011).
 ///
 /// # Errors
 /// [`FactoryError::NotImplemented`] for sensor-level simulation, which has no simulated
@@ -139,17 +141,18 @@ pub type DoorSetUp = Box<dyn Fn(&DoorPass) -> Result<(), String> + Send + Sync>;
 pub fn localization_for(
     choice: &AlgoChoice,
     simulation: Option<SimulationSection>,
-) -> Result<Box<dyn LocalizationPort>, FactoryError> {
+) -> Result<(Box<dyn LocalizationPort>, Option<PlaceLost>), FactoryError> {
     match simulation.map(|s| (s.level, s.start)) {
         Some((SimulationLevel::Localization, start)) => {
             let at = start.map_or(Pose::ORIGIN, |p| Pose::new(p.x, p.y, p.theta));
-            Ok(Box::new(StubLocalization::new(at)))
+            let lost = PlaceLost::default();
+            Ok((Box::new(SimLocalization::new(at, lost.clone())), Some(lost)))
         }
         Some((SimulationLevel::Sensor, _)) => Err(FactoryError::NotImplemented(
             "sensor-level simulation: no simulated scanner feeds the localization yet; \
              use [simulation] level = \"localization\"",
         )),
-        None => build_localization(choice),
+        None => Ok((build_localization(choice)?, None)),
     }
 }
 
@@ -1454,7 +1457,7 @@ mod tests {
             simulated(SimulationLevel::Localization, None),
         )
         .unwrap();
-        assert_eq!(localization.name(), "StubLocalization");
+        assert_eq!(localization.0.name(), "SimLocalization");
         let err = localization_for(
             &choice("reflector"),
             simulated(SimulationLevel::Sensor, None),
@@ -1462,7 +1465,11 @@ mod tests {
         .err()
         .expect("sensor-level simulation is refused");
         assert!(err.to_string().contains("not implemented yet"), "{err}");
-        assert!(localization_for(&choice("stub"), None).is_ok());
+        let (_, lost) = localization_for(&choice("stub"), None).unwrap();
+        assert!(
+            lost.is_none(),
+            "a real robot is never made to lose its place"
+        );
     }
 
     #[test]

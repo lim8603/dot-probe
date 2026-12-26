@@ -54,8 +54,8 @@ pub use battery_temperature::BatteryTemperatureLimits;
 pub use charge_progress::{ChargeProgressConfig, ChargeProgressFault, ChargeProgressMonitor};
 pub use curve::{LegCurve, LegCurveError, OnCurve};
 pub use drive::{
-    LaggingDrive, SteerFault, SteerFaultDrive, SteerSwitch, SteerSwitches, SwitchInput,
-    VirtualDrive, WheelDrive,
+    Grip, HandOnWheels, LaggingDrive, SteerFault, SteerFaultDrive, SteerSwitch, SteerSwitches,
+    SwitchInput, VirtualDrive, WheelDrive,
 };
 pub use envelope::MotionEnvelope;
 pub use error::RobotError;

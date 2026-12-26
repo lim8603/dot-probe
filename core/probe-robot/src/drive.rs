@@ -7,8 +7,11 @@
 //! [`VirtualDrive`]; a robot with real drives reads its wheel encoders and
 //! steering feedback through the same seam. See ADR-098.
 
-use crate::motor::SteeringServo;
-use crate::types::{KinematicsModel, WheelVelocities};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use crate::motor::{MotorController, SteeringServo};
+use crate::types::{KinematicsModel, VelocityCommand, WheelVelocities};
 
 /// A robot's wheel drives: what the control loop asks of them and what their
 /// feedback reads back.
@@ -241,6 +244,108 @@ impl WheelDrive for VirtualDrive {
             return [None, None];
         }
         switches_at(&self.switches, steering_angles(&self.last), self.wheels)
+    }
+}
+
+/// A person's hand on a simulated robot's wheels, for a simulation to have the robot
+/// moved by: while somebody holds it, the wheels turn as they drive and not as the robot
+/// asks. Every clone is a hand on the same robot. See ADR-101.
+#[derive(Debug, Clone, Default)]
+pub struct HandOnWheels {
+    held: Arc<AtomicBool>,
+    /// How the robot is driven, forward (m/s) and turning (rad/s), as the bits of two
+    /// `f32`: one word, so the control loop never reads half of a change.
+    drives: Arc<AtomicU64>,
+}
+
+impl HandOnWheels {
+    /// Takes the wheels, standing still until driven; `None` while somebody holds them.
+    #[must_use]
+    pub fn take(&self) -> Option<Grip> {
+        if self.held.load(Ordering::Acquire) {
+            return None;
+        }
+        self.drives.store(0, Ordering::Release);
+        let taken = !self.held.swap(true, Ordering::AcqRel);
+        taken.then(|| Grip(self.clone()))
+    }
+
+    /// How the person drives the robot now; `None` while nobody holds the wheels.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "each half of the word is cut out on purpose"
+    )]
+    fn driven(&self) -> Option<VelocityCommand> {
+        self.held.load(Ordering::Acquire).then(|| {
+            let bits = self.drives.load(Ordering::Acquire);
+            let (linear, angular) = ((bits >> 32) as u32, bits as u32);
+            VelocityCommand::new(
+                f32::from_bits(linear).into(),
+                f32::from_bits(angular).into(),
+            )
+        })
+    }
+}
+
+/// A simulated robot's wheels held by a person, who lets go as this drops.
+#[derive(Debug)]
+pub struct Grip(HandOnWheels);
+
+impl Grip {
+    /// Drives the robot forward and turns it as `command` says from now on.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a hand's speed needs no more than an f32 holds"
+    )]
+    pub fn drives(&self, command: &VelocityCommand) {
+        let linear = u64::from((command.linear as f32).to_bits());
+        let angular = u64::from((command.angular as f32).to_bits());
+        self.0
+            .drives
+            .store(linear << 32 | angular, Ordering::Release);
+    }
+}
+
+impl Drop for Grip {
+    fn drop(&mut self) {
+        self.0.held.store(false, Ordering::Release);
+    }
+}
+
+/// A simulated robot's drive a person can take over: it turns the wheels as `hand` does
+/// while somebody holds it, and as the robot asks otherwise.
+#[derive(Debug)]
+pub(crate) struct HandDrivenDrive {
+    own: Box<dyn WheelDrive>,
+    motor: MotorController,
+    hand: HandOnWheels,
+}
+
+impl HandDrivenDrive {
+    /// `own` under `hand`, whose driving `motor` works out the wheels of.
+    pub(crate) fn new(
+        own: Box<dyn WheelDrive>,
+        motor: MotorController,
+        hand: HandOnWheels,
+    ) -> Self {
+        Self { own, motor, hand }
+    }
+}
+
+impl WheelDrive for HandDrivenDrive {
+    fn drive(&mut self, target: &WheelVelocities, dt: f64) -> WheelVelocities {
+        match self.hand.driven() {
+            Some(command) => self.own.drive(&self.motor.compute(&command), dt),
+            None => self.own.drive(target, dt),
+        }
+    }
+
+    fn feedback(&self) -> WheelVelocities {
+        self.own.feedback()
+    }
+
+    fn steer_switches(&self) -> [Option<SteerSwitches>; 2] {
+        self.own.steer_switches()
     }
 }
 

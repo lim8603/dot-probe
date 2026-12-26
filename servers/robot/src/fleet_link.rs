@@ -205,8 +205,8 @@ pub struct Stance {
 /// How far from its own pose a robot that knows it still takes a place a person gives.
 /// Pointing at a robot on a map misses by about the robot's length; farther off, the
 /// person and the robot mean two different places.
-const POSE_TAKEN_M: f64 = 1.0;
-const POSE_TAKEN_RAD: f64 = std::f64::consts::FRAC_PI_4;
+pub(crate) const POSE_TAKEN_M: f64 = 1.0;
+pub(crate) const POSE_TAKEN_RAD: f64 = std::f64::consts::FRAC_PI_4;
 
 /// Why the robot will not carry an interrupt out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

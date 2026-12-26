@@ -30,6 +30,7 @@
 //! in plaintext only in a build with `insecure-plaintext`. `ROBOT_SIM_HTTP_ADDR=off`
 //! runs without an entrance at all, as measuring a robot's cost does. See ADR-101.
 
+mod hand;
 mod http;
 mod relay;
 mod roster;
@@ -491,6 +492,11 @@ async fn start_robots(
             id: plan.id,
             model: plan.config.robot.name.clone(),
             board: Arc::new(CauseBoard::new(std::mem::take(&mut robot.causes))),
+            hand: robot.by_hand.clone().map(|wheels| hand::Hand {
+                wheels,
+                motion: robot.process.async_handle.motion_rx.clone(),
+                duty: robot.process.async_handle.duty_rx.clone(),
+            }),
         });
         Box::pin(robot.start()).await?;
         started.robots.push(robot);
