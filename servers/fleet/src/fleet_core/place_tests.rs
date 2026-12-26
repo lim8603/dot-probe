@@ -601,7 +601,9 @@ fn where_a_robot_said_it_was_goes_once_that_is_settled() {
     let mut core = started_anew(&before);
     assert!(said(&core));
     assert!(core.trust_place(robot));
-    assert!(!said(&core), "a person has seen to it");
+    assert!(said(&core), "not heard since a person saw to it");
+    core.keep_places(&[input(robot, 10.0, 0.0, true)]);
+    assert!(!said(&core), "heard, and believed there");
 }
 
 /// A ledger reached late: a place an earlier run believed stands over the robot's word of

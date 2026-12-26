@@ -462,13 +462,12 @@ impl FleetCore {
     }
 
     /// A person has seen to where `robot` says it is. Returns whether it waited for that.
+    ///
+    /// The others are kept from where it said it was until it is heard, as in a run that
+    /// did not end: what the person saw to is whether its word counts, not where it stands.
     pub fn trust_place(&mut self, robot: Uuid) -> bool {
         self.place_doubts_untold.remove(&robot);
-        let waited = self.place_doubts.remove(&robot).is_some();
-        if waited {
-            self.places_said.remove(&robot);
-        }
-        waited
+        self.place_doubts.remove(&robot).is_some()
     }
 
     /// Where `robot` was known to stand as the latest tick began, or before a restart
