@@ -157,7 +157,7 @@ pub struct Observed<'a> {
 }
 
 /// What the robot is to do to itself on the fleet's word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RobotOrder {
     /// Stop the task's work and drop its path.
     CancelTask,
@@ -174,6 +174,59 @@ pub enum RobotOrder {
     /// Drive the fleet task taken as the `take`-th at most `cap_mmps` mm/s, or
     /// with no cap where it is `None`. See ADR-103.
     SpeedCap { take: u64, cap_mmps: Option<u32> },
+    /// Look for itself around the place a person gave: the robot does not know its
+    /// own. See ADR-011.
+    SetPose(Pose),
+}
+
+/// How the robot stands as an interrupt reaches it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stance {
+    pub pose: Pose,
+    /// The robot knows its pose.
+    pub localized: bool,
+    /// Something moves it, its own drives or a person.
+    pub moving: bool,
+}
+
+/// How far from its own pose a robot that knows it still takes a place a person gives.
+/// Pointing at a robot on a map misses by about the robot's length; farther off, the
+/// person and the robot mean two different places.
+const POSE_TAKEN_M: f64 = 1.0;
+const POSE_TAKEN_RAD: f64 = std::f64::consts::FRAC_PI_4;
+
+/// Why the robot will not carry an interrupt out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotTaken {
+    pub reason: String,
+    /// How far off a place too far from the robot's is: mm and mrad.
+    pub off: Option<(u32, u32)>,
+}
+
+impl From<String> for NotTaken {
+    fn from(reason: String) -> Self {
+        Self { reason, off: None }
+    }
+}
+
+impl From<&str> for NotTaken {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
+/// The answer to the interrupt `request_id`: refused for `refused`, or taken.
+#[must_use]
+pub fn interrupt_ack(request_id: String, refused: Option<NotTaken>) -> pb::InterruptAck {
+    let accepted = refused.is_none();
+    let NotTaken { reason, off } = refused.unwrap_or_default();
+    pb::InterruptAck {
+        request_id,
+        accepted,
+        reason,
+        pose_off_mm: off.map(|(mm, _)| mm),
+        pose_off_mrad: off.map(|(_, mrad)| mrad),
+    }
 }
 
 /// What a message from the fleet asks the robot to do now.
@@ -819,9 +872,11 @@ impl Link {
             }),
             map_id: None,
             z: None,
-            // At a dock or a door the robot's own work decides, not a new route.
+            // At a dock or a door the robot's own work decides, not a new route. And no
+            // route starts where the robot does not know it is.
             awaits_route: Some(
                 !self.frontier.task.is_empty()
+                    && seen.duty.localized
                     && self.handshake.is_none()
                     && self.door.is_none()
                     && (seen.duty.awaits_route || self.away.is_some_and(|run| self.on(run))),
@@ -1620,7 +1675,67 @@ impl Link {
         Ok(())
     }
 
-    /// Answers an interrupt: what the robot is to do, or why it will not.
+    /// Answers an interrupt that reaches the robot as it stands `stance`: what the
+    /// robot is to do, or why it will not.
+    ///
+    /// # Errors
+    /// The refusal to answer with.
+    pub fn answer(
+        &mut self,
+        req: &pb::InterruptRequest,
+        stance: Stance,
+    ) -> Result<Orders, NotTaken> {
+        match pb::InterruptKind::try_from(req.kind) {
+            Ok(pb::InterruptKind::SetPose) => self.take_pose(req, stance),
+            _ => Ok(self.take_interrupt(req)?),
+        }
+    }
+
+    /// Takes where a person says the robot stands. One that does not know looks for
+    /// itself around there. One that knows goes by its own pose, which it measures
+    /// better than a person points: it takes a place that agrees with it, and refuses
+    /// one that does not. See ADR-011.
+    fn take_pose(&self, req: &pb::InterruptRequest, stance: Stance) -> Result<Orders, NotTaken> {
+        let given = (
+            req.pose_x_m,
+            req.pose_y_m,
+            req.pose_theta_rad,
+            req.pose_map.as_deref(),
+        );
+        let (Some(x), Some(y), Some(theta), Some(map)) = given else {
+            return Err("pose_invalid".into());
+        };
+        if ![x, y, theta].iter().all(|v| v.is_finite()) {
+            return Err("pose_invalid".into());
+        }
+        if self.layouts.active().is_none_or(|held| held.map != map) {
+            return Err("pose_other_map".into());
+        }
+        if stance.moving {
+            return Err("pose_while_driving".into());
+        }
+        let place = Pose::new(x, y, theta).normalized();
+        let mut orders = Orders::default();
+        if !stance.localized {
+            orders.robot.push(RobotOrder::SetPose(place));
+            return Ok(orders);
+        }
+        let far = place.distance_to(&stance.pose);
+        let turned = probe_robot::kinematics::delta_theta(stance.pose.theta, theta).abs();
+        if far > POSE_TAKEN_M || turned > POSE_TAKEN_RAD {
+            // A float to an integer keeps to the integer's range.
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let off = ((far * 1e3).round() as u32, (turned * 1e3).round() as u32);
+            return Err(NotTaken {
+                off: Some(off),
+                ..NotTaken::from("pose_too_far")
+            });
+        }
+        Ok(orders)
+    }
+
+    /// Answers an interrupt that asks nothing of how the robot stands: what the robot
+    /// is to do, or why it will not. The others are [`Self::answer`]'s.
     ///
     /// # Errors
     /// An interrupt kind this robot does not know.

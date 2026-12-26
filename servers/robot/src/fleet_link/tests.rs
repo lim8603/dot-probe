@@ -21,8 +21,8 @@ use probe_world::{
 use uuid::Uuid;
 
 use super::{
-    CapFault, Dispatch, Handover, IN_HANDSHAKE, Identity, Job, Link, Observed, Orders, RobotOrder,
-    Run, bundle_ref,
+    CapFault, Dispatch, Handover, IN_HANDSHAKE, Identity, Job, Link, NotTaken, Observed, Orders,
+    RobotOrder, Run, Stance, bundle_ref, interrupt_ack,
 };
 use crate::boot::Boot;
 
@@ -1460,6 +1460,100 @@ fn interrupts_cancel_stop_and_hold() {
     assert!(
         link.take_interrupt(&interrupt(pb::InterruptKind::Unspecified, ""))
             .is_err()
+    );
+}
+
+/// Moved off its route and lost, the robot asks for no route until it knows where it is.
+#[test]
+fn a_lost_robot_asks_for_no_route() {
+    let on = layout("f1", 2.0);
+    let mut link = ready(&on);
+    take(&mut link, &navigate(&task(1), MISSION, &["B"], &on.0));
+    for localized in [true, false] {
+        let duty = DutySample {
+            awaits_route: true,
+            localized,
+            ..idle_automatic()
+        };
+        let said = frame(&link, duty, &ActiveAlarms::NONE);
+        assert_eq!(said.awaits_route, Some(localized));
+    }
+}
+
+/// The robot takes a place a person gives by what it knows of its own: near its own it
+/// has nothing to do, far from it it refuses, and lost it goes looking there.
+#[test]
+fn a_place_a_person_gives_is_taken_by_what_the_robot_knows() {
+    let mut link = ready(&layout("floor-1", 2.0));
+    let stance = Stance {
+        pose: Pose::new(10.0, 5.0, 3.0),
+        localized: true,
+        moving: false,
+    };
+    let place = |x: f64, y: f64, theta: f64| pb::InterruptRequest {
+        pose_x_m: Some(x),
+        pose_y_m: Some(y),
+        pose_theta_rad: Some(theta),
+        pose_map: Some("floor-1".into()),
+        ..interrupt(pb::InterruptKind::SetPose, "")
+    };
+    let mut answer = |req: &pb::InterruptRequest, stance: Stance| {
+        link.answer(req, stance)
+            .map(|orders| orders.robot)
+            .map_err(|r| (r.reason, r.off))
+    };
+    let refused = |reason: &str, off| Err((reason.to_owned(), off));
+
+    // Headings are compared around the circle.
+    assert_eq!(answer(&place(10.6, 5.5, -3.0), stance), Ok(vec![]));
+    assert_eq!(
+        answer(&place(13.0, 9.0, 3.0), stance),
+        refused("pose_too_far", Some((5_000, 0)))
+    );
+    assert_eq!(
+        answer(&place(10.1, 5.0, 1.0), stance),
+        refused("pose_too_far", Some((100, 2_000)))
+    );
+
+    let lost = Stance {
+        localized: false,
+        ..stance
+    };
+    assert_eq!(
+        answer(&place(13.0, 9.0, 1.0), lost),
+        Ok(vec![RobotOrder::SetPose(Pose::new(13.0, 9.0, 1.0))])
+    );
+    for stance in [stance, lost] {
+        let moving = Stance {
+            moving: true,
+            ..stance
+        };
+        assert_eq!(
+            answer(&place(10.0, 5.0, 3.0), moving),
+            refused("pose_while_driving", None)
+        );
+        let elsewhere = pb::InterruptRequest {
+            pose_map: Some("floor-2".into()),
+            ..place(10.0, 5.0, 3.0)
+        };
+        assert_eq!(answer(&elsewhere, stance), refused("pose_other_map", None));
+        let half = pb::InterruptRequest {
+            pose_theta_rad: None,
+            ..place(10.0, 5.0, 3.0)
+        };
+        for broken in [half, place(f64::NAN, 5.0, 3.0)] {
+            assert_eq!(answer(&broken, stance), refused("pose_invalid", None));
+        }
+    }
+
+    let refusal = NotTaken {
+        off: Some((5_000, 7)),
+        ..NotTaken::from("pose_too_far")
+    };
+    let ack = interrupt_ack("r".into(), Some(refusal));
+    assert_eq!(
+        (ack.accepted, ack.pose_off_mm, ack.pose_off_mrad),
+        (false, Some(5_000), Some(7))
     );
 }
 

@@ -2441,6 +2441,7 @@ impl Reactor {
             accepted,
             reason,
             pose_off_mm: None,
+            pose_off_mrad: None,
         };
         self.publish(
             interrupt_ack_topic(self.robot_id),
