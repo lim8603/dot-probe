@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use probe_fleet_interface::DeviationLimits;
 use probe_fleet_interface::robot_settings::{
     AfterChargeSettings, AlarmSetting, AlarmSettings, AlarmStop, BatteryTemperature,
     BrakingSettings, DockingSettings, Faces, ForkLeave, ForkSettings, ModelSettings, PanelSettings,
@@ -84,8 +85,18 @@ impl ModelConfig {
     /// `set` has passed the limits every reader shares
     /// ([`ModelSettings::take_refused`]); what is refused here does not fit the file or
     /// the devices fitted, or is a value this build does not take.
+    ///
+    /// `deviation` is the limits the robot watches beside them, which its departure
+    /// angle must stay under. An angle of the file's own that does not is refused as one
+    /// set is, so somebody hears of it: the robot goes on by it and by the limits, and
+    /// may stop with `PATH_DEVIATION` where it departs.
     #[must_use]
-    pub fn overlaid(&self, set: &mut ModelSettings, fitted: Fitted) -> (Self, Vec<SettingRefused>) {
+    pub fn overlaid(
+        &self,
+        set: &mut ModelSettings,
+        deviation: Option<DeviationLimits>,
+        fitted: Fitted,
+    ) -> (Self, Vec<SettingRefused>) {
         let mut model = self.clone();
         let mut refused = Vec::new();
         let r = &mut refused;
@@ -135,6 +146,18 @@ impl ModelConfig {
         });
         lay(&mut set.braking, r, |_| not_taken("braking", true));
         lay(&mut set.precise_drive, r, |s| model.lay_precise_drive(s));
+        let departs = model.leg_tuning().ok().map(|t| whole(t.depart_rad * 1e6));
+        if departs
+            .zip(deviation)
+            .is_some_and(|(urad, limits)| !limits.allow_departure(urad))
+        {
+            set.precise_drive = None;
+            model.precise_drive.clone_from(&self.precise_drive);
+            let why = SettingRefused::new(limits::DEPART_URAD.path, refusal::CONFLICTS);
+            if !r.contains(&why) {
+                r.push(why);
+            }
+        }
         (model, refused)
     }
 
@@ -487,6 +510,36 @@ mod tests {
     const FORK: &str = "[fork]\nlowered_mm = 50\nraised_mm = 900\nunder_mm = 20\nover_mm = 30\n\
                         tolerance_mm = 5\nleave_within_mm = 40\nwait_s = 20\n";
 
+    /// The departure angle the robot ends up with stays under the deviation limits set
+    /// beside it, whoever set it. The file's own that does not is named, with the group
+    /// set beside it left out, and one set under the limits puts it right.
+    #[test]
+    fn the_files_departure_angle_is_judged_by_the_deviation_limits_set() {
+        let limits = |heading_mrad| {
+            Some(DeviationLimits {
+                path_mm: 300,
+                heading_mrad,
+            })
+        };
+        let conflicts = [("precise_drive.depart_urad", "conflicts")];
+        // The default, 87,266 µrad.
+        let file = model("");
+        let none = &mut ModelSettings::default();
+        assert_eq!(file.overlaid(none, limits(88), FITTED).1, []);
+        let (_, refused) = file.overlaid(none, limits(87), FITTED);
+        assert_eq!(paths(&refused), conflicts);
+
+        let mut sent = set(serde_json::json!({ "precise_drive": { "creep_mmps": 60 } }));
+        let (now, refused) = file.overlaid(&mut sent, limits(87), FITTED);
+        assert_eq!(paths(&refused), conflicts);
+        assert!(sent.precise_drive.is_none() && now.precise_drive.is_none());
+
+        let mut sent = set(serde_json::json!({ "precise_drive": { "depart_urad": 50_000 } }));
+        let (now, refused) = file.overlaid(&mut sent, limits(87), FITTED);
+        assert_eq!(refused, []);
+        assert!((now.leg_tuning().unwrap().depart_rad - 0.05).abs() < 1e-9);
+    }
+
     #[test]
     fn a_value_set_is_in_force_and_one_not_set_is_the_files() {
         let file = model(&format!(
@@ -502,7 +555,7 @@ mod tests {
             "panel": { "long_press_ms": 5_500 },
         }));
         let kept = sent.clone();
-        let (now, refused) = file.overlaid(&mut sent, FITTED);
+        let (now, refused) = file.overlaid(&mut sent, None, FITTED);
         assert_eq!(refused, []);
         assert_eq!(sent, kept);
 
@@ -544,7 +597,7 @@ mod tests {
         );
         assert_eq!(runs.panel, kept.panel);
 
-        let (back, _) = file.overlaid(&mut ModelSettings::default(), FITTED);
+        let (back, _) = file.overlaid(&mut ModelSettings::default(), None, FITTED);
         assert_eq!(
             back.in_force(LOOKED),
             file.in_force(LOOKED),
@@ -562,7 +615,7 @@ mod tests {
             "fork": { "wait_ms": 5_000 },
             "panel": { "long_press_ms": 6_000 },
         }));
-        let (now, refused) = file.overlaid(&mut sent, Fitted { charge_aux: false });
+        let (now, refused) = file.overlaid(&mut sent, None, Fitted { charge_aux: false });
         assert_eq!(
             paths(&refused),
             [
@@ -584,7 +637,7 @@ mod tests {
             "{STEERED}[behavior_check]\nafter_charge = [\"steer\", \"contactor\"]\n"
         ));
         let mut off = set(serde_json::json!({ "after_charge": { "contactor": false } }));
-        let (now, refused) = file.overlaid(&mut off, FITTED);
+        let (now, refused) = file.overlaid(&mut off, None, FITTED);
         assert_eq!(refused, []);
         let checks = now.behavior_check.expect("the file's");
         assert!(!checks.checks_contactor());
@@ -595,7 +648,7 @@ mod tests {
     fn the_steering_check_goes_on_where_the_drive_has_a_wheel_to_check() {
         let turn = |file: &ModelConfig, on: bool| {
             let mut sent = set(serde_json::json!({ "after_charge": { "steer": on } }));
-            let (now, refused) = file.overlaid(&mut sent, FITTED);
+            let (now, refused) = file.overlaid(&mut sent, None, FITTED);
             let checks = now.behavior_check.and_then(|c| c.steer_check());
             (
                 checks,
@@ -621,7 +674,7 @@ mod tests {
         let file = model("[precise_drive]\ndepart_rad = 0.05\ncreep_mps = 0.04\nline_gain = 0.7\n");
         let lay = |json: serde_json::Value| {
             let mut sent = set(serde_json::json!({ "precise_drive": json }));
-            file.overlaid(&mut sent, FITTED)
+            file.overlaid(&mut sent, None, FITTED)
         };
         let (now, refused) = lay(serde_json::json!({
             "align_urad": 5_000, "approach_zone_mm": 300, "stop_um": 1_500,
@@ -650,7 +703,7 @@ mod tests {
         }
         let aligned = model("[precise_drive]\nalign_rad = 0.04\n");
         let mut sent = set(serde_json::json!({ "precise_drive": { "depart_urad": 30_000 } }));
-        let (_, refused) = aligned.overlaid(&mut sent, FITTED);
+        let (_, refused) = aligned.overlaid(&mut sent, None, FITTED);
         assert_eq!(
             paths(&refused),
             [("precise_drive.depart_urad", "conflicts")]
@@ -665,7 +718,7 @@ mod tests {
             "faces": { "transfer_mrad": [3_142] },
             "precise_drive": { "creep_mmps": 60 },
         }));
-        let (want, refused) = file.overlaid(&mut sent, FITTED);
+        let (want, refused) = file.overlaid(&mut sent, None, FITTED);
         assert_eq!(refused, []);
         let mut runs = want.clone();
         runs.hold_back_from(&file);
@@ -683,7 +736,7 @@ mod tests {
         assert_eq!(want.held_back(&want), Vec::<&str>::new());
 
         let mut same = set(serde_json::json!({ "precise_drive": { "creep_mmps": 50 } }));
-        let (want, _) = file.overlaid(&mut same, FITTED);
+        let (want, _) = file.overlaid(&mut same, None, FITTED);
         assert_eq!(
             want.held_back(&file),
             Vec::<&str>::new(),
@@ -702,7 +755,7 @@ mod tests {
             "alarms": { "resume_hold_ms": 5_000 },
             "braking": { "without_regen": true },
         }));
-        let (now, refused) = file.overlaid(&mut sent, FITTED);
+        let (now, refused) = file.overlaid(&mut sent, None, FITTED);
         assert!(refused.iter().all(|r| r.reason == refusal::UNSUPPORTED));
         assert_eq!(
             paths(&refused).iter().map(|(p, _)| *p).collect::<Vec<_>>(),

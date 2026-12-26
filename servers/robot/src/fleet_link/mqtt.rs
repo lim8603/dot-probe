@@ -527,6 +527,18 @@ impl Seat {
         }
     }
 
+    /// Looks for what changed since the last look: takes the load as it reads now, and
+    /// tells the fleet what is no longer as the robot told it last.
+    async fn look(self: &Arc<Self>) {
+        self.drive_by().await;
+        let load = self.feed.load().reported();
+        self.link().sense_load(load);
+        self.announce_if_drive_changed();
+        self.publish_settings(false);
+        self.publish_counters(false);
+        self.report_change();
+    }
+
     /// The state frame for what holds now, keeping the alarms it carries for the
     /// frame that goes out.
     fn frame(&self) -> pb::RobotState {
@@ -1724,6 +1736,7 @@ impl Seat {
         let (tell, told) = tokio::sync::oneshot::channel();
         let once_moved = async {
             if step.direction.is_some() && told.await.is_ok() {
+                self.link().transfer_begins();
                 lock(&self.feed.drive).set_aboard(LoadAboard::Unknown);
                 self.drive_by().await;
             }
@@ -1739,7 +1752,13 @@ impl Seat {
             )
             .instrument(tracing::info_span!("port", robot = %self.robot(), task = %run.task));
         let (ended, ()) = tokio::join!(handshake, once_moved);
-        self.link().end_handshake(run);
+        {
+            let mut link = self.link();
+            if let (Ok(()), Some(direction)) = (&ended, step.direction) {
+                link.transferred(direction);
+            }
+            link.end_handshake(run);
+        }
         if let Some(book) = &self.feed.counters {
             count_transfer(book, step, &ended);
         }
@@ -2187,13 +2206,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
             }
             tokio::select! {
                 _ = beat.tick() => beating.report(),
-                _ = poll.tick() => {
-                    beating.drive_by().await;
-                    beating.announce_if_drive_changed();
-                    beating.publish_settings(false);
-                    beating.publish_counters(false);
-                    beating.report_change();
-                }
+                _ = poll.tick() => beating.look().await,
             }
         }
     });

@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use probe_fleet_interface::DeviationLimits;
 use probe_fleet_interface::robot_settings::{
     ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting, refusal,
 };
@@ -33,7 +34,7 @@ pub struct ModelInForce {
     first_pose: FirstPose,
     /// The file with the settings held laid over it.
     laid: ModelConfig,
-    /// The same but for the values that wait for the robot to stand with no work.
+    /// The same but for the values that wait for the robot to stand empty with no work.
     runs: ModelConfig,
 }
 
@@ -58,9 +59,14 @@ impl ModelInForce {
     }
 
     /// Lays `set` over the file, to run by from now on but for what waits for the robot
-    /// to stand; what it refuses is taken out of `set`.
-    fn lay(&mut self, set: &mut ModelSettings) -> Vec<SettingRefused> {
-        let (laid, refused) = self.file.overlaid(set, self.fitted);
+    /// to stand; what it refuses, some of it for the `deviation` limits beside, is taken
+    /// out of `set`.
+    fn lay(
+        &mut self,
+        set: &mut ModelSettings,
+        deviation: Option<DeviationLimits>,
+    ) -> Vec<SettingRefused> {
+        let (laid, refused) = self.file.overlaid(set, deviation, self.fitted);
         let mut runs = laid.clone();
         runs.hold_back_from(&self.runs);
         self.laid = laid;
@@ -68,13 +74,13 @@ impl ModelInForce {
         refused
     }
 
-    /// Runs by what waited for the robot to stand with no work, which it does.
+    /// Runs by what waited for the robot to stand empty with no work, which it does.
     fn stand(&mut self) {
         self.runs.clone_from(&self.laid);
     }
 
-    /// What the robot holds and does not run by yet: until it stands with no work, or
-    /// its next start.
+    /// What the robot holds and does not run by yet: until it stands empty with no
+    /// work, or its next start.
     fn waiting(&self) -> Vec<SettingWaiting> {
         let mut waiting: Vec<_> = self
             .laid
@@ -126,7 +132,7 @@ impl HeldSettings {
         self.model.as_ref()
     }
 
-    /// The robot stands with no work: it runs by what waited for that.
+    /// The robot stands empty with no work: it runs by what waited for that.
     pub(super) fn stand(&mut self) {
         if let Some(model) = &mut self.model {
             model.stand();
@@ -165,14 +171,21 @@ impl HeldSettings {
             hash.to_owned()
         };
         self.sent = Some(sent.clone());
-        refused.extend(match &mut self.model {
-            Some(model) => model.lay(&mut settings.model),
+        let unfit = match &mut self.model {
+            Some(model) => model.lay(&mut settings.model, settings.deviation),
             None => std::mem::take(&mut settings.model)
                 .groups()
                 .into_iter()
                 .map(|group| SettingRefused::new(group, refusal::UNSUPPORTED))
                 .collect(),
-        });
+        };
+        // A departure angle refused as it was read is refused again where the file's own
+        // does not fit either.
+        for why in unfit {
+            if !refused.contains(&why) {
+                refused.push(why);
+            }
+        }
         if refused != self.refused && !refused.is_empty() {
             tracing::warn!(
                 ?refused,

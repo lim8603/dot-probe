@@ -356,7 +356,9 @@ fn started_by(config: &ModelConfig, kept: Option<&KeptSettings>) -> ModelConfig 
     };
     let (mut settings, _) = settings_from_pb(sent);
     let fitted = Fitted { charge_aux: true };
-    config.overlaid(&mut settings.model, fitted).0
+    config
+        .overlaid(&mut settings.model, settings.deviation, fitted)
+        .0
 }
 
 /// How the model docks.

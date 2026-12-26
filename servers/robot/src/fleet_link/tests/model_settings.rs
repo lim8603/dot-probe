@@ -239,6 +239,82 @@ fn what_a_task_was_judged_by_changes_once_the_robot_stands() {
     assert!((first.tuning.creep_mps - 0.05).abs() < 1e-9, "the default");
 }
 
+/// What the robot took a payload in by it sets it down by: values that wait for the
+/// robot to stand wait while a payload is aboard, or may be, too. Its sensor tells, and
+/// for as long as it does not, the robot's own transfers do.
+#[test]
+fn what_a_payload_was_taken_in_by_changes_once_it_is_set_down() {
+    let under = |mm: u32| model_set(serde_json::json!({ "fork": { "under_mm": mm } }));
+    let runs = |link: &Link| link.docking().fork.unwrap().under_mm;
+
+    let mut link = on_a_model();
+    link.sense_load(Some(true));
+    update(&mut link, &under(10), 1);
+    assert_eq!(runs(&link), 20, "one aboard");
+    assert_eq!(
+        report(&link).waiting,
+        [SettingWaiting {
+            path: "fork.under_mm".into(),
+            until: SettingWait::Standing,
+        }]
+    );
+    link.sense_load(Some(false));
+    assert_eq!((runs(&link), report(&link).waiting), (10, vec![]));
+
+    link.transfer_begins();
+    update(&mut link, &under(11), 2);
+    link.transferred(TransferDirection::Receive);
+    link.sense_load(None);
+    assert_eq!(runs(&link), 10, "picked up, and no sensor to tell");
+    link.transfer_begins();
+    link.sense_load(None);
+    assert_eq!(runs(&link), 10, "it may still be aboard");
+    link.transferred(TransferDirection::Deliver);
+    link.settle();
+    assert_eq!(runs(&link), 11);
+}
+
+/// Without a sensor the robot goes by what its fleet said is aboard with its last task:
+/// anything but empty keeps the values waiting after it, and saying nothing changes
+/// nothing.
+#[test]
+fn the_fleets_word_on_the_load_keeps_a_robot_without_a_sensor_waiting() {
+    let mut link = on_a_model();
+    let (notice, bytes) = layout("F1", 2.0);
+    taken(link.take_init(&pb::InitRobot {
+        layout_current: Some(notice_pb(&notice)),
+        ..this_boot()
+    }));
+    link.receive_layout(&notice, &bytes).expect("kept");
+    let drives = |link: &mut Link, n, state: Option<pb::LoadState>| {
+        let to = if n % 2 == 1 { ["A", "B"] } else { ["B", "A"] };
+        let msg = pb::DispatchRequest {
+            load: state.map(|state| pb::LoadAboard {
+                state: state.into(),
+                payloads: Vec::new(),
+            }),
+            ..navigate(&task(n), MISSION, &to, &notice)
+        };
+        let run = job(link, &msg).run;
+        assert!(link.completed(run));
+    };
+    drives(&mut link, 1, Some(pb::LoadState::Unknown));
+    let sent = model_set(serde_json::json!({ "fork": { "under_mm": 10 } }));
+    link.take_sync(&pb::SyncRobot {
+        hash: sent.hash(),
+        scope: Some(pb::sync_robot::Scope::RobotSettings(settings_to_pb(&sent))),
+        ..sync("e1", 1)
+    })
+    .expect("applied");
+    let runs = |link: &Link| link.docking().fork.unwrap().under_mm;
+    assert_eq!(runs(&link), 20);
+    drives(&mut link, 2, Some(pb::LoadState::Laden));
+    drives(&mut link, 3, None);
+    assert_eq!(runs(&link), 20);
+    drives(&mut link, 4, Some(pb::LoadState::Empty));
+    assert_eq!(runs(&link), 10);
+}
+
 /// How long to look for the first pose is asked once a start: a new value waits for the
 /// next, and one that comes back to what this start went by waits no more.
 #[test]

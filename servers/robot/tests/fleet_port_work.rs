@@ -734,21 +734,14 @@ fn a_robot_drives_a_dock_by_the_precise_drive_set_on_it() {
     assert!((0.05..=0.105).contains(&fastest), "{fastest} m/s");
 }
 
-/// The faces set anew on a robot at work wait for the work to end, which goes on by the
-/// faces it was judged by. Then the robot tells its fleet of them, and refuses a dock no
-/// face of it turns into. The handover its fleet answers with leaves the task the robot
-/// has taken meanwhile as it is.
+/// The faces set anew on a robot at work wait for the work to end and the payload it
+/// took in to be set down, both by the faces the work was judged by. Then the robot tells
+/// its fleet of them.
 #[test]
-fn a_robot_at_work_changes_its_faces_and_tells_them_once_the_work_ends() {
-    use probe_fleet_interface::equipment::dock_refusal::TRANSFER_SIDE_AWAY;
-
+fn a_robot_at_work_changes_its_faces_and_tells_them_once_it_stands_empty() {
     let [transfer, load, _] = seeded_bodies();
     let mut linked = Linked::start("faces", &model(1_500, "normal"));
-    let sides = |announced: &RobotAnnounce| {
-        let drive = announced.drive.as_ref().expect("how it drives");
-        drive.transfer_sides_mrad.clone()
-    };
-    let pick = linked.work("pick", step(transfer.clone(), TransferDirection::Receive));
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
     linked.set(
         serde_json::json!({ "faces": { "transfer_mrad": [0, 1_571] } }),
         1,
@@ -759,32 +752,43 @@ fn a_robot_at_work_changes_its_faces_and_tells_them_once_the_work_ends() {
         "told of nothing while at work"
     );
     linked.done(pick);
+    assert!(
+        linked
+            .introductions
+            .recv_timeout(Duration::from_millis(500))
+            .is_err(),
+        "nor with the payload aboard"
+    );
+    let drop = linked.work("drop", step(load, TransferDirection::Deliver));
+    assert_eq!(linked.done(drop).load, Some(false), "set down");
+    assert_eq!(told_faces(&linked), [0, 1_571]);
+}
+
+/// The faces the robot tells its fleet of as it announces itself anew.
+fn told_faces(linked: &Linked) -> Vec<i32> {
     let told = linked
         .introductions
         .recv_timeout(Duration::from_secs(30))
         .expect("announced again");
-    assert_eq!(sides(&told), [0, 1_571]);
     assert_eq!(told.boot_id, linked.init.boot_id, "the same boot");
+    told.drive.expect("how it drives").transfer_sides_mrad
+}
 
-    let drop = linked.work("drop", step(load, TransferDirection::Deliver));
-    let answer = InitRobot {
-        robot_settings: None,
-        ..linked.init.clone()
-    };
-    linked.fleet.init(&answer).unwrap();
-    assert_eq!(linked.done(drop).load, Some(false), "worked through");
+/// A robot refuses a dock no face set on it turns into. The handover its fleet answers
+/// the faces with leaves the task the robot has taken meanwhile as it is.
+#[test]
+fn a_robot_docks_by_the_faces_set_and_works_on_as_its_fleet_answers_them() {
+    use probe_fleet_interface::equipment::dock_refusal::TRANSFER_SIDE_AWAY;
 
+    let [transfer, _, _] = seeded_bodies();
+    let mut linked = Linked::start("faces-set", &model(1_500, "normal"));
     linked.set(
         serde_json::json!({ "faces": { "transfer_mrad": [3_142] } }),
-        2,
+        1,
     );
-    let told = linked
-        .introductions
-        .recv_timeout(Duration::from_secs(30))
-        .expect("announced again");
-    assert_eq!(sides(&told), [3_142]);
+    assert_eq!(told_faces(&linked), [3_142]);
     let away = TaskSpec::new(Uuid::new_v4(), "pick")
-        .with_equipment(step(transfer, TransferDirection::Receive))
+        .with_equipment(step(transfer.clone(), TransferDirection::Receive))
         .with_route(Vec::new(), linked.layout.clone());
     assert_eq!(
         linked.fleet.dispatch(&away).unwrap(),
@@ -792,6 +796,19 @@ fn a_robot_at_work_changes_its_faces_and_tells_them_once_the_work_ends() {
             reason: TRANSFER_SIDE_AWAY.into()
         }
     );
+
+    linked.set(
+        serde_json::json!({ "faces": { "transfer_mrad": [0, 1_571] } }),
+        2,
+    );
+    assert_eq!(told_faces(&linked), [0, 1_571]);
+    let pick = linked.work("pick", step(transfer, TransferDirection::Receive));
+    let answer = InitRobot {
+        robot_settings: None,
+        ..linked.init.clone()
+    };
+    linked.fleet.init(&answer).unwrap();
+    assert_eq!(linked.done(pick).load, Some(true), "worked through");
 }
 
 /// A drop starts on the fleet's word on the load and ends on the robot's own: once

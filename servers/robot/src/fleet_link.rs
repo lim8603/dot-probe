@@ -71,13 +71,14 @@ use probe_fleet_interface::handover::{
 use probe_fleet_interface::types::capability;
 use probe_fleet_interface::{
     BUSY, CANCELLED, DRIVE_SETTINGS_REFUSED, EMERGENCY_STOP, FAULT, INITIALIZING, LAYOUT_MISMATCH,
-    NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal, SystemResetRefusalReason,
-    alarm_refusal, route_hash,
+    LoadAboard, NO_HANDOVER, NOT_AUTOMATIC, ROUTE_DIFFERS, SystemResetRefusal,
+    SystemResetRefusalReason, alarm_refusal, route_hash,
 };
 use probe_fleet_interface_conduit::{
     announce_to_pb, door_failure_to_pb, doors_from_pb, doors_left_open_to_pb, drive_limits_to_pb,
-    equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_to_pb, pb,
-    self_check_to_pb, settings_report_to_pb, sync_from_pb, system_reset_refusals_to_pb,
+    equipment_from_pb, handshake_to_pb, init_from_pb, layout_from_pb, load_aboard_from_pb,
+    load_to_pb, pb, self_check_to_pb, settings_report_to_pb, sync_from_pb,
+    system_reset_refusals_to_pb,
 };
 use probe_robot::admission::{self, Refusal};
 use probe_robot::alarm::PIO_STAGES;
@@ -651,9 +652,14 @@ pub struct Link {
     /// Set to stop the charge that handshake runs: the fleet's cancel of a charge
     /// winds it down instead of being refused.
     charge_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// What the robot's load sensor read when work was last offered; `None` on a
-    /// robot without one. See [`sense_load`](Self::sense_load).
+    /// What the robot's load sensor read last; `None` on a robot without one, while it
+    /// cannot tell, and from when a transfer begins until it is read again. See
+    /// [`sense_load`](Self::sense_load).
     load: Option<bool>,
+    /// Whether a payload is aboard or may be, for as long as `load` does not say: by
+    /// the robot's own last transfer and what the fleet has said with a task since. A
+    /// start knows of none.
+    laden: bool,
     /// Where the robot stood when work was last offered. See
     /// [`sense_pose`](Self::sense_pose).
     pose: Option<Pose>,
@@ -718,6 +724,7 @@ impl Link {
             handshake: None,
             charge_stop: None,
             load: None,
+            laden: false,
             pose: None,
             progress: None,
             route: None,
@@ -784,10 +791,10 @@ impl Link {
         self.settings.model().is_some()
     }
 
-    /// Docks as the model says now, by the values that wait for the robot to stand with
-    /// no work too once it does.
+    /// Docks as the model says now, by the values that wait for the robot to stand empty
+    /// with no work too once it does.
     fn dock_by_model(&mut self) {
-        if !self.works() {
+        if !self.bound() {
             self.settings.stand();
         }
         let Some(model) = self.settings.model() else {
@@ -1199,6 +1206,13 @@ impl Link {
         !self.frontier.task.is_empty() || self.handshake.is_some() || self.door.is_some()
     }
 
+    /// Whether the robot still needs the values it took its work by: it is at the work,
+    /// or carries a payload, or may, which it might not set down again through other
+    /// faces or with another room for the fork.
+    fn bound(&self) -> bool {
+        self.works() || self.load.unwrap_or(self.laden)
+    }
+
     /// The work the robot is at, for the host's last check before it takes the
     /// robot down: the task's id, empty for a handshake or a door pass still winding
     /// down after its task ended, `None` for none. See [`Self::works`].
@@ -1246,6 +1260,10 @@ impl Link {
             Ok(mut job) => {
                 self.frontier
                     .take(msg.task_id.clone(), msg.mission_id.clone());
+                // A fleet that says nothing of the load leaves what the robot knows.
+                if msg.load.is_some() {
+                    self.laden = load_aboard_from_pb(msg.load.as_ref()) != LoadAboard::Empty;
+                }
                 self.attempt = msg.attempt;
                 self.route = Some(TakenRoute::of(msg));
                 // The fleet gives work only to a robot it read as off its last
@@ -2145,12 +2163,33 @@ impl Link {
         on_it
     }
 
-    /// What the robot's load sensor reads, for the work offered next: a pick while
+    /// What the robot's load sensor reads now, for the work offered next: a pick while
     /// the robot carries a payload, or a drop while it carries none, is refused
     /// before the robot moves. A robot without a load sensor cannot tell, and its
     /// work is not judged on it.
+    ///
+    /// Once it reads empty on a robot with no work, the robot runs by the model's values
+    /// that waited for that.
     pub fn sense_load(&mut self, load: Option<bool>) {
+        let bound = self.bound();
         self.load = load;
+        if bound && !self.bound() {
+            self.dock_by_model();
+        }
+    }
+
+    /// The transfer of a handshake begins: whichever way it goes and however it ends, a
+    /// payload may be aboard until the robot knows better, and what its sensor read
+    /// before no longer tells.
+    pub fn transfer_begins(&mut self) {
+        self.load = None;
+        self.laden = true;
+    }
+
+    /// A transfer in `direction` ended well.
+    pub fn transferred(&mut self, direction: TransferDirection) {
+        self.load = None;
+        self.laden = direction == TransferDirection::Receive;
     }
 
     /// Where the robot stands, for the work offered next: a rejoin is judged again
