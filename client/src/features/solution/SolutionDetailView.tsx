@@ -40,8 +40,9 @@ import PromotionGatePanel from './PromotionGatePanel';
 import AdvancedToggle from '../../components/CrudTable/AdvancedToggle';
 import VersionLineagePanel from './VersionLineagePanel';
 import FormDialogFrame from '../../components/CrudForm/FormDialogFrame';
+import RemoveRobotsDialog from './RemoveRobotsDialog';
 import { StopSolutionDialog, StoppingBand, type StopMode } from './SolutionStop';
-import { isRunning, robotCountOf, shortHash, stateLabelKey } from './solutionMeta';
+import { isRunning, removedRobots, robotCountOf, shortHash, stateLabelKey } from './solutionMeta';
 import LifecycleChip from './LifecycleChip';
 import EditToggleBar from '../../components/master/EditToggleBar';
 import { formatDate, formatDateTime } from '../../lib/dateFormat';
@@ -498,6 +499,8 @@ export default function SolutionDetailView({
   const fleetData = useFleetChoiceData(true);
   // What the fleet acts on is asked only while the policy tab is open on a running solution.
   const appliedPolicy = useAppliedPolicy(id, tab === 'policies' && isRunning(String(solution?.state ?? '')));
+  /** Names of the robots a save would take off, while a person is asked whether they are off the floor. */
+  const [removing, setRemoving] = useState<string[] | null>(null);
   /** A start refused because another solution runs on the same fleet, as a band under the header. */
   const [servingBand, setServingBand] = useState<string | null>(null);
 
@@ -649,9 +652,22 @@ export default function SolutionDetailView({
         : t('detail.reasons.notDraft');
   const startEdit = () => setEdit({ id, draft: draftOf(solution), policyProblems: NO_PROBLEMS, policyRefused: null });
   const cancelEdit = () => setEdit(null);
-  const saveEdit = async () => {
+  /**
+   * Asks about the robots the draft takes off, and says whether it did. A solution neither running
+   * nor live has no floor its robots stand on.
+   */
+  const asksRemoval = (rows: AssignmentRow[]): boolean => {
+    if (!running && !isLive) return false;
+    const gone = removedRobots(parseAssignments(solution.robot_assignments), rows);
+    if (gone.length === 0) return false;
+    setRemoving(gone.map((robot) => units?.find((u) => u.id === robot)?.serial_number ?? shortHash(robot)));
+    return true;
+  };
+  /** @param offFloor - A person said the robots taken off are off the floor. */
+  const saveEdit = async (offFloor = false) => {
     if (!draft) return;
     if (!isDraft) {
+      if (!offFloor && asksRemoval(draft.robot_assignments)) return;
       if (await saveAssignments(draft.robot_assignments, t('detail.saved'))) setEdit(null);
       return;
     }
@@ -665,6 +681,7 @@ export default function SolutionDetailView({
       showPolicy(problems, null);
       return;
     }
+    if (!offFloor && asksRemoval(draft.robot_assignments)) return;
     const policy = policyToSave(solution.policy_json, draft.policy);
     // The server's refusal of the policy goes beside the option it names, not into a toast.
     const policyRefusalShown = (error: unknown) => {
@@ -900,6 +917,14 @@ export default function SolutionDetailView({
             since={solution.updated_at}
             now={now}
             onConfirmStop={confirmStop}
+          />
+        )}
+        {removing && (
+          <RemoveRobotsDialog
+            robots={removing}
+            busy={busy}
+            onConfirm={() => void saveEdit(true).finally(() => setRemoving(null))}
+            onClose={() => setRemoving(null)}
           />
         )}
         {stopOpen && <StopSolutionDialog live={isLive} onClose={() => setStopOpen(false)} onStop={stopWith} />}

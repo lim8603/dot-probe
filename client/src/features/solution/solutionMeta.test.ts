@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import i18n from '../../i18n';
-import { messageParams, robotCountOf, stateLabelKey, updateAvailable } from './solutionMeta';
+import { messageParams, removedRobots, robotCountOf, stateLabelKey, updateAvailable } from './solutionMeta';
 
 const tOf = (lng: string) => i18n.getFixedT(lng, 'solution');
 
@@ -82,5 +82,21 @@ describe('updateAvailable', () => {
 
   it('says nothing for an unpinned solution', () => {
     expect(updateAvailable({ map_version_no: null, map_latest_version_no: 3 })).toBe(false);
+  });
+});
+
+describe('removedRobots', () => {
+  const row = (model: string, ...instances: string[]) => ({ model_id: model, instances });
+
+  it('names the robots no row holds any more, in the order they were assigned', () => {
+    const before = [row('m1', 'a', 'b'), row('m2', 'c')];
+    expect(removedRobots(before, [row('m1', 'b')])).toEqual(['a', 'c']);
+    expect(removedRobots(before, [])).toEqual(['a', 'b', 'c']);
+  });
+
+  it('is empty when robots are only added, or stand under another model', () => {
+    const before = [row('m1', 'a')];
+    expect(removedRobots(before, [row('m1', 'a', 'd')])).toEqual([]);
+    expect(removedRobots(before, [row('m2', 'a')])).toEqual([]);
   });
 });

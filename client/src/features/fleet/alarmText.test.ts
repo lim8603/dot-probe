@@ -84,7 +84,7 @@ describe('alarmSentence', () => {
 
   it('says what to do about a robot gone quiet only when a reserved world waits on robots', () => {
     const waits = { minutes: '12', missions: '2', charging: '1', held: '0' };
-    const where = { ko: '솔루션의 로봇 배정에서', en: "the solution's Robots tab", zh: '解决方案的机器人分配' };
+    const where = { ko: '솔루션의 로봇 배정에서', en: "the solution's Robot assignment tab", zh: '解决方案的机器人分配' };
     for (const lng of ['ko', 'en', 'zh'] as const) {
       const robots = alarmSentence(tOf(lng), 'fleet_world_swap_waiting', { ...waits, moving: '3' }, 'server text')!;
       const none = alarmSentence(tOf(lng), 'fleet_world_swap_waiting', { ...waits, moving: '0' }, 'server text')!;
@@ -545,6 +545,31 @@ describe('alarmSentence', () => {
         expect(text).toContain('R-4 — new_reason');
       }
     }
+  });
+
+  it('says where a robot stands behind one that cannot be told to move, and tells it from the others there', () => {
+    const waits = { limit_s: '30', holders: 'R-2', variant: 'traffic_node', stuck: 'R-2 (silent)' };
+    for (const lng of ['ko', 'en', 'zh']) {
+      const said = (params: Record<string, string>) =>
+        alarmSentence(tOf(lng), 'robot_drive_stalled', { ...waits, ...params }, 'server words')!;
+      expect(said({ nodes: 'N-7' }), lng).toContain('N-7');
+      expect(said({ zones: 'Z-1', variant: 'traffic' }), lng).toContain('Z-1');
+      // One robot in the way is named once, as the one that cannot be told; beside others, all are.
+      expect(said({ nodes: 'N-7' }).match(/R-2/g), lng).toHaveLength(1);
+      expect(said({ nodes: 'N-7', holders: 'R-2, R-3' }), lng).toContain('R-3');
+      const bare = said({});
+      expect(bare, lng).not.toBe('server words');
+      expect(bare, lng).not.toContain('{{');
+    }
+  });
+
+  it('names a robot that cannot be told to move by its name where the fleet wrote its id', () => {
+    const id = '0195c1d2-0000-7000-8000-000000000001';
+    const stuck = `${id} (silent), R-3 (fault)`;
+    const params = { limit_s: '30', nodes: 'N-7', holders: `${id}, R-3`, variant: 'traffic_node', stuck };
+    const said = alarmSentence(tOf('en'), 'robot_drive_stalled', params, 'x', (robot) => (robot === id ? 'AMR-9' : null));
+    expect(said).toContain('AMR-9 — No reply from the robot');
+    expect(said).not.toContain(id);
   });
 
   it('words a drive stall by what keeps the robot standing', () => {
