@@ -4,7 +4,8 @@
 //!
 //! The live values stay in memory ([`CommsConfig`], [`RetentionConfig`]). This
 //! module applies the saved ones once the database is reached and saves each
-//! change the console makes.
+//! change the console makes. What the restored orders go by from the first tick
+//! is read with them instead ([`at_restore`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +19,7 @@ use crate::comms_config::CommsConfig;
 use crate::drive_stall_config::DriveStallConfig;
 use crate::layout_rollout_config::LayoutRolloutConfig;
 use crate::ledger::{Intake, Ledger};
+use crate::persist::SettingsAtRestore;
 use crate::retention_config::RetentionConfig;
 use crate::sw_update_config::SwUpdateConfig;
 
@@ -30,7 +32,7 @@ pub const SW_UPDATE: &str = "sw_update";
 /// Key of the drive-stall limit.
 pub const DRIVE_STALL: &str = "drive_stall";
 
-/// Key of the two recording retention windows.
+/// Key of the two recording retention windows and the order retention.
 pub const RETENTION: &str = "retention";
 
 /// Key of how the robots fetch a reserved layout.
@@ -38,6 +40,12 @@ pub const LAYOUT_ROLLOUT: &str = "layout_rollout";
 
 /// Key of the robot clock thresholds.
 pub const CLOCK_TOLERANCE: &str = "clock_tolerance";
+
+/// Key of the live-order guard, a [`StoredIntake`](crate::intake_config::StoredIntake).
+pub const INTAKE: &str = "intake";
+
+/// Key of the network limits, a [`StoredNetwork`](crate::network_config::StoredNetwork).
+pub const NETWORK: &str = "network";
 
 /// How long a restore that could not read the database waits before trying again.
 const RESTORE_RETRY: Duration = Duration::from_secs(10);
@@ -65,22 +73,41 @@ pub struct StoredComms {
     /// keeps the window it started with.
     #[serde(default)]
     pub restart_claim_secs: Option<u64>,
+    /// The new-place wait in seconds, `None` as
+    /// [`restart_claim_secs`](Self::restart_claim_secs).
+    #[serde(default)]
+    pub new_place_wait_secs: Option<u64>,
 }
 
 fn default_danger_after_mins() -> u64 {
     crate::comms_config::DEFAULT_DANGER_AFTER.as_secs() / 60
 }
 
-/// The claim window saved from the console, if one was. A restart reads it ahead
-/// of the orders it brings back, so their wait goes by it from the start.
+/// The saved settings a restart reads ahead of the orders it brings back, so
+/// they go by them from the start.
 ///
 /// # Errors
 ///
 /// Any database error.
-pub async fn saved_restart_claim(ledger: &Ledger) -> Result<Option<u64>, sqlx::Error> {
-    Ok(load::<StoredComms>(ledger, COMMS)
+pub async fn at_restore(ledger: &Ledger) -> Result<SettingsAtRestore, sqlx::Error> {
+    let comms = load::<StoredComms>(ledger, COMMS).await?;
+    Ok(SettingsAtRestore {
+        restart_claim_secs: comms.and_then(|saved| saved.restart_claim_secs),
+        new_place_wait_secs: comms.and_then(|saved| saved.new_place_wait_secs),
+        intake: load(ledger, INTAKE).await?,
+        network: load(ledger, NETWORK).await?,
+    })
+}
+
+/// The order retention saved from the console, in days, if one was.
+///
+/// # Errors
+///
+/// Any database error.
+pub async fn saved_order_retention(ledger: &Ledger) -> Result<Option<u32>, sqlx::Error> {
+    Ok(load::<StoredRetention>(ledger, RETENTION)
         .await?
-        .and_then(|saved| saved.restart_claim_secs))
+        .and_then(|saved| saved.order_retention_days))
 }
 
 /// The software-update time limit as stored.
@@ -122,6 +149,10 @@ pub struct StoredRetention {
     pub ops_history_retention_days: u64,
     /// Hours the rewind recording is kept.
     pub rewind_retention_hours: u64,
+    /// Days the order ledger keeps a finished order, `None` when none was saved:
+    /// each host then keeps the period it started with.
+    #[serde(default)]
+    pub order_retention_days: Option<u32>,
 }
 
 /// Reads the setting under `key`. A row this build cannot read is logged and
@@ -334,6 +365,7 @@ pub async fn restore(
                 tracing::warn!("fleet settings: saved danger threshold refused ({e})");
             }
             comms.apply_saved_restart_claim(saved.restart_claim_secs);
+            comms.apply_saved_new_place_wait(saved.new_place_wait_secs);
         }
         Ok(None) => {}
         Err(e) => tracing::warn!(
@@ -350,6 +382,7 @@ pub async fn restore(
             let here = StoredRetention {
                 ops_history_retention_days: retention.ops_history_days(),
                 rewind_retention_hours: retention.rewind_hours(),
+                order_retention_days: None,
             };
             save_if_absent(ledger, RETENTION, &here).await
         }

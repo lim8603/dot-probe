@@ -299,6 +299,18 @@ The Solution server's database pool reads these; unset keeps the default.
 
 Statements slower than one second are logged as warnings (the `sqlx` default).
 
+Sign-in goes by these until an administrator saves a value from the console
+(`PUT /api/v1/settings/{key}`): a saved value is kept in the database and replaces
+the variable from the next sign-in or refresh, at later starts too. The variables
+are not held to the ranges. Tokens already issued keep the lifetime they have.
+
+| Variable | Setting | Meaning |
+|---|---|---|
+| `AUTH_MAX_FAILED_LOGINS` | `auth.max_failed_logins` (3 – 20) | Consecutive failed sign-ins that lock an account. Default 5 |
+| `AUTH_LOCK_DURATION_SECS` | `auth.lock_duration_secs` (60 – 86400) | How long it stays locked. Default 900 |
+| `AUTH_ACCESS_TTL_SECS` | `auth.access_ttl_secs` (300 – 3600) | How long an access token lasts; a changed role or a deleted account counts from the next refresh. Default 900 |
+| `AUTH_REFRESH_TTL_SECS` | `auth.refresh_ttl_secs` (7200 – 2592000) | How long a refresh token lasts: how long a console nobody uses stays signed in. Default 604800 (7 days) |
+
 ## Fleet order ledger (ADR-077)
 
 The Fleet owns its TimescaleDB (`probe-timescale`, host port 5433) and its
@@ -310,9 +322,12 @@ Fleet applies them itself on boot — there is no separate migrate step.
 | `FLEET_LEDGER_DATABASE_URL` | The order ledger, e.g. `postgresql://probe:probe@localhost:5433/probe_fleet`. Unset or unreachable at boot prints `order ledger: UNAVAILABLE`: the Fleet boots and drives robots, but refuses every new order (gRPC `UNAVAILABLE`, `POST /orders` 503) so the upstream keeps it and resends. An unreachable ledger is retried in the background (1 s doubling to 30 s) and intake opens without a restart once it answers (`… — order intake OPEN`); unset stays refused |
 | `FLEET_LEDGER` | `off` accepts orders without a ledger, in memory only — lost on restart. Development and tests only; the banner says `order ledger: OFF … VOLATILE INTAKE`. Any other value is a startup error |
 | `FLEET_HISTORY_DATABASE_URL` | Not used yet: the ops history is a SQLite file under `REWIND_DIR`. Meant for the ops-history database, by default the ledger URL |
-| `FLEET_LEDGER_RETENTION_DAYS` | How many days a finished order stays in the ledger. Default 90; zero, negative or not a whole number stops the Fleet at startup. An hourly sweep (and one when the ledger is reached) deletes older finished orders with their events and frees their external ids; an unfinished order, or a finished one whose final status the upstream was never sent, is never deleted. `GetOrderStatus` answers `NOT_FOUND` for an order past the period even before the sweep removes it |
+| `FLEET_LEDGER_RETENTION_DAYS` | How many days a finished order stays in the ledger. Default 90; zero, negative or not a whole number stops the Fleet at startup. An hourly sweep (and one when the ledger is reached) deletes older finished orders with their events and frees their external ids; an unfinished order, or a finished one whose final status the upstream was never sent, is never deleted. `GetOrderStatus` answers `NOT_FOUND` for an order past the period even before the sweep removes it. An administrator can change the period from the console while the fleet runs (`PUT /config/retention`, `order_retention_days`, 7 – 3650): a saved value is kept in the fleet database and replaces this variable, at later starts too. This variable is not held to that range |
 | `FLEET_RECOVERY_CLAIM_S` | The claim window a run starts with (seconds, sim time; default 120). After a restart, how long a restored mission under way waits for its robot to report it before it fails and its order is reported failed, counted from the solution's handover (from boot when no `FLEET_SOLUTION_SIGNAL_ADDR` is set). A robot not heard keeps the way it was let drive and the work it may have taken past this time too; an alarm (`robot_comms_lost`) names it from then on, until it is heard or taken off the roster. An administrator can change this wait from the console while the fleet runs (`PUT /config/comms`, `restart_claim_secs`, 30 – 1800): a saved value is kept in the fleet database and replaces this variable, at later starts too. This variable is not held to that range. It also sets how long a robot heard reporting none of its work or move is given before that is ended or sent again, at any time; the console value does not change that |
-| `FLEET_NEW_PLACE_WAIT_S` | How long (seconds) a robot is heard before the Fleet believes where it says it is, when that is not where the Fleet last knew it to be: a robot new to the ledger, or one moved while it was off. It is sent nowhere meanwhile, and its place then has to hold for 3 s. A robot found where it was known waits for nothing, so a restart of the Fleet alone costs no robot this. Default 60; the local stack and the drills set less, as they start on an empty ledger |
+| `FLEET_NEW_PLACE_WAIT_S` | How long (seconds) a robot is heard before the Fleet believes where it says it is, when that is not where the Fleet last knew it to be: a robot new to the ledger, or one moved while it was off. It is sent nowhere meanwhile, and its place then has to hold for 3 s. A robot found where it was known waits for nothing, so a restart of the Fleet alone costs no robot this. Default 60; the local stack and the drills set less, as they start on an empty ledger. An administrator can change this wait from the console while the fleet runs (`PUT /config/comms`, `new_place_wait_secs`, 30 – 600): a saved value is kept in the fleet database and replaces this variable, at later starts too. This variable is not held to that range |
+| `FLEET_MAX_LIVE_ORDERS` | How many live orders the Fleet holds before it refuses new ones (`QUEUE_OVERFLOW`). Unset, twice the robots and at least 200. An administrator can change it from the console while the fleet runs (`PUT /config/intake`, `max_live_orders`, 10 – 5000, or `null` to follow the robots): a saved choice is kept in the fleet database and replaces this variable, at later starts too. This variable is not held to that range. However low the number, orders the Fleet holds stay |
+| `FLEET_OFF_GRAPH_SIZE_FACTOR`, `FLEET_OFF_GRAPH_TOLERANCE_M` | How far a robot may stand from the route network before it raises `off_graph` and is given no work: times its model's longer side (default 1.5), and in metres for a model with no size (default 1.0). An administrator can change either from the console while the fleet runs (`PUT /config/network`, `off_graph_size_factor` 0.5 – 3, `off_graph_tolerance_m` 0.3 – 3): a saved value is kept in the fleet database and replaces its variable, at later starts too. The variables are not held to those ranges |
+| `FLEET_WORLD_SWAP_PARK_LIMIT_M` | How far along the current routes an idle robot may be moved onto the new network before a world swap (default 10 m). Changed from the console like the two above (`PUT /config/network`, `world_swap_park_limit_m`, 1 – 100) |
 | `FLEET_HANDOVER_DEADLINE_SECS` | With `FLEET_SOLUTION_SIGNAL_ADDR` set, every boot waits for its solution's handover (`InitFleet`) before it takes orders (gRPC `UNAVAILABLE`, `POST /orders` 503 — `fleet is starting`) or assigns work; `GET /status` shows `awaiting_handover`. Past this many seconds (default 30) a Fleet with a boot world (`WORLD_IR_PATH`) goes on with it; one without raises one Warning for why it still waits and keeps asking: `fleet_handover_unknown_install` (Solution has no install with the id the fleet gave — `PROBE_SW_INSTANCE_ID`), `fleet_handover_ambiguous` (the fleet gave no install id and its host has several fleet installs in use), `fleet_handover_unreachable` (Solution did not answer), or `fleet_handover_overdue` when no reason is known. The handover clears it |
 | `FLEET_PERSIST_PATH` | **Retired.** The SQLite restart store is gone; the ledger is the restart store. Set, it stops the Fleet at startup with a message pointing here |
 
@@ -344,7 +359,7 @@ finished order's final state, the Fleet drops the order, its missions and its
 robot pins; the console's order lane keeps the last 20 finished ones. The
 status queue keeps every unfinished order and the newest 1024 finished ones;
 `GetOrderStatus` for an older one, and a `StreamOrderStatus` opened on one by
-id, are answered from the ledger (within `FLEET_LEDGER_RETENTION_DAYS`). A
+id, are answered from the ledger (within the order retention). A
 stream opened on every order starts with what the queue holds, so an upstream
 that was away longer than that asks `GetOrderStatus` about what it still has
 open. A restored order's payload exposure deadline keeps its wall-clock
@@ -490,10 +505,9 @@ whenever the fleet is idle; the second sim robot starts low on battery, so the
 fleet-managed charge cycle (dock approach → `Charging` station) also shows up
 on its own.
 
-`FLEET_MAX_LIVE_ORDERS` (기본 200) sizes the live-order intake guard
-(ADR-034 `QueueOverflow` → ADR-043 ⑥ 승격): 로봇 수보다 작은 가드는 정상
-부하를 거부한다 — 300대급이면 로봇 수 × 2 안팎으로. 기동 배너의
-`order intake: up to N live orders` 가 적용값을 말한다.
+`FLEET_MAX_LIVE_ORDERS`(위 표)는 받아 둘 주문 수를 정한다(ADR-043 ⑥). 로봇
+수보다 작으면 정상 부하를 거부하므로, 비워 두면 로봇 수의 두 배(최소 200)를
+따른다. 기동 배너의 `order intake: up to …` 가 적용값을 말한다.
 
 `FLEET_TICK_REPORT=<path>` 는 관제 루프의 틱 시간을 단계별로(루프 한 바퀴 ·
 명령 · 틱 · 코어와 그 안의 교통 · 충전 · 배정 · 대기 노드 찾기 · 원장 보류 ·

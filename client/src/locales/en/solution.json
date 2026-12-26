@@ -460,6 +460,8 @@
       "fleet_override": "Turn fleet objects off and on",
       "fleet_changePriority": "Change order priority",
       "fleet_configRetention": "Fleet retention settings",
+      "fleet_configIntake": "Fleet order intake limit",
+      "fleet_configNetwork": "Fleet off-route and pre-swap move distances",
       "fleet_configComms": "Fleet offline threshold",
       "fleet_configSwUpdate": "Fleet software-update time limit",
       "fleet_configDriveStall": "Fleet drive stall limit",
@@ -992,7 +994,8 @@
       "ratio": "The charger ratio must be a number from 0 to 100",
       "ntpEmpty": "Add at least one address to follow an outside NTP",
       "tolerance": "Tolerances must be whole numbers from 1 to 3,600,000 ms",
-      "toleranceOrder": "The warning threshold must be below the error threshold"
+      "toleranceOrder": "The warning threshold must be below the error threshold",
+      "login": "A sign-in setting is outside its range"
     },
     "batchPrefix": {
       "title": "Default prefixes for batch creation",
@@ -1006,6 +1009,33 @@
       "unit": "%",
       "invalid": "Must be a number between 0 and 100"
     },
+    "login": {
+      "lock": "Sign-in lock",
+      "session": "Staying signed in",
+      "maxFailedLogins": {
+        "label": "Failures before a lock",
+        "hint": "This many wrong passwords in a row lock the account"
+      },
+      "lockDuration": {
+        "label": "Lock time",
+        "hint": "A locked account opens again after this. One locked already keeps its time"
+      },
+      "accessTtl": {
+        "label": "Sign-in check interval",
+        "hint": "The sign-in is checked again this often. A changed role or a locked account takes effect within this time at the latest"
+      },
+      "refreshTtl": {
+        "label": "Signed-in time",
+        "hint": "A console not used for longer than this asks to sign in again. For those signed in now, it applies from their next check"
+      },
+      "unit": {
+        "times": "times",
+        "minutes": "min",
+        "hours": "hours"
+      },
+      "range": "Default {{default}} {{unit}} · {{min}} to {{max}}",
+      "invalid": "Must be a whole number from {{min}} to {{max}}"
+    },
     "preview": "e.g. {{sample}}",
     "save": "Save",
     "saved": "Settings saved.",
@@ -1013,6 +1043,7 @@
     "category": {
       "label": "Settings categories",
       "general": "General",
+      "login": "Sign-in",
       "clock": "Time sync",
       "badge": {
         "warn": "{{count}} hosts at warning",
@@ -1674,6 +1705,10 @@
               "wait_node": "Wait nodes only"
             }
           },
+          "release_nodes": {
+            "label": "Way let on ahead",
+            "hint": "Where nothing is in the way, how many nodes ahead a robot is let drive, from the one it drives to next. A robot that needs longer to stop is let drive that far. More of them mean fewer stops, and more nodes the other robots cannot use"
+          },
           "reroute_after_s": {
             "label": "Go round a blocked way",
             "hint": "When a robot standing in the way cannot be moved aside, wait this long, then send the robot round it. 0 = at once"
@@ -1760,14 +1795,16 @@
       "default": "Default {{value}}",
       "unit": {
         "percent": "%",
-        "seconds": "s"
+        "seconds": "s",
+        "nodes": "nodes"
       },
       "invalid": {
         "range": "Must be between 0 and 100 %",
         "aboveStart": "Must be above the charge start",
         "belowTarget": "Must be below Charge to",
         "raiseSeconds": "Must be a whole number from 1 to 86400",
-        "wholeSeconds": "Must be a whole number, 0 or more"
+        "wholeSeconds": "Must be a whole number, 0 or more",
+        "releaseNodes": "Must be a whole number from 1 to 10"
       },
       "applied": "In effect on the fleet: {{value}}",
       "boot": "Decided at this boot: {{value}} — by {{from}}",
@@ -3380,7 +3417,7 @@
           },
           "s4": {
             "title": "Different from fleet retention",
-            "body": "History and recording retention differ per fleet, so they live under \"Retention\" on the rewind bar. This page holds only solution-server-wide values."
+            "body": "How long history, recordings and orders are kept differs per fleet, so it lives under \"Control settings\" on the rewind bar. This page holds only solution-server-wide values."
           },
           "s5": {
             "title": "Promotion gate ratio",

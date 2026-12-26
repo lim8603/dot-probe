@@ -473,6 +473,13 @@ pub struct FleetServerHandle {
     pub layout_rollout: Arc<crate::layout_rollout_config::LayoutRolloutConfig>,
     /// The robot clock thresholds, which the REST surface reads and writes.
     pub clock_tolerance: Arc<crate::clock_tolerance_config::ClockToleranceConfig>,
+    /// The run's live-order guard, which the REST surface reads and writes.
+    pub intake_config: Arc<crate::intake_config::IntakeConfig>,
+    /// The run's network limits, which the REST surface reads and writes.
+    pub network_config: Arc<crate::network_config::NetworkConfig>,
+    /// The run's order retention, which the REST surface reads and
+    /// writes.
+    pub order_retention: Arc<crate::order_retention_config::OrderRetentionConfig>,
     /// The run's emergency stop latch, which the REST surface releases.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the loop has ticked to. Raised only: the sim
@@ -659,6 +666,9 @@ pub fn spawn_fleet_loop(
     let drive_stall = runtime.drive_stall_config();
     let layout_rollout = runtime.layout_rollout_config();
     let clock_tolerance = runtime.clock_tolerance_config();
+    let intake_config = runtime.intake_config();
+    let network_config = runtime.network_config();
+    let order_retention = runtime.order_retention_config();
     let estop_latch = runtime.estop_latch();
     let publish_status = move |runtime: &FleetRuntime| {
         status_tx.send_if_modified(|current| {
@@ -959,6 +969,9 @@ pub fn spawn_fleet_loop(
         drive_stall,
         layout_rollout,
         clock_tolerance,
+        intake_config,
+        network_config,
+        order_retention,
         estop_latch,
         reached_ms,
         clock,
@@ -4488,6 +4501,12 @@ pub struct RunInfo {
     pub layout_rollout: Arc<crate::layout_rollout_config::LayoutRolloutConfig>,
     /// The run's robot clock thresholds: `/config/clock-tolerance`.
     pub clock_tolerance: Arc<crate::clock_tolerance_config::ClockToleranceConfig>,
+    /// The run's live-order guard: `/config/intake`.
+    pub intake_config: Arc<crate::intake_config::IntakeConfig>,
+    /// The run's network limits: `/config/network`.
+    pub network_config: Arc<crate::network_config::NetworkConfig>,
+    /// The run's order retention: `/config/retention`.
+    pub order_retention: Arc<crate::order_retention_config::OrderRetentionConfig>,
     /// The run's emergency stop latch: `/estop/release`.
     pub estop_latch: Arc<crate::estop_latch::EstopLatch>,
     /// The furthest sim time (ms) the run has ticked to: which run a rewind
@@ -4513,6 +4532,9 @@ impl Default for RunInfo {
             drive_stall: Arc::default(),
             layout_rollout: Arc::default(),
             clock_tolerance: Arc::default(),
+            intake_config: Arc::default(),
+            network_config: Arc::default(),
+            order_retention: Arc::default(),
             estop_latch: Arc::default(),
             reached_ms: Arc::default(),
             clock: Arc::default(),
@@ -4523,8 +4545,8 @@ impl Default for RunInfo {
 
 /// Build the axum router: `GET /ws` (the fanout endpoint), the replay reads
 /// `GET /rewind/manifest` and `GET /rewind/window` (ADR-042), the ops-history
-/// reads under `/timeline`, `GET`/`PUT /config/retention` and `/config/comms`,
-/// and `POST /orders`,
+/// reads under `/timeline`, `GET`/`PUT` of the settings under `/config`, and
+/// `POST /orders`,
 /// which writes each order through `intake` before the tick takes it.
 /// There is no whole-history read: a request that could haul the entire
 /// recording is not expressible in the contract.
@@ -4614,6 +4636,18 @@ pub fn ws_router(
             "/config/clock-tolerance",
             get(config_clock_tolerance_get_handler)
                 .put(config_clock_tolerance_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/intake",
+            get(config_intake_get_handler)
+                .put(config_intake_put_handler)
+                .options(retention_preflight),
+        )
+        .route(
+            "/config/network",
+            get(config_network_get_handler)
+                .put(config_network_put_handler)
                 .options(retention_preflight),
         )
         .route(
@@ -6276,12 +6310,18 @@ fn timeline_row(r: crate::timeline_index::ListedRow) -> crate::wire::TimelineRow
 /// boundary in the server's local zone (ADR-056 — shown, not adjustable).
 fn retention_settings_body(
     retention: &crate::retention_config::RetentionConfig,
+    orders: &crate::order_retention_config::OrderRetentionConfig,
 ) -> crate::wire::RetentionSettings {
+    use crate::order_retention_config::{DEFAULT_DAYS, MAX_DAYS, MIN_DAYS};
     use chrono::Offset;
     let offset_minutes = chrono::Local::now().offset().fix().local_minus_utc() / 60;
     crate::wire::RetentionSettings {
         ops_history_retention_days: retention.ops_history_days(),
         rewind_retention_hours: retention.rewind_hours(),
+        order_retention_days: orders.days(),
+        min_order_retention_days: MIN_DAYS,
+        max_order_retention_days: MAX_DAYS,
+        default_order_retention_days: DEFAULT_DAYS,
         boundary_kind: "calendar-day".to_owned(),
         boundary_utc_offset_minutes: offset_minutes,
     }
@@ -6290,9 +6330,9 @@ fn retention_settings_body(
 /// The `/config/comms` body for the threshold the run judges by now.
 fn comms_settings_body(comms: &crate::comms_config::CommsConfig) -> crate::wire::CommsSettings {
     use crate::comms_config::{
-        DEFAULT_DANGER_AFTER, DEFAULT_OFFLINE_AFTER, DEFAULT_RESTART_CLAIM, MAX_DANGER_AFTER_MINS,
-        MAX_OFFLINE_AFTER, MAX_RESTART_CLAIM_SECS, MIN_DANGER_AFTER_MINS, MIN_OFFLINE_AFTER,
-        MIN_RESTART_CLAIM_SECS,
+        DEFAULT_DANGER_AFTER, DEFAULT_NEW_PLACE_WAIT, DEFAULT_OFFLINE_AFTER, DEFAULT_RESTART_CLAIM,
+        MAX_DANGER_AFTER_MINS, MAX_NEW_PLACE_WAIT_SECS, MAX_OFFLINE_AFTER, MAX_RESTART_CLAIM_SECS,
+        MIN_DANGER_AFTER_MINS, MIN_NEW_PLACE_WAIT_SECS, MIN_OFFLINE_AFTER, MIN_RESTART_CLAIM_SECS,
     };
     crate::wire::CommsSettings {
         offline_after_secs: comms.offline_after_secs(),
@@ -6307,6 +6347,10 @@ fn comms_settings_body(comms: &crate::comms_config::CommsConfig) -> crate::wire:
         min_restart_claim_secs: MIN_RESTART_CLAIM_SECS,
         max_restart_claim_secs: MAX_RESTART_CLAIM_SECS,
         default_restart_claim_secs: DEFAULT_RESTART_CLAIM.as_secs(),
+        new_place_wait_secs: comms.new_place_wait_secs(),
+        min_new_place_wait_secs: MIN_NEW_PLACE_WAIT_SECS,
+        max_new_place_wait_secs: MAX_NEW_PLACE_WAIT_SECS,
+        default_new_place_wait_secs: DEFAULT_NEW_PLACE_WAIT.as_secs(),
     }
 }
 
@@ -6325,7 +6369,8 @@ async fn config_comms_get_handler(
 }
 
 /// Serve `PUT /config/comms` — set the offline threshold and, when given, the
-/// danger threshold and the claim window. Administrator and above only.
+/// danger threshold, the claim window and the new-place wait. Administrator and
+/// above only.
 ///
 /// The value is saved to the fleet database before it applies, so a pair's
 /// standby takes over with it and a failed save changes nothing. A fleet whose
@@ -6367,6 +6412,12 @@ async fn config_comms_put_handler(
     {
         return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
     }
+    if let Some(Err(e)) = update
+        .new_place_wait_secs
+        .map(crate::comms_config::check_new_place_wait_secs)
+    {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
+    }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile => None,
@@ -6393,6 +6444,9 @@ async fn config_comms_put_handler(
             offline_after_secs: update.offline_after_secs,
             danger_after_mins,
             restart_claim_secs,
+            new_place_wait_secs: update
+                .new_place_wait_secs
+                .or_else(|| state.run.comms.saved_new_place_wait_secs()),
         };
         if let Err(e) =
             crate::fleet_settings::save(&ledger, crate::fleet_settings::COMMS, &stored).await
@@ -6414,6 +6468,10 @@ async fn config_comms_put_handler(
         .run
         .comms
         .apply_saved_restart_claim(update.restart_claim_secs);
+    state
+        .run
+        .comms
+        .apply_saved_new_place_wait(update.new_place_wait_secs);
     with_cors(axum::Json(comms_settings_body(&state.run.comms)).into_response())
 }
 
@@ -6809,6 +6867,208 @@ async fn config_clock_tolerance_put_handler(
     with_cors(axum::Json(clock_tolerance_settings_body(&state.run.clock_tolerance)).into_response())
 }
 
+/// Refuses a change of the setting at `path` by anyone below Administrator;
+/// `needs` words the refusal.
+fn setting_writer(
+    state: &WsState,
+    headers: &HeaderMap,
+    path: &str,
+    needs: &str,
+) -> Result<(), AxumResponse> {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    match state.auth.authenticate_bearer(authorization) {
+        Ok(claims) if crate::ws_auth::role_at_least_administrator(&claims.role) => Ok(()),
+        Ok(_) => Err(administrator_required(needs)),
+        Err(e) => {
+            tracing::warn!("{path} write refused: {e}");
+            Err(token_refused(e))
+        }
+    }
+}
+
+/// Saves a changed setting under `key`, as `PUT /config/comms` does: a fleet
+/// whose database is configured but not reached refuses, and a development fleet
+/// without a ledger keeps the change for this run only. `Err` = nothing was
+/// saved, and nothing may apply. The caller holds
+/// [`write_lock`](crate::fleet_settings::write_lock).
+async fn keep_setting<T: serde::Serialize>(
+    state: &WsState,
+    key: &str,
+    value: &T,
+) -> Result<(), AxumResponse> {
+    let ledger = match state.intake.current() {
+        crate::ledger::Intake::Ledger(ledger) => ledger,
+        crate::ledger::Intake::Volatile => return Ok(()),
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
+            return Err(refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorBody::coded(
+                    codes::DATABASE_NOT_REACHED,
+                    "the fleet database is not reached; the setting could not be kept",
+                ),
+            ));
+        }
+    };
+    crate::fleet_settings::save(&ledger, key, value)
+        .await
+        .map_err(|e| {
+            tracing::error!("fleet setting `{key}` could not persist: {e}");
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::SETTING_NOT_SAVED,
+                    "the setting could not be saved; nothing changed",
+                ),
+            )
+        })
+}
+
+/// The `/config/intake` body for the guard the run goes by now.
+fn intake_settings_body(
+    config: &crate::intake_config::IntakeConfig,
+) -> crate::wire::IntakeSettings {
+    use crate::intake_config::{MAX_LIVE_ORDERS, MIN_LIVE_ORDERS};
+    let count = |orders: usize| u64::try_from(orders).unwrap_or(u64::MAX);
+    crate::wire::IntakeSettings {
+        max_live_orders: config.chosen(),
+        applied_max_live_orders: count(config.limit()),
+        default_max_live_orders: count(config.by_robots()),
+        min_max_live_orders: MIN_LIVE_ORDERS,
+        max_max_live_orders: MAX_LIVE_ORDERS,
+    }
+}
+
+/// Serve `GET /config/intake` — the live-order guard and its range. Any access
+/// token reads.
+async fn config_intake_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/intake request refused: {e}");
+        return token_refused(e);
+    }
+    with_cors(axum::Json(intake_settings_body(&state.run.intake_config)).into_response())
+}
+
+/// Serve `PUT /config/intake` — set the live-order guard. Administrator and above
+/// only; saved before it applies, as `PUT /config/comms`.
+async fn config_intake_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::IntakeSettingsUpdate>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    if let Err(refused) = setting_writer(
+        &state,
+        &headers,
+        "/config/intake",
+        "changing the order guard requires Administrator",
+    ) {
+        return refused;
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    };
+    let chosen = crate::intake_config::StoredIntake {
+        max_live_orders: update.max_live_orders,
+    };
+    if let Err(e) = crate::intake_config::check(chosen) {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
+    }
+    let _writes = crate::fleet_settings::write_lock().await;
+    if let Err(refused) = keep_setting(&state, crate::fleet_settings::INTAKE, &chosen).await {
+        return refused;
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state.run.intake_config.apply(chosen);
+    with_cors(axum::Json(intake_settings_body(&state.run.intake_config)).into_response())
+}
+
+/// The `/config/network` body for the values the run judges by now.
+fn network_settings_body(
+    config: &crate::network_config::NetworkConfig,
+) -> crate::wire::NetworkSettings {
+    use crate::network_config::{
+        MAX_PARK_LIMIT_M, MAX_SIZE_FACTOR, MAX_TOLERANCE_M, MIN_PARK_LIMIT_M, MIN_SIZE_FACTOR,
+        MIN_TOLERANCE_M, NetworkLimits,
+    };
+    let now = config.limits();
+    let default = NetworkLimits::default();
+    crate::wire::NetworkSettings {
+        off_graph_size_factor: now.off_graph_size_factor,
+        min_off_graph_size_factor: MIN_SIZE_FACTOR,
+        max_off_graph_size_factor: MAX_SIZE_FACTOR,
+        default_off_graph_size_factor: default.off_graph_size_factor,
+        off_graph_tolerance_m: now.off_graph_tolerance_m,
+        min_off_graph_tolerance_m: MIN_TOLERANCE_M,
+        max_off_graph_tolerance_m: MAX_TOLERANCE_M,
+        default_off_graph_tolerance_m: default.off_graph_tolerance_m,
+        world_swap_park_limit_m: now.world_swap_park_limit_m,
+        min_world_swap_park_limit_m: MIN_PARK_LIMIT_M,
+        max_world_swap_park_limit_m: MAX_PARK_LIMIT_M,
+        default_world_swap_park_limit_m: default.world_swap_park_limit_m,
+    }
+}
+
+/// Serve `GET /config/network` — how far a robot may stand from the route network
+/// and may be moved before a world swap, with the ranges. Any access token reads.
+async fn config_network_get_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        tracing::warn!("/config/network request refused: {e}");
+        return token_refused(e);
+    }
+    with_cors(axum::Json(network_settings_body(&state.run.network_config)).into_response())
+}
+
+/// Serve `PUT /config/network` — set any of the network limits. Administrator and
+/// above only; saved before they apply, as `PUT /config/comms`.
+async fn config_network_put_handler(
+    State(state): State<WsState>,
+    headers: HeaderMap,
+    body: Result<
+        axum::Json<crate::wire::NetworkSettingsUpdate>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> AxumResponse {
+    if let Err(refused) = setting_writer(
+        &state,
+        &headers,
+        "/config/network",
+        "changing the network limits requires Administrator",
+    ) {
+        return refused;
+    }
+    let axum::Json(update) = match body {
+        Ok(body) => body,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
+    };
+    let chosen = crate::network_config::StoredNetwork {
+        off_graph_size_factor: update.off_graph_size_factor,
+        off_graph_tolerance_m: update.off_graph_tolerance_m,
+        world_swap_park_limit_m: update.world_swap_park_limit_m,
+    };
+    if let Err(e) = crate::network_config::check(&chosen) {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
+    }
+    let _writes = crate::fleet_settings::write_lock().await;
+    let stored = chosen.or(state.run.network_config.saved());
+    if let Err(refused) = keep_setting(&state, crate::fleet_settings::NETWORK, &stored).await {
+        return refused;
+    }
+    // Checked above, so this cannot refuse.
+    let _ = state.run.network_config.apply(chosen);
+    with_cors(axum::Json(network_settings_body(&state.run.network_config)).into_response())
+}
+
 /// Bearer-check a `/config/retention` request and hand back the live config, or
 /// the finished refusal (401 no token, 503 recording/config disabled). Reads
 /// take any access token — the same rule as `/timeline`.
@@ -6843,14 +7103,23 @@ async fn config_retention_get_handler(
         Ok(r) => r,
         Err(refused) => return refused,
     };
-    with_cors(axum::Json(retention_settings_body(&retention)).into_response())
+    with_cors(
+        axum::Json(retention_settings_body(
+            &retention,
+            &state.run.order_retention,
+        ))
+        .into_response(),
+    )
 }
 
-/// Serve `PUT /config/retention` (ADR-056) — set both windows. Administrator
-/// and above only (`role_at_least_administrator`); the change applies to the
-/// running prune threads at once and is persisted for the next restart. A value
-/// below 1 or a malformed body is a `400`; a persistence failure is a `500`
-/// (the change took effect this run but may not survive a restart).
+/// Serve `PUT /config/retention` (ADR-056) — set both windows and, when given,
+/// the order retention. Administrator and above only
+/// (`role_at_least_administrator`); the change applies to the running prune
+/// threads at once and is persisted for the next restart. A value outside its
+/// range or a malformed body is a `400`; a persistence failure is a `500` (the
+/// windows took effect this run but may not survive a restart). The order
+/// retention applies only once it is saved: a sweep by one the site does not
+/// keep would delete orders for good.
 async fn config_retention_put_handler(
     State(state): State<WsState>,
     headers: HeaderMap,
@@ -6880,6 +7149,12 @@ async fn config_retention_put_handler(
         Ok(body) => body,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.body_text())),
     };
+    if let Some(Err(e)) = update
+        .order_retention_days
+        .map(crate::order_retention_config::check)
+    {
+        return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(e.to_string()));
+    }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
         crate::ledger::Intake::Volatile | crate::ledger::Intake::Unavailable => None,
@@ -6904,6 +7179,9 @@ async fn config_retention_put_handler(
                 let stored = crate::fleet_settings::StoredRetention {
                     ops_history_retention_days: retention.ops_history_days(),
                     rewind_retention_hours: retention.rewind_hours(),
+                    order_retention_days: update
+                        .order_retention_days
+                        .or_else(|| state.run.order_retention.saved_days()),
                 };
                 if let Err(e) =
                     crate::fleet_settings::save(&ledger, crate::fleet_settings::RETENTION, &stored)
@@ -6919,7 +7197,18 @@ async fn config_retention_put_handler(
                     );
                 }
             }
-            with_cors(axum::Json(retention_settings_body(&retention)).into_response())
+            // Checked above, so this cannot refuse.
+            state
+                .run
+                .order_retention
+                .apply_saved(update.order_retention_days);
+            with_cors(
+                axum::Json(retention_settings_body(
+                    &retention,
+                    &state.run.order_retention,
+                ))
+                .into_response(),
+            )
         }
         Err(crate::retention_config::RetentionError::Invalid(msg)) => {
             refuse(StatusCode::BAD_REQUEST, ErrorBody::new(msg))
@@ -7393,6 +7682,9 @@ pub async fn serve(
             drive_stall: Arc::clone(&handle.drive_stall),
             layout_rollout: Arc::clone(&handle.layout_rollout),
             clock_tolerance: Arc::clone(&handle.clock_tolerance),
+            intake_config: Arc::clone(&handle.intake_config),
+            network_config: Arc::clone(&handle.network_config),
+            order_retention: Arc::clone(&handle.order_retention),
             estop_latch: Arc::clone(&handle.estop_latch),
             reached_ms: Arc::clone(&handle.reached_ms),
             clock: Arc::clone(&handle.clock),

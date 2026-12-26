@@ -175,6 +175,25 @@ fn a_robot_too_far_from_the_new_network_is_left_for_the_off_graph_check() {
     assert!(off_graph_alarm(&core, robot).is_some());
 }
 
+/// Under a longer park limit the robot the default leaves where it is is moved.
+#[test]
+fn a_longer_park_limit_moves_a_robot_from_farther_away() {
+    let mut core = core_with_world();
+    let robot = Uuid::new_v4();
+    let (graph, zones) = world_without_a("B");
+    core.reserve_world(parts_of(graph, zones));
+    core.set_park_limit_m(25.0);
+
+    let decision = core.begin_tick(&[input(robot, 0.0, 0.0, true)]);
+    let target = decision.dispatches[0].spec.target.as_ref();
+    assert_eq!(
+        target.map(TaskBinding::place),
+        Some("B"),
+        "20 m is within 25 m"
+    );
+    assert!(core.world_reserved(), "the swap waits for it");
+}
+
 /// A robot on its way to the new network is not given other work.
 #[test]
 fn a_robot_being_moved_before_the_swap_takes_no_other_work() {

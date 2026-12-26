@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   fetchTimelineThroughput,
-  getRetention,
+  getFleetConfig,
   newestFirst,
   opsRowToEvent,
-  putRetention,
+  putFleetConfig,
   recordedWallMs,
   timelineBaseFrom,
 } from './fleetOpsHistory';
 import type {
+  FleetConfig,
   FleetEvent,
-  RetentionSettings,
   TimelineRow,
   TimelineThroughput,
 } from './fleetTypes';
@@ -100,20 +100,24 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
     vi.restoreAllMocks();
   });
 
-  const settings: RetentionSettings = {
+  const settings: FleetConfig['retention'] = {
     ops_history_retention_days: 30,
     rewind_retention_hours: 24,
+    order_retention_days: 90,
+    min_order_retention_days: 7,
+    max_order_retention_days: 3650,
+    default_order_retention_days: 90,
     boundary_kind: 'calendar-day',
     boundary_utc_offset_minutes: 540,
   };
 
-  it('getRetention GETs /config/retention with the bearer token', async () => {
+  it('getFleetConfig GETs /config/retention with the bearer token', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue({ ok: true, json: async () => settings } as Response);
     vi.stubGlobal('fetch', fetchMock);
 
-    const got = await getRetention('http://host:8081', 'tok-1');
+    const got = await getFleetConfig('http://host:8081', 'tok-1', 'retention');
     expect(got).toEqual(settings);
     expect(fetchMock).toHaveBeenCalledWith('http://host:8081/config/retention', {
       headers: { Authorization: 'Bearer tok-1' },
@@ -122,7 +126,7 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
 
   // A console left open past the access token's life must still read and save fleet settings,
   // and a refused refresh must close the session rather than leave the screen failing in place.
-  it('getRetention revives an expired token once through the shared session refresh', async () => {
+  it('getFleetConfig revives an expired token once through the shared session refresh', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({ ok: false, status: 401 } as Response)
@@ -130,24 +134,24 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
     vi.stubGlobal('fetch', fetchMock);
     recoverFleetSession.mockResolvedValueOnce('tok-2');
 
-    await expect(getRetention('http://host', 'tok-1')).resolves.toEqual(settings);
+    await expect(getFleetConfig('http://host', 'tok-1', 'retention')).resolves.toEqual(settings);
     expect(fetchMock).toHaveBeenLastCalledWith('http://host/config/retention', {
       headers: { Authorization: 'Bearer tok-2' },
     });
   });
 
-  it('getRetention throws with the status on a non-ok response (503 = recording off)', async () => {
+  it('getFleetConfig throws with the status on a non-ok response (503 = recording off)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 } as Response));
-    await expect(getRetention('http://host', 'tok')).rejects.toMatchObject({ status: 503 });
+    await expect(getFleetConfig('http://host', 'tok', 'retention')).rejects.toMatchObject({ status: 503 });
   });
 
-  it('putRetention PUTs the two values as JSON with the bearer token', async () => {
+  it('putFleetConfig PUTs the two values as JSON with the bearer token', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue({ ok: true, json: async () => settings } as Response);
     vi.stubGlobal('fetch', fetchMock);
 
-    await putRetention('http://host:8081', 'tok-2', {
+    await putFleetConfig('http://host:8081', 'tok-2', 'retention', {
       ops_history_retention_days: 7,
       rewind_retention_hours: 12,
     });
@@ -158,10 +162,10 @@ describe('fleetOpsHistory — retention config (ADR-056)', () => {
     });
   });
 
-  it('putRetention throws with the status on refusal (403 below admin, 400 on <1)', async () => {
+  it('putFleetConfig throws with the status on refusal (403 below admin, 400 on <1)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 } as Response));
     await expect(
-      putRetention('http://host', 'tok', { ops_history_retention_days: 7, rewind_retention_hours: 12 }),
+      putFleetConfig('http://host', 'tok', 'retention', { ops_history_retention_days: 7, rewind_retention_hours: 12 }),
     ).rejects.toMatchObject({ status: 403 });
   });
 });

@@ -165,6 +165,23 @@ describe('raising waiting orders', () => {
   });
 });
 
+describe('how far ahead a way is let on', () => {
+  it('takes 1 – 10 whole nodes, as the server does, and places its refusal on the option', () => {
+    const base = policyValuesOf({});
+    for (const ok of [1, 10]) expect(policyProblems({ ...base, 'traffic.release_nodes': ok })).toEqual({});
+    for (const bad of [0, 11, 2.5]) {
+      expect(policyProblems({ ...base, 'traffic.release_nodes': bad })).toEqual({ 'traffic.release_nodes': 'releaseNodes' });
+    }
+    expect(
+      policyRefusal({
+        error: 'refused',
+        reason_code: 'solution.policy_out_of_range',
+        reason_params: { key: 'traffic.release_nodes' },
+      }),
+    ).toEqual({ kind: 'option', key: 'traffic.release_nodes', problem: 'releaseNodes' });
+  });
+});
+
 describe('letting a charging robot go for an urgent order', () => {
   const urgentSoc = POLICY_OPTIONS.find((o) => o.key === 'charge.release_for_urgent_soc')!;
   const low = { ...policyValuesOf({}), 'charge.release_for_urgent_soc': 0.3 };

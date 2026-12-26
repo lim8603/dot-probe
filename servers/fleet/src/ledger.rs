@@ -16,6 +16,7 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use uuid::Uuid;
 
+use crate::order_retention_config::OrderRetentionConfig;
 use crate::robot_counters::{
     CountersBacklog, CountersKept, KeptCounters, ROW_CAP, backlog_from_counts,
 };
@@ -80,8 +81,8 @@ const RECONNECT_MIN: Duration = Duration::from_secs(1);
 const RECONNECT_MAX: Duration = Duration::from_secs(30);
 
 /// How long a finished order stays in the ledger, in days, unless the site
-/// sets its own (`FLEET_LEDGER_RETENTION_DAYS`). See ADR-077.
-pub const DEFAULT_RETENTION_DAYS: u32 = 90;
+/// sets its own. See [`OrderRetentionConfig`].
+pub const DEFAULT_RETENTION_DAYS: u32 = crate::order_retention_config::DEFAULT_DAYS;
 
 /// Keep connecting to `url` in the background until it succeeds. The returned
 /// receiver holds the ledger from then on; feed it to [`Intake::Connecting`].
@@ -91,15 +92,15 @@ pub const DEFAULT_RETENTION_DAYS: u32 = 90;
 /// Must be called inside a Tokio runtime.
 #[must_use]
 pub fn connect_in_background(url: String) -> tokio::sync::watch::Receiver<Option<Ledger>> {
-    connect_in_background_retaining(url, DEFAULT_RETENTION_DAYS)
+    connect_in_background_retaining(url, Arc::default())
 }
 
-/// [`connect_in_background`] for a ledger keeping finished orders for
-/// `retention_days`.
+/// [`connect_in_background`] for a ledger keeping finished orders as `retention`
+/// says.
 #[must_use]
 pub fn connect_in_background_retaining(
     url: String,
-    retention_days: u32,
+    retention: Arc<OrderRetentionConfig>,
 ) -> tokio::sync::watch::Receiver<Option<Ledger>> {
     let (tx, rx) = tokio::sync::watch::channel(None);
     tokio::spawn(async move {
@@ -111,7 +112,7 @@ pub fn connect_in_background_retaining(
             }
             match Ledger::connect(&url).await {
                 Ok(ledger) => {
-                    let ledger = ledger.with_retention_days(retention_days);
+                    let ledger = ledger.with_retention(Arc::clone(&retention));
                     tracing::info!("order ledger: connected at {}", describe_url(&url));
                     let _ = tx.send(Some(ledger));
                     return;
@@ -141,8 +142,8 @@ pub enum LedgerError {
 #[derive(Debug, Clone)]
 pub struct Ledger {
     pool: PgPool,
-    /// Days a finished order is kept and answered for; at least 1.
-    retention_days: u32,
+    /// How long a finished order is kept and answered for, shared by every clone.
+    retention: Arc<OrderRetentionConfig>,
     /// Whether it takes writes now, shared by every clone.
     health: Arc<LedgerHealth>,
     /// The run whose lease an order or a withdrawal is written under, for a
@@ -570,7 +571,7 @@ impl Ledger {
     pub fn from_pool(pool: PgPool) -> Self {
         Self {
             pool,
-            retention_days: DEFAULT_RETENTION_DAYS,
+            retention: Arc::default(),
             health: Arc::default(),
             fence: None,
         }
@@ -620,9 +621,24 @@ impl Ledger {
 
     /// Keep finished orders for `days` (at least 1) instead of the default.
     #[must_use]
-    pub fn with_retention_days(mut self, days: u32) -> Self {
-        self.retention_days = days.max(1);
+    pub fn with_retention_days(self, days: u32) -> Self {
+        let retention = OrderRetentionConfig::default();
+        retention.set_host_days(days);
+        self.with_retention(Arc::new(retention))
+    }
+
+    /// Keep finished orders for as long as `retention` says, now and as it
+    /// changes.
+    #[must_use]
+    pub fn with_retention(mut self, retention: Arc<OrderRetentionConfig>) -> Self {
+        self.retention = retention;
         self
+    }
+
+    /// How long finished orders are kept.
+    #[must_use]
+    pub fn retention(&self) -> &OrderRetentionConfig {
+        &self.retention
     }
 
     /// Write every order and withdrawal under `holder`'s lease: the write's
@@ -665,13 +681,13 @@ impl Ledger {
     /// Days a finished order is kept and answered for.
     #[must_use]
     pub fn retention_days(&self) -> u32 {
-        self.retention_days
+        self.retention.days()
     }
 
     /// The retention period as the `make_interval` days argument.
     #[must_use]
     pub(crate) fn retention_arg(&self) -> i32 {
-        i32::try_from(self.retention_days).unwrap_or(i32::MAX)
+        i32::try_from(self.retention_days()).unwrap_or(i32::MAX)
     }
 
     /// The connection pool.
@@ -1345,7 +1361,7 @@ impl Ledger {
         .await?;
         Ok(held_since(
             now_ms,
-            self.retention_days,
+            self.retention_days(),
             earliest_ms,
             pruned_ms,
         ))

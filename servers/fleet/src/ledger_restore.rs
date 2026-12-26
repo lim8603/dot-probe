@@ -220,6 +220,10 @@ const ENDED_TASK_SEED: i64 = 4096;
 /// Both restore paths read through here, so neither brings back less than the
 /// other.
 ///
+/// The order retention saved from the console is applied to `ledger` here, ahead
+/// of the first sweep: one going by a shorter period of the host's would delete
+/// orders the site chose to keep.
+///
 /// # Errors
 ///
 /// Any database error.
@@ -256,7 +260,10 @@ pub async fn load(
     snapshot.laden = ledger.laden_robots().await?;
     snapshot.confirmed_empty = ledger.confirmed_empty_robots().await?;
     snapshot.fleet_state = ledger.fleet_state().await?;
-    snapshot.restart_claim_secs = crate::fleet_settings::saved_restart_claim(ledger).await?;
+    snapshot.settings = crate::fleet_settings::at_restore(ledger).await?;
+    ledger
+        .retention()
+        .apply_saved(crate::fleet_settings::saved_order_retention(ledger).await?);
     Ok((snapshot, unreadable))
 }
 

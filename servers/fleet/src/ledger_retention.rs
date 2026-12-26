@@ -1,5 +1,7 @@
 //! Finished orders leave the ledger once they are older than the retention
-//! period (ADR-077 ①: 90 days unless the site sets its own).
+//! period (ADR-077 ①: 90 days unless the site sets its own, see
+//! [`OrderRetentionConfig`](crate::order_retention_config::OrderRetentionConfig)).
+//! Each sweep goes by the period as it is then.
 //!
 //! The sweep runs once the ledger is reached and then every
 //! [`PRUNE_EVERY`]. An order's external id is freed with its row (the
@@ -61,7 +63,6 @@ pub fn spawn(mut reached: watch::Receiver<Option<Ledger>>, host: QueuedHost) {
                 Err(_) => return,
             },
         };
-        let days = ledger.retention_days();
         let mut failing = false;
         loop {
             match prune(&ledger, &host).await {
@@ -71,8 +72,8 @@ pub fn spawn(mut reached: watch::Receiver<Option<Ledger>>, host: QueuedHost) {
                     }
                     if pruned > 0 {
                         tracing::info!(
-                            "order ledger: removed {pruned} orders finished more than {days} days \
-                             ago (FLEET_LEDGER_RETENTION_DAYS)"
+                            "order ledger: removed {pruned} orders finished more than {} days ago",
+                            ledger.retention_days()
                         );
                     }
                     failing = false;

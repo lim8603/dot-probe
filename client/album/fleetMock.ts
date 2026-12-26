@@ -244,8 +244,33 @@ export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promi
     retention: {
       ops_history_retention_days: 30,
       rewind_retention_hours: 24,
+      order_retention_days: 90,
+      min_order_retention_days: 7,
+      max_order_retention_days: 3650,
+      default_order_retention_days: 90,
       boundary_kind: 'calendar-day',
       boundary_utc_offset_minutes: 540,
+    },
+    intake: {
+      max_live_orders: null,
+      applied_max_live_orders: 200,
+      default_max_live_orders: 200,
+      min_max_live_orders: 10,
+      max_max_live_orders: 5000,
+    },
+    network: {
+      off_graph_size_factor: 1.5,
+      min_off_graph_size_factor: 0.5,
+      max_off_graph_size_factor: 3,
+      default_off_graph_size_factor: 1.5,
+      off_graph_tolerance_m: 1,
+      min_off_graph_tolerance_m: 0.3,
+      max_off_graph_tolerance_m: 3,
+      default_off_graph_tolerance_m: 1,
+      world_swap_park_limit_m: 10,
+      min_world_swap_park_limit_m: 1,
+      max_world_swap_park_limit_m: 100,
+      default_world_swap_park_limit_m: 10,
     },
     comms: {
       offline_after_secs: 10,
@@ -260,6 +285,10 @@ export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promi
       min_danger_after_mins: 1,
       max_danger_after_mins: 60,
       default_danger_after_mins: 5,
+      new_place_wait_secs: 60,
+      min_new_place_wait_secs: 30,
+      max_new_place_wait_secs: 600,
+      default_new_place_wait_secs: 60,
     },
     'sw-update': { timeout_mins: 20, min_timeout_mins: 5, max_timeout_mins: 240, default_timeout_mins: 20 },
     'drive-stall': { timeout_s: 30, min_timeout_s: 10, max_timeout_s: 600, default_timeout_s: 30 },
@@ -275,7 +304,7 @@ export async function mockFleet(page: Page, robots: MockRobot[] = ROBOTS): Promi
       default_fetches_at_once: 8,
     },
   };
-  await page.route(fleetRoute('config/(retention|comms|sw-update|drive-stall|layout-rollout|clock-tolerance)$'), (route) => {
+  await page.route(fleetRoute('config/(retention|intake|network|comms|sw-update|drive-stall|layout-rollout|clock-tolerance)$'), (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const name = new URL(route.request().url()).pathname.split('/').pop()!;
     return route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(settings[name]) });

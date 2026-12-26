@@ -4,6 +4,9 @@ import type { components } from '../../api/types';
 
 export type Setting = components['schemas']['Setting'];
 
+/** The accepted range and default of the settings that carry one, by key. */
+export type SettingRanges = Record<string, components['schemas']['SettingRange']>;
+
 /** Keys matching the server's `entities::settings::KNOWN`; the server answers 404 for any other key. */
 export const SETTING_KEYS = {
   batchPrefixRobot: 'batch.default_prefix.robot',
@@ -20,6 +23,12 @@ export const SETTING_KEYS = {
   /** Host clock offset, ms, at which a host reads as a warning, and as an error. */
   clockWarnMs: 'clock.warn_ms',
   clockErrorMs: 'clock.error_ms',
+  /** Failed sign-ins in a row that lock an account, and how long it then stays locked. */
+  authMaxFailedLogins: 'auth.max_failed_logins',
+  authLockSecs: 'auth.lock_duration_secs',
+  /** How often a sign-in is checked again, and how long one lasts unused. */
+  authAccessSecs: 'auth.access_ttl_secs',
+  authRefreshSecs: 'auth.refresh_ttl_secs',
 } as const;
 
 export type BatchKind = 'robot' | 'equipment' | 'payload';
@@ -33,6 +42,7 @@ const BATCH_KEY: Record<BatchKind, string> = {
 export interface SettingsLookup {
   /** Key to value; empty until loaded. */
   values: Record<string, unknown>;
+  ranges: SettingRanges;
   loading: boolean;
   error: string | null;
   refresh: () => void;
@@ -48,7 +58,7 @@ export interface SettingsLookup {
  * and on paths with no person (the API) the server applies the same values.
  */
 export function useSettings(): SettingsLookup {
-  const [fetched, setFetched] = useState<{ values: Record<string, unknown>; error: string | null } | null>(null);
+  const [fetched, setFetched] = useState<{ values: Record<string, unknown>; ranges: SettingRanges; error: string | null } | null>(null);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -57,11 +67,15 @@ export function useSettings(): SettingsLookup {
       .get<Setting[]>('/settings')
       .then((rows) => {
         if (cancelled) return;
-        setFetched({ values: Object.fromEntries(rows.map((r) => [r.key, r.value])), error: null });
+        setFetched({
+          values: Object.fromEntries(rows.map((r) => [r.key, r.value])),
+          ranges: Object.fromEntries(rows.flatMap((r) => (r.range ? [[r.key, r.range]] : []))),
+          error: null,
+        });
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setFetched({ values: {}, error: error instanceof Error ? error.message : String(error) });
+        setFetched({ values: {}, ranges: {}, error: error instanceof Error ? error.message : String(error) });
       });
     return () => {
       cancelled = true;
@@ -80,6 +94,7 @@ export function useSettings(): SettingsLookup {
   return useMemo(
     () => ({
       values: fetched?.values ?? {},
+      ranges: fetched?.ranges ?? {},
       loading: fetched === null,
       error: fetched?.error ?? null,
       refresh,

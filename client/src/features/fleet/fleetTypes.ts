@@ -99,52 +99,41 @@ export type TimelineList = components['schemas']['TimelineList'];
 export type TimelineRow = components['schemas']['TimelineRow'];
 
 /**
- * Retention settings: both retention periods plus read-only bounds. See ADR-056.
- *
- * The `GET /config/retention` response; `PUT` returns the same shape.
+ * What each `GET /config/*` of the fleet answers, by the last segment of its path; `PUT` returns the
+ * same shape. A value stands beside its accepted range and default as `min_…`, `max_…`, `default_…`.
  */
-export type RetentionSettings = components['schemas']['RetentionSettings'];
-/** `PUT /config/retention` request body: both retention values, each at least 1. */
-export type RetentionUpdate = components['schemas']['RetentionUpdate'];
-/**
- * How long a robot may stay silent before it reads as offline, with the accepted range.
- *
- * The `GET /config/comms` response; `PUT` returns the same shape.
- */
-export type CommsSettings = components['schemas']['CommsSettings'];
-/** `PUT /config/comms` request body: the new threshold in seconds. */
-export type CommsUpdate = components['schemas']['CommsUpdate'];
-/**
- * How long a robot held for a software update may wait for an outcome before the fleet raises an
- * alarm, with the accepted range. The `GET /config/sw-update` response; `PUT` returns the same
- * shape.
- */
-export type SwUpdateSettings = components['schemas']['SwUpdateSettings'];
-/** `PUT /config/sw-update` request body: the new limit in minutes. */
-export type SwUpdateSettingsUpdate = components['schemas']['SwUpdateSettingsUpdate'];
-/**
- * How long a robot holding a move may make no progress before the fleet raises an alarm, with the
- * accepted range. The `GET /config/drive-stall` response; `PUT` returns the same shape.
- */
-export type DriveStallSettings = components['schemas']['DriveStallSettings'];
-/** `PUT /config/drive-stall` request body: the new limit in seconds. */
-export type DriveStallSettingsUpdate = components['schemas']['DriveStallSettingsUpdate'];
-/**
- * How far a robot's clock may stand from the fleet's, either way, before the fleet warns and before
- * it gives the robot no new work, in ms, with the accepted range. The `GET /config/clock-tolerance`
- * response; `PUT` returns the same shape.
- */
-export type ClockToleranceSettings = components['schemas']['ClockToleranceSettings'];
-/** `PUT /config/clock-tolerance` request body: both thresholds in ms, the warning not past the error. */
-export type ClockToleranceSettingsUpdate = components['schemas']['ClockToleranceSettingsUpdate'];
-/**
- * How the robots fetch a reserved world's layout: how long a swap waits for them to hold it and how
- * many fetch at once, with the accepted ranges. The `GET /config/layout-rollout` response; `PUT`
- * returns the same shape.
- */
-export type LayoutRolloutSettings = components['schemas']['LayoutRolloutSettings'];
-/** `PUT /config/layout-rollout` request body: both values together. */
-export type LayoutRolloutSettingsUpdate = components['schemas']['LayoutRolloutSettingsUpdate'];
+export interface FleetConfig {
+  /** How long the operations history, the rewind recording (ADR-056) and ended orders are kept. */
+  retention: components['schemas']['RetentionSettings'];
+  /** How many live orders the fleet holds before it refuses new ones. */
+  intake: components['schemas']['IntakeSettings'];
+  /** How far a robot may stand from the route network, and be moved before a world swap. */
+  network: components['schemas']['NetworkSettings'];
+  /** How long a silent robot is waited for. */
+  comms: components['schemas']['CommsSettings'];
+  /** How long a robot held for a software update may wait for an outcome. */
+  'sw-update': components['schemas']['SwUpdateSettings'];
+  /** How long a robot holding a move may make no progress. */
+  'drive-stall': components['schemas']['DriveStallSettings'];
+  /** How the robots fetch a reserved world's layout. */
+  'layout-rollout': components['schemas']['LayoutRolloutSettings'];
+  /** How far a robot's clock may stand from the fleet's, either way, in ms. */
+  'clock-tolerance': components['schemas']['ClockToleranceSettings'];
+}
+
+/** The `PUT` body of each part. */
+export interface FleetConfigUpdate {
+  retention: components['schemas']['RetentionUpdate'];
+  intake: components['schemas']['IntakeSettingsUpdate'];
+  network: components['schemas']['NetworkSettingsUpdate'];
+  comms: components['schemas']['CommsUpdate'];
+  'sw-update': components['schemas']['SwUpdateSettingsUpdate'];
+  'drive-stall': components['schemas']['DriveStallSettingsUpdate'];
+  'layout-rollout': components['schemas']['LayoutRolloutSettingsUpdate'];
+  'clock-tolerance': components['schemas']['ClockToleranceSettingsUpdate'];
+}
+
+export type FleetConfigPart = keyof FleetConfig;
 
 /**
  * Robot entity of the fleet slice.

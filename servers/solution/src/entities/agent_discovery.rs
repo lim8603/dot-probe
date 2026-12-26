@@ -22,7 +22,7 @@
 //! in this module avoids the method-call form for that reason.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -61,6 +61,9 @@ const ENV_MDNS: &str = "PROBE_AGENT_DISCOVERY_MDNS";
 const DEFAULT_PORT: u16 = 27411;
 const DEFAULT_TARGETS: &str = "255.255.255.255";
 const DEFAULT_WINDOW_MS: u64 = 700;
+/// Shortest and longest window a request may ask for, in milliseconds. The request stays
+/// open for the whole window.
+const WINDOW_RANGE_MS: std::ops::RangeInclusive<u64> = 100..=30_000;
 /// Same value as the agent's `MAX_DATAGRAM_BYTES`.
 const MAX_DATAGRAM_BYTES: usize = 1200;
 /// How long to wait when asking for the state right after approval. When the agent cannot be
@@ -202,10 +205,13 @@ fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
 /// Scan request. Empty fields fall back to the environment defaults.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct ScanRequest {
-    /// Where to send the query. A broadcast does not cross subnets (ADR-047), so on routed sites
-    /// the operator lists the target subnets here.
+    /// IPv4 addresses to send the query to, each a host or the broadcast address of a subnet.
+    /// Neither a host name nor a subnet in CIDR form is accepted. A broadcast to
+    /// 255.255.255.255 does not cross subnets (ADR-047), so on routed sites the operator lists
+    /// the addresses in the other subnets here.
     pub targets: Option<Vec<String>>,
-    /// Window for collecting answers, in milliseconds.
+    /// Window for collecting answers, in milliseconds, from 100 to 30000. The request stays open
+    /// that long.
     pub window_ms: Option<u64>,
     /// Port the agents listen on for the query. Empty uses the environment default; accepted per
     /// request for sites where the agent had to run on another port.
@@ -240,12 +246,12 @@ fn resolve_targets(req: &ScanRequest) -> ApiResult<Vec<IpAddr>> {
     }
     raw.iter()
         .map(|t| {
-            t.parse::<IpAddr>().map_err(|_| {
+            t.parse::<Ipv4Addr>().map(IpAddr::from).map_err(|_| {
                 ApiError::coded(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     codes::AGENT_SCAN_TARGET_INVALID,
                     [("target", t.clone())],
-                    format!("`{t}` is not an IP address"),
+                    format!("`{t}` is not an IPv4 address"),
                 )
             })
         })
@@ -506,8 +512,9 @@ async fn mark_registered(state: &AppState, found: &mut [AgentCandidate]) -> ApiR
 /// Scans for agents over UDP (and mDNS unless turned off) and replaces the candidate list.
 ///
 /// Answers only the hosts that answered this round, each marked with whether it is already on
-/// the ledger. Requires the Administrator role or above. Returns 422 when a target is not an IP
-/// address and 500 when no discovery target accepted the query.
+/// the ledger. Requires the Administrator role or above. Returns 422 when a target is not an
+/// IPv4 address or the window is out of range, and 500 when no discovery target accepted the
+/// query.
 #[utoipa::path(
     post, path = "/api/v1/agent-discovery/scan", tag = "agent-discovery",
     responses((status = 200, description = "Hosts that answered this round", body = [AgentCandidate]))
@@ -517,6 +524,16 @@ async fn scan(
     Json(req): Json<ScanRequest>,
 ) -> ApiResult<Json<Vec<AgentCandidate>>> {
     let targets = resolve_targets(&req)?;
+    if req
+        .window_ms
+        .is_some_and(|ms| !WINDOW_RANGE_MS.contains(&ms))
+    {
+        return Err(ApiError::Validation(format!(
+            "window_ms must be between {} and {}",
+            WINDOW_RANGE_MS.start(),
+            WINDOW_RANGE_MS.end()
+        )));
+    }
     let window = Duration::from_millis(
         req.window_ms
             .unwrap_or_else(|| env_or(ENV_WINDOW_MS, DEFAULT_WINDOW_MS)),

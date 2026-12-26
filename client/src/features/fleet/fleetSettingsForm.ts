@@ -1,0 +1,324 @@
+import type { FleetConfig, FleetConfigPart, FleetConfigUpdate } from './fleetTypes';
+
+/** Names one field on the screen (`data-settings-field`) and in what was typed. */
+export type FieldKey =
+  | 'hist'
+  | 'rec'
+  | 'orderRetention'
+  | 'maxLiveOrders'
+  | 'takeLimit'
+  | 'fetchesAtOnce'
+  | 'worldSwapPark'
+  | 'offline'
+  | 'danger'
+  | 'restartClaim'
+  | 'newPlaceWait'
+  | 'swUpdate'
+  | 'driveStall'
+  | 'offGraphFactor'
+  | 'offGraphDistance'
+  | 'clockWarn'
+  | 'clockError';
+
+/** One setting of the dialog, and where it stands in the fleet's contract. */
+export interface SettingField {
+  key: FieldKey;
+  /** Its words under `fleetSettings`, where they are not named by the key. */
+  words?: 'history' | 'recording' | 'comms' | 'commsDanger';
+  part: FleetConfigPart;
+  /** The value's name in the part; its bounds and default are named after it. */
+  name: string;
+  unit: 'days' | 'hours' | 'minutes' | 'seconds' | 'ms' | 'robots' | 'orders' | 'times' | 'metres';
+  /** How far one press of a stepper moves the value. */
+  step: number;
+  /** Takes a fraction; the others are whole numbers. */
+  decimal?: boolean;
+  /**
+   * Sent only when changed. The fleet keeps such a value as it is when left out, and a value sent
+   * replaces the one the fleet's host set for good. The others are sent with their part, as the
+   * contract requires them.
+   */
+  onlyChanged?: boolean;
+  /** May be left empty, which is a choice of its own and is sent as `null`. */
+  emptyable?: boolean;
+  /** Making it smaller deletes records the fleet holds, which do not come back. */
+  shrinkDeletes?: boolean;
+  /** Bounds the reply does not carry under the value's own name. */
+  bounds?: (config: HeldConfig) => Bounds;
+}
+
+export interface Bounds {
+  min: number;
+  max: number;
+  def: number;
+}
+
+/** The parts as read. Retention is `null` on a fleet that records nothing. */
+export type HeldConfig = Omit<FleetConfig, 'retention'> & { retention: FleetConfig['retention'] | null };
+
+/** What was typed since the last read or save, by field; a field not in it shows the value in force. */
+export type Typed = Partial<Record<FieldKey, string>>;
+
+/** The parts in the order they are read and saved. */
+export const CONFIG_PARTS: readonly FleetConfigPart[] = [
+  'retention',
+  'intake',
+  'layout-rollout',
+  'comms',
+  'sw-update',
+  'drive-stall',
+  'network',
+  'clock-tolerance',
+];
+
+const clockBounds =
+  (def: 'default_warn_ms' | 'default_error_ms') =>
+  (config: HeldConfig): Bounds => ({
+    min: config['clock-tolerance'].min_ms,
+    max: config['clock-tolerance'].max_ms,
+    def: config['clock-tolerance'][def],
+  });
+
+export type SectionKey = 'records' | 'intake' | 'layoutRollout' | 'alarms' | 'robotClock';
+
+/** The dialog's fields: two columns of sections, each field in the order it is shown. */
+export const SETTING_COLUMNS: readonly (readonly { section: SectionKey; fields: readonly SettingField[] }[])[] = [
+  [
+    {
+      section: 'records',
+      fields: [
+        {
+          key: 'hist',
+          words: 'history',
+          part: 'retention',
+          name: 'ops_history_retention_days',
+          unit: 'days',
+          step: 1,
+          shrinkDeletes: true,
+          bounds: () => ({ min: 1, max: Infinity, def: 30 }),
+        },
+        {
+          key: 'rec',
+          words: 'recording',
+          part: 'retention',
+          name: 'rewind_retention_hours',
+          unit: 'hours',
+          step: 1,
+          shrinkDeletes: true,
+          bounds: () => ({ min: 1, max: Infinity, def: 24 }),
+        },
+        {
+          key: 'orderRetention',
+          part: 'retention',
+          name: 'order_retention_days',
+          unit: 'days',
+          step: 1,
+          onlyChanged: true,
+          shrinkDeletes: true,
+        },
+      ],
+    },
+    {
+      section: 'intake',
+      fields: [
+        { key: 'maxLiveOrders', part: 'intake', name: 'max_live_orders', unit: 'orders', step: 10, emptyable: true },
+      ],
+    },
+    {
+      section: 'layoutRollout',
+      fields: [
+        { key: 'takeLimit', part: 'layout-rollout', name: 'take_limit_s', unit: 'seconds', step: 1 },
+        { key: 'fetchesAtOnce', part: 'layout-rollout', name: 'fetches_at_once', unit: 'robots', step: 1 },
+        {
+          key: 'worldSwapPark',
+          part: 'network',
+          name: 'world_swap_park_limit_m',
+          unit: 'metres',
+          step: 1,
+          decimal: true,
+          onlyChanged: true,
+        },
+      ],
+    },
+  ],
+  [
+    {
+      section: 'alarms',
+      fields: [
+        { key: 'offline', words: 'comms', part: 'comms', name: 'offline_after_secs', unit: 'seconds', step: 1 },
+        {
+          key: 'danger',
+          words: 'commsDanger',
+          part: 'comms',
+          name: 'danger_after_mins',
+          unit: 'minutes',
+          step: 1,
+          onlyChanged: true,
+        },
+        {
+          key: 'restartClaim',
+          part: 'comms',
+          name: 'restart_claim_secs',
+          unit: 'seconds',
+          step: 10,
+          onlyChanged: true,
+        },
+        {
+          key: 'newPlaceWait',
+          part: 'comms',
+          name: 'new_place_wait_secs',
+          unit: 'seconds',
+          step: 10,
+          onlyChanged: true,
+        },
+        { key: 'swUpdate', part: 'sw-update', name: 'timeout_mins', unit: 'minutes', step: 1 },
+        { key: 'driveStall', part: 'drive-stall', name: 'timeout_s', unit: 'seconds', step: 1 },
+        {
+          key: 'offGraphFactor',
+          part: 'network',
+          name: 'off_graph_size_factor',
+          unit: 'times',
+          step: 0.1,
+          decimal: true,
+          onlyChanged: true,
+        },
+        {
+          key: 'offGraphDistance',
+          part: 'network',
+          name: 'off_graph_tolerance_m',
+          unit: 'metres',
+          step: 0.1,
+          decimal: true,
+          onlyChanged: true,
+        },
+      ],
+    },
+    {
+      section: 'robotClock',
+      fields: [
+        {
+          key: 'clockWarn',
+          part: 'clock-tolerance',
+          name: 'warn_ms',
+          unit: 'ms',
+          step: 100,
+          bounds: clockBounds('default_warn_ms'),
+        },
+        {
+          key: 'clockError',
+          part: 'clock-tolerance',
+          name: 'error_ms',
+          unit: 'ms',
+          step: 100,
+          bounds: clockBounds('default_error_ms'),
+        },
+      ],
+    },
+  ],
+];
+
+export const SETTING_FIELDS: readonly SettingField[] = SETTING_COLUMNS.flat().flatMap((s) => s.fields);
+
+function partOf(config: HeldConfig, field: SettingField): Record<string, number | null> | null {
+  return config[field.part] as unknown as Record<string, number | null> | null;
+}
+
+/** The value the fleet goes by now; `null` where it was left empty. */
+export function appliedOf(config: HeldConfig, field: SettingField): number | null {
+  return partOf(config, field)?.[field.name] ?? null;
+}
+
+/** The range the fleet accepts and the value it uses when none was set. */
+export function boundsOf(config: HeldConfig, field: SettingField): Bounds {
+  if (field.bounds) return field.bounds(config);
+  const part = partOf(config, field);
+  const at = (prefix: string) => part?.[`${prefix}_${field.name}`] ?? NaN;
+  return { min: at('min'), max: at('max'), def: at('default') };
+}
+
+/** What the field shows: what was typed, or else the value in force. */
+export function textOf(config: HeldConfig, typed: Typed, field: SettingField): string {
+  const applied = appliedOf(config, field);
+  return typed[field.key] ?? (applied === null ? '' : String(applied));
+}
+
+/** The value typed: `null` = left empty where that is a choice, `NaN` = nothing that can be sent. */
+function valueOf(text: string, field: SettingField): number | null {
+  const trimmed = text.trim();
+  if (trimmed === '') return field.emptyable ? null : NaN;
+  return Number(trimmed);
+}
+
+/** The text after one press of a stepper; an empty field starts from the value it stands for. */
+export function stepped(config: HeldConfig, typed: Typed, field: SettingField, direction: 1 | -1): string {
+  const { min, max, def } = boundsOf(config, field);
+  const typedValue = valueOf(textOf(config, typed, field), field) ?? def;
+  const from = Number.isFinite(typedValue) ? typedValue : 0;
+  // A step of 0.1 must not show the binary remainder of the sum.
+  const next = Math.round((from + direction * field.step) * 1000) / 1000;
+  return String(Math.min(max, Math.max(min, next)));
+}
+
+/** One part to save, its body already in the shape its `PUT` takes. */
+export type PartUpdate = { [P in FleetConfigPart]: { part: P; body: FleetConfigUpdate[P] } }[FleetConfigPart];
+
+export interface SettingsReading {
+  changed: ReadonlySet<FieldKey>;
+  /** Why a field holds the save: outside its range, or a clock warning past the error. */
+  problems: Partial<Record<FieldKey, 'range' | 'order'>>;
+  /** What a save sends, one per part with a change; meant for sending only without `problems`. */
+  updates: PartUpdate[];
+  /** Fields whose new value deletes records, with the value before and after. */
+  deletes: { field: SettingField; from: number; to: number }[];
+}
+
+/**
+ * Reads what was typed against the values in force.
+ *
+ * Only a changed value is judged: the fleet's host may have set one outside the range, which must
+ * not hold the save of another.
+ */
+export function readSettings(config: HeldConfig, typed: Typed): SettingsReading {
+  const changed = new Set<FieldKey>();
+  const problems: SettingsReading['problems'] = {};
+  const deletes: SettingsReading['deletes'] = [];
+  const values = new Map<FieldKey, number | null>();
+  for (const field of SETTING_FIELDS) {
+    if (!partOf(config, field)) continue;
+    const applied = appliedOf(config, field);
+    const value = valueOf(textOf(config, typed, field), field);
+    values.set(field.key, value);
+    if (value === applied) continue;
+    changed.add(field.key);
+    if (value === null) continue;
+    const { min, max } = boundsOf(config, field);
+    if (!(field.decimal ? Number.isFinite(value) : Number.isInteger(value)) || value < min || value > max) {
+      problems[field.key] = 'range';
+    } else if (field.shrinkDeletes && applied !== null && value < applied) {
+      deletes.push({ field, from: applied, to: value });
+    }
+  }
+  // The fleet refuses a warning past the error.
+  if (
+    (changed.has('clockWarn') || changed.has('clockError')) &&
+    !problems.clockWarn &&
+    !problems.clockError &&
+    Number(values.get('clockWarn')) > Number(values.get('clockError'))
+  ) {
+    problems.clockError = 'order';
+  }
+  const updates = CONFIG_PARTS.flatMap((part) => {
+    const fields = SETTING_FIELDS.filter((f) => f.part === part);
+    if (!fields.some((f) => changed.has(f.key))) return [];
+    const sent = fields.filter((f) => !f.onlyChanged || changed.has(f.key));
+    return [{ part, body: Object.fromEntries(sent.map((f) => [f.name, values.get(f.key)])) } as unknown as PartUpdate];
+  });
+  return { changed, problems, updates, deletes };
+}
+
+/** What was typed, without the fields of a part just saved. */
+export function withoutPart(typed: Typed, part: FleetConfigPart): Typed {
+  const next = { ...typed };
+  for (const field of SETTING_FIELDS) if (field.part === part) delete next[field.key];
+  return next;
+}

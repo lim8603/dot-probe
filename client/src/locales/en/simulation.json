@@ -153,7 +153,7 @@
     "jitterInvalid": "Enter a whole number, 0 or more",
     "limit": "Publish limit (orders)",
     "limitNone": "Empty: unlimited",
-    "limitHint": "The reservation stops after this many orders. Saving a reservation or the settings during a run counts every reservation from 0 again.",
+    "limitHint": "The reservation stops after this many orders. Stopping and starting the solution, or Reset, counts from 0 again.",
     "jitter": "Jitter (s)",
     "payload": "Payload type",
     "priority": "Priority",
@@ -176,7 +176,7 @@
     "cancelRateHint": "This share of the published orders is cancelled, as if the upstream withdrew them. Some are cancelled before assignment and some after.",
     "cancelRateInvalid": "0 – 100",
     "seed": "Random seed",
-    "seedHint": "Where the random numbers behind the jitter start. The same seed and reservations publish at the same intervals.",
+    "seedHint": "Where the random numbers behind the jitter and the canceled orders start. The same seed and reservations publish at the same intervals and cancel the same orders.",
     "seedInvalid": "Enter a whole number, 0 or more",
     "noJob": "Add a reservation first"
   },

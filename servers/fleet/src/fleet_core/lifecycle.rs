@@ -48,8 +48,8 @@ impl FleetCore {
             laden,
             confirmed_empty,
             fleet_state,
-            // The runtime's to apply: it holds the live window.
-            restart_claim_secs: _,
+            // The runtime's to apply: it holds the live settings.
+            settings: _,
         } = snapshot;
         self.note_ended_tasks(ended_tasks);
         self.restore_payload_memory(laden, confirmed_empty);

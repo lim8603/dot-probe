@@ -1278,7 +1278,7 @@ const REFUSAL_RETRY_MAX_MS: u64 = 30_000;
 /// A guard, not a capacity plan: too low and it refuses ordinary load, too high
 /// and it is not a guard at all. The point of the limit is that the upstream
 /// *hears* about a diverging queue instead of the backlog growing silently. It is
-/// a per-core setting (`FLEET_MAX_LIVE_ORDERS`) because a fixed value that suits a
+/// a site's setting ([`crate::intake_config`]) because a fixed value that suits a
 /// small fleet is a guard smaller than a large fleet it guards. See ADR-043.
 pub const DEFAULT_MAX_LIVE_ORDERS: usize = 200;
 

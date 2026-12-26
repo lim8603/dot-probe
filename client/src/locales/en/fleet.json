@@ -1349,7 +1349,7 @@
     "readFailed": "Could not read the fleet settings: {{detail}}",
     "noSession": "There is no sign-in for the fleet — sign in again.",
     "loading": "Loading…",
-    "scope": "Per-control-view setting. You are editing the control server behind “{{solution}}”.",
+    "scope": "Fleet of “{{solution}}”",
     "scopeFallback": "current control view",
     "history": {
       "label": "Operations history retention",
@@ -1364,57 +1364,78 @@
     "comms": {
       "label": "Offline threshold",
       "note": "A robot with no report for this long turns Offline and raises an alarm. Its work waits until it is back",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} s · {{min}}–{{max}} s"
     },
     "commsDanger": {
       "label": "Lost while holding work",
       "note": "A robot holding work (a task, a move, a cleared stretch of path) that stays silent past this raises its comms alarm to Danger. The fleet does not hand that work or ground to another robot and waits for a person to decide",
-      "range": "Default {{default}} min · {{min}}–{{max}} min",
-      "invalid": "Must be a whole number from {{min}} to {{max}}."
+      "range": "Default {{default}} min · {{min}}–{{max}} min"
     },
     "restartClaim": {
       "label": "Wait for robots after a restart",
       "note": "After the fleet restarts, it waits this long for a robot that has not reported yet. Past it, the work that robot held fails or is held for a person to check. It has no effect otherwise. Once saved, it also applies to robots being waited for now",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} s · {{min}} s to {{max}} s"
     },
     "swUpdate": {
       "label": "Software update time limit",
       "note": "A robot held at its service point for a software update raises an alarm when no outcome comes within this time. It keeps waiting there for a person",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} min · {{min}}–{{max}} min"
     },
     "driveStall": {
       "label": "Drive stall limit",
       "note": "Raises an alarm when a robot holding a move has not moved for this long, traffic waits included. Not counted while it works at a place, or while a fault or an alarm that refuses work stands",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} s · {{min}}–{{max}} s"
     },
     "clockWarn": {
       "label": "Clock offset warning",
       "note": "Past this offset between a robot's clock and the fleet's, the fleet raises an alarm and keeps giving it work. The fleet's reading includes the frame's travel time",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} ms · {{min}} ms to {{max}} ms"
     },
     "clockError": {
       "label": "Clock offset intake stop",
       "note": "Past this offset for three minutes on end, the fleet gives the robot no new work. It may not be below the warning",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} ms · {{min}} ms to {{max}} ms",
       "order": "Must be at least the warning, {{warn}} ms."
     },
     "takeLimit": {
       "label": "Layout fetch wait",
       "note": "How long a swap to a new layout waits for the connected robots to hold it. A robot still without it then raises a warning and takes no new work until it holds it",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} s · {{min}}–{{max}} s"
     },
     "fetchesAtOnce": {
       "label": "Robots fetching at once",
       "note": "How many robots fetch the new layout at a time. Lower it when the wireless network is busy; raise it when many robots make the swap slow",
-      "invalid": "Must be a whole number from {{min}} to {{max}}.",
       "range": "Default {{default}} · {{min}}–{{max}}"
+    },
+    "orderRetention": {
+      "label": "Ended order retention",
+      "note": "How long the fleet keeps orders that have ended. Older ones are deleted every hour",
+      "range": "Default {{default}} days · {{min}} to {{max}} days"
+    },
+    "maxLiveOrders": {
+      "label": "Orders held at once",
+      "note": "With this many orders not ended yet, the fleet refuses new ones. Orders it holds stay. Left empty, it is twice the number of robots, at least 200",
+      "range": "Automatic now {{default}} · {{min}} to {{max}}"
+    },
+    "worldSwapPark": {
+      "label": "Robot move before a swap",
+      "note": "How far an idle robot may be moved onto the new layout's routes before the swap. A robot farther away stays, and the swap goes on",
+      "range": "Default {{default}} m · {{min}} m to {{max}} m"
+    },
+    "newPlaceWait": {
+      "label": "Wait at an unknown place",
+      "note": "When a robot turns up at a place the fleet did not know it at, the fleet listens this long before it believes it, and gives it no new work meanwhile. Once saved, it also applies to robots being waited for now",
+      "range": "Default {{default}} s · {{min}} s to {{max}} s"
+    },
+    "offGraphFactor": {
+      "label": "Off-route distance",
+      "note": "Farther than this from the routes, a robot raises an alarm and is given no work. Times the robot's longer side",
+      "range": "Default {{default}}× · {{min}}× to {{max}}×"
+    },
+    "offGraphDistance": {
+      "label": "Off-route (size unknown)",
+      "note": "The off-route distance of a robot whose model has no size",
+      "range": "Default {{default}} m · {{min}} m to {{max}} m"
     },
     "unit": {
       "days": "days",
@@ -1422,11 +1443,23 @@
       "seconds": "s",
       "minutes": "min",
       "robots": "robots",
-      "ms": "ms"
+      "ms": "ms",
+      "orders": "orders",
+      "times": "×",
+      "metres": "m"
     },
     "decrease": "Decrease {{name}} by {{step}}",
     "increase": "Increase {{name}} by {{step}}",
     "invalid": "Must be a whole number of 1 or more.",
+    "invalidRange": "Must be a whole number from {{min}} to {{max}}.",
+    "invalidNumber": "Must be a number from {{min}} to {{max}}.",
+    "auto": "Auto {{value}}",
+    "shrink": {
+      "title": "Delete older records",
+      "body": "Records older than the shorter period are deleted and cannot be brought back.",
+      "change": "{{from}} {{unit}} → {{to}} {{unit}}",
+      "save": "Delete and save"
+    },
     "boundary": {
       "label": "“Today” boundary",
       "value": "Daily 00:00 · server TZ {{offset}}",
@@ -1441,6 +1474,7 @@
     "save": "Save",
     "section": {
       "records": "Recordings",
+      "intake": "Order intake",
       "alarms": "Alarm limits",
       "layoutRollout": "Layout swap",
       "robotClock": "Robot clock"

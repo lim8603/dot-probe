@@ -22,12 +22,14 @@
 
 use axum::Router;
 use axum::http::StatusCode;
+use probe_auth::TokenVerifier;
+use probe_solution_server::config::AuthConfig;
 use probe_solution_server::connect_and_migrate;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
-use common::router;
+use common::{Fixture, router};
 
 /// Send a request, optionally with a Bearer token; returns (status, json body).
 /// (Auth tests exercise both authenticated and anonymous sides, so the token
@@ -770,4 +772,167 @@ async fn a_user_keeps_the_language_they_chose() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// What a setting's row reads as: its value, and whether anyone saved it.
+async fn setting(app: &Router, token: &str, key: &str) -> (Value, bool) {
+    let uri = format!("/api/v1/settings/{key}");
+    let (status, body) = send(app, "GET", &uri, None, Some(token)).await;
+    assert_eq!(status, StatusCode::OK, "{key}: {body}");
+    (body["value"].clone(), !body["updated_at"].is_null())
+}
+
+/// Saves `value` under `key` as `token`'s holder; returns the status.
+async fn set(app: &Router, token: &str, key: &str, value: Value) -> StatusCode {
+    let uri = format!("/api/v1/settings/{key}");
+    let body = json!({ "value": value });
+    send(app, "PUT", &uri, Some(body), Some(token)).await.0
+}
+
+async fn login(app: &Router, username: &str, password: &str) -> (StatusCode, Value) {
+    let body = json!({ "username": username, "password": password });
+    send(app, "POST", "/api/v1/auth/login", Some(body), None).await
+}
+
+/// How long the token in `field` of a sign-in's answer lasts, in seconds.
+fn lifetime(tokens: &Value, field: &str) -> i64 {
+    let secret = AuthConfig::for_tests().secret;
+    let claims = TokenVerifier::from_secret(&secret)
+        .requiring_iat()
+        .decode(tokens[field].as_str().expect("a token"))
+        .expect("a valid token");
+    claims.exp - claims.iat
+}
+
+/// Sign-in settings a host gave its server, some outside the console's ranges.
+fn host_sign_in() -> AuthConfig {
+    AuthConfig {
+        max_failed_logins: 4,
+        lock_duration_secs: 30,
+        access_ttl_secs: 7_000,
+        refresh_ttl_secs: 9_000,
+        ..AuthConfig::for_tests()
+    }
+}
+
+/// Sign-in settings nobody saved are listed as the host gave them, with the range
+/// a saved one must keep to.
+#[tokio::test]
+async fn unsaved_sign_in_settings_read_as_the_hosts() {
+    let Some((Fixture { pool, .. }, _db)) = common::scratch_fixture().await else {
+        return;
+    };
+    let app = common::router_with_auth(pool.clone(), host_sign_in());
+    let admin = common::auth_token().await;
+    let (_, all) = send(&app, "GET", "/api/v1/settings", None, Some(&admin)).await;
+    let listed = |key: &str| {
+        let rows = all.as_array().expect("a list");
+        rows.iter().find(|s| s["key"] == key).cloned()
+    };
+    for (key, value, range) in [
+        ("auth.max_failed_logins", 4, (3, 20, 5)),
+        ("auth.lock_duration_secs", 30, (60, 86_400, 900)),
+        ("auth.access_ttl_secs", 7_000, (300, 3_600, 900)),
+        ("auth.refresh_ttl_secs", 9_000, (7_200, 2_592_000, 604_800)),
+    ] {
+        let row = listed(key).unwrap_or_else(|| panic!("{key} is not listed"));
+        let (min, max, default) = range;
+        assert_eq!(row["value"], value, "{row}");
+        assert_eq!(row["updated_at"], Value::Null, "{row}");
+        assert_eq!(
+            row["range"],
+            json!({ "min": min, "max": max, "default": default }),
+            "{row}"
+        );
+        for refused in [min - 1, max + 1, 0] {
+            let status = set(&app, &admin, key, json!(refused)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{key} {refused}");
+        }
+    }
+    assert_eq!(
+        listed("clock.warn_ms").expect("seeded")["range"],
+        Value::Null
+    );
+    pool.close().await;
+}
+
+/// A sign-in setting an administrator saves stands over the host's from the next
+/// sign-in and after a restart. A shorter lifetime leaves the tokens already
+/// issued as they are, so whoever saves it is not signed out by it.
+#[tokio::test]
+async fn saved_sign_in_settings_stand_over_the_hosts() {
+    let Some((Fixture { pool, .. }, _db)) = common::scratch_fixture().await else {
+        return;
+    };
+    let app = common::router_with_auth(pool.clone(), host_sign_in());
+    let admin = common::auth_token().await;
+    let (first, second) = (common::name("first"), common::name("second"));
+    create_user(&app, &first, "right-pw", "Manager").await;
+    create_user(&app, &second, "right-pw", "Manager").await;
+    let (_, before) = login(&app, &first, "right-pw").await;
+    assert_eq!(before["expires_in"], 7_000);
+    assert_eq!(lifetime(&before, "refresh_token"), 9_000);
+    let manager = before["access_token"].as_str().expect("a token");
+    let status = set(&app, manager, "auth.max_failed_logins", json!(3)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    for (key, value) in [
+        ("auth.max_failed_logins", 3),
+        ("auth.lock_duration_secs", 600),
+        ("auth.access_ttl_secs", 300),
+        ("auth.refresh_ttl_secs", 7_200),
+    ] {
+        let status = set(&app, &admin, key, json!(value)).await;
+        assert_eq!(status, StatusCode::OK, "{key}");
+    }
+    let (_, after) = login(&app, &first, "right-pw").await;
+    assert_eq!(after["expires_in"], 300);
+    assert_eq!(lifetime(&after, "access_token"), 300);
+    assert_eq!(lifetime(&after, "fleet_token"), 300);
+    assert_eq!(lifetime(&after, "refresh_token"), 7_200);
+    let (status, _) = send(&app, "GET", "/api/v1/auth/me", None, Some(manager)).await;
+    assert_eq!(status, StatusCode::OK, "an earlier token stays good");
+    let body = json!({ "refresh_token": before["refresh_token"] });
+    let (status, renewed) = send(&app, "POST", "/api/v1/auth/refresh", Some(body), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lifetime(&renewed, "refresh_token"), 7_200);
+
+    let restarted = common::router_with_auth(pool.clone(), host_sign_in());
+    assert_eq!(
+        setting(&restarted, &admin, "auth.max_failed_logins").await,
+        (json!(3), true)
+    );
+    for expected in [
+        StatusCode::UNAUTHORIZED,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::LOCKED,
+    ] {
+        assert_eq!(login(&restarted, &first, "nope").await.0, expected);
+    }
+    let left: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM locked_until - now())::float8 FROM users WHERE username = $1",
+    )
+    .bind(&first)
+    .fetch_one(&pool)
+    .await
+    .expect("locked");
+    assert!((500.0..=600.0).contains(&left), "locked for {left} s");
+
+    // Rows no save could have written: the host's hold, and the lock with them.
+    sqlx::query(
+        "UPDATE solution_settings SET value = '0' \
+          WHERE key IN ('auth.max_failed_logins', 'auth.lock_duration_secs')",
+    )
+    .execute(&pool)
+    .await
+    .expect("write by hand");
+    for expected in [
+        StatusCode::UNAUTHORIZED,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::LOCKED,
+    ] {
+        assert_eq!(login(&restarted, &second, "nope").await.0, expected);
+    }
+    pool.close().await;
 }
