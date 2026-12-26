@@ -3843,6 +3843,7 @@
       "already_this_model": "The unit already points at this model",
       "kind_mismatch": "A swap keeps the kind — \"{{name}}\" is of another kind",
       "updates_unfinished": "This robot has {{count}} unfinished software update(s) — finish them in the update history first",
+      "assigned": "The robot is assigned in {{count}} live or running solution(s) ({{names}}) — once it is off the floor, take it out of the live solution's robot assignments first",
       "counters_refused": "The robot refused the request: {{reason}}"
     },
     "sw_package": {

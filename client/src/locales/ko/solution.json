@@ -3843,6 +3843,7 @@
       "already_this_model": "이 로봇은 이미 그 모델입니다",
       "kind_mismatch": "모델 교체는 같은 종류 안에서만 됩니다 — 「{{name}}」은(는) 다른 종류입니다",
       "updates_unfinished": "이 로봇에 끝나지 않은 소프트웨어 업데이트가 {{count}}건 있습니다 — 업데이트 기록에서 먼저 끝내세요",
+      "assigned": "라이브이거나 실행 중인 솔루션 {{count}}곳에 배정된 로봇입니다({{names}}) — 로봇을 현장에서 치운 뒤, 라이브 솔루션의 로봇 배정에서 먼저 빼십시오",
       "counters_refused": "로봇이 요청을 거절했습니다: {{reason}}"
     },
     "sw_package": {

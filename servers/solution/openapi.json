@@ -3091,6 +3091,7 @@
           "robot_instance.already_this_model",
           "robot_instance.kind_mismatch",
           "robot_instance.updates_unfinished",
+          "robot_instance.assigned",
           "robot_instance.counters_refused",
           "robot_model.body_mass_not_positive",
           "robot_model.slot_payloads_missing",

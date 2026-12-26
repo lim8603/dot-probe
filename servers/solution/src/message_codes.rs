@@ -204,6 +204,9 @@ pub const PAYLOAD_DECLARED_BY_SOLUTIONS: &str = "payload.declared_by_solutions";
 pub const ROBOT_INSTANCE_ALREADY_THIS_MODEL: &str = "robot_instance.already_this_model";
 pub const ROBOT_INSTANCE_KIND_MISMATCH: &str = "robot_instance.kind_mismatch";
 pub const ROBOT_INSTANCE_UPDATES_UNFINISHED: &str = "robot_instance.updates_unfinished";
+/// A live or running solution's robot assignments name the robot. Params: `count`,
+/// `names`.
+pub const ROBOT_INSTANCE_ASSIGNED: &str = "robot_instance.assigned";
 pub const ROBOT_INSTANCE_COUNTERS_REFUSED: &str = "robot_instance.counters_refused";
 pub const ROBOT_MODEL_BODY_MASS_NOT_POSITIVE: &str = "robot_model.body_mass_not_positive";
 pub const ROBOT_MODEL_SLOT_PAYLOADS_MISSING: &str = "robot_model.slot_payloads_missing";
@@ -477,6 +480,7 @@ pub const ERRORS: &[&str] = &[
     ROBOT_INSTANCE_ALREADY_THIS_MODEL,
     ROBOT_INSTANCE_KIND_MISMATCH,
     ROBOT_INSTANCE_UPDATES_UNFINISHED,
+    ROBOT_INSTANCE_ASSIGNED,
     ROBOT_INSTANCE_COUNTERS_REFUSED,
     ROBOT_MODEL_BODY_MASS_NOT_POSITIVE,
     ROBOT_MODEL_SLOT_PAYLOADS_MISSING,

@@ -3843,6 +3843,7 @@
       "already_this_model": "该机器人已是此型号",
       "kind_mismatch": "更换型号只能在同一种类内进行——“{{name}}”属于其他种类",
       "updates_unfinished": "该机器人有 {{count}} 个未完成的软件更新——请先在更新记录中处理",
+      "assigned": "该机器人已分配在 {{count}} 个上线或运行中的解决方案中（{{names}}）——请先将机器人移出现场，再从上线解决方案的机器人分配中移除",
       "counters_refused": "机器人拒绝了请求：{{reason}}"
     },
     "sw_package": {
