@@ -7533,10 +7533,10 @@ async fn config_retention_put_handler(
             Ok(kept) => kept,
             Err(refused) => return refused,
         };
-    let order_retention_days = update.order_retention_days.or(kept.map_or_else(
-        || state.run.order_retention.saved_days(),
-        |kept| kept.order_retention_days,
-    ));
+    let orders = &state.run.order_retention;
+    let order_retention_days = update
+        .order_retention_days
+        .or(kept.map_or_else(|| orders.saved_days(), |kept| kept.order_retention_days));
     match retention.set(
         update.ops_history_retention_days,
         update.rewind_retention_hours,
@@ -7559,14 +7559,8 @@ async fn config_retention_put_handler(
                     );
                 }
             }
-            state.run.order_retention.apply_saved(order_retention_days);
-            with_cors(
-                axum::Json(retention_settings_body(
-                    &retention,
-                    &state.run.order_retention,
-                ))
-                .into_response(),
-            )
+            orders.apply_saved(order_retention_days);
+            with_cors(axum::Json(retention_settings_body(&retention, orders)).into_response())
         }
         Err(crate::retention_config::RetentionError::Invalid(msg)) => {
             refuse(StatusCode::BAD_REQUEST, ErrorBody::new(msg))
