@@ -238,6 +238,8 @@ message RobotConfig {
   string manufacturer = 3;
   repeated string capabilities = 4;
   map<string, string> capability_params = 5;
+  // 6 – 16 = 크기 · 이탈 한도 · 적재 · 주행(정본 = fleet.proto)
+  RobotModelSettings settings = 17; // 로봇 모델이 정한 나머지 설정(§4.9) · 틀린 값은 그 묶음만 빠지고 명단은 받는다
 }
 
 // Work Instruction Pack (Fleet ↔ Solution · 초안 — 구현 없음, §3.3.1)
@@ -571,7 +573,7 @@ enum OrderState {
 | `stateRequest` | 2 초 동안 `state` 가 없을 때. 로봇의 `minimumStateInterval` 보다 자주 청하지 않는다 |
 | `factsheetRequest` | factsheet 가 없을 때 |
 | `clearInstantActions` | 로봇의 즉시 동작 목록에서 끝난 것을 지울 때 |
-| `initializePosition` | 사람이 콘솔에서 로봇의 자리를 찍었을 때(§4.9). factsheet 의 `INSTANT` 동작에 있는 로봇에만 보낸다 |
+| `initializePosition` | 사람이 콘솔에서 로봇의 자리를 찍었을 때(§4.10). factsheet 의 `INSTANT` 동작에 있는 로봇에만 보낸다 |
 
 표준의 다른 즉시 동작(로그 · 종료 · 인증서 교체 · 지도 받기와 켜기)은 보내지 않는다.
 
@@ -619,7 +621,7 @@ enum OrderState {
 | `Interrupt::CancelTask` | `cancelOrder` · 충전이면 `stopCharging` | 10 초 안에 끝나지 않으면 알람 |
 | `Interrupt::Pause` · `Resume` | `startPause` · `stopPause` | 사람이 건 정지는 풀지 않는다 |
 | `Interrupt::EmergencyStop` | `startPause` | 표준에는 관제가 거는 비상정지가 없다. 화면과 알람은 「일시 정지로 세움」이라고 말하고, 해제는 로봇에서 사람이 한다 |
-| `FleetInterfacePort::send_pose` | `initializePosition` | §4.9 |
+| `FleetInterfacePort::send_pose` | `initializePosition` | §4.10 |
 | `Interrupt::SpeedCap` | 없음 | 받지 않는 로봇이라고 알린다. 링크의 속도 제한은 엣지의 `maximumSpeed` 로 나간다 |
 | 로봇의 인계(`RobotAnnounce`) | `connection` + `factsheet` | 관제의 인계는 어댑터가 대신 받는다 |
 | `RobotStateUpdated` · `RobotTaskEvent` | `state` | §4.4.3 |
@@ -658,6 +660,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `state` | 로봇 → 관제 | 예 | `RobotState.layout_active`(18) · `layout_ready`(19) |
 | `cmd` | 관제 → 로봇 | — | `DispatchRequest.route`(10) · `layout`(11) |
 | `ack` | 로봇 → 관제 | — | `DispatchAck.reason = "layout_mismatch"` |
+| `settings` | 로봇 → 관제 | 예 | 없음 — 로봇 설정의 보고(§4.9) |
 
 `init` · `sync` 를 retained 로 두지 않는 이유 = 로봇은 연결마다 알리고 관제는 알림마다 인계 전체로 답하므로, 돌아온 로봇은 그때의 최신 인계를 받는다(ADR-087 D3 초안의 「retained 알림 토픽」은 ADR-088 의 인계로 대체됐다).
 
@@ -674,7 +677,7 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | `RobotState.awaits_route`(41) | 작업은 쥐고 있으나 그 길 위에 서 있지 않다: 사람이 옮겼다. 서서 새 길을 기다린다. 길 위인지는 로봇만 판정하고, 관제는 로봇이 자동일 때만 이 말을 듣고 작업을 거두어 같은 로봇에 선 자리에서 다시 내보낸다. 새 길을 받거나 제자리로 돌아오거나 작업이 끝나면 거짓. 알람이 아니다. **없음 = 말하지 않는 로봇**(전과 같이 다룬다). ADR-018 #645 |
 | `DispatchRequest.route`(10) | 관제가 허락한 경로의 노드 id 목록. 좌표는 싣지 않는다 — 좌표의 원천은 로봇이 켠 레이아웃 하나다. 주행하지 않는 태스크는 빈 목록 |
 | `DispatchRequest.layout`(11) | 그 경로를 짠 레이아웃 `LayoutRef {map, hash}`. 없음 = 레이아웃을 이름 짓지 않는 관제 |
-| `DispatchAck.reason` | `"layout_mismatch"` = 켠 레이아웃과 참조가 다름 · 경로의 노드가 레이아웃에 없음 · 경로가 있는데 참조가 없음. `"no_handover"` = 이 부팅의 인계를 아직 받지 않음 |
+| `DispatchAck.reason` | `"layout_mismatch"` = 켠 레이아웃과 참조가 다름 · 경로의 노드가 레이아웃에 없음 · 경로가 있는데 참조가 없음. `"no_handover"` = 이 부팅의 인계를 아직 받지 않음. `"drive_settings_refused"` = 마지막에 받은 주행 설정을 받을 수 없음(§4.9) |
 
 **로봇의 켜기 · 보고**(로봇 서버 `servers/robot/src/layout_store.rs` · `fleet_link.rs`)
 
@@ -746,7 +749,31 @@ conduit 은 VDA5050 이 아닌 Probe 의 공개 로봇 채널(L0)이다. **정�
 | 계약 7 로봇 + 옛 관제(받는 범위 `2..=6`) | 계약 밖이라 일을 받지 않는다(`contract_unsupported`) |
 | VDA5050 로봇 | 보내지 않는다(§4.5). 링크의 속도 제한만 엣지 `maximumSpeed` 로 나간다 |
 
-### 4.9 초기 위치 보내기 (ADR-011)
+### 4.9 conduit — 로봇 설정 (ADR-088 Amendment 2026-12-26 · TASK-272)
+
+관제가 로봇 모델의 기준정보에서 로봇에 넘기는 값이다. 정본은 `conduit.proto` · 한계와 겹침 검사 = `ports/probe-fleet-interface/src/robot_settings.rs`(솔루션 · 관제 · 로봇이 같은 함수를 쓴다).
+
+| 메시지 · 칸 | 뜻 |
+|-------------|-----|
+| `RobotSettings` 1 · 2 | 이탈 한도 · 주행(ADR-099). 모든 로봇에 보낸다 |
+| `RobotSettings` 3 – 13 | 출발 경고 · 켤 때 · 충전 뒤 점검 · 도킹 · 포크 · 패널 · 배터리 온도 · 알람 · 장치가 달린 쪽 · 제동 · 정밀 접근. **`settings.model` 을 말한 로봇에만** 보낸다. 14 = 배터리 잔량 기준에 비워 둠 |
+| 묶음 없음 · 묶음 안의 칸 없음 | 관제가 정하지 않음 = 로봇은 자기 파일의 값으로 돈다. 배터리 온도 넷과 도킹 둘은 함께만 보낸다 |
+| `InitRobot.robot_settings_hash`(14) · `SyncRobot.hash` | 관제가 셈한 설정의 해시. 로봇은 `RobotState.robot_settings_hash`(23)에 **받은 그대로** 되말한다 = 「받아서 읽었다」. 비어 있으면(옛 관제) 로봇이 스스로 셈한다 |
+| `RobotAnnounce.software_features` 의 `settings.model` | 이 로봇의 SW 는 3 – 13 을 듣고 보고한다 |
+| `RobotSettingsReport`(토픽 `settings` · 보관) | `boot_id` · `hash`(어느 설정에 대한 답인지) · `in_force`(지금 도는 값 · 파일의 값 포함 · 없음 = 말하지 않음) · `refused[]` · `waiting[]`(서면 · 다시 켜면). 연결마다, 그리고 바뀔 때 |
+| `SettingRefused {path, reason}` | `path` = `after_charge.contactor` · `alarms.<코드>.grade` · 묶음 이름. `reason` = `not_fitted` · `out_of_range` · `conflicts` · `stop_lowered` · `safety_bound` · `unknown_alarm` · `unsupported` |
+
+- **거절은 묶음마다**다. 받을 수 없는 묶음만 빠지고 나머지와 인계는 받는다. 주행(2)도 한 묶음이되, **거절한 동안 로봇은 새 일을 받지 않는다**(`drive_settings_refused` · 하던 일은 앞서 받은 값으로 마침): 현장의 속도와 짐마다의 한계는 로봇의 파일에 없다. 알람은 코드 하나가 묶음 하나다.
+- 관제가 명단을 받을 때도 같다: 틀린 묶음은 로봇에 보내지 않고 아래 알람에 함께 싣는다.
+- **관제 알람**(둘 다 Caution · 일은 계속 줌) — `robot_settings_refused`(값 `path` · `reason` · 까닭이 여럿이면 `several` 이고 까닭은 `path` 의 괄호 안) · `robot_settings_unsupported`(값 `path`). 지금 설정에 대한 답에 거절이 없거나 로봇이 듣는 판으로 올라오면 내려간다.
+
+| 조합 | 동작 |
+|------|------|
+| `settings.model` 을 말하지 않는 로봇 + 새 관제 | 1 · 2 만 남긴 설정과 그것의 해시를 보낸다. 모델에 3 – 13 이 있으면 `robot_settings_unsupported` |
+| 새 로봇 + 옛 관제 | 새 칸이 오지 않음 = 파일의 값. 해시는 로봇이 셈하고, 새 칸이 없는 설정의 글자는 전과 같다 |
+| VDA5050 로봇 | 자리가 없다. 해시를 말하지 않으므로 보내지 않고 알람도 없다 |
+
+### 4.10 초기 위치 보내기 (ADR-011)
 
 사람이 콘솔에서 찍은 자리를 관제가 로봇에 전한다. **받을지는 로봇이 정한다.** 「받음」은 자리를 찾았다는 뜻이 아니다: 찾았는지는 `localized` 가 말한다. 콘솔 쪽 = §5.3.6 · 정한 까닭 = [S0 계약](design_notes/TASK-268_271_S0_contract.md) §1.
 

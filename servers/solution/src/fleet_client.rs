@@ -284,6 +284,7 @@ pub async fn own_roster(
                     field_front_margin_mm: row
                         .field_front_margin_mm
                         .and_then(|mm| u32::try_from(mm).ok()),
+                    settings: None,
                 }
             })
             .collect(),

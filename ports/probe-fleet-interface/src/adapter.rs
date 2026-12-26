@@ -7,6 +7,7 @@ use crate::counters::{CountersAnswer, CountersCommand, RobotCounters};
 use crate::error::AdapterError;
 use crate::handover::{InitRobot, RobotAnnounce, SyncRobot};
 use crate::pose::{PoseAnswer, PoseGiven, PoseReceipt, PoseRefusal, PoseRefused};
+use crate::robot_settings::RobotSettingsReport;
 use crate::state::{RobotStateUpdated, RobotTaskEvent};
 use crate::types::{AdapterAck, Capabilities, Interrupt, TaskSpec};
 
@@ -277,6 +278,19 @@ pub trait FleetInterfacePort: Send + Sync {
     /// [`subscribe_state`](Self::subscribe_state): a second call that would hand
     /// out another receiver must panic.
     fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
+        None
+    }
+
+    /// Take the receiver of the robot's reports on the settings it was handed: one
+    /// whenever it connects and each time it changes (ADR-088). `None` for a robot
+    /// that does not report on them.
+    ///
+    /// # Panics
+    ///
+    /// Same exactly-once contract as
+    /// [`subscribe_state`](Self::subscribe_state): a second call that would hand
+    /// out another receiver must panic.
+    fn subscribe_settings(&self) -> Option<mpsc::Receiver<RobotSettingsReport>> {
         None
     }
 

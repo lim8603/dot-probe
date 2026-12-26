@@ -3437,13 +3437,17 @@ fn roster_from_configs(
         let longer_mm = config.width_mm.max(config.depth_mm);
         let drive = model_drive(&config)?;
         let body = footprint(&config);
+        let deviation = deviation_limits(config.path_deviation_mm, config.heading_deviation_deg);
+        let settings =
+            crate::robot_settings::declared_from_wire(config.settings.as_ref(), deviation);
         roster.push(crate::runtime::RobotDeclaration {
             serial_number: config.serial_number,
             robot_id,
             capabilities,
             longer_side_m: (longer_mm > 0).then(|| f64::from(longer_mm) / 1000.0),
-            deviation: deviation_limits(config.path_deviation_mm, config.heading_deviation_deg),
+            deviation,
             drive,
+            settings,
             model_id: (!config.model_id.is_empty()).then_some(config.model_id),
             footprint: body,
         });
@@ -8585,6 +8589,47 @@ mod tests {
         );
     }
 
+    /// A model's setting outside its limits leaves its group out of the declaration and
+    /// is named; the robot keeps the others, and the rest of the roster stands.
+    #[test]
+    fn a_models_wrong_setting_costs_its_group_and_not_the_roster() {
+        use probe_proto::fleet::{PanelSettings, RobotModelSettings, StartWarningSettings};
+
+        let config = |warning_ms| RobotConfig {
+            robot_id: uuid::Uuid::new_v4().to_string(),
+            serial_number: uuid::Uuid::new_v4().to_string(),
+            settings: Some(RobotModelSettings {
+                start_warning: Some(StartWarningSettings {
+                    standstill_ms: None,
+                    warning_ms: Some(warning_ms),
+                }),
+                panel: Some(PanelSettings {
+                    long_press_ms: Some(10_000),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let declared: Vec<_> = roster_from_configs(vec![config(0), config(2_000)])
+            .expect("the roster stands")
+            .into_iter()
+            .map(|d| (d.settings.settings.groups(), d.settings.refused))
+            .collect();
+        assert_eq!(
+            declared,
+            [
+                (
+                    vec!["panel"],
+                    vec![probe_fleet_interface::SettingRefused::new(
+                        "start_warning.warning_ms",
+                        "out_of_range"
+                    )]
+                ),
+                (vec!["start_warning", "panel"], Vec::new()),
+            ]
+        );
+    }
+
     /// The declaration carries the model's body, its depth along the heading,
     /// with its field margins: the default side margin when the Solution sends
     /// none, and the side margin for a front margin it does not send; a model
@@ -9445,6 +9490,7 @@ mod tests {
                     longer_side_m: None,
                     deviation: None,
                     drive: crate::drive_settings::ModelDrive::default(),
+                    settings: crate::robot_settings::DeclaredSettings::default(),
                     model_id: None,
                     footprint: None,
                 }],

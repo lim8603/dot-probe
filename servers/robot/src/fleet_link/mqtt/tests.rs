@@ -774,6 +774,7 @@ fn a_layout_the_handover_names_is_fetched_from_the_fleet_and_driven_on() {
             layout_generation: 0,
             robot_settings: None,
             robot_settings_generation: 0,
+            robot_settings_hash: String::new(),
         })
         .unwrap();
     let planned = LayoutRef {
@@ -861,7 +862,7 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
         .unwrap()
         .recv_timeout(Duration::from_secs(10))
         .expect("the robot's announcement");
-    let drive: probe_fleet_interface::DriveSettings = serde_json::from_value(serde_json::json!({
+    let settings = serde_json::from_value(serde_json::json!({ "drive": {
         "tuned": {},
         "loads": [{
             "payload": "glass",
@@ -872,7 +873,7 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
             "weight_kg": 0.0,
             "pinned": { "limits": { "speed_mps": 1.0 } }
         }]
-    }))
+    }}))
     .unwrap();
     fleet
         .init(&InitRobot {
@@ -890,11 +891,9 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
             fleet_clock_ms: 0,
             not_ready: Vec::new(),
             layout_generation: 0,
-            robot_settings: Some(probe_fleet_interface::RobotSettings {
-                deviation: None,
-                drive: Some(Box::new(drive)),
-            }),
+            robot_settings: Some(settings),
             robot_settings_generation: 1,
+            robot_settings_hash: String::new(),
         })
         .unwrap();
     let planned = LayoutRef {
@@ -940,6 +939,73 @@ fn the_fleets_drive_settings_hold_a_robot_that_cannot_tell_its_load_to_its_stric
     assert!(
         unnamed <= 0.3 + 1e-9,
         "an unnamed load at up to {unnamed} m/s"
+    );
+    runtime.block_on(process.shutdown()).unwrap();
+}
+
+/// The robot tells the fleet what it makes of its settings: as it connects, before any
+/// were handed over, and once it took some, those it refuses among them.
+#[test]
+fn the_robot_reports_what_it_refuses_of_the_fleets_settings() {
+    let port = broker();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let robot_id = Uuid::new_v4();
+    let process = robot_on(&runtime, robot_id, None, port);
+    let mut fleet =
+        MqttConduitAdapter::connect("127.0.0.1".to_owned(), port, robot_id, Capabilities::new())
+            .unwrap();
+    let announced = fleet
+        .subscribe_announce()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the robot's announcement");
+    assert!(
+        !announced.carries(probe_fleet_interface::handover::features::SETTINGS_MODEL),
+        "it takes none of the model's groups yet"
+    );
+    let reports = fleet.subscribe_settings().unwrap();
+    let next = || {
+        reports
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a settings report")
+    };
+    let first = next();
+    assert_eq!(first.boot_id, announced.boot_id);
+    assert_eq!((first.hash.as_str(), first.refused.len()), ("", 0));
+
+    let settings = probe_fleet_interface::RobotSettings {
+        model: serde_json::from_value(serde_json::json!({
+            "fork": { "wait_ms": 30_000 },
+        }))
+        .unwrap(),
+        ..Default::default()
+    };
+    fleet
+        .init(&InitRobot {
+            robot_id,
+            boot_id: announced.boot_id,
+            fleet_epoch: "e1".into(),
+            reclaim: Vec::new(),
+            layout_current: None,
+            layout_next: None,
+            emergency_stop: false,
+            paused: false,
+            fleet_clock_ms: 0,
+            not_ready: Vec::new(),
+            layout_generation: 0,
+            robot_settings_hash: settings.hash(),
+            robot_settings: Some(settings.clone()),
+            robot_settings_generation: 1,
+        })
+        .unwrap();
+    let report = next();
+    assert_eq!(report.hash, settings.hash());
+    assert_eq!(
+        report.refused,
+        [probe_fleet_interface::SettingRefused::new(
+            "fork",
+            "unsupported"
+        )]
     );
     runtime.block_on(process.shutdown()).unwrap();
 }
@@ -1374,6 +1440,7 @@ fn the_host_hears_a_task_taken_before_the_fleet_hears_its_answer() {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        settings_sent: Mutex::new(None),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
@@ -1783,6 +1850,7 @@ fn seat_on(link: Link, feed: RobotFeed) -> Arc<Seat> {
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        settings_sent: Mutex::new(None),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,
@@ -2252,6 +2320,7 @@ fn queued_seat_on(link: Link, feed: RobotFeed, room: usize) -> (Arc<Seat>, rumqt
         tls: None,
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        settings_sent: Mutex::new(None),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen,

@@ -174,6 +174,7 @@ impl Seat {
             layout_generation: 0,
             robot_settings: None,
             robot_settings_generation: 0,
+            robot_settings_hash: String::new(),
         });
         let mut seat = Self {
             id,

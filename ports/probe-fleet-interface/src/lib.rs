@@ -14,6 +14,7 @@ pub mod handover;
 pub mod link_report;
 pub mod policy;
 pub mod pose;
+pub mod robot_settings;
 pub mod self_check;
 pub mod state;
 pub mod system_reset;
@@ -32,15 +33,19 @@ pub use equipment::{
 pub use error::AdapterError;
 pub use handover::{
     ALARM_REFUSAL_PREFIX, AnnouncedDrive, AnnouncedLimits, BUSY, BundleNotice, CANCELLED,
-    CHARGE_ENDED, CHARGE_STOPPED, CONTRACT_VERSION, DeviationLimits, DriveSettings, EMERGENCY_STOP,
-    FAULT, HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent, InitRobot, Kinematics,
-    LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC, PATH_DROPPED, PATH_FAILED,
-    PATH_REFUSED, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN, REJOIN_OUT_OF_REACH, REJOIN_REACH_M,
-    ROUTE_DIFFERS, ROUTE_UNKNOWN, ReclaimAction, ReclaimVerdict, RobotAnnounce, RobotSettings,
-    SyncOrder, SyncRobot, SyncScope, TAKEN_OVER, alarm_refusal, route_hash,
+    CHARGE_ENDED, CHARGE_STOPPED, CONTRACT_VERSION, DRIVE_SETTINGS_REFUSED, DeviationLimits,
+    DriveSettings, EMERGENCY_STOP, FAULT, HANDSHAKE, HandoverReport, INITIALIZING, InitCurrent,
+    InitRobot, Kinematics, LAYOUT_MISMATCH, LayoutRef, LayoutSlot, NO_HANDOVER, NOT_AUTOMATIC,
+    PATH_DROPPED, PATH_FAILED, PATH_REFUSED, REJOIN_MAX_OFF_AXIS_RAD, REJOIN_NEEDS_TURN,
+    REJOIN_OUT_OF_REACH, REJOIN_REACH_M, ROUTE_DIFFERS, ROUTE_UNKNOWN, ReclaimAction,
+    ReclaimVerdict, RobotAnnounce, RobotSettings, SyncOrder, SyncRobot, SyncScope, TAKEN_OVER,
+    alarm_refusal, route_hash,
 };
 pub use link_report::{LinkMedium, LinkSample};
 pub use pose::{PoseAnswer, PoseGiven, PoseOff, PoseReceipt, PoseRefusal, PoseRefused};
+pub use robot_settings::{
+    ModelSettings, RobotSettingsReport, SettingRefused, SettingWait, SettingWaiting,
+};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, CheckStepState, SelfCheck};
 pub use state::{
     AlarmCategory, AlarmGrade, AlarmRecovery, EmergencyStopRelease, HeldRoute, HeldRouteReport,

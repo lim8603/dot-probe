@@ -42,6 +42,9 @@ package conduit;
 //   a CountersCommand, sent only to a robot that names the command in
 //   RobotAnnounce.software_features; the reply comes on counters_reply,
 //   correlated by request_id. Neither is retained.
+// - settings (Robot -> Fleet, retained): RobotSettingsReport, what the robot
+//   makes of the settings the fleet handed it, on every connection and whenever
+//   it changes.
 
 message DispatchRequest {
   string task_id = 1;              // uuid
@@ -272,7 +275,7 @@ message DispatchAck {
   bool accepted = 1;
   // Set when accepted = false. "no_handover": the robot has not taken the
   // handover of this boot yet (ADR-088); "layout_mismatch": see
-  // DispatchRequest.layout.
+  // DispatchRequest.layout; "drive_settings_refused": see RobotSettings.
   string reason = 2;
   string task_id = 3;         // uuid — the dispatch this acks; correlates the reply over MQTT's pub/sub
 }
@@ -334,8 +337,10 @@ message RobotState {
   // carries what a failed step means. Absent on a robot that does not say.
   // See ADR-090.
   SelfCheck self_check = 22;
-  // RobotSettings hash of the settings the robot holds (see RobotSettings);
-  // empty when it holds none from a fleet, absent on a robot that does not say.
+  // The hash of the settings the robot holds, as the fleet handed it over with them
+  // (InitRobot.robot_settings_hash, SyncRobot.hash): it says they arrived and were
+  // read, not that each was taken, which RobotSettingsReport says. Empty when it
+  // holds none from a fleet, absent on a robot that does not say.
   optional string robot_settings_hash = 23;
   // How far along the executing task's route the robot has got: the index in
   // that DispatchRequest's `route` of the node it drives to next. 0 while it
@@ -747,7 +752,8 @@ message RobotAnnounce {
   // "counters.chain_after" (CountersCommand.chain_after), "counters.replace_part"
   // (CountersCommand.replace_part), "counters.set_baseline"
   // (CountersCommand.set_baseline), "counters.restore_target"
-  // (CountersCommand.restore_to).
+  // (CountersCommand.restore_to), "settings.model" (RobotSettings 3 and above:
+  // a robot that does not name it is handed 1 and 2 alone).
   repeated string software_features = 10;
   // The identity of the chain the robot's counters store goes on, as its next row
   // will carry it: what a command that writes names as its target
@@ -821,15 +827,173 @@ message InitRobot {
   RobotSettings robot_settings = 12;
   // The generation of the robot settings scope this handover carries.
   uint64 robot_settings_generation = 13;
+  // The fleet's hash of robot_settings: the robot reports it back as it stands in
+  // RobotState.robot_settings_hash and never needs to work it out. Empty for
+  // settings that set nothing, and from a fleet that does not say it.
+  string robot_settings_hash = 14;
 }
 
-// What the fleet sets on a robot from its model's master data (ADR-088). A field
-// absent is one the model does not set. Its hash is the SHA-256 (hex) of a fixed
-// text form both sides compute with the same function; the robot reports the
-// hash of what it holds in RobotState.robot_settings_hash.
+// What the fleet sets on a robot from its model's master data (ADR-088). A group
+// absent is one the fleet does not set, and a field absent in a group one value it
+// does not: the robot runs by its own model file's.
+//
+// A robot judges the groups one by one. One it cannot take is refused whole, of
+// the alarms each code on its own, and it runs by its file's value for it; it takes
+// the others, and the handover with them. RobotSettingsReport says what was refused.
+//
+// Refused drive settings leave those it held in force for the work it is on, and it
+// refuses new work with reason "drive_settings_refused" until it takes some: its file
+// does not say how fast the site lets it drive or carry each payload.
 message RobotSettings {
   DeviationLimits deviation = 1;
   DriveSettings drive = 2;
+  StartWarningSettings start_warning = 3;
+  StartUpSettings start_up = 4;
+  AfterChargeSettings after_charge = 5;
+  DockTolerance docking = 6;  // for a port that sets none of its own; both values, or the group is refused
+  ForkSettings fork = 7;
+  PanelSettings panel = 8;
+  BatteryTemperature battery_temperature = 9;
+  AlarmSettings alarms = 10;
+  Faces faces = 11;
+  BrakingSettings braking = 12;
+  PreciseDriveSettings precise_drive = 13;
+  // 14 is kept for the battery charge bands.
+}
+
+// The warning before an automatic start.
+message StartWarningSettings {
+  optional uint32 standstill_ms = 1;  // a standstill longer than this is warned
+  optional uint32 warning_ms = 2;     // how long the robot warns and holds still
+}
+
+message StartUpSettings {
+  // Refuse new work until the brake release test is confirmed.
+  optional bool block_work_until_tested = 1;
+  // How long it may look for its first pose before it raises an alarm.
+  optional uint32 first_pose_timeout_ms = 2;
+}
+
+// What the robot checks of itself after a charge.
+message AfterChargeSettings {
+  optional bool contactor = 1;
+  optional bool steer = 2;
+  optional uint32 every_charges = 3;  // after every this many charges
+}
+
+message PanelSettings {
+  optional uint32 long_press_ms = 1;  // a press of the reset button this long asks for a system reset
+}
+
+message BrakingSettings {
+  optional bool without_regen = 1;  // it slows without giving power back to the battery
+}
+
+message ForkSettings {
+  // When the robot leaves the entry node: once its lift is this close to its
+  // height, or at once, the lift rising on the way in (always true). Neither =
+  // as the robot's file says, which may be to wait.
+  oneof leave {
+    uint32 leave_within_mm = 1;
+    bool leave_at_once = 2;
+  }
+  optional uint32 wait_ms = 3;   // how long it waits for that height before it raises an alarm
+  optional uint32 under_mm = 4;  // room below the load's bearing face as the forks go in
+  optional uint32 over_mm = 5;   // how far above it the forks lift
+}
+
+// The battery temperatures the robot grades by. All four together, in the order
+// low < warning < danger < emergency, or the group is refused.
+message BatteryTemperature {
+  sint32 warning_c = 1;
+  sint32 danger_c = 2;
+  sint32 emergency_c = 3;
+  sint32 low_c = 4;
+}
+
+// The sides the devices are fitted on. A set present with no angle is refused;
+// the front alone is one angle of 0.
+message Faces {
+  FaceSet transfer = 1;
+  FaceSet charge = 2;
+}
+
+message FaceSet {
+  repeated sint32 angle_mrad = 1;  // from the robot's heading, counter-clockwise
+}
+
+// How the robot drives a leg with a held heading (ADR-089).
+message PreciseDriveSettings {
+  optional uint32 align_urad = 1;        // turn before a precise leg until this close to its heading; at most depart_urad
+  optional uint32 depart_urad = 2;       // before any other, or leave without a turn, this close; below DeviationLimits.heading_mrad
+  optional uint32 approach_zone_mm = 3;  // slow down this far from the leg's end
+  optional uint32 creep_mmps = 4;        // to this speed
+  optional uint32 settle_mmps = 5;       // and no slower; at most creep_mmps
+  optional uint32 stop_um = 6;           // stop this close to the end
+  optional uint32 node_stop_um = 7;      // stand this close to a node's centre to turn or end there
+  optional uint32 arrive_offset_um = 8;  // farther off than this at the end, the path failed
+}
+
+// How the robot grades its alarms. Each code is taken or refused on its own.
+message AlarmSettings {
+  repeated AlarmSetting codes = 1;     // sorted by code, each code once
+  optional uint32 resume_hold_ms = 2;  // for every pausing code that names none
+}
+
+message AlarmSetting {
+  string code = 1;
+  string grade = 2;  // named as Alarm.grade is; empty = not set
+  // Beside a grade that stops the robot (Emergency, Critical), no debounce_ms above
+  // zero, stop, resume_hold_ms or slow_permille is set, and blocks_work is not false.
+  optional uint32 debounce_ms = 3;
+  AlarmStop stop = 4;                  // how a pausing code brings the robot to rest; UNSPECIFIED = not set
+  optional uint32 resume_hold_ms = 5;  // how long its cause must stay clear before the robot moves on
+  optional uint32 slow_permille = 6;   // the share of its speed the robot slows to, 1 to 1000
+  optional bool blocks_work = 7;       // whether the robot refuses new work while it stands
+}
+
+enum AlarmStop {
+  ALARM_STOP_UNSPECIFIED = 0;
+  ALARM_STOP_DECELERATE = 1;
+  ALARM_STOP_IMMEDIATE = 2;
+}
+
+// What the robot makes of the settings it was handed.
+message RobotSettingsReport {
+  string robot_id = 1;
+  string boot_id = 2;
+  string hash = 3;  // of the fleet's settings this answers, as handed over with them
+  // What the robot runs by now, its file's values among them, whatever the limits a
+  // fleet sends them within. Without deviation and drive (RobotState.drive_limits
+  // says the drive); of the alarms only the codes that differ from its catalog.
+  // Absent = the robot does not say.
+  RobotSettings in_force = 4;
+  repeated SettingRefused refused = 5;
+  repeated SettingWaiting waiting = 6;
+}
+
+message SettingRefused {
+  // The value, by its group and its name in the group ("after_charge.contactor",
+  // "alarms.MOTOR_STALL.grade"), or a whole group ("fork").
+  string path = 1;
+  // One of: "not_fitted" (the device it needs is not there), "out_of_range",
+  // "conflicts" (out of order with another value, or one of a set missing),
+  // "stop_lowered" (it lowers an alarm that stops the robot), "safety_bound" (bound
+  // to the safety sensors or the braking), "unknown_alarm", "unsupported" (the
+  // robot's software does not take it yet).
+  string reason = 2;
+}
+
+// A setting the robot holds and does not run by yet.
+message SettingWaiting {
+  string path = 1;
+  SettingWait until = 2;
+}
+
+enum SettingWait {
+  SETTING_WAIT_UNSPECIFIED = 0;
+  SETTING_WAIT_STANDING = 1;    // the robot stands with no work
+  SETTING_WAIT_NEXT_START = 2;  // the robot starts again
 }
 
 // What a robot model drives by and every payload the robot may carry: the

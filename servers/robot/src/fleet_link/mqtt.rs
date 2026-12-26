@@ -41,8 +41,8 @@ use probe_fleet_interface_conduit::{
     command_filters, counters_cmd_topic, counters_command_from_pb, counters_reply_topic,
     counters_topic, event_topic, failed_event, failed_reply, init_topic, interrupt_ack_topic,
     interrupt_topic, load_aboard_from_pb, pb, read_before_the_end, refused_reply,
-    robot_mqtt_options, route_report_event, state_topic, sync_topic, unsupported_reply,
-    written_reply, wrong_controller_reply,
+    robot_mqtt_options, route_report_event, settings_topic, state_topic, sync_topic,
+    unsupported_reply, written_reply, wrong_controller_reply,
 };
 
 use crate::counters::{ChainWrite, RestoreCopy, WriteAnswer};
@@ -440,6 +440,8 @@ struct Seat {
     /// The number of the counters' report chain row published last on this
     /// connection.
     counters_sent: Mutex<Option<u64>>,
+    /// The report on the robot's settings published last.
+    settings_sent: Mutex<Option<pb::RobotSettingsReport>>,
     /// The chain this connection last announced the counters store goes on.
     announced_chain: Mutex<String>,
     /// The state frame that last went out, by whichever report sent it: a look
@@ -591,6 +593,7 @@ impl Seat {
             .await;
         self.announce().await;
         self.report();
+        self.publish_settings(true);
         self.publish_counters(true);
         if let Some(book) = &self.feed.counters {
             book.ask_report();
@@ -778,6 +781,27 @@ impl Seat {
         );
         if published.is_ok() {
             *sent = Some(seq);
+        }
+    }
+
+    /// Publishes what the robot makes of the settings the fleet handed it, retained,
+    /// unless it is what was published last or `again` asks for it again. Like
+    /// [`Self::publish_counters`] it never waits on the request queue: a report that
+    /// cannot go out now goes out on a later call.
+    fn publish_settings(&self, again: bool) {
+        let report = self.link().settings_report();
+        let mut sent = lock(&self.settings_sent);
+        if (!again && sent.as_ref() == Some(&report)) || !*self.up.borrow() {
+            return;
+        }
+        let published = self.client.try_publish(
+            settings_topic(self.robot()),
+            QoS::AtLeastOnce,
+            true,
+            report.encode_to_vec(),
+        );
+        if published.is_ok() {
+            *sent = Some(report);
         }
     }
 
@@ -2096,6 +2120,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
         tls: brokers.tls.clone(),
         alarms: Mutex::new(FrameAlarms::default()),
         counters_sent: Mutex::new(None),
+        settings_sent: Mutex::new(None),
         announced_chain: Mutex::new(String::new()),
         last_sent: Mutex::new(None),
         up: up_seen.clone(),
@@ -2116,6 +2141,7 @@ pub fn spawn(link: Link, feed: RobotFeed, brokers: Brokers) -> Result<LinkEnding
                 _ = beat.tick() => beating.report(),
                 _ = poll.tick() => {
                     beating.drive_by().await;
+                    beating.publish_settings(false);
                     beating.publish_counters(false);
                     beating.report_change();
                 }

@@ -34,7 +34,7 @@ use probe_fleet_interface::types::{
 };
 use probe_fleet_interface::{
     CountersCommand, CountersReceipt, DispatchReceipt, FleetInterfacePort, LinkMedium, LinkSample,
-    RobotCounters,
+    RobotCounters, RobotSettingsReport,
 };
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -85,6 +85,11 @@ mod port_work;
 use port_work::{Outcome, PortWork};
 mod reports;
 pub use reports::{ReportStreams, RobotReports};
+mod robot_settings;
+pub use robot_settings::{
+    model_settings_from_pb, model_settings_to_pb, settings_report_from_pb, settings_report_to_pb,
+    settings_topic,
+};
 mod route;
 pub use route::{
     failed_event, held_route_from_pb, held_route_report_from_pb, held_route_report_to_pb,
@@ -876,6 +881,7 @@ pub struct MqttConduitAdapter {
     /// Counters replies the I/O thread decodes, handed to the command each answers.
     counters_replies: CountersReplies,
     pose_replies: PoseReplies,
+    settings_rx: Mutex<Option<mpsc::Receiver<RobotSettingsReport>>>,
     /// Dropped when the adapter drops — the I/O thread selects on it and stops,
     /// so the event loop does not linger reconnecting after the adapter is gone.
     _shutdown: tokio::sync::oneshot::Sender<()>,
@@ -890,7 +896,7 @@ pub const DISPATCH_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The robot topics the fleet's dialing adapter listens on.
-fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 7] {
+fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 8] {
     [
         state_topic(robot_id),
         ack_topic(robot_id),
@@ -899,6 +905,7 @@ fn report_filters(robot_id: Uuid) -> [SubscribeFilter; 7] {
         announce_topic(robot_id),
         counters_topic(robot_id),
         counters_reply_topic(robot_id),
+        settings_topic(robot_id),
     ]
     .map(|topic| SubscribeFilter::new(topic, QoS::AtLeastOnce))
 }
@@ -1063,6 +1070,7 @@ impl MqttConduitAdapter {
             counters_rx: Mutex::new(Some(streams.counters)),
             counters_replies: streams.counters_replies,
             pose_replies: streams.pose_replies,
+            settings_rx: Mutex::new(Some(streams.settings)),
             _shutdown: shutdown_tx,
         })
     }
@@ -1177,6 +1185,10 @@ impl FleetInterfacePort for MqttConduitAdapter {
 
     fn subscribe_counters(&self) -> Option<mpsc::Receiver<RobotCounters>> {
         Some(take_once(&self.counters_rx, "subscribe_counters"))
+    }
+
+    fn subscribe_settings(&self) -> Option<mpsc::Receiver<RobotSettingsReport>> {
+        Some(take_once(&self.settings_rx, "subscribe_settings"))
     }
 
     /// Accepted once the broker has it: the robot takes it by reporting the boot
@@ -5187,6 +5199,7 @@ mod handover_tracer {
             layout_generation: 0,
             robot_settings: None,
             robot_settings_generation: 0,
+            robot_settings_hash: String::new(),
         }
     }
 
