@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::{
     CapFault, Dispatch, Handover, IN_HANDSHAKE, Identity, Job, Link, NotTaken, Observed, Orders,
-    RobotOrder, Run, Stance, bundle_ref, interrupt_ack,
+    RobotOrder, Run, Stance, StopCause, bundle_ref, interrupt_ack,
 };
 use crate::boot::Boot;
 
@@ -1463,6 +1463,30 @@ fn interrupts_cancel_stop_and_hold() {
     );
 }
 
+/// Software's own stop is let go from afar; one of another cause is not.
+#[test]
+fn a_stop_is_released_from_afar_only_where_nothing_else_stops_the_robot() {
+    let mut link = link();
+    for (stopped_by, refused) in [
+        (None, None),
+        (Some(StopCause::EstopInput), Some("estop_input")),
+        (Some(StopCause::HwProtective), Some("hw_protective")),
+        (Some(StopCause::Fault), Some("fault")),
+    ] {
+        let stance = Stance {
+            pose: Pose::ORIGIN,
+            localized: true,
+            moving: false,
+            stopped_by,
+        };
+        let answer = link.answer(&interrupt(pb::InterruptKind::ReleaseStop, ""), stance);
+        assert_eq!(
+            answer.map(|orders| orders.robot),
+            refused.map_or(Ok(vec![RobotOrder::ReleaseStop]), |r| Err(r.into()))
+        );
+    }
+}
+
 /// Moved off its route and lost, the robot asks for no route until it knows where it is.
 #[test]
 fn a_lost_robot_asks_for_no_route() {
@@ -1489,6 +1513,7 @@ fn a_place_a_person_gives_is_taken_by_what_the_robot_knows() {
         pose: Pose::new(10.0, 5.0, 3.0),
         localized: true,
         moving: false,
+        stopped_by: None,
     };
     let place = |x: f64, y: f64, theta: f64| pb::InterruptRequest {
         pose_x_m: Some(x),

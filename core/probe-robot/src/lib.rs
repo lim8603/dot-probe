@@ -83,7 +83,7 @@ pub use power_envelope::{
 pub use probe_device::bms::{BmsProtectionFlags, ChargeState};
 pub use probe_device::contactor::ContactorState;
 pub use probe_device::{ImuPort, ScannerPort, StubImu, StubScanner};
-pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent};
+pub use runtime::{RobotRuntime, RobotRuntimeConfig, RuntimeEvent, StopCause};
 pub use safety::{SafetyMonitor, SafetySpeedLimit};
 pub use self_check::{CheckItem, CheckOccasion, CheckStep, DeviceSet, SelfCheck, StepState};
 pub use snapshot::{BatteryStatus, ContactorBankStatus, ProtectiveFieldStatus};

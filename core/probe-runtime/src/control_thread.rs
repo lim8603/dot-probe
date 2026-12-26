@@ -107,6 +107,14 @@ pub enum ControlCommand {
     ClearEmergencyStop {
         through: Option<crate::safety_thread::ResetFrontier>,
     },
+    /// Let go of the emergency stop software asked for, by the requests `through`
+    /// covers, and stand on held as after a [`Self::Hold`]. Nothing is let go where
+    /// anything else stops the robot ([`probe_robot::RobotRuntime::stopped_by`]) or a
+    /// newer stop came. The async handle fills `through` as for
+    /// [`Self::ClearEmergencyStop`].
+    ReleaseStop {
+        through: Option<crate::safety_thread::ResetFrontier>,
+    },
     /// Cancel current task.
     CancelTask,
     /// The fleet holds the robot still (`true`) or lets it go on: its pause.
@@ -224,6 +232,9 @@ pub struct DutySample {
     /// The robot holds `task` but a person moved it off the path it drives for it:
     /// it stands and waits for another ([`RobotRuntime::awaits_route`]).
     pub awaits_route: bool,
+    /// What keeps the robot stopped beside a stop software asked for
+    /// ([`RobotRuntime::stopped_by`]).
+    pub stopped_by: Option<probe_robot::StopCause>,
 }
 
 impl DutySample {
@@ -240,6 +251,7 @@ impl DutySample {
         path: None,
         steer_check: probe_robot::steer_check::SteerCheckReport::NONE,
         awaits_route: false,
+        stopped_by: None,
     };
 }
 
@@ -1229,6 +1241,31 @@ fn alarm_reset(
     runtime.request_reset();
 }
 
+/// Lets go of the emergency stop software asked for, no other, and holds the robot
+/// where it stands: nothing it did before the stop starts again by this. Work faults
+/// stay for a person's reset. It warns before it next sets off, however briefly it
+/// stood: people walk up to a stopped robot. See ADR-088.
+fn release_stop(
+    runtime: &mut RobotRuntime,
+    safety_inputs: &crate::safety_thread::SafetyInputs,
+    clears_seen: &mut u64,
+    through: Option<crate::safety_thread::ResetFrontier>,
+) {
+    if runtime.stopped_by().is_some() {
+        permit_alloc(|| tracing::warn!("ReleaseStop: another cause stops the robot"));
+        return;
+    }
+    runtime.set_held(true);
+    if !safety_inputs.is_estop_requested() {
+        return;
+    }
+    runtime.warn_next_start();
+    let stops = through
+        .unwrap_or_else(|| safety_inputs.frontier())
+        .stops_alone();
+    alarm_reset(runtime, safety_inputs, clears_seen, Some(stops));
+}
+
 /// Reads the system panel's reset button at `now_ms`: a short press resets the alarms,
 /// a long one asks for a system reset, which the robot takes or refuses as an event to
 /// publish. The indicators show the button while it has something to say. A panel lost
@@ -1327,6 +1364,7 @@ fn publish_state(
         path: runtime.path_progress(),
         steer_check: runtime.steer_check(),
         awaits_route: runtime.awaits_route(),
+        stopped_by: runtime.stopped_by(),
     });
 }
 
@@ -1411,6 +1449,9 @@ fn handle_command(
         }
         ControlCommand::ClearEmergencyStop { through } => {
             alarm_reset(runtime, safety_inputs, clears_seen, through);
+        }
+        ControlCommand::ReleaseStop { through } => {
+            release_stop(runtime, safety_inputs, clears_seen, through);
         }
         ControlCommand::CancelTask => {
             runtime.cancel_task();

@@ -756,6 +756,7 @@ impl Body {
             pose,
             localized: on.duty.localized,
             moving,
+            stopped_by: on.duty.stopped_by,
         };
         let refused = match on.link.answer(asked, stance) {
             Ok(orders) => {
@@ -787,6 +788,10 @@ impl Body {
                     on.duty.run = RobotRunState::Idle;
                     on.duty.task = None;
                     on.duty.path = None;
+                }
+                RobotOrder::ReleaseStop => {
+                    on.duty.fault = RobotFaultState::None;
+                    on.duty.held = true;
                 }
                 RobotOrder::Hold(held) => on.duty.held = held,
                 // Whether it finds itself there is for the scene to say.

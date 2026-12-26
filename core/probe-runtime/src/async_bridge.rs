@@ -252,6 +252,9 @@ impl ControlSender {
                     through: Some(self.safety.frontier()),
                 }
             }
+            ControlCommand::ReleaseStop { through: None } => ControlCommand::ReleaseStop {
+                through: Some(self.safety.frontier()),
+            },
             other => other,
         };
         self.command_tx

@@ -82,7 +82,7 @@ use probe_robot::alarm::PIO_STAGES;
 use probe_robot::corners::CornerRefusal;
 use probe_robot::types::{Attitude, Leg, Pose, RobotVelocity, Waypoint};
 use probe_robot::{
-    ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState,
+    ActiveAlarms, AlarmGrade, AlarmTable, RobotFaultState, RobotModeState, RobotRunState, StopCause,
 };
 use probe_runtime::control_thread::DutySample;
 use probe_world::{BUNDLE_KIND_LAYOUT, BundleRef, LayoutBundle};
@@ -164,6 +164,8 @@ pub enum RobotOrder {
     /// Raise the robot's own emergency stop, which a person releases at the
     /// robot (ADR-079).
     EmergencyStop,
+    /// Let go of the emergency stop software asked for and hold still. See ADR-088.
+    ReleaseStop,
     /// Hold still on the fleet's pause, or go on.
     Hold(bool),
     /// Watch its legs with these limits, as the fleet set them from its model.
@@ -187,6 +189,8 @@ pub struct Stance {
     pub localized: bool,
     /// Something moves it, its own drives or a person.
     pub moving: bool,
+    /// What keeps it stopped beside a stop software asked for.
+    pub stopped_by: Option<StopCause>,
 }
 
 /// How far from its own pose a robot that knows it still takes a place a person gives.
@@ -1687,6 +1691,15 @@ impl Link {
     ) -> Result<Orders, NotTaken> {
         match pb::InterruptKind::try_from(req.kind) {
             Ok(pb::InterruptKind::SetPose) => self.take_pose(req, stance),
+            Ok(pb::InterruptKind::ReleaseStop) => match stance.stopped_by {
+                None => Ok(Orders {
+                    robot: vec![RobotOrder::ReleaseStop],
+                    ..Orders::default()
+                }),
+                Some(StopCause::EstopInput) => Err("estop_input".into()),
+                Some(StopCause::HwProtective) => Err("hw_protective".into()),
+                Some(StopCause::Fault) => Err("fault".into()),
+            },
             _ => Ok(self.take_interrupt(req)?),
         }
     }

@@ -919,10 +919,12 @@ impl Seat {
 
     fn stance(&self) -> Stance {
         let motion = *self.feed.motion.borrow();
+        let duty = *self.feed.duty.borrow();
         let v = motion.velocity;
         Stance {
             pose: motion.pose,
-            localized: self.feed.duty.borrow().localized,
+            localized: duty.localized,
+            stopped_by: duty.stopped_by,
             moving: motion.speed.abs() > 0.0
                 || v.vx.hypot(v.vy) > MOVING_MPS
                 || v.omega.abs() > MOVING_RADPS,
@@ -971,6 +973,7 @@ impl Seat {
             let command = match order {
                 RobotOrder::CancelTask => ControlCommand::CancelTask,
                 RobotOrder::EmergencyStop => ControlCommand::EmergencyStop,
+                RobotOrder::ReleaseStop => ControlCommand::ReleaseStop { through: None },
                 RobotOrder::Hold(held) => ControlCommand::Hold(held),
                 RobotOrder::SetPose(place) => ControlCommand::SetPose(place),
                 RobotOrder::SetDeviation(limits) => {

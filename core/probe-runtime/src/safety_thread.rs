@@ -553,6 +553,14 @@ pub struct ResetFrontier {
     pub work: u64,
 }
 
+impl ResetFrontier {
+    /// The same stops, and no work fault.
+    #[must_use]
+    pub fn stops_alone(self) -> Self {
+        Self { work: 0, ..self }
+    }
+}
+
 /// A fault in the robot's work, at equipment or on its path, that leaves it stopped
 /// for a person. See [`SafetyInputs::report_work_fault`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

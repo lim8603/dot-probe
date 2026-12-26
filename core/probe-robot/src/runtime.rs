@@ -314,6 +314,18 @@ pub(crate) enum ResetPhase {
     Requested,
 }
 
+/// What stops the robot fully beside a stop software asked for: each is let go at the
+/// robot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopCause {
+    /// A wired emergency stop.
+    EstopInput,
+    /// The protective stop of the hardware.
+    HwProtective,
+    /// Any other cause.
+    Fault,
+}
+
 /// How a person moves the robot off its path, as its wheels read it: less is the
 /// wheels' own rest, not a move.
 const MOVED_M: f64 = 0.01;
@@ -415,6 +427,9 @@ pub struct RobotRuntime {
     pub(crate) pending_events: Vec<RuntimeEvent>,
     /// A person's alarm reset waits for the first safety cycle sampled after it.
     pub(crate) reset: ResetPhase,
+    /// The alarms that called for a full stop since the last reset settled, those gone
+    /// since too, beside software's own request and the latches.
+    stop_causes: ActiveAlarms,
     pub(crate) alarm_table: AlarmTable,
     /// The alarms reported so far; the next tick reports only what differs.
     pub(crate) alarms: ActiveAlarms,
@@ -587,6 +602,7 @@ impl RobotRuntime {
             fleet_cap: (0, None),
             pending_events: Vec::with_capacity(CATALOG.len() + PENDING_EVENTS_HEADROOM),
             reset: ResetPhase::Settled,
+            stop_causes: ActiveAlarms::NONE,
             alarm_table: config.alarm_table,
             alarms: ActiveAlarms::NONE,
             pause: SafetyPause::default(),
@@ -1401,8 +1417,37 @@ impl RobotRuntime {
             return;
         };
         self.latch_critical(alarms);
+        self.note_stop_causes(alarms);
         if self.stop_rises_to(due) {
             self.stop_and_latch(due);
+        }
+    }
+
+    fn note_stop_causes(&mut self, alarms: &ActiveAlarms) {
+        for code in alarms.iter() {
+            let own = [codes::ESTOP_REQUESTED, codes::STOP_LATCHED].contains(&code);
+            if !own && self.alarm_table.grade(code).is_full_stop() {
+                self.stop_causes.raise(code);
+            }
+        }
+    }
+
+    /// What keeps the robot stopped beside a stop software asked for, the worst to
+    /// walk up to first; `None` when nothing does. A cause that is gone counts until a
+    /// reset: whoever pressed the button on the robot lets it go there. See ADR-088.
+    #[must_use]
+    pub fn stopped_by(&self) -> Option<StopCause> {
+        if self.fault.is_clear() {
+            return None;
+        }
+        if self.stop_causes.contains(codes::INTERLOCK_ESTOP_INPUT) {
+            Some(StopCause::EstopInput)
+        } else if self.stop_causes.contains(codes::SAFETY_FIELD_HW_PROTECTIVE) {
+            Some(StopCause::HwProtective)
+        } else if !self.stop_causes.is_empty() || self.fault == RobotFaultState::Fault {
+            Some(StopCause::Fault)
+        } else {
+            None
         }
     }
 
@@ -1512,6 +1557,8 @@ impl RobotRuntime {
             false,
             &mut residual,
         );
+        self.stop_causes = ActiveAlarms::NONE;
+        self.note_stop_causes(&residual);
         match self.full_stop_due(&residual) {
             Some(RobotFaultState::EmergencyStop) => {
                 if estop {
@@ -2116,6 +2163,7 @@ impl RobotRuntime {
         let alarm = self.alarm_table.worst(&active);
         self.grade = alarm;
         self.brake_release_wanted = false;
+        self.note_stop_causes(&active);
         if let Some(due) = self.full_stop_due(&active) {
             self.latch_critical(&active);
             if self.stop_rises_to(due) {
@@ -3147,6 +3195,39 @@ mod tests {
         tick_under(&mut rt, &[]);
         assert!(rt.active_alarms().contains(codes::CRITICAL_FAULT));
         assert!(!rt.active_alarms().contains(codes::STOP_LATCHED));
+    }
+
+    /// A button pressed on the robot counts until a reset there, let go or not; a stop
+    /// software asked for is nobody's at the robot.
+    #[test]
+    fn what_stopped_the_robot_beside_software_is_known_until_a_reset() {
+        let mut rt = make_runtime();
+        tick_under(&mut rt, &[codes::ESTOP_REQUESTED]);
+        assert_eq!(rt.fault(), RobotFaultState::EmergencyStop);
+        for _ in 0..5 {
+            tick_under(&mut rt, &[codes::ESTOP_REQUESTED]);
+            assert_eq!(rt.stopped_by(), None);
+        }
+        for (code, cause) in [
+            (codes::SAFETY_FIELD_OVERSPEED, StopCause::Fault),
+            (codes::SAFETY_FIELD_HW_PROTECTIVE, StopCause::HwProtective),
+            (codes::INTERLOCK_ESTOP_INPUT, StopCause::EstopInput),
+        ] {
+            tick_under(&mut rt, &[codes::ESTOP_REQUESTED, code]);
+            tick_under(&mut rt, &[codes::ESTOP_REQUESTED]);
+            assert_eq!(rt.stopped_by(), Some(cause));
+        }
+        reset_under(&mut rt, &ActiveAlarms::NONE);
+        assert_eq!(rt.stopped_by(), None);
+        tick_under(&mut rt, &[codes::BMS_INTERNAL_FAULT]);
+        tick_under(&mut rt, &[]);
+        reset_under(&mut rt, &ActiveAlarms::NONE);
+        tick_under(&mut rt, &[]);
+        assert_eq!(
+            rt.stopped_by(),
+            Some(StopCause::Fault),
+            "for a restart to clear"
+        );
     }
 
     /// A fault standing does not hide an emergency stop that comes after it.

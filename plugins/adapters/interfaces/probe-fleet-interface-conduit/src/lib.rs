@@ -544,7 +544,7 @@ const INTERRUPT_ACK_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 const ESTOP_ALARM: &str = "ESTOP_REQUESTED";
 
 /// The alarm a stand-in robot reports while stopped by the fleet: Emergency grade,
-/// released at the vehicle (the port has no remote release).
+/// released at the vehicle or by a `RELEASE_STOP`.
 fn estop_alarm() -> pb::Alarm {
     pb::Alarm {
         code: ESTOP_ALARM.to_owned(),
@@ -1349,12 +1349,13 @@ impl Live {
             // Taken here; the answer goes out on the event topic
             // ([`Self::route_report`]).
             Ok(pb::InterruptKind::SayRoute) => Ok(None),
-            Ok(
-                pb::InterruptKind::SetPose
-                | pb::InterruptKind::ReleaseStop
-                | pb::InterruptKind::Unspecified,
-            )
-            | Err(_) => Err("unknown interrupt kind".to_owned()),
+            Ok(pb::InterruptKind::ReleaseStop) => {
+                self.alarms.retain(|a| a.code != ESTOP_ALARM);
+                self.paused = true;
+                Ok(None)
+            }
+            Ok(pb::InterruptKind::SetPose) => Err("pose_not_supported".to_owned()),
+            Ok(pb::InterruptKind::Unspecified) | Err(_) => Err("unknown interrupt kind".to_owned()),
         }
     }
 
