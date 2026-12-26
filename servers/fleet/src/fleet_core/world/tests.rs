@@ -2349,10 +2349,29 @@ fn a_release_window_is_three_nodes_at_the_least() {
     let core = core_on_line(&fast, Vec::new());
     let world = core.world.as_ref().expect("a world");
     assert_eq!(
-        world.release_window(&line_route(10), 1),
+        world.release_window(&line_route(10), 1, 3),
         7,
         "the way to stop from 2 m/s, a release arriving late"
     );
+}
+
+/// A site names how many nodes ahead a robot is let go: that many where the links are
+/// slow, and never less than its way to stop.
+#[test]
+fn a_release_window_is_as_many_nodes_as_the_site_names() {
+    let ahead = |speed: Option<f64>, nodes: u32| {
+        let mut core = core_on_line(&line_graph(10, speed), Vec::new());
+        let policy = format!(r#"{{"traffic": {{"release_nodes": {nodes}}}}}"#);
+        core.site = crate::site_policy::SitePolicy::parse(&policy).expect("a policy");
+        let (robot, task) = (Uuid::new_v4(), Uuid::new_v4());
+        hold_release(&mut core, robot, task, line_route(10), 1);
+        let verdicts = core.gate_traffic(&[releasing(robot, 0.5, 1, task)]);
+        released(&verdicts, robot)
+    };
+    assert_eq!(ahead(Some(0.5), 5), [(1, 5)]);
+    assert_eq!(ahead(Some(0.5), 10), [(1, 9)], "the route's end");
+    assert_eq!(ahead(Some(0.5), 1), ahead(Some(0.5), 2), "its way to stop");
+    assert_eq!(ahead(None, 1), ahead(None, 5), "its way to stop from 2 m/s");
 }
 
 /// A robot let onto a curve holds the node off it that its bulge reaches

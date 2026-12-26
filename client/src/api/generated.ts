@@ -1698,6 +1698,7 @@ export interface components {
              * @default {
              *       "give_way_to": "free_node",
              *       "laden": "gives_way",
+             *       "release_nodes": 3,
              *       "reroute_after_s": 0,
              *       "speed_cap": "off"
              *     }
@@ -3365,12 +3366,25 @@ export interface components {
          * @enum {string}
          */
         TargetNaming: "id" | "auto";
-        /** @description `traffic`: how robots in each other's way are settled. See ADR-103. */
+        /**
+         * @description `traffic`: how far robots are let drive, and how robots in each other's way are
+         *     settled. See ADR-103.
+         */
         Traffic: {
             /** @default free_node */
             give_way_to: components["schemas"]["GiveWayTo"];
             /** @default gives_way */
             laden: components["schemas"]["LadenYield"];
+            /**
+             * Format: int32
+             * @description How many route nodes from the one it drives to next a robot is let drive to
+             *     where nothing holds it, at the least (1 – 10): a robot whose way to stop is
+             *     longer is let drive that far. More of them keep more nodes from the other
+             *     robots, and of a way already let on only the drive shadow and the robot itself
+             *     keep it off one that comes to stand there.
+             * @default 3
+             */
+            release_nodes: number;
             /**
              * Format: int64
              * @description How long (whole seconds) a robot waits for one that stands in its way

@@ -956,7 +956,7 @@ impl FleetCore {
         let Some((world, (x, y))) = self.world.as_ref().zip(input.place()) else {
             return false;
         };
-        let window = world.release_window(route, 0);
+        let window = world.release_window(route, 0, self.site.release_nodes);
         let ahead = world
             .route_entries(route, x, y, &world.zones_of(x, y), 0, window)
             .into_iter()

@@ -12,10 +12,6 @@ use super::{
 /// in metres: edges drawn to meet, apart only by rounding.
 const SAME_ENTRY_M: f64 = 1e-6;
 
-/// How many route nodes from the one a robot drives to next it is let drive to
-/// where no zone stops it, at the least. See ADR-103.
-const RELEASE_WINDOW_NODES: usize = 3;
-
 /// The zones of `entries` (see [`WorldContext::route_entries`]) a robot stands on
 /// a route node from `from` up to short of `to` to stay out of, each once.
 fn zones_between(entries: &[(usize, Vec<String>)], from: usize, to: usize) -> Vec<String> {
@@ -383,15 +379,15 @@ impl WorldContext {
     }
 
     /// The last route index a robot driving to `next` is let drive to where no
-    /// zone stops it: [`RELEASE_WINDOW_NODES`] nodes from `next` on, or further
+    /// zone stops it: `nodes` nodes from `next` on ([`SitePolicy::release_nodes`]), or further
     /// while the way from `next` is shorter than the robot needs to stop from
     /// the top speed of the links it drives, a release arriving late. See
     /// ADR-103.
     ///
     /// Policy TP-02.
-    pub(super) fn release_window(&self, route: &[String], next: usize) -> usize {
+    pub(super) fn release_window(&self, route: &[String], next: usize, nodes: usize) -> usize {
         let last = route.len().saturating_sub(1);
-        let by_nodes = (next + RELEASE_WINDOW_NODES - 1).min(last);
+        let by_nodes = (next + nodes.max(1) - 1).min(last);
         let (mut covered, mut need) = (0.0_f64, 0.0_f64);
         let mut reach = next.min(last);
         while reach < last && covered < need.max(f64::MIN_POSITIVE) {
@@ -460,6 +456,7 @@ impl WorldContext {
         progress: RouteProgress,
         current: &[&str],
         holds: &NodeHolds,
+        nodes: usize,
     ) -> ReleaseStep {
         let (x, y) = at;
         let next = match progress {
@@ -490,7 +487,7 @@ impl WorldContext {
             self.release_end(route, *i, 0, &release.doors) == *i
                 && holds.keepers_of(&route[*i], input.robot_id).is_empty()
         };
-        let mut window = self.release_window(route, next).max(until);
+        let mut window = self.release_window(route, next, nodes).max(until);
         let mut entries = read(window);
         let mut row = false;
         if window > until && !(until + 1..=window).any(|i| stands(&i)) {
@@ -565,6 +562,10 @@ impl WorldContext {
     /// of the nodes other robots hold and of the links it would pass too close to
     /// them on (see [`Shadows::first_held`]), and only where it may stand (see
     /// [`Self::release_end`]). See ADR-103.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one robot's first release reads them all"
+    )]
     pub(super) fn first_release(
         &self,
         input: &RobotInput,
@@ -573,12 +574,13 @@ impl WorldContext {
         route: &[String],
         holds: &NodeHolds,
         shadows: Shadows<'_>,
+        nodes: usize,
     ) -> RouteRelease {
         let floor = usize::from(spec.starts_on_link);
         let doors = door_spans(route, &spec.doors);
         let (x, y) = from;
         let current = self.zones_of(x, y);
-        let window = self.release_window(route, floor);
+        let window = self.release_window(route, floor, nodes);
         let entries = self.route_entries(route, x, y, &current, floor, window);
         let end = entries
             .first()
