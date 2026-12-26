@@ -4444,7 +4444,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Recording (and thus retention config) not configured */
+            /** @description No retention is configured */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -4513,7 +4513,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Recording (and thus retention config) not configured */
+            /** @description No retention is configured, or an order retention is given and the fleet database, which keeps it, is not reached; nothing applied */
             503: {
                 headers: {
                     [name: string]: unknown;

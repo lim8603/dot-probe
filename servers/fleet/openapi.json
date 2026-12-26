@@ -673,7 +673,7 @@
             }
           },
           "503": {
-            "description": "Recording (and thus retention config) not configured",
+            "description": "No retention is configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -750,7 +750,7 @@
             }
           },
           "503": {
-            "description": "Recording (and thus retention config) not configured",
+            "description": "No retention is configured, or an order retention is given and the fleet database, which keeps it, is not reached; nothing applied",
             "content": {
               "application/json": {
                 "schema": {

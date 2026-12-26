@@ -2896,7 +2896,8 @@ impl FleetRuntime {
     /// `wanted` is the hash of the fleet's settings by robot, for those heard and past
     /// their handover; the others are left as they stand. So is one whose report answers
     /// other settings than the fleet's: it has yet to say what it makes of these. What an
-    /// earlier boot said counts for nothing. A robot behind a channel that carries no
+    /// earlier boot said raises nothing, and what stands of it falls once this boot says
+    /// otherwise. A robot behind a channel that carries no
     /// settings, which reports no hash of any, takes none by its nature and stands
     /// nothing.
     fn judge_settings(&mut self, wanted: &HashMap<Uuid, String>) {
@@ -2930,6 +2931,14 @@ impl FleetRuntime {
                 .filter(|said| said.boot_id == announce.boot_id);
             if said.is_some_and(|said| said.hash != *want) {
                 continue;
+            }
+            if said.is_none() && crate::robot_settings::takes_model(Some(announce)) {
+                let source = robot.to_string();
+                let mut standing = self.core.active_alarms();
+                if standing.any(|a| a.code.as_str() == SETTINGS_REFUSED_CODE && a.source == source)
+                {
+                    continue;
+                }
             }
             // Of two rosters declaring the robot its settings are the later one's.
             let mut refused = self
@@ -9674,6 +9683,33 @@ mod tests {
 
         robot.holds("boot-1", Some(second.clone()));
         robot.refuses("boot-1", &second, &[]);
+        ticks(&mut robot.runtime).await;
+        assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
+
+        robot.runtime.shutdown().await;
+    }
+
+    /// A robot that booted again has taken its handover before it says what it makes of the
+    /// settings: what it refused stands until it says.
+    #[tokio::test]
+    async fn settings_a_robot_refused_stand_past_its_boot_until_it_says_anew() {
+        use probe_fleet_interface::handover::features::SETTINGS_MODEL;
+
+        let contactor = serde_json::json!({ "after_charge": { "contactor": true } });
+        let mut robot = SetRobot::declared(declared_settings(contactor), &[SETTINGS_MODEL]);
+        ticks(&mut robot.runtime).await;
+        let hash = robot.sent_hash();
+        let refused = [("after_charge.contactor", "not_fitted")];
+        robot.holds("boot-1", Some(hash.clone()));
+        robot.refuses("boot-1", &hash, &refused);
+        ticks(&mut robot.runtime).await;
+        assert!(robot.alarm(SETTINGS_REFUSED_CODE).is_some());
+
+        robot.announce("boot-2", &[SETTINGS_MODEL]);
+        robot.holds("boot-2", Some(hash.clone()));
+        ticks(&mut robot.runtime).await;
+        assert!(robot.alarm(SETTINGS_REFUSED_CODE).is_some(), "unsaid yet");
+        robot.refuses("boot-2", &hash, &[]);
         ticks(&mut robot.runtime).await;
         assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
 
