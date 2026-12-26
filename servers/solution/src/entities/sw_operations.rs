@@ -20,6 +20,7 @@
 //! uses; two copies would drift as soon as only one was fixed. This module itself writes only
 //! the agent row's own liveness and the `Unreachable` marking of a host that did not answer.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -34,7 +35,7 @@ use uuid::Uuid;
 use crate::agent_client::{ControlClient, Target, connect, resolve};
 use crate::app::AppState;
 use crate::error::{ApiError, ApiResult, Refusal};
-use crate::fleet_pair_guard;
+use crate::fleet_pair_guard::{self, Action, Word};
 use crate::message_codes as codes;
 use crate::page::json_with_etag;
 
@@ -221,6 +222,12 @@ async fn set_restart_option(
 pub struct ControlRequest {
     /// `Start`, `Stop` or `Restart`.
     pub verb: String,
+    /// With `Start`: the fleets, by install, that the caller has seen stopped at their hosts,
+    /// where no agent answers for them. Each is one a 409 `fleet_pair.other_unknown` named in
+    /// `other_install` with `confirmable` = `true`. It is put on record with the caller's name,
+    /// and does not count against an agent that says the fleet runs.
+    #[serde(default)]
+    pub confirmed_stopped: Vec<Uuid>,
 }
 
 fn verb_of(raw: &str) -> ApiResult<pb::ControlVerb> {
@@ -246,6 +253,10 @@ pub struct InstallRequest {
     pub package_id: Uuid,
     /// Version of that family.
     pub version: String,
+    /// The fleets, by install, that the caller has seen stopped at their hosts, as with
+    /// `ControlRequest`. Taken only for one that is no longer a pair with the fleet installed.
+    #[serde(default)]
+    pub confirmed_stopped: Vec<Uuid>,
 }
 
 /// Picks the one build for `(family, version, host OS)`.
@@ -377,7 +388,7 @@ impl From<InstallBreak> for ApiError {
 /// the control-plane part of it. Progress is not forwarded. An install counts only once the
 /// agent's frame says it completed, and does from then on, even when the stream breaks after it.
 ///
-/// The host keeps the values it has for the program; `overrides` are the ones laid over them.
+/// The host keeps the values it has for the program.
 ///
 /// # Errors
 ///
@@ -386,8 +397,13 @@ pub(crate) async fn stage_and_install(
     client: &mut ControlClient,
     artifact_id: Uuid,
     safety_basis: pb::SafetyBasis,
-    overrides: std::collections::HashMap<String, String>,
 ) -> Result<(), InstallBreak> {
+    stage(client, artifact_id).await?;
+    install_staged(client, artifact_id, safety_basis, HashMap::new()).await
+}
+
+/// The first phase of [`stage_and_install`].
+async fn stage(client: &mut ControlClient, artifact_id: Uuid) -> Result<(), InstallBreak> {
     // Download. Hash, signature and name are left empty: the stream carries them from the
     // ledger, and if the command filled them the agent would compare the two and refuse any
     // mismatch.
@@ -422,11 +438,18 @@ pub(crate) async fn stage_and_install(
     })
     .await
     .map_err(InstallBreak::Ended)?;
-    if let Some(error) = failed {
-        return Err(InstallBreak::Ended(error));
-    }
+    failed.map_or(Ok(()), |error| Err(InstallBreak::Ended(error)))
+}
 
-    // Install. The manifest is left empty: the authoritative one is `probe-manifest.json` inside
+/// The second phase of [`stage_and_install`]; `overrides` are laid over the values the host has
+/// for the program.
+async fn install_staged(
+    client: &mut ControlClient,
+    artifact_id: Uuid,
+    safety_basis: pb::SafetyBasis,
+    overrides: HashMap<String, String>,
+) -> Result<(), InstallBreak> {
+    // The manifest is left empty: the authoritative one is `probe-manifest.json` inside
     // the artifact, and the agent refuses a command whose manifest disagrees with it (ADR-048).
     // An error from here on does not say the agent is not installing: a refusal and a link lost
     // after the command arrived look alike.
@@ -578,14 +601,25 @@ async fn control_one(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: crate::auth::AuthUser,
+    ip: crate::auth::ClientIp,
     Json(body): Json<ControlRequest>,
 ) -> ApiResult<Response> {
     crate::auth::require_sw_install(&user)?;
     let verb = verb_of(&body.verb)?;
-    seen_through(control(state, id, verb)).await
+    let word = Word {
+        user: user.user_id,
+        ip: ip.0,
+        stopped: body.confirmed_stopped,
+    };
+    seen_through(control(state, id, verb, word)).await
 }
 
-async fn control(state: AppState, id: Uuid, verb: pb::ControlVerb) -> ApiResult<Response> {
+async fn control(
+    state: AppState,
+    id: Uuid,
+    verb: pb::ControlVerb,
+    word: Word,
+) -> ApiResult<Response> {
     let target = resolve(&state.pool, id).await?;
 
     let Some(mut client) = connect(&target).await else {
@@ -601,10 +635,12 @@ async fn control(state: AppState, id: Uuid, verb: pb::ControlVerb) -> ApiResult<
         ));
     };
 
-    let _passage = if verb == pb::ControlVerb::ControlStop {
-        None
-    } else {
-        Some(fleet_pair_guard::start(&state.pool, id).await?)
+    let _passage = match verb {
+        pb::ControlVerb::ControlStop => None,
+        pb::ControlVerb::ControlRestart => {
+            Some(fleet_pair_guard::start(&state.pool, id, Action::Restart, &word).await?)
+        }
+        _ => Some(fleet_pair_guard::start(&state.pool, id, Action::Start, &word).await?),
     };
 
     let ack = client
@@ -781,9 +817,10 @@ async fn force_stop_one(
 ///
 /// This is slow: an artifact can be up to 256 MiB and the transfer completes inside this request.
 /// The agent refuses to install the version that is already current on that host, unless the
-/// program is a fleet of a redundant pair whose saved settings differ from those the host has:
-/// it is then started again on them. Such a fleet is not installed on settings on which it
-/// would drive the robots beside the pair's other fleet, until that one is stopped.
+/// program is a fleet of a redundant pair with saved settings: it is then started again on
+/// them, or left as it is when it runs on them already. Such a fleet is not installed on
+/// settings on which it would drive the robots beside the pair's other fleet, until that one
+/// is stopped.
 #[utoipa::path(
     post, path = "/api/v1/sw-instances/{id}/install",
     params(("id" = Uuid, Path, description = "Id of an install on the target host")),
@@ -799,13 +836,24 @@ async fn install_one(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     user: crate::auth::AuthUser,
+    ip: crate::auth::ClientIp,
     Json(body): Json<InstallRequest>,
 ) -> ApiResult<Response> {
     crate::auth::require_sw_install(&user)?;
-    seen_through(install(state, id, body)).await
+    let word = Word {
+        user: user.user_id,
+        ip: ip.0,
+        stopped: body.confirmed_stopped.clone(),
+    };
+    seen_through(install(state, id, body, word)).await
 }
 
-async fn install(state: AppState, id: Uuid, body: InstallRequest) -> ApiResult<Response> {
+async fn install(
+    state: AppState,
+    id: Uuid,
+    body: InstallRequest,
+    word: Word,
+) -> ApiResult<Response> {
     let target = resolve(&state.pool, id).await?;
     // The host decides the OS: the ledger holds that value, not the request.
     let artifact_id = resolve_artifact(&state.pool, &body, &target.agent_os).await?;
@@ -824,24 +872,22 @@ async fn install(state: AppState, id: Uuid, body: InstallRequest) -> ApiResult<R
     };
 
     // A fleet of a redundant pair takes the pair's saved settings with it.
-    let passage = fleet_pair_guard::install(&state.pool, &target.agent_id, artifact_id).await?;
+    let passage =
+        fleet_pair_guard::install(&state.pool, &target.agent_id, artifact_id, &word).await?;
 
-    // Both phases go through the function shared with the signal-triggered installer. This path's
-    // safety basis is `HumanAtSite`.
-    let ended = stage_and_install(
-        &mut client,
-        artifact_id,
-        pb::SafetyBasis::HumanAtSite,
-        passage
-            .as_ref()
-            .map(|passage| passage.variables.clone())
-            .unwrap_or_default(),
-    )
-    .await;
+    // Both phases are those of the signal-triggered installer. This path's safety basis is
+    // `HumanAtSite`.
+    let basis = pb::SafetyBasis::HumanAtSite;
     if let Some(passage) = passage {
+        stage(&mut client, artifact_id).await?;
+        passage.sending(&state.pool).await?;
+        let values = passage.variables.clone();
+        let ended = install_staged(&mut client, artifact_id, basis, values).await;
         passage.settle(&state.pool, &ended).await?;
+        ended?;
+    } else {
+        stage_and_install(&mut client, artifact_id, basis).await?;
     }
-    ended?;
 
     // No ledger row is written here. Health frames update only rows already on the ledger (a
     // report of software the ledger does not know is logged, not inserted), so observing again

@@ -168,9 +168,12 @@ pub const FLEET_PAIR_USED_BY_SOLUTION: &str = "fleet_pair.used_by_solution";
 pub const FLEET_PAIR_SETTINGS_REFUSED: &str = "fleet_pair.settings_refused";
 pub const FLEET_PAIR_NO_INSTALLS: &str = "fleet_pair.no_installs";
 /// The fleet of the pair's other host runs on settings beside which this one may not be
-/// started. Params: `host`, `other`, `other_install`.
+/// started. Params: `host`, `other`, `other_install`, `former` (`true`: the two are no pair
+/// any more), `confirmable`.
 pub const FLEET_PAIR_OTHER_RUNNING: &str = "fleet_pair.other_running";
-/// Nobody can say whether it runs. Params: as [`FLEET_PAIR_OTHER_RUNNING`].
+/// Nobody can say whether it runs. Params: as [`FLEET_PAIR_OTHER_RUNNING`]; with
+/// `confirmable` = `true` the same request goes through once `confirmed_stopped` names
+/// `other_install`: a person has seen that fleet stopped.
 pub const FLEET_PAIR_OTHER_UNKNOWN: &str = "fleet_pair.other_unknown";
 /// Another install or start of the pair's fleets has not ended.
 pub const FLEET_PAIR_UNDER_WAY: &str = "fleet_pair.under_way";

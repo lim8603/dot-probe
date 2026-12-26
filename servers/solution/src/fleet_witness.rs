@@ -16,9 +16,11 @@
 //! A pair made from a solution's fleet installs has a main (host A): its first
 //! lease waits a while for the main before the backup may take it. See ADR-082.
 //!
-//! A pair whose settings are given its hosts from here changes hosts only while the other
-//! host was last given the settings of a pair that keeps its lease here. On any other its
-//! fleet may be driving the robots without asking this server.
+//! A pair whose settings are given its hosts from here has its lease taken only while the
+//! other host was last given the settings of a pair that keeps its lease here. On any other
+//! its fleet may be driving the robots without asking this server. The host that held the
+//! lease last takes it back unless the other one was set so since: of one never given any
+//! settings from here it knows as much as it did while it held the lease.
 //!
 //! The witness also settles the pair's databases, because it knows whom it gave the
 //! lease to. The holder reports whether it promoted its standby with the lease; a host
@@ -46,7 +48,7 @@ use tokio::time::Instant;
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
-use crate::fleet_pair_guard::waits_for_the_witness;
+use crate::fleet_pair_guard::Waits;
 use crate::fleet_pair_settings::Sent;
 
 /// Lease length assumed when a request names none.
@@ -103,12 +105,12 @@ pub struct PairLease {
     pub generation: i64,
     pub standby_db: StandbyDb,
     pub lease_db: LeaseDb,
-    /// Whether the main's fleet waits for its lease here, by the settings an install last
-    /// gave it. True as well while no install gave either host any: the pair is then set on
-    /// its hosts, and this server knows nothing of it.
-    pub main_waits_here: bool,
+    /// Where the main's fleet waits for its lease, by the settings an install last gave it.
+    /// Here as well while no install gave either host any: the pair is then set on its hosts,
+    /// and this server knows nothing of it.
+    pub main_waits: Waits,
     /// Likewise the backup's.
-    pub backup_waits_here: bool,
+    pub backup_waits: Waits,
 }
 
 impl PairLease {
@@ -117,12 +119,12 @@ impl PairLease {
         host.eq_ignore_ascii_case(&self.main_host) || host.eq_ignore_ascii_case(&self.backup_host)
     }
 
-    /// Whether the fleet of the host that is not `host` waits for its lease here.
-    fn other_waits_here(&self, host: &str) -> bool {
+    /// Where the fleet of the host that is not `host` waits for its lease.
+    fn other_waits(&self, host: &str) -> Waits {
         if host.eq_ignore_ascii_case(&self.main_host) {
-            self.backup_waits_here
+            self.backup_waits
         } else {
-            self.main_waits_here
+            self.main_waits
         }
     }
 
@@ -341,14 +343,19 @@ pub fn judge_unconfirmed(
     }
 }
 
-/// The lease [`judge_claim`] granted, unless it goes to a host for the first time or from the
-/// other one while that one's fleet was last given settings on which it does not wait here:
-/// it would drive the robots beside the new holder. A person sets both hosts alike.
+/// The lease [`judge_claim`] granted, unless a host takes it while the other one's fleet was
+/// last given settings on which it does not wait here: it would drive the robots beside the
+/// new holder. When nothing is known of that one, only the host that held the lease last
+/// takes it. A person sets both hosts alike.
 #[must_use]
 pub fn judge_settings(lease: &PairLease, host: &str, verdict: Verdict) -> Verdict {
     match verdict {
         Verdict::Granted { taken: true }
-            if !lease.held_last_by(host) && !lease.other_waits_here(host) =>
+            if match lease.other_waits(host) {
+                Waits::Here => false,
+                Waits::Elsewhere => true,
+                Waits::Unknown => !lease.held_last_by(host),
+            } =>
         {
             Verdict::Refused("other_host_set_differently")
         }
@@ -460,8 +467,13 @@ async fn lock_pair(
             Sent::read(row.backup_sent.as_ref()),
         ];
         let set_from_here = row.settings_saved && given.iter().any(Option::is_some);
-        let [main_waits_here, backup_waits_here] =
-            given.map(|sent| !set_from_here || waits_for_the_witness(sent.as_ref(), id));
+        let [main_waits, backup_waits] = given.map(|sent| {
+            if set_from_here {
+                Waits::of(sent.as_ref(), id)
+            } else {
+                Waits::Here
+            }
+        });
         PairLease {
             main_host: row.main_host,
             backup_host: row.backup_host,
@@ -474,8 +486,8 @@ async fn lock_pair(
             generation: row.generation,
             standby_db: StandbyDb::from_column(&row.standby_db),
             lease_db: LeaseDb::from_columns(&row.lease_db, row.lease_timeline),
-            main_waits_here,
-            backup_waits_here,
+            main_waits,
+            backup_waits,
         }
     }))
 }
@@ -747,7 +759,11 @@ impl FleetWitnessService for FleetWitness {
             return Ok(Response::new(unknown_pair()));
         };
         let now = Instant::now();
-        let first_claim = *memory.first_claims.entry(id).or_insert(now);
+        let first_claim = if lease.generation == 0 {
+            *memory.first_claims.entry(id).or_insert(now)
+        } else {
+            now
+        };
         let verdict = judge_claim(
             &lease,
             memory.seen.get(&id).copied(),
@@ -779,6 +795,9 @@ impl FleetWitnessService for FleetWitness {
             }
             Verdict::Granted { taken } => {
                 if taken {
+                    // Its one use is over, and a pair made again under this id waits for its
+                    // main anew.
+                    memory.first_claims.remove(&id);
                     lease.lease_db = LeaseDb::Pending {
                         retaken: retakes_a_trusted_lease(&lease, &req.host),
                     };
@@ -1025,8 +1044,8 @@ mod tests {
             generation: 0,
             standby_db: StandbyDb::Unknown,
             lease_db: LeaseDb::Pending { retaken: true },
-            main_waits_here: true,
-            backup_waits_here: true,
+            main_waits: Waits::Here,
+            backup_waits: Waits::Here,
         }
     }
 
@@ -1079,14 +1098,14 @@ mod tests {
     }
 
     /// A host whose other one does not wait here is given neither the pair's first lease nor
-    /// the other one's. What it holds, or held last, stays its own.
+    /// the other one's, nor back the one it held last. What it holds stays its own.
     #[test]
     fn a_lease_does_not_pass_from_a_host_that_does_not_wait_here() {
         let granted = Verdict::Granted { taken: true };
         let kept = Verdict::Granted { taken: false };
         let refused = Verdict::Refused("other_host_set_differently");
         let main_elsewhere = |lease| PairLease {
-            main_waits_here: false,
+            main_waits: Waits::Elsewhere,
             ..lease
         };
         let first = main_elsewhere(lease());
@@ -1097,13 +1116,30 @@ mod tests {
             assert_eq!(judge_settings(lease, "b", kept.clone()), kept);
         }
         let backup_elsewhere = PairLease {
-            backup_waits_here: false,
+            backup_waits: Waits::Elsewhere,
             ..held.clone()
         };
         assert_eq!(
             judge_settings(&backup_elsewhere, "a", granted.clone()),
-            granted,
+            refused,
             "the host that held it last"
+        );
+        let backup_unknown = PairLease {
+            backup_waits: Waits::Unknown,
+            ..held.clone()
+        };
+        assert_eq!(
+            judge_settings(&backup_unknown, "a", granted.clone()),
+            granted,
+            "it held it beside that one before"
+        );
+        let first_beside_it = PairLease {
+            backup_waits: Waits::Unknown,
+            ..lease()
+        };
+        assert_eq!(
+            judge_settings(&first_beside_it, "a", granted.clone()),
+            refused
         );
         assert_eq!(
             judge_settings(&held, "b", Verdict::Refused("held")),

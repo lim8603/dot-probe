@@ -343,13 +343,14 @@ pub fn vote(
 }
 
 /// The witness's refusals that a person settles, by promoting this standby where a failover
-/// could lose commits, or by giving both fleets the same settings: the standby does not take
-/// the lease on its own.
-pub const PERSON_PROMOTES: [&str; 4] = [
+/// could lose commits, or by giving both fleets the settings of the pair they are: the
+/// standby does not take the lease on its own.
+pub const PERSON_PROMOTES: [&str; 5] = [
     "standby_behind",
     "standby_unconfirmed",
     "lease_length_differs",
     "other_host_set_differently",
+    "unknown_pair",
 ];
 
 /// Whether a standby that reads the ledger may take the lease on its own, as
@@ -619,6 +620,17 @@ mod tests {
                 "heard again, the next claim is judged anew"
             );
         }
+    }
+
+    /// Both fleets of a pair Solution no longer knows stand by, and nothing but a person giving
+    /// them the pair they are now ends it: neither shows itself ready to take over.
+    #[test]
+    fn a_standby_of_a_pair_nobody_knows_is_left_to_a_person() {
+        let watch = StandbyWatch::default();
+        assert_eq!(
+            watch.refused("unknown_pair"),
+            Some(BootPhase::StandbyManual)
+        );
     }
 
     /// Two fleets on two lease lengths do not fail over, and the standby shows it while the

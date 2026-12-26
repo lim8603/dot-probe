@@ -41,10 +41,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use probe_fleet_interface::pair_settings::{HaMode, PairSettings};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult, Refusal};
+use crate::fleet_pair_settings::Sent;
 use crate::message_codes as codes;
 
 /// Transaction-scoped advisory lock key shared by every write that reads these rules.
@@ -484,8 +486,43 @@ fn truncated(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
+/// What the two installs were last given of a pair they were before: its id and its
+/// settings. Of one that was told since to run alone and one still on the pair's settings,
+/// the latter's.
+async fn known_before(
+    conn: &mut PgConnection,
+    main: Uuid,
+    backup: Uuid,
+) -> ApiResult<Option<(Uuid, PairSettings)>> {
+    let mut given = Vec::new();
+    for (install, other) in [(main, backup), (backup, main)] {
+        let sent: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT fleet_pair_sent FROM sw_instances WHERE id = $1")
+                .bind(install)
+                .fetch_one(&mut *conn)
+                .await?;
+        given.extend(
+            Sent::read(sent.as_ref())
+                .filter(|sent| sent.other() == Some(other))
+                .and_then(|sent| Some((sent.pair_id()?, sent.named()))),
+        );
+    }
+    let on = given.iter().find(|(_, s)| s.ha != HaMode::Off);
+    let Some((pair, settings)) = on.or(given.first()).copied() else {
+        return Ok(None);
+    };
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fleet_pairs WHERE id = $1)")
+        .bind(pair)
+        .fetch_one(conn)
+        .await?;
+    Ok((!taken).then_some((pair, settings)))
+}
+
 /// Inserts the pair named after its two hosts, with a short suffix when that name
 /// is taken. The main is host A and takes the first lease.
+///
+/// Two that were a pair before are that pair again: under a new id and without its settings
+/// both fleets would go on asking for the lease of one that is gone, and stand by for good.
 async fn make_pair(
     conn: &mut PgConnection,
     main: Uuid,
@@ -493,6 +530,9 @@ async fn make_pair(
     main_host: &str,
     backup_host: &str,
 ) -> ApiResult<()> {
+    let before = known_before(&mut *conn, main, backup).await?;
+    let settings = before.map(|(_, settings)| settings);
+    let lease_ttl_secs = settings.and_then(|s| i32::try_from(s.lease_ttl_secs).ok());
     let base = format!("{main_host}/{backup_host}");
     for attempt in 0..3 {
         let name = if attempt == 0 {
@@ -506,8 +546,9 @@ async fn make_pair(
             )
         };
         let made: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO fleet_pairs (name, main_host, backup_host, main_install_id, backup_install_id)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO fleet_pairs (name, main_host, backup_host, main_install_id,
+                                      backup_install_id, id, ha, ha_db, lease_ttl_secs)
+             VALUES ($1, $2, $3, $4, $5, COALESCE($6, gen_random_uuid()), $7, $8, $9)
              ON CONFLICT (name) DO NOTHING
              RETURNING id",
         )
@@ -516,6 +557,10 @@ async fn make_pair(
         .bind(backup_host)
         .bind(main)
         .bind(backup)
+        .bind(before.map(|(id, _)| id))
+        .bind(settings.map(|s| s.ha.as_str()))
+        .bind(settings.map(|s| s.ha_db.as_str()))
+        .bind(lease_ttl_secs)
         .fetch_optional(&mut *conn)
         .await?;
         if let Some(id) = made {
