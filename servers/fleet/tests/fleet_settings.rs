@@ -542,6 +542,35 @@ fn a_comms_row_without_link_settings_reads_as_their_defaults() {
 
 /// A fleet whose database is configured but not reached cannot keep the value,
 /// so it does not take it.
+/// The order retention outlives this run only in the fleet database: without that it is
+/// refused, as the other settings are, and nothing of the request applies. The windows alone
+/// are kept on this host too.
+#[tokio::test]
+async fn an_order_retention_with_no_database_to_keep_it_is_refused() {
+    let dir = std::env::temp_dir().join(format!("probe-order-days-{}", Uuid::new_v4()));
+    let windows = RetentionConfig::load_or_init(&dir, 30, 24);
+    let run = RunInfo::default();
+    let replay = ReplaySources {
+        retention: Some(Arc::clone(&windows)),
+        ..ReplaySources::default()
+    };
+    let port = serve_with(Intake::Unavailable, run.clone(), replay).await;
+    let admin = token_as("Administrator");
+    let put = async |json: &str| {
+        let answer = request_at(port, "/config/retention", "PUT", json, Some(&admin)).await;
+        answer.0
+    };
+    let both =
+        r#"{"ops_history_retention_days":7,"rewind_retention_hours":6,"order_retention_days":30}"#;
+    assert_eq!(put(both).await, 503);
+    assert_eq!(run.order_retention.saved_days(), None);
+    assert_eq!(windows.ops_history_days(), 30);
+    let alone = r#"{"ops_history_retention_days":7,"rewind_retention_hours":6}"#;
+    assert_eq!(put(alone).await, 200);
+    assert_eq!(windows.ops_history_days(), 7);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[tokio::test]
 async fn an_unreached_database_refuses_the_change() {
     let comms = Arc::new(CommsConfig::default());
@@ -811,7 +840,7 @@ async fn a_saved_change_is_applied_by_the_next_run() {
     the_restore_waits_for_a_change_and_settles(&ledger, &dir).await;
     a_restart_goes_by_the_saved_limits(&ledger, &dir).await;
     a_change_in_part_keeps_what_another_run_saved(&ledger, &dir).await;
-    an_unread_offline_threshold_is_read_again(&url).await;
+    an_unread_setting_is_read_again(&url).await;
 
     let _ = std::fs::remove_dir_all(&dir);
     // The other suites' fleets would read them back.
@@ -1177,15 +1206,42 @@ async fn a_change_in_part_keeps_what_another_run_saved(ledger: &Ledger, dir: &Pa
     let saved = fleet_settings::load::<StoredRetention>(ledger, fleet_settings::RETENTION).await;
     assert_eq!(saved.unwrap().unwrap().order_retention_days, Some(400));
     assert_eq!(run.order_retention.saved_days(), Some(400));
+
+    // A host whose recording directory takes no file keeps them in the database all the same.
+    let taken = dir.join("not-a-directory");
+    std::fs::write(&taken, "").unwrap();
+    let run = RunInfo::default();
+    let replay = ReplaySources {
+        retention: Some(RetentionConfig::load_or_init(&taken, 30, 24)),
+        ..ReplaySources::default()
+    };
+    let port = serve_with(Intake::Ledger(ledger.clone()), run.clone(), replay).await;
+    let json =
+        r#"{"ops_history_retention_days":8,"rewind_retention_hours":6,"order_retention_days":30}"#;
+    let admin = token_as("Administrator");
+    let answer = request_at(port, "/config/retention", "PUT", json, Some(&admin)).await;
+    assert_eq!(answer.0, 200, "{}", answer.1);
+    assert_eq!(run.order_retention.saved_days(), Some(30));
+    let saved = fleet_settings::load::<StoredRetention>(ledger, fleet_settings::RETENTION).await;
+    let saved = saved.unwrap().unwrap();
+    assert_eq!(saved.order_retention_days, Some(30));
+    assert_eq!(saved.ops_history_retention_days, 8);
 }
 
-/// The comms thresholds that could not be read are asked for again: the run would judge by its
-/// own for as long as it lasts.
-async fn an_unread_offline_threshold_is_read_again(url: &str) {
+/// A setting that could not be read is asked for again: the run would judge by its own for as
+/// long as it lasts.
+async fn an_unread_setting_is_read_again(url: &str) {
     let closed = Ledger::connect(url).await.unwrap();
     closed.pool().close().await;
-    let comms = CommsConfig::default();
-    assert!(!fleet_settings::restore(&closed, &comms, None).await);
+    let run = RunInfo::default();
+    let read = [
+        fleet_settings::restore(&closed, &run.comms, None).await,
+        fleet_settings::restore_sw_update(&closed, &run.sw_update).await,
+        fleet_settings::restore_drive_stall(&closed, &run.drive_stall).await,
+        fleet_settings::restore_layout_rollout(&closed, &run.layout_rollout).await,
+        fleet_settings::restore_clock_tolerance(&closed, &run.clock_tolerance).await,
+    ];
+    assert_eq!(read, [false; 5]);
 }
 
 /// A restore runs after a change in flight, never between its save and its

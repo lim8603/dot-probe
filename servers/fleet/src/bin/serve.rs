@@ -389,8 +389,8 @@ const DEFAULT_REWIND_DIR: &str = "./storages/rewind";
 const DEFAULT_OPS_HISTORY_RETENTION_DAYS: u64 =
     probe_fleet_server::timeline_index::RETENTION_DAYS_DEFAULT;
 
-/// Recorder handle, segment directory and shared retention config; all `None`
-/// when recording is off.
+/// Recorder handle and segment directory, both `None` when recording is off, and the
+/// shared retention config.
 type RecordingWiring = (
     Option<probe_fleet_server::recorder::RecorderHandle>,
     Option<std::path::PathBuf>,
@@ -423,11 +423,23 @@ fn rewind_recorder(
         DEFAULT_OPS_HISTORY_RETENTION_DAYS,
         "days",
     )?;
-    let path = std::path::PathBuf::from(&dir);
+    Ok(record_into(
+        std::path::PathBuf::from(dir),
+        segment_secs,
+        (env_days, env_hours),
+    ))
+}
+
+/// Records into `path`, keeping the ops history and the recording for `(days, hours)` where
+/// nothing else was saved.
+fn record_into(
+    path: std::path::PathBuf,
+    segment_secs: u64,
+    (days, hours): (u64, u64),
+) -> RecordingWiring {
+    let dir = path.display();
     // File wins over env once saved; env is only the fresh-deploy default.
-    let retention = probe_fleet_server::retention_config::RetentionConfig::load_or_init(
-        &path, env_days, env_hours,
-    );
+    let retention = RetentionConfig::load_or_init(&path, days, hours);
     let cfg = probe_fleet_server::recorder::RecorderConfig {
         dir: path.clone(),
         segment_ms: segment_secs.saturating_mul(1_000),
@@ -439,11 +451,12 @@ fn rewind_recorder(
                 "rewind: recording to {dir} (MCAP+zstd, segment {segment_secs}s, retention {}h)",
                 retention.rewind_hours()
             );
-            Ok((Some(handle), Some(path), Some(retention)))
+            (Some(handle), Some(path), Some(retention))
         }
         Err(e) => {
             eprintln!("rewind: recording DISABLED ({e})");
-            Ok((None, None, None))
+            // The console sets the order retention beside it, which goes on.
+            (None, None, Some(retention))
         }
     }
 }
@@ -2736,6 +2749,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 #[cfg(test)]
 mod tests {
+    /// How long the orders are kept is set beside the recording's retention, and has nothing
+    /// to do with whether this host can record.
+    #[test]
+    fn a_fleet_that_cannot_record_still_has_its_retention() {
+        let taken = std::env::temp_dir().join(format!("probe-rec-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&taken, "").unwrap();
+        let (recorder, dir, retention) = super::record_into(taken.clone(), 300, (30, 24));
+        std::fs::remove_file(taken).unwrap();
+        assert!(recorder.is_none() && dir.is_none());
+        let retention = retention.expect("the settings stand");
+        assert_eq!(retention.ops_history_days(), 30);
+    }
+
     /// A Solution that takes the call and never answers holds a signal report
     /// only as long as the call's timeout, not the forwarder for good.
     #[tokio::test]

@@ -7527,8 +7527,8 @@ async fn config_retention_get_handler(
 /// threads at once and is persisted for the next restart. A value outside its
 /// range or a malformed body is a `400`; a persistence failure is a `500` (the
 /// windows took effect this run but may not survive a restart). The order
-/// retention applies only once it is saved: a sweep by one the site does not
-/// keep would delete orders for good.
+/// retention applies only once it is saved, and is refused with no database to
+/// keep it: a sweep by one the site does not keep would delete orders for good.
 async fn config_retention_put_handler(
     State(state): State<WsState>,
     headers: HeaderMap,
@@ -7566,8 +7566,10 @@ async fn config_retention_put_handler(
     }
     let ledger = match state.intake.current() {
         crate::ledger::Intake::Ledger(ledger) => Some(ledger),
-        crate::ledger::Intake::Volatile | crate::ledger::Intake::Unavailable => None,
-        crate::ledger::Intake::Connecting(_) => {
+        crate::ledger::Intake::Volatile => None,
+        // The windows are kept on this host too.
+        crate::ledger::Intake::Unavailable if update.order_retention_days.is_none() => None,
+        crate::ledger::Intake::Unavailable | crate::ledger::Intake::Connecting(_) => {
             return refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorBody::coded(
@@ -7593,41 +7595,44 @@ async fn config_retention_put_handler(
         update.ops_history_retention_days,
         update.rewind_retention_hours,
     ) {
-        Ok(()) => {
-            if let Some(ledger) = ledger {
-                let stored = crate::fleet_settings::StoredRetention {
-                    ops_history_retention_days: retention.ops_history_days(),
-                    rewind_retention_hours: retention.rewind_hours(),
-                    order_retention_days,
-                };
-                if let Err(e) = crate::fleet_settings::save(&ledger, key, &stored).await {
-                    tracing::error!("/config/retention could not reach the fleet database: {e}");
-                    return refuse(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        ErrorBody::coded(
-                            codes::RETENTION_NOT_SAVED_FOR_PAIR,
-                            "retention applied on this host but not saved for the pair",
-                        ),
-                    );
-                }
-            }
-            orders.apply_saved(order_retention_days);
-            with_cors(axum::Json(retention_settings_body(&retention, orders)).into_response())
-        }
+        Ok(()) => {}
         Err(crate::retention_config::RetentionError::Invalid(msg)) => {
-            refuse(StatusCode::BAD_REQUEST, ErrorBody::new(msg))
+            return refuse(StatusCode::BAD_REQUEST, ErrorBody::new(msg));
+        }
+        // This host's file is what it starts with until it has read the database.
+        Err(crate::retention_config::RetentionError::Io(e)) if ledger.is_some() => {
+            tracing::warn!("/config/retention is kept in the fleet database alone: {e}");
         }
         Err(crate::retention_config::RetentionError::Io(e)) => {
             tracing::error!("/config/retention could not persist: {e}");
-            refuse(
+            return refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 ErrorBody::coded(
                     codes::RETENTION_NOT_SAVED,
                     "retention applied for this run but could not be saved",
                 ),
-            )
+            );
         }
     }
+    if let Some(ledger) = ledger {
+        let stored = crate::fleet_settings::StoredRetention {
+            ops_history_retention_days: retention.ops_history_days(),
+            rewind_retention_hours: retention.rewind_hours(),
+            order_retention_days,
+        };
+        if let Err(e) = crate::fleet_settings::save(&ledger, key, &stored).await {
+            tracing::error!("/config/retention could not reach the fleet database: {e}");
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorBody::coded(
+                    codes::RETENTION_NOT_SAVED_FOR_PAIR,
+                    "retention applied on this host but not saved for the pair",
+                ),
+            );
+        }
+    }
+    orders.apply_saved(order_retention_days);
+    with_cors(axum::Json(retention_settings_body(&retention, orders)).into_response())
 }
 
 /// Serve `GET /rewind/manifest` (ADR-042): the recording's shape — closed

@@ -190,7 +190,7 @@ fn timeline_throughput_doc() {}
     responses(
         (status = 200, description = "The two retention axes, the order retention and its range, and the read-only calendar-day boundary.", body = wire::RetentionSettings),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
-        (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
+        (status = 503, description = "No retention is configured", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
@@ -210,7 +210,7 @@ fn config_retention_get_doc() {}
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "Authenticated but below Administrator", body = ErrorBody),
         (status = 500, description = "Applied for this run but could not be persisted", body = ErrorBody),
-        (status = 503, description = "Recording (and thus retention config) not configured", body = ErrorBody)
+        (status = 503, description = "No retention is configured, or an order retention is given and the fleet database, which keeps it, is not reached; nothing applied", body = ErrorBody)
     )
 )]
 #[allow(dead_code, clippy::unused_unit)]
