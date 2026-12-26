@@ -815,6 +815,7 @@ impl Link {
             }),
             map_id: None,
             z: None,
+            awaits_route: None,
         }
     }
 
