@@ -661,4 +661,23 @@ fn a_charged_robot_with_nowhere_to_go_is_named_by_the_alarm_of_the_one_that_wait
     assert_eq!(alarms[0].source, low.to_string());
     assert_eq!(alarms[0].params["variant"], "no_free_charger");
     assert_eq!(alarms[0].params["holders"], "DONE");
+    assert!(!alarms[0].params.contains_key("stuck"));
+}
+
+/// So does one that takes no work, and what keeps it is said with it.
+#[test]
+fn a_robot_that_takes_no_work_on_a_charger_is_named_by_the_alarm_of_the_one_that_waits() {
+    let mut core = chargers_off_a_junction(1);
+    let (off, low) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut stands = with_serial(charge_input(off, 0.0, 8.0, false, 0.95, vec![]), "OFF");
+    stands.automatic = false;
+    let robots = [stands, charge_input(low, -10.0, 0.0, true, 0.2, vec![])];
+    core.begin_tick(&robots);
+    core.finish_tick();
+    core.clock.advance(CHARGE_WAITING_AFTER_MS).unwrap();
+    core.begin_tick(&robots);
+    let waits = |a: &&probe_alarm::Alarm| a.code.as_str() == CHARGE_WAITING_CODE;
+    let alarm = core.active_alarms().find(waits).expect("it waits");
+    assert_eq!(alarm.params["holders"], "OFF");
+    assert_eq!(alarm.params["stuck"], "OFF (not_automatic)");
 }

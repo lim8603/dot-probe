@@ -291,7 +291,8 @@ impl FleetCore {
     ///
     /// It names, as `holders`, the robots with nothing to do that stand on the
     /// chargers it could charge at: they found nowhere to go, or stay (see
-    /// [`Self::send_charged_to_wait`]), and this is the one alarm of it.
+    /// [`Self::send_charged_to_wait`]), and this is the one alarm of it. Or they cannot be
+    /// told to move, and it says why (see [`Self::say_who_is_stuck`]).
     fn charge_waiting_alarm(
         &mut self,
         input: &RobotInput,
@@ -354,10 +355,18 @@ impl FleetCore {
         };
         params.insert("variant".to_owned(), variant.to_owned());
         let busy = self.busy_robots();
-        let mut holders: Vec<String> = inputs
+        let idle = |other: &RobotInput| {
+            Self::park_candidate(other, &busy)
+                || !busy.contains(&other.robot_id) && self.why_stuck(other).is_some()
+        };
+        let on_chargers: Vec<&RobotInput> = inputs
             .iter()
-            .filter(|other| other.robot_id != robot && Self::park_candidate(other, &busy))
+            .filter(|other| other.robot_id != robot && idle(other))
             .filter(|other| self.stands_where_charges(other, input))
+            .collect();
+        let ids: Vec<Uuid> = on_chargers.iter().map(|other| other.robot_id).collect();
+        let mut holders: Vec<String> = on_chargers
+            .iter()
             .map(|other| {
                 let serial = other.serial_number.clone();
                 serial.unwrap_or_else(|| other.robot_id.to_string())
@@ -373,7 +382,10 @@ impl FleetCore {
             params.insert("holders".to_owned(), holders);
         }
         let grade = self.held_charge_grade(CHARGE_WAITING_CODE, &source, input.battery);
-        Some(Alarm::new(CHARGE_WAITING_CODE, grade, message, &source, now).with_params(params))
+        let mut alarm =
+            Alarm::new(CHARGE_WAITING_CODE, grade, message, &source, now).with_params(params);
+        self.say_who_is_stuck(&mut alarm, &ids, inputs);
+        Some(alarm)
     }
 
     /// The [`CHARGE_TRIP_LATE_CODE`] alarm for `input`'s robot while it is on

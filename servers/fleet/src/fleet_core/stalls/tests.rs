@@ -1,10 +1,10 @@
 use super::super::tests::{
     alarm_on, core_on_line, crossing, input, line_graph, release_grew, sent_to, stall_core,
-    stall_ticks, standing_across, ticks_in_limit,
+    stall_ticks, standing, standing_across, tick, ticks_in_limit, with_serial,
 };
 use super::super::{
-    AlarmRecovery, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait, RobotInput, RobotRunState,
-    Uuid, WaitKind, ZoneWait,
+    AlarmRecovery, BTreeMap, DEFAULT_TICK_DT_MS, DRIVE_STALLED_CODE, HashMap, Interrupt, NodeWait,
+    ReportedAlarm, RobotFaultState, RobotInput, RobotRunState, Uuid, WaitKind, ZoneWait,
 };
 
 /// A robot is not let onto a link across the way another robot was let
@@ -166,6 +166,56 @@ fn a_stall_short_of_a_node_names_the_node_and_its_holder() {
         assert_eq!(alarm.params["nodes"], "N4");
         assert_eq!(alarm.params["holders"], "R-2");
         assert!(!alarm.params.contains_key("case"), "{:?}", alarm.params);
+    }
+}
+
+/// A robot that takes no work hears no word to move either, so a person moves it. The alarm of
+/// the robot that waits for it says which it is and what keeps it.
+#[test]
+fn a_stall_behind_a_robot_that_cannot_be_told_to_move_says_why() {
+    type Kept = fn(&mut RobotInput);
+    let cases: [(&str, Kept); 8] = [
+        ("silent", |r| r.silent = true),
+        ("silent", |r| r.heard = false),
+        ("circuit_breaker", |r| r.tripped = true),
+        ("not_automatic", |r| r.automatic = false),
+        ("emergency_stop", |r| {
+            r.reported_fault = RobotFaultState::EmergencyStop;
+        }),
+        ("fault", |r| r.reported_fault = RobotFaultState::Fault),
+        ("alarm:VDA5050_NO_FACTSHEET", |r| {
+            r.reported_alarms = vec![ReportedAlarm {
+                code: "VDA5050_NO_FACTSHEET".to_owned(),
+                grade: probe_fleet_interface::AlarmGrade::Warning,
+                message: String::new(),
+                recovery: probe_fleet_interface::AlarmRecovery::Auto,
+                blocks_work: Some(true),
+                category: None,
+                params: BTreeMap::new(),
+            }];
+        }),
+        ("not_localized", |r| r.localized = false),
+    ];
+    for (why, kept) in cases {
+        let (mut core, [_, waits], mut inputs) = standing_across(-1.5);
+        inputs[0] = with_serial(inputs[0].clone(), "R-2");
+        inputs[0].last_place = Some(inputs[0].position);
+        core.drive_stall_timeout_ms = 1_000;
+        for _ in 0..2 + 1_000 / DEFAULT_TICK_DT_MS {
+            tick(&mut core, &inputs);
+            inputs[1].paused = true;
+            inputs[1].drive.speed = 0.0;
+        }
+        let alarm = standing(&core, DRIVE_STALLED_CODE, waits).expect("it waits");
+        assert_eq!(alarm.params["holders"], "R-2");
+        assert!(!alarm.params.contains_key("stuck"), "it can be moved");
+
+        kept(&mut inputs[0]);
+        inputs[0].available = false;
+        tick(&mut core, &inputs);
+        let alarm = standing(&core, DRIVE_STALLED_CODE, waits).expect("it waits on");
+        assert_eq!(alarm.params["stuck"], format!("R-2 ({why})"));
+        assert!(alarm.message.contains("R-2"), "{}", alarm.message);
     }
 }
 

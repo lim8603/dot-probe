@@ -526,6 +526,27 @@ describe('alarmSentence', () => {
     );
   });
 
+  it('names the robots in the way that cannot be told to move, with why', () => {
+    const stuck = 'R-2 (silent), R-3 (alarm:MOTOR_STALL), R-4 (new_reason)';
+    const waits = { limit_s: '30', nodes: 'N-7', holders: 'R-2, R-3, R-4', variant: 'traffic_node', stuck };
+    const charging = { battery: '14', waiting_s: '95', holders: 'R-2, R-3, R-4', variant: 'no_free_charger', stuck };
+    for (const [lng, silent] of [
+      ['ko', '로봇 응답 없음'],
+      ['en', 'No reply from the robot'],
+      ['zh', '机器人无应答'],
+    ] as const) {
+      const stalled = alarmSentence(tOf(lng), 'robot_drive_stalled', waits, 'server words')!;
+      const low = alarmSentence(tOf(lng), 'robot_charge_waiting', charging, 'server words')!;
+      for (const text of [stalled, low]) {
+        expect(text).not.toBe('server words');
+        expect(text).not.toContain('{{');
+        expect(text).toContain(`R-2 — ${silent}`);
+        expect(text).toContain('MOTOR_STALL');
+        expect(text).toContain('R-4 — new_reason');
+      }
+    }
+  });
+
   it('words a drive stall by what keeps the robot standing', () => {
     const stalled = { limit_s: '30', zones: 'Z-1', holders: 'R-2' };
     for (const lng of ['ko', 'en', 'zh']) {

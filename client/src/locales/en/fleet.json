@@ -435,6 +435,7 @@
       "sw_update_failed": "The robot's software update failed and it stays where it stands — install again or cancel the update in Software, update history",
       "sw_update_overdue": "The robot has waited where it stands past the update time limit with no word from Solution — check Software, update history and the host agent",
       "robot_drive_stalled": "The robot holds a move but has not moved for over {{limit_s}} s — check on site and in its alarms what stops it. Clears by itself once it moves again or the work ends",
+      "robot_drive_stalled_stuck": "The robot has stood for over {{limit_s}} s — of {{holders}} in its way, some cannot be told to move aside: {{stuck}}. See to what keeps them, or move them by hand. If one was taken away, take it off the solution's Robots tab. Clears by itself once the robot moves",
       "robot_drive_stalled_restored": "The robot drives work taken back after a fleet restart with no route kept for it, and has not let it go for over {{limit_s}} s — it is held where it is and its drive is called off once it stands where it can set off; check the robot on site. Clears by itself once it lets the work go or the work ends",
       "robot_drive_stalled_traffic": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, where {{holders}} stands — move that robot or the work that keeps it there. Clears by itself once the robot moves again",
       "robot_drive_stalled_traffic_reserved": "The robot has stood for over {{limit_s}} s waiting for zone {{zones}}, which another robot was let into and has not entered — check that robot. Clears by itself once the robot moves again",
@@ -472,6 +473,8 @@
       "more": " (order {{orders}} and {{more}} more)"
     },
     "onChargers": " Robots with nothing to do stand on chargers ({{holders}}) — move them elsewhere.",
+    "onChargersStuck": " Of those, some cannot be told to move: {{stuck}}. See to what keeps them or move them by hand, and take one that is gone off the solution's Robots tab.",
+    "stuckByAlarm": "robot alarm {{code}}",
     "tripDrain": {
       "one": "{{drive}}% an hour",
       "both": "{{drive}}% an hour driving, {{stand}}% an hour standing"

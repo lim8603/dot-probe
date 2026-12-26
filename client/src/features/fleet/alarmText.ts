@@ -1,6 +1,7 @@
 import type { useTranslation } from 'react-i18next';
 
 import { formatDateTime } from '../../lib/dateFormat';
+import { ALARM_PREFIX } from './intake';
 import { knownReason, nameKey, readPath } from '../master/robotSettingsForm';
 import { refusalWords } from './poseRequest';
 
@@ -95,12 +96,36 @@ function tripDrain(t: FleetT, params: Params): Params {
 }
 
 /**
+ * The robots in the way that cannot be told to move (`stuck`), each with why in words. The fleet
+ * writes them as `AMR-1 (silent), AMR-2 (alarm:MOTOR_STALL)`, by the reasons it gives for a robot
+ * that takes no work; one this build has no words for reads as sent.
+ */
+function stuckRobots(t: FleetT, params: Params): Params {
+  if (!params?.stuck) return params;
+  const words = params.stuck.split(', ').map((entry) => {
+    const [, robot, reason] = /^(.+) \(([^()]+)\)$/.exec(entry) ?? [];
+    if (!robot || !reason) return entry;
+    const code = reason.startsWith(ALARM_PREFIX) ? reason.slice(ALARM_PREFIX.length) : null;
+    const why = code
+      ? t('alarm.stuckByAlarm', { code })
+      : (t as (key: string, options: { defaultValue: string }) => string)(`intake.reason.${reason}`, {
+          defaultValue: reason,
+        });
+    return `${robot} — ${why}`;
+  });
+  return { ...params, stuck: words.join(', ') };
+}
+
+/**
  * The robots with nothing to do that stand on chargers this one could use, in words
  * (`on_chargers`): none when the fleet names no `holders`, so the sentence reads without them.
+ * Those that cannot be told to move are named with why.
  */
 function chargerHolders(t: FleetT, params: Params): Params {
   const holders = params?.holders;
-  return { ...params, on_chargers: holders ? t('alarm.onChargers', { holders }) : '' };
+  const stuck = stuckRobots(t, params)?.stuck;
+  const words = holders ? t('alarm.onChargers', { holders }) : '';
+  return { ...params, on_chargers: stuck ? `${words}${t('alarm.onChargersStuck', { stuck })}` : words };
 }
 
 /**
@@ -145,6 +170,7 @@ const WORDED_VALUES: Readonly<Record<string, (t: FleetT, params: Params) => Para
   robot_charge_failed: chargeFailReason,
   robot_charge_trip_late: tripDrain,
   robot_charge_waiting: chargerHolders,
+  robot_drive_stalled: stuckRobots,
   robot_settings_refused: settingNames,
   robot_settings_unsupported: settingNames,
 };
@@ -230,6 +256,7 @@ const FLAG_VARIANTS: Readonly<Record<string, string>> = {
  * tells one alarm from another under the same code, whatever `variant` says beside it.
  */
 const PRESENT_VARIANTS: Readonly<Record<string, string>> = {
+  robot_drive_stalled: 'stuck',
   robot_task_mismatch: 'moved_m',
 };
 

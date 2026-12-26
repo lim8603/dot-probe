@@ -128,6 +128,14 @@ async fn a_robot_taken_off_the_roster_keeps_its_place_until_it_is_not_heard() {
             bench.pass(GONE).await;
             bench.start_fleet().await;
             kept_off_the_crossing(&mut bench, &other, PAST_THE_WINDOW).await;
+            let run = bench.run.as_ref().expect("a fleet runs");
+            let stuck = |a: &probe_alarm::Alarm| a.params.get("stuck").cloned();
+            let told = run.fleet.active_alarms().find_map(stuck);
+            assert_eq!(
+                told.as_deref(),
+                Some("OUR-01 (silent)"),
+                "who is in the way"
+            );
         }
         if off_first || restarted {
             only_on_the_roster(&mut bench, &other);
