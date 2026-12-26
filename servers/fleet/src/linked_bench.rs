@@ -69,6 +69,7 @@ mod ledger;
 mod random;
 mod robot;
 mod scenes;
+mod scenes_by_hand;
 mod scenes_giving_way;
 mod scenes_misplaced;
 mod scenes_ours;

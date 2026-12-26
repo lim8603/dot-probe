@@ -65,6 +65,8 @@ struct Work {
     by_itself: bool,
     /// The robots its work was sent to.
     sent_to: BTreeSet<Uuid>,
+    /// How many times a robot was sent to `from` for it.
+    fetches: usize,
     /// Those of them that stood at `from` since, or all with nothing to take up.
     been_there: BTreeSet<Uuid>,
     /// One of those stood at `to` since.
@@ -105,6 +107,7 @@ impl Witness {
             to,
             by_itself: !order.steps.is_empty(),
             sent_to: BTreeSet::new(),
+            fetches: 0,
             been_there: BTreeSet::new(),
             delivered: false,
             carrier: None,
@@ -157,6 +160,11 @@ impl Witness {
             .map(|(robot, _)| robot)
     }
 
+    /// How many times a robot was sent to where the payload of `order` was, by any run.
+    pub(super) fn fetches(&self, order: &str) -> usize {
+        self.seen().orders[order].fetches
+    }
+
     /// The first rule found broken between the robots and the fleet, once.
     pub(super) fn take_broken(&self) -> Option<String> {
         self.seen().broken.take()
@@ -179,15 +187,18 @@ impl Witness {
             return;
         };
         let mut seen = self.seen();
+        let place = target.place().to_owned();
         let sent = Sent {
             order: order.clone(),
-            place: target.place().to_owned(),
+            place: place.clone(),
             task_type: task.task_type.clone(),
         };
         seen.tasks.insert(task.task_id, sent);
         let Some(work) = seen.orders.get_mut(order) else {
             return;
         };
+        let fetches = work.from.as_ref().is_some_and(|from| from.id == place);
+        work.fetches += usize::from(fetches);
         work.sent_to.insert(robot);
         let another = work
             .carrier

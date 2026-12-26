@@ -70,6 +70,23 @@ impl Strays {
     }
 }
 
+/// How fast a person drives a robot by hand, m/s.
+pub(super) const BY_HAND: f64 = 1.0;
+
+/// Where a robot at `from` is a step later, with a person driving it straight to `to`.
+pub(super) fn step_by_hand(from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
+    let far = (to.0 - from.0).hypot(to.1 - from.1);
+    let step = BY_HAND * STEP.as_secs_f64();
+    if far <= step {
+        return to;
+    }
+    let part = step / far;
+    (
+        (to.0 - from.0).mul_add(part, from.0),
+        (to.1 - from.1).mul_add(part, from.1),
+    )
+}
+
 /// The two lines between one robot and a fleet run. A message arrives `lag` after
 /// it was sent, in the order sent; with nobody connected it is lost.
 pub(super) struct Wire<M> {
