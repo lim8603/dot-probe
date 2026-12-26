@@ -162,6 +162,8 @@ pub struct Robot {
     /// The mode that clears the order the robot is on its way to, which it does not
     /// report yet.
     leaving_for: Option<OperatingMode>,
+    /// Where a person turned the key to meanwhile.
+    key_to: Option<OperatingMode>,
     /// How long ago the person last turned the key, s.
     person_s: f64,
     /// How many times the person took the robot over.
@@ -218,6 +220,7 @@ impl Robot {
             lost: config.start_lost,
             mode: config.operating_mode,
             leaving_for: None,
+            key_to: None,
             person_s: 0.0,
             taken_over: 0,
             wanted_at: None,

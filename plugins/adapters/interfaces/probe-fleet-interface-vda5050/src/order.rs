@@ -354,12 +354,18 @@ pub fn called_off_in(state: &State) -> bool {
 /// node, where nothing of its work is done, and of a charge the fleet ended.
 #[must_use]
 pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
+    cut_short_once_still(state).filter(|_| !state.driving)
+}
+
+/// What [`cut_short_in`] will tell of `state`'s robot once that stands.
+#[must_use]
+pub fn cut_short_once_still(state: &State) -> Option<(Uuid, u32, bool)> {
     let named = named(&state.order_id)?;
     let ours = format!("{}.", state.order_id);
     let mut actions = state.action_states.iter();
     let begun =
         actions.any(|a| a.action_id.starts_with(&ours) && a.action_status != ActionStatus::Failed);
-    if state.driving || !state.node_states.is_empty() || !state.edge_states.is_empty() {
+    if !state.node_states.is_empty() || !state.edge_states.is_empty() {
         return None;
     }
     let through = |what| through_with(state, &state.order_id, what);

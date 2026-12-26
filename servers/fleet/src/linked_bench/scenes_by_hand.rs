@@ -17,11 +17,12 @@ use std::time::Duration;
 
 use probe_fleet_interface::DeviationLimits;
 use probe_host_interface::{HostOrder, HostOrderState, HostOrderStep, HostStepKind};
+use probe_vda_robot::message::OperatingMode;
 use probe_world::RouteGraph;
 use uuid::Uuid;
 
 use super::robot::{Dials, OurRobot, OurSpec};
-use super::vda::{TakenOver, VdaRobot, VdaSpec};
+use super::vda::{VdaRobot, VdaSpec};
 use super::wire::BenchRobot;
 use super::{Bench, Log, Site};
 use crate::clock;
@@ -108,8 +109,8 @@ fn robot(kind: Kind, serial: &'static str, at: (f64, f64), log: &Arc<Log>) -> Ar
             }
             Arc::new(robot)
         }
-        Kind::KeepsItsOrder => vda(TakenOver::Intervened),
-        Kind::ClearsItsOrder => vda(TakenOver::Manual),
+        Kind::KeepsItsOrder => vda(OperatingMode::Intervened),
+        Kind::ClearsItsOrder => vda(OperatingMode::Manual),
     }
 }
 
@@ -520,7 +521,9 @@ async fn it_is_taken_over_where_it_handles_its_payload() {
                     .until(PATIENCE, "its work is done or held", ends)
                     .await;
                 let done = scene.bench.is_completed("T-1");
-                if ticks == 0 && !done {
+                // One that takes orders with a person at it may have had the next by then, and
+                // let it go where the payload is.
+                if ticks == 0 && !done && kind == Kind::ClearsItsOrder {
                     scene.bench.fail("it had not begun to handle it");
                 }
                 held += usize::from(!done);
@@ -641,6 +644,8 @@ async fn two_robots_brought_onto_each_others_way_do_their_work() {
                     })
                     .await;
             }
+            // Time to turn it along the way it was brought onto.
+            bench.pass(Duration::from_secs(3)).await;
             for robot in &both {
                 robot.is_driven_by_hand(false);
             }
