@@ -180,7 +180,6 @@ setup('fixed demo seed gives every master view something to show', async () => {
     name: SEED.robotModel,
     // The manufacturer is an organization reference; the seed organization doubles as the manufacturer.
     manufacturer_id: organizationId,
-    robot_type: 'AMR',
     // Dimensions and drive let the promotion gate's geometry checks actually run instead of reporting not run.
     width_mm: 600,
     depth_mm: 900,

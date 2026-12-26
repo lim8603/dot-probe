@@ -40,9 +40,7 @@ async fn robot_models_full_lifecycle() {
         "/api/v1/robot-models",
         Some(json!({
             "name": "test-amr",
-            "robot_type": "AMR",
-            "capabilities": ["navigation", "docking"],
-            "kinematics_model": "Differential"
+            "capabilities": ["navigation", "docking"]
         })),
     )
     .await;
@@ -68,7 +66,6 @@ async fn robot_models_full_lifecycle() {
         &format!("/api/v1/robot-models/{id}"),
         Some(json!({
             "name": "test-amr-v2",
-            "robot_type": "AMR",
             "capabilities": ["navigation"]
         })),
     )
@@ -121,6 +118,44 @@ async fn robot_models_full_lifecycle() {
     assert_eq!(body["reason_code"], "resource.not_found", "{body}");
 }
 
+/// The fields nothing reads are gone: a console that still sends them is answered as
+/// if it had not, no list sorts or filters by them, and no values are suggested.
+#[tokio::test]
+async fn a_robot_model_has_no_field_that_nothing_reads() {
+    let Some(app) = router().await else {
+        eprintln!("skipping: TEST_DATABASE_URL not set");
+        return;
+    };
+    let (status, created) = send(
+        &app,
+        "POST",
+        "/api/v1/robot-models",
+        Some(json!({
+            "name": common::name("unread"),
+            "robot_type": "AMR",
+            "kinematics_model": "Differential",
+            "localization_strategy": "SLAM2D",
+            "robot_kind": "agv"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body = {created}");
+    assert_eq!(created["robot_kind"], "agv");
+    for field in ["robot_type", "kinematics_model", "localization_strategy"] {
+        assert!(created.get(field).is_none(), "{field}: {created}");
+    }
+    for uri in [
+        "/api/v1/robot-models?sort=robot_type:asc",
+        "/api/v1/robot-models?filter[robot_type]=AMR",
+    ] {
+        let (status, body) = send(&app, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}: {body}");
+    }
+    let uri = "/api/v1/robot-models/field-values/robot_type";
+    let (status, body) = send(&app, "GET", uri, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
 /// A model's safety field margins are kept as sent within what a scanner
 /// draws, and a front margin left out is none.
 #[tokio::test]
@@ -134,7 +169,7 @@ async fn robot_model_field_margins_are_checked() {
         &app,
         "POST",
         "/api/v1/robot-models",
-        Some(json!({ "name": name, "robot_type": "AMR" })),
+        Some(json!({ "name": name })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "body = {created}");
@@ -713,7 +748,7 @@ async fn robot_instance_duplicate_serial_is_409() {
         &app,
         "POST",
         "/api/v1/robot-models",
-        Some(json!({ "name": "m", "robot_type": "AGV" })),
+        Some(json!({ "name": "m" })),
     )
     .await;
     let model_id = model["id"].as_str().unwrap().to_owned();
@@ -759,9 +794,7 @@ async fn a_structured_capability_entry_is_refused_naming_its_position() {
         "/api/v1/robot-models",
         Some(json!({
             "name": "structured-capability",
-            "robot_type": "AMR",
-            "capabilities": ["navigation", { "id": "legacy", "param": 3 }],
-            "kinematics_model": "Differential"
+            "capabilities": ["navigation", { "id": "legacy", "param": 3 }]
         })),
     )
     .await;

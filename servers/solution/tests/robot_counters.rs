@@ -40,13 +40,12 @@ async fn pull_fleet(
 
 /// One robot instance of a fresh model; returns its id and serial.
 async fn seed_robot(fx: &Fixture) -> (Uuid, String) {
-    let model: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("model"))
-    .fetch_one(&fx.pool)
-    .await
-    .expect("seed robot model");
+    let model: Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name("model"))
+            .fetch_one(&fx.pool)
+            .await
+            .expect("seed robot model");
     let serial = name("amr");
     let id = sqlx::query_scalar(
         "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",

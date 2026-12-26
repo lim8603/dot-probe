@@ -467,13 +467,12 @@ async fn a_robots_override_names_it_by_id() {
 
 /// Seeds a robot: `(model_id, instance_id, serial)`.
 async fn seed_robot(fx: &Fixture, label: &str) -> (Uuid, Uuid, String) {
-    let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name(label))
-    .fetch_one(&fx.pool)
-    .await
-    .unwrap();
+    let model_id: Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name(label))
+            .fetch_one(&fx.pool)
+            .await
+            .unwrap();
     let serial = name(label);
     let robot: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",

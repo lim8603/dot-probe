@@ -32,7 +32,10 @@ before they may, and a robot that stands says why (See ADR-018, ADR-088).
                 cannot make and the time for a first pose are saved on the
                 robots' model: the robots run by the first two and grade the
                 alarm so when it is raised, refuse the third and wait with the
-                fourth. What the model set before is put back
+                fourth. What the model set before is put back. Then the side the
+                robots hand payloads over is changed with CONDUIT-01 on manual on
+                its way to its drop: it keeps its own until the payload is down,
+                and has the new one then
   11 told wrong CONDUIT-01 loses its place on its way to its drop and is told one
                 5 m off from the console: it takes the word, finds nothing by it
                 and stands on with its alarm, its order kept. Finding itself
@@ -131,6 +134,9 @@ SETTINGS = {
     "start_up": {"first_pose_timeout_ms": 45_000},
 }
 REFUSES, WAITS = "after_charge.contactor", "start_up.first_pose_timeout_ms"
+# The side the robots hand payloads over that scene 9 saves with a payload aboard: the
+# left, where no port of the seed takes one from them.
+SIDE, OTHER_SIDE = "faces.transfer_mrad", [1571]
 
 
 class HandsWorld(RestartWorld):
@@ -251,6 +257,28 @@ def judge_settings(answer: dict) -> list[str]:
     waiting = [w["path"] for w in answer.get("waiting", [])]
     if waiting != [WAITS]:
         failed.append(f"it waits with {waiting}, not {WAITS} alone")
+    return failed
+
+
+def runs_side(answer: dict) -> list[int] | None:
+    """The sides a robot says it hands payloads over."""
+    return ((answer.get("in_force") or {}).get("faces") or {}).get("transfer_mrad")
+
+
+def waits_with_side(answer: dict) -> bool:
+    return SIDE in [w["path"] for w in answer.get("waiting") or []]
+
+
+def judge_side(before: dict, laden: dict, down: dict) -> list[str]:
+    """What failed of a side changed with a payload aboard, by what the robot said before
+    it was saved, after, and with the payload down."""
+    failed = []
+    if not waits_with_side(laden):
+        failed.append(f"laden it does not wait with {SIDE}")
+    if runs_side(laden) != runs_side(before):
+        failed.append(f"laden it hands over at {runs_side(laden)}, not at {runs_side(before)}")
+    if waits_with_side(down) or runs_side(down) != OTHER_SIDE:
+        failed.append(f"with the payload down it hands over at {runs_side(down)}, not at {OTHER_SIDE}")
     return failed
 
 
@@ -676,6 +704,34 @@ def settings(d: Hands) -> tuple[list[str], list[str]]:
         http("POST", f"{ROBOT_SIM}/robots/{robot}/reset", token())
     if not d.until(lambda: not d.w.alarms_on(C1), 30):
         failed.append(f"still standing after: {d.w.alarms_on(C1)}")
+    more, gap = side_changed_laden(d)
+    return failed + more, gap
+
+
+def side_changed_laden(d: Hands) -> tuple[list[str], list[str]]:
+    """The side CONDUIT-01 hands payloads over is changed while it has one aboard. It stands
+    on manual meanwhile, so that it is not at its drop before what is saved reaches it."""
+    before = says(d, C1)
+    if runs_side(before) in (None, OTHER_SIDE):
+        return [], [f"{C1} hands payloads over at {runs_side(before)} before anything is changed"]
+    order = d.order(C1)
+    if not d.under_way(C1, True):
+        close([order])
+        return [], [f"{C1} was never on its way laden"]
+    if not d.key(C1, True):
+        close([order])
+        return [], [f"{C1} was not read on manual"]
+    with ModelSettings(d, C1) as model:
+        faces = {**(model.found.get("faces") or {}), "transfer_mrad": OTHER_SIDE}
+        model.save({**model.found, "faces": faces})
+        d.until(lambda: waits_with_side(says(d, C1)), 30)
+        laden = says(d, C1)
+        d.key(C1, False)
+        failed = d.kept(order, True)
+        d.until(lambda: runs_side(says(d, C1)) == OTHER_SIDE, 30)
+        failed += judge_side(before, laden, says(d, C1))
+    if not d.until(lambda: runs_side(says(d, C1)) == runs_side(before), 30):
+        failed.append(f"put back, it still hands over at {runs_side(says(d, C1))}")
     return failed, []
 
 

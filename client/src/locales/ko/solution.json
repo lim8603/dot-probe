@@ -542,8 +542,6 @@
       "createTitle": "로봇 모델 추가",
       "editTitle": "로봇 모델 편집",
       "name": "모델명",
-      "manufacturer": "제조사",
-      "type": "타입",
       "capabilities": "능력",
       "capabilityParams": "능력 세부값",
       "kind": "로봇 종류",

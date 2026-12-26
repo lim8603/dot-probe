@@ -542,8 +542,6 @@
       "createTitle": "添加机器人型号",
       "editTitle": "编辑机器人型号",
       "name": "型号名称",
-      "manufacturer": "制造商",
-      "type": "类型",
       "capabilities": "能力",
       "capabilityParams": "能力细项",
       "kind": "机器人种类",

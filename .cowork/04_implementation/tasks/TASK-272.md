@@ -27,7 +27,7 @@
 | **S1** | 관제와 Solution 의 환경 변수를 저장되는 설정으로 옮기고 화면에 둠(§5) | Forge → Lux | 저장한 값이 환경 변수를 이김 · 다시 켜도 남음 |
 | **S2** | 관제가 로봇에 넘기는 설정(`RobotSettings`)을 넓히고, 로봇 모델 화면에 둠(§6) | Forge(계약) · Pulse · Lux | 넘긴 값으로 로봇이 움직임 · 넘기지 않으면 파일의 값 · 로봇이 쥔 값이 화면에 보임 |
 | **S3** ✅ | 등재된 곳이 없던 것의 처리를 정함(§8 · #661) | Forge | 줄마다 만듦 · 다른 Task 로 옮김 · 거둠 |
-| **S4** | 읽는 곳이 없는 칸을 서버에서 지움: 로봇 모델의 `kinematics_model` · `localization_strategy` · `robot_type` · 작업지시서의 `zone_binding` | Forge | 칸마다 읽는 곳이 없음을 다시 확인 |
+| **S4** | 읽는 곳이 없는 칸을 서버에서 지움: 로봇 모델의 `kinematics_model` · `localization_strategy` · `robot_type` 은 지움(#658 `forge/unread-columns`). 작업지시서의 `zone_binding` 은 **남김** — 읽는 곳은 없지만 「Zone 과 작업지시서 매핑」이 Must 요구(SOL-WI-002 · FLT-TSK-006 · NFR-CMP-008)로 남아 있다 | Forge → Lux(`RobotsView.tsx` 의 `Omit` 과 주석) | 칸마다 읽는 곳이 없음을 다시 확인 |
 
 S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 
@@ -136,3 +136,4 @@ S2 는 로봇 계약을 넓히므로 공개(묶음 3) 앞에 한다.
 - (#649) S2 의 계약을 정함. 물은 것 하나 = 일시정지 알람을 콘솔에서 감속으로 낮출 수 있게 할지.
 - (#649) S1 서버의 검수 끝. Lux 가 S0 에서 찾은 서버의 결함 넷(취소 추첨의 씨앗 · 예약 하나를 저장하면 모두 다시 셈 · 검색 시간의 한도 · 검색 주소의 설명)을 같은 가지에서 고침.
 - (#645) 줄 전체를 바꾸는 저장 본문을 모두 세니 값이 지워지던 곳은 운반물의 노출 한도와 S4 의 로봇 모델 셋뿐이다. 저장 본문의 타입이 계약의 칸을 모두 이름으로 적게 해(`client/src/api/everyField.ts`) 빠뜨리면 tsc 가 실패한다.
+- (#658) S4: 로봇 모델의 읽지 않는 칸 셋을 마이그레이션 `0021` 로 지움(칸을 보내는 옛 콘솔은 거절되지 않고 그 칸만 무시된다 · `sort` · `filter` 로 쓰면 400 · `field-values/robot_type` 은 404). Solution DB 열하나를 세니 `kinematics_model` · `localization_strategy` 는 값이 0 이다. `robot_type` 은 개발 · e2e DB 에서 모두 `AMR` 이고 그 모델의 `robot_kind` 는 모두 `amr` 이다(시험 DB 의 다른 값은 시험이 넣은 것). `zone_binding` 은 남김(표 S4).

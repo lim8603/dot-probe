@@ -816,13 +816,12 @@ pub async fn seed_release_in(
 /// One robot model with one instance. Returns `(instance_id, serial)`; signals
 /// and installs name the robot by serial.
 pub async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
-    let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("model"))
-    .fetch_one(pool)
-    .await
-    .expect("seed robot model");
+    let model_id: Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name("model"))
+            .fetch_one(pool)
+            .await
+            .expect("seed robot model");
     let serial = name("amr");
     let instance_id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
@@ -862,8 +861,8 @@ pub async fn seed_sw_instance(pool: &PgPool, label: &str) -> Uuid {
 /// refuses a driving model without (`deviation_limits_set`).
 pub async fn seed_roster(pool: &PgPool) -> Value {
     let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type, path_deviation_mm, heading_deviation_deg)
-         VALUES ($1, 'amr', 500, 45) RETURNING id",
+        "INSERT INTO robot_models (name, path_deviation_mm, heading_deviation_deg)
+         VALUES ($1, 500, 45) RETURNING id",
     )
     .bind(name("gate-model"))
     .fetch_one(pool)

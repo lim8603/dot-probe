@@ -989,6 +989,10 @@ impl PortWork {
                 id: t.order,
                 progress: t.progress,
             }),
+            device_at_goal: self
+                .fork
+                .as_ref()
+                .is_none_or(|fork| fork.at(sensed.lift_mm, fork.work_mm)),
             full_stop: !sensed.duty.fault.is_clear(),
             mode: mode_of(sensed.duty.mode),
             charge_contactor: sensed.charge_contactor,

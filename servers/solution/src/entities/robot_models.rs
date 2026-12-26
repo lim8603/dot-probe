@@ -31,17 +31,10 @@ const SPEC: ListSpec = ListSpec {
     // `robot_model_rows` is `robot_models` plus `instance_count` and `solution_count`;
     // writes go to the table.
     table: "robot_model_rows",
-    sortable: &[
-        "name",
-        "robot_type",
-        "instance_count",
-        "created_at",
-        "updated_at",
-    ],
+    sortable: &["name", "instance_count", "created_at", "updated_at"],
     // The manufacturer is filtered like an organization, by id; its name lives in
     // `organizations`. See ADR-030.
     filter_exact: &[
-        ("robot_type", ExactKind::Text),
         ("robot_kind", ExactKind::Text),
         ("is_system", ExactKind::Bool),
         ("manufacturer_id", ExactKind::Uuid),
@@ -134,7 +127,7 @@ pub struct RobotCatalog {
 /// (`GET /robot-models/field-values/{field}`). The capability catalogue idiom
 /// (ADR-038) applied to plain text, so "Li-ion" and "li-ion" stop accumulating as two
 /// batteries.
-const SUGGESTED_FIELDS: &[&str] = &["battery", "comm", "robot_type"];
+const SUGGESTED_FIELDS: &[&str] = &["battery", "comm"];
 
 /// A robot model as the list and detail reads return it.
 #[derive(Debug, Serialize, FromRow, ToSchema)]
@@ -144,12 +137,8 @@ pub struct RobotModel {
     /// The manufacturer, an organization; its name lives in `organizations`. See
     /// ADR-030.
     pub manufacturer_id: Option<Uuid>,
-    /// Optional vendor label; `robot_kind` is the classification.
-    pub robot_type: Option<String>,
     pub capabilities: Value,
     pub capability_params: Value,
-    pub kinematics_model: Option<String>,
-    pub localization_strategy: Option<String>,
     /// Width of the physical envelope, mm.
     pub width_mm: Option<i32>,
     /// Depth of the physical envelope, mm.
@@ -241,14 +230,10 @@ pub struct RobotModel {
 pub struct UpsertRobotModel {
     pub name: String,
     pub manufacturer_id: Option<Uuid>,
-    #[serde(default)]
-    pub robot_type: Option<String>,
     #[serde(default = "empty_array")]
     pub capabilities: Value,
     #[serde(default = "empty_object")]
     pub capability_params: Value,
-    pub kinematics_model: Option<String>,
-    pub localization_strategy: Option<String>,
     #[serde(default)]
     pub width_mm: Option<i32>,
     #[serde(default)]
@@ -605,24 +590,20 @@ async fn create(
     slot_payloads_exist(&state.pool, &body.payload_slots).await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_models
-            (name, manufacturer_id, robot_type, capabilities, capability_params,
-             kinematics_model, localization_strategy, width_mm, depth_mm, height_mm,
+            (name, manufacturer_id, capabilities, capability_params, width_mm, depth_mm, height_mm,
              max_payload_kg, battery, comm, robot_kind, payload_slots, reach_mm,
              drive, multi_load, serial_prefix, turning_radius_mm, runtime_min, charge_time_min,
              path_deviation_mm, heading_deviation_deg, curve_radius_floor_mm,
              drive_profile, body_mass_kg, support_width_mm, deck_height_mm, body_cog_height_mm,
              stability_margin, field_side_margin_mm, field_front_margin_mm)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
+                 $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
          RETURNING id",
     )
     .bind(&body.name)
     .bind(body.manufacturer_id)
-    .bind(tidy(body.robot_type.as_deref()))
     .bind(&body.capabilities)
     .bind(&body.capability_params)
-    .bind(&body.kinematics_model)
-    .bind(&body.localization_strategy)
     .bind(body.width_mm)
     .bind(body.depth_mm)
     .bind(body.height_mm)
@@ -674,27 +655,23 @@ async fn update(
     let mut tx = state.pool.begin().await?;
     let updated: Option<Value> = sqlx::query_scalar(
         "UPDATE robot_models SET
-            name = $2, manufacturer_id = $3, robot_type = $4, capabilities = $5,
-            capability_params = $6, kinematics_model = $7, localization_strategy = $8,
-            width_mm = $10, depth_mm = $11, height_mm = $12, max_payload_kg = $13,
-            battery = $14, comm = $15, robot_kind = $16, payload_slots = $17,
-            reach_mm = $18, drive = $19, multi_load = $20, serial_prefix = $21,
-            turning_radius_mm = $22, runtime_min = $23, charge_time_min = $24,
-            path_deviation_mm = $25, heading_deviation_deg = $26, curve_radius_floor_mm = $27,
-            drive_profile = $28, body_mass_kg = $29, support_width_mm = $30,
-            deck_height_mm = $31, body_cog_height_mm = $32, stability_margin = $33,
-            field_side_margin_mm = $34, field_front_margin_mm = $35, updated_at = now()
-         WHERE id = $1 AND ($9::timestamptz IS NULL OR updated_at = $9)
+            name = $2, manufacturer_id = $3, capabilities = $4, capability_params = $5,
+            width_mm = $7, depth_mm = $8, height_mm = $9, max_payload_kg = $10,
+            battery = $11, comm = $12, robot_kind = $13, payload_slots = $14,
+            reach_mm = $15, drive = $16, multi_load = $17, serial_prefix = $18,
+            turning_radius_mm = $19, runtime_min = $20, charge_time_min = $21,
+            path_deviation_mm = $22, heading_deviation_deg = $23, curve_radius_floor_mm = $24,
+            drive_profile = $25, body_mass_kg = $26, support_width_mm = $27,
+            deck_height_mm = $28, body_cog_height_mm = $29, stability_margin = $30,
+            field_side_margin_mm = $31, field_front_margin_mm = $32, updated_at = now()
+         WHERE id = $1 AND ($6::timestamptz IS NULL OR updated_at = $6)
          RETURNING robot_settings",
     )
     .bind(id)
     .bind(&body.name)
     .bind(body.manufacturer_id)
-    .bind(tidy(body.robot_type.as_deref()))
     .bind(&body.capabilities)
     .bind(&body.capability_params)
-    .bind(&body.kinematics_model)
-    .bind(&body.localization_strategy)
     .bind(expected)
     .bind(body.width_mm)
     .bind(body.depth_mm)

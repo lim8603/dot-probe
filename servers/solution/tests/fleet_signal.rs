@@ -56,13 +56,12 @@ async fn a_known_robot_is_recorded_and_a_phantom_is_refused() {
     let pool = fx.pool.clone();
 
     // Seed a robot the fleet can name.
-    let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("model"))
-    .fetch_one(&pool)
-    .await
-    .expect("seed robot model");
+    let model_id: Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name("model"))
+            .fetch_one(&pool)
+            .await
+            .expect("seed robot model");
     let serial = name("amr");
     let instance_id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
@@ -162,13 +161,12 @@ async fn a_signal_names_its_robot_by_id() {
 
 /// Seeds a robot the fleet can name: `(instance_id, serial)`.
 async fn seed_robot(pool: &PgPool) -> (Uuid, String) {
-    let model_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO robot_models (name, robot_type) VALUES ($1, 'amr') RETURNING id",
-    )
-    .bind(name("model"))
-    .fetch_one(pool)
-    .await
-    .expect("seed robot model");
+    let model_id: Uuid =
+        sqlx::query_scalar("INSERT INTO robot_models (name) VALUES ($1) RETURNING id")
+            .bind(name("model"))
+            .fetch_one(pool)
+            .await
+            .expect("seed robot model");
     let serial = name("amr");
     let instance_id: Uuid = sqlx::query_scalar(
         "INSERT INTO robot_instances (model_id, serial_number) VALUES ($1, $2) RETURNING id",
