@@ -61,6 +61,10 @@ const STOP_WITHIN: Duration = Duration::from_secs(5);
 /// How long a robot is heard with no stop asked for until one it has not taken is given
 /// up. The fleet asks each second for as long as it wants a robot it hears stopped.
 const STOP_LAPSES: Duration = Duration::from_secs(5);
+/// The longest a robot may leave between two reports and be given work, wherever the fleet
+/// takes one quiet for longer than that for lost only later: on its way it learns of each
+/// release as late as it reports, and holds up those behind it.
+const REPORTS_APART_AT_MOST: Duration = Duration::from_secs(10);
 /// How long a robot may go unheard before the pause it is found in is taken for a
 /// person's: one may have ended traffic's and set another meanwhile. A shorter break is
 /// a dead spot, and calling a person for each would stop the site.
@@ -143,11 +147,6 @@ pub enum Out {
 
 /// The robot's answer to a dispatch, or that there is none.
 type Answer = Result<AdapterAck, AdapterError>;
-
-/// Whether the robot, asked for its state, may still be unheard as long as one that is gone.
-fn reports_rarely(facts: &Facts) -> bool {
-    facts.min_state_interval >= UNHEARD.as_secs_f64()
-}
 
 /// The way `task` has the robot drive, from where it stands.
 fn way_of(task: &TaskSpec, state: &State, layout: &Layout, facts: &Facts) -> Result<Route, Answer> {
@@ -270,6 +269,8 @@ pub struct RobotLink {
     robot_id: Uuid,
     /// The serial the robot is entered under.
     serial: String,
+    /// How long the fleet lets the robot stay silent before it takes it for lost.
+    offline_after: Duration,
     /// Stands for the robot's boot, which the standard does not tell: one for the
     /// life of this channel. A robot that restarted shows it by the order it lost.
     boot_id: String,
@@ -388,6 +389,7 @@ impl RobotLink {
         Self {
             robot_id,
             serial: serial.into(),
+            offline_after: REPORTS_APART_AT_MOST,
             // In the order of the fleet's runs, which the robot's list does not tell.
             boot_id: Uuid::now_v7().to_string(),
             untold_boots: 0,
@@ -444,6 +446,21 @@ impl RobotLink {
             instants_sent: 0,
             actions_made: 0,
         }
+    }
+
+    /// The fleet lets the robot stay silent for `offline_after`, from now on.
+    pub const fn set_offline_after(&mut self, offline_after: Duration) {
+        self.offline_after = offline_after;
+    }
+
+    /// The time between two reports from which on a robot is given no work: asked for its
+    /// state, it may still be unheard as long as one that is gone.
+    fn too_far_apart(&self) -> Duration {
+        self.offline_after.min(REPORTS_APART_AT_MOST)
+    }
+
+    fn reports_rarely(&self, facts: &Facts) -> bool {
+        facts.min_state_interval >= self.too_far_apart().as_secs_f64()
     }
 
     // --- what the robot says -----------------------------------------------------
@@ -1207,7 +1224,7 @@ impl RobotLink {
             return Err(refused(EMERGENCY_STOP));
         }
         let facts = self.facts.as_ref().ok_or_else(|| refused(NO_FACTSHEET))?;
-        if reports_rarely(facts) {
+        if self.reports_rarely(facts) {
             return Err(refused(REPORTS_RARELY));
         }
         Ok((state, facts))
@@ -1991,15 +2008,18 @@ impl RobotLink {
                 &[("map", &layout.reference().map)],
             );
         }
-        if let Some(facts) = self.facts.as_ref().filter(|f| reports_rarely(f)) {
+        if let Some(facts) = self.facts.as_ref().filter(|f| self.reports_rarely(f)) {
             raise(
                 REPORTS_RARELY,
                 true,
-                "the robot leaves so long between two reports that it would hold up the robots behind it, so it is given no work - shorten its minimumStateInterval",
-                &[(
-                    "seconds",
-                    &format!("{:.0}", facts.min_state_interval.ceil()),
-                )],
+                "the robot leaves so long between two reports that the fleet takes it for lost in between, or that it would hold up the robots behind it, so it is given no work - shorten its minimumStateInterval, or lengthen the fleet's offline threshold if that is shorter still",
+                &[
+                    (
+                        "seconds",
+                        &format!("{:.0}", facts.min_state_interval.ceil()),
+                    ),
+                    ("limit", &self.too_far_apart().as_secs().to_string()),
+                ],
             );
         }
         let late = |since: Instant| now.at.saturating_duration_since(since) >= CANCEL_WITHIN;

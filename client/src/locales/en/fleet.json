@@ -182,7 +182,7 @@
       "VDA5050_PAUSED_AT_ROBOT": "The robot stands in a pause that only a person can end. Someone may have paused it at the robot, or it was paused while the fleet could not hear it — once it is safe, end the pause at the robot",
       "VDA5050_PAUSED_AT_ROBOT_unsaid": "The robot does not say whether it is paused. It stood in a pause while the fleet could not hear it, and a person may have set that — once it is safe, end the pause at the robot, then turn its mode key to manual and back to automatic",
       "VDA5050_PAUSE_NOT_TAKEN": "Traffic told the robot to stand, but it has not taken the pause. The fleet goes on asking — check that it takes startPause",
-      "VDA5050_REPORTS_RARELY": "The robot says it leaves at least {{seconds}} s between its state reports. A robot that reports this rarely holds up the ones behind it, so it is given no work — set its minimum report interval (minimumStateInterval) to less than 10 s",
+      "VDA5050_REPORTS_RARELY": "The robot says it leaves at least {{seconds}} s between its state reports. Reporting this rarely, it is taken for out of contact in between or holds up the robots behind it, so it is given no work — set its minimum report interval (minimumStateInterval) to less than {{limit}} s. Where the fleet's offline threshold is set below 10 s, lengthening that helps too",
       "BATTERY_SOC_DANGER": "Battery charge is in the danger band",
       "BATTERY_TEMP_DANGER": "Battery cell temperature is in the danger band",
       "BMS_COMMUNICATION_LOST": "Communication with the BMS is lost (its data is taken as worst case)",

@@ -320,6 +320,10 @@ impl FleetInterfacePort for Vda5050Adapter {
             .with(&self.channel, |link, now| link.interrupt(interrupt, now))
     }
 
+    fn set_offline_after(&mut self, offline_after: Duration) {
+        lock(&self.channel.link).set_offline_after(offline_after);
+    }
+
     fn takes_pose(&self) -> Option<bool> {
         Some(lock(&self.channel.link).takes_pose())
     }

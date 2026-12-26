@@ -79,6 +79,8 @@ pub struct RobotSession {
     serial_number: Option<String>,
     /// When the adapter last delivered a report (monotonic). `None` before the first.
     last_heard: Option<Instant>,
+    /// The offline threshold the adapter was told last.
+    offline_told: Option<Duration>,
     /// The adapter dropped its state sender: no report will ever come again.
     link_closed: bool,
     /// Whether the reports that came by the time of the answer in
@@ -153,6 +155,7 @@ impl RobotSession {
             ended_in_flight: Vec::new(),
             serial_number: None,
             last_heard: None,
+            offline_told: None,
             link_closed: false,
             answer_is_last: false,
             unsteady: false,
@@ -283,8 +286,15 @@ impl RobotSession {
     /// that: a gap that long starts the count again at the next report, so one
     /// report followed by quiet never settles it.
     ///
+    /// The adapter hears of `offline_after` too, each time it changes: a robot that means to
+    /// report less often than that is its to name.
+    ///
     /// `now` is monotonic and passed in so a test can step past the threshold.
     pub fn judge_silence(&mut self, now: Instant, offline_after: Duration) {
+        if self.offline_told != Some(offline_after) {
+            self.offline_told = Some(offline_after);
+            self.port.set_offline_after(offline_after);
+        }
         let since_heard = self
             .last_heard
             .map(|heard| now.saturating_duration_since(heard));

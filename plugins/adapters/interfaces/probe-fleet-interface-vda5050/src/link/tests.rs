@@ -2393,6 +2393,44 @@ fn a_robot_that_reports_rarely_is_given_no_work() {
     }
 }
 
+/// Where the fleet takes a robot for lost sooner than after ten seconds, one that leaves as
+/// long between two reports is lost and back again and again. It is given no work there and
+/// its alarm names the limit, from its next report and without connecting again. A longer
+/// threshold takes no robot that reports more rarely than every ten seconds.
+#[test]
+fn how_rarely_a_robot_may_report_goes_by_when_the_fleet_takes_it_for_lost() {
+    let limit = |offline_after: u64, seconds: f64| {
+        let mut bench = Bench::new();
+        bench.connect();
+        bench.factsheet_with(&[], |sheet| {
+            sheet["protocolLimits"] = json!({
+                "timing": {"minimumOrderInterval": 0.0, "minimumStateInterval": seconds},
+            });
+        });
+        bench.say();
+        bench.init(|_| {});
+        bench.out.clear();
+        let threshold = Duration::from_secs(offline_after);
+        bench.link.set_offline_after(threshold);
+        bench.say();
+        let robot = bench.report();
+        let alarm = robot.alarms.iter().find(|a| a.code == REPORTS_RARELY);
+        let limit = alarm.map(|alarm| alarm.params["limit"].clone());
+        let answer = bench.dispatch(&task(&["A", "B"], 1));
+        assert_eq!(bench.orders().is_empty(), limit.is_some());
+        if limit.is_some() {
+            assert_eq!(reason(answer), REPORTS_RARELY);
+        }
+        limit
+    };
+    assert_eq!(limit(10, 5.0), None);
+    assert_eq!(limit(3, 5.0).as_deref(), Some("3"));
+    assert_eq!(limit(3, 2.0), None);
+    assert_eq!(limit(5, 5.0).as_deref(), Some("5"), "as long is too long");
+    assert_eq!(limit(60, 30.0).as_deref(), Some("10"));
+    assert_eq!(limit(60, 9.0), None);
+}
+
 /// The fleet called an order off and stopped before it heard that the robot had let it go.
 /// The next run is told: it holds the work until it is, and fails the order when nobody
 /// says anything of it.

@@ -765,6 +765,11 @@ impl FleetInterfacePort for VdaPort {
         self.at_link(|link, now| (taken, link.release_stop(now)))
     }
 
+    fn set_offline_after(&mut self, offline_after: Duration) {
+        // A run being let go has nobody to tell.
+        let _ = self.at_link(|link, _| (link.set_offline_after(offline_after), Vec::new()));
+    }
+
     fn takes_pose(&self) -> Option<bool> {
         let takes = self.at_link(|link, _| (link.takes_pose(), Vec::new()));
         Some(takes.unwrap_or(false))
