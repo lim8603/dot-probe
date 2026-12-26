@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { Alert, Box, Button, Chip, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import RowIconButton from '../../components/CrudTable/RowIconButton';
-import { DeleteOutline } from '../../components/icons';
+import { ChevronRight as FoldedIcon, DeleteOutline, ExpandMore as UnfoldedIcon } from '../../components/icons';
+import { FOCUS_RING, buttonProps } from '../../components/keyboard';
 import { unitAdornment } from '../../components/master/withUnit';
 import PickField from '../../components/master/PickField';
 import { fs } from '../../theme/tokens';
@@ -22,15 +23,44 @@ const KEY_SX = { fontSize: fs.tableHead, fontWeight: 600, color: 'probe.textFain
 const NUM_SX = { fontVariantNumeric: 'tabular-nums' } as const;
 const AXIS_GRID_SX = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '12px 16px' } as const;
 
-/** One titled block of a drive tab: a heading, an optional head action, then its body. */
-export function DriveSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+/**
+ * One titled block of a drive tab: a heading, an optional head action, then its body. With `fold` the
+ * heading folds the body away, and `summary` says beside it what is in there.
+ */
+export function DriveSection({
+  title,
+  action,
+  fold,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  fold?: { open: boolean; summary: string; onToggle: () => void };
+  children: ReactNode;
+}) {
+  const Chevron = fold?.open ? UnfoldedIcon : FoldedIcon;
   return (
     <Box sx={{ py: 1.75, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.25, minHeight: 28 }}>
-        <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{title}</Typography>
+        {fold ? (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            {...buttonProps(fold.onToggle)}
+            aria-expanded={fold.open}
+            sx={{ ...FOCUS_RING, cursor: 'pointer', flex: 1, minWidth: 0 }}
+          >
+            <Chevron sx={{ fontSize: 18, color: 'text.secondary' }} />
+            <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{title}</Typography>
+            <Typography sx={{ fontSize: fs.help, color: 'text.secondary', pl: 0.5 }}>{fold.summary}</Typography>
+          </Stack>
+        ) : (
+          <Typography sx={{ fontSize: fs.label, fontWeight: 700 }}>{title}</Typography>
+        )}
         {action}
       </Stack>
-      {children}
+      {(!fold || fold.open) && children}
     </Box>
   );
 }

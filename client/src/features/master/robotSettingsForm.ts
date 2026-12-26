@@ -1,4 +1,5 @@
 import { alarmsSet, sameAlarms, type AlarmSet } from './alarmSettings';
+import { DEGREE_MRAD, facesText, facesTyped } from './robotFaces';
 import {
   REFUSAL_REASONS,
   SETTING_PATHS,
@@ -15,10 +16,11 @@ export const LEAVE_CHOICES = ['at_once', 'within'] as const;
 
 export interface RobotSettingField {
   path: SettingPath;
-  kind: 'number' | 'check' | 'leave';
+  /** `faces` = the sides of the robot, as `robotFaces` holds them. */
+  kind: 'number' | 'check' | 'leave' | 'faces';
   /** The words of a check's two choices; whether something is checked where left out. */
   words?: 'block' | 'able';
-  unit?: 'seconds' | 'mm' | 'degrees' | 'charges' | 'celsius';
+  unit?: 'seconds' | 'mm' | 'degrees' | 'charges' | 'celsius' | 'mmps';
   /** How many of the contract's unit one shown unit is; 1 = the value is whole. */
   per: number;
   /** What a robot does where neither the model nor its file says it: no check is made. */
@@ -32,13 +34,19 @@ export type RobotSettingGroup =
   | 'startAndReset'
   | 'alarms'
   | 'batteryTemperature'
-  | 'structure';
+  | 'structure'
+  | 'preciseDrive';
 
 /** One degree in microradians. */
 const DEGREE_URAD = (Math.PI / 180) * 1e6;
 
 /** The settings the model card shows, in screen order. The rest it keeps as they are stored. */
-export const SETTING_GROUPS: readonly { group: RobotSettingGroup; fields: readonly RobotSettingField[] }[] = [
+export const SETTING_GROUPS: readonly {
+  group: RobotSettingGroup;
+  /** Folded until opened: whoever builds the model sets it, not who runs the site. */
+  folds?: boolean;
+  fields: readonly RobotSettingField[];
+}[] = [
   {
     group: 'startWarning',
     fields: [
@@ -50,6 +58,7 @@ export const SETTING_GROUPS: readonly { group: RobotSettingGroup; fields: readon
     group: 'afterCharge',
     fields: [
       { path: 'after_charge.contactor', kind: 'check', per: 1 },
+      { path: 'after_charge.steer', kind: 'check', per: 1 },
       { path: 'after_charge.every_charges', kind: 'number', unit: 'charges', per: 1 },
     ],
   },
@@ -86,7 +95,28 @@ export const SETTING_GROUPS: readonly { group: RobotSettingGroup; fields: readon
   },
   {
     group: 'structure',
-    fields: [{ path: 'braking.without_regen', kind: 'check', words: 'able', per: 1 }],
+    folds: true,
+    fields: [
+      { path: 'braking.without_regen', kind: 'check', words: 'able', per: 1 },
+      { path: 'fork.under_mm', kind: 'number', unit: 'mm', per: 1 },
+      { path: 'fork.over_mm', kind: 'number', unit: 'mm', per: 1 },
+      { path: 'faces.transfer_mrad', kind: 'faces', unit: 'degrees', per: DEGREE_MRAD },
+      { path: 'faces.charge_mrad', kind: 'faces', unit: 'degrees', per: DEGREE_MRAD },
+    ],
+  },
+  {
+    group: 'preciseDrive',
+    folds: true,
+    fields: [
+      { path: 'precise_drive.align_urad', kind: 'number', unit: 'degrees', per: DEGREE_URAD },
+      { path: 'precise_drive.depart_urad', kind: 'number', unit: 'degrees', per: DEGREE_URAD },
+      { path: 'precise_drive.approach_zone_mm', kind: 'number', unit: 'mm', per: 1 },
+      { path: 'precise_drive.creep_mmps', kind: 'number', unit: 'mmps', per: 1 },
+      { path: 'precise_drive.settle_mmps', kind: 'number', unit: 'mmps', per: 1 },
+      { path: 'precise_drive.stop_um', kind: 'number', unit: 'mm', per: 1000 },
+      { path: 'precise_drive.node_stop_um', kind: 'number', unit: 'mm', per: 1000 },
+      { path: 'precise_drive.arrive_offset_um', kind: 'number', unit: 'mm', per: 1000 },
+    ],
   },
 ];
 
@@ -112,6 +142,8 @@ export function textAt(settings: ModelSettings | null | undefined, field: RobotS
       return value === true ? 'yes' : 'no';
     case 'leave':
       return value === 'at_once' ? 'at_once' : 'within';
+    case 'faces':
+      return Array.isArray(value) ? facesText(value as number[]) : '';
     case 'number':
       return typeof value === 'number' ? String(Math.round((value / field.per) * 100) / 100) : '';
   }
@@ -131,7 +163,7 @@ export function fieldShown(field: RobotSettingField, leave: string | undefined):
 
 /** What is wrong with one field. */
 export type SettingProblem =
-  | { kind: 'range' | 'whole'; min: number; max: number }
+  | { kind: 'range' | 'whole' | 'faces'; min: number; max: number }
   /** Another of a set that goes together is set and it is not: the docking pair, the four temperatures. */
   | { kind: 'pair' | 'four' }
   /** The server refused it. */
@@ -197,6 +229,14 @@ export function settingsToSave(
     };
     return null;
   };
+  const faces = (field: RobotSettingField): number[] | null => {
+    const limit = limits.find((l) => l.path === field.path);
+    const angles = facesTyped(text(field.path)).map((deg) => Math.round(deg * field.per));
+    const taken = (a: number) => Number.isFinite(a) && (!limit || (a >= limit.min && a <= limit.max));
+    if (angles.length > 0 && angles.every(taken)) return angles;
+    problems[field.path] = { kind: 'faces', ...(shownRange(field, limits) ?? { min: -180, max: 180 }) };
+    return null;
+  };
   for (const field of SETTING_FIELDS) {
     // The height left is part of the choice above it.
     if (field.path === 'fork.leave.within_mm') continue;
@@ -216,7 +256,7 @@ export function settingsToSave(
       if (typed === 'at_once') put(settings, field.path, 'at_once');
       else if (mm !== null) put(settings, field.path, { within_mm: mm });
     } else {
-      const value = number(field);
+      const value = field.kind === 'faces' ? faces(field) : number(field);
       if (value !== null) put(settings, field.path, value);
     }
   }

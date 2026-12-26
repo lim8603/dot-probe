@@ -36,6 +36,15 @@ export interface SettingRow {
   waits: NamedWait['until'] | null;
 }
 
+/**
+ * What the robot waits for, in the words' key. How it works at a dock changes only with nothing
+ * aboard: a payload taken in one way may not be set down the other.
+ */
+export function waitsUntil(row: Pick<SettingRow, 'path'>, until: NamedWait['until']) {
+  const atDock = /^(faces|fork|precise_drive)(\.|$)/.test(row.path);
+  return until === 'standing' && atDock ? 'standing_unloaded' : until;
+}
+
 /** Whether a refusal or a wait named `named` is about `path`: itself, a group it is in, or all of them. */
 const covers = (named: SettingPath, path: SettingPath) =>
   named === 'settings' || named === path || path.startsWith(`${named}.`) || named.startsWith(`${path}.`);

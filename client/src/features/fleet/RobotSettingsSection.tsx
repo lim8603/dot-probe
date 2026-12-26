@@ -22,7 +22,7 @@ import type { AlarmSet } from '../master/alarmSettings';
 import type { RobotSettingsLive } from '../master/robotSettingsTypes';
 import { useAlarmWords } from '../master/useAlarmWords';
 import { useSettingWords } from '../master/useSettingWords';
-import { settingRows, type SettingRow } from './robotSettingsLive';
+import { settingRows, waitsUntil, type SettingRow } from './robotSettingsLive';
 
 /** How often it is asked again while the details are open: a robot takes a setting in its own time. */
 const REFRESH_MS = 5000;
@@ -77,7 +77,7 @@ export default function RobotSettingsSection({
 
   const status = (row: SettingRow) => {
     if (row.refused) return `${t('robotSettings.live.refused')} · ${t(`robotSettings.reason.${row.refused}`)}`;
-    if (row.waits) return t(`robotSettings.live.until.${row.waits}`);
+    if (row.waits) return t(`robotSettings.live.until.${waitsUntil(row, row.waits)}`);
     if (row.inForce === null) return t('robotSettings.live.unsaid');
     return row.sent === null ? t('robotSettings.live.fromFile') : '';
   };

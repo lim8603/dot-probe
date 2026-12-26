@@ -1296,7 +1296,8 @@
       "startAndReset": "켤 때와 리셋",
       "alarms": "일시정지와 알람",
       "batteryTemperature": "배터리 온도",
-      "structure": "모델 구조"
+      "structure": "모델 구조",
+      "preciseDrive": "정밀 접근"
     },
     "name": {
       "start_warning-standstill_ms": "서 있던 시간",
@@ -1370,7 +1371,20 @@
       "battery_temperature-danger_c": "셀 온도가 이 값을 넘으면 일시정지합니다. 넷을 함께 정합니다",
       "battery_temperature-emergency_c": "셀 온도가 이 값을 넘으면 정지합니다. 배터리가 스스로 끊는 온도는 바뀌지 않습니다",
       "battery_temperature-low_c": "셀 온도가 이 값보다 낮으면 정지합니다. 배터리가 스스로 끊는 온도는 바뀌지 않습니다",
-      "braking-without_regen": "배터리로 전력을 되돌리지 않고도 감속하는 모델인지 정합니다. 가능으로 정하면 배터리의 충전 한계 때문에 속도를 낮추지 않습니다"
+      "braking-without_regen": "배터리로 전력을 되돌리지 않고도 감속하는 모델인지 정합니다. 가능으로 정하면 배터리의 충전 한계 때문에 속도를 낮추지 않습니다",
+      "after_charge-steer": "충전을 마치면 조향 바퀴를 돌려 조향이 맞는지 봅니다. 조향 바퀴가 없는 로봇은 이 값을 거절합니다",
+      "fork-under_mm": "적재면에서 이만큼 아래로 포크가 드나듭니다. 작으면 운반물에 닿을 수 있습니다. 리프트가 없는 로봇은 이 값을 거절합니다",
+      "fork-over_mm": "적재면에서 이만큼 위로 운반물을 듭니다. 작으면 운반물이 끌릴 수 있습니다. 리프트가 없는 로봇은 이 값을 거절합니다",
+      "faces-transfer_mrad": "이재 장치가 달린 쪽입니다. 앞이 0, 왼쪽이 90, 오른쪽이 -90 이고 여럿이면 쉼표로 나눕니다",
+      "faces-charge_mrad": "충전 접점이 달린 쪽입니다. 앞이 0, 왼쪽이 90, 오른쪽이 -90 이고 여럿이면 쉼표로 나눕니다",
+      "precise_drive-align_urad": "정밀 구간에 들기 전에 방향 오차를 이만큼까지 줄입니다. 출발 허용 각도보다 클 수 없습니다",
+      "precise_drive-depart_urad": "방향이 이보다 틀어져 있으면 먼저 돌고 나서 출발합니다. 이 모델의 헤딩 오차보다 작아야 합니다",
+      "precise_drive-approach_zone_mm": "멈출 자리에서 이만큼 앞부터 천천히 갑니다",
+      "precise_drive-creep_mmps": "저속 구간에서 가는 속도입니다",
+      "precise_drive-settle_mmps": "멈추기 직전에도 이보다 느리게 가지 않습니다. 저속 속도보다 클 수 없습니다",
+      "precise_drive-stop_um": "멈출 자리까지 이만큼 남으면 멈춥니다",
+      "precise_drive-node_stop_um": "노드 가운데에서 이 안에 있으면 노드에 선 것으로 봅니다",
+      "precise_drive-arrive_offset_um": "멈춘 자리가 이보다 벗어나면 실패로 봅니다"
     },
     "choice": {
       "yes": "점검함",
@@ -1391,20 +1405,23 @@
       "mm": "mm",
       "degrees": "°",
       "charges": "번",
-      "celsius": "℃"
+      "celsius": "℃",
+      "mmps": "mm/s"
     },
     "value": {
       "seconds": "{{value}}초",
       "mm": "{{value}} mm",
       "degrees": "{{value}}°",
       "charges": "충전 {{value}}번마다",
-      "celsius": "{{value}} ℃"
+      "celsius": "{{value}} ℃",
+      "mmps": "{{value}} mm/s"
     },
     "invalid": {
       "range": "{{min}}부터 {{max}}까지의 숫자여야 합니다",
       "pair": "거리와 각도를 함께 정해야 합니다",
       "whole": "{{min}}부터 {{max}}까지의 정수여야 합니다",
-      "four": "네 온도를 함께 정해야 합니다"
+      "four": "네 온도를 함께 정해야 합니다",
+      "faces": "{{min}}부터 {{max}}까지의 각도를 쉼표로 나눠 적어야 합니다"
     },
     "reason": {
       "not_fitted": "장치 없음",
@@ -1426,7 +1443,8 @@
       "unsaid": "로봇 응답 전",
       "until": {
         "standing": "일이 끝나면 적용",
-        "next_start": "다시 켜면 적용"
+        "next_start": "다시 켜면 적용",
+        "standing_unloaded": "일이 끝나고 운반물을 내리면 적용"
       },
       "column": {
         "name": "이름",
@@ -1492,6 +1510,18 @@
         "PIO_TIMEOUT_CHARGE": "충전 신호 교환의 단계 시간 초과(모든 단계)",
         "PIO_TIMEOUT_DOOR": "문 통과 신호 교환의 단계 시간 초과(모든 단계)"
       }
+    },
+    "face": {
+      "front": "앞",
+      "left": "왼쪽",
+      "back": "뒤",
+      "right": "오른쪽",
+      "leftBy": "왼쪽 {{deg}}°",
+      "rightBy": "오른쪽 {{deg}}°"
+    },
+    "folded": {
+      "set": "정한 값 {{n}}",
+      "none": "정한 값 없음"
     }
   },
   "payloadTags": {
