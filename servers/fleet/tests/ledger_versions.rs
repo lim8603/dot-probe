@@ -265,6 +265,63 @@ async fn a_standby_on_a_ledger_too_old_for_the_lease_says_so_once() {
     );
 }
 
+/// A ledger that takes no write goes past what a standby can read and back again: the
+/// standby says anew that it cannot take over, rather than show itself as a plain one.
+#[tokio::test]
+async fn a_standby_that_reads_the_ledger_again_still_says_it_cannot_write_it() {
+    use probe_fleet_server::lease::{self, StandbyEvent};
+    use probe_fleet_server::ledger::Compat;
+
+    let Some(scratch) = Scratch::new().await else {
+        return;
+    };
+    let ledger = Ledger::connect(&scratch.url).await.unwrap();
+    let read_only = format!(
+        "{}?options=-c%20default_transaction_read_only%3Don",
+        scratch.url
+    );
+    let read_only = Ledger::reach(&read_only).await.unwrap();
+    let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let waits = tokio::spawn(async move {
+        lease::wait_for_lease(&read_only, Uuid::new_v4(), "b", quick_terms(), |event| {
+            let _ = say.send(match event {
+                StandbyEvent::Compat(Compat::Readable) => "reads it",
+                StandbyEvent::Compat(Compat::TooOld { .. }) => "cannot read it",
+                StandbyEvent::LedgerReadOnly => "cannot write it",
+                StandbyEvent::LedgerTooOld | StandbyEvent::Holder(_) => return,
+            });
+        })
+        .await
+    });
+    let min_reader = async |version: i64| {
+        sqlx::query("UPDATE ledger.compat SET min_reader = $1")
+            .bind(version)
+            .execute(ledger.pool())
+            .await
+            .unwrap();
+    };
+    let mut heard = Vec::new();
+    let mut hear = async |many: usize| {
+        for _ in 0..many {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(3), said.recv());
+            heard.push(next.await.ok().flatten().unwrap_or("nothing"));
+        }
+    };
+    hear(2).await;
+    min_reader(999_999).await;
+    hear(1).await;
+    min_reader(1).await;
+    hear(2).await;
+    waits.abort();
+    ledger.pool().close().await;
+    scratch.drop_now().await;
+    let (reads, not_writes) = ("reads it", "cannot write it");
+    assert_eq!(
+        heard,
+        [reads, not_writes, "cannot read it", reads, not_writes]
+    );
+}
+
 /// The standby that said the ledger is too old is told the ledger reads again
 /// once it is migrated, while another fleet still holds the lease: its phase goes
 /// back to a plain standby rather than staying `standby_incompatible`.

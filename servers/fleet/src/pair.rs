@@ -375,12 +375,10 @@ impl StandbyWatch {
         match standing {
             Some(Standing::Behind { .. }) => BootPhase::StandbyManual,
             Some(Standing::HearsActive { lease_differs, .. }) => {
-                self.left_to_a_person.store(false, Ordering::Relaxed);
-                if *lease_differs {
-                    BootPhase::StandbyManual
-                } else {
-                    BootPhase::Standby
-                }
+                // Once the other one is gone it is refused for that, if the witness answers.
+                self.left_to_a_person
+                    .store(*lease_differs, Ordering::Relaxed);
+                self.after_claim()
             }
             Some(Standing::Listening) => {
                 self.left_to_a_person.store(false, Ordering::Relaxed);
@@ -638,6 +636,11 @@ mod tests {
         assert_eq!(watch.phase(Some(&same)), BootPhase::Standby);
         let other = votes.standing(now, TTL * 2);
         assert_eq!(watch.phase(Some(&other)), BootPhase::StandbyManual);
+        assert_eq!(
+            watch.phase(Some(&Standing::Quiet)),
+            BootPhase::StandbyManual,
+            "nor once that one is gone, whether the witness answers or not"
+        );
         assert_eq!(
             watch.refused("lease_length_differs"),
             Some(BootPhase::StandbyManual),

@@ -1467,9 +1467,19 @@ async fn become_active(
     // Its own connections: with the standby lost, commits hold the ledger's pool
     // until the keeper lets them go, and a renewal waiting on that pool would
     // outlast the guard.
-    let keeper = Ledger::reach(url)
-        .await
-        .map_err(|e| format!("fleet: the lease keeper cannot reach the ledger: {e}"))?;
+    let keeper = match Ledger::reach(url).await {
+        Ok(keeper) => keeper,
+        Err(e) => {
+            // The other fleet need not wait out a lease nobody keeps.
+            let _ = ledger.release_lease(epoch).await;
+            if let Some(witness) = witness {
+                let _ = witness.release(epoch).await;
+            }
+            return Err(format!(
+                "fleet: the lease keeper cannot reach the ledger: {e}"
+            ));
+        }
+    };
     let beat = spawn_lease_keeper(keeper, epoch, held, terms, witness, peers);
     ready_ledger(&ledger, epoch, witness).await;
     println!(
