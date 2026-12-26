@@ -2,7 +2,7 @@
 
 | 항목 | 값 |
 |---|---|
-| 상태 | **In Progress (#654)** — S0(계약) · S1(거절) · S2(목적지 변경) 끝 · 다음 = S3(콘솔 · 상위 시뮬레이터) · 묶음 2 |
+| 상태 | **In Progress (#658)** — S0(계약) · S1(거절) · S2(목적지 변경) 끝 · S3 의 상위 시뮬레이터와 S4 의 서버 구현(가지 `forge/away-orders` · 검수 앞) · 다음 = 콘솔 칸(S3 · S4 · Lux) · 묶음 2 |
 | Milestone | MS-008 Agent, OTA & Host Sim |
 | 담당 | Forge(관제 · Solution · 상위 계약) + Lux(콘솔) · 검증 = Sage |
 | 근거 | Master 12-26 「다시 짐을 어디에 둘지 결정되어야 함. 또는 주문 취소 거절. … 옵션처리가 적절할 듯. 저절로 풀어주는건 안됨」 · 「보통은 취소 거절 -> 짐 보관할 곳 정해서 주문 변경 요청으로 이어지게」 |
@@ -40,6 +40,8 @@
 
 ## 5. 기록
 
+- (#658) S4 의 서버(가지 `forge/away-orders`): 운반물 종류의 `on_cancel`(마이그레이션 `0019` · `PayloadConfig.on_cancel` · 관제 `payload_fit.rs` → `refused_cancels.rs` 의 `on_cancel_of`). 모르는 낱말은 저장에서 422, 관제에서는 현장의 설정을 따르고 있는 알람 `fleet_policy_keys_ignored` 에 이름을 더한다. 남음 = 운반물 화면의 칸(Lux).
+- (#658) S3 의 상위 시뮬레이터(같은 가지 · `servers/order-sim/src/diversion.rs`): 거절된 취소마다 목적지 변경을 하나씩 요청한다. 시나리오의 칸 `cancel_destination` · `first_firing`(TASK-272 S1 의 `ORDER_SIM_START`)은 마이그레이션 `0020`. 묻지 않고 정한 것: 다시 보내기는 30 번(약 4 분 반)까지 · 내릴 수 없는 곳(`UNAVAILABLE`)이면 원래 목적지로 이어 가라고 한 번 말함(`refuse_wait` 현장의 로봇이 사람을 기다리며 서 있지 않게) · 시뮬레이션을 멈춰도 이 요청은 나감(이미 낸 주문은 계속 가므로). 진짜 관제와 붙인 시험은 없다(저장소에 그런 시험대가 없음). 묶음 2 의 드릴에 장면으로 넣는다.
 - (#654) S2 구현(가지 `forge/order-destination`). 판정과 실행 = 관제 `fleet_core/destination.rs` · 새 주문의 목적지 판정과 같은 함수를 씀 · 원장 사건 `DestinationChanged` · DB 구조는 그대로(`bindings.to_turn` = 아직 돌아서지 못한 임무 · `bindings.winding_up` = 이미 취소를 받았거나 기한이 지난 채 새 자리로 가는 임무). 계약에 없어 정한 것:
   - 이미 나갔던 이동은 목적지를 고치지 않고 새 태스크로 바꾼다. 로봇의 「끝냄」 보고는 태스크 이름만 말해, 늦게 온 옛 보고가 새 이동의 완료로 읽히기 때문이다. S1 에서 놓기 앞에 섰다가 돌아오는 이동도 같은 까닭으로 새 태스크로 바꿨다.
   - 재시작 격리로 보류된 주문은 짐이 있어도 `NOT_CONFIRMED_ABOARD` 다. 사람이 먼저 봐야 하는 보류다.
