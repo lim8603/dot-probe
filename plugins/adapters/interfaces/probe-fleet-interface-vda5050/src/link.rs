@@ -36,8 +36,8 @@ use crate::messages::{
     Header, InstantActions, OperatingMode, State,
 };
 use crate::order::{
-    LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in, charges_for_order,
-    cut_short_in, cut_short_once_still, finished_in,
+    CutShort, LEAST_NODES, OrderBook, Outcome, Route, at_cancel_in, called_off_in,
+    charges_for_order, cut_short_in, cut_short_once_still, finished_in,
 };
 use crate::pose::{Given, INITIALIZE_POSITION, initialize_position};
 use crate::report::{Progress, has_map, robot_state};
@@ -576,15 +576,17 @@ impl RobotLink {
         if self.job.is_none() && self.given_up.as_ref() != Some(&state.order_id) {
             if let Some(task) = finished_in(state) {
                 self.note_finished(task);
-            } else if let Some((task_id, attempt, told)) = cut_short_in(state)
+            } else if let Some((task_id, attempt, how)) = cut_short_in(state)
                 && !self.finished.contains(&task_id)
             {
                 self.given_up = Some(state.order_id.clone());
                 let called_off = self.called_off.take_if(|id| *id == state.order_id);
                 let error = if self.stopped() {
                     EMERGENCY_STOP
-                } else if told || called_off.is_some() {
+                } else if how == CutShort::Told || called_off.is_some() {
                     CANCELLED
+                } else if let CutShort::Charge(why) = &how {
+                    why
                 } else if taken_over || !called_off_in(state) {
                     // Nobody heard it let the order go. The standard has a robot do that of
                     // itself for a person alone.
@@ -608,7 +610,8 @@ impl RobotLink {
     /// Whether a person may have taken the robot over by the time of `state`, so that an
     /// order it let go of itself is one it cleared for that. It says so now or did in the
     /// state before; it names no last node, as one moved by hand; or it was unheard so long
-    /// that the switch may have been turned and turned back.
+    /// that the switch may have been turned and turned back, whether the order had been heard
+    /// of before or was taken in that time.
     fn may_be_taken_over(&self, state: &State, now: Now) -> bool {
         let last = self.state.as_ref();
         let same_order = last.is_some_and(|last| last.order_id == state.order_id);
@@ -617,7 +620,7 @@ impl RobotLink {
         by_hand(state)
             || last.is_some_and(by_hand)
             || moved && (same_order || last.is_none())
-            || same_order && self.unheard(now)
+            || last.is_some() && self.unheard(now)
     }
 
     /// Counts that the robot may have restarted between its last state and `state`, which

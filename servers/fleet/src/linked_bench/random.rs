@@ -267,6 +267,8 @@ struct Play {
     /// By the number an event names it by: where a person drives it, and the soonest it is
     /// given back.
     taken_over: Vec<Option<((f64, f64), Instant)>>,
+    /// The order each of [`by_hand`](Self::by_hand) had as a person last took it over.
+    order_then: HashMap<Uuid, String>,
 }
 
 impl Play {
@@ -360,6 +362,7 @@ impl Play {
         Self {
             out_of_reach: vec![false; serials.len()],
             taken_over: vec![None; serials.len()],
+            order_then: HashMap::new(),
             by_hand,
             settles,
             held_since: HashMap::new(),
@@ -455,8 +458,9 @@ impl Play {
             actions.iter().any(|action| !action.action_status.ended())
         };
         let mut vda = self.by_hand.iter().map(|(vda, _)| vda);
-        if vda.any(|vda| vda.id() == robot.id() && handles(vda)) {
-            self.bench.may_give_up = true;
+        if let Some(vda) = vda.find(|vda| vda.id() == robot.id()) {
+            self.bench.may_give_up |= handles(vda);
+            self.order_then.insert(vda.id(), vda.events().order_id);
         }
         self.bench.witness.excuse(robot.id(), true);
         robot.is_driven_by_hand(true);
@@ -498,9 +502,27 @@ impl Play {
         }
     }
 
+    /// Notes each robot a person has that was sent on to handle a payload meanwhile, before
+    /// the fleet heard who has it. It takes that order where it stands, and nobody can tell
+    /// how far it got with the payload before it was driven off.
+    fn note_payload_work_by_hand(&mut self) {
+        for (number, robot) in self.bench.robots.iter().enumerate() {
+            let mut vda = self.by_hand.iter().map(|(vda, _)| vda);
+            let Some(vda) = vda.find(|vda| vda.id() == robot.id()) else {
+                continue;
+            };
+            let events = vda.events();
+            let new = self.order_then.get(&vda.id()) != Some(&events.order_id);
+            if self.taken_over[number].is_some() && new && !events.action_states.is_empty() {
+                self.bench.may_give_up = true;
+            }
+        }
+    }
+
     /// A tick, and what a person does after it.
     async fn tick(&mut self) {
         self.bench.tick().await;
+        self.note_payload_work_by_hand();
         self.give_back();
         if self.settles && self.bench.run.is_some() {
             let mut held = self.bench.held();

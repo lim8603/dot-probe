@@ -16,8 +16,8 @@ use probe_fleet_interface::CHARGE_ENDED;
 use uuid::Uuid;
 
 use crate::messages::{
-    Action, ActionParameter, ActionStatus, BlockingType, Edge, Header, Node, NodePosition, Order,
-    OrientationType, PowerSupply, RobotError, State, Trajectory,
+    Action, ActionParameter, ActionState, ActionStatus, BlockingType, Edge, Header, Node,
+    NodePosition, Order, OrientationType, PowerSupply, RobotError, State, Trajectory,
 };
 use crate::work::{START_CHARGING, STOP_CHARGING, instant};
 
@@ -348,18 +348,31 @@ pub fn called_off_in(state: &State) -> bool {
     through_with(state, &state.order_id, CANCEL).is_some()
 }
 
+/// How an order ended that its robot did not carry out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CutShort {
+    /// A fleet run told the robot to give it up, or to end its charge.
+    Told,
+    /// The robot let it go, with no word of why.
+    LetGo,
+    /// Its charge ended with nobody asking for that, or never began, for this reason.
+    Charge(String),
+}
+
 /// The task and try of this fleet's order that `state`'s robot no longer holds and did not
-/// carry out, with whether a fleet run told it to give the order up; `None` when that cannot
-/// be told from the report, or not yet. Told only of an order that ended short of its last
-/// node, where nothing of its work is done, and of a charge the fleet ended.
+/// carry out, with how it ended; `None` when that cannot be told from the report, or not
+/// yet. Told only of an order that ended short of its last node, where nothing of its work
+/// is done, and of a charge, which leaves no payload anywhere. A charge nobody tells the end
+/// of goes on for the fleet: the robot gets no work, wherever it stands by now, and no other
+/// gets its charger.
 #[must_use]
-pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, bool)> {
+pub fn cut_short_in(state: &State) -> Option<(Uuid, u32, CutShort)> {
     cut_short_once_still(state).filter(|_| !state.driving)
 }
 
 /// What [`cut_short_in`] will tell of `state`'s robot once that stands.
 #[must_use]
-pub fn cut_short_once_still(state: &State) -> Option<(Uuid, u32, bool)> {
+pub fn cut_short_once_still(state: &State) -> Option<(Uuid, u32, CutShort)> {
     let named = named(&state.order_id)?;
     let ours = format!("{}.", state.order_id);
     let mut actions = state.action_states.iter();
@@ -369,10 +382,16 @@ pub fn cut_short_once_still(state: &State) -> Option<(Uuid, u32, bool)> {
         return None;
     }
     let through = |what| through_with(state, &state.order_id, what);
-    if charge_of(state) == Some(ActionStatus::Finished) {
-        let over = state.power_supply.is_some_and(|p| !p.charging);
-        let told = through(UNCHARGE) == Some(true);
-        return (over && told).then_some((named.task, named.attempt, true));
+    let charge = charge_action(state);
+    let charges = state.power_supply.is_none_or(|p| p.charging);
+    if charge.is_some_and(|a| a.action_status == ActionStatus::Finished) {
+        let told = through(UNCHARGE).or_else(|| through(CANCEL));
+        let over = !charges && told != Some(false);
+        let how = match told {
+            Some(_) => CutShort::Told,
+            None => CutShort::Charge(CHARGE_ENDED.to_owned()),
+        };
+        return over.then_some((named.task, named.attempt, how));
     }
     // Refused, it was not what ended the work that failed.
     let failed = !begun
@@ -386,19 +405,33 @@ pub fn cut_short_once_still(state: &State) -> Option<(Uuid, u32, bool)> {
     let unnamed = state.last_node_id.is_empty() && (begun || failed);
     let at_end = mark(&state.last_node_id) == named.end
         || unnamed && state.last_node_sequence_id == 2 * named.last;
-    (!begun && !at_end && told != Some(false)).then_some((
-        named.task,
-        named.attempt,
-        told.is_some(),
-    ))
+    if begun || told == Some(false) {
+        return None;
+    }
+    let how = match (at_end, told) {
+        (false, Some(_)) => CutShort::Told,
+        (false, None) => CutShort::LetGo,
+        (true, Some(_)) => return None,
+        (true, None) => CutShort::Charge(why_failed(charge.filter(|_| failed && !charges)?)),
+    };
+    Some((named.task, named.attempt, how))
 }
 
 /// What the robot says of the action by which this fleet's order has it charge.
 fn charge_of(state: &State) -> Option<ActionStatus> {
+    charge_action(state).map(|a| a.action_status)
+}
+
+/// The action by which this fleet's order has the robot charge, as it lists it.
+fn charge_action(state: &State) -> Option<&ActionState> {
     let id = format!("{}{CHARGING}", state.order_id);
-    let mut actions = state.action_states.iter();
-    let listed = actions.find(|a| a.action_id == id);
-    listed.map(|a| a.action_status)
+    state.action_states.iter().find(|a| a.action_id == id)
+}
+
+/// Why the robot says `action`, which failed, did.
+fn why_failed(action: &ActionState) -> String {
+    let why = action.action_result.clone().filter(|why| !why.is_empty());
+    why.unwrap_or_else(|| "the robot gives no reason".to_owned())
 }
 
 fn is_full(power: PowerSupply) -> bool {
@@ -1067,12 +1100,7 @@ impl OrderBook {
                     ActionStatus::Failed | ActionStatus::Retriable
                 )
             })
-            .map(|a| {
-                a.action_result
-                    .clone()
-                    .filter(|why| !why.is_empty())
-                    .unwrap_or_else(|| "the robot gives no reason".to_owned())
-            })
+            .map(why_failed)
     }
 
     /// Why the robot refused the message sent last. Only an error that names this
