@@ -32,7 +32,29 @@ export type OrderOutcome =
        * is left, not how many there were.
        */
       mission_ids?: string[];
+      /** Why the fleet last refused to withdraw it. The order goes on, so this is no failure. */
+      cancel_refusal?: CancelRefusalReason;
+      /** Where its payload goes instead of its destination, once the fleet took a change of it. */
+      diverted_to?: string;
     };
+
+/** Why the fleet refused to withdraw an order: a robot has, or may have, its payload. See ADR-035. */
+export type CancelRefusalReason = 'payload_aboard' | 'payload_may_be_aboard';
+
+/** Why the fleet refused to take a payload elsewhere. */
+export type DestinationRefusalReason =
+  | 'unknown_order'
+  | 'ended'
+  | 'not_taken_in'
+  | 'unavailable'
+  | 'no_route'
+  | 'handover_started'
+  | 'not_confirmed_aboard'
+  | 'not_one_drop';
+
+/** When each reservation publishes first after a start or a reset. */
+export type FirstFiring = 'one_period_out' | 'spread';
+export const FIRST_FIRINGS: readonly FirstFiring[] = ['one_period_out', 'spread'];
 
 /** When the cancel landed; the fleet judges it, since we only know our own send time. */
 export type CancelKind = 'before_start' | 'in_flight';
@@ -137,6 +159,18 @@ export interface Tally {
    */
   orphaned: number;
   by_reason: RejectionTally;
+  /**
+   * What came of the withdrawals the fleet refused, and of asking it to take their payloads elsewhere.
+   * A count split by reason is less than its total by the reasons the simulator does not know. A
+   * simulator older than this console sends none of these.
+   */
+  cancel_refused?: number;
+  cancel_refused_by?: Record<CancelRefusalReason, number>;
+  destination_changed?: number;
+  destination_refused?: number;
+  destination_refused_by?: Record<DestinationRefusalReason, number>;
+  /** Asked for as long as it asks, with no answer: the fleet may have carried it out. */
+  destination_unanswered?: number;
 }
 
 /** Cumulative rejections per reason; keys are `RejectionReason`. */
@@ -154,6 +188,8 @@ export interface SimSnapshot {
   rate: number;
   /** Fraction of orders this run cancels on purpose (0 = none). */
   cancel_rate: number;
+  /** How the run publishes first: as its scenario says, or else as the simulator is set. */
+  first_firing?: FirstFiring;
   elapsed_ms: number;
   wall_time_ms: number;
   schedules: ScheduleView[];
@@ -492,4 +528,29 @@ export function tallyCells(tally: Tally): TallyCell[] {
     { key: 'failed', value: tally.failed },
     { key: 'deadline_exceeded', value: tally.deadline_exceeded },
   ];
+}
+
+/** One count of what came after a refused withdrawal, with its reasons, largest first. */
+export interface DiversionCount {
+  key: 'cancel_refused' | 'destination_changed' | 'destination_refused' | 'destination_unanswered';
+  value: number;
+  reasons: [CancelRefusalReason | DestinationRefusalReason, number][];
+  /** Those of a reason the simulator does not know. */
+  other: number;
+}
+
+/** The counts that are not zero: a run whose withdrawals all came in time has nothing to say here. */
+export function diversionCounts(tally: Tally): DiversionCount[] {
+  const count = (key: DiversionCount['key'], by: Partial<Record<DiversionCount['reasons'][number][0], number>> = {}) => {
+    const value = tally[key] ?? 0;
+    const reasons = (Object.entries(by) as DiversionCount['reasons']).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    const named = reasons.reduce((sum, [, n]) => sum + n, 0);
+    return { key, value, reasons, other: named > 0 ? Math.max(0, value - named) : 0 };
+  };
+  return [
+    count('cancel_refused', tally.cancel_refused_by),
+    count('destination_changed'),
+    count('destination_refused', tally.destination_refused_by),
+    count('destination_unanswered'),
+  ].filter((c) => c.value > 0);
 }

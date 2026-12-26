@@ -12,6 +12,7 @@ export function orderSimSnapshot() {
     running: true,
     rate: 10,
     cancel_rate: 0,
+    first_firing: 'one_period_out',
     elapsed_ms: 905_250,
     wall_time_ms: now,
     // Unbound file fallback is the default: the state that must show no editing surface.
@@ -144,6 +145,21 @@ export function orderSimSnapshot() {
         no_capable_robot: 0,
         position_unknown: 0,
       },
+      cancel_refused: 0,
+      cancel_refused_by: { payload_aboard: 0, payload_may_be_aboard: 0 },
+      destination_changed: 0,
+      destination_refused: 0,
+      destination_refused_by: {
+        unknown_order: 0,
+        ended: 0,
+        not_taken_in: 0,
+        unavailable: 0,
+        no_route: 0,
+        handover_started: 0,
+        not_confirmed_aboard: 0,
+        not_one_drop: 0,
+      },
+      destination_unanswered: 0,
     },
   };
 }

@@ -55,6 +55,7 @@ import {
 } from './driveLimits';
 import { isFixedKind, robotKindOf } from './robotKind';
 import { NO_ROWS, usePairLimits, usePayloadTags, useRobotModels } from './useDriveRows';
+import { LADEN_CANCELS, useRunningOnCancel, type LadenCancel } from './useRunningOnCancel';
 
 type Payload = components['schemas']['Payload'];
 type UpsertPayload = components['schemas']['UpsertPayload'];
@@ -67,6 +68,8 @@ interface PayloadFormValues {
   weight_kg: string;
   volume_m3: string;
   max_exposure_secs: string;
+  /** Empty = the solution policy's answer. */
+  on_cancel: LadenCancel | '';
   material: string;
   handling: string;
   label_rule: string;
@@ -82,6 +85,7 @@ const EMPTY_FORM: PayloadFormValues = {
   weight_kg: '',
   volume_m3: '',
   max_exposure_secs: '',
+  on_cancel: '',
   material: '',
   handling: '',
   label_rule: '',
@@ -156,6 +160,7 @@ export default function PayloadsView() {
           weight_kg: z.string(),
           volume_m3: z.string(),
           max_exposure_secs: z.string(),
+          on_cancel: z.enum(['', ...LADEN_CANCELS]),
           material: z.string(),
           handling: z.string(),
           label_rule: z.string(),
@@ -203,6 +208,7 @@ export default function PayloadsView() {
         weight_kg: data?.weight_kg != null ? String(data.weight_kg) : '',
         volume_m3: data?.volume_m3 != null ? String(data.volume_m3) : '',
         max_exposure_secs: data?.max_exposure_secs != null ? String(data.max_exposure_secs) : '',
+        on_cancel: data?.on_cancel ?? '',
         material: data?.material ?? '',
         handling: data?.handling ?? '',
         label_rule: data?.label_rule ?? '',
@@ -244,6 +250,7 @@ export default function PayloadsView() {
   // the list, rather than on a row of its own under it).
   const [tabAction, setTabAction] = useState<HTMLElement | null>(null);
 
+  const runningAnswers = useRunningOnCancel();
   const tags = usePayloadTags();
   const models = useRobotModels();
   // Only a model that drives has drive limits to preview.
@@ -285,10 +292,8 @@ export default function PayloadsView() {
     return computeDriveLimits(robotInputOf(previewModel), loadInputOf(shown, tags, pair));
   }, [selectedPayload, previewModel, editing, driveDraft, watched, pairs, tags]);
 
-  // The drive tab brings three of those left out here; `on_cancel` has no field on the form.
-  const bodyOf = (
-    values: PayloadFormValues,
-  ): EveryField<UpsertPayload, 'cog_height_mm' | 'drive_limits' | 'tag_ids' | 'on_cancel'> => ({
+  // The drive tab brings the three left out here.
+  const bodyOf = (values: PayloadFormValues): EveryField<UpsertPayload, 'cog_height_mm' | 'drive_limits' | 'tag_ids'> => ({
     name: values.name,
     length_mm: optionalNumber(values.length_mm),
     width_mm: optionalNumber(values.width_mm),
@@ -296,6 +301,7 @@ export default function PayloadsView() {
     weight_kg: optionalNumber(values.weight_kg),
     volume_m3: optionalNumber(values.volume_m3),
     max_exposure_secs: optionalNumber(values.max_exposure_secs),
+    on_cancel: values.on_cancel || null,
     material: values.material.trim() || null,
     // Combo values are codes and empty means none; stored values were normalized to codes, so no free text reaches the form.
     handling: asHandling(values.handling),
@@ -334,7 +340,7 @@ export default function PayloadsView() {
         crud.refresh();
         return;
       }
-      await crud.update(selectedPayload.id, { ...bodyOf(values), ...drive, on_cancel: data.on_cancel }, etag);
+      await crud.update(selectedPayload.id, { ...bodyOf(values), ...drive }, etag);
       cancelEdit();
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
@@ -432,6 +438,38 @@ export default function PayloadsView() {
             input: { endAdornment: unitAdornment(t('payloads.form.seconds')) },
           }}
         />
+      )}
+    />
+  );
+  const onCancelLabel = t('detail.policies.options.payload_hold.on_cancel.label');
+  const onCancelWord = (answer: LadenCancel) => t(`detail.policies.options.payload_hold.on_cancel.values.${answer}`);
+  /** What the policy answers now, so that following it is not a choice made blind; `null` while no solution runs. */
+  const policyNow =
+    runningAnswers.length === 0
+      ? null
+      : runningAnswers.length === 1
+        ? t('payloads.form.onCancelPolicyNow', { answer: onCancelWord(runningAnswers[0]) })
+        : t('payloads.form.onCancelPolicyMixed');
+  const onCancelEditor = () => (
+    <Controller
+      name="on_cancel"
+      control={form.control}
+      render={({ field }) => (
+        <TextField
+          {...field}
+          select
+          fullWidth
+          label={<HintLabel label={onCancelLabel} hint={t('payloads.form.onCancelHint')} />}
+          helperText={field.value === '' ? policyNow : undefined}
+          slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true }, htmlInput: { 'aria-label': onCancelLabel } }}
+        >
+          <MenuItem value="">{t('payloads.form.onCancelByPolicy')}</MenuItem>
+          {LADEN_CANCELS.map((answer) => (
+            <MenuItem key={answer} value={answer}>
+              {onCancelWord(answer)}
+            </MenuItem>
+          ))}
+        </TextField>
       )}
     />
   );
@@ -726,6 +764,14 @@ export default function PayloadsView() {
               label: t('payloads.columns.createdAt'),
               value: formatDate(selectedPayload.created_at),
             },
+            {
+              label: onCancelLabel,
+              value: selectedPayload.on_cancel
+                ? onCancelWord(selectedPayload.on_cancel)
+                : [t('payloads.form.onCancelByPolicy'), policyNow].filter(Boolean).join(' · '),
+              wide: true,
+              editor: editing ? onCancelEditor() : undefined,
+            },
           ]}
           extra={
             editing ? (
@@ -837,6 +883,7 @@ export default function PayloadsView() {
         {handlingEditor()}
         {labelRuleEditor()}
         {exposureEditor()}
+        {onCancelEditor()}
         <Controller
           name="handling_notes"
           control={form.control}

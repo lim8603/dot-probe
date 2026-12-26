@@ -45,6 +45,8 @@ export interface DetailAttribute {
    * the few facts that tell items apart. Editing unfolds them: every editable cell stays reachable.
    */
   advanced?: boolean;
+  /** A value said in a sentence: its cell takes the whole row and wraps, where the others are cut to a line. */
+  wide?: boolean;
 }
 
 export interface MasterDetailShellProps {
@@ -154,7 +156,7 @@ export default function MasterDetailShell({
     px: 2.5,
   } as const;
   const cell = (attr: DetailAttribute) => (
-    <Box key={attr.label} sx={{ minWidth: 0 }}>
+    <Box key={attr.label} sx={{ minWidth: 0, gridColumn: attr.wide ? '1 / -1' : undefined }}>
       <Typography
         sx={{
           fontSize: fs.tableHead,
@@ -185,7 +187,7 @@ export default function MasterDetailShell({
         <Box sx={HIDE_FIELD_LABEL}>{attr.editor}</Box>
       ) : (
         // A div, because the value may be a chip row (Stack); a <div> inside <p> warns.
-        <Typography component="div" noWrap sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
+        <Typography component="div" noWrap={!attr.wide} sx={{ fontSize: fs.bodyStrong, fontWeight: 500 }}>
           {attr.value || '—'}
         </Typography>
       )}
