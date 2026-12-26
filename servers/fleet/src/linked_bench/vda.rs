@@ -118,6 +118,8 @@ struct Body {
     order_lies: (f64, f64),
     /// It leaves its speed out of what it says.
     speed_unsaid: bool,
+    /// It says a speed of zero, however fast it goes.
+    speed_zero: bool,
     /// It leaves out whether it is paused.
     pause_unsaid: bool,
     /// How fast it moves by other means than the virtual robot's own drive, m/s.
@@ -176,6 +178,7 @@ impl VdaRobot {
                 strayed: (0.0, 0.0),
                 order_lies: (0.0, 0.0),
                 speed_unsaid: false,
+                speed_zero: false,
                 pause_unsaid: false,
                 moved_at: 0.0,
                 starts_at: (x, y),
@@ -237,6 +240,10 @@ impl VdaRobot {
 
     pub(super) fn leaves_out_its_speed(&self) {
         self.body().speed_unsaid = true;
+    }
+
+    pub(super) fn says_a_speed_of_zero(&self) {
+        self.body().speed_zero = true;
     }
 
     /// Before the fleet hears it: one that said it once is taken at that.
@@ -556,6 +563,9 @@ impl Body {
         if self.moved_at > 0.0 {
             state["driving"] = json!(true);
             state["velocity"]["vx"] = json!(self.moved_at);
+        }
+        if self.speed_zero {
+            state["velocity"]["vx"] = json!(0.0);
         }
         if self.speed_unsaid {
             let fields = state.as_object_mut().expect("a state is an object");

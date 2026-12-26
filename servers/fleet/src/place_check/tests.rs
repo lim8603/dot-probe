@@ -1,5 +1,6 @@
 use super::{
-    COUNTED_FOR, Known, NEW_PLACE_AFTER, PlaceCheck, PlaceMotion, Placing, SETTLES, Said, Stretch,
+    COUNTED_FOR, Known, MOVES_FOR, NEW_PLACE_AFTER, PlaceCheck, PlaceMotion, Placing, SETTLES,
+    Said, Stretch,
 };
 use std::time::{Duration, Instant};
 
@@ -239,6 +240,25 @@ fn a_robot_not_where_it_was_known_is_believed_after_a_minute() {
     }
 }
 
+/// A robot believed since it booted loses its place and finds itself again within its first
+/// minute. Where it stood it is believed as soon as that holds; elsewhere it may have taken a
+/// wrong place, and is heard for the whole minute.
+#[test]
+fn a_robot_that_finds_itself_again_where_it_stood_is_not_heard_for_the_whole_minute() {
+    for (place, soon) in [(0.0, true), (0.6, true), (30.0, false)] {
+        let mut robot = Heard::first(at(0.0));
+        for _ in 0..5 {
+            assert_eq!(robot.says(0.0).unsure, None);
+        }
+        robot.said.at = None;
+        robot.at_s += 1.0;
+        robot.hear();
+        let (took, _) = robot.until_believed(place);
+        assert_eq!(took <= SETTLES.as_secs_f64() + 1.0, soon, "{place}: {took}");
+        assert!(soon || took > 50.0, "{place}: {took}");
+    }
+}
+
 /// The fleet alone was started again, or the robot booted where it stood, or it came to the
 /// end of the way it was on.
 #[test]
@@ -456,6 +476,44 @@ fn a_robot_moves_by_its_places_whatever_speed_it_says() {
     }
 }
 
+/// One that says it stands all the way goes as fast as its places show, once that is no last
+/// metre of a robot that stopped, on its work or not and however often it reports. As it
+/// stops, or says its speed, that is over.
+#[test]
+fn a_robot_that_says_it_stands_is_as_fast_as_its_places_show() {
+    for (goes, every_s, at_work) in [(1.0, 1.0, false), (1.0, 0.1, true), (0.4, 0.5, true)] {
+        let case = format!("{goes} m/s, a report every {every_s} s");
+        let mut robot = Heard::standing_at(0.0);
+        robot.said.at_work = at_work;
+        let (mut x, mut steps, mut read) = (0.0, 0, Vec::new());
+        let mut hears = |robot: &mut Heard, mps: f64| {
+            robot.at_s += every_s;
+            x += mps * every_s;
+            robot.said.at = Some((x, 0.0));
+            robot.hear().steps_mps
+        };
+        for _ in 0..40 {
+            let mps = hears(&mut robot, goes);
+            steps += 1;
+            read.extend(mps);
+            assert!(mps.is_none() || steps >= 3, "{case}: after {steps}");
+        }
+        assert!(read.len() > 20, "{case}: {read:?}");
+        let off = |mps: &f64| (mps - goes).abs() > 0.25 * goes;
+        assert!(!read.iter().any(off), "{case}: {read:?}");
+        let mut left = Some(0.0);
+        let stands_from = robot.at_s + MOVES_FOR.as_secs_f64();
+        while robot.at_s <= stands_from {
+            left = hears(&mut robot, 0.0);
+        }
+        assert_eq!(left, None, "{case}: it stands");
+        robot.said.speed = Some(goes);
+        for _ in 0..10 {
+            assert_eq!(hears(&mut robot, goes), None, "{case}: it says so");
+        }
+    }
+}
+
 /// Its place not known, a robot is known to move by its own word: its speed where it says
 /// one, or else that it drives.
 #[test]
@@ -483,10 +541,12 @@ fn a_robot_that_starts_and_stops_does_not_disagree_with_itself() {
         for speed in [1.0, 1.0, 0.0, 0.0] {
             robot.said.speed = Some(speed);
             x += if speed > 0.0 { 1.0 } else { 0.0 };
-            assert_eq!(robot.says(x).doubt, None);
+            let placing = robot.says(x);
+            assert_eq!((placing.doubt, placing.steps_mps), (None, None));
         }
         robot.said.speed = Some(0.0);
         x += 0.4;
-        assert_eq!(robot.says(x).doubt, None);
+        let placing = robot.says(x);
+        assert_eq!((placing.doubt, placing.steps_mps), (None, None));
     }
 }

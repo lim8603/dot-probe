@@ -57,7 +57,8 @@ import { useUserName } from '../auth/userNames';
 import { alarmSubject, eventDetail, eventHeadline, formatElapsed, standingAlarmSentence, stopActor } from './alarmText';
 import { HeldList } from './HeldMissions';
 import OrderList from './OrderList';
-import { cancelRefusedWhy } from './orderRow';
+import { heldCause } from './heldText';
+import { cancelRefusedWhy, cancelWaitsRobots } from './orderRow';
 import { inAssignmentOrder, priorityLevel, type PriorityLevel } from './orderPriority';
 import { UNREADABLE_ORDERS_CODE, type HeldMission, type SettleOutcome, type UnreadableOrder } from './heldApi';
 import PayloadChip from './PayloadChip';
@@ -427,6 +428,8 @@ export default function OperationsPanel({
             t('export.destinationBefore'),
             t('orderList.cancelRefused'),
             t('export.cancelRefusedAt'),
+            t('orderList.cancelling'),
+            t('export.cancelWaitsRobots'),
           ],
           listedOrders.map((o) => {
             const level = priorityLevel(o.priority);
@@ -440,6 +443,8 @@ export default function OperationsPanel({
               o.destination_changed_from ?? '',
               o.cancel_refusal ? cancelRefusedWhy(t, o.cancel_refusal.reason) : '',
               o.cancel_refusal ? formatDateTime(o.cancel_refusal.at_ms) : '',
+              o.cancel_waits_for ? heldCause(t, o.cancel_waits_for.cause) : '',
+              o.cancel_waits_for ? cancelWaitsRobots(o.cancel_waits_for, robotName) : '',
             ];
           }),
         )
@@ -730,6 +735,7 @@ export default function OperationsPanel({
             key={orderCell}
             orders={listedOrders}
             waiting={orderCell === 'unassigned'}
+            robotName={robotName}
             onChangePriority={onChangePriority}
             blockedReason={rewindAt ? t('orderList.rewindBlocked') : undefined}
           />

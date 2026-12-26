@@ -529,7 +529,7 @@ impl FleetCore {
                 .world
                 .as_ref()
                 .zip(input.place())
-                .is_some_and(|(world, (x, y))| world.node_at(x, y).is_none())
+                .is_some_and(|(world, (x, y))| world.stood_at(x, y).is_none())
     }
 
     /// How far along its route each robot in `inputs` is, and what each holds
@@ -633,7 +633,7 @@ impl FleetCore {
                     .get(&input.robot_id)
                     .copied()
                     .unwrap_or_else(|| world.knows(route));
-                let step = world.release_step(
+                let mut step = world.release_step(
                     input,
                     (x, y),
                     route,
@@ -644,6 +644,9 @@ impl FleetCore {
                     holds,
                     self.site.release_nodes,
                 );
+                step.stays |= !self.shadow_judges(input)
+                    || self.calling_back.contains_key(&input.robot_id)
+                    || self.cancel_out(release.task);
                 occupancy.extend(step.holds());
                 turns.push(TrafficTurn::Release(step));
                 continue;
@@ -890,8 +893,8 @@ impl FleetCore {
                     let way_out = self
                         .way_out(step, &holds, progress)
                         .or_else(|| self.shadowed_out(step));
-                    // Called back or in doubt, it is let no further (see `grow_release`).
-                    let asks = if step.unsure || self.calling_back.contains_key(&step.robot) {
+                    // Let no further, it asks for nothing (see `grow_release`).
+                    let asks = if step.stays {
                         Vec::new()
                     } else {
                         step.asks(way_out.as_ref())
@@ -1475,7 +1478,8 @@ impl FleetCore {
     /// The nodes robots other than `robot` stand at and are not let past: the
     /// node each is at where it holds no route, or where its route or its
     /// release ends, with the nodes that interfere with it, which it holds as
-    /// well. A robot driving through a node is not counted.
+    /// well. A robot driving through a node is not counted, but one is that says it is at
+    /// a node and is not believed: it is let no further before it is.
     pub(super) fn standing_nodes(&self, robot: Uuid, inputs: &[RobotInput]) -> HashSet<String> {
         let Some(world) = self.world.as_ref() else {
             return HashSet::new();
@@ -1484,19 +1488,22 @@ impl FleetCore {
         inputs
             .iter()
             .filter(|input| input.robot_id != robot)
-            .filter_map(|input| {
-                let (x, y) = input.place()?;
-                let at = world.node_at(x, y)?;
-                let stays = self.routes.get(&input.robot_id).is_none_or(|route| {
-                    route.last().is_some_and(|last| last == at)
-                        || self
-                            .releases
-                            .get(&input.robot_id)
-                            .filter(|_| drives_by_release(input))
-                            .and_then(|release| route.get(release.until))
-                            .is_some_and(|until| until == at)
-                });
-                stays.then_some(at)
+            .flat_map(|input| {
+                let at = input.place().and_then(|(x, y)| world.stood_at(x, y));
+                let unsure = input.placing.unsure;
+                let unsure = unsure.and_then(|(x, y)| world.stood_at(x, y));
+                let stays = |at: &&str| {
+                    self.routes.get(&input.robot_id).is_none_or(|route| {
+                        route.last().is_some_and(|last| last == at)
+                            || self
+                                .releases
+                                .get(&input.robot_id)
+                                .filter(|_| drives_by_release(input))
+                                .and_then(|release| route.get(release.until))
+                                .is_some_and(|until| until == at)
+                    })
+                };
+                at.filter(stays).into_iter().chain(unsure)
             })
             .flat_map(|at| {
                 std::iter::once(at.to_owned())
@@ -1562,7 +1569,9 @@ impl FleetCore {
     /// held short of another's node is kept with that node for the stall alarm
     /// and for moving an idle holder aside. One being called back for work is
     /// let no further: it is to stop at the end of what it holds (ADR-106 D3). Nor
-    /// is one that is not believed where it says it is, until it is again.
+    /// is one whose drive is called off, one that is not believed where it says it is, until
+    /// it is again, nor one that nothing tells yet what it would meet (see
+    /// [`ReleaseStep::stays`]).
     /// See ADR-103.
     fn grow_release(
         &mut self,
@@ -1571,7 +1580,7 @@ impl FleetCore {
         way_out: Option<Held>,
         holds: &mut NodeHolds,
     ) -> Option<InterruptIntent> {
-        if step.unsure || self.calling_back.contains_key(&step.robot) {
+        if step.stays {
             return None;
         }
         let world = self.world.as_ref()?;
@@ -2301,4 +2310,4 @@ impl WaitKind {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

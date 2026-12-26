@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+
+import { ApiError, type components } from '../../api/types';
+import { pairedFleetOf, type PairedFleet } from '../master/usePairedFleets';
+import {
+  activeSide,
+  ignoredBy,
+  leaseOf,
+  otherFleetOf,
+  rolloutOf,
+  runsAsSaved,
+  runsOn,
+  type PairFacts,
+  type PairSettings,
+  type SideFacts,
+} from './pairSettings';
+
+type FleetPair = components['schemas']['FleetPair'];
+
+const ON: PairSettings = { ha: 'builtin', ha_db: 'shared', lease_ttl_secs: 10 };
+const OFF: PairSettings = { ...ON, ha: 'off' };
+
+const pair = (over: Partial<FleetPair> = {}): FleetPair => ({
+  id: 'p',
+  name: 'pair',
+  main_host: 'fleet-1a',
+  backup_host: 'fleet-1b',
+  main_install_id: 'a',
+  backup_install_id: 'b',
+  held: false,
+  holder_host: null,
+  generation: 0,
+  standby_db: 'unknown',
+  used_by: [],
+  settings: ON,
+  main_awaits_install: true,
+  backup_awaits_install: true,
+  min_lease_ttl_secs: 5,
+  max_lease_ttl_secs: 300,
+  default_lease_ttl_secs: 10,
+  updated_at: '2026-12-04T00:00:00Z',
+  ...over,
+});
+
+const runs = (phase: string, on: PairSettings, install = 'Running'): SideFacts => ({
+  fleet: { state: 'ok', status: { phase, pair_settings: on.ha === 'off' ? { ha: 'off' } : on } as never },
+  install,
+});
+const silent = (install: string | null): SideFacts => ({ fleet: { state: 'unknown' }, install });
+const facts = (main: SideFacts, backup: SideFacts): PairFacts => ({ main, backup });
+const steps = (p: FleetPair, f: PairFacts) =>
+  rolloutOf(p, f)?.steps.map((s) => `${s.kind}:${s.sides.join('+')}${s.done ? ' done' : ''}`);
+
+describe('rolloutOf', () => {
+  it('turning failover on stops both fleets, then installs on one host after the other', () => {
+    const alone = facts(runs('serving', OFF), silent('Running'));
+    expect(rolloutOf(pair(), alone)?.kind).toBe('stopBoth');
+    expect(steps(pair(), alone)).toEqual(['stop:backup+main', 'install:main', 'install:backup']);
+    expect(steps(pair(), facts(silent('Stopped'), silent('CrashLoop')))?.[0]).toBe('stop:main+backup done');
+    // One host has them and its fleet runs again: only the other one still has to be stopped.
+    const half = pair({ main_awaits_install: false });
+    expect(steps(half, facts(runs('serving', ON), silent('Stopped')))).toEqual([
+      'stop:backup+main done',
+      'install:main done',
+      'install:backup',
+    ]);
+    expect(steps(half, facts(runs('serving', ON), silent('Running')))?.[0]).toBe('stop:backup+main');
+  });
+
+  it('keeps the host that has the settings first, whichever of the two it is', () => {
+    const half = pair({ backup_awaits_install: false });
+    expect(steps(half, facts(silent('Stopped'), runs('serving', ON)))).toEqual([
+      'stop:main+backup done',
+      'install:backup done',
+      'install:main',
+    ]);
+  });
+
+  it('a change of where the databases are stops both, and settings not known count as others', () => {
+    const replicated = pair({ settings: { ...ON, ha_db: 'replicated' } });
+    expect(rolloutOf(replicated, facts(runs('serving', ON), runs('standby', ON)))?.kind).toBe('stopBoth');
+    // Nothing answers and nothing was ever sent.
+    expect(rolloutOf(pair(), facts(silent('Running'), silent('Running')))?.kind).toBe('stopBoth');
+    expect(rolloutOf(pair({ main_sent: ON, backup_sent: ON }), facts(silent(null), silent(null)))?.kind).toBe('inTurn');
+  });
+
+  it('only another lease length goes to the standby first and stops nothing', () => {
+    const longer = pair({ settings: { ...ON, lease_ttl_secs: 20 } });
+    expect(rolloutOf(longer, facts(runs('standby', ON), runs('serving', ON)))?.kind).toBe('inTurn');
+    expect(steps(longer, facts(runs('standby', ON), runs('serving', ON)))).toEqual(['install:main', 'install:backup']);
+    expect(steps(longer, facts(runs('serving', ON), runs('standby', ON)))).toEqual(['install:backup', 'install:main']);
+  });
+
+  it('turning failover off stops the standby, installs on the active and leaves the other stopped', () => {
+    const off = pair({ settings: OFF });
+    const both = facts(runs('standby', ON), runs('serving', ON));
+    expect(steps(off, both)).toEqual(['stopStandby:main', 'install:backup', 'leaveStopped:main']);
+    expect(steps(off, facts(silent('Stopped'), runs('serving', ON)))?.[0]).toBe('stopStandby:main done');
+    // The host left stopped never takes the settings, which does not hold the order open.
+    const done = pair({ settings: OFF, backup_awaits_install: false });
+    expect(rolloutOf(done, facts(silent('Stopped'), runs('serving', OFF)))).toBeNull();
+    expect(runsAsSaved(done, facts(silent('Stopped'), runs('serving', OFF)))).toBe(true);
+    // Started again beside it, the other one has to stop.
+    expect(steps(done, facts(silent('Running'), runs('serving', OFF)))?.[0]).toBe('stopStandby:main');
+  });
+
+  it('names no host to stop while it cannot tell which fleet is active', () => {
+    const off = pair({ settings: OFF });
+    expect(steps(off, facts(silent('Running'), silent('Running')))).toEqual(['stopStandby:', 'install:', 'leaveStopped:']);
+    expect(steps(off, facts(silent('Stopped'), silent('Stopped')))).toEqual([
+      'stopStandby:backup done',
+      'install:main',
+      'leaveStopped:backup',
+    ]);
+  });
+
+  it('is nothing once both hosts have the settings, or none were saved', () => {
+    const there = { main_awaits_install: false, backup_awaits_install: false };
+    expect(rolloutOf(pair(there), facts(silent(null), silent(null)))).toBeNull();
+    expect(rolloutOf(pair({ settings: null, ...there }), facts(silent(null), silent(null)))).toBeNull();
+  });
+});
+
+describe('what the fleets run on', () => {
+  const there = pair({ main_awaits_install: false, backup_awaits_install: false });
+
+  it('is applied only when both fleets say so themselves', () => {
+    expect(runsAsSaved(there, facts(runs('serving', ON), runs('standby', ON)))).toBe(true);
+    expect(runsAsSaved(there, facts(runs('serving', ON), silent('Running')))).toBe(false);
+    // What was sent does not stand in for an answer.
+    expect(runsAsSaved({ ...there, main_sent: ON, backup_sent: ON }, facts(silent(null), silent(null)))).toBe(false);
+  });
+
+  it('two fleets running alone are not what "off" was saved for', () => {
+    const off = { ...there, settings: OFF };
+    expect(runsAsSaved(off, facts(runs('serving', OFF), runs('serving', OFF)))).toBe(false);
+  });
+
+  it('names a fleet that was sent the settings and runs on others', () => {
+    expect(ignoredBy(there, facts(runs('serving', ON), runs('serving', OFF)))).toEqual(['backup']);
+    expect(ignoredBy(there, facts(runs('serving', ON), silent('Running')))).toEqual([]);
+    expect(ignoredBy({ ...there, backup_awaits_install: true }, facts(runs('serving', ON), runs('serving', OFF)))).toEqual([]);
+  });
+
+  it('does not compare what a single fleet has no use for', () => {
+    expect(runsOn(OFF, { ha: 'off', ha_db: null, lease_ttl_secs: null })).toBe(true);
+    expect(runsOn(ON, { ...ON, lease_ttl_secs: 11 })).toBe(false);
+  });
+
+  it('takes the fleet that answers as active before the one said to hold the lease, and neither when both do', () => {
+    const held = pair({ held: true, holder_host: 'fleet-1a' });
+    expect(activeSide(held, facts(silent(null), silent(null)))).toBe('main');
+    expect(activeSide(held, facts(runs('standby_manual', ON), runs('serving', ON)))).toBe('backup');
+    expect(activeSide(held, facts(runs('serving', ON), runs('serving', ON)))).toBeNull();
+  });
+});
+
+describe('leaseOf', () => {
+  it('takes whole seconds the server takes', () => {
+    const range = { min_lease_ttl_secs: 5, max_lease_ttl_secs: 300 };
+    expect(leaseOf(' 15 ', range)).toBe(15);
+    for (const text of ['', '4', '301', '7.5', 'ten']) expect(leaseOf(text, range), text).toBeNull();
+  });
+});
+
+describe('otherFleetOf', () => {
+  const refusal = (reason_code: string, reason_params: unknown) => new ApiError(409, 'x', { reason_code, reason_params });
+
+  it('reads the fleet to stop first from the two refusals that name one', () => {
+    const params = { host: 'fleet-1a', other: 'fleet-1b', other_install: 'b' };
+    expect(otherFleetOf(refusal('fleet_pair.other_running', params))).toEqual({ host: 'fleet-1b', installId: 'b' });
+    expect(otherFleetOf(refusal('fleet_pair.other_unknown', params))).toEqual({ host: 'fleet-1b', installId: 'b' });
+    expect(otherFleetOf(refusal('fleet_pair.under_way', {}))).toBeNull();
+    expect(otherFleetOf(refusal('fleet_pair.other_running', undefined))).toBeNull();
+    expect(otherFleetOf(new Error('x'))).toBeNull();
+    expect(otherFleetOf(null)).toBeNull();
+  });
+});
+
+describe('pairedFleetOf', () => {
+  const paired: PairedFleet[] = [
+    { installId: 'a', packageId: 'fleet', host: 'FLEET-1A', awaits: true },
+    { installId: 'b', packageId: 'fleet', host: 'fleet-1b', awaits: false },
+  ];
+
+  it('is the row itself, or on an agent the fleet of the package picked', () => {
+    expect(pairedFleetOf(paired, { id: 'b', host_name: 'fleet-1b', agent_id: null }, 'fleet')?.installId).toBe('b');
+    expect(pairedFleetOf(paired, { id: 'z', host_name: 'fleet-1b', agent_id: null }, 'fleet')).toBeNull();
+    const agent = { id: 'agent', host_name: 'fleet-1a', agent_id: 'agent-1' };
+    expect(pairedFleetOf(paired, agent, 'fleet')?.installId).toBe('a');
+    expect(pairedFleetOf(paired, agent, 'other')).toBeNull();
+    expect(pairedFleetOf(paired, agent, '')).toBeNull();
+  });
+});

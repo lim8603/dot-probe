@@ -4335,7 +4335,8 @@
           "active_alarms_by_grade",
           "ledger_stalled",
           "estop_latched",
-          "estop_latch_unread"
+          "estop_latch_unread",
+          "pair_settings"
         ],
         "properties": {
           "active_alarms": {
@@ -4386,6 +4387,10 @@
             "format": "int64",
             "description": "How long the oldest of them has waited, in ms. `null` when none is\nwaiting or no stream is copied to.",
             "minimum": 0
+          },
+          "pair_settings": {
+            "$ref": "#/components/schemas/RunningPairSettings",
+            "description": "The settings of its redundant pair this run started on."
           },
           "phase": {
             "$ref": "#/components/schemas/BootPhase",
@@ -4583,6 +4588,23 @@
         "enum": [
           "wait_node",
           "free_node"
+        ]
+      },
+      "HaDb": {
+        "type": "string",
+        "description": "Where a pair keeps its ledger.",
+        "enum": [
+          "shared",
+          "replicated"
+        ]
+      },
+      "HaMode": {
+        "type": "string",
+        "description": "How a fleet stands in a redundant pair.",
+        "enum": [
+          "off",
+          "external",
+          "builtin"
         ]
       },
       "HeldActCount": {
@@ -6891,6 +6913,39 @@
           "steers": {
             "$ref": "#/components/schemas/DriveTimesBody",
             "description": "A robot that steers."
+          }
+        }
+      },
+      "RunningPairSettings": {
+        "type": "object",
+        "description": "The settings of its redundant pair a fleet runs on, read from its environment as it\nstarted: those saved in Solution reach it with its next install, so the two differ\nuntil then, and for good when the host's agent is too old to pass them on.",
+        "required": [
+          "ha"
+        ],
+        "properties": {
+          "ha": {
+            "$ref": "#/components/schemas/HaMode",
+            "description": "Automatic failover; `off` for a single fleet."
+          },
+          "ha_db": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HaDb",
+                "description": "Where the pair keeps its ledger; `null` for a single fleet, which has no use for it."
+              }
+            ]
+          },
+          "lease_ttl_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long its lease lasts after a renewal, seconds; `null` for a single fleet.",
+            "minimum": 0
           }
         }
       },

@@ -76,6 +76,8 @@ pub mod openapi;
 pub mod order;
 pub mod order_manager;
 pub mod order_retention_config;
+#[cfg(feature = "serve")]
+pub mod other_run;
 pub mod overrides;
 #[cfg(feature = "serve")]
 pub mod pair;

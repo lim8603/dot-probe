@@ -46,6 +46,7 @@ use axum::{Json, Router};
 use probe_world::{WorldModel, WorldPack, WorldPackManifest};
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -112,13 +113,34 @@ const STAND_IN_SIGNATURE: &str = "stand-in";
 static STAND_INS: std::sync::LazyLock<tokio::sync::Mutex<HashMap<String, String>>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
 
+/// Ports the stand-in fleets listen on, below those Windows and Linux hand out by
+/// themselves (from 49152 and from 32768).
+const STAND_IN_PORTS: std::ops::Range<u16> = 28_000..32_000;
+
+/// A listener for `host_name`'s stand-in fleet, on the same port in every run unless another
+/// program has it. Solutions an earlier run left running name the port that run had: on one
+/// the system hands out, a program that takes the connection and never answers holds every
+/// master-data save until the call to the fleet is given up on.
+async fn stand_in_listener(host_name: &str) -> tokio::net::TcpListener {
+    let digest = Sha256::digest(host_name.as_bytes());
+    let count = STAND_IN_PORTS.end - STAND_IN_PORTS.start;
+    let first = u16::from_be_bytes([digest[0], digest[1]]) % count;
+    for step in 0..count {
+        let port = STAND_IN_PORTS.start + (first + step) % count;
+        if let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            return listener;
+        }
+    }
+    panic!("no port in {STAND_IN_PORTS:?} is free for a stand-in fleet");
+}
+
 /// The address of `host_name`'s stand-in fleet, started if it is not yet.
 async fn stand_in_address(host_name: &str) -> String {
     let mut fleets = STAND_INS.lock().await;
     if let Some(url) = fleets.get(host_name) {
         return url.clone();
     }
-    let url = stand_in_fleet::spawn_fleet().await.1;
+    let url = stand_in_fleet::serve_fleet(stand_in_listener(host_name).await).1;
     fleets.insert(host_name.to_owned(), url.clone());
     url
 }
@@ -523,4 +545,23 @@ async fn force_delete_plain(state: &AppState, table: &str, id: Uuid) -> ApiResul
             _ => ApiError::from(err),
         })?;
     Ok(result.rows_affected() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The address a stand-in had is its own again in the next run, and another stand-in's
+    /// or another program's is not taken from it.
+    #[tokio::test]
+    async fn a_stand_in_fleet_listens_where_it_did() {
+        let port = |l: &tokio::net::TcpListener| l.local_addr().expect("addr").port();
+        let first = stand_in_listener("stand-in-port-test").await;
+        let had = port(&first);
+        assert!(STAND_IN_PORTS.contains(&had));
+        let beside = stand_in_listener("stand-in-port-test").await;
+        assert_ne!(port(&beside), had);
+        drop((first, beside));
+        assert_eq!(port(&stand_in_listener("stand-in-port-test").await), had);
+    }
 }

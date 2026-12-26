@@ -60,11 +60,12 @@ use probe_fleet_interface_stub::{StubAdapter, StubAdapterConfig};
 use probe_fleet_interface_vda5050::hub::Vda5050Hub;
 use probe_fleet_server::fleet_core::DEFAULT_CLAIM_WINDOW_MS;
 use probe_fleet_server::host_queue::QueuedHost;
-use probe_fleet_server::lease::{self, HaMode, LeaseLost, LeaseTerms, LoopBeat};
+use probe_fleet_server::lease::{self, LeaseLost, LeaseTerms, LoopBeat};
 use probe_fleet_server::ledger::{self, Intake, Ledger};
 use probe_fleet_server::managed::{self, ManagedSurface, ShutdownRequest};
 use probe_fleet_server::mission::{Mission, MissionSpec};
 use probe_fleet_server::order_retention_config::OrderRetentionConfig;
+use probe_fleet_server::other_run;
 use probe_fleet_server::pair::{self, PairService, PairVotes, Peers};
 use probe_fleet_server::place_check::NEW_PLACE_AFTER;
 use probe_fleet_server::recorder::RecorderHandle;
@@ -988,9 +989,7 @@ async fn restore_from_ledger(
             runtime.note_unreadable_orders(restored.unreadable.clone());
             // Every run of a pair holds the lease (`stand_by` refused any other
             // value): the run before it held it too.
-            let paired = HaMode::from_env_value(std::env::var(lease::ENV_HA).ok().as_deref())
-                .is_ok_and(|mode| mode != HaMode::Off);
-            if paired
+            if lease::running_settings().is_some()
                 && let Some(failover) = ledger::Failover::after(
                     before.as_ref(),
                     &host_name,
@@ -1107,6 +1106,23 @@ fn spawn_retention_sweep(intake: &Intake, host: &QueuedHost) {
         Intake::Connecting(opened) => ledger_retention::spawn(opened.clone(), host.clone()),
         Intake::Volatile | Intake::Unavailable => {}
     }
+}
+
+/// Another fleet alive on this fleet's ledger is raised as an alarm, once the ledger is
+/// reached.
+fn spawn_other_run_alarm(intake: &Intake, handle: &FleetServerHandle, epoch: Uuid) {
+    let reached = match intake {
+        Intake::Ledger(ledger) => watch::channel(Some(ledger.clone())).1,
+        Intake::Connecting(opened) => opened.clone(),
+        Intake::Volatile | Intake::Unavailable => return,
+    };
+    other_run::spawn(
+        reached,
+        epoch,
+        ledger::host_name(),
+        other_run::LOOK_EVERY,
+        handle.commands.clone(),
+    );
 }
 
 /// The robots' lifetime counters go to the ledger as the fleet's copy, once it
@@ -1351,17 +1367,16 @@ async fn stand_by(
 {
     let shutdown = ShutdownRequest::default();
     spawn_os_signal(shutdown.clone());
-    let mode = HaMode::from_env_value(std::env::var(lease::ENV_HA).ok().as_deref())?;
-    if mode == HaMode::Off {
+    let Some(settings) = lease::boot_settings()? else {
         return Ok((None, shutdown));
-    }
-    let mode = mode.as_str();
+    };
+    let mode = settings.ha.as_str();
     let http_addr = bind_addr(
         "FLEET_HTTP_ADDR",
         std::env::var("FLEET_HTTP_ADDR").ok().as_deref(),
         WS_ADDR,
     )?;
-    let terms = LeaseTerms::from_env_value(std::env::var(lease::ENV_LEASE_TTL).ok().as_deref())?;
+    let terms = LeaseTerms::for_ttl(Duration::from_secs(settings.lease_ttl_secs.into()));
     if std::env::var("FLEET_LEDGER").is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
         return Err(format!(
             "FLEET_HA={mode} needs the order ledger: FLEET_LEDGER=off holds no lease"
@@ -1373,7 +1388,7 @@ async fn stand_by(
             "FLEET_HA={mode} needs FLEET_LEDGER_DATABASE_URL: the active lease lives in the ledger"
         )
     })?;
-    let witness = match HaDb::from_env_value(std::env::var(witness::ENV_HA_DB).ok().as_deref())? {
+    let witness = match settings.ha_db {
         HaDb::Shared => None,
         HaDb::Replicated => Some(WITNESS.get_or_init(|| {
             witness_from_env(terms).unwrap_or_else(|e| {
@@ -1616,6 +1631,15 @@ async fn take_lease(
                 lease::StandbyEvent::Compat(ledger::Compat::Readable) => {
                     status.send_modify(|s| s.phase = BootPhase::Standby);
                 }
+                lease::StandbyEvent::LedgerReadOnly => {
+                    eprintln!(
+                        "fleet: STANDBY CANNOT TAKE OVER — the lease is free and the ledger at \
+                         its address takes no write (a replica, or read-only); open that \
+                         database, or set both fleets of the pair to one database layout \
+                         (standby_manual)"
+                    );
+                    status.send_modify(|s| s.phase = BootPhase::StandbyManual);
+                }
                 lease::StandbyEvent::LedgerTooOld => {
                     tell_ledger_too_old();
                     status.send_modify(|s| s.phase = BootPhase::StandbyIncompatible);
@@ -1745,6 +1769,11 @@ fn tell_refusal(reason: &str, detail: &str) {
         "lease_length_differs" => eprintln!(
             "fleet: STANDBY CANNOT TAKE OVER — its FLEET_LEASE_TTL_SECS differs from the \
              active fleet's; the two fleets of a pair must run one lease length"
+        ),
+        "other_host_set_differently" => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER — the pair's saved settings have not reached the \
+             other host, or it was given others: its fleet may be driving the robots on a lease \
+             of its own; install them on the other host too"
         ),
         "unreachable" => eprintln!("fleet: standby — the witness is not reached ({detail})"),
         other => eprintln!("fleet: standby — the witness refused the lease ({other})"),
@@ -2244,7 +2273,14 @@ fn peer_addr() -> Result<std::net::SocketAddr, String> {
 /// What the standby hears from the other fleet of its pair, said once per change.
 fn tell_standing(standing: Option<&pair::Standing>) {
     match standing {
-        Some(pair::Standing::HearsActive { host }) => {
+        Some(pair::Standing::HearsActive {
+            host,
+            lease_differs: true,
+        }) => eprintln!(
+            "fleet: STANDBY CANNOT TAKE OVER — the active fleet on {host} runs on another \
+             FLEET_LEASE_TTL_SECS; the two fleets of a pair must run one lease length"
+        ),
+        Some(pair::Standing::HearsActive { host, .. }) => {
             println!("fleet: standby — hears the active fleet on {host}; it has this fleet's vote");
         }
         Some(pair::Standing::Behind { host }) => eprintln!(
@@ -2544,9 +2580,11 @@ fn wire_runtime_options(
     wire_drive_times(runtime)
 }
 
-/// A replicated pair's active fleet raises its alarms: while it runs unprotected,
-/// and for what the witness records about the pair's databases.
-fn spawn_replication_alarms(handle: &FleetServerHandle) {
+/// Another fleet alive on this one's ledger is raised, whether or not this one is of a
+/// pair; and a replicated pair's active fleet raises its alarms: while it runs
+/// unprotected, and for what the witness records about the pair's databases.
+fn spawn_pair_alarms(intake: &Intake, handle: &FleetServerHandle, epoch: Uuid) {
+    spawn_other_run_alarm(intake, handle, epoch);
     if let Some(guard) = SYNC_GUARD.get() {
         replication::spawn_protection_alarms(
             guard.watch(),
@@ -2639,7 +2677,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         handle = handle.with_connector(connector);
     }
     handle = handle.with_stream_lag(stream_lag);
-    spawn_replication_alarms(&handle);
+    spawn_pair_alarms(&intake, &handle, epoch);
     spawn_settings_restore(&intake, &handle, retention.as_ref());
     if let Some(late) = late_ledger {
         spawn_late_restore(late, &handle, &order_host, epoch);

@@ -43,7 +43,8 @@ impl<'a> Shadows<'a> {
     ///
     /// One that stands for `robot` counts by its body alone (see [`Self::stands_for`]).
     ///
-    /// None before the world's link stretch table is in.
+    /// None before the world's link stretch table is in, which says nothing: until then no
+    /// robot is let on (see [`FleetCore::shadow_judges`]).
     pub(super) fn near(&self, world: &WorldContext, robot: Uuid, way: &[Place]) -> Vec<Uuid> {
         let Some(mine) = self.places.get(&robot).filter(|_| world.shadow.ready()) else {
             return Vec::new();
@@ -179,6 +180,25 @@ impl FleetCore {
             at_nodes: self.standing_at_nodes(world, inputs),
             longest: lengths.values().map(|l| l.0).fold(0.0, f64::max),
             lengths,
+        }
+    }
+
+    /// Whether it can be told what `input`'s robot would meet on its way: the world's link
+    /// stretch table for its outline is in (see [`ShadowTable::judges`]). Until then it is
+    /// let on nowhere, or it would be let across another as if that one were not there.
+    ///
+    /// [`ShadowTable::judges`]: crate::drive_shadow::ShadowTable::judges
+    pub(super) fn shadow_judges(&self, input: &RobotInput) -> bool {
+        let world = self.world.as_ref();
+        world.is_none_or(|world| world.shadow.judges(robot_outline(input).as_ref()))
+    }
+
+    /// Has what `robot` would meet worked out where it cannot be told: the first robot of a run
+    /// may be sent before traffic has asked for it.
+    pub(super) fn ask_for_its_shadow(&mut self, robot: Uuid, inputs: &[RobotInput]) {
+        let input = inputs.iter().find(|i| i.robot_id == robot);
+        if input.is_some_and(|input| !self.shadow_judges(input)) {
+            self.refresh_node_pairs(inputs);
         }
     }
 

@@ -374,6 +374,57 @@ fn a_rejoin_with_no_answer_keeps_the_zone_it_was_sent_into() {
     assert_eq!(kept[0].standing, [robots[0].robot_id]);
 }
 
+/// A rejoin drives out of a zone its node does not lie in as the fleet is started anew. The
+/// zone is kept for the robot until it is heard, as it was before, and is free as soon as the
+/// robot is heard past it.
+#[test]
+fn the_zone_a_rejoin_drives_out_of_is_kept_until_the_robot_is_heard_past_it() {
+    let new_run = || rejoin_into(square_zone("Z", 2.0, 9.7), 0.0);
+    let (mut core, mut robots) = new_run();
+    tick(&mut core, &robots);
+    core.clock.advance(REJOIN_AFTER_AUTO_MS).unwrap();
+    let sent = tick(&mut core, &robots);
+    let task = sent.dispatches[0].task_uuid;
+    let robot = robots[0].robot_id;
+    core.confirm_dispatch(task, robot);
+    robots[0].available = false;
+    robots[0].run_state = RobotRunState::Navigating;
+    robots[0].reported_task = Some(task);
+    robots[0].reported_executing = Some(task);
+    robots[0].route_next = Some(0);
+    robots[0].release = Some(ReleaseHeld::dispatched(0));
+    robots[0].drive.speed = 0.2;
+    robots[0].position = (9.5, 0.0);
+    tick(&mut core, &robots);
+    let standing = |core: &mut FleetCore, robots: &[RobotInput]| {
+        let kept = core.zones_kept_from(&robots[1], &["Z".to_owned()], robots);
+        kept.into_iter().flat_map(|wait| wait.standing).collect()
+    };
+    let before: Vec<Uuid> = standing(&mut core, &robots);
+    assert_eq!(before, [robot]);
+
+    let kept = through_the_ledger(&core, &robots);
+    let (mut core, _) = new_run();
+    core.restore(kept);
+    let heard = robots[0].clone();
+    robots[0] = RobotInput {
+        heard: false,
+        localized: false,
+        last_place: core.place_kept(robot),
+        ..input(robot, 0.0, 0.0, false)
+    };
+    for round in 0..3 {
+        tick(&mut core, &robots);
+        let unheard: Vec<Uuid> = standing(&mut core, &robots);
+        assert_eq!(unheard, [robot], "round {round}");
+    }
+    robots[0] = heard;
+    robots[0].position = (9.8, 0.0);
+    tick(&mut core, &robots);
+    let past: Vec<Uuid> = standing(&mut core, &robots);
+    assert!(past.is_empty(), "{past:?}");
+}
+
 /// Two robots by two nodes of one zone are not both brought back into it in one
 /// tick.
 #[test]

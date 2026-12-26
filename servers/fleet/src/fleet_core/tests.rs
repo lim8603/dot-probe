@@ -55,7 +55,7 @@ pub(super) fn routes_judged(core: &FleetCore) -> usize {
     core.routes.len()
 }
 
-pub(super) fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
+pub(crate) fn square_zone(id: &str, x0: f64, x1: f64) -> Zone {
     Zone {
         enabled: true,
         id: id.to_string(),

@@ -587,7 +587,7 @@ impl FleetCore {
             }
             // Beside the link it is held short of, a robot stands in the way off
             // a node too: on a link with no route, as one left there by a cancel.
-            let at = input.place().and_then(|(x, y)| world.node_at(x, y));
+            let at = input.place().and_then(|(x, y)| world.stood_at(x, y));
             let beside = matches!(wait.kind, WaitKind::Shadow(_));
             // One waiting to set off along a link holds the nodes at its ends, and
             // one not believed where it says it is the node there as well.

@@ -13,12 +13,13 @@
 //!
 //! The table is worked out off the tick: on a site of a thousand links it
 //! takes a large part of a second, and the outlines it is for grow as robots
-//! join. Until the first one is in, the shadow judges nothing, which leaves
-//! traffic as it was without it. Coordination, not a safety device: the
-//! robots' scanners keep them apart. See ADR-103.
+//! join. Until one for a robot's outline is in, nothing tells what that robot
+//! would meet, and traffic lets it no further. Coordination, not a safety device:
+//! the robots' scanners keep them apart. See ADR-103.
 
 use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use probe_fleet_interface::{DriveLimitsReport, LimitSource, ReportedLimit};
 use probe_motion::drive_limits::Axes;
@@ -69,11 +70,41 @@ impl Clone for ShadowTable {
     }
 }
 
+/// How long a table may be worked out for before the log says that robots wait for it, and
+/// how often it says so from then on.
+const TOLD_EVERY: Duration = Duration::from_secs(30);
+
 /// A table being worked out on another thread, and the outlines it is for.
 #[derive(Debug)]
 struct Pending {
     outlines: Vec<RobotOutline>,
     done: mpsc::Receiver<LinkSpans>,
+    asked: Instant,
+    /// How often the log has said that robots wait for it.
+    told: u32,
+}
+
+impl Pending {
+    fn new(outlines: Vec<RobotOutline>, done: mpsc::Receiver<LinkSpans>) -> Self {
+        Self {
+            outlines,
+            done,
+            asked: Instant::now(),
+            told: 0,
+        }
+    }
+
+    /// Says in the log that robots wait for the table, as often as that is due.
+    fn tell(&mut self) {
+        let waited = self.asked.elapsed();
+        if waited >= TOLD_EVERY * (self.told + 1) {
+            self.told += 1;
+            tracing::warn!(
+                waited_s = waited.as_secs(),
+                "the drive shadow's link stretches are still being worked out: no robot they are for is let further, and no reserved world goes in, before they are"
+            );
+        }
+    }
 }
 
 impl ShadowTable {
@@ -86,18 +117,15 @@ impl ShadowTable {
         }
     }
 
-    /// A table that is being worked out for as long as the sender returned with it is kept.
-    /// One worked out on a thread may be in before a test has looked.
+    /// A table that is being worked out for as long as the sender returned with it is kept,
+    /// and is asked for again where it is needed once that is dropped. One worked out on a
+    /// thread may be in before a test has looked.
     #[cfg(test)]
     pub(crate) fn in_the_works() -> (Self, mpsc::Sender<LinkSpans>) {
         let (send, done) = mpsc::channel();
-        let pending = Pending {
-            outlines: Vec::new(),
-            done,
-        };
         let table = Self {
-            pending: Some(pending),
-            ..Self::default()
+            pending: Some(Pending::new(Vec::new(), done)),
+            ..Self::inline()
         };
         (table, send)
     }
@@ -120,7 +148,8 @@ impl ShadowTable {
         };
         outlines.sort_by(RobotOutline::order);
         outlines.dedup();
-        if self.inline {
+        // For no outline there is nothing to work out.
+        if self.inline || outlines.is_empty() {
             self.spans = Arc::new(work_out(graph, &outlines));
             self.built_for = Some(outlines);
             return;
@@ -134,7 +163,7 @@ impl ShadowTable {
                 let _ = send.send(work_out(&graph, &for_outlines));
             });
         match spawned {
-            Ok(_) => self.pending = Some(Pending { outlines, done }),
+            Ok(_) => self.pending = Some(Pending::new(outlines, done)),
             Err(e) => {
                 tracing::warn!(error = %e, "the drive shadow table could not be worked out; asked again next time");
             }
@@ -143,7 +172,7 @@ impl ShadowTable {
 
     /// Takes the table worked out on another thread, when it is in.
     pub fn poll(&mut self) {
-        let Some(pending) = self.pending.take() else {
+        let Some(mut pending) = self.pending.take() else {
             return;
         };
         match pending.done.try_recv() {
@@ -151,9 +180,15 @@ impl ShadowTable {
                 self.spans = Arc::new(spans);
                 self.built_for = Some(pending.outlines);
             }
-            Err(mpsc::TryRecvError::Empty) => self.pending = Some(pending),
-            // The thread is gone without a table: asked again next time.
-            Err(mpsc::TryRecvError::Disconnected) => {}
+            Err(mpsc::TryRecvError::Empty) => {
+                pending.tell();
+                self.pending = Some(pending);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                tracing::warn!(
+                    "the drive shadow's link stretches were not worked out, and are asked for again: no robot they are for is let further before they are in"
+                );
+            }
         }
     }
 
@@ -161,6 +196,15 @@ impl ShadowTable {
     #[must_use]
     pub fn ready(&self) -> bool {
         self.built_for.is_some()
+    }
+
+    /// Whether the table tells what a robot of `outline` meets on its way: one is in, and it
+    /// is for that outline among others. Of no known outline (`None`), a robot is taken to
+    /// meet any the table has.
+    #[must_use]
+    pub fn judges(&self, outline: Option<&RobotOutline>) -> bool {
+        let built = self.built_for.as_ref();
+        built.is_some_and(|built| outline.is_none_or(|o| built.contains(o)))
     }
 
     /// The index of `outline` among those the table is for, which
@@ -179,7 +223,7 @@ impl ShadowTable {
 
 /// The link stretch table on `graph` for `outlines`, each pair both ways.
 fn work_out(graph: &RouteGraph, outlines: &[RobotOutline]) -> LinkSpans {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let models = models_of(outlines);
     let nodes: Vec<SiteNode<'_>> = graph.nodes().map(SiteNode::of).collect();
     let links = graph.links();

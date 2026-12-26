@@ -29,6 +29,9 @@ import {
   type PairDatabases,
   type PairSide,
 } from './fleetPairs';
+import PairSettingsSection, { type SettingsDraft } from './PairSettingsSection';
+import { activeSide, leaseOf, roleOf, sameSettings, type PairSettings, type SideFacts } from './pairSettings';
+import { usePairFacts } from './usePairFacts';
 
 type FleetPair = components['schemas']['FleetPair'];
 
@@ -44,6 +47,12 @@ interface Refusal {
   sides: readonly PairSide[];
   changed: boolean;
 }
+
+const settingsTextOf = ({ settings, default_lease_ttl_secs }: FleetPair): SettingsDraft => ({
+  ha: settings?.ha ?? '',
+  ha_db: settings?.ha_db ?? 'shared',
+  lease: String(settings?.lease_ttl_secs ?? default_lease_ttl_secs),
+});
 
 const databasesOf = (pair: FleetPair): PairDatabases => ({
   main: pair.main_db?.url ?? '',
@@ -64,6 +73,9 @@ const databasesOf = (pair: FleetPair): PairDatabases => ({
  * has set since. A save the server refuses (a masked password edited around, or a setting changed
  * elsewhere since it was read) ends the edit and reads the pairs again: the field shows what is
  * stored now and says why the save was refused.
+ *
+ * The failover settings are edited with the databases and saved on their own route, after them. Saving
+ * applies nothing: `PairSettingsSection` shows what each fleet runs on beside what is saved.
  *
  * While a save is out the list and the other pairs stay open. Its answer ends the edit only if that
  * pair is still the one being edited, and a refusal of a pair out of view is said with its name.
@@ -93,6 +105,10 @@ export default function FleetPairsView() {
   }, [load]);
   const { selected, selectedId, toggle, select } = useMasterDetailSelection(pairs);
   const replace = (pair: FleetPair) => setPairs((prev) => prev.map((p) => (p.id === pair.id ? pair : p)));
+  // A read that began before a save must not put back what the pair was.
+  const reread = (pair: FleetPair) =>
+    setPairs((prev) => prev.map((p) => (p.id === pair.id && Date.parse(pair.updated_at) >= Date.parse(p.updated_at) ? pair : p)));
+  const [facts, refreshFacts] = usePairFacts(selected, reread);
 
   const deleteBlocked = useCallback(
     (pair: FleetPair) =>
@@ -106,6 +122,8 @@ export default function FleetPairsView() {
 
   // Databases, edited inside the detail card.
   const [draft, setDraft] = useState<PairDatabases | null>(null);
+  const [settings, setSettings] = useState<SettingsDraft | null>(null);
+  const [leaseRefused, setLeaseRefused] = useState(false);
   // What the edit compares against to tell the fields changed: the values read when it began.
   const [base, setBase] = useState<PairDatabases>({ main: '', backup: '' });
   const [editingFor, setEditingFor] = useState<string | null>(null);
@@ -124,12 +142,15 @@ export default function FleetPairsView() {
   const beginEdit = (pair: FleetPair) => {
     setDraft(databasesOf(pair));
     setBase(databasesOf(pair));
+    setSettings(settingsTextOf(pair));
+    setLeaseRefused(false);
     setDbErrors({ main: false, backup: false });
     setEditingFor(pair.id);
   };
   const cancelEdit = () => {
     setEditingFor(null);
     setDraft(null);
+    setSettings(null);
   };
   // A save is answered for its pair: the edit ends only if it is still that pair's.
   const endEditOf = (id: string) => setEditingFor((prev) => (prev === id ? null : prev));
@@ -137,18 +158,36 @@ export default function FleetPairsView() {
     if (!selected || !draft) return;
     const errors = { main: !isDatabaseUrl(draft.main), backup: !isDatabaseUrl(draft.backup) };
     setDbErrors(errors);
-    if (errors.main || errors.backup) return;
+    const next = settingsToSave(selected);
+    setLeaseRefused(next === 'refused');
+    if (errors.main || errors.backup || next === 'refused') return;
     const body = databaseBody(draft, base);
+    const databases = body.main !== undefined || body.backup !== undefined;
     // Nothing changed: nothing to write.
-    if (body.main === undefined && body.backup === undefined) {
+    if (!databases && !next) {
       cancelEdit();
       return;
     }
     const { id, name } = selected;
     setSavingFor((prev) => new Set(prev).add(id));
+    // Which of the two routes is out: the databases' refusals are said on their fields.
+    let route: 'databases' | 'settings' = 'databases';
     try {
-      replace(await apiClient.put<FleetPair>(`/fleet-pairs/${id}/databases`, body));
-      setRefused((prev) => (prev?.pairId === id ? null : prev));
+      if (databases) {
+        const pair = await apiClient.put<FleetPair>(`/fleet-pairs/${id}/databases`, body);
+        replace(pair);
+        setRefused((prev) => (prev?.pairId === id ? null : prev));
+        // Those are written: should the settings be refused, a second save sends only them.
+        if (shownRef.current === id) {
+          setDraft(databasesOf(pair));
+          setBase(databasesOf(pair));
+        }
+      }
+      if (next) {
+        route = 'settings';
+        replace(await apiClient.put<FleetPair>(`/fleet-pairs/${id}/settings`, next));
+        refreshFacts();
+      }
       endEditOf(id);
     } catch (error) {
       const masked = (['main', 'backup'] as const).filter((side) => {
@@ -159,6 +198,9 @@ export default function FleetPairsView() {
         dispatch(notificationEnqueued(t('fleetPairs.gone'), 'warning'));
         endEditOf(id);
         void load();
+      } else if (route === 'settings') {
+        const detail = error instanceof Error ? error.message : String(error);
+        dispatch(notificationEnqueued(tc('crud.failed', { detail }), 'error'));
       } else if (error instanceof ApiError && error.status === 422 && masked.length > 0) {
         refuse(id, name, masked, false);
       } else if (error instanceof ApiError && error.status === 409) {
@@ -176,6 +218,16 @@ export default function FleetPairsView() {
         return next;
       });
     }
+  };
+  /** The settings a save sends: `null` when unchanged or not offered, `refused` for a lease length not taken. */
+  const settingsToSave = (pair: FleetPair): PairSettings | null | 'refused' => {
+    if (!settings || settings.ha === '' || !pair.main_install_id || !pair.backup_install_id) return null;
+    const typed = leaseOf(settings.lease, pair);
+    // Off uses no lease and shows no field for one, so a length not taken does not hold the save.
+    const lease = typed ?? (settings.ha === 'off' ? (pair.settings?.lease_ttl_secs ?? pair.default_lease_ttl_secs) : null);
+    if (lease === null) return 'refused';
+    const next: PairSettings = { ha: settings.ha, ha_db: settings.ha_db, lease_ttl_secs: lease };
+    return sameSettings(pair.settings, next) ? null : next;
   };
   // The edit kept a mask around a new address (422), or the stored URL or the host's setting changed
   // since it was read (`changed`, 409). The edit ends and the pairs are read again, so each field
@@ -284,14 +336,14 @@ export default function FleetPairsView() {
         flex: 1.1,
         minWidth: 104,
         sortable: false,
-        renderCell: ({ row }) => <Holder pair={row} />,
+        renderCell: ({ row }) => (witnessed(row) ? <Holder pair={row} /> : '—'),
       },
       {
         field: 'standby_db',
         headerName: t('fleetPairs.columns.standbyDb'),
         width: 82,
         sortable: false,
-        renderCell: ({ row }) => <StandbyChip state={row.standby_db} />,
+        renderCell: ({ row }) => (witnessed(row) ? <StandbyChip state={row.standby_db} /> : '—'),
       },
     ],
     [t],
@@ -332,24 +384,37 @@ export default function FleetPairsView() {
             <Box data-fleet-pair-detail sx={{ height: '100%', minHeight: 0 }}>
               <MasterDetailShell
                 title={selected.name}
-                titleAdornment={<StandbyChip state={selected.standby_db} labelled />}
+                titleAdornment={witnessed(selected) ? <StandbyChip state={selected.standby_db} labelled /> : undefined}
                 editing={editing}
                 // A pair whose save is on its way is not edited again: its late answer would end that edit.
                 onEdit={canWrite && !saving ? () => beginEdit(selected) : undefined}
                 editLocked={canWrite && saving && !editing ? tc('crud.saving') : undefined}
                 attributes={[
-                  { label: t('fleetPairs.detail.holder'), value: <Holder pair={selected} last /> },
+                  { label: t('fleetPairs.detail.holder'), value: <Holder pair={selected} last active={activeSide(selected, facts)} /> },
                   { label: t('fleetPairs.detail.generation'), value: String(selected.generation) },
                 ]}
                 footer={editing ? <EditToggleBar onCancel={cancelEdit} onSave={() => void save()} saving={saving} /> : undefined}
               >
                 <Stack spacing={2}>
+                  <PairSettingsSection
+                    pair={selected}
+                    facts={facts}
+                    draft={editing && settings ? settings : undefined}
+                    leaseRefused={leaseRefused}
+                    onDraft={(next) => {
+                      setSettings(next);
+                      setLeaseRefused(false);
+                    }}
+                    canOperate={canWrite}
+                    onActed={refreshFacts}
+                  />
                   <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 1.5 }}>
                     {(['main', 'backup'] as const).map((side) => (
                       <SideCard
                         key={side}
                         pair={selected}
                         side={side}
+                        facts={facts[side]}
                         draft={editing ? draft[side] : undefined}
                         error={dbErrors[side]}
                         refused={refusedOf(side)}
@@ -441,12 +506,26 @@ export default function FleetPairsView() {
 }
 
 /**
+ * Whether this server witnesses the pair's lease and so hears of its standby database. On one shared
+ * database, or with failover off, it does not, and "unknown" there would read as something wrong.
+ */
+const witnessed = (pair: FleetPair) =>
+  !pair.settings || (pair.settings.ha !== 'off' && pair.settings.ha_db === 'replicated');
+
+/**
  * Who holds the lease, by role and host. With `last`, a pair nobody holds also names who held it
  * last, which is where it starts again.
+ *
+ * `active` is the side whose fleet itself answers as active: a pair on one shared database holds its
+ * lease there, where this server does not see it.
  */
-function Holder({ pair, last = false }: { pair: FleetPair; last?: boolean }) {
+function Holder({ pair, last = false, active = null }: { pair: FleetPair; last?: boolean; active?: PairSide | null }) {
   const { t } = useTranslation('solution');
-  const holder = holderOf(pair);
+  const lease = holderOf(pair);
+  const holder =
+    lease.side === null && active
+      ? { side: active, host: active === 'main' ? pair.main_host : pair.backup_host, lastHost: null }
+      : lease;
   if (holder.side === null) {
     return (
       <Typography noWrap sx={{ fontSize: fs.body, color: 'probe.textFaint', lineHeight: 'inherit', alignSelf: 'center' }}>
@@ -486,6 +565,7 @@ function StandbyChip({ state, labelled = false }: { state: string; labelled?: bo
 function SideCard({
   pair,
   side,
+  facts,
   draft,
   error,
   refused,
@@ -493,6 +573,7 @@ function SideCard({
 }: {
   pair: FleetPair;
   side: PairSide;
+  facts: SideFacts;
   /** The database URL being edited; `undefined` reads. */
   draft: string | undefined;
   error: boolean;
@@ -517,6 +598,9 @@ function SideCard({
     >
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography sx={{ fontSize: fs.body, fontWeight: 600 }}>{t(`fleetPairs.side.${side}`)}</Typography>
+        {install && facts.fleet.state !== 'loading' && (
+          <Chip size="small" variant="outlined" data-pair-role={roleOf(facts)} label={t(`fleetPairs.role.${roleOf(facts)}`)} />
+        )}
         {holds && <Chip size="small" color="primary" label={t('fleetPairs.detail.holds')} />}
       </Stack>
       <Box sx={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', columnGap: 1.5, rowGap: 1, alignItems: 'center' }}>

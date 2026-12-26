@@ -466,14 +466,16 @@ impl RobotSnapshot {
     }
 
     /// How the robot drives now. One that moves and leaves its speed out is taken to be at
-    /// the most it can drive: read as standing, it would need no way to stop in.
+    /// the most it can drive, and one that says step after step that it stands at the speed
+    /// its places show: read as standing, either would need no way to stop in.
     #[must_use]
     pub fn drives(&self) -> DriveNow {
         let speed = if self.velocity_unsaid && self.placing.motion == PlaceMotion::MovesUnsaid {
             let top = self.announced_top_mps().filter(|top| *top > 0.0);
             top.unwrap_or(UNSAID_TOP_MPS)
         } else {
-            self.velocity
+            let by_its_places = self.placing.steps_mps;
+            by_its_places.map_or(self.velocity, |mps| mps.max(self.velocity.abs()))
         };
         DriveNow::of(speed, self.drive_limits.as_ref())
     }

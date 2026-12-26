@@ -1,12 +1,12 @@
 use super::super::tests::{
-    RefusingCharger, back_without, core_on_line, core_with_world, crossing, full_fidelity,
-    hold_release, input, link, nav_mission_to, node, push_core, refusal, releasing, square_zone,
-    tick, two_way,
+    RefusingCharger, back_without, core_on_line, core_with_world, crossing, crossing_with,
+    full_fidelity, hold_release, input, link, nav_mission_to, node, push_core, refusal, releasing,
+    square_zone, tick, two_way,
 };
 use super::super::{
     BTreeMap, BTreeSet, CourseChange, FIELD_STOP_PUSH_AFTER_MS, FleetCore, GiveWay, GiveWayTo,
-    HashSet, Interrupt, NodeWait, RobotFaultState, RobotInput, RouteGraph, STOPPED_AFTER_MS, Uuid,
-    WaitKind, ZoneWait, node_constraint,
+    HashSet, Interrupt, NodeWait, Overrides, RobotFaultState, RobotInput, RouteGraph,
+    STOPPED_AFTER_MS, Uuid, WaitKind, ZoneWait, node_constraint,
 };
 use crate::place_check::PlaceMotion;
 use probe_fleet_interface::RobotTaskEvent;
@@ -50,6 +50,27 @@ fn a_robot_standing_on_a_link_across_the_way_stands_in_it() {
     });
     core.begin_tick(&inputs);
     assert_eq!(core.node_waits[&a].kind, WaitKind::Node, "the node first");
+}
+
+/// One at a node beside the way that was switched off under it stands in that way as one at
+/// a node in use does: there is a way round it as well.
+#[test]
+fn a_robot_at_a_switched_off_node_beside_the_way_stands_in_it() {
+    for off in [false, true] {
+        let beside = vec![node("C", 5.0, 0.9), node("C+", 5.0, 9.0)];
+        let (mut core, [a, b], mut inputs) =
+            crossing_with(-6.0, true, beside, vec![link("CC", "C", "C+")]);
+        inputs[1].position = (5.0, 0.9);
+        inputs[1].available = false;
+        if off {
+            core.set_overrides(Overrides::from_wire([("node", "C", false)]));
+        }
+        core.begin_tick(&inputs);
+        assert_eq!(core.node_waits[&a].holders, [b], "switched off: {off}");
+        let round = core.standing_in_the_way(a, &inputs);
+        let round = round.unwrap_or_default();
+        assert!(round.contains("C"), "switched off: {off}, {round:?}");
+    }
 }
 
 /// The legs of one mission cannot be split across robots, so a fleet that

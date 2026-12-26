@@ -248,3 +248,19 @@ describe('steppers and typed text', () => {
     expect(textOf(CONFIG, {}, field('maxLiveOrders'))).toBe('');
   });
 });
+
+describe('whole numbers', () => {
+  it('a retention past what a whole number holds, or a fraction, holds the save', () => {
+    for (const hist of ['1e21', '9007199254740993', '2.5', '0']) {
+      expect(readSettings(CONFIG, { hist }).problems, hist).toEqual({ hist: 'range' });
+    }
+    expect(readSettings(CONFIG, { hist: '365' }).problems).toEqual({});
+  });
+
+  it('a stepper leaves a whole number on a field that takes only those', () => {
+    expect(stepped(CONFIG, { hist: '2.5' }, field('hist'), 1)).toBe('3');
+    expect(stepped(CONFIG, { hist: '2.5' }, field('hist'), -1)).toBe('2');
+    expect(stepped(CONFIG, { hist: '1e21' }, field('hist'), 1)).toBe(String(Number.MAX_SAFE_INTEGER));
+    expect(stepped(CONFIG, { offGraphFactor: '1.55' }, field('offGraphFactor'), 1)).toBe('1.65');
+  });
+});

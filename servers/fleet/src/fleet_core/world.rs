@@ -464,17 +464,15 @@ impl WorldContext {
     /// there, as a robot does turning on the spot. Stopped then, it stops
     /// wherever the turn has carried it: its pose may drift off the node while
     /// it turns, and a robot off the node facing no link can set off for
-    /// nothing.
+    /// nothing. At a node switched off under it, the links it had count.
     pub(super) fn turning_on_a_node(&self, input: &RobotInput) -> bool {
-        let at = input.place().and_then(|(x, y)| self.node_at(x, y));
+        let at = input.place().and_then(|(x, y)| self.stood_at(x, y));
         let Some(node) = at else {
             return false;
         };
-        let position = |id: &str| {
-            self.graph
-                .get_node(id)
-                .map(|n| (n.position.x, n.position.y))
-        };
+        let on = self.graph.get_node(node).is_some();
+        let graph = if on { &self.graph } else { self.drawn() };
+        let position = |id: &str| graph.get_node(id).map(|n| (n.position.x, n.position.y));
         let faces = |link: &probe_world::RouteLink, heading: f64| {
             let drive = link.drive.unwrap_or_default();
             let facing = match drive.orientation_type {
@@ -484,11 +482,10 @@ impl WorldContext {
             let off = input.theta - facing;
             off.sin().atan2(off.cos()).abs() <= ON_LINK_HEADING_TOLERANCE_RAD
         };
-        !self
-            .graph
+        !graph
             .links()
             .iter()
-            .filter(|link| link.enabled && (link.from == node || link.to == node))
+            .filter(|link| (link.enabled || !on) && (link.from == node || link.to == node))
             .any(|link| {
                 let straight = || {
                     let ((x0, y0), (x1, y1)) = (position(&link.from)?, position(&link.to)?);
@@ -1416,6 +1413,13 @@ impl WorldContext {
             .map(|n| n.id.as_str())
     }
 
+    /// The node a robot at `(x, y)` stands at, switched on or off: what is read of a robot
+    /// that is in the way of others, where [`Self::node_at`] is for where one may set off
+    /// from or was sent.
+    pub(super) fn stood_at(&self, x: f64, y: f64) -> Option<&str> {
+        self.node_at(x, y).or_else(|| self.switched_off_at(x, y))
+    }
+
     /// The switched-off node a robot at `(x, y)` stands at, as [`Self::node_at`] reads one
     /// that is on: it stands there, though no robot is sent there.
     fn switched_off_at(&self, x: f64, y: f64) -> Option<&str> {
@@ -1498,10 +1502,7 @@ impl WorldContext {
     /// Where a robot at `(x, y)` stands on the network (see [`Spot`]), with
     /// the links it stands by read now only if `read_links`.
     pub(super) fn spot(&self, x: f64, y: f64, read_links: bool) -> Spot {
-        let node = self
-            .node_at(x, y)
-            .or_else(|| self.switched_off_at(x, y))
-            .map(str::to_owned);
+        let node = self.stood_at(x, y).map(str::to_owned);
         let by = if node.is_some() {
             Some(Vec::new())
         } else {

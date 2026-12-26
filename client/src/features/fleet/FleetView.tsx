@@ -42,6 +42,7 @@ import {
   rewindExited,
   isRewinding,
   mergedFeed,
+  notHeld,
   rewindFrame,
   rewindLoadFailed,
   rewindLoadStarted,
@@ -136,6 +137,12 @@ import { fs } from '../../theme/tokens';
 import { CRASH_LOOP_STATE, useCrashLoops } from './crashLoops';
 import { useFleetSilence } from './fleetSilence';
 import { SOFTWARE_PATH, type SoftwareLink } from '../master/softwareScope';
+
+/** Rows of today's list pulled at a time. */
+const OPS_PAGE = 100;
+
+/** The most rows the fleet gives in one page, for reading past those the feed already holds. */
+const OPS_PAGE_MAX = 500;
 
 /** Track length, ms, until the recording says how long it keeps. */
 const LIVE_TRACK_FALLBACK_MS = 600_000;
@@ -642,6 +649,13 @@ export default function FleetView() {
   // The newest page is owed on each visit to a floor and each time the connection opens: the
   // frames carry only what happens while connected, so an alarm that came and went before that is
   // on this list alone. It stays owed until a read brings it, a retry by hand included.
+  //
+  // Paging that starts over from the newest page first passes what the feed already holds. Those
+  // pages show nothing new, so they are read past in one press.
+  const heldFeedRef = useRef({ timeline, older: opsMore.older });
+  useEffect(() => {
+    heldFeedRef.current = { timeline, older: opsMore.older };
+  }, [timeline, opsMore.older]);
   const opsCursorRef = useRef<number | null>(null);
   const opsFirstPageOwedRef = useRef(true);
   const opsReadRef = useRef(0);
@@ -657,21 +671,19 @@ export default function FleetView() {
     const read = (opsReadRef.current += 1);
     const current = () => visitGenRef.current === gen && opsReadRef.current === read;
     dispatch(opsMoreLoading());
-    fetchTimelineList(opsBase, token, {
-      cursor: first ? undefined : (opsCursorRef.current ?? undefined),
-      limit: 100,
-    })
-      .then((page) => {
-        if (!current()) return;
-        opsFirstPageOwedRef.current = false;
-        dispatch(
-          opsMorePageLoaded({
-            rows: page.rows.map(opsRowToEvent),
-            nextCursor: page.next_cursor ?? null,
-            first,
-          }),
-        );
-      })
+    const readFrom = async (cursor: number | undefined, limit: number): Promise<void> => {
+      const page = await fetchTimelineList(opsBase, token, { cursor, limit });
+      if (!current()) return;
+      const rows = page.rows.map(opsRowToEvent);
+      const nextCursor = page.next_cursor ?? null;
+      const { timeline: live, older } = heldFeedRef.current;
+      if (!first && nextCursor !== null && notHeld(rows, live, older).length === 0) {
+        return readFrom(nextCursor, OPS_PAGE_MAX);
+      }
+      opsFirstPageOwedRef.current = false;
+      dispatch(opsMorePageLoaded({ rows, nextCursor, first }));
+    };
+    readFrom(first ? undefined : (opsCursorRef.current ?? undefined), OPS_PAGE)
       .catch((err: unknown) => {
         if (current()) dispatch(opsMoreFailed(err instanceof Error ? err.message : String(err)));
       });

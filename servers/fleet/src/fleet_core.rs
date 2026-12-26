@@ -498,9 +498,11 @@ struct HeldForLedger {
 #[derive(Debug)]
 struct ReleaseStep {
     robot: Uuid,
-    /// The robot is not believed where it says it is: it is let no further than it was,
-    /// and asks for nothing.
-    unsure: bool,
+    /// The robot is let no further than it was, and asks for nothing: it is called back or
+    /// its drive is called off ([`FleetCore::cancel_out`]), it is not believed where it says
+    /// it is, or nothing tells yet what it would meet on its way (see
+    /// [`FleetCore::shadow_judges`]).
+    stays: bool,
     held: Vec<String>,
     window: usize,
     /// Whether the window reaches past a row of nodes the robot may not stand
@@ -2521,7 +2523,7 @@ pub struct FleetCore {
     places_said: HashMap<Uuid, (f64, f64)>,
     /// See [`set_new_place_after`](Self::set_new_place_after).
     new_place_after: std::time::Duration,
-    /// The robots heard driving a way as the latest tick began: the way is kept for the
+    /// The robots heard driving along a way as the latest tick began: the way is kept for the
     /// next run, and no place, which would be behind them by the time it is read.
     driving_on: HashSet<Uuid>,
     /// The robots a restart read back the fleet's own moves of (see
