@@ -314,6 +314,14 @@ export default function FleetView() {
   // The robot being placed on the map, `anchor` once its position is clicked. One to be sent (`send`)
   // then holds its whole `pose` until the person says so; a stored initial pose is saved at once.
   const [seeding, setSeeding] = useState<Seeding | null>(null);
+  // It ends with the floor it was begun on. Reset while rendering, not in an effect: a position placed
+  // on one floor must not stand on another's map, nor be sendable to its fleet, for even one frame.
+  const floorKey = `${liveId ?? ''}\n${consoleKey}`;
+  const [seedingFloor, setSeedingFloor] = useState(floorKey);
+  if (seedingFloor !== floorKey) {
+    setSeedingFloor(floorKey);
+    setSeeding(null);
+  }
 
   // WS subscription: one socket, to the picked floor's fleet (ADR-082). Picking another floor closes
   // the previous socket, drops what that fleet sent and connects to the new one; with no live
@@ -1075,6 +1083,9 @@ export default function FleetView() {
   const startSeeding = useCallback((robotId: string) => startPlacing(robotId, false), [startPlacing]);
   const startSendingPose = useCallback((robotId: string) => startPlacing(robotId, true), [startPlacing]);
 
+  // The robot being placed, which is not always the one picked: another may be picked meanwhile.
+  const placedRobot = seeding ? displayRobots.find((r) => r.robotId === seeding.robotId) : undefined;
+
   const cancelSeeding = useCallback(() => setSeeding(null), []);
 
   const robotName = useCallback(
@@ -1567,7 +1578,7 @@ export default function FleetView() {
                 ? {
                     label: seeding.label,
                     stage: seeding.pose ? 'review' : seeding.anchor ? 'heading' : 'position',
-                    moving: seeding.send && Math.abs(selectedRobot?.velocity ?? 0) > MOVING_MPS,
+                    moving: seeding.send && Math.abs(placedRobot?.velocity ?? 0) > MOVING_MPS,
                     busy: seeding.busy,
                     error: seeding.error,
                   }
