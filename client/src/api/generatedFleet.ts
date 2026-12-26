@@ -599,6 +599,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/robots/{id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /robots/{id}/settings` — what the fleet hands the robot of the settings its
+         *     model sets, what the robot runs by, what it refuses and why, and what it waits with
+         *     (ADR-088). A robot not heard answers as it last said. Any access token.
+         */
+        get: operations["robot_settings_doc"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/status": {
         parameters: {
             query?: never;
@@ -728,6 +749,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description What a robot checks of itself after a charge. */
+        AfterChargeSettings: {
+            /** @default null */
+            contactor: boolean | null;
+            /**
+             * Format: int32
+             * @description The check runs after every this many charges.
+             * @default null
+             */
+            every_charges: number | null;
+            /** @default null */
+            steer: boolean | null;
+        };
+        /**
+         * @description Alarm severity on the reporting contract (ADR-054).
+         *
+         *     A contract-local copy of `probe_robot::AlarmGrade`: this crate deliberately
+         *     does not depend on the domain (same reason as [`RobotFaultState`]); the fleet
+         *     translates to the domain enum when it folds a report into its `AlarmManager`.
+         *
+         *     **Ordering is load-bearing:** `Critical > Emergency`. `Emergency` is a full
+         *     stop the robot can recover from; `Critical` means it needs service and will
+         *     not clear on its own, so it ranks highest even though `Emergency` sounds
+         *     louder.
+         * @enum {string}
+         */
+        AlarmGrade: "Caution" | "Warning" | "Danger" | "Emergency" | "Critical";
         /**
          * @description One standing active alarm in the fanout (`fleet.alarms`, ADR-054).
          *
@@ -772,6 +820,56 @@ export interface components {
             /** @description Who it is about: a robot's runtime id, an order id, or `fleet`. */
             source: string;
         };
+        /** @description One alarm code's settings. */
+        AlarmSetting: {
+            /**
+             * @description Whether the robot refuses new work while the alarm stands.
+             * @default null
+             */
+            blocks_work: boolean | null;
+            /** @default  */
+            code: string;
+            /**
+             * Format: int32
+             * @default null
+             */
+            debounce_ms: number | null;
+            /** @default null */
+            grade: null | components["schemas"]["AlarmGrade"];
+            /**
+             * Format: int32
+             * @default null
+             */
+            resume_hold_ms: number | null;
+            /**
+             * Format: int32
+             * @description The share of its speed the robot slows to, thousandths.
+             * @default null
+             */
+            slow_permille: number | null;
+            /** @default null */
+            stop: null | components["schemas"]["AlarmStop"];
+        };
+        /** @description How a robot grades its alarms. */
+        AlarmSettings: {
+            /**
+             * @description Sorted by code, each code once.
+             * @default []
+             */
+            codes: components["schemas"]["AlarmSetting"][];
+            /**
+             * Format: int32
+             * @description How long the cause of a pause must stay clear before the robot moves on, for
+             *     every pausing code that names none of its own.
+             * @default null
+             */
+            resume_hold_ms: number | null;
+        };
+        /**
+         * @description How a pausing alarm brings the robot to rest.
+         * @enum {string}
+         */
+        AlarmStop: "decelerate" | "immediate";
         /**
          * @description `GET /policy/applied` response: the site's policy as the fleet acts on it
          *     now, where it came from, and the deployment's route-cost values beside it.
@@ -837,6 +935,20 @@ export interface components {
             value: number;
         };
         /**
+         * @description The battery temperatures the robot grades by, °C. All four together: they are
+         *     held in order, and one alone would be ordered against the file's others.
+         */
+        BatteryTemperature: {
+            /** Format: int32 */
+            danger_c: number;
+            /** Format: int32 */
+            emergency_c: number;
+            /** Format: int32 */
+            low_c: number;
+            /** Format: int32 */
+            warning_c: number;
+        };
+        /**
          * @description Where a fleet run stands in its boot sequence. Before the
          *     handover no order is taken; the process is not listening while it loads.
          * @enum {string}
@@ -848,6 +960,14 @@ export interface components {
             from: components["schemas"]["QuarantineFrom"];
             /** @description Quarantine was on. */
             on: boolean;
+        };
+        /** @description How the model brakes. */
+        BrakingSettings: {
+            /**
+             * @description It slows without giving power back to the battery.
+             * @default null
+             */
+            without_regen: boolean | null;
         };
         /** @description Answer to `POST /robots/{id}/breaker/release`: the robot a person let go. */
         BreakerReleased: {
@@ -1193,6 +1313,16 @@ export interface components {
          */
         ConsoleOrderKind: "transport" | "move" | "job_template" | "software_update";
         /**
+         * @description How far off its docking pose a robot may stand and still work the port, where
+         *     the port sets no tolerance of its own. One pair: neither is set alone.
+         */
+        DockingSettings: {
+            /** Format: int32 */
+            heading_urad: number;
+            /** Format: int32 */
+            position_um: number;
+        };
+        /**
          * @description Answer to `POST /doors/{id}/closed`: the door whose left-open alarm a person
          *     cleared.
          */
@@ -1304,6 +1434,17 @@ export interface components {
          * @enum {string}
          */
         ExceptionReport: "silent" | "notify";
+        /**
+         * @description The sides the model's devices are fitted on, each as an angle from the robot's
+         *     heading, counter-clockwise, mrad. The front alone is one angle of 0; a list with
+         *     no angle is refused.
+         */
+        Faces: {
+            /** @default null */
+            charge_mrad: number[] | null;
+            /** @default null */
+            transfer_mrad: number[] | null;
+        };
         /**
          * @description One domain event, flattened for the console timeline (`fleet.events`).
          *
@@ -1452,6 +1593,40 @@ export interface components {
             wall_time_ms: number;
             /** @description Occupied/reserved zones this tick. Empty when no world is configured. */
             zones: components["schemas"]["ZoneLive"][];
+        };
+        /**
+         * @description When a fork robot leaves the entry node. "At once" is a value to set: `None` in
+         *     [`ForkSettings::leave`] is the file's word, which may be to wait.
+         */
+        ForkLeave: {
+            /**
+             * Format: int32
+             * @description Once the lift is this close to its height, mm.
+             */
+            within_mm: number;
+        } | "at_once";
+        /** @description When a fork robot drives in from the entry node, and its room at the load. */
+        ForkSettings: {
+            /** @default null */
+            leave: null | components["schemas"]["ForkLeave"];
+            /**
+             * Format: int32
+             * @description How far above it the forks lift.
+             * @default null
+             */
+            over_mm: number | null;
+            /**
+             * Format: int32
+             * @description Room below the load's bearing face as the forks go in.
+             * @default null
+             */
+            under_mm: number | null;
+            /**
+             * Format: int32
+             * @description How long it waits for that height before it raises an alarm.
+             * @default null
+             */
+            wait_ms: number | null;
         };
         /**
          * @description Where a robot giving way to others it faces steps aside to. See ADR-103.
@@ -1779,6 +1954,52 @@ export interface components {
             waiting_for_robot: boolean;
         };
         /**
+         * @description The settings by group. A group is taken or refused whole; of the alarms, each
+         *     code is a group of its own.
+         */
+        ModelSettings: {
+            /** @default null */
+            after_charge: null | components["schemas"]["AfterChargeSettings"];
+            /** @default null */
+            alarms: null | components["schemas"]["AlarmSettings"];
+            /** @default null */
+            battery_temperature: null | components["schemas"]["BatteryTemperature"];
+            /** @default null */
+            braking: null | components["schemas"]["BrakingSettings"];
+            /** @default null */
+            docking: null | components["schemas"]["DockingSettings"];
+            /** @default null */
+            faces: null | components["schemas"]["Faces"];
+            /** @default null */
+            fork: null | components["schemas"]["ForkSettings"];
+            /** @default null */
+            panel: null | components["schemas"]["PanelSettings"];
+            /** @default null */
+            precise_drive: null | components["schemas"]["PreciseDriveSettings"];
+            /** @default null */
+            start_up: null | components["schemas"]["StartUpSettings"];
+            /** @default null */
+            start_warning: null | components["schemas"]["StartWarningSettings"];
+        };
+        /** @description One setting refused, as a console words it. */
+        NamedRefusal: {
+            /** @description The alarm code, for a value of one code's. */
+            code?: string | null;
+            /** @description The setting as whoever refused it wrote it: what to show for `unknown`. */
+            name: string;
+            path: components["schemas"]["SettingPath"];
+            reason: components["schemas"]["SettingRefusalReason"];
+        };
+        /** @description One setting the robot holds and does not run by yet, as a console words it. */
+        NamedWait: {
+            /** @description The alarm code, for a value of one code's. */
+            code?: string | null;
+            /** @description The setting as the robot wrote it: what to show for `unknown`. */
+            name: string;
+            path: components["schemas"]["SettingPath"];
+            until: components["schemas"]["SettingWait"];
+        };
+        /**
          * @description `GET /config/network` response (also what a successful `PUT` echoes): how far
          *     a robot may stand from the route network, and how far an idle one may be
          *     moved before a world swap, with the accepted ranges. A value is outside its
@@ -2009,6 +2230,15 @@ export interface components {
             /** @default keep */
             waiting: components["schemas"]["WaitingOrders"];
         };
+        /** @description The robot's own panel. */
+        PanelSettings: {
+            /**
+             * Format: int32
+             * @description A press of the reset button this long asks for a system reset.
+             * @default null
+             */
+            long_press_ms: number | null;
+        };
         /**
          * @description `payload_hold`: how the fleet treats an order whose payload may still be
          *     aboard a robot that stopped. See ADR-035.
@@ -2090,6 +2320,49 @@ export interface components {
              *     }
              */
             work: components["schemas"]["Work"];
+        };
+        /** @description How the robot drives a leg with a held heading. See ADR-089. */
+        PreciseDriveSettings: {
+            /**
+             * Format: int32
+             * @default null
+             */
+            align_urad: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            approach_zone_mm: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            arrive_offset_um: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            creep_mmps: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            depart_urad: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            node_stop_um: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            settle_mmps: number | null;
+            /**
+             * Format: int32
+             * @default null
+             */
+            stop_um: number | null;
         };
         /**
          * @description Who set the urgency an order has now.
@@ -2602,6 +2875,30 @@ export interface components {
             aboard: boolean;
         };
         /**
+         * @description `GET /robots/{id}/settings`: what the fleet hands a robot of its model's settings
+         *     and what the robot makes of them. A value the robot runs by is the fleet's when it
+         *     is in `sent` and in neither `refused` nor `waiting`, else its own file's.
+         */
+        RobotSettingsLive: {
+            in_force?: null | components["schemas"]["ModelSettings"];
+            /**
+             * @description The settings its model sets that it does not run by: what it refuses of `sent`,
+             *     and what the fleet left out as no robot would take it.
+             */
+            refused: components["schemas"]["NamedRefusal"][];
+            /** Format: uuid */
+            robot_id: string;
+            sent?: null | components["schemas"]["ModelSettings"];
+            /**
+             * @description Whether it takes its model's settings at all: not one whose software is older
+             *     than them, nor one of a channel that carries none. `None` before it has
+             *     announced itself.
+             */
+            takes_settings?: boolean | null;
+            /** @description What it holds and does not run by yet. */
+            waiting: components["schemas"]["NamedWait"][];
+        };
+        /**
          * @description What a robot is doing, as the console roster groups it.
          *
          *     The console names four operator-facing states (ready, working, charging,
@@ -2649,6 +2946,21 @@ export interface components {
              */
             steps: components["schemas"]["CheckStepLive"][];
         };
+        /**
+         * @description Where a robot model's setting sits: `group.value`, a group, `drive` for the drive settings, `settings` for all of them, `unknown` for one this server does not know. A value of one alarm code's is under `alarms.codes`.
+         * @enum {string}
+         */
+        SettingPath: "start_warning.standstill_ms" | "start_warning.warning_ms" | "start_up.block_work_until_tested" | "start_up.first_pose_timeout_ms" | "after_charge.contactor" | "after_charge.steer" | "after_charge.every_charges" | "docking.position_um" | "docking.heading_urad" | "fork.leave" | "fork.leave.within_mm" | "fork.wait_ms" | "fork.under_mm" | "fork.over_mm" | "panel.long_press_ms" | "battery_temperature.warning_c" | "battery_temperature.danger_c" | "battery_temperature.emergency_c" | "battery_temperature.low_c" | "alarms.codes" | "alarms.codes.grade" | "alarms.codes.debounce_ms" | "alarms.codes.stop" | "alarms.codes.resume_hold_ms" | "alarms.codes.slow_permille" | "alarms.codes.blocks_work" | "alarms.resume_hold_ms" | "faces.transfer_mrad" | "faces.charge_mrad" | "braking.without_regen" | "precise_drive.align_urad" | "precise_drive.depart_urad" | "precise_drive.approach_zone_mm" | "precise_drive.creep_mmps" | "precise_drive.settle_mmps" | "precise_drive.stop_um" | "precise_drive.node_stop_um" | "precise_drive.arrive_offset_um" | "start_warning" | "start_up" | "after_charge" | "docking" | "fork" | "panel" | "battery_temperature" | "alarms" | "faces" | "braking" | "precise_drive" | "drive" | "settings" | "unknown";
+        /**
+         * @description Why a setting is refused; `unknown` for a reason this server does not know.
+         * @enum {string}
+         */
+        SettingRefusalReason: "not_fitted" | "out_of_range" | "conflicts" | "stop_lowered" | "safety_bound" | "unknown_alarm" | "unsupported" | "unknown";
+        /**
+         * @description What a setting waits for.
+         * @enum {string}
+         */
+        SettingWait: "standing" | "next_start";
         /** @description `POST /missions/{id}/settle` body: how a person found the payload. */
         SettleHeldMission: {
             /**
@@ -2679,6 +2991,35 @@ export interface components {
          * @enum {string}
          */
         SpeedCapMode: "off" | "on";
+        /** @description What a robot does as it starts up. */
+        StartUpSettings: {
+            /**
+             * @description Refuse new work until the brake release test is confirmed.
+             * @default null
+             */
+            block_work_until_tested: boolean | null;
+            /**
+             * Format: int32
+             * @description How long it may look for its first pose before it raises an alarm.
+             * @default null
+             */
+            first_pose_timeout_ms: number | null;
+        };
+        /** @description The warning before an automatic start. */
+        StartWarningSettings: {
+            /**
+             * Format: int32
+             * @description A standstill longer than this is warned before the start.
+             * @default null
+             */
+            standstill_ms: number | null;
+            /**
+             * Format: int32
+             * @description How long the robot warns and holds still.
+             * @default null
+             */
+            warning_ms: number | null;
+        };
         /** @description `stop`: what a graceful stop does. */
         Stop: {
             /** @default cancel */
@@ -4880,6 +5221,56 @@ export interface operations {
             };
             /** @description The robot has work under way or held: settle that work instead */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The fleet loop is not running */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    robot_settings_doc: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Robot id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings sent and what the robot last said of them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RobotSettingsLive"];
+                };
+            };
+            /** @description Missing, invalid, or non-access bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No such robot in this fleet */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

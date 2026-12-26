@@ -233,6 +233,12 @@ pub enum ServerCommand {
         /// `None` for a robot this fleet does not hold.
         reply: oneshot::Sender<Option<crate::runtime::DriveLimitsRead>>,
     },
+    /// What the fleet hands a robot of its model's settings and what it makes of them.
+    RobotSettings {
+        robot_id: Uuid,
+        /// `None` for a robot this fleet does not hold.
+        reply: oneshot::Sender<Option<crate::robot_settings::RobotSettingsLive>>,
+    },
     /// The site's policy as the fleet acts on it now (`GET /policy/applied`).
     PolicyApplied {
         /// Reply channel.
@@ -1496,8 +1502,8 @@ fn apply_software_update_command(runtime: &mut FleetRuntime, command: ServerComm
     }
 }
 
-/// The reads of what robots report: the channels no robot came in on, and the
-/// limits one drives by.
+/// The reads of what robots report: the channels no robot came in on, the limits one
+/// drives by, and what one makes of its settings.
 fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
     match command {
         ServerCommand::UnconnectedChannels { reply } => {
@@ -1505,6 +1511,9 @@ fn answer_robot_read(runtime: &FleetRuntime, command: ServerCommand) {
         }
         ServerCommand::DriveLimits { robot_id, reply } => {
             let _ = reply.send(runtime.drive_limits_of(robot_id));
+        }
+        ServerCommand::RobotSettings { robot_id, reply } => {
+            let _ = reply.send(runtime.robot_settings_of(robot_id));
         }
         _ => {}
     }
@@ -1629,6 +1638,7 @@ fn admitted(runtime: &mut FleetRuntime, command: ServerCommand) -> Option<Server
     Some(command)
 }
 
+#[allow(clippy::too_many_lines, reason = "one arm a command")]
 async fn apply_command(
     runtime: &mut FleetRuntime,
     command: ServerCommand,
@@ -1715,7 +1725,8 @@ async fn apply_command(
             let _ = reply.send(runtime.release_breaker(robot_id).await);
         }
         command @ (ServerCommand::UnconnectedChannels { .. }
-        | ServerCommand::DriveLimits { .. }) => answer_robot_read(runtime, command),
+        | ServerCommand::DriveLimits { .. }
+        | ServerCommand::RobotSettings { .. }) => answer_robot_read(runtime, command),
         ServerCommand::RegisterRobots { sessions, reply } => {
             register_robots(runtime, sessions, reply);
         }
@@ -4683,6 +4694,10 @@ pub fn ws_router(
             get(drive_limits_handler).options(world_preflight),
         )
         .route(
+            "/robots/{id}/settings",
+            get(robot_settings_handler).options(world_preflight),
+        )
+        .route(
             "/doors/{id}/closed",
             post(confirm_door_closed_handler).options(orders_preflight),
         )
@@ -5262,6 +5277,36 @@ async fn drive_limits_handler(
             })
             .into_response(),
         ),
+        Ok(None) => refuse(
+            StatusCode::NOT_FOUND,
+            ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),
+        ),
+        Err(_) => not_answering("fleet loop is not running"),
+    }
+}
+
+/// `GET /robots/{id}/settings` — what the fleet hands the robot of its model's
+/// settings and what the robot makes of them. Any access token. Read on demand, as the
+/// drive limits are. See ADR-088.
+async fn robot_settings_handler(
+    State(state): State<WsState>,
+    axum::extract::Path(robot_id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let authorization = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok());
+    if let Err(e) = state.auth.authenticate_bearer(authorization) {
+        return token_refused(e);
+    }
+    let (tx, rx) = oneshot::channel();
+    let asked = ServerCommand::RobotSettings {
+        robot_id,
+        reply: tx,
+    };
+    if state.commands.send(asked).await.is_err() {
+        return not_answering("fleet loop is not running");
+    }
+    match rx.await {
+        Ok(Some(read)) => with_cors(axum::Json(read).into_response()),
         Ok(None) => refuse(
             StatusCode::NOT_FOUND,
             ErrorBody::coded(codes::UNKNOWN_ROBOT, "no such robot in this fleet"),

@@ -3758,6 +3758,34 @@ impl FleetRuntime {
         })
     }
 
+    /// What the fleet hands `robot` of its model's settings and what the robot makes of
+    /// them, as it last said: `None` for a robot this fleet does not hold. See ADR-088.
+    #[must_use]
+    pub fn robot_settings_of(
+        &self,
+        robot: Uuid,
+    ) -> Option<crate::robot_settings::RobotSettingsLive> {
+        let handle = self.handles.iter().find(|h| h.robot_id == robot)?;
+        let report = handle.latest_report();
+        let sent = self
+            .settings_known()
+            .then(|| handed_settings(&self.declared_settings, robot, &report.snapshot));
+        // Of two rosters declaring the robot its settings are the later one's.
+        let declared = self
+            .rosters
+            .values()
+            .rev()
+            .find(|roster| roster.declarations.contains_key(&robot))
+            .and_then(|roster| roster.settings.get(&robot));
+        Some(crate::robot_settings::RobotSettingsLive::read(
+            robot,
+            sent.as_ref(),
+            declared.map_or(&[], |declared| &declared.refused),
+            report.snapshot.handover.announce.as_ref(),
+            report.settings.as_deref(),
+        ))
+    }
+
     /// Snapshots paired with the master-data serial each robot is called by.
     ///
     /// Kept separate from [`robot_snapshots`](Self::robot_snapshots) because the
@@ -9064,6 +9092,48 @@ mod tests {
         ticks(&mut robot.runtime).await;
         assert_eq!(robot.alarm(SETTINGS_REFUSED_CODE), None);
 
+        robot.runtime.shutdown().await;
+    }
+
+    /// The console is told what the robot said of the settings it is handed now: what an
+    /// earlier boot said, or what it said of others, is not shown against them.
+    #[tokio::test]
+    async fn a_robots_settings_are_read_with_what_it_said_of_these() {
+        use probe_fleet_interface::handover::features::SETTINGS_MODEL;
+
+        let fork = serde_json::json!({ "fork": { "wait_ms": 30_000 } });
+        // Older than the settings: it says the hash of what it is handed, and is handed
+        // none of its model's.
+        let mut robot = SetRobot::declared(declared_settings(fork.clone()), &[]);
+        ticks(&mut robot.runtime).await;
+        robot.holds("boot-1", Some(robot.sent_hash()));
+        ticks(&mut robot.runtime).await;
+        let read = |robot: &SetRobot| {
+            let live = robot.runtime.robot_settings_of(robot.id).expect("held");
+            serde_json::to_value(live).unwrap()
+        };
+        let older = read(&robot);
+        assert_eq!(older["sent"], serde_json::json!({}));
+        assert_eq!(older["takes_settings"], false);
+        assert_eq!(older["refused"], serde_json::json!([]));
+
+        // Updated, it is handed them; until it says what it makes of them nothing of
+        // its earlier boot stands in.
+        robot.refuses("boot-1", &robot.sent_hash(), &[("panel", "unsupported")]);
+        robot.announce("boot-2", &[SETTINGS_MODEL]);
+        ticks(&mut robot.runtime).await;
+        let updated = read(&robot);
+        assert_eq!(updated["sent"], fork);
+        assert_eq!(updated["takes_settings"], true);
+        assert_eq!(updated["refused"], serde_json::json!([]));
+
+        let hash = robot.sent_hash();
+        robot.holds("boot-2", Some(hash.clone()));
+        robot.refuses("boot-2", &hash, &[("fork", "not_fitted")]);
+        ticks(&mut robot.runtime).await;
+        assert_eq!(read(&robot)["refused"][0]["path"], "fork");
+
+        assert_eq!(robot.runtime.robot_settings_of(Uuid::new_v4()), None);
         robot.runtime.shutdown().await;
     }
 

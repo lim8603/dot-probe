@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Probe Fleet Server Realtime API",
-    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2) and `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
+    "description": "WebSocket fanout payloads (`/ws`): the server broadcasts one `FleetUpdate` JSON text frame per tick; this document pins the payload contract (ADR-025). `GET /rewind/manifest` and `GET /rewind/window` are the segment-recording replay surface (ADR-042); `/timeline/*` reads the ops history and `/config/retention` its retention windows (ADR-056); `/config/comms` is how long a robot may stay silent before it reads as offline; `/world` shows a reserved world swap and `/world/withdraw` calls it off (ADR-039 Amendment 4); `/missions/held` lists the missions held because their robot may carry the payload, and `/missions/{id}/resume` · `/missions/{id}/settle` · `/missions/{id}/redirect` release them and `/orders/endings` counts how orders ended (TASK-169); `/robots/{id}/payload` is a person saying whether a payload is aboard a robot between orders (ADR-035 Amendment 2), `/robots/{id}/drive-limits` the limits a robot reports it drives by (ADR-099) and `/robots/{id}/settings` what it makes of the settings its model sets (ADR-088); `/status` is where the run stands in its boot sequence (TASK-193), and `/estop/release` ends the fleet's hold on its emergency stop (ADR-088). `POST /orders` is an order the console operator submits and `/orders/{id}/priority` changes how urgent a waiting one is. Every REST path takes the access token as an `Authorization: Bearer` header, and every error answers with `ErrorBody` (ADR-076).",
     "license": {
       "name": "MIT OR Apache-2.0",
       "identifier": "MIT OR Apache-2.0"
@@ -2140,6 +2140,66 @@
         }
       }
     },
+    "/robots/{id}/settings": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /robots/{id}/settings` — what the fleet hands the robot of the settings its\nmodel sets, what the robot runs by, what it refuses and why, and what it waits with\n(ADR-088). A robot not heard answers as it last said. Any access token.",
+        "operationId": "robot_settings_doc",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Robot id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings sent and what the robot last said of them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RobotSettingsLive"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, or non-access bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such robot in this fleet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The fleet loop is not running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/status": {
       "get": {
         "tags": [],
@@ -2485,6 +2545,48 @@
   },
   "components": {
     "schemas": {
+      "AfterChargeSettings": {
+        "type": "object",
+        "description": "What a robot checks of itself after a charge.",
+        "properties": {
+          "contactor": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "every_charges": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The check runs after every this many charges.",
+            "default": null,
+            "minimum": 0
+          },
+          "steer": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlarmGrade": {
+        "type": "string",
+        "description": "Alarm severity on the reporting contract (ADR-054).\n\nA contract-local copy of `probe_robot::AlarmGrade`: this crate deliberately\ndoes not depend on the domain (same reason as [`RobotFaultState`]); the fleet\ntranslates to the domain enum when it folds a report into its `AlarmManager`.\n\n**Ordering is load-bearing:** `Critical > Emergency`. `Emergency` is a full\nstop the robot can recover from; `Critical` means it needs service and will\nnot clear on its own, so it ranks highest even though `Emergency` sounds\nlouder.",
+        "enum": [
+          "Caution",
+          "Warning",
+          "Danger",
+          "Emergency",
+          "Critical"
+        ]
+      },
       "AlarmLive": {
         "type": "object",
         "description": "One standing active alarm in the fanout (`fleet.alarms`, ADR-054).\n\nThe always-on alarm panel reads this list — the current active set the fleet\nholds in its `AlarmManager`, not the transient event lane: conditions that\nstand until they clear, about a robot, an order or the fleet itself.",
@@ -2547,6 +2649,108 @@
             "description": "Who it is about: a robot's runtime id, an order id, or `fleet`."
           }
         }
+      },
+      "AlarmSetting": {
+        "type": "object",
+        "description": "One alarm code's settings.",
+        "properties": {
+          "blocks_work": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the robot refuses new work while the alarm stands.",
+            "default": null
+          },
+          "code": {
+            "type": "string",
+            "default": ""
+          },
+          "debounce_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "grade": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AlarmGrade"
+              }
+            ],
+            "default": null
+          },
+          "resume_hold_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "slow_permille": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The share of its speed the robot slows to, thousandths.",
+            "default": null,
+            "minimum": 0
+          },
+          "stop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AlarmStop"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlarmSettings": {
+        "type": "object",
+        "description": "How a robot grades its alarms.",
+        "properties": {
+          "codes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AlarmSetting"
+            },
+            "description": "Sorted by code, each code once.",
+            "default": []
+          },
+          "resume_hold_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the cause of a pause must stay clear before the robot moves on, for\nevery pausing code that names none of its own.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "AlarmStop": {
+        "type": "string",
+        "description": "How a pausing alarm brings the robot to rest.",
+        "enum": [
+          "decelerate",
+          "immediate"
+        ]
       },
       "AppliedPolicyBody": {
         "type": "object",
@@ -2669,6 +2873,35 @@
           }
         }
       },
+      "BatteryTemperature": {
+        "type": "object",
+        "description": "The battery temperatures the robot grades by, °C. All four together: they are\nheld in order, and one alone would be ordered against the file's others.",
+        "required": [
+          "warning_c",
+          "danger_c",
+          "emergency_c",
+          "low_c"
+        ],
+        "properties": {
+          "danger_c": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "emergency_c": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "low_c": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "warning_c": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
       "BootPhase": {
         "type": "string",
         "description": "Where a fleet run stands in its boot sequence. Before the\nhandover no order is taken; the process is not listening while it loads.",
@@ -2699,6 +2932,21 @@
             "description": "Quarantine was on."
           }
         }
+      },
+      "BrakingSettings": {
+        "type": "object",
+        "description": "How the model brakes.",
+        "properties": {
+          "without_regen": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "It slows without giving power back to the battery.",
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "BreakerReleased": {
         "type": "object",
@@ -3189,6 +3437,27 @@
           "software_update"
         ]
       },
+      "DockingSettings": {
+        "type": "object",
+        "description": "How far off its docking pose a robot may stand and still work the port, where\nthe port sets no tolerance of its own. One pair: neither is set alone.",
+        "required": [
+          "position_um",
+          "heading_urad"
+        ],
+        "properties": {
+          "heading_urad": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "position_um": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "DoorClosed": {
         "type": "object",
         "description": "Answer to `POST /doors/{id}/closed`: the door whose left-open alarm a person\ncleared.",
@@ -3383,6 +3652,35 @@
           "silent",
           "notify"
         ]
+      },
+      "Faces": {
+        "type": "object",
+        "description": "The sides the model's devices are fitted on, each as an angle from the robot's\nheading, counter-clockwise, mrad. The front alone is one angle of 0; a list with\nno angle is refused.",
+        "properties": {
+          "charge_mrad": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "default": null
+          },
+          "transfer_mrad": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "default": null
+          }
+        },
+        "additionalProperties": false
       },
       "FleetEvent": {
         "type": "object",
@@ -3639,6 +3937,81 @@
             "description": "Occupied/reserved zones this tick. Empty when no world is configured."
           }
         }
+      },
+      "ForkLeave": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Once the lift is this close to its height, mm.",
+            "required": [
+              "within_mm"
+            ],
+            "properties": {
+              "within_mm": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Once the lift is this close to its height, mm.",
+                "minimum": 0
+              }
+            }
+          },
+          {
+            "type": "string",
+            "description": "Without waiting: the lift rises on the way in.",
+            "enum": [
+              "at_once"
+            ]
+          }
+        ],
+        "description": "When a fork robot leaves the entry node. \"At once\" is a value to set: `None` in\n[`ForkSettings::leave`] is the file's word, which may be to wait."
+      },
+      "ForkSettings": {
+        "type": "object",
+        "description": "When a fork robot drives in from the entry node, and its room at the load.",
+        "properties": {
+          "leave": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ForkLeave"
+              }
+            ],
+            "default": null
+          },
+          "over_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How far above it the forks lift.",
+            "default": null,
+            "minimum": 0
+          },
+          "under_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Room below the load's bearing face as the forks go in.",
+            "default": null,
+            "minimum": 0
+          },
+          "wait_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long it waits for that height before it raises an alarm.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "GiveWayTo": {
         "type": "string",
@@ -4151,6 +4524,190 @@
           }
         }
       },
+      "ModelSettings": {
+        "type": "object",
+        "description": "The settings by group. A group is taken or refused whole; of the alarms, each\ncode is a group of its own.",
+        "properties": {
+          "after_charge": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AfterChargeSettings"
+              }
+            ],
+            "default": null
+          },
+          "alarms": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AlarmSettings"
+              }
+            ],
+            "default": null
+          },
+          "battery_temperature": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BatteryTemperature"
+              }
+            ],
+            "default": null
+          },
+          "braking": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BrakingSettings"
+              }
+            ],
+            "default": null
+          },
+          "docking": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DockingSettings"
+              }
+            ],
+            "default": null
+          },
+          "faces": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Faces"
+              }
+            ],
+            "default": null
+          },
+          "fork": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ForkSettings"
+              }
+            ],
+            "default": null
+          },
+          "panel": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PanelSettings"
+              }
+            ],
+            "default": null
+          },
+          "precise_drive": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PreciseDriveSettings"
+              }
+            ],
+            "default": null
+          },
+          "start_up": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StartUpSettings"
+              }
+            ],
+            "default": null
+          },
+          "start_warning": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StartWarningSettings"
+              }
+            ],
+            "default": null
+          }
+        },
+        "additionalProperties": false
+      },
+      "NamedRefusal": {
+        "type": "object",
+        "description": "One setting refused, as a console words it.",
+        "required": [
+          "path",
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The alarm code, for a value of one code's."
+          },
+          "name": {
+            "type": "string",
+            "description": "The setting as whoever refused it wrote it: what to show for `unknown`."
+          },
+          "path": {
+            "$ref": "#/components/schemas/SettingPath"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SettingRefusalReason"
+          }
+        }
+      },
+      "NamedWait": {
+        "type": "object",
+        "description": "One setting the robot holds and does not run by yet, as a console words it.",
+        "required": [
+          "path",
+          "name",
+          "until"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The alarm code, for a value of one code's."
+          },
+          "name": {
+            "type": "string",
+            "description": "The setting as the robot wrote it: what to show for `unknown`."
+          },
+          "path": {
+            "$ref": "#/components/schemas/SettingPath"
+          },
+          "until": {
+            "$ref": "#/components/schemas/SettingWait"
+          }
+        }
+      },
       "NetworkSettings": {
         "type": "object",
         "description": "`GET /config/network` response (also what a successful `PUT` echoes): how far\na robot may stand from the route network, and how far an idle one may be\nmoved before a world swap, with the accepted ranges. A value is outside its\nrange only when the host set it so.",
@@ -4471,6 +5028,23 @@
         },
         "additionalProperties": false
       },
+      "PanelSettings": {
+        "type": "object",
+        "description": "The robot's own panel.",
+        "properties": {
+          "long_press_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A press of the reset button this long asks for a system reset.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "PayloadHold": {
         "type": "object",
         "description": "`payload_hold`: how the fleet treats an order whose payload may still be\naboard a robot that stopped. See ADR-035.",
@@ -4640,6 +5214,85 @@
             "default": {
               "when_done": "wait_node"
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PreciseDriveSettings": {
+        "type": "object",
+        "description": "How the robot drives a leg with a held heading. See ADR-089.",
+        "properties": {
+          "align_urad": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "approach_zone_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "arrive_offset_um": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "creep_mmps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "depart_urad": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "node_stop_um": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "settle_mmps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "stop_um": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -5354,6 +6007,64 @@
           }
         }
       },
+      "RobotSettingsLive": {
+        "type": "object",
+        "description": "`GET /robots/{id}/settings`: what the fleet hands a robot of its model's settings\nand what the robot makes of them. A value the robot runs by is the fleet's when it\nis in `sent` and in neither `refused` nor `waiting`, else its own file's.",
+        "required": [
+          "robot_id",
+          "refused",
+          "waiting"
+        ],
+        "properties": {
+          "in_force": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ModelSettings",
+                "description": "What it runs by, its file's values among them; of the alarms only the codes that\ndiffer from its catalog. `None` until it has said so of the settings in `sent`,\nand from a robot that does not say."
+              }
+            ]
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamedRefusal"
+            },
+            "description": "The settings its model sets that it does not run by: what it refuses of `sent`,\nand what the fleet left out as no robot would take it."
+          },
+          "robot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ModelSettings",
+                "description": "The settings the fleet hands it, without those the fleet left out itself. Empty\nfor a robot that takes none. `None` while the fleet has not been told what its\nrobots are set, as before a solution's handover."
+              }
+            ]
+          },
+          "takes_settings": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether it takes its model's settings at all: not one whose software is older\nthan them, nor one of a channel that carries none. `None` before it has\nannounced itself."
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NamedWait"
+            },
+            "description": "What it holds and does not run by yet."
+          }
+        }
+      },
       "RobotStatus": {
         "type": "string",
         "description": "What a robot is doing, as the console roster groups it.\n\nThe console names four operator-facing states (ready, working, charging,\nfault); [`Offline`](RobotStatus::Offline) is the fifth the fleet actually\ndistinguishes — a robot that is not communicating has not \"failed\", and\nfolding it into ready or fault would misreport a dead session.\n[`Starting`](RobotStatus::Starting) is the same kind of distinction: a robot\nstill starting up is neither ready for work nor failed.\n\n**The operating mode is not in here.** Folding it in (mode outranking fault\noutranking activity) collapses two facts the operator needs at once: a robot\nsomeone holds *while it carries a task* would lose the word for what it is\ndoing. The console draws them as two marks instead (a band and a tag for the\nmode, the chip for this value), so precedence is carried by placement. The\nmode itself rides the frame as [`RobotLive::mode`].",
@@ -5420,6 +6131,86 @@
           }
         }
       },
+      "SettingPath": {
+        "type": "string",
+        "description": "Where a robot model's setting sits: `group.value`, a group, `drive` for the drive settings, `settings` for all of them, `unknown` for one this server does not know. A value of one alarm code's is under `alarms.codes`.",
+        "enum": [
+          "start_warning.standstill_ms",
+          "start_warning.warning_ms",
+          "start_up.block_work_until_tested",
+          "start_up.first_pose_timeout_ms",
+          "after_charge.contactor",
+          "after_charge.steer",
+          "after_charge.every_charges",
+          "docking.position_um",
+          "docking.heading_urad",
+          "fork.leave",
+          "fork.leave.within_mm",
+          "fork.wait_ms",
+          "fork.under_mm",
+          "fork.over_mm",
+          "panel.long_press_ms",
+          "battery_temperature.warning_c",
+          "battery_temperature.danger_c",
+          "battery_temperature.emergency_c",
+          "battery_temperature.low_c",
+          "alarms.codes",
+          "alarms.codes.grade",
+          "alarms.codes.debounce_ms",
+          "alarms.codes.stop",
+          "alarms.codes.resume_hold_ms",
+          "alarms.codes.slow_permille",
+          "alarms.codes.blocks_work",
+          "alarms.resume_hold_ms",
+          "faces.transfer_mrad",
+          "faces.charge_mrad",
+          "braking.without_regen",
+          "precise_drive.align_urad",
+          "precise_drive.depart_urad",
+          "precise_drive.approach_zone_mm",
+          "precise_drive.creep_mmps",
+          "precise_drive.settle_mmps",
+          "precise_drive.stop_um",
+          "precise_drive.node_stop_um",
+          "precise_drive.arrive_offset_um",
+          "start_warning",
+          "start_up",
+          "after_charge",
+          "docking",
+          "fork",
+          "panel",
+          "battery_temperature",
+          "alarms",
+          "faces",
+          "braking",
+          "precise_drive",
+          "drive",
+          "settings",
+          "unknown"
+        ]
+      },
+      "SettingRefusalReason": {
+        "type": "string",
+        "description": "Why a setting is refused; `unknown` for a reason this server does not know.",
+        "enum": [
+          "not_fitted",
+          "out_of_range",
+          "conflicts",
+          "stop_lowered",
+          "safety_bound",
+          "unknown_alarm",
+          "unsupported",
+          "unknown"
+        ]
+      },
+      "SettingWait": {
+        "type": "string",
+        "description": "What a setting waits for.",
+        "enum": [
+          "standing",
+          "next_start"
+        ]
+      },
       "SettleHeldMission": {
         "type": "object",
         "description": "`POST /missions/{id}/settle` body: how a person found the payload.",
@@ -5460,6 +6251,58 @@
           "off",
           "on"
         ]
+      },
+      "StartUpSettings": {
+        "type": "object",
+        "description": "What a robot does as it starts up.",
+        "properties": {
+          "block_work_until_tested": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Refuse new work until the brake release test is confirmed.",
+            "default": null
+          },
+          "first_pose_timeout_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long it may look for its first pose before it raises an alarm.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartWarningSettings": {
+        "type": "object",
+        "description": "The warning before an automatic start.",
+        "properties": {
+          "standstill_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A standstill longer than this is warned before the start.",
+            "default": null,
+            "minimum": 0
+          },
+          "warning_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How long the robot warns and holds still.",
+            "default": null,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "Stop": {
         "type": "object",
