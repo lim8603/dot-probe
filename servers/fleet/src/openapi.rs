@@ -800,7 +800,7 @@ fn estop_release_doc() {}
         (status = 200, description = "Resumed"),
         (status = 401, description = "Missing, invalid, or non-access bearer token", body = ErrorBody),
         (status = 403, description = "The role is below Administrator", body = ErrorBody),
-        (status = 409, description = "An emergency stop is still in force, or none was released", body = ErrorBody),
+        (status = 409, description = "An emergency stop of the whole fleet is still in force, or none was released", body = ErrorBody),
         (status = 503, description = "The stored emergency stops are not read yet", body = ErrorBody)
     )
 )]

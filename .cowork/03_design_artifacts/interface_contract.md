@@ -1108,14 +1108,14 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 |---|---|---|
 | `POST /robots/{id}/estop` | 로그인한 누구나(회로 차단 해제와 같음) | 그 로봇만 세운다. `200 { stop_id }`. 이미 걸린 정지가 있으면 그 `stop_id`. 연결이 끊긴 로봇은 돌아오는 대로 선다 |
 | `POST /estop/release` · 본문 `{ stop_id }` | 관리자 | 그 정지를, `stop_id` 가 없거나 본문이 비면 걸린 정지를 모두 푼다. `200`. 아무도 움직이지 않는다 |
-| `POST /estop/resume` | 관리자 | 푼 정지의 로봇을 모두 재개한다. `200` |
+| `POST /estop/resume` | 관리자 | 푼 정지의 로봇을 모두 재개한다. `200`. 자기 정지가 아직 걸린 로봇만 빼고, 그 로봇이 다른 로봇의 재개를 막지 않는다 |
 
 | 답 | 언제 |
 |---|---|
 | `400` | `stop_id` 를 읽을 수 없음 |
 | `404` `fleet.unknown_robot` | 없는 로봇 |
 | `409` `fleet.no_estop_latched` | 풀 정지가 없거나, 그 `stop_id` 는 걸려 있지 않음 |
-| `409` `fleet.estop_not_released` | 재개: 풀지 않은 정지가 남음(한 대의 정지도) |
+| `409` `fleet.estop_not_released` | 재개: 전체의 정지가 걸려 있음 · 한 대의 정지뿐이고 푼 것이 없음 |
 | `409` `fleet.no_estop_released` | 재개: 푼 정지가 없음 |
 | `503` `fleet.estop_unread` | 재개: 저장된 정지를 아직 읽지 못함 |
 
@@ -1255,8 +1255,9 @@ CRUD, 명령, 조회. HTTP/1.1 + JSON. Axum HTTP 핸들러.
 > 판정하므로 여기 없다.
 >
 > **`estop`(ADR-088 · 로봇이 아니라 프레임의 칸)** — 관제가 건 비상정지. `phase` =
-> `none` · `engaged` · `released`(아직 아무도 움직이지 않음) · `resuming`(저절로 갈
-> 로봇이 아직 서 있음) · `stops` = 걸린 정지(푼 것은 뺌) · `released_by` · `released_ms` ·
+> `none` · `engaged`(전체의 정지가 걸림 · 또는 한 대의 정지만 있음) · `released`(푼 정지가
+> 재개를 기다림 · 전체 재개는 이 단계에서만 받는다) · `resuming`(저절로 갈 로봇이 아직 서
+> 있음) · `stops` = 단계와 상관없이 걸린 정지(푼 것은 뺌) · `released_by` · `released_ms` ·
 > `resumed_by` · `resumed_ms` = 마지막 해제와 재개 · `standing` = 푼 정지의 로봇 가운데
 > 재개만으로는 가지 못하는 로봇과 까닭. 저장된 정지를 읽기 전에는 `estop` 이 `null` 이다.
 >

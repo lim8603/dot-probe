@@ -83,7 +83,7 @@ fn of(latch: &EstopLatch, robot: Uuid) -> &'static str {
 }
 
 /// Anyone signed in stops one robot. Only an administrator releases a stop, one or all, and
-/// resumes, and that only once every stop is released.
+/// resumes the robots of those released, and that not under a stop of the whole fleet.
 #[tokio::test]
 async fn who_may_stop_release_and_resume() {
     let latch = Arc::new(EstopLatch::default());
@@ -140,15 +140,18 @@ async fn who_may_stop_release_and_resume() {
     let (malformed, _) = status("/estop/release", r#"{"stop_id":1}"#, Some(&admins)).await;
     assert_eq!(malformed, 400);
     assert_eq!((of(&latch, A), of(&latch, B)), ("stopped", "stopped"));
+    let still = refused(409, "fleet.estop_not_released");
+    assert_eq!(status("/estop/resume", "{}", Some(&admins)).await, still);
 
     assert_eq!(status("/estop/release", &this, Some(&admins)).await, ok);
     assert_eq!((of(&latch, A), of(&latch, B)), ("stopped", "released"));
     let twice = status("/estop/release", &this, Some(&admins)).await;
     assert_eq!(twice, refused(409, "fleet.no_estop_latched"));
-    let still = refused(409, "fleet.estop_not_released");
+    assert_eq!(status("/estop/resume", "{}", Some(&admins)).await, ok);
+    assert_eq!((of(&latch, A), of(&latch, B)), ("stopped", "resumed"));
     assert_eq!(status("/estop/resume", "{}", Some(&admins)).await, still);
     assert_eq!(status("/estop/release", "{}", Some(&admins)).await, ok);
-    assert_eq!((of(&latch, A), of(&latch, B)), ("released", "released"));
+    assert_eq!((of(&latch, A), of(&latch, B)), ("released", "resumed"));
 
     latch.await_stored();
     let unread = refused(503, "fleet.estop_unread");
@@ -244,11 +247,14 @@ async fn the_stops_outlive_a_restart_at_every_stage() {
     let latch = restart(latch, &ledger).await;
     assert_eq!((of(&latch, A), of(&latch, B)), ("stopped", "released"));
     assert_eq!(latch.state().released.unwrap().by, admin);
+    latch.resume(admin.clone()).unwrap();
+    let latch = restart(latch, &ledger).await;
+    assert_eq!((of(&latch, A), of(&latch, B)), ("stopped", "resumed"));
     let refused = latch.resume(admin.clone());
     assert_eq!(refused, Err(ResumeRefused::NotReleased));
     latch.release(None, admin.clone()).unwrap();
     let latch = restart(latch, &ledger).await;
-    assert_eq!((of(&latch, A), of(&latch, B)), ("released", "released"));
+    assert_eq!((of(&latch, A), of(&latch, B)), ("released", "resumed"));
 
     let other = person("admin-2", "Administrator");
     latch.resume(other.clone()).unwrap();

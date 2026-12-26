@@ -1551,7 +1551,7 @@
       "starting": "The fleet is starting and waits for its solution's handover — send it again shortly",
       "stopping": "The fleet is stopping — send it again once it is back up",
       "no_estop_latched": "No emergency stop is latched, so there is nothing to release",
-      "estop_not_released": "An emergency stop is not released yet: release every one, then resume",
+      "estop_not_released": "An emergency stop is not released yet: release it, then resume",
       "no_estop_released": "No released emergency stop waits, so there is nothing to resume from",
       "estop_unread": "The stored emergency stops are not read yet: try again in a moment",
       "mission_not_held": "The mission is not on hold — it has already been dealt with. Check the list again",

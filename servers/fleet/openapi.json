@@ -1030,7 +1030,7 @@
             }
           },
           "409": {
-            "description": "An emergency stop is still in force, or none was released",
+            "description": "An emergency stop of the whole fleet is still in force, or none was released",
             "content": {
               "application/json": {
                 "schema": {
@@ -3946,7 +3946,7 @@
             "items": {
               "$ref": "#/components/schemas/EstopStop"
             },
-            "description": "The stops in force, oldest first."
+            "description": "The stops in force, oldest first, in any phase: a robot's own stop outlasts the release\nand the resume of the others."
           }
         }
       },

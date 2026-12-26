@@ -306,8 +306,8 @@ async fn a_robot_with_someone_in_its_field_goes_on_once_it_is_clear() {
     scene.both_work().await;
 }
 
-/// One robot's stop holds that robot; the other goes on with its work and takes more. Under a
-/// stop of both, the release of either leaves the first standing for the other.
+/// One robot's stop holds that robot; the other goes on with its work and takes more. After a
+/// stop of both, the resume lets the other go on while the first stands in its own.
 #[tokio::test(start_paused = true)]
 async fn a_stop_of_one_robot_is_not_the_others() {
     let mut scene = Scene::new().await;
@@ -340,9 +340,19 @@ async fn a_stop_of_one_robot_is_not_the_others() {
     scene.release(Some(all));
     scene.nobody_moves(A_WHILE).await;
     assert!(scene.ours_is_stopped(), "its own stop stands");
+    assert_eq!(scene.live().phase, EstopPhase::Released);
+    let stood = scene.ours.standing();
+    scene.resume();
+    for place in ["X", "B"] {
+        let order = scene.order(VDA, place);
+        scene.done(&order).await;
+    }
+    assert_eq!(scene.ours.standing(), stood, "its own stop stands");
+    scene.phase_is(EstopPhase::Engaged).await;
     assert!(scene.latch().resume(person("admin")).is_err());
     scene.release(Some(one));
-    scene.nobody_moves(A_WHILE).await;
+    scene.pass(A_WHILE).await;
+    assert_eq!(scene.ours.standing(), stood);
     scene.resume();
     scene.done(&waits).await;
 }

@@ -1551,7 +1551,7 @@
       "starting": "管控正在启动，等待解决方案移交 — 请稍后重新发送",
       "stopping": "管控正在停止 — 请在管控重新启动后发送",
       "no_estop_latched": "当前没有锁定的急停，无需解除",
-      "estop_not_released": "仍有未解除的急停，请全部解除后再恢复运行",
+      "estop_not_released": "仍有未解除的急停，请解除后再恢复运行",
       "no_estop_released": "没有已解除的急停，无需恢复运行",
       "estop_unread": "尚未读取已保存的急停记录，请稍后再试",
       "mission_not_held": "该任务不在异常等待中 — 已经处理完毕。请重新查看列表",

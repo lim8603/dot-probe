@@ -104,7 +104,7 @@ pub(super) async fn release_handler(
 }
 
 /// `POST /estop/resume` — lets the robots of every released stop go on, each when it finds it
-/// safe. Refused while a stop is in force. Administrator.
+/// safe. Refused while a stop of the whole fleet is in force. Administrator.
 pub(super) async fn resume_handler(State(state): State<WsState>, headers: HeaderMap) -> Response {
     let why = "resuming after an emergency stop requires Administrator";
     let by = match administrator(&state, &headers, why) {

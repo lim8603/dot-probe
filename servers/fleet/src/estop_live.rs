@@ -16,9 +16,10 @@ pub enum EstopPhase {
     /// No stop, or everyone who goes on by themselves after the last one has.
     #[default]
     None,
-    /// A stop is in force, on the fleet or on one robot.
+    /// A stop of the whole fleet is in force, or stops of single robots alone.
     Engaged,
-    /// Every stop is released. Nobody moves until the resume.
+    /// A stop is released, and none of the whole fleet is in force. Its robots stand until the
+    /// resume, which is taken in this phase and no other.
     Released,
     /// Resumed, and a robot that goes on by itself still stands.
     Resuming,
@@ -126,7 +127,8 @@ pub struct EstopStanding {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, ToSchema)]
 pub struct EstopLive {
     pub phase: EstopPhase,
-    /// The stops in force, oldest first.
+    /// The stops in force, oldest first, in any phase: a robot's own stop outlasts the release
+    /// and the resume of the others.
     pub stops: Vec<EstopStop>,
     /// User id of who made the last release.
     pub released_by: Option<String>,
@@ -145,12 +147,14 @@ impl EstopLive {
     #[must_use]
     pub fn of(state: &LatchState, standing: Vec<EstopStanding>, resuming: bool) -> Self {
         let stops: Vec<EstopStop> = state.in_force().map(Into::into).collect();
-        let phase = if !stops.is_empty() {
+        let phase = if state.fleet_stopped() {
             EstopPhase::Engaged
         } else if state.awaits_resume() {
             EstopPhase::Released
         } else if resuming {
             EstopPhase::Resuming
+        } else if !stops.is_empty() {
+            EstopPhase::Engaged
         } else {
             EstopPhase::None
         };

@@ -22,7 +22,7 @@ pub const STARTING: &str = "fleet.starting";
 pub const STOPPING: &str = "fleet.stopping";
 /// No emergency stop is latched, so there is none to release.
 pub const NO_ESTOP_LATCHED: &str = "fleet.no_estop_latched";
-/// An emergency stop is in force: the robots are resumed once every one is released.
+/// An emergency stop of the whole fleet is in force, or a robot's own with no other released.
 pub const ESTOP_NOT_RELEASED: &str = "fleet.estop_not_released";
 /// No released emergency stop waits, so there is nothing to resume from.
 pub const NO_ESTOP_RELEASED: &str = "fleet.no_estop_released";

@@ -288,6 +288,7 @@ pub struct NotEngaged;
 /// Why the fleet is not resumed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ResumeRefused {
+    /// A stop of the whole fleet is in force, or one robot's and nothing is released.
     #[error("an emergency stop is not released yet")]
     NotReleased,
     /// The stored stops are not read, so whether one is in force is not known.
@@ -510,7 +511,8 @@ impl EstopLatch {
         Ok(())
     }
 
-    /// Lets the robots of every released stop go on, on a person's explicit act.
+    /// Lets the robots of every released stop go on, on a person's explicit act. A robot
+    /// whose own stop is still in force stands on, and keeps nobody else from going.
     ///
     /// # Errors
     /// Why not: see [`ResumeRefused`].
@@ -519,11 +521,12 @@ impl EstopLatch {
         if self.is_unread() {
             return Err(ResumeRefused::Unread);
         }
-        if state.in_force().next().is_some() {
-            return Err(ResumeRefused::NotReleased);
-        }
-        if state.stops.is_empty() {
-            return Err(ResumeRefused::NothingReleased);
+        if state.fleet_stopped() || !state.awaits_resume() {
+            return Err(if state.stops.is_empty() {
+                ResumeRefused::NothingReleased
+            } else {
+                ResumeRefused::NotReleased
+            });
         }
         let robots = lock(&self.robots).clone();
         let mut owed = Vec::new();
@@ -533,7 +536,8 @@ impl EstopLatch {
                 owed.push(robot);
             }
         }
-        let stops = state.stops.drain(..).map(|stop| stop.id).collect();
+        let released = state.stops.extract_if(.., |stop| stop.released.is_some());
+        let stops = released.map(|stop| stop.id).collect();
         let deed = Deed {
             by,
             at_ms: now_ms(),

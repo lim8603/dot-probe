@@ -1524,7 +1524,10 @@ export interface components {
              *     still stand: its own alarm says so.
              */
             standing: components["schemas"]["EstopStanding"][];
-            /** @description The stops in force, oldest first. */
+            /**
+             * @description The stops in force, oldest first, in any phase: a robot's own stop outlasts the release
+             *     and the resume of the others.
+             */
             stops: components["schemas"]["EstopStop"][];
         };
         /**
@@ -4606,7 +4609,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description An emergency stop is still in force, or none was released */
+            /** @description An emergency stop of the whole fleet is still in force, or none was released */
             409: {
                 headers: {
                     [name: string]: unknown;

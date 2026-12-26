@@ -138,11 +138,26 @@ fn a_stop_of_one_robot_holds_it_alone() {
     latch.release(Some(all), admin()).unwrap();
     assert_eq!(latch.stage_of(A), Stage::Stopped(2), "its own stands");
     assert_eq!(latch.stage_of(B), Stage::Released(2));
+    latch.resume(admin()).unwrap();
+    assert_eq!(latch.stage_of(A), Stage::Stopped(1), "its own stands");
+    assert_eq!(latch.stage_of(B), Stage::Resumed(2));
     assert_eq!(latch.resume(admin()), Err(ResumeRefused::NotReleased));
     latch.release(Some(one), admin()).unwrap();
+    assert_eq!(latch.stage_of(A), Stage::Released(1));
     latch.resume(admin()).unwrap();
-    assert_eq!(latch.stage_of(A), Stage::Resumed(2));
+    assert_eq!(latch.stage_of(A), Stage::Resumed(1));
     assert_eq!(latch.stage_of(B), Stage::Resumed(2));
+}
+
+/// A stop of the whole fleet in force keeps every robot, also those of a stop released before.
+#[test]
+fn nobody_is_resumed_under_a_stop_of_the_whole_fleet() {
+    let latch = latch();
+    let one = stop_one(&latch, A);
+    latch.release(Some(one), admin()).unwrap();
+    stop_all(&latch);
+    assert_eq!(latch.resume(admin()), Err(ResumeRefused::NotReleased));
+    assert_eq!(latch.stage_of(A), Stage::Stopped(2));
 }
 
 /// A stop set again while one of the same scope is in force is that one, with its first
